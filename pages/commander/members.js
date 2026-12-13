@@ -14,7 +14,7 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Users, UserPlus, ScanLine, Search, Filter, ChevronDown, User,
   Clock, Loader2, DollarSign, Upload, Download,
-  ExternalLink, ArrowUpDown, ShieldAlert, Check, AlertCircle, X, Link2, Usb,
+  ExternalLink, ArrowUpDown, ShieldAlert, Check, AlertCircle, X, Usb, ArrowUp, ArrowDown,
 } from 'lucide-react';
 import { parseAamva, looksLikeAamva } from '@smarter-poker/commander-shared/lib/idscan/aamva.mjs';
 import { decodePdf417FromCandidates } from '@smarter-poker/commander-shared/lib/idscan/pdf417.mjs';
@@ -45,16 +45,18 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
-import { hasRole, PRINT_QUEUE_ROLES } from '../../src/lib/commander/roleGuard';
+import { hasRole, PRINT_QUEUE_ROLES, MANAGER_ROLES, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 import { autoPrintMemberCard } from '../../src/lib/commander/memberCardPrint';
 import TestDataFilter from '../../src/components/commander/shared/TestDataFilter';
+import { identifyScannedMember, ID_LOOKUP_FAILED } from '../../src/lib/commander/identifyScannedMember';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
-import { apiData, apiError, apiFailed, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { collectMemberExport, readMemberPage } from '../../src/lib/commander/memberDirectory';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 import { HARDWARE_SCAN_EVENT, classifyHardwareScan, isDriverLicenseScan } from '../../src/lib/commander/hardwareWedge';
 import { consumePendingAamvaMember, playScanTone } from '../../src/lib/commander/scanFeedback';
 
@@ -87,8 +89,8 @@ const STATUS_LABELS = {
   banned: 'Banned',
 };
 
-const QUICK_CHIPS = [
-  { id: 'all', label: 'All' },
+const DIRECTORY_VIEWS = [
+  { id: 'all', label: 'All Members' },
   { id: 'active', label: 'Active' },
   { id: 'expiring_soon', label: 'Expiring Soon' },
   { id: 'expired', label: 'Expired' },
@@ -98,11 +100,24 @@ const QUICK_CHIPS = [
   { id: 'has_comps', label: 'Has Comps' },
 ];
 
-const LINKED_CHIPS = [
+const ACCOUNT_OPTIONS = [
   { id: 'all', label: 'All' },
   { id: 'linked', label: 'Linked' },
   { id: 'unlinked', label: 'Unlinked' },
 ];
+
+function SortHeading({ field, label, sortBy, sortDir, onSort }) {
+  const active = sortBy === field;
+  const direction = sortDir === 'asc' ? 'ascending' : 'descending';
+  const Icon = active ? (sortDir === 'asc' ? ArrowUp : ArrowDown) : ArrowUpDown;
+  return (
+    <th scope="col" aria-sort={active ? direction : undefined} className="text-left">
+      <SatinButton variant="ghost" onClick={() => onSort(field)} className="cmd-member-sort">
+        {label}<Icon aria-hidden="true" size={16} />
+      </SatinButton>
+    </th>
+  );
+}
 
 function extractErrText(json, fallback) {
   if (!json) return fallback;
@@ -129,46 +144,6 @@ function readSavedBaudRate() {
   }
 }
 
-function normalizeIdToken(value) {
-  return String(value || '').replace(/[\s-]+/g, '').toUpperCase();
-}
-
-function normalizeNameToken(value) {
-  return String(value || '').trim().toLowerCase();
-}
-
-function findMatchingMemberByIdFields(candidates, fields) {
-  if (!Array.isArray(candidates) || !candidates.length || !fields) return null;
-  const targetId = normalizeIdToken(fields.id_number);
-  if (targetId) {
-    const byId = candidates.find((m) => normalizeIdToken(m.id_number) === targetId);
-    if (byId) return byId;
-  }
-  const targetFirst = normalizeNameToken(fields.first_name);
-  const targetLast = normalizeNameToken(fields.last_name);
-  if (!targetFirst || !targetLast) return null;
-  const nameMatches = candidates.filter(
-    (m) => normalizeNameToken(m.first_name) === targetFirst && normalizeNameToken(m.last_name) === targetLast
-  );
-  if (!nameMatches.length) return null;
-
-  const targetDob = String(fields.date_of_birth || '').slice(0, 10);
-  if (targetDob) {
-    const byDob = nameMatches.find((m) => String(m.date_of_birth || '').slice(0, 10) === targetDob);
-    if (byDob) return byDob;
-  }
-
-  if (nameMatches.length === 1) {
-    const only = nameMatches[0];
-    const rowId = normalizeIdToken(only.id_number);
-    const rowDob = String(only.date_of_birth || '').slice(0, 10);
-    if (targetId && rowId && rowId !== targetId) return null;
-    if (targetDob && rowDob && rowDob !== targetDob) return null;
-    return only;
-  }
-  return null;
-}
-
 function formatTierLabel(tier) {
   if (!tier) return '--';
   const key = String(tier).toLowerCase();
@@ -186,8 +161,7 @@ export default function MembersPage() {
   const [venueName, setVenueName] = useState('');
 
   // Data
-  const [members, setMembers] = useState([]);
-  const [total, setTotal] = useState(0);
+  const canCreateMember = hasRole(staff, CASHIER_VIEW_ROLES);
   const [page, setPage] = useState(1);
 
   // Filters & Sorting
@@ -201,6 +175,9 @@ export default function MembersPage() {
   const [sortBy, setSortBy] = useState('created_at');
   const [sortDir, setSortDir] = useState('desc');
   const [showFilters, setShowFilters] = useState(false);
+
+  const [showTools, setShowTools] = useState(false);
+  const filterCount = [quickFilter !== 'all', linkedFilter !== 'all', Boolean(statusFilter), Boolean(tierFilter), testData !== 'all'].filter(Boolean).length;
 
   const entryKey = useRef(null);
   const restoreScroll = useRef(null);
@@ -303,7 +280,8 @@ export default function MembersPage() {
       dir: sortDir,
     });
     if (testData !== 'all') params.set('test_data', testData);
-    if (search) params.set('search', search);
+    const term = (override.search ?? search).trim();
+    if (term) params.set('search', term);
 
     // Quick chip filters
     if (quickFilter === 'active') params.set('status', 'active');
@@ -322,27 +300,25 @@ export default function MembersPage() {
     return params;
   }, [venueId, page, sortBy, sortDir, search, testData, quickFilter, linkedFilter, statusFilter, tierFilter]);
 
-  const membersKey = venueId ? `/api/commander/members?${buildMembersParams().toString()}` : null;
+  const membersKey = venueId && staff
+    ? [`/api/commander/members?${buildMembersParams().toString()}`, staff.id || staff.user_id, staff.role]
+    : null;
 
-  const { data: membersData, isLoading: loading, mutate: fetchMembers } = useSWR(
+  const { data: memberPage, error: rosterError, isLoading: loading, mutate: fetchMembers } = useSWR(
     membersKey,
-    async (url) => {
+    async ([url]) => {
       const res = await commanderFetch(url);
       const json = await readJson(res);
-      if (!res.ok) {
-        return {
-          success: false,
-          status: res.status,
-          error: extractErrText(json, `Request Failed (${res.status})`),
-        };
-      }
-      return json || { success: false, error: 'Empty Response' };
+      if (!res.ok || json?.success === false) throw new Error(extractErrText(json, 'Could Not Load Members'));
+      return readMemberPage(json);
     },
-    { revalidateOnFocus: true, dedupingInterval: 5000 }
+    { revalidateOnFocus: true, shouldRetryOnError: false, dedupingInterval: 5000 }
   );
+  const members = memberPage?.members;
+  const total = memberPage?.total;
 
   useEffect(() => {
-    if (restoreScroll.current === null || !members.length || loading) return;
+    if (restoreScroll.current === null || !members?.length || loading) return;
     const frame = requestAnimationFrame(() => {
       window.scrollTo({ top: restoreScroll.current, behavior: 'instant' });
       restoreScroll.current = null;
@@ -351,23 +327,14 @@ export default function MembersPage() {
   }, [members, loading]);
 
   useEffect(() => {
-    if (membersData?.success) {
-      const payload = apiData(membersData);
-      const list = asArray(payload.members);
-      const fetchedTotal = typeof payload.total === 'number' ? payload.total : list.length;
-      setMembers(list);
-      setTotal(fetchedTotal);
-      setSelectedMember((prev) => {
-        if (!prev) return null;
-        const fresh = list.find((m) => m.id === prev.id);
-        return fresh ? { ...prev, ...fresh } : prev;
-      });
-      const newTotalPages = Math.ceil(fetchedTotal / 50);
-      if (page > newTotalPages && newTotalPages > 0) {
-        setPage(newTotalPages);
-      }
-    }
-  }, [membersData, page]);
+    if (!memberPage) return;
+    setSelectedMember(prev => {
+      const fresh = prev && memberPage.members.find(member => member.id === prev.id);
+      return fresh ? { ...prev, ...fresh } : prev;
+    });
+    const lastPage = Math.max(1, Math.ceil(memberPage.total / 50));
+    if (page > lastPage) setPage(lastPage);
+  }, [memberPage, page]);
 
   // Commander Data Bus - wrap callback so AbortSignal is never passed as SWR args
   useCommanderSync(venueId, () => fetchMembers(), { entities: ['members'] });
@@ -416,35 +383,25 @@ export default function MembersPage() {
       setToast({ type: 'error', text: 'That Scan Could Not Be Read As An ID.' });
       return false;
     }
+    if (!canCreateMember) {
+      setToast({ type: 'error', text: 'Member ID Lookup Is Not Available For Your Role' });
+      return false;
+    }
     if (idLookupBusyRef.current) return false;
     idLookupBusyRef.current = true;
     try {
-      const lookupTerm = fields.last_name || fields.first_name || '';
-      if (venueId && lookupTerm) {
-        try {
-          const params = new URLSearchParams({
-            venue_id: String(venueId),
-            search: lookupTerm,
-            limit: '50',
-          });
-          const res = await commanderFetch(`/api/commander/members?${params.toString()}`);
-          const json = await readJson(res);
-          if (res.ok && json?.success) {
-            const rows = asArray(apiData(json).members);
-            const match = findMatchingMemberByIdFields(rows, fields);
-            if (match) {
-              setShowScanModal(false);
-              setToast({
-                type: 'success',
-                text: `Found Member: ${match.first_name || ''} ${match.last_name || ''}`.trim(),
-              });
-              openMemberDetail(match);
-              return true;
-            }
-          }
-        } catch {
-          // Fall through to Add Member pre-fill if lookup fails transiently
-        }
+      let match;
+      try {
+        match = await identifyScannedMember(venueId, fields);
+      } catch (err) {
+        setToast({ type: 'error', text: err?.message || ID_LOOKUP_FAILED });
+        return false;
+      }
+      if (match) {
+        setShowScanModal(false);
+        setToast({ type: 'success', text: `Found Member: ${match.first_name || ''} ${match.last_name || ''}`.trim() });
+        openMemberDetail(match);
+        return true;
       }
 
       setSelectedMember(null);
@@ -468,7 +425,7 @@ export default function MembersPage() {
     } finally {
       idLookupBusyRef.current = false;
     }
-  }, [venueId, openMemberDetail]);
+  }, [venueId, canCreateMember, openMemberDetail]);
 
   // Handle an AAMVA driver's license / state ID scan arriving on the Members page:
   // open an existing member's profile if matched, or launch Add Member pre-filled.
@@ -628,6 +585,7 @@ export default function MembersPage() {
     || flatbedState.status === 'scanning';
 
   const handleToolbarScannerClick = useCallback(async () => {
+    if (!canCreateMember) return;
     if (!serialSupported || anyScannerConnected) {
       setPendingScannedId(null);
       setOpenAddWithScanner(true);
@@ -641,7 +599,7 @@ export default function MembersPage() {
       const label = result.state?.deviceLabel || 'USB ID Scanner';
       setToast({ type: 'success', text: `Connected: ${label} - Ready To Scan IDs` });
     }
-  }, [serialSupported, anyScannerConnected]);
+  }, [serialSupported, anyScannerConnected, canCreateMember]);
 
   // Lazily register cross-browser zxing-wasm camera QR fallback when ScanMemberModal opens
   useEffect(() => {
@@ -649,9 +607,12 @@ export default function MembersPage() {
     import('../../src/lib/commander/registerQrFallback').catch(() => {});
   }, [showScanModal]);
 
+  const pendingCardScan = useRef(false);
+  const lastAutoScannedRef = useRef('');
   const scanMemberByCode = useCallback(async (rawCode) => {
     const raw = String(rawCode || '').trim();
-    if (!raw || !venueId) return;
+    if (!raw || !venueId || pendingCardScan.current) return;
+    pendingCardScan.current = true;
     setWedgeScanning(true);
     try {
       const res = await commanderFetch('/api/commander/members/scan', {
@@ -696,15 +657,16 @@ export default function MembersPage() {
     } catch {
       setToast({ type: 'error', text: 'Scan Failed. Please Try Again.' });
     } finally {
+      pendingCardScan.current = false;
       setWedgeScanning(false);
     }
   }, [venueId, fetchMembers, router]);
 
   // Consume ephemeral AAMVA walk-in handoff when navigated via ?add_from_id=1 from another page
   useEffect(() => {
-    if (!router.isReady || String(router.query?.add_from_id || '') !== '1') return;
-    const fields = consumePendingAamvaMember();
-    if (fields) {
+    if (!staff || !router.isReady || String(router.query?.add_from_id || '') !== '1') return;
+    const fields = consumePendingAamvaMember(staff);
+    if (fields && canCreateMember) {
       setSelectedMember(null);
       setShowScanModal(false);
       setOpenAddWithScanner(false);
@@ -712,7 +674,7 @@ export default function MembersPage() {
       setShowAddModal(true);
     }
     router.replace('/commander/members', undefined, { shallow: true }).catch(() => {});
-  }, [router.isReady, router.query?.add_from_id, router]);
+  }, [router.isReady, router.query?.add_from_id, router, staff, canCreateMember]);
 
   // Scan-anywhere hardware wedge listener on Members Desk (pulls up account info directly or parses AAMVA ID)
   useEffect(() => {
@@ -738,18 +700,17 @@ export default function MembersPage() {
   }, [venueId, scanMemberByCode]);
 
   // Auto-snap when a Bluetooth/USB QR scanner types a structured member QR code into the search bar without Enter
-  const lastAutoScannedRef = useRef('');
   useEffect(() => {
-    if (!venueId || wedgeScanning) return undefined;
     const trimmed = searchInput.trim();
     if (!trimmed) {
       lastAutoScannedRef.current = '';
       return undefined;
     }
-    if (trimmed === lastAutoScannedRef.current) return undefined;
+    if (!venueId || wedgeScanning || trimmed === lastAutoScannedRef.current) return undefined;
     const parsed = classifyHardwareScan(trimmed);
     if (parsed.kind !== 'member_card' || !parsed.code) return undefined;
     const t = setTimeout(() => {
+      if (lastAutoScannedRef.current === trimmed) return;
       lastAutoScannedRef.current = trimmed;
       scanMemberByCode(parsed.code);
     }, 260);
@@ -780,6 +741,8 @@ export default function MembersPage() {
     if (!looksLikeScan || !venueId) return;
 
     e.preventDefault();
+    if (lastAutoScannedRef.current === raw) return;
+    lastAutoScannedRef.current = raw;
     await scanMemberByCode(raw);
   };
 
@@ -853,40 +816,17 @@ export default function MembersPage() {
     router.push(`/commander/cashier?action=addtime&member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
   }, [router]);
 
-  const syncedMemberIdsRef = useRef(new Set());
-
-  const handleMemberSynced = useCallback((newMember) => {
-    if (!newMember?.id) return;
-    const isNew = !syncedMemberIdsRef.current.has(newMember.id);
-    syncedMemberIdsRef.current.add(newMember.id);
-    setMembers((prev) => {
-      if (prev.some((m) => m.id === newMember.id)) {
-        return prev.map((m) => (m.id === newMember.id ? { ...m, ...newMember } : m));
-      }
-      return [newMember, ...prev];
-    });
-    if (isNew) {
-      setTotal((t) => t + 1);
-    }
+  const handleMemberSynced = useCallback((member) => {
+    if (!member?.id) return;
+    // The server owns membership of each filtered, sorted and paginated view.
+    void fetchMembers();
     broadcastChange('members');
-  }, []);
+  }, [fetchMembers]);
 
   const handleMemberCreated = (newMember) => {
     if (!newMember?.id) return;
-    const alreadySynced = syncedMemberIdsRef.current.has(newMember.id);
-    const alreadyExists = members.some((m) => m.id === newMember.id);
-    syncedMemberIdsRef.current.add(newMember.id);
-    setMembers((prev) => {
-      if (prev.some((m) => m.id === newMember.id)) {
-        return prev.map((m) => (m.id === newMember.id ? { ...m, ...newMember } : m));
-      }
-      return [newMember, ...prev];
-    });
-    if (!alreadySynced && !alreadyExists) {
-      setTotal((t) => t + 1);
-    }
+    handleMemberSynced(newMember);
     setSelectedMember(newMember);
-    broadcastChange('members');
     busEmit.celebration('confetti');
   };
 
@@ -910,9 +850,8 @@ export default function MembersPage() {
 
   const handleMemberUpdated = (updatedMember) => {
     if (!updatedMember?.id) return;
-    setMembers((prev) => prev.map((m) => (m.id === updatedMember.id ? updatedMember : m)));
     setSelectedMember(updatedMember);
-    broadcastChange('members');
+    handleMemberSynced(updatedMember);
   };
 
   const toggleSort = (col) => {
@@ -930,23 +869,14 @@ export default function MembersPage() {
     if (!venueId || exporting) return;
     setExporting(true);
     try {
-      const list = [];
-      const pageSize = 500;
-      let expectedTotal;
-      for (let exportPage = 1; ; exportPage += 1) {
-        const params = buildMembersParams({ page: exportPage, limit: pageSize });
-        const res = await commanderFetch(`/api/commander/members?${params.toString()}`);
+      const list = await collectMemberExport(async (exportPage, limit) => {
+        // Use the visible search term even if the 300ms display debounce is pending.
+        const params = buildMembersParams({ page: exportPage, limit, search: searchInput });
+        const res = await commanderFetch(`/api/commander/members?${params}`);
         const json = await readJson(res);
-        if (!res.ok || !json?.success) {
-          setToast({ type: 'error', text: extractErrText(json, 'Export Failed') });
-          return;
-        }
-        const payload = apiData(json);
-        const rows = asArray(payload.members);
-        if (exportPage === 1) expectedTotal = payload.total;
-        list.push(...rows);
-        if (rows.length < pageSize || list.length >= expectedTotal) break;
-      }
+        if (!res.ok || json?.success === false) throw new Error(extractErrText(json, 'Export Failed'));
+        return readMemberPage(json);
+      });
       if (list.length === 0) {
         setToast({ type: 'error', text: 'No Members To Export' });
         return;
@@ -985,15 +915,9 @@ export default function MembersPage() {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      const totalMatched = Number.isSafeInteger(expectedTotal) ? expectedTotal : list.length;
-      setToast({
-        type: 'success',
-        text: totalMatched > list.length
-          ? `Exported First ${list.length} Of ${totalMatched} Members`
-          : `Exported ${list.length} Members`,
-      });
-    } catch {
-      setToast({ type: 'error', text: 'Export Failed. Please Try Again.' });
+      setToast({ type: 'success', text: `Exported ${list.length} Members` });
+    } catch (err) {
+      setToast({ type: 'error', text: err?.message || 'Export Failed. Please Try Again.' });
     } finally {
       setExporting(false);
     }
@@ -1018,63 +942,11 @@ export default function MembersPage() {
             <PageBar
               title="Members"
               summary="Your Club's Member Directory. Search By Name, Number, Phone Or Email, Filter By Status Or Tier, Import Or Export CSV Rosters, And Tap A Member For Their Full Profile, Balances, And History."
-              status={`${total} Total Members`}
+              status={total != null && !rosterError ? `${total} Total Members` : undefined}
               className="bg-[#0A1829] border-b border-[#445E77] sticky top-0 z-30 px-4 py-1.5"
               innerClassName="max-w-6xl mx-auto"
             >
               <div className="flex flex-wrap items-center gap-2">
-                <SatinButton
-                  variant="secondary"
-                  onClick={() => router.push('/commander/member-import')}
-                  className="gap-1.5 px-3 py-2 text-sm font-medium"
-                >
-                  <Upload className="w-4 h-4" /> Import CSV
-                </SatinButton>
-                <SatinButton
-                  variant="secondary"
-                  onClick={handleExportCSV}
-                  disabled={exporting}
-                  className="gap-1.5 px-3 py-2 text-sm font-medium"
-                >
-                  {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Export CSV
-                </SatinButton>
-                {(flatbedState.status === 'connected' || flatbedState.status === 'scanning') && (
-                  <SatinButton
-                    variant="primary"
-                    disabled={flatbedState.status === 'scanning' || flatbedDecoding}
-                    onClick={handleFlatbedScanOnPage}
-                    className="gap-1.5 px-3 py-2 text-sm font-medium"
-                  >
-                    {(flatbedState.status === 'scanning' || flatbedDecoding)
-                      ? <Loader2 className="w-4 h-4 animate-spin" />
-                      : <ScanLine className="w-4 h-4" />}
-                    {flatbedState.status === 'scanning'
-                      ? 'Scanning Flatbed...'
-                      : flatbedDecoding
-                        ? 'Reading ID...'
-                        : 'Scan Flatbed'}
-                  </SatinButton>
-                )}
-                <SatinButton
-                  variant="secondary"
-                  pressed={anyScannerConnected}
-                  disabled={serialState.status === 'connecting'}
-                  onClick={handleToolbarScannerClick}
-                  aria-label={anyScannerConnected ? 'ID Scanner Connected' : 'Connect USB ID Scanner'}
-                  title={anyScannerConnected
-                    ? `${flatbedState.deviceLabel || serialState.deviceLabel} Connected (${serialState.baudRate} Baud) - Click For Scanner Controls`
-                    : 'Connect A USB ID Scanner (E-Seek / COM)'}
-                  className="gap-1.5 px-3 py-2 text-sm font-medium"
-                >
-                  {serialState.status === 'connecting'
-                    ? <Loader2 className="w-4 h-4 animate-spin" />
-                    : <Usb className="w-4 h-4" />}
-                  {anyScannerConnected
-                    ? 'Scanner Ready'
-                    : serialState.status === 'connecting'
-                      ? 'Connecting...'
-                      : 'ID Scanner'}
-                </SatinButton>
                 <SatinButton
                   variant="secondary"
                   onClick={() => setShowScanModal(true)}
@@ -1082,21 +954,86 @@ export default function MembersPage() {
                 >
                   <ScanLine className="w-4 h-4" /> Scan
                 </SatinButton>
-                <SatinButton
-                  variant="primary"
-                  onClick={() => {
-                    setPendingScannedId(null);
-                    setOpenAddWithScanner(false);
-                    setShowAddModal(true);
-                  }}
-                  className="gap-1.5 px-4 py-2 text-sm font-medium"
-                >
-                  <UserPlus className="w-4 h-4" /> Add Member
+                {canCreateMember && (
+                  <SatinButton
+                    variant="primary"
+                    onClick={() => {
+                      setPendingScannedId(null);
+                      setOpenAddWithScanner(false);
+                      setShowAddModal(true);
+                    }}
+                    className="gap-1.5 px-4 py-2 text-sm font-medium"
+                  >
+                    <UserPlus className="w-4 h-4" /> Add Member
+                  </SatinButton>
+                )}
+                <SatinButton variant="secondary" aria-expanded={showTools} aria-controls="member-tools" onClick={() => setShowTools(!showTools)}>
+                  More Tools <ChevronDown aria-hidden="true" size={16} />
                 </SatinButton>
               </div>
+              {showTools && (
+                <div id="member-tools" role="group" aria-label="Member Tools" className="flex basis-full flex-wrap gap-2 py-2">
+                  {hasRole(staff, MANAGER_ROLES) && (
+                    <SatinButton
+                      variant="secondary"
+                      onClick={() => router.push('/commander/member-import')}
+                      className="gap-1.5 px-3 py-2 text-sm font-medium"
+                    >
+                      <Upload className="w-4 h-4" /> Import CSV
+                    </SatinButton>
+                  )}
+                  <SatinButton
+                    variant="secondary"
+                    onClick={handleExportCSV}
+                    disabled={exporting}
+                    className="gap-1.5 px-3 py-2 text-sm font-medium"
+                  >
+                    {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Export CSV
+                  </SatinButton>
+                  {canCreateMember && (flatbedState.status === 'connected' || flatbedState.status === 'scanning') && (
+                    <SatinButton
+                      variant="primary"
+                      disabled={flatbedState.status === 'scanning' || flatbedDecoding}
+                      onClick={handleFlatbedScanOnPage}
+                      className="gap-1.5 px-3 py-2 text-sm font-medium"
+                    >
+                      {(flatbedState.status === 'scanning' || flatbedDecoding)
+                        ? <Loader2 className="w-4 h-4 animate-spin" />
+                        : <ScanLine className="w-4 h-4" />}
+                      {flatbedState.status === 'scanning'
+                        ? 'Scanning Flatbed...'
+                        : flatbedDecoding
+                          ? 'Reading ID...'
+                          : 'Scan Flatbed'}
+                    </SatinButton>
+                  )}
+                  {canCreateMember && (
+                    <SatinButton
+                      variant="secondary"
+                      pressed={anyScannerConnected}
+                      disabled={serialState.status === 'connecting'}
+                      onClick={handleToolbarScannerClick}
+                      aria-label={anyScannerConnected ? 'ID Scanner Connected' : 'Connect USB ID Scanner'}
+                      title={anyScannerConnected
+                        ? `${flatbedState.deviceLabel || serialState.deviceLabel} Connected (${serialState.baudRate} Baud) - Click For Scanner Controls`
+                        : 'Connect A USB ID Scanner (E-Seek / COM)'}
+                      className="gap-1.5 px-3 py-2 text-sm font-medium"
+                    >
+                      {serialState.status === 'connecting'
+                        ? <Loader2 className="w-4 h-4 animate-spin" />
+                        : <Usb className="w-4 h-4" />}
+                      {anyScannerConnected
+                        ? 'Scanner Ready'
+                        : serialState.status === 'connecting'
+                          ? 'Connecting...'
+                          : 'ID Scanner'}
+                    </SatinButton>
+                  )}
+                </div>
+              )}
             </PageBar>
 
-            {/* Search & Quick Filter Chips */}
+            {/* Directory search and filters */}
             <div className="max-w-6xl mx-auto px-4 py-4 space-y-3">
               {checkinRewardBanner && (
                 <div
@@ -1168,97 +1105,76 @@ export default function MembersPage() {
                 <SatinButton
                   variant={showFilters ? 'primary' : 'secondary'}
                   aria-expanded={showFilters}
+                  aria-controls="member-filters"
                   onClick={() => setShowFilters(!showFilters)}
                   className={`gap-1.5 px-4 py-2.5 text-sm font-medium ${showFilters ? '' : 'text-[#BDD0E2]'}`}
                 >
-                  <Filter className="w-4 h-4" /> Filters
+                  <Filter className="w-4 h-4" /> Filters{filterCount > 0 && ` (${filterCount})`}
                 </SatinButton>
               </div>
 
-              {/* Quick Status Filter Chips */}
-              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Quick Member Filters">
-                <TestDataFilter value={testData} onChange={value => { setTestData(value); setPage(1); }} />
-                {QUICK_CHIPS.map((chip) => {
-                  const active = quickFilter === chip.id;
-                  const isAlertChip = chip.id === 'suspended_banned' || chip.id === 'expired';
-                  return (
-                    <SatinChip
-                      key={chip.id}
-                      onClick={() => {
-                        setPage(1);
-                        setQuickFilter(chip.id);
-                        if (chip.id === 'all') { setStatusFilter(''); setTierFilter(''); }
-                        else { setStatusFilter(''); }
-                      }}
-                      selected={active}
-                      tone={isAlertChip ? 'danger' : 'default'}
-                      className="rounded-full px-3 py-1.5 text-xs font-semibold"
-                    >
-                      {active && <Check aria-hidden="true" className="inline-block w-3 h-3 mr-1" />}
-                      {chip.label}
-                    </SatinChip>
-                  );
-                })}
-              </div>
-
-              {/* Account Link Filter Chips */}
-              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Account Link Filters">
-                <span className="text-xs font-semibold text-[#9FB3C8] flex items-center gap-1 mr-1">
-                  <Link2 className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
-                  Player Account:
-                </span>
-                {LINKED_CHIPS.map((chip) => {
-                  const active = linkedFilter === chip.id;
-                  return (
-                    <SatinChip
-                      key={`link-${chip.id}`}
-                      onClick={() => {
-                        setPage(1);
-                        setLinkedFilter(chip.id);
-                      }}
-                      selected={active}
-                      className="rounded-full px-3 py-1.5 text-xs font-semibold min-h-[44px]"
-                    >
-                      {active && <Check aria-hidden="true" className="inline-block w-3 h-3 mr-1" />}
-                      {chip.label}
-                    </SatinChip>
-                  );
-                })}
-              </div>
-
-              {/* Advanced Filter Dropdowns */}
               {showFilters && (
-                <div className="flex flex-wrap items-center gap-3">
-                  <select
-                    aria-label="Filter By Status"
-                    value={statusFilter}
-                    onChange={(e) => { setStatusFilter(e.target.value); setQuickFilter('all'); setPage(1); }}
-                    className="px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm"
-                  >
-                    <option value="">All Statuses</option>
-                    <option value="active">Active</option>
-                    <option value="suspended">Suspended</option>
-                    <option value="expired">Expired</option>
-                    <option value="banned">Banned</option>
-                  </select>
-                  <select
-                    aria-label="Filter By Membership Access"
-                    value={tierFilter}
-                    onChange={(e) => { setTierFilter(e.target.value); setPage(1); }}
-                    className="px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm"
-                  >
-                    <option value="">All Access Plans</option>
-                    <option value="standard">No Plan</option>
-                    <option value="daily">Daily</option>
-                    <option value="weekly">Weekly</option>
-                    <option value="monthly">Monthly</option>
-                    <option value="yearly">Yearly</option>
-                    <option value="vip">Legacy VIP Access</option>
-                  </select>
-                  {(statusFilter || tierFilter || quickFilter !== 'all' || linkedFilter !== 'all') && (
+                <div id="member-filters" className="cmd-member-filters" role="group" aria-label="Member Filters">
+                  <label>Member View
+                    <select aria-label="Member View" value={statusFilter === 'active' ? 'active' : statusFilter ? `status:${statusFilter}` : quickFilter} onChange={(event) => {
+                      const value = event.target.value;
+                      const isStatus = value.startsWith('status:');
+                      setStatusFilter(isStatus ? value.slice(7) : '');
+                      setQuickFilter(isStatus ? 'all' : value);
+                      setPage(1);
+                    }}>
+                      {DIRECTORY_VIEWS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                      <option value="status:suspended">Suspended</option>
+                      <option value="status:expired">Expired Status</option>
+                      <option value="status:banned">Banned</option>
+                    </select>
+                  </label>
+                  <label>Player Account
+                    <select aria-label="Player Account" value={linkedFilter} onChange={(event) => { setLinkedFilter(event.target.value); setPage(1); }}>
+                      {ACCOUNT_OPTIONS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                    </select>
+                  </label>
+                  <label>Record Type
+                    <TestDataFilter value={testData} onChange={value => { setTestData(value); setPage(1); }} />
+                  </label>
+                  <label>Membership Access
+                    <select
+                      aria-label="Filter By Membership Access"
+                      value={tierFilter}
+                      onChange={(e) => { setTierFilter(e.target.value); setPage(1); }}
+                      className="px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm"
+                    >
+                      <option value="">All Access Plans</option>
+                      <option value="standard">No Plan</option>
+                      <option value="daily">Daily</option>
+                      <option value="weekly">Weekly</option>
+                      <option value="monthly">Monthly</option>
+                      <option value="yearly">Yearly</option>
+                      <option value="vip">Legacy VIP Access</option>
+                    </select>
+                  </label>
+                  <label className="cmd-member-mobile-sort">Sort Order
+                    <select aria-label="Sort Order" value={`${sortBy}:${sortDir}`} onChange={event => {
+                      const [field, direction] = event.target.value.split(':');
+                      setSortBy(field);
+                      setSortDir(direction);
+                      setPage(1);
+                    }}>
+                      <option value="created_at:desc">Newest Members First</option>
+                      <option value="name:asc">Name A To Z</option>
+                      <option value="name:desc">Name Z To A</option>
+                      <option value="expires:asc">Earliest Expiry First</option>
+                      <option value="expires:desc">Latest Expiry First</option>
+                      <option value="time:desc">Most Time First</option>
+                      <option value="time:asc">Least Time First</option>
+                      <option value="comps:desc">Most Comps First</option>
+                      <option value="comps:asc">Least Comps First</option>
+                    </select>
+                  </label>
+                  {filterCount > 0 && (
                     <SatinButton
                       variant="ghost"
-                      onClick={() => { setStatusFilter(''); setTierFilter(''); setQuickFilter('all'); setLinkedFilter('all'); setPage(1); }}
+                      onClick={() => { setStatusFilter(''); setTierFilter(''); setQuickFilter('all'); setLinkedFilter('all'); setTestData('all'); setPage(1); }}
                       className="px-3 py-2 text-sm font-medium"
                     >
                       Clear Filters
@@ -1275,20 +1191,20 @@ export default function MembersPage() {
                   <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin mx-auto mb-2" />
                   <p className="text-sm text-[#BDD0E2]">Loading Members...</p>
                 </div>
-              ) : membersData !== undefined && apiFailed(null, membersData) ? (
-                <LoadError message={apiError(null, membersData, 'Members')} onRetry={() => fetchMembers()} />
-              ) : members.length === 0 ? (
+              ) : rosterError ? (
+                <LoadError message={rosterError.message || 'Could Not Load Members'} onRetry={() => fetchMembers()} />
+              ) : !members?.length ? (
                 <div className="text-center py-16 bg-[#0A1829] rounded-xl border border-[#445E77]">
                   <Users className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
                   <h3 className="text-lg font-medium text-[#F2F7FF] mb-1">
-                    {search || quickFilter !== 'all' || linkedFilter !== 'all' || statusFilter || tierFilter ? 'No Members Found' : 'No Members Yet'}
+                    {search || filterCount ? 'No Members Found' : 'No Members Yet'}
                   </h3>
                   <p className="text-sm text-[#BDD0E2] mb-4">
-                    {search || quickFilter !== 'all' || linkedFilter !== 'all' || statusFilter || tierFilter
+                    {search || filterCount
                       ? 'Try A Different Search Term Or Clear Your Filters'
-                      : 'Add Your First Club Member To Get Started'}
+                      : canCreateMember ? 'Add Your First Club Member To Get Started' : 'No Members Yet'}
                   </p>
-                  {!search && quickFilter === 'all' && linkedFilter === 'all' && !statusFilter && !tierFilter && (
+                  {canCreateMember && !search && !filterCount && (
                     <SatinButton
                       variant="primary"
                       onClick={() => {
@@ -1309,27 +1225,11 @@ export default function MembersPage() {
                     <table className="w-full">
                       <thead>
                         <tr className="border-b border-[#445E77]">
-                          <th className="text-left px-4 py-3 text-xs text-[#9FB3C8] font-medium uppercase tracking-wider">
-                            <button type="button" onClick={() => toggleSort('name')} className="inline-flex items-center gap-1 hover:text-[#F2F7FF]">
-                              Member <ArrowUpDown className="w-3 h-3" />
-                            </button>
-                          </th>
+                          <SortHeading field="name" label="Member" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
                           <th className="text-left px-4 py-3 text-xs text-[#9FB3C8] font-medium uppercase tracking-wider">Membership</th>
-                          <th className="text-left px-4 py-3 text-xs text-[#9FB3C8] font-medium uppercase tracking-wider">
-                            <button type="button" onClick={() => toggleSort('expires')} className="inline-flex items-center gap-1 hover:text-[#F2F7FF]">
-                              Expires <ArrowUpDown className="w-3 h-3" />
-                            </button>
-                          </th>
-                          <th className="text-left px-4 py-3 text-xs text-[#9FB3C8] font-medium uppercase tracking-wider">
-                            <button type="button" onClick={() => toggleSort('time')} className="inline-flex items-center gap-1 hover:text-[#F2F7FF]">
-                              Time Balance <ArrowUpDown className="w-3 h-3" />
-                            </button>
-                          </th>
-                          <th className="text-left px-4 py-3 text-xs text-[#9FB3C8] font-medium uppercase tracking-wider">
-                            <button type="button" onClick={() => toggleSort('comps')} className="inline-flex items-center gap-1 hover:text-[#F2F7FF]">
-                              Comps <ArrowUpDown className="w-3 h-3" />
-                            </button>
-                          </th>
+                          <SortHeading field="expires" label="Expires" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                          <SortHeading field="time" label="Time Balance" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                          <SortHeading field="comps" label="Comps" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
                           <th className="text-right px-4 py-3 text-xs text-[#9FB3C8] font-medium uppercase tracking-wider">Profile</th>
                         </tr>
                       </thead>
@@ -1643,10 +1543,21 @@ export default function MembersPage() {
             gap: .5rem; overflow-wrap: anywhere;
           }
           .cmd-member-balances > * { min-width: 0; }
-          .cmd-members [aria-label="Quick Member Filters"] button:active {
-            transform: translateY(1px);
-            box-shadow: inset 0 2px 4px #020912;
+          .cmd-member-filters {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+            align-items: end; gap: .875rem;
           }
+          .cmd-member-filters label { display: grid; gap: .375rem; font-size: .875rem; color: #bdd0e2; }
+          .cmd-member-filters select { width: 100%; min-height: 44px; padding: .5rem .75rem; }
+          .cmd-sd .cmd-members thead th { padding: .375rem .5rem; }
+          .cmd-sd .cmd-members thead .cmd-member-sort {
+            min-height: 44px; padding: .5rem .75rem; gap: .5rem; font-size: .875rem;
+            line-height: 1.25; white-space: nowrap; letter-spacing: normal;
+          }
+          @media (min-width: 768px) {
+            .cmd-member-filters .cmd-member-mobile-sort { display: none; }
+          }
+          .cmd-member-sort svg { flex-shrink: 0; }
           @media (max-width: 384px) {
             .cmd-member-identity .cmd-member-avatar { display: none; }
           }

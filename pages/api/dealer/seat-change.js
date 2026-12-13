@@ -22,6 +22,7 @@
  * Auth: STAFF (`guardStaff` + `denyCrossVenue`)
  */
 import crypto from 'crypto';
+import { appendTableChange, TABLE_CHANGE_BOARD_FULL } from '../../../src/lib/commander/tableChangeQueue';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -238,7 +239,8 @@ export default async function handler(req, res) {
       });
     }
 
-    const nextList = [...existingList.slice(-199), entry];
+    const nextList = appendTableChange(existingList, entry);
+    if (!nextList) return res.status(409).json(TABLE_CHANGE_BOARD_FULL);
     // 2026-12-10 (lane CMD-RPC): the queue was appended to on the copy read,
     // so it is patched onto that version only (409 when another save landed in
     // between, the floor's table-change route writes the same queue), and

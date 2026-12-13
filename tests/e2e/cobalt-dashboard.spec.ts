@@ -1703,15 +1703,17 @@ test('members, CSV, tournaments and live tables honor the test data selector', a
     const number = Number(params.get('page'));
     const pageSize = Number(params.get('limit'));
     const members = Array.from({ length: only ? Math.max(0, Math.min(pageSize, 501 - (number - 1) * pageSize)) : 1 }, (_, i) => ({
-      id: 'm' + i, first_name: only ? 'Fixture' : 'Real', last_name: 'Player ' + (i + 1),
+      id: 'm' + ((number - 1) * pageSize + i), first_name: only ? 'Fixture' : 'Real', last_name: 'Player ' + (i + 1),
       member_number: 'C-' + (i + 1), membership_status: 'active',
     }));
     if (pageSize === 500) requestedExportPages.push(params.get('test_data') + '/' + number);
     return route.fulfill({ json: { success: true, data: { total: only ? 501 : 1, members } } });
   });
   await page.goto('/commander/members');
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
   await page.getByLabel('Filter Test Data').selectOption('only');
   await expect(page.getByText('Fixture Player 1', { exact: true }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'More Tools' }).click();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export CSV' }).click();
   expect((await download).suggestedFilename()).toMatch(/members-export-.*\.csv/);
@@ -2773,3 +2775,30 @@ for (const width of [390, 1440]) {
     }
   });
 }
+
+test('member CSV import keeps expiry and original row numbers through preview and commit', async ({ page, dashboard }) => {
+  await dashboard.open();
+  const commits: string[] = [];
+  await page.route('**/api/commander/members/import', route => {
+    const { rows, dry_run } = route.request().postDataJSON();
+    expect(rows).toHaveLength(2);
+    expect(rows[0].membership_expires).toBe('2027-03-01T03:30:00Z');
+    if (!dry_run) commits.push(rows[0].membership_expires);
+    const errors = [{ row: 2, name: 'Third Player', reason: 'Invalid Email Address', raw: rows[1] }];
+    return route.fulfill({ json: { success: true, data: { would_import: 1, invalid: 1, imported: 1, errors } } });
+  });
+  await page.goto('/commander/member-import');
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'club.csv', mimeType: 'text/csv',
+    buffer: Buffer.from('First Name,Last Name,Membership Expires,Email\nMissing,,,\nSecond,Player,2027-03-01T03:30:00Z,\nThird,Player,,bad'),
+  });
+  await expect(page.getByLabel('Map Column Membership Expires')).toHaveValue('membership_expires');
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  const serverError = page.getByText('Row 3: Third Player - Invalid Email Address', { exact: true });
+  await expect(serverError).toBeVisible();
+  await page.getByRole('button', { name: 'Import 2 Members' }).click();
+  await expect(page.getByRole('heading', { name: 'Import Results' })).toBeVisible();
+  await expect(serverError).toBeVisible();
+  await expect(page.getByText('Row 1: Missing - Skipped: Last Name Is Missing', { exact: true })).toBeVisible();
+  expect(commits).toHaveLength(1);
+});

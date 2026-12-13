@@ -673,10 +673,42 @@ async function updateHighHand(req, res, id, staff) {
     if (error) throw error;
 
     const enriched = enrichHighHandRow(highHand);
+    let tvTakeover = null;
+    if (action === 'verify') {
+      try {
+        const { data: vSettings, error: vErr } = await getSupabase()
+          .from('commander_venue_settings')
+          .select('desk_customization')
+          .eq('venue_id', existing.venue_id)
+          .maybeSingle();
+        if (vErr) {
+          console.warn('[high-hands/verify] tv_automation lookup warning:', vErr.message || vErr);
+        } else {
+          const tvAuto = vSettings?.desk_customization?.tc_config?.tv_automation;
+          if (tvAuto && tvAuto.auto_high_hand_takeover === true) {
+            const prizeVal = Number(enriched.prize_amount ?? existing.prize_amount);
+            tvTakeover = await announceBigWin(req, getSupabase(), {
+              venueId: existing.venue_id,
+              kind: 'high_hand',
+              winnerName: enriched.player_name || existing.player_name || '',
+              amount: Number.isFinite(prizeVal) && prizeVal > 0 ? prizeVal : 0,
+              detail: enriched.hand_description || existing.hand_description || '',
+              targetZone: tvAuto.high_hand_takeover_zone || null,
+              durationSeconds: 15,
+            });
+          }
+        }
+      } catch (tvErr) {
+        console.warn('[high-hands/verify] auto TV takeover warning:', tvErr?.message || tvErr);
+      }
+    }
     const okPayload = {
       success: true,
       high_hand: enriched,
-      data: { high_hand: enriched },
+      data: {
+        high_hand: enriched,
+        ...(tvTakeover ? { tv_takeover: tvTakeover } : {}),
+      },
     };
     await idem.commit(200, okPayload);
     return res.status(200).json(okPayload);

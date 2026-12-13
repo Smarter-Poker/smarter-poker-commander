@@ -2781,6 +2781,14 @@
       ],
       "sourceMigration": "20261210235510_commander_freeroll_attendance.sql"
     },
+    "commander_member_cashier_history": {
+      "params": [
+        "p_venue",
+        "p_member",
+        "p_limit"
+      ],
+      "sourceMigration": "20261213092100_commander_member_cashier_history.sql"
+    },
     "commander_member_play_rewards": {
       "params": [
         "p_member",
@@ -2858,6 +2866,15 @@
         "p_filed_by_name"
       ],
       "sourceMigration": "20261211222000_commander_ctr_filings.sql"
+    },
+    "commander_record_member_visit": {
+      "params": [
+        "p_venue_id",
+        "p_member_id",
+        "p_visited_at",
+        "p_self_checkin"
+      ],
+      "sourceMigration": "20261213093001_commander_record_member_visit.sql"
     },
     "commander_reschedule_tournaments": {
       "params": [
@@ -3262,5 +3279,5 @@
       ]
     }
   },
-  "rpcCount": 83
+  "rpcCount": 85
 }

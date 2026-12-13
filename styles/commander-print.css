@@ -64,6 +64,9 @@
     .cmd-satin-scrim,
     .standalone-approved-menu,
     .standalone-approved-menu-backdrop,
+    [data-public-theme-toggle],
+    [data-theme-toggle-wrap],
+    [data-theme-toggle],
     [data-page-help] {
       display: none !important;
     }

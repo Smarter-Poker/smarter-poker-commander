@@ -4,6 +4,7 @@
  * Records a member check-in with timestamp.
  * Enforces staff auth, venue_id ownership, and refuses banned/suspended members.
  */
+import { recordMemberVisit } from '../../../src/lib/commander/recordMemberVisit';
 import { isPendingKioskMembership } from '../../../src/lib/commander/kioskMembership';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
@@ -148,25 +149,7 @@ export default async function handler(req, res) {
         });
       }
 
-      const { data: member, error: memberError } = await getSupabase()
-        .from('commander_members')
-        .update({
-          last_visit: nowIso,
-          total_visits: (currentMember.total_visits || 0) + 1,
-          updated_at: nowIso,
-        })
-        .eq('id', member_id)
-        .select()
-        .maybeSingle();
-
-      if (memberError || !member) {
-        if (memberError) {
-          console.error('[members/checkin] update commander_members failed', {
-            member_id, code: memberError.code, message: memberError.message, details: memberError.details,
-          });
-        }
-        return res.status(404).json({ success: false, error: 'Member Not Found' });
-      }
+      const member = await recordMemberVisit(getSupabase(), currentMember, nowIso);
 
       // Log check-in event (non-fatal if table doesn't exist; never call .catch() directly on query builder)
       try {

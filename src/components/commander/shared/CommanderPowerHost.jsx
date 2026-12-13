@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { SatinButton } from './Satin';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
+import { identifyScannedMember, ID_LOOKUP_FAILED } from '../../../lib/commander/identifyScannedMember';
 import { commanderFetch, commanderFetchJSON } from '../../../lib/commander/commanderFetch';
 import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { canRoleAccessRoute } from '../../../lib/commander/roleAccess';
@@ -166,6 +167,7 @@ export const KEYBOARD_SHORTCUT_GROUPS = [
     title: 'Global Commander Shortcuts',
     items: [
       { keys: 'Cmd / Ctrl + K', desc: 'Open Global Command Palette & Member Search' },
+      { keys: 'Alt + Shift + T', desc: 'Toggle Light / Dark Mode Immediately' },
       { keys: '?', desc: 'Open Keyboard Shortcuts Cheat Sheet' },
       { keys: 'Esc', desc: 'Close Active Dialog Or Palette' },
     ],
@@ -307,33 +309,6 @@ export default function CommanderPowerHost() {
     };
   }, []);
 
-  const handleSetThemeMode = useCallback((mode) => {
-    import('@smarter-poker/commander-shared/lib/commander/themeMode')
-      .then(({ writeStoredThemeMode, syncCurrentDocumentTheme }) => {
-        writeStoredThemeMode(mode);
-        const applied = syncCurrentDocumentTheme();
-        setEffectiveTheme(applied);
-        setPaletteOpen(false);
-        setBannerToast({
-          type: 'success',
-          text: mode === 'auto' ? `Theme Set To Auto (${applied === 'light' ? 'Light' : 'Dark'})` : `Switched To ${mode === 'light' ? 'Light' : 'Dark'} Mode`,
-        });
-      })
-      .catch(() => {});
-  }, []);
-
-  const handleQuickToggleTheme = useCallback(() => {
-    const next = effectiveTheme === 'light' ? 'dark' : 'light';
-    import('@smarter-poker/commander-shared/lib/commander/themeMode')
-      .then(({ writeStoredThemeMode, syncCurrentDocumentTheme }) => {
-        writeStoredThemeMode(next);
-        const applied = syncCurrentDocumentTheme();
-        setEffectiveTheme(applied);
-      })
-      .catch(() => {});
-  }, [effectiveTheme]);
-  const [sandboxActive, setSandboxActive] = useState(false);
-
   // Restore Bright-Room High-Contrast Floor/TV preference pre-paint (backed by public/commander-boot.js on hard loads).
   useIsomorphicLayoutEffect(() => {
     try {
@@ -355,6 +330,63 @@ export default function CommanderPowerHost() {
       return next;
     });
   }, []);
+
+  const handleSetThemeMode = useCallback((mode) => {
+    import('@smarter-poker/commander-shared/lib/commander/themeMode')
+      .then((m) => {
+        m.triggerThemeTransition();
+        if (mode === 'reset') {
+          m.clearStoredThemeOverride();
+          const applied = m.syncCurrentDocumentTheme();
+          setEffectiveTheme(applied);
+          setPaletteOpen(false);
+          setBannerToast({
+            type: 'success',
+            text: `Reset To Room Default (${applied === 'light' ? 'Light' : 'Dark'})`,
+          });
+          return;
+        }
+        if (mode === 'night_dim') {
+          const nextDim = !m.readNightDim();
+          m.writeNightDim(nextDim);
+          const applied = m.syncCurrentDocumentTheme();
+          setEffectiveTheme(applied);
+          setPaletteOpen(false);
+          setBannerToast({
+            type: 'success',
+            text: nextDim ? 'Overnight Low-Glare Night Shift Enabled' : 'Overnight Low-Glare Night Shift Disabled',
+          });
+          return;
+        }
+        if (mode === 'high_contrast') {
+          handleToggleHighContrast();
+          setPaletteOpen(false);
+          return;
+        }
+        m.writeStoredThemeMode(mode);
+        const applied = m.syncCurrentDocumentTheme();
+        setEffectiveTheme(applied);
+        setPaletteOpen(false);
+        setBannerToast({
+          type: 'success',
+          text: mode === 'auto' ? `Theme Set To Auto (${applied === 'light' ? 'Light' : 'Dark'})` : `Switched To ${mode === 'light' ? 'Light' : 'Dark'} Mode`,
+        });
+      })
+      .catch(() => {});
+  }, [handleToggleHighContrast]);
+
+  const handleQuickToggleTheme = useCallback(() => {
+    const next = effectiveTheme === 'light' ? 'dark' : 'light';
+    import('@smarter-poker/commander-shared/lib/commander/themeMode')
+      .then(({ triggerThemeTransition, writeStoredThemeMode, syncCurrentDocumentTheme }) => {
+        triggerThemeTransition();
+        writeStoredThemeMode(next);
+        const applied = syncCurrentDocumentTheme();
+        setEffectiveTheme(applied);
+      })
+      .catch(() => {});
+  }, [effectiveTheme]);
+  const [sandboxActive, setSandboxActive] = useState(false);
 
   // Live palette data (fetched only when palette opens)
   const [memberResults, setMemberResults] = useState([]);
@@ -649,47 +681,26 @@ export default function CommanderPowerHost() {
         const record = parseAamva(parsed.raw);
         if (!active || !record?.ok || !record.fields) return false;
         const fields = record.fields;
-        const lookupTerm = String(fields.id_number || `${fields.first_name || ''} ${fields.last_name || ''}`).trim();
-        if (lookupTerm) {
-          const params = new URLSearchParams({ venue_id: String(venueId), search: lookupTerm, limit: '25' });
-          const res = await commanderFetch(`/api/commander/members?${params.toString()}`);
-          const json = await res.json().catch(() => null);
-          if (!active) return true;
-          if (res.ok && json?.success) {
-            const rows = asArray(apiData(json).members);
-            const normId = String(fields.id_number || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
-            const normFirst = String(fields.first_name || '').trim().toLowerCase();
-            const normLast = String(fields.last_name || '').trim().toLowerCase();
-            const match = rows.find((m) => {
-              const mId = String(m.id_number || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
-              if (normId && mId && mId === normId) return true;
-              return Boolean(
-                normFirst && normLast &&
-                String(m.first_name || '').trim().toLowerCase() === normFirst &&
-                String(m.last_name || '').trim().toLowerCase() === normLast &&
-                (!fields.date_of_birth || !m.date_of_birth || String(m.date_of_birth).slice(0, 10) === String(fields.date_of_birth).slice(0, 10))
-              );
-            });
-            if (match?.id) {
-              setPaletteOpen(false);
-              setShortcutsOpen(false);
-              setRulebookOpen(false);
-              const { fullName } = showMemberHud(match, 'Driver License Matched - Opening Profile');
-              recordScanTelemetry({
-                venueId,
-                eventType: 'id_scan',
-                message: `ID Scan Matched: ${fullName}`,
-                detail: routerRef.current.pathname,
-                memberId: match.id,
-                metadata: { kind: parsed.kind, source: 's740_wedge' },
-              });
-              routerRef.current.push(`/commander/members/${encodeURIComponent(match.id)}`);
-              return true;
-            }
-          }
+        const match = await identifyScannedMember(venueId, fields);
+        if (!active) return true;
+        if (match) {
+          setPaletteOpen(false);
+          setShortcutsOpen(false);
+          setRulebookOpen(false);
+          const { fullName } = showMemberHud({ ...match, id_expiry: fields.id_expiry }, 'Driver License Matched - Opening Profile');
+          recordScanTelemetry({
+            venueId,
+            eventType: 'id_scan',
+            message: `ID Scan Matched: ${fullName}`,
+            detail: routerRef.current.pathname,
+            memberId: match.id,
+            metadata: { kind: parsed.kind, source: 's740_wedge' },
+          });
+          routerRef.current.push(`/commander/members/${encodeURIComponent(match.id)}`);
+          return true;
         }
         // Walk-in player not in directory -> pre-fill Add Member modal
-        stashPendingAamvaMember(fields);
+        if (!stashPendingAamvaMember(fields, staff)) throw new Error(ID_LOOKUP_FAILED);
         playScanTone('success');
         const scannedName = `${fields.first_name || ''} ${fields.last_name || ''}`.trim() || 'New Player';
         setScanHud({
@@ -707,8 +718,12 @@ export default function CommanderPowerHost() {
         });
         routerRef.current.push('/commander/members?add_from_id=1');
         return true;
-      } catch {
-        return false;
+      } catch (err) {
+        if (active) {
+          playScanTone('error');
+          setScanHud({ tone: 'error', title: 'ID Lookup', subtitle: err?.message || ID_LOOKUP_FAILED, alerts: [] });
+        }
+        return true;
       }
     };
 
@@ -906,7 +921,7 @@ export default function CommanderPowerHost() {
       if (typeof window !== 'undefined') window.__commanderPowerHostActive = false;
       detach();
     };
-  }, [venueId]);
+  }, [venueId, staff]);
 
   useEffect(() => {
     if (!scanHud) return undefined;
@@ -1149,13 +1164,37 @@ export default function CommanderPowerHost() {
         sub: 'Follow Room Day/Night Schedule Or Device Setting',
         keywords: 'auto theme appearance schedule system os light dark',
       },
+      {
+        key: 'action-theme-reset',
+        kind: 'theme_action',
+        themeMode: 'reset',
+        label: 'Use Room Default Theme',
+        sub: 'Clear Local Device Override And Follow Room Schedule',
+        keywords: 'reset room default theme appearance clear override',
+      },
+      {
+        key: 'action-theme-contrast',
+        kind: 'theme_action',
+        themeMode: 'high_contrast',
+        label: highContrast ? 'Disable High-Contrast Boost' : 'Enable Daylight High-Contrast Boost',
+        sub: 'Crisper WCAG AAA Ink & Borders For Bright Rooms',
+        keywords: 'high contrast glare daylight bright accessibility theme',
+      },
+      {
+        key: 'action-theme-night-dim',
+        kind: 'theme_action',
+        themeMode: 'night_dim',
+        label: 'Toggle Overnight Low-Glare Night Shift',
+        sub: 'Soften Peak White Luminance In Dark Mode For Overnight Shifts',
+        keywords: 'night shift dim glare overnight dark theme appearance',
+      },
     ];
     if (!q) return [];
     return commands.filter((cmd) => {
       const hay = `${cmd.label} ${cmd.sub} ${cmd.keywords}`.toLowerCase();
       return q.split(/\s+/).every((tok) => hay.includes(tok));
     });
-  }, [query, effectiveTheme]);
+  }, [query, effectiveTheme, highContrast]);
 
   const navItems = useMemo(() => {
     const items = [];
@@ -1507,7 +1546,7 @@ export default function CommanderPowerHost() {
               title={muted ? 'Unmute Audio Alerts' : 'Mute Audio Alerts'}
               className={`p-2 rounded-xl bg-[#0A1829]/95 border shadow-lg transition-colors ${
                 muted
-                  ? 'border-[#EF4444]/60 text-[#FCA5A5]'
+                  ? 'border-[#EF4444]/60 text-[#EF4444]'
                   : 'border-[#445E77] text-[#F2F7FF] hover:border-[#1054AE]'
               }`}
             >

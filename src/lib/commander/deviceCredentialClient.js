@@ -16,6 +16,7 @@ export const DEVICE_CREDENTIAL_HEADER = 'x-device-credential';
 const STORAGE_KEY = 'commander_device_credentials_v1';
 const TV_STORAGE_KEY = 'commander_tv_credential_v1';
 export const TV_CREDENTIAL_REVOKED_EVENT = 'commander:tv-credential-revoked';
+export const TV_RENEWAL_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 function slot(venueId, tableNumber) {
   if (venueId === undefined || venueId === null || venueId === '') return '';
@@ -167,12 +168,13 @@ function writeTvStore(store) {
 }
 
 /** Store a signed TV display credential in browser localStorage. */
-export function setTvCredential({ token, device_id, venue_id, device_name = '', expires_at = null }) {
+export function setTvCredential({ token, device_id, venue_id, device_name = '', expires_at = null, source = 'tv_pair' }) {
   if (typeof token !== 'string' || !token.trim() || !device_id) return false;
   const cleanId = String(device_id).trim();
   const store = readTvStore();
   store.byId[cleanId] = {
     token: token.trim(),
+    source: source === 'tv_short' ? 'tv_short' : 'tv_pair',
     device_id: cleanId,
     venue_id: venue_id !== undefined && venue_id !== null ? String(venue_id) : '',
     device_name: typeof device_name === 'string' ? device_name.trim() : '',
@@ -192,7 +194,54 @@ export function getTvCredential(deviceId = null) {
   const entry = store.byId[targetId];
   if (!entry || typeof entry.token !== 'string' || !entry.token) return null;
   if (entry.expires_at && new Date(entry.expires_at).getTime() <= Date.now()) return null;
-  return entry;
+  if (entry.source === 'tv_pair' || entry.source === 'tv_short') return entry;
+  let source = 'tv_pair';
+  // Phase A copied /tv tokens into the canonical store without their origin.
+  // Recover only an exact surviving legacy identity; never guess from TV type.
+  if (entry.source == null) {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem('commander_paired_tv_v1') || 'null');
+      const roomKey = slot(entry.venue_id, null);
+      if (roomKey && entry.device_id === targetId && saved?.device_id === targetId
+        && String(saved.venue_id) === String(entry.venue_id) && readAll()[roomKey]?.token === entry.token) source = 'tv_short';
+    } catch { /* malformed legacy storage does not change canonical origin */ }
+  }
+  return { ...entry, source };
+}
+
+
+/** TV reads use the canonical per-device entry before the legacy room slot. */
+export function tvCredentialHeaders(deviceId, venueId) {
+  const current = getTvCredential(deviceId);
+  const token = current && String(current.venue_id) === String(venueId) ? current.token : getDeviceCredential(venueId, null);
+  return token ? { [DEVICE_CREDENTIAL_HEADER]: token } : {};
+}
+
+/** Synchronous compare-and-swap: an old response cannot replace a newer pairing. */
+export function acceptTvCredentialRenewal(deviceId, venueId, expectedToken, renewal) {
+  if (!expectedToken || !renewal?.token || renewal.device_id !== deviceId || String(renewal.venue_id) !== String(venueId)) return false;
+  const expiry = Date.parse(renewal.expires_at);
+  if (!Number.isFinite(expiry) || expiry <= Date.now()) return false;
+  const active = getTvCredential(null);
+  if (active && active.device_id !== deviceId) return false;
+  const current = getTvCredential(deviceId);
+  if (current ? current.token !== expectedToken || String(current.venue_id) !== String(venueId)
+    : getDeviceCredential(venueId, null) !== expectedToken) return false;
+  if (!setTvCredential({ ...current, ...renewal, source: current ? (current.source || 'tv_pair') : 'tv_short' })) return false;
+  if (getDeviceCredential(venueId, null) === expectedToken) storeDeviceCredential(venueId, renewal.token, renewal.expires_at);
+  return true;
+}
+
+/** Refusals affect only the exact credential attached to the refused request. */
+export function clearTvCredentialIfCurrent(deviceId, venueId, expectedToken) {
+  if (!expectedToken) return false;
+  const active = getTvCredential(null);
+  if (active && active.device_id !== deviceId) return false;
+  const current = getTvCredential(deviceId);
+  if (current ? current.token !== expectedToken || String(current.venue_id) !== String(venueId)
+    : getDeviceCredential(venueId, null) !== expectedToken) return false;
+  clearAllTvCredentials(deviceId, venueId);
+  return true;
 }
 
 /** Clear a stored TV credential (one device or all when `deviceId` is omitted). */
@@ -240,6 +289,44 @@ export function getTvCredentialHeaders(deviceId = null) {
   return entry?.token ? { [DEVICE_CREDENTIAL_HEADER]: entry.token } : {};
 }
 
+/**
+ * True when a stored TV credential's `expires_at` is still valid but falls
+ * within the proactive renewal window (default 30 days before expiry).
+ */
+export function shouldRenewTvCredential(expiresAt, now = Date.now(), windowMs = TV_RENEWAL_WINDOW_MS) {
+  if (!expiresAt) return false;
+  const expMs = typeof expiresAt === 'number' ? expiresAt : Date.parse(String(expiresAt));
+  if (!Number.isFinite(expMs) || expMs <= now) return false;
+  return expMs - now <= windowMs;
+}
+
+/** Compatibility for already-loaded clients; automatic renewal is heartbeat-owned. */
+export async function renewStoredTvCredential({ deviceId = null, venueId = null, now = Date.now(), windowMs = TV_RENEWAL_WINDOW_MS, fetchImpl = null } = {}) {
+  if (typeof window === 'undefined') return { renewed: false };
+  const send = typeof fetchImpl === 'function' ? fetchImpl : (...args) => fetch(...args);
+  const tvEntry = getTvCredential(deviceId) || getTvCredential(null);
+  let targetId = deviceId || tvEntry?.device_id;
+  let targetVenue = venueId || tvEntry?.venue_id;
+  if (!targetId || !targetVenue) {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem('commander_paired_tv_v1') || 'null');
+      targetId ||= saved?.device_id;
+      targetVenue ||= saved?.venue_id;
+    } catch { /* malformed legacy storage */ }
+  }
+  const entry = tvEntry || readAll()[slot(targetVenue, null)];
+  if (!targetId || !targetVenue || !entry?.token || !shouldRenewTvCredential(entry.expires_at, now, windowMs)) return { renewed: false };
+  try {
+    const response = await send('/api/commander/displays/renew-credential', { method: 'POST', headers: { 'Content-Type': 'application/json', [DEVICE_CREDENTIAL_HEADER]: entry.token }, body: JSON.stringify({ device_id: targetId }) });
+    if (!response?.ok) return { renewed: false, status: response?.status || 0 };
+    const json = await response.json().catch(() => null);
+    const data = json?.data;
+    if (!json?.success || !data?.device_credential || data.renewed === false) return { renewed: false };
+    const accepted = acceptTvCredentialRenewal(targetId, targetVenue, entry.token, { token: data.device_credential, device_id: data.device_id, venue_id: data.venue_id, expires_at: data.expires_at });
+    return accepted ? { renewed: true, kind: tvEntry ? 'tv' : 'kiosk', expires_at: data.expires_at } : { renewed: false, reason: 'credential_replaced' };
+  } catch { return { renewed: false }; }
+}
+
 function hasDeviceCredentialHeader(headers) {
   if (!headers) return false;
   if (typeof Headers !== 'undefined' && headers instanceof Headers) return headers.has(DEVICE_CREDENTIAL_HEADER);
@@ -276,6 +363,7 @@ export async function fetchWithTvCredential(url, opts, send) {
   let attachedToken = '';
   let attachedDeviceId = '';
   let attachedRoomVenueId = '';
+  let attachedSource = 'tv_short';
 
   if (!hasDeviceCredentialHeader(effectiveOpts.headers)) {
     let queryDeviceId = null;
@@ -289,6 +377,8 @@ export async function fetchWithTvCredential(url, opts, send) {
     if (tvCred && tvCred.token) {
       attachedToken = tvCred.token;
       attachedDeviceId = tvCred.device_id || '';
+      attachedRoomVenueId = tvCred.venue_id || '';
+      attachedSource = tvCred.source === 'tv_short' ? 'tv_short' : 'tv_pair';
       effectiveOpts = { ...effectiveOpts, headers: withDeviceCredentialHeader(effectiveOpts.headers, tvCred.token) };
     } else {
       // Fallback for Fire TVs paired via zero-typing /tv (stored as room-scoped kiosk credential).
@@ -314,19 +404,11 @@ export async function fetchWithTvCredential(url, opts, send) {
   if (attachedToken && response.status === 401 && typeof window !== 'undefined') {
     const body = await response.clone().json().catch(() => null);
     if (isDeviceCredentialRefusal(response.status, body)) {
-      const current = attachedDeviceId ? getTvCredential(attachedDeviceId) : null;
-      if (current && current.token === attachedToken) {
-        clearAllTvCredentials(attachedDeviceId, current.venue_id || null);
+      const venueId = attachedRoomVenueId;
+      if (clearTvCredentialIfCurrent(attachedDeviceId, venueId, attachedToken)) {
         try {
           window.dispatchEvent(new CustomEvent(TV_CREDENTIAL_REVOKED_EVENT, {
-            detail: { device_id: attachedDeviceId, source: 'tv_pair', code: body?.error?.code || 'DEVICE_CREDENTIAL_REVOKED' },
-          }));
-        } catch { /* CustomEvent unavailable */ }
-      } else if (attachedRoomVenueId && getDeviceCredential(attachedRoomVenueId, null) === attachedToken) {
-        clearAllTvCredentials(attachedDeviceId || null, attachedRoomVenueId);
-        try {
-          window.dispatchEvent(new CustomEvent(TV_CREDENTIAL_REVOKED_EVENT, {
-            detail: { device_id: attachedDeviceId, venue_id: attachedRoomVenueId, source: 'tv_short', code: body?.error?.code || 'DEVICE_CREDENTIAL_REVOKED' },
+            detail: { device_id: attachedDeviceId, venue_id: venueId, source: attachedSource, code: body?.error?.code || 'DEVICE_CREDENTIAL_REVOKED' },
           }));
         } catch { /* CustomEvent unavailable */ }
       }

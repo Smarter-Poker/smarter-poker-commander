@@ -151,6 +151,25 @@ describe('D-4 settings GET by role, A9/A11 interest list', () => {
     expect(saved.tc_config.vault_state).toEqual({ cash: 5000 });
   });
 
+  it('rejects oversized floor submissions without dropping games or truncating a label', async () => {
+    const { default: handler } = await import('../../pages/api/settings.js');
+    currentStaff = { id: 's3', venue_id: 3705, role: 'floor' };
+    const games = Array.from({ length: 60 }, (_, i) => `GAME ${i + 1}/2`);
+    games[0] = 'A'.repeat(60);
+    const save = async gameTypes => {
+      const res = mockRes();
+      await handler({ method: 'PUT', headers: {}, body: { desk_customization: { gameTypes } } }, res);
+      return res;
+    };
+    expect((await save(games)).statusCode).toBe(200);
+    for (const invalid of [[...games, 'EXTRA 1/2'], ['A'.repeat(61)]]) {
+      const res = await save(invalid);
+      expect(res.statusCode).toBe(400);
+      expect(res.body.success).toBe(false);
+      expect(db.row.desk_customization.gameTypes).toEqual(games);
+    }
+  });
+
   it('floor still may not change any other setting, and a dealer not even the list', async () => {
     const { default: handler } = await import('../../pages/api/settings.js');
     currentStaff = { id: 's3', venue_id: 3705, role: 'floor' };

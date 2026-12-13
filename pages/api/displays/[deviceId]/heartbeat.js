@@ -13,7 +13,7 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
-import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
+import { resolveFloorCaller, renewTvHeartbeatCredential } from '../../../../src/lib/commander/deviceCredential';
 import { isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { DISPLAY_SCREENS } from '../../../../src/lib/commander/displayRegistration';
@@ -160,8 +160,16 @@ export default async function handler(req, res) {
         stage_scale: body.stage_scale,
         rotation_deg: body.rotation_deg,
         overscan_pct: body.overscan_pct,
+        text_scale: body.text_scale,
         is_fire_tv: body.is_fire_tv,
         audio_unlocked: body.audio_unlocked,
+        fullscreen_recovery_required: body.fullscreen_recovery_required,
+        data_age_sec: body.data_age_sec,
+        last_error_code: body.last_error_code,
+        last_error_at: body.last_error_at,
+        lan_ip: body.lan_ip,
+        wifi_rssi: body.wifi_rssi,
+        native_app_version: body.native_app_version,
       }, now);
 
       const { data: rpcData, error } = await getSupabase().rpc('fn_commander_display_heartbeat_telemetry', {
@@ -200,8 +208,10 @@ export default async function handler(req, res) {
                 : null));
 
       // Minimum the screen needs - no config, no rotation settings.
+      const credentialRenewal = await renewTvHeartbeatCredential(req, caller, deviceId, getSupabase());
       return res.status(200).json({
         success: true,
+        ...(credentialRenewal ? { credential_renewal: credentialRenewal } : {}),
         timestamp: now,
         reload_requested_at: reloadRequestedAt,
       });

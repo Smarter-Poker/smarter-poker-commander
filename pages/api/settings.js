@@ -202,6 +202,25 @@ export function validateThemeConfig(raw) {
       return 'Dark Mode Start Time Must Be In HH:MM Format';
     }
   }
+  if (raw.night_dim !== undefined && typeof raw.night_dim !== 'boolean') {
+    return 'Night Shift Dimming Must Be True Or False';
+  }
+  return null;
+}
+
+export function validateMyThemePreference(raw) {
+  if (raw === null) return null;
+  if (typeof raw !== 'string') return 'Theme Preference Must Be Dark, Light, Auto, Or Null';
+  const v = raw.trim().toLowerCase();
+  if (v === 'dark' || v === 'light' || v === 'auto') return null;
+  return 'Theme Preference Must Be Dark, Light, Auto, Or Null';
+}
+
+export function themePrefSelfOnlyUpdate(updates) {
+  const keys = Object.keys(updates || {}).filter((k) => updates[k] !== undefined);
+  if (keys.length === 1 && keys[0] === 'my_theme_preference') {
+    return { preference: updates.my_theme_preference };
+  }
   return null;
 }
 
@@ -580,6 +599,9 @@ function hydrateExtendedSettings(row) {
     floor_role_permissions: normalizeFloorRolePermissions(ext.floor_role_permissions),
     theme_config: normalizeVenueThemeConfig(ext.theme_config),
     member_card_theme: String(ext.member_card_theme || '').trim().toLowerCase() === 'dark' ? 'dark' : 'light',
+    staff_theme_prefs: (custom.staff_theme_prefs && typeof custom.staff_theme_prefs === 'object' && !Array.isArray(custom.staff_theme_prefs))
+      ? custom.staff_theme_prefs
+      : {},
     staff_quiet_hours: normalizeStaffQuietHours(floorAlerts.staff_quiet_hours),
     owner_report_emails: Array.isArray(ext.owner_report_emails) ? ext.owner_report_emails : [],
     scheduled_reports: normalizeScheduledReports(ext.scheduled_reports),
@@ -612,22 +634,27 @@ export function settingsForRole(data, staff) {
   const myId = String(staff?.id || staff?.user_id || staff?.linked_user_id || '');
   const allQuiet = data?.staff_quiet_hours && typeof data.staff_quiet_hours === 'object' ? data.staff_quiet_hours : {};
   const myQuietHours = (myId && allQuiet[myId]) ? allQuiet[myId] : null;
+  const allThemePrefs = data?.staff_theme_prefs && typeof data.staff_theme_prefs === 'object' ? data.staff_theme_prefs : {};
+  const rawThemePref = (myId && typeof allThemePrefs[myId] === 'string') ? allThemePrefs[myId].trim().toLowerCase() : '';
+  const myThemePreference = (rawThemePref === 'dark' || rawThemePref === 'light' || rawThemePref === 'auto') ? rawThemePref : null;
   if (hasRole(staff, MANAGER_ROLES)) {
-    const out = { ...data, my_quiet_hours: myQuietHours };
+    const out = { ...data, my_quiet_hours: myQuietHours, my_theme_preference: myThemePreference };
+    delete out.staff_theme_prefs;
     if (out.desk_customization && typeof out.desk_customization === 'object') {
-      const { report_presets: _rp, ...desk } = out.desk_customization;
+      const { report_presets: _rp, staff_theme_prefs: _stp, ...desk } = out.desk_customization;
       out.desk_customization = desk;
     }
     return out;
   }
-  const out = { ...data, my_quiet_hours: myQuietHours };
+  const out = { ...data, my_quiet_hours: myQuietHours, my_theme_preference: myThemePreference };
+  delete out.staff_theme_prefs;
   for (const k of MANAGER_ONLY_SETTINGS_KEYS) delete out[k];
   out.staff_quiet_hours = myQuietHours ? { [myId]: myQuietHours } : {};
   if (out.desk_customization && typeof out.desk_customization === 'object') {
     // tc_config holds the vault state, chip fills, drop reconciliations and
     // player markers. report_presets is owned exclusively by /api/reports/presets.
     // Desk colours and the interest list stay.
-    const { tc_config: _tc, tax_payer: _tax, floor_alerts: rawFa, report_presets: _rp, ...desk } = out.desk_customization;
+    const { tc_config: _tc, tax_payer: _tax, floor_alerts: rawFa, report_presets: _rp, staff_theme_prefs: _stp, ...desk } = out.desk_customization;
     if (rawFa && typeof rawFa === 'object') {
       desk.floor_alerts = {
         sms_fallback_enabled: rawFa.sms_fallback_enabled === true,
@@ -642,9 +669,10 @@ export function settingsForRole(data, staff) {
     delete out.admin_pin;
     delete out.staff_quiet_hours;
     delete out.my_quiet_hours;
+    delete out.my_theme_preference;
     delete out.floor_role_permissions;
     if (out.desk_customization && typeof out.desk_customization === 'object') {
-      const { floor_alerts: _fa, ...tvDesk } = out.desk_customization;
+      const { floor_alerts: _fa, staff_theme_prefs: _stp, ...tvDesk } = out.desk_customization;
       out.desk_customization = tvDesk;
     }
   }
@@ -659,13 +687,22 @@ export function settingsForRole(data, staff) {
  * change.
  */
 export function interestListOnlyUpdate(updates) {
-  const keys = Object.keys(updates || {}).filter((k) => updates[k] !== undefined);
+  const keys = Object.keys(updates || {}).filter((k) => k !== 'expected_game_types' && updates[k] !== undefined);
   if (keys.length !== 1 || keys[0] !== 'desk_customization') return null;
   const desk = updates.desk_customization;
   if (!desk || typeof desk !== 'object' || !Array.isArray(desk.gameTypes)) return null;
   return [...new Set(desk.gameTypes
-    .map((g) => String(g || '').trim().slice(0, 60))
-    .filter(Boolean))].slice(0, 60);
+    .map((g) => String(g || '').trim())
+    .filter(Boolean))];
+}
+
+function interestListConflict(res, row) {
+  return res.status(409).json({
+    ...DESK_CONFLICT_BODY,
+    code: 'INTEREST_LIST_CHANGED',
+    error: 'The Game List Changed. Review The Current List And Try Again',
+    current_game_types: row?.desk_customization?.gameTypes || [],
+  });
 }
 
 function stableJson(value) {
@@ -702,13 +739,15 @@ export default async function handler(req, res) {
     let staff;
     let interestListOnly = null;
     let quietHoursOnly = null;
+    let themePrefOnly = null;
     if (req.method === 'GET') {
       staff = await guardStaffOrTvRead(req, res, getSupabase);
     } else if (req.method === 'PUT') {
       const bodyObj = req.body && typeof req.body === 'object' ? req.body : {};
       interestListOnly = interestListOnlyUpdate(bodyObj);
       quietHoursOnly = !interestListOnly ? quietHoursSelfOnlyUpdate(bodyObj) : null;
-      staff = (interestListOnly || quietHoursOnly) ? await guardStaff(req, res) : await guardManager(req, res);
+      themePrefOnly = (!interestListOnly && !quietHoursOnly) ? themePrefSelfOnlyUpdate(bodyObj) : null;
+      staff = (interestListOnly || quietHoursOnly || themePrefOnly) ? await guardStaff(req, res) : await guardManager(req, res);
       if (staff && interestListOnly && !hasRole(staff, WAITLIST_ROLES)) {
         return res.status(403).json({
           success: false,
@@ -817,10 +856,52 @@ export default async function handler(req, res) {
       }
 
       if (req.method === 'PUT') {
+        if (themePrefOnly) {
+          const prefErr = validateMyThemePreference(themePrefOnly.preference);
+          if (prefErr) {
+            return res.status(400).json({ success: false, error: prefErr });
+          }
+          const myId = String(staff.id || staff.user_id || staff.linked_user_id || '').trim();
+          if (!myId || !STAFF_KEY_RE.test(myId)) {
+            return res.status(403).json({ success: false, error: 'Staff Identity Required' });
+          }
+          const nextPref = themePrefOnly.preference === null
+            ? null
+            : String(themePrefOnly.preference).trim().toLowerCase();
+          const savedPref = await setDeskKey(supabase, {
+            venueId: staff.venue_id,
+            path: ['staff_theme_prefs', myId],
+            value: nextPref,
+            updatedBy: staff.id,
+          });
+          if (savedPref.error) {
+            return res.status(500).json({ success: false, error: 'Failed To Save Theme Preference' });
+          }
+          // Personal per-staff appearance preference never forces a room-wide settings push.
+          markNoVenueChange(res);
+          return res.status(200).json({
+            success: true,
+            data: { my_theme_preference: nextPref },
+          });
+        }
+
         let updates = req.body && typeof req.body === 'object' ? req.body : {};
+        const { expected_game_types: expectedGames, ...updateFields } = updates;
+        if (expectedGames !== undefined) {
+          if (!interestListOnly || !Array.isArray(expectedGames) || expectedGames.some(label => typeof label !== 'string')) {
+            return res.status(400).json({ success: false, error: 'Invalid Expected Game List' });
+          }
+          updates = updateFields;
+        }
         // Desk roles below manager change the interest list and nothing else;
         // desk colours and every other setting stay with owner/manager.
         if (interestListOnly && !hasRole(staff, MANAGER_ROLES)) {
+          if (interestListOnly.length > 60 || interestListOnly.some(label => label.length > 60)) {
+            return res.status(400).json({
+              success: false,
+              error: 'The Interest List Supports Up To 60 Games And 60 Characters Per Game',
+            });
+          }
           updates = { desk_customization: { gameTypes: interestListOnly } };
         }
 
@@ -880,6 +961,9 @@ export default async function handler(req, res) {
           return res.status(500).json({ success: false, error: 'Failed To Load Existing Settings' });
         }
 
+        if (expectedGames !== undefined && stableJson(expectedGames) !== stableJson(existingRow?.desk_customization?.gameTypes || [])) {
+          return interestListConflict(res, existingRow);
+        }
         const roomRefusal = restrictSettingsRoomOpening(filtered, existingRow);
         if (roomRefusal) return res.status(roomRefusal.status).json(roomRefusal.body);
 
@@ -1052,6 +1136,30 @@ export default async function handler(req, res) {
         if (deskPatches) {
           const stableObj = (v) => stableJson(v && typeof v === 'object' ? v : {});
           let currentReadRow = existingRow || null;
+          if (expectedGames !== undefined && stableJson(expectedGames) !== stableJson(deskPatches.incomingDeskColors.gameTypes)) {
+            // Compare the client's snapshot above, then pin that server read through the row-locked RPC.
+            if (currentReadRow && !currentReadRow.updated_at) {
+              const initialized = await supabase.from('commander_venue_settings')
+                .update({ updated_at: new Date().toISOString() }).eq('venue_id', staff.venue_id)
+                .is('updated_at', null).select('desk_customization, updated_at').maybeSingle();
+              if (initialized.error) return res.status(500).json({ success: false, error: 'Failed To Load Existing Settings' });
+              currentReadRow = initialized.data;
+            }
+            const canPatch = !existingRow || (currentReadRow?.updated_at &&
+              stableJson(expectedGames) === stableJson(currentReadRow.desk_customization?.gameTypes || []));
+            const saved = canPatch ? await patchDeskKeyIfUnchanged(supabase, {
+              venueId: staff.venue_id, readRow: currentReadRow, path: ['gameTypes'],
+              value: deskPatches.incomingDeskColors.gameTypes, updatedBy: staff.id,
+            }) : { conflict: true };
+            if (saved.conflict) {
+              const fresh = await supabase.from('commander_venue_settings')
+                .select('desk_customization').eq('venue_id', staff.venue_id).maybeSingle();
+              if (fresh.error) return res.status(500).json({ success: false, error: 'Failed To Load Existing Settings' });
+              return interestListConflict(res, fresh.data);
+            }
+            if (saved.error) return res.status(500).json({ success: false, error: 'Failed To Upsert Settings' });
+            currentReadRow = { updated_at: saved.updated_at };
+          }
           if (stableObj(deskPatches.currentDesk.tc_config) !== stableObj(deskPatches.nextTcConfig)) {
             const saved = await patchDeskKeyIfUnchanged(supabase, {
               venueId: staff.venue_id,
@@ -1078,6 +1186,7 @@ export default async function handler(req, res) {
             if (saved.error) return res.status(500).json({ success: false, error: 'Failed To Upsert Settings' });
           }
           for (const [key, value] of Object.entries(deskPatches.incomingDeskColors)) {
+            if (expectedGames !== undefined && key === 'gameTypes') continue;
             if (!key || stableJson(deskPatches.currentDesk[key]) === stableJson(value)) continue;
             const saved = await setDeskKey(supabase, { venueId: staff.venue_id, path: [key], value, updatedBy: staff.id });
             if (saved.error) return res.status(500).json({ success: false, error: 'Failed To Upsert Settings' });

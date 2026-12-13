@@ -270,16 +270,17 @@ export function WaitlistAddGameModal({
   onClose,
 }) {
   return (
-    <div onClick={onClose} style={overlayStyle}>
+    <div onClick={busy ? undefined : onClose} style={overlayStyle}>
       <div onClick={(e) => e.stopPropagation()} style={{ ...modalStyle(c), maxWidth: '400px' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
           <h3 style={{ fontSize: '18px', fontWeight: 700, color: c.accentColor, margin: 0 }}>Add Game / Interest List</h3>
-          <button type="button" onClick={onClose} aria-label="Close Add Game Modal" style={modalCloseStyle(c)}><X size={16} /></button>
+          <button type="button" disabled={busy} onClick={onClose} aria-label="Close Add Game Modal" style={modalCloseStyle(c)}><X size={16} /></button>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <div>
             <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Game Type</label>
             <input
+              disabled={busy}
               value={newGameType}
               onChange={(e) => setNewGameType(e.target.value)}
               placeholder="NLH, PLO, Etc."
@@ -290,6 +291,7 @@ export function WaitlistAddGameModal({
           <div>
             <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Stakes</label>
             <input
+              disabled={busy}
               value={newGameStakes}
               onChange={(e) => setNewGameStakes(e.target.value)}
               placeholder="$1/$3, $2/$5, Etc."
@@ -299,6 +301,7 @@ export function WaitlistAddGameModal({
           <div>
             <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Table Number (Optional)</label>
             <input
+              disabled={busy}
               value={newGameTable}
               onChange={(e) => setNewGameTable(e.target.value)}
               placeholder="Table Number"
@@ -308,7 +311,7 @@ export function WaitlistAddGameModal({
             />
           </div>
           <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
-            <button type="button" onClick={onClose} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: '#132A42', color: '#F2F7FF', border: `1px solid ${c.borderColor}` }}>Cancel</button>
+            <button type="button" disabled={busy} onClick={onClose} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: '#132A42', color: '#F2F7FF', border: `1px solid ${c.borderColor}` }}>Cancel</button>
             <button type="button" onClick={onSubmit} disabled={busy || !newGameType.trim() || !newGameStakes.trim()} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: c.accentColor, color: '#040D18', fontWeight: 800, opacity: (!newGameType.trim() || !newGameStakes.trim()) ? 0.5 : 1 }}>Add Game</button>
           </div>
         </div>

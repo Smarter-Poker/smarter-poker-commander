@@ -15,7 +15,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import {
-  Loader2, Users, UserPlus, ArrowLeft, ArrowRight, ArrowRightLeft,
+  Loader2, Users, ArrowRight, ArrowRightLeft,
   MessageSquare, Phone, Plus, CheckCircle,
   Search, Clock, AlertTriangle, RefreshCw,
 } from 'lucide-react';
@@ -31,7 +31,7 @@ import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { cashWaitlistProjection } from '../../../src/lib/commander/cashWaitlist';
-import { parseGameLabel, deskGameAvailability, gameLabelFromParts } from '../../../src/lib/commander/waitlistGameChoices';
+import { parseGameLabel, deskGameAvailability, gameLabelFromParts, choiceKey } from '../../../src/lib/commander/waitlistGameChoices';
 import { usePublicWaitlistDetails } from '../../../src/hooks/usePublicWaitlistAccess';
 import { apiData, readJson } from '../../../src/lib/commander/apiShape';
 import { isSamePlayer } from '../../../src/lib/commander/playerIdentity';
@@ -206,7 +206,6 @@ export default function WaitlistDesk() {
   const [selectedGame, setSelectedGame] = useState('');
   const [showMore, setShowMore] = useState(false);
   const [showAudio, setShowAudio] = useState(false);
-  const [preferenceCount, setPreferenceCount] = useState(null);
   const [showSettings, setShowSettings] = useState(false);
   const [custom, setCustom] = useState(DEFAULT_CUSTOM);
   const [holdMinutes, setHoldMinutes] = useState(null);
@@ -230,6 +229,7 @@ export default function WaitlistDesk() {
   const moveLoadingRef = useRef(null);
   const renameGameRef = useRef(false);
   const addGameRef = useRef(false);
+  const addPlayerBusyRef = useRef(false);
   const removeGameRef = useRef(false);
   const setDeskActionLock = useCallback((val) => {
     actionLockRef.current = val;
@@ -320,23 +320,43 @@ export default function WaitlistDesk() {
     return () => controller.abort();
   }, [router]);
 
-  const saveCustomization = async (newCustom) => {
+  const saveCustomization = async (newCustom, changedSettings = newCustom) => {
     if (!club.current()) {
       setToast({ type: 'error', text: CLUB_CHANGED });
       return false;
     }
     try {
+      const baseline = initialCustomRef.current || custom;
+      const deskChanges = { ...changedSettings };
+      const expectedGames = baseline.gameTypes || [];
+      if (initialCustomRef.current && JSON.stringify(deskChanges.gameTypes) === JSON.stringify(expectedGames)) {
+        delete deskChanges.gameTypes;
+      }
       const res = await commanderFetch('/api/commander/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ desk_customization: newCustom })
+        body: JSON.stringify({ desk_customization: deskChanges,
+          ...(Array.isArray(deskChanges.gameTypes) ? { expected_game_types: expectedGames } : {}),
+        })
       });
       const json = await res.json().catch(() => ({}));
+      if (!club.current()) {
+        setToast({ type: 'error', text: CLUB_CHANGED });
+        return false;
+      }
       if (!res.ok || !json.success) {
+        if (res.status === 409 && json.code === 'INTEREST_LIST_CHANGED' && Array.isArray(json.current_game_types)) {
+          setCustom({ ...baseline, gameTypes: json.current_game_types });
+          if (initialCustomRef.current) {
+            initialCustomRef.current = null;
+            setShowSettings(false);
+          }
+        }
         setToast({ type: 'error', text: extractApiError(json, 'Failed To Save Customization') });
         return false;
       }
-      setCustom(newCustom);
+      const savedGames = apiData(json).desk_customization?.gameTypes;
+      setCustom(Array.isArray(savedGames) ? { ...newCustom, gameTypes: savedGames } : newCustom);
       return true;
     } catch (err) {
       console.warn('Failed to save customization:', err);
@@ -409,6 +429,9 @@ export default function WaitlistDesk() {
         setSeatModal(null);
         setSelectedPlayer(null);
         setShowAddWalkIn(false);
+        setHoldMinutes(null);
+        setSmsStatus(null);
+        return;
       } else if (wlRes?.ok && wlJson.success) {
         setAccessDenied(false);
       }
@@ -425,15 +448,20 @@ export default function WaitlistDesk() {
       }
 
       if (wlJson.success) setCashGames(Array.isArray(wlJson.cash_games) ? wlJson.cash_games : []);
-      if (tabJson.success) {
+      if ([401, 403].includes(tabRes?.status)) {
+        setTables([]);
+        setSeatModal(null);
+      } else if (tabRes?.ok && tabJson.success) {
         const tabPayload = apiData(tabJson);
         const nextTables = Array.isArray(tabPayload.tables)
           ? tabPayload.tables
           : (Array.isArray(tabJson.data) ? tabJson.data : []);
         setTables(nextTables);
       }
-      if (mmJson.success && mmJson.data) {
-        setMustMoveData(mmJson.data);
+      if ([401, 403].includes(mmRes?.status)) {
+        setMustMoveData(null);
+      } else if (mmRes?.ok && mmJson.success) {
+        setMustMoveData(mmJson.data || null);
       }
       if (wlJson.success) {
         const entries = Array.isArray(wlJson.data) ? wlJson.data : [];
@@ -502,6 +530,7 @@ export default function WaitlistDesk() {
     const onKeyDown = (e) => {
       const tag = (e.target?.tagName || '').toLowerCase();
       if (e.key === 'Escape') {
+        if (addPlayerBusyRef.current || addGameRef.current) return;
         setSeatModal(null);
         setShowAddWalkIn(false);
         setShowAddGame(false);
@@ -976,6 +1005,8 @@ export default function WaitlistDesk() {
     return results;
   };
 
+  const saveInterestGames = gameTypes => saveCustomization({ ...custom, gameTypes }, { gameTypes });
+
   // ── RENAME GAME (P0-6: updates BOTH waitlist rows AND custom.gameTypes, surfacing any PATCH failure) ──
   const handleRenameGame = async () => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
@@ -986,7 +1017,7 @@ export default function WaitlistDesk() {
     if (!newGameType || !newStakes) return;
 
     const { gameType: oldGameType, stakes: oldStakes } = parseGameLabel(oldLabel);
-    const newLabel = `${newGameType} ${newStakes}`;
+    const newLabel = gameLabelFromParts(newGameType, newStakes);
 
     if (newGameType === oldGameType && normStakes(newStakes) === normStakes(oldStakes) && newStakes === oldStakes) {
       setEditGame(null);
@@ -1023,15 +1054,26 @@ export default function WaitlistDesk() {
 
       // Update custom.gameTypes so old empty column does NOT stay orphaned
       if (Array.isArray(custom.gameTypes) && custom.gameTypes.length > 0) {
-        const replaced = custom.gameTypes.map(lbl => lbl === oldLabel ? newLabel : lbl);
-        const deduped = [...new Set(replaced)];
-        if (!await saveCustomization({ ...custom, gameTypes: deduped })) { await fetchData(); return; }
+        const oldKey = choiceKey(oldLabel);
+        const newKey = choiceKey(newLabel);
+        const gameTypes = [];
+        let includedNewLabel = false;
+        for (const label of custom.gameTypes) {
+          const key = choiceKey(label);
+          if (key === oldKey || key === newKey) {
+            if (!includedNewLabel) gameTypes.push(newLabel);
+            includedNewLabel = true;
+          } else {
+            gameTypes.push(label);
+          }
+        }
+        if (!await saveInterestGames(gameTypes)) { await fetchData(); return; }
       }
 
       setEditGame(null);
       await fetchData();
       broadcastChange('waitlist');
-      showBanner('sent', `Renamed ${oldLabel} To ${newLabel}`);
+      showBanner('sent', `Renamed ${oldLabel.replace('::', ' ')} To ${newLabel.replace('::', ' ')}`);
     } catch (err) {
       console.warn('Rename game error:', err);
       setToast({ type: 'error', text: 'Action Failed: Rename Game. Please Try Again.' });
@@ -1047,7 +1089,7 @@ export default function WaitlistDesk() {
     const st = (newGameStakes || '').trim();
     const tn = (newGameTable || '').trim();
     if (!gt || !st) return;
-    const label = `${gt} ${st}`;
+    const label = gameLabelFromParts(gt, st);
 
     if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
     const tableNumber = Number(tn);
@@ -1057,7 +1099,8 @@ export default function WaitlistDesk() {
     addGameRef.current = true;
     try {
       const gameTypes = custom.gameTypes || [];
-      if (!gameTypes.includes(label) && !await saveCustomization({ ...custom, gameTypes: [...gameTypes, label] })) return;
+      const key = choiceKey(label);
+      if (!gameTypes.some(existing => choiceKey(existing) === key) && !await saveInterestGames([...gameTypes, label])) return;
 
       if (tn) {
         try {
@@ -1114,7 +1157,8 @@ export default function WaitlistDesk() {
       setNewGameStakes('');
       setNewGameTable('');
       setShowAddGame(false);
-      showBanner('sent', tn ? `${label} Started At Table ${tn}` : `${label} Added To Board`);
+      const displayLabel = label.replace('::', ' ');
+      showBanner('sent', tn ? `${displayLabel} Started At Table ${tn}` : `${displayLabel} Added To Board`);
       broadcastChange('waitlist');
       broadcastChange('tables');
     } finally {
@@ -1151,8 +1195,9 @@ export default function WaitlistDesk() {
             await fetchData();
             return;
           }
-          const updatedGameTypes = (custom.gameTypes || []).filter(g => g !== gameLabel);
-          if (!await saveCustomization({ ...custom, gameTypes: updatedGameTypes })) { await fetchData(); return; }
+          const key = choiceKey(gameLabel);
+          const updatedGameTypes = (custom.gameTypes || []).filter(label => choiceKey(label) !== key);
+          if (!await saveInterestGames(updatedGameTypes)) { await fetchData(); return; }
           setEditGame(null);
           await fetchData();
           broadcastChange('waitlist');
@@ -1388,18 +1433,16 @@ export default function WaitlistDesk() {
         />
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '4px 12px', padding: '8px 16px', borderBottom: `2px solid ${c.borderColor}44`, background: c.cardBgColor }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: '0 1 auto', minWidth: 0 }}>
-            <button type="button" onClick={() => router.back()} aria-label="Go Back" style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '6px', display: 'flex', alignItems: 'center' }}>
-              <ArrowLeft size={18} color={accentText} />
-            </button>
             {c.logoUrl && <img src={c.logoUrl} alt="Club Logo" style={{ height: '56px', width: 'auto', borderRadius: '6px', objectFit: 'contain' }} loading="lazy" />}
             <span style={{ fontSize: '20px', fontWeight: 700, color: accentText, letterSpacing: '0.5px', textTransform: 'uppercase', maxWidth: 'min(240px, 46vw)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {venueName || 'Poker Room'}
             </span>
           </div>
           <span className="wl-sync" role="status">
-            {!online ? 'Offline' : loadError || stale ? 'Updates Paused' : sync.status === 'live' ? 'Live' : 'Reconnecting'}
-            {updatedAt && <> · Last Update <time dateTime={updatedAt}>{roomTime(updatedAt)}</time></>}
-            {' · '}{publicAccess === 'join' ? 'Players Can Join Online' : publicAccess === 'view' ? 'Players Can View Online' : 'Join At Desk'}
+            {(!online || loadError || stale || sync.status !== 'live') && (
+              <>{!online ? 'Offline' : loadError || stale ? 'Updates Paused' : 'Reconnecting'} · </>
+            )}
+            {publicAccess === 'join' ? 'Players Can Join Online' : publicAccess === 'view' ? 'Players Can View Online' : 'Join At Desk'}
           </span>
           <span className="wl-summary">{totalWaiting} Waiting · {totalCalled} Called · {allGames.length} Games</span>
         </div>
@@ -1410,11 +1453,9 @@ export default function WaitlistDesk() {
             <input ref={searchInputRef} type="search" aria-label="Search Waitlist Players"
               placeholder="Search All Games By Name Or Phone" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
           </label>
-          <select aria-label="Source Filter" disabled={Boolean(searchLower)} value={searchLower ? 'all' : sourceFilter} onChange={e => setSourceFilter(e.target.value)}>
-            {SOURCE_FILTERS.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
-          </select>
-          <button className="wl-primary" type="button" onClick={() => openAddPlayer()}><UserPlus size={16} />Add Player</button>
-          <button type="button" onClick={() => setShowTableChanges(true)}><ArrowRightLeft size={16} />Table Changes{preferenceCount !== null && ` (${tableChangeEntries.length + preferenceCount})`}</button>
+          <button className="wl-primary" type="button" onClick={() => setShowAddGame(true)}>Add Game <Plus size={16} aria-hidden="true" /></button>
+          <button className="wl-primary" type="button" onClick={() => openAddPlayer()}>Add Player <Plus size={16} aria-hidden="true" /></button>
+          <button className="wl-primary" type="button" onClick={() => setShowTableChanges(true)}>Table Change <Plus size={16} aria-hidden="true" /></button>
           <button type="button" aria-expanded={showMore} aria-controls="wl-tools" onClick={() => setShowMore(v => !v)}>More</button>
         </div>
         {showMore && (
@@ -1425,7 +1466,6 @@ export default function WaitlistDesk() {
               ['History', () => setShowHistory(true)],
               ['Fairness Audit', () => setShowFairnessAudit(true)],
               ['Announcements & Audio', () => setShowAudio(v => !v)],
-              ['Add Game', () => setShowAddGame(true)],
               ['Desk Settings', () => { initialCustomRef.current = custom; setShowSettings(true); }],
             ].map(([label, open]) => (
               <button type="button" key={label} onClick={() => { setShowMore(false); open(); }}>{label}</button>
@@ -1519,7 +1559,6 @@ export default function WaitlistDesk() {
             <p style={{ color: `${c.textColor}88`, marginTop: '12px', fontSize: '16px', fontWeight: 600 }}>
               {loadError ? 'Game List Unavailable' : filtering ? 'No Players Match This Filter' : 'No Games Yet'}
             </p>
-            {!loadError && !filtering && <button type="button" className="wl-close" onClick={() => setShowAddGame(true)}>Add Game</button>}
           </div>
         ) : (
           <div>
@@ -1868,11 +1907,21 @@ export default function WaitlistDesk() {
               requestAnimationFrame(() => document.getElementById(`wl-entry-${entry.id}`)?.scrollIntoView({ block: 'center' }));
             }}
             onClose={() => setShowAddWalkIn(false)}
-            activeTables={activeTables}
+            boardGames={Object.keys(waitlistByGame)}
+            excludedGameKeys={cashProjection.excludedGameKeys}
+            submittingRef={addPlayerBusyRef}
             venueGameTypes={venueGameTypes}
             custom={custom}
             defaultGame={addGameType}
             defaultSource={addDefaultSource}
+            deskFilter={
+              <label className="wl-desk-filter">
+                Source Filter
+                <select aria-label="Source Filter" disabled={Boolean(searchLower)} value={searchLower ? 'all' : sourceFilter} onChange={e => setSourceFilter(e.target.value)}>
+                  {SOURCE_FILTERS.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
+                </select>
+              </label>
+            }
           />
         )}
 
@@ -1929,7 +1978,7 @@ export default function WaitlistDesk() {
             onReorder={(entry, dir) => handleReorder(entry, dir, tableChangeEntries)}
           >
             <TableChangeBoardPanel venueId={venueId} tables={tables} nowMs={nowMs}
-              onCountChange={setPreferenceCount} onToast={setToast} onRefresh={() => fetchData()} />
+              onToast={setToast} onRefresh={() => fetchData()} />
           </TableChangeDrawer>
         </div>
 
@@ -1995,32 +2044,33 @@ export default function WaitlistDesk() {
       <InlineStyle css={`
         .wl-desk { min-width:0; }
         .wl-dialogs { position:relative; z-index:1101; }
-        .wl-summary,.wl-count { font-size:14px; font-weight:700; color:#d7e6f3; }
+        .wl-summary,.wl-count { font-size:14px; font-weight:700; color:var(--sd-silver, #d7e6f3); }
         .wl-toolbar,.wl-tools,.wl-game-selector,.wl-row-actions,.wl-card-heading { display:flex; align-items:center; gap:8px; }
-        .wl-toolbar,.wl-tools { padding:10px 16px; background:#091827; flex-wrap:wrap; }
-        .wl-tools { border-top:1px solid #324a61; }
+        .wl-toolbar,.wl-tools { padding:10px 16px; background:var(--sd-surface, #091827); flex-wrap:wrap; }
+        .wl-tools { border-top:1px solid var(--sd-border, #324a61); }
         .wl-toolbar button,.wl-tools button,.wl-toolbar select,.wl-game-selector select,.wl-row-actions button,.wl-game-add,.wl-close {
           display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:40px; padding:7px 12px;
-          color:#eaf6ff; background:#11283e; border:1px solid #49657c; border-radius:6px; font:inherit; font-size:14px; font-weight:650; cursor:pointer;
+          color:var(--sd-text, #eaf6ff); background:var(--sd-surface-elevated, #11283e); border:1px solid var(--sd-line, #49657c); border-radius:6px; font:inherit; font-size:14px; font-weight:650; cursor:pointer;
         }
         .wl-toolbar .wl-primary,.wl-row-actions .wl-next { background:#1054ae; border-color:#46627d; color:white; }
         .wl-desk button:disabled { opacity:.6; }
-        .wl-desk :focus-visible { outline:2px solid #f2f7ff; outline-offset:2px; }
-        .wl-search { display:flex; align-items:center; gap:8px; flex:1 1 180px; max-width:440px; min-width:0; padding:0 12px; background:#101f30; border:1px solid #49657c; border-radius:6px; color:#b5d6ef; }
-        .wl-search input { min-width:0; width:100%; min-height:38px; color:#edf7ff; background:transparent; border:0; font:inherit; font-size:14px; }
+        .wl-desk :focus-visible { outline:2px solid var(--sd-focus-ring, #1054ae); outline-offset:2px; }
+        .wl-search { display:flex; align-items:center; gap:8px; flex:1 1 180px; max-width:440px; min-width:0; padding:0 12px; background:var(--sd-field-bg, #101f30); border:1px solid var(--sd-line, #49657c); border-radius:6px; color:var(--sd-silver, #b5d6ef); }
+        .wl-search input { min-width:0; width:100%; min-height:38px; color:var(--sd-text, #edf7ff); background:transparent; border:0; font:inherit; font-size:14px; }
         .wl-games { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:start; gap:12px; padding:12px 16px; }
         .wl-card { border:1px solid; border-radius:8px; overflow:hidden; }
         .wl-game { min-width:0; display:grid; gap:6px; }
         .wl-card-heading { padding:8px 10px; flex-wrap:wrap; }
         .wl-game-title { margin-right:auto; padding:0; border:0; background:transparent; color:white; font:inherit; font-size:clamp(18px,2vw,24px); font-weight:800; cursor:pointer; }
         .wl-count { color:white; }
-        .wl-call-receipt { display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap; width:100%; font-size:12px; color:#c5dcef; }
-        .wl-call-receipt button { cursor:pointer; color:#eaf6ff; padding:4px 9px; background:#11283e; border:1px solid #49657c; border-radius:5px; }
-        .wl-sync { font-size:12px; color:#b8cfe1; }
-        .wl-signup-result { display:grid; gap:8px; margin-top:14px; border-top:1px solid #49657c; padding-top:12px; }
-        .wl-signup-result button,.wl-signup-submit { border:1px solid #6e93b8; color:#f1f7ff; background:#173451; padding:9px 12px; border-radius:6px; cursor:pointer; }
-        .wl-signup-submit { width:100%; display:flex; align-items:center; justify-content:center; gap:8px; margin-top:14px; font-weight:700; min-height:44px; background:#1054ae; }
-        .wl-game-add { min-width:38px; padding:5px; background:#113859; }
+        .wl-call-receipt { display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap; width:100%; font-size:12px; color:var(--sd-silver, #c5dcef); }
+        .wl-call-receipt button { cursor:pointer; color:var(--sd-text, #eaf6ff); padding:4px 9px; background:var(--sd-surface-elevated, #11283e); border:1px solid var(--sd-line, #49657c); border-radius:5px; }
+        .wl-desk-filter { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; }
+        .wl-sync { font-size:12px; color:var(--sd-silver, #b8cfe1); }
+        .wl-signup-result { display:grid; gap:8px; margin-top:14px; border-top:1px solid var(--sd-border, #49657c); padding-top:12px; }
+        .wl-signup-result button,.wl-signup-submit { border:1px solid var(--sd-line, #6e93b8); color:var(--sd-text, #f1f7ff); background:var(--sd-surface-elevated, #173451); padding:9px 12px; border-radius:6px; cursor:pointer; }
+        .wl-signup-submit { width:100%; display:flex; align-items:center; justify-content:center; gap:8px; margin-top:14px; font-weight:700; min-height:44px; background:#1054ae; color:white; }
+        .wl-game-add { min-width:38px; padding:5px; background:var(--sd-surface-elevated, #113859); }
         .wl-row-actions { gap:4px; }
         .wl-row-actions button { min-height:36px; padding:5px 9px; }
         .wl-game-selector { display:none; }

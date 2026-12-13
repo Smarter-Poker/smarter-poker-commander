@@ -239,6 +239,11 @@ async function setupMembersScannerFixture(
           },
         });
       }
+      if (path === '/members/identify' && route.request().method() === 'POST') {
+        const scan = route.request().postDataJSON();
+        const member = rows.find(row => row.id_number === scan.id_number) || null;
+        return route.fulfill({ headers, json: { success: true, data: { member } } });
+      }
       if (path === '/members' && route.request().method() === 'POST') {
         const body = (route.request().postDataJSON?.() || {}) as Record<string, unknown>;
         createdMembers.push(body);
@@ -394,6 +399,7 @@ test('Web Serial scanner connects in AddMemberModal, fills PDF417 fields, flags 
   // Close Add Member; shared port stays open (zero Port Is Busy on reopen)
   await dialog.getByRole('button', { name: 'Close Add Member' }).click();
   await expect(page.getByRole('heading', { name: 'New Club Member' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'More Tools' }).click();
   await expect(page.getByRole('button', { name: 'ID Scanner Connected' })).toContainText('Scanner Ready');
 
   await page.getByRole('button', { name: 'Add Member' }).click();
@@ -496,6 +502,7 @@ test('E-Seek M280v2 WebUSB flatbed connects, hides wedge box, scans on button cl
 
   // Close Add Member -> Members toolbar shows "Scan Flatbed" + "Scanner Ready"
   await dialog.getByRole('button', { name: 'Close Add Member' }).click();
+  await page.getByRole('button', { name: 'More Tools' }).click();
   await expect(page.getByRole('button', { name: 'Scan Flatbed' })).toBeVisible();
 
   // Press the physical button on the M280v2 housing -> auto-scans and opens AddMemberModal pre-filled!
@@ -517,6 +524,7 @@ test('Members toolbar ID Scanner connects, opens existing member on MagStripe sw
   await page.setViewportSize({ width: 1280, height: 844 });
   await page.goto('/commander/members');
 
+  await page.getByRole('button', { name: 'More Tools' }).click();
   const toolbarBtn = page.getByRole('button', { name: 'Connect USB ID Scanner' });
   await expect(toolbarBtn).toContainText('ID Scanner');
   await toolbarBtn.click();
@@ -534,6 +542,16 @@ test('Members toolbar ID Scanner connects, opens existing member on MagStripe sw
   // Close detail panel and scan a brand-new player -> opens AddMemberModal pre-filled
   await detailHeading.locator('..').getByRole('button').last().click();
   await expect(detailHeading).toHaveCount(0);
+  // An unsuccessful lookup must never open a registration for an existing member.
+  await page.route('**/api/commander/members/identify', route => route.fulfill({
+    status: 503, json: { success: false, error: 'Member Lookup Unavailable' },
+  }), { times: 1 });
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __mockScannerEmit: (s: string) => void }).__mockScannerEmit;
+    emit('%NVLAS VEGAS^VARGAS$ELENA^777 STRIP BLVD?;636049554433=300919890912?\r');
+  });
+  await expect(page.getByText('Member Lookup Unavailable')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'New Club Member' })).toHaveCount(0);
 
   await page.evaluate(() => {
     const emit = (window as unknown as { __mockScannerEmit: (s: string) => void }).__mockScannerEmit;
@@ -546,11 +564,34 @@ test('Members toolbar ID Scanner connects, opens existing member on MagStripe sw
   await expect(dialog.locator('input[placeholder="DL12345678"]')).toHaveValue('TX998877');
 });
 
+test('one card typed into Members search sends one visit for Enter and auto-snap combined', async ({ page, context, baseURL }) => {
+  await setupMembersScannerFixture(context, baseURL);
+  const posts: string[] = [];
+  let finishScan!: () => void;
+  const pending = new Promise<void>(resolve => { finishScan = resolve; });
+  await page.route('**/api/commander/members/scan', async route => {
+    posts.push(route.request().postDataJSON().qr_code);
+    await pending;
+    await route.fulfill({ status: 503, json: { success: false, error: 'Visit Unconfirmed' } });
+  });
+  await page.goto('/commander/members');
+  const input = page.getByPlaceholder(/^Search By Name/i);
+  await input.fill('CMD-12-CARD123');
+  // Allow idle detection to dispatch first, then introduce two Enter events while its response is pending.
+  await expect.poll(() => posts.length).toBe(1);
+  await input.press('Enter');
+  await input.press('Enter');
+  finishScan();
+  await expect(page.getByText('Visit Unconfirmed')).toBeVisible();
+  expect(posts).toEqual(['CMD-12-CARD123']);
+});
+
 test('Unsupported browser (Safari/iPad) falls back cleanly to Keyboard-Wedge scanner box', async ({ page, context, baseURL }) => {
   await setupMembersScannerFixture(context, baseURL, { withWebSerial: false });
   await page.setViewportSize({ width: 1280, height: 844 });
   await page.goto('/commander/members');
 
+  await page.getByRole('button', { name: 'More Tools' }).click();
   await page.getByRole('button', { name: 'Connect USB ID Scanner' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText(/Require Chrome Or Edge On Mac Or Windows/i)).toBeVisible();

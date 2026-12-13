@@ -26,6 +26,7 @@ export const TV_PORTRAIT_REF = Object.freeze({ width: 1080, height: 1920 });
 export const TV_ROTATIONS = Object.freeze([0, 90, 270]);
 export const TV_OVERSCAN_STEPS = Object.freeze([0, 1, 2, 2.5, 3, 4, 5]);
 export const TV_REMOTE_FONT_SCALES = Object.freeze([1, 1.12, 1.25]);
+export const TV_TEXT_SCALE_PCTS = Object.freeze([100, 112, 125]);
 
 export const TV_VIEWPORT_ROUTES = Object.freeze([
   '/tv',
@@ -110,6 +111,20 @@ export function normalizeOverscanPct(value) {
   if (!Number.isFinite(n) || n <= 0) return 0;
   const clamped = Math.min(5, Math.max(0, n));
   return Math.round(clamped * 2) / 2;
+}
+
+/**
+ * Normalize readability text scale to approved percentages (100, 112, 125).
+ * Accepts either percentage (100/112/125) or CSS multiplier (1/1.12/1.25).
+ */
+export function normalizeTvTextScale(value) {
+  const raw = Array.isArray(value) ? value[0] : value;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 100;
+  const pct = n > 0 && n <= 2 ? Math.round(n * 100) : Math.round(n);
+  if (pct >= 120) return 125;
+  if (pct >= 106) return 112;
+  return 100;
 }
 
 /**
