@@ -1,4 +1,5 @@
-/** Commander transactional SMS. Prelude Verify remains the separate OTP owner. */
+/** Commander purpose-scoped SMS. Prelude Verify remains the separate OTP owner. */
+import { hasRecordedMarketingSmsConsent } from './marketingSmsConsent';
 import { recordPreludeSuppression } from './preludeSuppression';
 
 async function suppressedNumber(phone, options, env) {
@@ -25,6 +26,16 @@ export function isSmsConfigured(env = process.env) {
   return Boolean(String(env.PRELUDE_API_KEY || '').trim() && String(env.PRELUDE_NOTIFY_TEMPLATE_ID || '').trim() && String(env.PRELUDE_WEBHOOK_PUBLIC_KEY || '').trim());
 }
 
+/** Category is selected by the separately approved provider template. */
+export function smsPurposeBlockReason(purpose = 'transactional', env = process.env, consent = {}) {
+  if (purpose === 'transactional') return null;
+  if (purpose !== 'marketing') return 'Unsupported SMS Purpose';
+  const template = String(env.PRELUDE_NOTIFY_MARKETING_TEMPLATE_ID || '').trim();
+  if (!template || template === String(env.PRELUDE_NOTIFY_TEMPLATE_ID || '').trim()) return 'Distinct Prelude Marketing Template Is Not Configured';
+  if (!hasRecordedMarketingSmsConsent(consent.preferences, consent)) return 'Marketing SMS Consent Not Recorded';
+  return null;
+}
+
 export function formatPhoneNumber(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
   const value = digits.length === 10 ? '+1' + digits : '+' + digits;
@@ -34,6 +45,8 @@ export function formatPhoneNumber(phone) {
 /** Accepted by the provider is distinct from delivery. Unknown acknowledgments must not be resent blindly. */
 export async function sendSMS(to, body, options = {}) {
   const env = options.env || process.env;
+  const purposeError = smsPurposeBlockReason(options.purpose, env, { preferences: options.marketingPreferences, phone: to, playerId: options.playerId, venueId: options.venueId });
+  if (purposeError) return { success: false, status: 'failed', reason: purposeError, retryable: false };
   const phone = formatPhoneNumber(to);
   if (!phone) return { success: false, status: 'failed', reason: 'Invalid Phone Number', retryable: false };
   if (!isSmsConfigured(env)) return { success: false, status: 'failed', reason: 'Prelude Notify Is Not Configured', retryable: true };
@@ -45,7 +58,7 @@ export async function sendSMS(to, body, options = {}) {
     const response = await fetchImpl('https://api.prelude.dev/v2/notify', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + String(env.PRELUDE_API_KEY).trim(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ template_id: String(env.PRELUDE_NOTIFY_TEMPLATE_ID).trim(), to: phone,
+      body: JSON.stringify({ template_id: String(options.purpose === 'marketing' ? env.PRELUDE_NOTIFY_MARKETING_TEMPLATE_ID : env.PRELUDE_NOTIFY_TEMPLATE_ID).trim(), to: phone,
         variables: { message: String(body || '') }, preferred_channel: 'sms',
         callback_url: preludeStatusCallbackUrl(),
         ...(options.expiresAt ? { expires_at: options.expiresAt } : {}),

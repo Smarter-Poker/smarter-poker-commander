@@ -39,7 +39,7 @@ import {
   EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
 } from '../../../src/lib/commander/selfExclusionGuard';
 import { normalizePhoneNumber } from '../../../src/lib/commander/notifications';
-import { sendSMS as sendProviderSMS, isSmsConfigured } from '../../../src/lib/commander/sms';
+import { sendSMS as sendProviderSMS, isSmsConfigured, smsPurposeBlockReason } from '../../../src/lib/commander/sms';
 import { isSmsNumberSuppressed } from '../../../src/lib/commander/smsSafety';
 import { isWebPushConfigured, sendWebPushToPlayer } from '../../../src/lib/commander/webPushSender';
 import { sendCommanderEmail, emailConfigured } from '../../../src/lib/commander/emailSender';
@@ -668,6 +668,23 @@ export default async function handler(req, res) {
       }
 
       if (channel === 'sms') {
+        const purposeError = smsPurposeBlockReason('marketing', process.env, {preferences:notifPrefs,phone:contactPhone || notifPrefs?.phone,playerId:resolvedPlayerId,venueId});
+        if (purposeError) {
+          let refusing = supabase.from('commander_notifications').update({status:'failed',
+            metadata:{...(notifRow.metadata || {}),error:purposeError}}).eq('id',notifRow.id).eq('status',notifRow.status);
+          refusing = notifRow.metadata == null ? refusing.is('metadata',null) : refusing.eq('metadata',JSON.stringify(notifRow.metadata));
+          const refused = noteWrite(await refusing.select('*').maybeSingle(),'ai/churn-winback:commander_notifications.sms_purpose');
+          let current = refused.data;
+          if (!current) {
+            const observed = await supabase.from('commander_notifications').select('*').eq('id',notifRow.id).maybeSingle();
+            current = observed.data;
+          }
+          const status = current?.status || 'pending';
+          const ok = ['sent','delivered'].includes(status);
+          deliveries.push({channel,ok,status,...(!ok ? {error:current?.metadata?.error || 'SMS State Changed Before Refusal'} : {})});
+          if (ok) sentCount += 1; else failedCount += 1;
+          continue;
+        }
         const rawPhone = contactPhone || notifPrefs?.phone || null;
         const normalizedPhone = rawPhone ? normalizePhoneNumber(rawPhone) : null;
         if (!normalizedPhone) {
@@ -731,7 +748,7 @@ export default async function handler(req, res) {
           failedCount += 1;
           continue;
         }
-        const smsRes = await sendProviderSMS(normalizedPhone, trimmedMessage, { sb: supabase, correlationId: attempt });
+        const smsRes = await sendProviderSMS(normalizedPhone, trimmedMessage, { sb: supabase, correlationId: attempt, purpose: 'marketing', marketingPreferences:notifPrefs, playerId:resolvedPlayerId, venueId });
         const sent = smsRes?.success === true;
         const nextStatus = sent ? 'sent' : smsRes?.status === 'unknown' ? 'pending' : 'failed';
         const result = noteWrite(await supabase.from('commander_notifications').update({

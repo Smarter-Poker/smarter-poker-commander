@@ -208,10 +208,11 @@ vi.mock('../../src/lib/commander/webPushSender', () => ({
   }),
   sendWebPushToVenue: vi.fn(async () => ({ sent: 0, failed: 0 })),
 }));
-vi.mock('../../src/lib/commander/sms', () => ({
+vi.mock('../../src/lib/commander/sms', async (importOriginal) => ({
+  smsPurposeBlockReason: (await importOriginal()).smsPurposeBlockReason,
   isSmsConfigured: () => true,
   sendSMS: vi.fn(async (to, body, options) => {
-    providerState.smsCalls.push({ to, body });
+    providerState.smsCalls.push({ to, body, options });
     return providerState.smsHook ? providerState.smsHook(options) : { success: true, messageId: 'SM_h4_1' };
   }),
 }));
@@ -243,6 +244,7 @@ const { default: membersCheckin } = await import(routePath('pages/api/members/ch
 const { default: timeBillingSessions } = await import(routePath('pages/api/time-billing/sessions/index.js'));
 const { default: publicJoin } = await import(routePath('pages/api/waitlist/public-join.js'));
 const { default: notificationsSend } = await import(routePath('pages/api/notifications/send.js'));
+const { default: myPreferences } = await import(routePath('pages/api/player/my-preferences.js'));
 const { default: churnWinback } = await import(routePath('pages/api/ai/churn-winback.js'));
 const { default: testPush } = await import(routePath('pages/api/notifications/test-push.js'));
 
@@ -273,6 +275,8 @@ let originalFetch;
 let originalLocation;
 
 beforeEach(() => {
+  vi.stubEnv('PRELUDE_NOTIFY_TEMPLATE_ID','transactional-template');
+  vi.stubEnv('PRELUDE_NOTIFY_MARKETING_TEMPLATE_ID','marketing-template');
   cleanup();
   providerState.oneSignalConfigured = false;
   providerState.webPushConfigured = true;
@@ -877,9 +881,19 @@ describe('6. notifications/send hardening', () => {
 // ============================================================================
 // 7. Churn Win-Back Attribution, Contact Fallback, Unlinked in_app & $0 Idempotency
 // ============================================================================
+async function acceptMarketing(playerId = USER_LINKED) {
+  harness.db.users['marketing-test-token'] = {id:playerId};
+  const profile = harness.db.tables.profiles.find(p => p.id === playerId);
+  profile.phone_verified = true;
+  const result = await call(myPreferences,{method:'PUT',headers:{authorization:'Bearer marketing-test-token'},
+    body:{venue_id:VENUE_ID,notification_preferences:{marketing_sms:true}}});
+  expect(result.statusCode).toBe(200);
+}
+
 describe('7. Churn win-back attribution, contact fallback, unlinked in_app, $0 idempotency, and dialog UX', () => {
   it('writes attribution metadata verified via computeReturnAttribution, falls back to profiles phone/email, and fails unlinked in_app cleanly', async () => {
     // Linked member with null member.phone and null member.email falls back to profiles
+    await acceptMarketing(USER_PROFILE_ONLY);
     const winRes = await call(churnWinback, {
       method: 'POST',
       headers: await staffHeader(MANAGER),
@@ -931,7 +945,55 @@ describe('7. Churn win-back attribution, contact fallback, unlinked in_app, $0 i
     expect(harness.db.tables.commander_notifications.length).toBe(beforeCount);
   });
 
+  it('default-on preferences cannot authorize churn or manual marketing; authenticated consent and withdrawal govern both', async () => {
+    harness.db.tables.commander_player_preferences.push({id:'default-prefs',player_id:USER_LINKED,venue_id:VENUE_ID,
+      notification_preferences:{sms:true,promotions:true}});
+    const churnBody = {venue_id:VENUE_ID,member_id:MEMBER_LINKED,comp_amount:0,message:'A Special Offer',channels:['sms']};
+    await call(churnWinback,{method:'POST',headers:await staffHeader(MANAGER),body:churnBody});
+    const directBody = {player_id:MEMBER_LINKED,type:'promotion',message:'A Special Offer',channels:['sms']};
+    await call(notificationsSend,{method:'POST',headers:await staffHeader(MANAGER),body:directBody});
+    expect(providerState.smsCalls).toHaveLength(0);
+    expect(harness.db.tables.commander_notifications.filter(n=>n.channel==='sms').every(n=>!n.metadata.attempt)).toBe(true);
+    await acceptMarketing();
+    await call(notificationsSend,{method:'POST',headers:await staffHeader(MANAGER),body:directBody});
+    expect(providerState.smsCalls).toHaveLength(1);
+    expect(providerState.smsCalls[0].options.purpose).toBe('marketing');
+    await call(myPreferences,{method:'PUT',headers:{authorization:'Bearer marketing-test-token'},
+      body:{venue_id:VENUE_ID,notification_preferences:{marketing_sms:false}}});
+    await call(notificationsSend,{method:'POST',headers:await staffHeader(MANAGER),body:directBody});
+    expect(providerState.smsCalls).toHaveLength(1);
+  });
+
+  it('a churn consent refusal cannot erase a concurrently committed attempt receipt', async () => {
+    const from = harness.db.client.from;
+    let raced = false;
+    harness.db.client.from = table => {
+      const query = from(table);
+      if (table === 'commander_notifications') {
+        const update = query.update;
+        query.update = payload => {
+          if (!raced && /Marketing/.test(payload.metadata?.error || '')) {
+            raced = true;
+            const notice = harness.db.tables.commander_notifications.find(n=>n.channel==='sms');
+            Object.assign(notice,{status:'delivered',metadata:{...notice.metadata,attempt:'fresh-churn-attempt',
+              prelude_event_id:'fresh-churn-event',message_sid:'fresh-churn-message',sms_outcome:'delivered',sms_unknown:false}});
+          }
+          return update(payload);
+        };
+      }
+      return query;
+    };
+    const response = await call(churnWinback,{method:'POST',headers:await staffHeader(MANAGER),
+      body:{venue_id:VENUE_ID,member_id:MEMBER_LINKED,comp_amount:0,message:'An Offer',channels:['sms']}});
+    expect(raced).toBe(true);
+    expect(providerState.smsCalls).toHaveLength(0);
+    expect(harness.db.tables.commander_notifications.find(n=>n.channel==='sms')).toMatchObject({status:'delivered',
+      metadata:{attempt:'fresh-churn-attempt',prelude_event_id:'fresh-churn-event',message_sid:'fresh-churn-message'}});
+    expect(response.body.data.sent_count).toBe(1);
+  });
+
   it('churn send acknowledgment cannot overwrite its early delivered callback', async () => {
+    await acceptMarketing();
     let finish;let correlation;
     providerState.smsHook=options=>{correlation=options.correlationId;return new Promise(resolve=>{finish=resolve;});};
     const pending=call(churnWinback,{method:'POST',headers:await staffHeader(MANAGER),body:{venue_id:VENUE_ID,member_id:MEMBER_LINKED,comp_amount:0,message:'We Miss You',channels:['sms']}});
@@ -947,6 +1009,7 @@ describe('7. Churn win-back attribution, contact fallback, unlinked in_app, $0 i
   });
 
   it('prevents concurrent $0 comp win-back requests from double-sending SMS/email via request-level idempotency', async () => {
+    await acceptMarketing();
     const hdrs = { ...(await staffHeader(MANAGER)), 'Idempotency-Key': 'winback-zero-race-key-1' };
     const body = {
       venue_id: VENUE_ID,

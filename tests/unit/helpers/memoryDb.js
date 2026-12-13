@@ -40,7 +40,7 @@ export function createMemoryDb(seed = {}) {
         ? row.config?.[col.slice(9)]
         : row[col];
     // PostgREST accepts a JSON-encoded filter for equality on a jsonb column.
-    if (kind === 'eq' && ['metadata', 'settings', 'totals'].includes(col) && cell && typeof cell === 'object' && typeof val === 'string') {
+    if (kind === 'eq' && ['metadata', 'settings', 'totals', 'notification_preferences'].includes(col) && cell && typeof cell === 'object' && typeof val === 'string') {
       try { return isDeepStrictEqual(cell, JSON.parse(val)); } catch { return false; }
     }
     if (kind === 'eq') return cell !== null && cell !== undefined && String(cell) === String(val);

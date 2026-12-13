@@ -457,6 +457,7 @@ describe('Item #4: GET & PUT /api/player/my-preferences and /commander/my-promos
     expect(putRes.statusCode).toBe(200);
     expect(putRes.body.data.player_id).toBe(USER_ALICE);
     expect(putRes.body.data.notification_preferences).toEqual({
+      marketing_sms: false,
       promotions: false,
       big_wins: false,
       high_hands: false,
@@ -486,11 +487,61 @@ describe('Item #4: GET & PUT /api/player/my-preferences and /commander/my-promos
     expect(bobRow.notification_preferences.email).toBe(false);
   });
 
+  it('records only explicit verified-player marketing consent, preserves unrelated saves and rejects forged receipts', async () => {
+    const update = (notification_preferences, venue_id = VENUE_A) => call(myPreferencesHandler,{
+      method:'PUT',headers:{authorization:'Bearer token-alice'},body:{venue_id,notification_preferences}});
+    harness.db.tables.profiles = [{id:USER_ALICE}];
+    const profile = harness.db.tables.profiles[0];
+    profile.phone = '+15125550101'; profile.phone_verified = false;
+    expect((await update({marketing_sms:true})).statusCode).toBe(400);
+    expect((await update({marketing_sms_consent:{accepted:true}})).statusCode).toBe(400);
+    expect((await update({marketing_sms:true},null)).statusCode).toBe(400);
+    profile.phone_verified = true;
+    const accepted = await update({marketing_sms:true});
+    expect(accepted.statusCode).toBe(200);
+    expect(accepted.body.data.notification_preferences.marketing_sms).toBe(true);
+    expect(accepted.body.data.notification_preferences.marketing_sms_consent).toBeUndefined();
+    const row = harness.db.tables.commander_player_preferences.find(p=>p.player_id===USER_ALICE);
+    const receipt = structuredClone(row.notification_preferences.marketing_sms_consent);
+    expect(receipt).toMatchObject({accepted:true,phone_verified:true,source:'authenticated_player_preferences',
+      player_id:USER_ALICE,venue_id:VENUE_A,phone:'+15125550101',version:'commander-marketing-sms-v1'});
+    expect(Number.isFinite(Date.parse(receipt.recorded_at))).toBe(true);
+    await update({email:false});
+    expect(row.notification_preferences.marketing_sms_consent).toEqual(receipt);
+    await update({marketing_sms:false});
+    expect(row.notification_preferences.marketing_sms_consent.accepted).toBe(false);
+    expect(row.notification_preferences.marketing_sms).toBe(false);
+  });
+
+  it('a stale unrelated save cannot overwrite a concurrent marketing withdrawal', async () => {
+    const original = {sms:true,marketing_sms:true,marketing_sms_consent:{accepted:true}};
+    const row = {id:'consent-race',player_id:USER_ALICE,venue_id:VENUE_A,notification_preferences:original};
+    harness.db.tables.commander_player_preferences.push(row);
+    const from = harness.db.client.from;
+    harness.db.client.from = (table) => {
+      const query = from(table);
+      if (table === 'commander_player_preferences') {
+        const update = query.update;
+        query.update = (payload) => {
+          row.notification_preferences = {...original,marketing_sms:false,marketing_sms_consent:{accepted:false}};
+          return update(payload);
+        };
+      }
+      return query;
+    };
+    const response = await call(myPreferencesHandler,{method:'PUT',headers:{authorization:'Bearer token-alice'},
+      body:{venue_id:VENUE_A,notification_preferences:{email:false}}});
+    expect(response.statusCode).toBe(409);
+    expect(row.notification_preferences.marketing_sms).toBe(false);
+    expect(row.notification_preferences.marketing_sms_consent.accepted).toBe(false);
+  });
+
   it('validates preference helpers cleanly', () => {
     expect(normalizeNotificationPreferences({ sms_enabled: false, push: false }).sms).toBe(false);
     expect(normalizeNotificationPreferences({ sms_enabled: false, push: false }).push).toBe(false);
     expect(mergeNotificationPreferences({ sms_enabled: false, phone: '+15551234567' }, { sms: true })).toEqual({
       phone: '+15551234567',
+      marketing_sms: false,
       promotions: true,
       big_wins: true,
       high_hands: true,
@@ -560,6 +611,7 @@ describe('Item #4: GET & PUT /api/player/my-preferences and /commander/my-promos
 
     expect(res.statusCode).toBe(200);
     expect(res.body.data.notification_preferences).toEqual({
+      marketing_sms: false,
       promotions: false,
       big_wins: true,
       high_hands: true,
@@ -578,6 +630,7 @@ describe('Item #4: GET & PUT /api/player/my-preferences and /commander/my-promos
     expect(updateFilters[0]).toEqual([
       ['id', 'pref-single-alice'],
       ['player_id', USER_ALICE],
+      ['notification_preferences', JSON.stringify({sms:false,promotions:false,phone:'+15551234567'})],
     ]);
   });
 
@@ -673,6 +726,7 @@ describe('Item #4: GET & PUT /api/player/my-preferences and /commander/my-promos
     expect(updateFilters[0]).toEqual([
       ['id', 'pref-alice-venue-a-race'],
       ['player_id', USER_ALICE],
+      ['notification_preferences', JSON.stringify({sms:false,promotions:true,phone:'+15125550101'})],
     ]);
   });
 

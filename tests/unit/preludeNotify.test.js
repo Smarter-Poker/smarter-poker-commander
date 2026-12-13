@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { constants, generateKeyPairSync, sign } from 'crypto';
 import { sendSMS, isSmsConfigured } from '../../src/lib/commander/sms';
+import { MARKETING_SMS_CONSENT_VERSION } from '../../src/lib/commander/marketingSmsConsent';
 import { verifyPreludeSignature, preludeDelivery } from '../../src/lib/commander/preludeWebhook';
 
 const allowed = { isSuppressed: async () => false };
@@ -23,6 +24,35 @@ describe('Prelude transactional transport', () => {
     expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).toEqual({ template_id: 'template_test', to: '+12025550108',
       variables: { message: 'Seat Ready' }, preferred_channel: 'sms', correlation_id: 'original-attempt',
       callback_url: 'https://commander.smarter.poker/api/webhooks/prelude/notify' });
+  });
+  it.each([undefined, 'template_test', 'marketing_approved'])('never routes marketing through a transactional template or default-on preferences (%s)', async (marketingTemplate) => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ id: 'should-not-send' })));
+    const result = await sendSMS('+12025550108', 'Come Back For A Special Offer', {
+      ...allowed, env: { ...env, PRELUDE_NOTIFY_MARKETING_TEMPLATE_ID: marketingTemplate }, fetchImpl,
+      purpose: 'marketing', marketingConsent: true,
+    });
+    expect(result).toMatchObject({ success: false, status: 'failed', retryable: false });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+  it('rejects an unknown purpose rather than silently sending it transactionally', async () => {
+    const fetchImpl = vi.fn();
+    expect(await sendSMS('+12025550108', 'Offer', { ...allowed, env, fetchImpl, purpose: 'promotional' })).toMatchObject({success:false,retryable:false});
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+  it('uses only the separate marketing template for a destination-bound recorded opt-in', async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({id:'marketing-accepted'})));
+    const preferences = {marketing_sms:true,sms:true,promotions:true,marketing_sms_consent:{
+      version:MARKETING_SMS_CONSENT_VERSION,source:'authenticated_player_preferences',accepted:true,phone_verified:true,
+      recorded_at:'2026-12-13T06:00:00Z',player_id:'player',venue_id:12,phone:'+12025550108'}};
+    const options = {...allowed,env:{...env,PRELUDE_NOTIFY_MARKETING_TEMPLATE_ID:'marketing-template'},fetchImpl,
+      purpose:'marketing',marketingPreferences:preferences,playerId:'player',venueId:12};
+    expect(await sendSMS('+12025550108','Special Offer',options)).toMatchObject({success:true,status:'sent'});
+    expect(JSON.parse(fetchImpl.mock.calls[0][1].body).template_id).toBe('marketing-template');
+    for (const change of [{venueId:13},{playerId:'other'},{marketingPreferences:{...preferences,marketing_sms:false}}]) {
+      expect(await sendSMS('+12025550108','Special Offer',{...options,...change})).toMatchObject({success:false,retryable:false});
+    }
+    expect(await sendSMS('+12025550109','Special Offer',options)).toMatchObject({success:false});
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
   it('never sends an invalid or suppressed destination', async () => {
     const fetchImpl = vi.fn();

@@ -6,7 +6,7 @@
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { normalizePhoneNumber } from '../../../src/lib/commander/notifications';
-import { sendSMS as sendProviderSMS, isSmsConfigured } from '../../../src/lib/commander/sms';
+import { sendSMS as sendProviderSMS, isSmsConfigured, smsPurposeBlockReason } from '../../../src/lib/commander/sms';
 import { isOneSignalConfigured } from '../../../src/lib/commander/pushNotifications';
 import { isWebPushConfigured, sendWebPushToPlayer } from '../../../src/lib/commander/webPushSender';
 import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
@@ -66,7 +66,7 @@ const MAX_METADATA_TEXT = 200;
 // The dispatchers read these metadata keys as delivery instructions (where
 // to send, what happened). A caller's metadata never supplies them.
 const RESERVED_METADATA_KEYS = new Set([
-  'email', 'phone', 'error', 'message_sid', 'resend_id', 'onesignal_id',
+  'requested_type', 'email', 'phone', 'error', 'message_sid', 'resend_id', 'onesignal_id',
   'recipients', 'web_push_sent', 'retried_at', 'email_pending', 'sms_unknown', 'sms_provider', 'retryable', 'attempt', 'sms_outcome', 'prelude_event_id', 'prelude_event_at', 'prelude_status', 'prelude_reason', 'prelude_next_retry_at',
 ]);
 // 2026-12-10 route audit (CMD-J). A typed phone number is texted whatever
@@ -1013,11 +1013,23 @@ async function processNotification(notification, channel, phone, prefOverride = 
 }
 
 async function sendSmsNotification(notification, phone, preloadedPrefs = null) {
-  if (!isSmsConfigured()) return { ok: false, status: 'pending', error: 'SMS Provider Not Configured' };
   if (notification.metadata?.sms_unknown === true || ['sent','delivered'].includes(notification.status)
       || (notification.metadata?.attempt && notification.status !== 'failed')) {
     return { ok: false, status: notification.status || 'pending', error: 'SMS Attempt Already Recorded' };
   }
+  const purpose = [notification.notification_type, notification.metadata?.requested_type].some(type => ['promotion','churn_winback'].includes(type)) ? 'marketing' : 'transactional';
+  const purposeError = smsPurposeBlockReason(purpose, process.env, {preferences:preloadedPrefs,phone:phone || preloadedPrefs?.phone || preloadedPrefs?.marketing_sms_consent?.phone,playerId:notification.player_id,venueId:notification.venue_id});
+  if (purposeError) {
+    let refusing = getSupabase().from('commander_notifications').update({status:'failed',
+      metadata:{...(notification.metadata || {}),error:purposeError}}).eq('id',notification.id).eq('status',notification.status);
+    refusing = notification.metadata == null ? refusing.is('metadata',null) : refusing.eq('metadata',JSON.stringify(notification.metadata));
+    const refused = noteWrite(await refusing.select('*').maybeSingle(),'notifications/send:commander_notifications.sms_purpose');
+    if (refused.data) return {ok:false,status:'failed',error:purposeError};
+    const current = await getSupabase().from('commander_notifications').select('*').eq('id',notification.id).maybeSingle();
+    const status = current.data?.status || 'pending';
+    return {ok:['sent','delivered'].includes(status),status,error:current.data?.metadata?.error || 'SMS State Changed Before Refusal'};
+  }
+  if (!isSmsConfigured()) return { ok: false, status: 'pending', error: 'SMS Provider Not Configured' };
   const attempt = crypto.randomUUID();
   const metadata = { ...(notification.metadata || {}) };
   for (const key of ['message_sid','prelude_event_id','prelude_event_at','prelude_status','prelude_reason','prelude_next_retry_at','sms_outcome','sms_unknown','error']) delete metadata[key];
@@ -1068,7 +1080,7 @@ async function sendSmsNotification(notification, phone, preloadedPrefs = null) {
       return settle('failed',{sms_unknown:false,sms_outcome:'failed',error:'Number Has Opted Out Of Text Messages'});
     }
     providerStarted = true;
-    const smsResult = await sendProviderSMS(normalizedPhone,notification.message,{sb:getSupabase(),correlationId:attempt});
+    const smsResult = await sendProviderSMS(normalizedPhone,notification.message,{sb:getSupabase(),correlationId:attempt,purpose,marketingPreferences:preloadedPrefs,playerId:notification.player_id,venueId:notification.venue_id});
     if (smsResult.success) return settle('sent',{message_sid:smsResult.messageId,sms_unknown:false,sms_outcome:'sent'});
     return settle(smsResult.status === 'unknown' ? 'pending' : 'failed',{
       sms_unknown:smsResult.status === 'unknown',sms_outcome:smsResult.status || 'failed',error:smsResult.reason || 'SMS Send Failed',

@@ -24,7 +24,8 @@ vi.mock('../../src/lib/commander/emailSender', () => ({
   emailConfigured: () => true,
   sendCommanderEmail: vi.fn(async ({ to }) => { sent.email.push(to); return { ok: true, id: 're_1' }; }),
 }));
-vi.mock('../../src/lib/commander/sms', () => ({
+vi.mock('../../src/lib/commander/sms', async (importOriginal) => ({
+  smsPurposeBlockReason: (await importOriginal()).smsPurposeBlockReason,
   isSmsConfigured: () => true,
   sendSMS: vi.fn(async (to,body,options) => { sent.sms.push(to); return sent.onSms ? sent.onSms(options) : sent.smsResult || { success: true, messageId: 'notify1' }; }),
 }));
@@ -75,6 +76,41 @@ describe('direct send to a room member', () => {
     expect(rows()[0]).toMatchObject({status:'sent',metadata:{context:'retained',sms_outcome:'sent'}});
     expect(rows()[0].metadata.attempt).toMatch(/^[a-f0-9-]{36}$/);
     for (const key of ['retryable','prelude_event_id','prelude_event_at','prelude_status','prelude_reason','prelude_next_retry_at']) expect(rows()[0].metadata).not.toHaveProperty(key);
+  });
+
+  it.each(['promotion','churn_winback'])('stored %s remains marketing even when requested_type says custom', async (notification_type) => {
+    rows().push({id:'purpose-legacy',venue_id:12,channel:'sms',status:'failed',notification_type,
+      metadata:{requested_type:'custom',phone:'+15025550101'},message:'An Offer'});
+    await direct({retry_notification_id:'purpose-legacy'});
+    expect(sent.sms).toHaveLength(0);
+    expect(rows()[0].metadata.error).toMatch(/Marketing/);
+  });
+
+  it('a stale no-consent refusal cannot erase a fresh attempt or its early receipt', async () => {
+    const from = harness.db.client.from;
+    let raced = false;
+    harness.db.client.from = table => {
+      const query = from(table);
+      if (table === 'commander_notifications') {
+        const update = query.update;
+        query.update = payload => {
+          if (!raced && /Marketing/.test(payload.metadata?.error || '')) {
+            raced = true;
+            const current = rows()[0];
+            Object.assign(current,{status:'delivered',metadata:{...current.metadata,attempt:'fresh-attempt',
+              message_sid:'fresh-provider',prelude_event_id:'early-event',sms_unknown:false,sms_outcome:'delivered'}});
+          }
+          return update(payload);
+        };
+      }
+      return query;
+    };
+    const response = await direct({player_id:MEMBER,type:'promotion',channels:['sms']});
+    expect(raced).toBe(true);
+    expect(sent.sms).toHaveLength(0);
+    expect(rows()[0]).toMatchObject({status:'delivered',metadata:{attempt:'fresh-attempt',prelude_event_id:'early-event',message_sid:'fresh-provider'}});
+    expect(rows()[0].metadata.error).toBeUndefined();
+    expect(response.body.data.sent_count).toBe(1);
   });
 
   it('keeps an early delivered callback authoritative while the send acknowledgment is unresolved', async () => {

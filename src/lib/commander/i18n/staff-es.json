@@ -14444,5 +14444,11 @@
   "Review Texting Connection Status In Settings And SMS Configuration In System Info. Prelude Notify Requires An Approved Transactional Template; Signed Delivery Updates Require Its Webhook Verification Key.": "Revisa La Conexión De Mensajes En Configuración Y La Configuración SMS En Información Del Sistema. Prelude Notify Requiere Una Plantilla Transaccional Aprobada; Las Actualizaciones De Entrega Firmadas Requieren Su Clave De Verificación De Webhook.",
   "Text Messaging Is Not Connected Yet; Enable Once Prelude Notify Is Ready": "La Mensajería De Texto Aún No Está Conectada; Actívala Cuando Prelude Notify Esté Listo",
   "Prelude Notify Is Not Configured": "Prelude Notify No Está Configurado",
-  "Prelude Rejected Message: {{1}}": "Prelude Rechazó El Mensaje: {{1}}"
+  "Prelude Rejected Message: {{1}}": "Prelude Rechazó El Mensaje: {{1}}",
+  "Marketing Text Messages": "Mensajes De Texto De Marketing",
+  "Verify Your Account Phone Before Enabling Marketing SMS": "Verifica El Teléfono De Tu Cuenta Antes De Activar Los SMS De Marketing",
+  "Choose A Room For Marketing SMS Consent": "Elige Una Sala Para El Consentimiento De SMS De Marketing",
+  "Distinct Prelude Marketing Template Is Not Configured": "No Se Ha Configurado Una Plantilla De Marketing Independiente De Prelude",
+  "Marketing SMS Consent Not Recorded": "No Se Ha Registrado El Consentimiento Para SMS De Marketing",
+  "I Agree To Receive Marketing And Promotional Texts From Smarter Poker For My Selected Room At My Verified Account Number. Consent Is Optional And Is Not A Condition Of Purchase. Message Frequency Varies. Message And Data Rates May Apply. Reply STOP To Unsubscribe Or HELP For Help.": "Acepto Recibir Mensajes De Texto De Marketing Y Promociones De Smarter Poker Para Mi Sala Seleccionada En Mi Número Verificado. El Consentimiento Es Opcional Y No Es Condición De Compra. La Frecuencia Varía. Pueden Aplicarse Tarifas De Mensajes Y Datos. Responde STOP Para Cancelar O HELP Para Obtener Ayuda."
 }

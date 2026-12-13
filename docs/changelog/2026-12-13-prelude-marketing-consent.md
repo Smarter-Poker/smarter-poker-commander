@@ -1,0 +1,7 @@
+# Purpose-scoped Prelude marketing texts
+
+Known manual promotion notices and churn win-back texts previously used the transactional Notify template and treated absent/default-on preferences as permission. They now select an explicit marketing purpose, require a distinct approved marketing template and a separate affirmative room-scoped consent receipt. Transactional seat/winner/schedule behavior is unchanged.
+
+The existing authenticated player preferences API records versioned consent only on explicit marketing-checkbox updates, bound to the authenticated player, selected room and existing verified account phone. It rejects forged receipt fields, preserves receipts on unrelated saves, records withdrawal, and uses JSON snapshot compare-and-set so a stale save cannot restore withdrawn consent. My Promos shows a separate optional checkbox, verified destination and consent disclosure; general SMS/promotion defaults remain insufficient.
+
+Core and real-route regression tests cover the previous transactional fallback, consent producer to marketing consumer, missing/forged/unverified/default consent, room/player/phone mismatch, revocation, concurrent stale save and the existing early delivery-callback race. Actual account template approval, variable type, country/subscription readiness, carrier/legal registration and authorized delivery remain separate live prerequisites. No provider sends, account configuration or database migrations are performed by this change.
