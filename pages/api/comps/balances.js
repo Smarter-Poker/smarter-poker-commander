@@ -29,13 +29,18 @@ async function resolveCompAwardLogId(supabase, compResult, idempotencyKey) {
   if (direct) return direct;
   if (idempotencyKey) {
     try {
-      const { data } = await supabase
+      const { data, error: logErr } = await supabase
         .from('commander_member_comp_log')
         .select('id')
         .eq('idempotency_key', idempotencyKey)
         .maybeSingle();
+      if (logErr) {
+        console.warn('[comps/balances] comp log lookup for receipt verification failed:', logErr.message || logErr);
+      }
       if (data?.id) return data.id;
-    } catch { /* best-effort lookup */ }
+    } catch (err) {
+      console.warn('[comps/balances] comp log lookup threw:', err?.message || err);
+    }
   }
   return null;
 }

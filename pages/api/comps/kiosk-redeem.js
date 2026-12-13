@@ -313,13 +313,18 @@ export default async function handler(req, res) {
     let compLogId = compResult?.transaction?.id || replayedTx?.id || compResult?.log_id || null;
     if (!compLogId && idemKey) {
       try {
-        const { data: logRow } = await supabase
+        const { data: logRow, error: logErr } = await supabase
           .from('commander_member_comp_log')
           .select('id')
           .eq('idempotency_key', idemKey)
           .maybeSingle();
+        if (logErr) {
+          console.warn('[comps/kiosk-redeem] comp log lookup for receipt verification failed:', logErr.message || logErr);
+        }
         if (logRow?.id) compLogId = logRow.id;
-      } catch { /* best-effort lookup */ }
+      } catch (err) {
+        console.warn('[comps/kiosk-redeem] comp log lookup threw:', err?.message || err);
+      }
     }
     const verification = compLogId
       ? createSignedReceiptVerification({
