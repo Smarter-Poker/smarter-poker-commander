@@ -14832,5 +14832,16 @@
   "Cloned Settings From {{1}} To {{2}}": "Configuración Clonada De {{1}} A {{2}}",
   "Target TV Zone": "Zona De TV Objetivo",
   "All Room TVs": "Todos Los TVs De La Sala",
-  "Canary": "Piloto"
+  "Canary": "Piloto",
+  "Auto High-Hand Takeover": "Toma Automática De Mano Alta",
+  "Auto High-Hand Takeover Zone": "Zona De Toma Automática De Mano Alta",
+  "Auto-Dim All TVs When The Room Closes Or Auto-Celebrate Verified High Hands On Floor TVs": "Atenúa Automáticamente Todos Los TVs Al Cerrar La Sala O Celebra Manos Altas Verificadas En Los TVs Del Piso",
+  "Auto-Dim When Room Closed": "Atenuar Al Cerrar La Sala",
+  "Network Error Saving TV Automation": "Error De Red Al Guardar Automatización De TV",
+  "Print AV Rack Labels": "Imprimir Etiquetas De Rack AV",
+  "Room Display": "Pantalla De Sala",
+  "Room-Close & High-Hand TV Automation": "Automatización De TV Al Cerrar Sala Y Mano Alta",
+  "TV Floor Automation Rules Saved": "Reglas De Automatización De TV Guardadas",
+  "TV Fleet": "Flota De TVs",
+  "TV Fleet Online": "Flota De TVs En Línea"
 }

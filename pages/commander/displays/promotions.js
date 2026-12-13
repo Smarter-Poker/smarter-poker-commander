@@ -33,6 +33,7 @@ import TvSlideRotation, { useVenueDisplaySlides } from '../../../src/components/
 import WaitlistQr from '../../../src/components/commander/displays/WaitlistQr';
 import usePublicWaitlistAccess from '../../../src/hooks/usePublicWaitlistAccess';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../src/lib/commander/tvOfflineCache';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
@@ -100,6 +101,25 @@ export default function PromotionsDisplay() {
 
   const { clubName, logoUrl: clubLogoUrl } = useClubBranding();
 
+  // Hydrate immediately from reboot-resilient offline snapshot during temporary Wi-Fi outages.
+  useEffect(() => {
+    if (!venueId) return;
+    const cached = loadTvBoardSnapshot('promotions', venueId);
+    if (cached?.payload) {
+      if (cached.payload.highHand) setHighHand((prev) => prev || cached.payload.highHand);
+      if (Array.isArray(cached.payload.recentHighHands) && cached.payload.recentHighHands.length > 0) {
+        setRecentHighHands((prev) => (prev.length > 0 ? prev : cached.payload.recentHighHands));
+      }
+      if (Array.isArray(cached.payload.promotions) && cached.payload.promotions.length > 0) {
+        setPromotions((prev) => (prev.length > 0 ? prev : cached.payload.promotions));
+      }
+      if (Array.isArray(cached.payload.jackpots) && cached.payload.jackpots.length > 0) {
+        setJackpots((prev) => (prev.length > 0 ? prev : cached.payload.jackpots));
+      }
+      setLoading(false);
+    }
+  }, [venueId]);
+
   const fetchData = useCallback(async (signal) => {
     const vid = venueId;
     if (!vid) {
@@ -117,6 +137,8 @@ export default function PromotionsDisplay() {
 
       let promotionsReady = false;
       let jackpotsReady = false;
+      let activePromos = null;
+      let activeJackpots = null;
 
       if (promoRes?.ok) {
         const json = await promoRes.json().catch(() => null);
@@ -126,6 +148,7 @@ export default function PromotionsDisplay() {
           const active = promos
             .filter(p => p.status === 'active')
             .sort((a, b) => ((a.settings?.display_order ?? 999) - (b.settings?.display_order ?? 999)));
+          activePromos = active;
           setPromotions(active);
           promotionsReady = true;
         }
@@ -136,7 +159,8 @@ export default function PromotionsDisplay() {
         if (bbjJson?.success) {
           const bd = apiData(bbjJson);
           const list = asArray(bd.jackpots).length > 0 ? asArray(bd.jackpots) : asArray(bbjJson?.jackpots);
-          setJackpots(list.filter(j => j && (j.status === 'active' || !j.status)));
+          activeJackpots = list.filter(j => j && (j.status === 'active' || !j.status));
+          setJackpots(activeJackpots);
           jackpotsReady = true;
         }
       }
@@ -159,7 +183,15 @@ export default function PromotionsDisplay() {
         setHighHand(nextHh);
         setRecentHighHands(handFeed.recent ?? []);
       }
-      if (promotionsReady && jackpotsReady && handFeed) markGood();
+      if (promotionsReady && jackpotsReady && handFeed) {
+        markGood();
+        saveTvBoardSnapshot('promotions', vid, {
+          promotions: activePromos || [],
+          jackpots: activeJackpots || [],
+          highHand: handFeed.current ?? null,
+          recentHighHands: handFeed.recent ?? [],
+        });
+      }
       if (!promotionsReady && !jackpotsReady && !handFeed) {
         setFetchError('Live Promotions Feed Unavailable. Reconnecting.');
       } else if (!handFeed) {

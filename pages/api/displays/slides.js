@@ -13,6 +13,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
 import { sanitizeDisplaySlides, filterActiveSlides } from '../../../src/lib/commander/tvSlides';
+import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 
 let _supabase = null;
 function getSupabase() {
@@ -71,11 +72,38 @@ export default async function handler(req, res) {
         ? desk.display_slides
         : (Array.isArray(desk.tc_config?.sponsor_slides) ? desk.tc_config.sponsor_slides : []);
 
+      // Aggregate verified Proof-of-Play impressions across all venue TV displays.
+      const impressionsBySlide = {};
+      let totalImpressions = 0;
+      const { data: displayRows, error: dispErr } = await supabase
+        .from('commander_table_displays')
+        .select('device_id, device_type, config')
+        .eq('venue_id', venueId)
+        .limit(200);
+      if (dispErr) {
+        console.warn('[displays/slides] impressions read warning:', dispErr.message || dispErr);
+      } else {
+        for (const row of displayRows || []) {
+          if (isInternalPairingRow(row)) continue;
+          const counts = row?.config?.slide_impressions;
+          if (!counts || typeof counts !== 'object') continue;
+          for (const [sid, val] of Object.entries(counts)) {
+            const n = Number(val);
+            if (!Number.isFinite(n) || n <= 0) continue;
+            const add = Math.round(n);
+            impressionsBySlide[sid] = (impressionsBySlide[sid] || 0) + add;
+            totalImpressions += add;
+          }
+        }
+      }
+
       return res.status(200).json({
         success: true,
         data: {
           slides: rawSlides,
           active_slides: filterActiveSlides(rawSlides),
+          impressions_by_slide: impressionsBySlide,
+          total_impressions: totalImpressions,
         },
       });
     }
