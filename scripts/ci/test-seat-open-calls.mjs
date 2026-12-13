@@ -94,9 +94,22 @@ try {
   for(const signature of ['commander_claim_seat_open_call(integer,integer,integer,text)','commander_release_seat_occupancy(integer,integer,integer,text,jsonb)','commander_end_session_with_seat(uuid,text,integer,jsonb)','commander_claim_seat_open_sms(integer,text,uuid,timestamptz,integer,jsonb)']) {
     assert.equal(await sql(`select has_function_privilege('service_role','${signature}','EXECUTE') and not has_function_privilege('anon','${signature}','EXECUTE') and not has_function_privilege('authenticated','${signature}','EXECUTE')`),'t');
   }
+  // A waiting game still owns its physical/game mirrors. Releasing a chair
+  // must clear both, while automatic seat calls remain running-game only.
+  await reset();
+  await sql("update commander_games set status='waiting',current_players=1 where id='00000000-0000-0000-0000-000000000002'; update commander_table_seats set status='occupied',player_name='Waiting Player',seated_at='2026-12-13T02:00:00Z' where table_number=1 and seat_number=1; update commander_seats set status='occupied',player_name='Waiting Player' where game_id='00000000-0000-0000-0000-000000000002' and seat_number=1");
+  const waitingRelease=JSON.parse(await sql(`select commander_release_seat_occupancy(7,1,1,'waiting-vacancy','{"member_id":null,"player_name":"Waiting Player","seated_at":"2026-12-13T02:00:00Z"}')`));
+  assert.equal(waitingRelease.released,true);
+  assert.equal(waitingRelease.seat_call_claim.claimed,false);
+  assert.equal(waitingRelease.seat_call_claim.reason,'no_running_game');
+  assert.equal(await sql("select status from commander_table_seats where table_number=1 and seat_number=1"),'empty');
+  assert.equal(await sql("select status from commander_seats where game_id='00000000-0000-0000-0000-000000000002' and seat_number=1"),'empty');
+  assert.equal(await sql("select current_players from commander_games where id='00000000-0000-0000-0000-000000000002'"),'0');
+  assert.equal(await sql("select count(*) from commander_waitlist where status='called'"),'0');
+  assert.equal(await sql('select count(*) from commander_seat_open_calls'),'0');
   const liveProof=readFileSync('supabase/migrations/20261213043000_commander_seat_open_calls.sql','utf8').split('\n')[0].replace('-- @live-proof: ','');
   assert.equal(await sql('select '+liveProof),'t','the maintained canonical migration proof passes');
-  console.log('Seat-open calls: concurrent duplicate/independent vacancies, FIFO, no-phone priority, changed occupancy, venue, tournament, expiry, capacity, must-move, table-change, group and grants PASS');
+  console.log('Seat-open calls: concurrent duplicate/independent vacancies, FIFO, no-phone priority, changed occupancy, venue, tournament, expiry, capacity, must-move, table-change, group, waiting-mirror release without a call, and grants PASS');
 } finally {
   if(started)execFileSync(join(bin,'pg_ctl'),['-D',pgdata,'-m','immediate','-w','stop'],{stdio:'pipe'});
   // CI removes runner.temp; local cleanup uses the owner's guarded-delete tool.
