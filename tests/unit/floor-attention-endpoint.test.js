@@ -201,14 +201,36 @@ describe('one failing feed', () => {
 });
 
 describe('auth', () => {
-  it('refuses another room, a missing session and a write', async () => {
+  it('refuses another room, a missing session and unsupported methods', async () => {
     expect((await get(S.manager, { venue_id: '99' })).statusCode).toBe(403);
     expect((await call(attention, { method: 'GET', query: {} })).statusCode).toBe(401);
-    expect((await call(attention, { method: 'POST', headers: await staffHeader(S.manager) })).statusCode).toBe(405);
+    expect((await call(attention, { method: 'DELETE', headers: await staffHeader(S.manager) })).statusCode).toBe(405);
   });
-  it('never writes', async () => {
+  it('GET never writes', async () => {
     await get(S.manager);
     expect(harness.db.writes).toEqual([]);
+  });
+  it('POST dismisses alerts durably and hides them on subsequent GET', async () => {
+    const { attentionAlertKey } = await import('../../src/lib/commander/floorAttentionServer.js');
+    const before = await get(S.manager);
+    expect(before.statusCode).toBe(200);
+    expect(before.body.feeds.calls.rows).toHaveLength(1);
+    const callRow = before.body.feeds.calls.rows[0];
+    const alertId = attentionAlertKey(callRow);
+    expect(alertId).toBeTruthy();
+
+    const dismiss = await call(attention, {
+      method: 'POST',
+      headers: await staffHeader(S.manager),
+      body: { action: 'dismiss', alert_ids: [alertId] },
+    });
+    expect(dismiss.statusCode).toBe(200);
+    expect(dismiss.body.success).toBe(true);
+    expect(dismiss.body.dismissed).toBe(1);
+
+    const after = await get(S.manager);
+    expect(after.statusCode).toBe(200);
+    expect(after.body.feeds.calls.rows).toHaveLength(0);
   });
 });
 

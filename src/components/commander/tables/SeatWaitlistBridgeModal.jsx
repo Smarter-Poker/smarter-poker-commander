@@ -53,6 +53,7 @@ import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin
 
 const LazyFloorAuditPanel = dynamic(() => import('../floor/FloorAuditPanel'), { ssr: false });
 const LazyFloorQuickJumpBar = dynamic(() => import('../floor/FloorQuickJumpBar'), { ssr: false });
+const LazyFloorTvRemoteDrawer = dynamic(() => import('../floor/FloorTvRemoteDrawer'), { ssr: false });
 
 function normGame(val) {
   return String(val || '').trim().toUpperCase();
@@ -243,6 +244,7 @@ export function TablesWave3OpsDeck({
   onRetryAction,
   recoveryRef,
   pitSheetRef,
+  opsToolsRef,
   waitlistBridge,
   onCloseWaitlistBridge,
   onActionSuccess,
@@ -254,6 +256,7 @@ export function TablesWave3OpsDeck({
   const [waitlist, setWaitlist] = useState([]);
   const [showAuditPanel, setShowAuditPanel] = useState(false);
   const [showQuickJump, setShowQuickJump] = useState(false);
+  const [showTvRemote, setShowTvRemote] = useState(false);
 
   const writeRecovery = useFloorWriteRecovery({
     onReconcile: async () => {
@@ -360,6 +363,18 @@ export function TablesWave3OpsDeck({
   }, [pitSheetRef, handlePrintPitSheet]);
 
   useEffect(() => {
+    if (!opsToolsRef) return undefined;
+    opsToolsRef.current = {
+      openQuickJump: () => setShowQuickJump(true),
+      openAuditLog: () => setShowAuditPanel(true),
+      printPitSheet: handlePrintPitSheet,
+      openWallboard: () => router.push('/commander/displays/floor-wallboard').catch(() => {}),
+      openTvRemote: () => setShowTvRemote(true),
+    };
+    return () => { opsToolsRef.current = null; };
+  }, [opsToolsRef, handlePrintPitSheet, router]);
+
+  useEffect(() => {
     if (!router.isReady) return;
     if (router.query?.audit === '1') {
       if (!handledAuditRef.current) {
@@ -396,63 +411,29 @@ export function TablesWave3OpsDeck({
         onDismiss={writeRecovery.dismiss}
       />
 
-      {/* Quick Floor Ops Utility Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <SatinButton
-            variant="secondary"
-            onClick={() => setShowQuickJump(true)}
-            style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}
+      {/* Pit Zone Filter Pills (Pit Tools menu in header owns Quick Jump, Audit Log, Pit Sheet, Wallboard) */}
+      {zones.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter Tables By Pit Zone">
+          <Layers size={14} color="#F2F7FF" aria-hidden="true" />
+          <SatinChip
+            selected={activeZoneId === 'all'}
+            onClick={() => onZoneChange?.('all')}
+            style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}
           >
-            <Search size={14} aria-hidden="true" /> Quick Jump (Cmd+K)
-          </SatinButton>
-          <SatinButton
-            variant="secondary"
-            onClick={() => setShowAuditPanel(true)}
-            style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}
-          >
-            <ShieldCheck size={14} aria-hidden="true" /> Floor Audit Log
-          </SatinButton>
-          <SatinButton
-            variant="secondary"
-            onClick={handlePrintPitSheet}
-            style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}
-          >
-            <Printer size={14} aria-hidden="true" /> Print Pit Sheet
-          </SatinButton>
-          <SatinButton
-            variant="secondary"
-            onClick={() => router.push('/commander/displays/floor-wallboard').catch(() => {})}
-            style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}
-          >
-            <Monitor size={14} aria-hidden="true" /> Pit Boss Wallboard
-          </SatinButton>
-        </div>
-
-        {/* Pit Zone Filter Pills */}
-        {zones.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter Tables By Pit Zone">
-            <Layers size={14} color="#F2F7FF" aria-hidden="true" />
+            All Zones
+          </SatinChip>
+          {zones.map((z) => (
             <SatinChip
-              selected={activeZoneId === 'all'}
-              onClick={() => onZoneChange?.('all')}
+              key={z.id}
+              selected={activeZoneId === z.id}
+              onClick={() => onZoneChange?.(z.id)}
               style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}
             >
-              All Zones
+              {z.name}
             </SatinChip>
-            {zones.map((z) => (
-              <SatinChip
-                key={z.id}
-                selected={activeZoneId === z.id}
-                onClick={() => onZoneChange?.(z.id)}
-                style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}
-              >
-                {z.name}
-              </SatinChip>
-            ))}
-          </div>
-        )}
-      </div>
+          ))}
+        </div>
+      )}
 
       {/* One-Tap Open Game From Waitlist Suggestions */}
       {demandSuggestions.length > 0 && (
@@ -526,6 +507,15 @@ export function TablesWave3OpsDeck({
         onPrintPitSheet={handlePrintPitSheet}
         onOpenAuditLog={() => setShowAuditPanel(true)}
       />
+
+      {/* Lazy-Loaded Floor TV Remote Drawer */}
+      {Boolean(showTvRemote && venueId) && (
+        <LazyFloorTvRemoteDrawer
+          open={true}
+          venueId={venueId}
+          onClose={() => setShowTvRemote(false)}
+        />
+      )}
     </div>
   );
 }

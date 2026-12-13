@@ -457,7 +457,6 @@ describe('5. Core Floor Consoles, Light Mode CSS & Spanish i18n', () => {
     expect(floorSrc).toContain('data-floor-table-face=""');
     expect(floorSrc).toContain('data-dark-surface=""');
     expect(floorSrc).toContain("NLH: '#F2F7FF'");
-    expect(floorSrc).toContain("background: '#1054AE', color: '#FFFFFF'");
 
     const lightCss = read('styles/commander-light-mode.css');
     expect(lightCss).toContain('[data-floor-table-face], [data-floor-table-face] *');
@@ -467,8 +466,8 @@ describe('5. Core Floor Consoles, Light Mode CSS & Spanish i18n', () => {
 
   it('hardens floor-calls.js, open-game.js, must-move.js, and close-day.js Step 3 keydown guard', () => {
     const callsSrc = read('pages/commander/floor-calls.js');
-    expect(callsSrc).toContain("variant={priorityFilter === p.key ? 'primary' : 'secondary'}");
-    expect(callsSrc).not.toContain("p.key === 'high' ? '#040D18'");
+    expect(callsSrc).toContain('Clear Floor Call');
+    expect(callsSrc).not.toContain('Filter Calls');
     expect(callsSrc).toContain('router.query.table');
 
     const openSrc = read('pages/commander/open-game.js');

@@ -55,6 +55,7 @@ const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffec
 const TvTakeoverOverlay = dynamic(() => import('./TvTakeoverOverlay'), { ssr: false });
 const TvEmergencyOverlay = dynamic(() => import('./TvEmergencyOverlay'), { ssr: false });
 const TvCommissioningOverlay = dynamic(() => import('./TvCommissioningOverlay'), { ssr: false });
+const GlobalFloorCallOverlay = dynamic(() => import('../shared/GlobalFloorCallOverlay'), { ssr: false });
 
 const IDENTIFY_DURATION_MS = 5000;
 const SEAT_CALL_DURATION_MS = 6000;
@@ -966,6 +967,14 @@ export default function TvDisplayShell({
             </p>
           </div>
         </div>
+      )}
+      {!skipOverlays && venueId && (
+        <GlobalFloorCallOverlay
+          venueId={venueId}
+          screenName={screenName}
+          canClear={false}
+          isPreview={isPreview}
+        />
       )}
     </TvErrorBoundary>
   );

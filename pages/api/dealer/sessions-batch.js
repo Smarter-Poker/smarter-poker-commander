@@ -14,6 +14,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { resolveEffectiveMemberPhoto } from '../../../src/lib/commander/clubAccountLink';
 
 let _supabase = null;
 function getSupabase() {
@@ -66,18 +67,37 @@ export default async function handler(req, res) {
 
           const now = new Date();
 
-          // Batch-fetch member balances scoped to venue
+          // Batch-fetch member balances & avatars scoped to venue
           const memberIds = [...new Set((sessions || []).filter(s => s.member_id).map(s => s.member_id))];
           let memberMap = {};
+          const profileAvatarByUserId = {};
           if (memberIds.length > 0) {
               const { data: members, error: membersErr } = await getSupabase()
                   .from('commander_members')
-                  .select('id, time_balance_minutes, membership_tier, membership_status, membership_expires')
+                  .select('id, user_id, photo_url, time_balance_minutes, membership_tier, membership_status, membership_expires')
                   .eq('venue_id', resolvedVenueId)
                   .in('id', memberIds);
               if (membersErr) throw membersErr;
               if (members) {
                   memberMap = Object.fromEntries(members.map(m => [m.id, m]));
+                  const linkedUserIds = [...new Set(members.map(m => m.user_id).filter(Boolean))];
+                  if (linkedUserIds.length > 0) {
+                      try {
+                          const { data: profiles, error: profilesErr } = await getSupabase()
+                              .from('profiles')
+                              .select('id, avatar_url')
+                              .in('id', linkedUserIds.slice(0, 200));
+                          if (profilesErr) {
+                              console.warn('[sessions-batch] profile avatar lookup warning:', profilesErr.message || profilesErr);
+                          } else {
+                              for (const p of profiles || []) {
+                                  if (p?.id && p?.avatar_url) profileAvatarByUserId[String(p.id)] = p.avatar_url;
+                              }
+                          }
+                      } catch (profCatchErr) {
+                          console.warn('[sessions-batch] profile avatar lookup warning:', profCatchErr?.message || profCatchErr);
+                      }
+                  }
               }
           }
 
@@ -111,11 +131,14 @@ export default async function handler(req, res) {
               const elapsedSeconds = Math.max(0, Math.floor((now - new Date(s.started_at)) / 1000) - pausedSeconds);
               const timeRemaining = isTournament ? null : Math.max(0, totalAllocatedSeconds - elapsedSeconds);
               const member = memberMap[s.member_id] || null;
+              const linkedAvatar = member?.user_id ? profileAvatarByUserId[String(member.user_id)] || null : null;
+              const resolvedAvatar = resolveEffectiveMemberPhoto(linkedAvatar, member?.photo_url || null) || null;
 
               const enriched = {
                   session_id: s.id,
                   member_id: s.member_id,
                   player_name: s.player_name,
+                  avatar_url: resolvedAvatar,
                   table_number: s.table_number,
                   seat_number: s.seat_number,
                   status: s.status || 'active',

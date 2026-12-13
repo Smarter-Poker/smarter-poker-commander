@@ -480,13 +480,16 @@ describe('Wave I.2 — Auto-Renew Memberships & Escrow Private Table Reservation
     }
   });
 
-  it('tables.js lazy-loads PrivateTableBookingModal via next/dynamic({ ssr: false }) and membership-plans.js wires auto-renew modal + SVG QR', () => {
+  it('tables.js lazy-loads AddTableModal with integrated Private Table booking and membership-plans.js wires auto-renew modal + SVG QR', () => {
     const tablesSrc = read('pages/commander/tables.js');
     expect(tablesSrc).toMatch(
-      /const PrivateTableBookingModal = dynamic\(\s*\(\) => import\(['"][^'"]*PrivateTableBookingModal['"]\),\s*\{\s*ssr:\s*false\s*\}/
+      /const AddTableModal = dynamic\(\s*\(\) => import\(['"][^'"]*AddTableModal['"]\),\s*\{\s*ssr:\s*false\s*\}/
     );
-    expect(tablesSrc).toContain('<PrivateTableBookingModal');
-    expect(tablesSrc).toContain('Private Booking');
+    expect(tablesSrc).toContain('<AddTableModal');
+    const addModalSrc = read('src/components/commander/tables/AddTableModal.jsx');
+    expect(addModalSrc).toContain('Private Table');
+    expect(addModalSrc).toContain('/api/commander/tables/private-booking');
+    expect(addModalSrc).toContain('Rule Tags');
 
     const plansSrc = read('pages/commander/membership-plans.js');
     expect(plansSrc).toContain('/api/commander/memberships/auto-renew');

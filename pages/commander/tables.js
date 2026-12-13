@@ -9,7 +9,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Plus, Table2, Loader2, Bell } from 'lucide-react';
+import { Plus, Table2, Loader2, Bell, ChevronDown } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -23,10 +23,10 @@ import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { tableDisplayName } from '../../src/lib/commander/tableLabel';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
+import { fallbackPlayerAvatar, resolvePlayerAvatar } from '../../src/lib/commander/playerAvatar';
 
 const SeatActionDrawer = dynamic(() => import('../../src/components/commander/tables/SeatActionDrawer'), { ssr: false });
 const AddTableModal = dynamic(() => import('../../src/components/commander/tables/AddTableModal'), { ssr: false });
-const PrivateTableBookingModal = dynamic(() => import('../../src/components/commander/tables/PrivateTableBookingModal'), { ssr: false });
 const TablesSecondaryModals = dynamic(() => import('../../src/components/commander/tables/TablesSecondaryModals'), { ssr: false });
 // Hosts TableMaintenanceModal, TableHistoryPanel, TableRuleTagsDrawer, LoadError, filters, idle grid & online reconcile banner.
 const TablesSecondaryDrawers = dynamic(() => import('../../src/components/commander/tables/TablesSecondaryDrawers'), { ssr: false });
@@ -105,8 +105,11 @@ export default function CommanderTablesPage() {
   }, []);
   const [staff, setStaff] = useState(null);
   const [venueId, setVenueId] = useState(null);
-  const [showRuleTagsDrawer, setShowRuleTagsDrawer] = useState(false);
   const [venue, setVenue] = useState(null);
+  const [venueLogoUrl, setVenueLogoUrl] = useState(null);
+  const [pitToolsOpen, setPitToolsOpen] = useState(false);
+  const pitToolsMenuRef = useRef(null);
+  const opsToolsRef = useRef(null);
   const [tables, setTables] = useState([]);
   const [games, setGames] = useState([]);
   const [sessions, setSessions] = useState({}); // keyed by table_number
@@ -118,7 +121,6 @@ export default function CommanderTablesPage() {
   const [selectedTableId, setSelectedTableId] = useState(null);
   const [seatDrawer, setSeatDrawer] = useState(null); // { tableId, seatNumber }
   const [showAddModal, setShowAddModal] = useState(false);
-  const [showPrivateBookingModal, setShowPrivateBookingModal] = useState(false);
   const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
   const [maintenanceTable, setMaintenanceTable] = useState(null);
   const [historyTable, setHistoryTable] = useState(null);
@@ -148,16 +150,16 @@ export default function CommanderTablesPage() {
     const onKeyDown = (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'Escape') {
+        if (pitToolsOpen) { setPitToolsOpen(false); return; }
         if (maintenanceTable) { setMaintenanceTable(null); return; }
         if (historyTable) { setHistoryTable(null); return; }
-        if (showPrivateBookingModal) { setShowPrivateBookingModal(false); return; }
         if (showAddModal) { setShowAddModal(false); return; }
         if (seatDrawer) { setSeatDrawer(null); return; }
         return;
       }
       const tag = String(e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
-      if (showAddModal || showPrivateBookingModal || seatDrawer || maintenanceTable || historyTable) return;
+      if (showAddModal || seatDrawer || maintenanceTable || historyTable) return;
       if (typeof window !== 'undefined' && Date.now() <= Number(window.__commanderWedgeBurstUntil || 0)) return;
       if (e.key === '/') {
         e.preventDefault();
@@ -171,7 +173,18 @@ export default function CommanderTablesPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showAddModal, showPrivateBookingModal, seatDrawer, maintenanceTable, historyTable]);
+  }, [pitToolsOpen, showAddModal, seatDrawer, maintenanceTable, historyTable]);
+
+  useEffect(() => {
+    if (!pitToolsOpen) return undefined;
+    const onOutsideClick = (e) => {
+      if (pitToolsMenuRef.current && !pitToolsMenuRef.current.contains(e.target)) {
+        setPitToolsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutsideClick);
+    return () => document.removeEventListener('mousedown', onOutsideClick);
+  }, [pitToolsOpen]);
 
   useEffect(() => {
     if (!toast) return;
@@ -195,6 +208,12 @@ export default function CommanderTablesPage() {
       setStaff(staffData);
       setVenueId(staffData.venue_id);
       if (staffData.venue_name) setVenue({ id: staffData.venue_id, name: staffData.venue_name });
+      try {
+        const cachedVenue = JSON.parse(localStorage.getItem('commander_venue') || 'null');
+        if (cachedVenue && String(cachedVenue.id) === String(staffData.venue_id) && cachedVenue.logo_url) {
+          setVenueLogoUrl(cachedVenue.logo_url);
+        }
+      } catch { /* ignore storage errors */ }
     } catch {
       router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
     }
@@ -216,7 +235,12 @@ export default function CommanderTablesPage() {
       if (!tablesRes.ok || !tableFeed.success || !gamesRes.ok || !gameFeed.success) {
         throw new Error('Could Not Refresh Tables And Games.');
       }
-      tablesArr = Array.isArray(tableFeed.data) ? tableFeed.data : asArray(apiData(tableFeed).tables);
+      const tableData = apiData(tableFeed);
+      tablesArr = Array.isArray(tableFeed.data) ? tableFeed.data : asArray(tableData.tables);
+      if (tableData.venue_logo_url) setVenueLogoUrl(tableData.venue_logo_url);
+      if (tableData.venue_name) {
+        setVenue((prev) => ({ ...(prev || {}), id: venueId, name: tableData.venue_name }));
+      }
       const gamesArr = Array.isArray(gameFeed.data) ? gameFeed.data : asArray(apiData(gameFeed).games);
       setTables(tablesArr);
       setGames(gamesArr);
@@ -546,22 +570,83 @@ export default function CommanderTablesPage() {
                 onClick={() => setShowDemandAdvisor((v) => !v)}
                 style={{ gap: '6px', padding: '0 14px', minHeight: 44, color: showDemandAdvisor ? '#FFFFFF' : '#F2F7FF', fontWeight: 600, fontSize: '13px' }}
               >
-                <Table2 size={15} aria-hidden="true" /> Demand Advisor
+                <Table2 size={15} aria-hidden="true" /> Table Advisor
               </SatinButton>
-              <SatinButton
-                variant="secondary"
-                onClick={() => setShowRuleTagsDrawer(true)}
-                style={{ gap: '6px', padding: '0 14px', minHeight: 44, color: '#F2F7FF', fontWeight: 600, fontSize: '13px' }}
-              >
-                Rule Tags
-              </SatinButton>
-              <SatinButton
-                variant="secondary"
-                onClick={() => setShowPrivateBookingModal(true)}
-                style={{ gap: '6px', padding: '0 14px', minHeight: 44, color: '#F2F7FF', fontWeight: 600, fontSize: '13px' }}
-              >
-                Private Booking
-              </SatinButton>
+              <div ref={pitToolsMenuRef} style={{ position: 'relative' }}>
+                <SatinButton
+                  variant="secondary"
+                  pressed={pitToolsOpen}
+                  aria-expanded={pitToolsOpen}
+                  aria-haspopup="menu"
+                  onClick={() => setPitToolsOpen((v) => !v)}
+                  style={{ gap: '6px', padding: '0 14px', minHeight: 44, color: '#F2F7FF', fontWeight: 600, fontSize: '13px' }}
+                >
+                  Pit Tools <ChevronDown size={15} aria-hidden="true" />
+                </SatinButton>
+                {pitToolsOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Pit Tools"
+                    style={{
+                      position: 'absolute',
+                      right: 0,
+                      top: 'calc(100% + 6px)',
+                      minWidth: 220,
+                      padding: 6,
+                      borderRadius: 12,
+                      background: '#0A1829',
+                      border: '1px solid #445E77',
+                      boxShadow: '0 14px 36px rgba(0, 0, 0, 0.55)',
+                      zIndex: 60,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                    }}
+                  >
+                    <SatinButton
+                      variant="ghost"
+                      role="menuitem"
+                      onClick={() => { setPitToolsOpen(false); opsToolsRef.current?.openQuickJump?.(); }}
+                      style={{ width: '100%', justifyContent: 'flex-start', minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 600, color: '#F2F7FF' }}
+                    >
+                      Quick Jump (Cmd+K)
+                    </SatinButton>
+                    <SatinButton
+                      variant="ghost"
+                      role="menuitem"
+                      onClick={() => { setPitToolsOpen(false); opsToolsRef.current?.openAuditLog?.(); }}
+                      style={{ width: '100%', justifyContent: 'flex-start', minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 600, color: '#F2F7FF' }}
+                    >
+                      Floor Audit Log
+                    </SatinButton>
+                    <SatinButton
+                      variant="ghost"
+                      role="menuitem"
+                      onClick={() => { setPitToolsOpen(false); opsToolsRef.current?.printPitSheet?.(); }}
+                      style={{ width: '100%', justifyContent: 'flex-start', minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 600, color: '#F2F7FF' }}
+                    >
+                      Print Pit Sheet
+                    </SatinButton>
+                    <SatinButton
+                      variant="ghost"
+                      role="menuitem"
+                      onClick={() => { setPitToolsOpen(false); opsToolsRef.current?.openWallboard?.(); }}
+                      style={{ width: '100%', justifyContent: 'flex-start', minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 600, color: '#F2F7FF' }}
+                    >
+                      Pit Boss Wallboard
+                    </SatinButton>
+                    <SatinButton
+                      variant="ghost"
+                      role="menuitem"
+                      data-testid="floor-tv-remote-btn"
+                      onClick={() => { setPitToolsOpen(false); opsToolsRef.current?.openTvRemote?.(); }}
+                      style={{ width: '100%', justifyContent: 'flex-start', minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 600, color: '#F2F7FF' }}
+                    >
+                      TV Remote
+                    </SatinButton>
+                  </div>
+                )}
+              </div>
               <SatinButton
                 variant="primary"
                 onClick={() => setShowAddModal(true)}
@@ -601,6 +686,7 @@ export default function CommanderTablesPage() {
               }}
               recoveryRef={recoveryRef}
               pitSheetRef={pitSheetRef}
+              opsToolsRef={opsToolsRef}
               waitlistBridge={waitlistBridge}
               onCloseWaitlistBridge={() => setWaitlistBridge(null)}
               onActionSuccess={(msg) => {
@@ -611,23 +697,15 @@ export default function CommanderTablesPage() {
               onToast={setToast}
             />
 
-            {showRuleTagsDrawer && venueId && (
-              <TablesSecondaryDrawers
-                section="ruleTags"
-                open={showRuleTagsDrawer}
-                onClose={() => setShowRuleTagsDrawer(false)}
-                venueId={venueId}
-              />
-            )}
             <TablesSecondaryDrawers
               section="banners"
               tables={tables}
               onReconnect={fetchTables}
               onOpenMaintenance={(t) => setMaintenanceTable(t)}
-              onFilterMaintenance={() => { setFilterMode('maintenance'); setPage(1); }}
+              onFilterMaintenance={() => { setFilterMode('all'); setPage(1); }}
             />
             <TablesAddons venueId={venueId} games={games} onMoveGames={setMoveGames} selectTable={setSelectedTableId} tables={tables} openSeat={setSeatDrawer} />
-            {/* Lazy-Loaded Smart Table-Starter Demand Advisor */}
+            {/* Lazy-Loaded Smart Table-Starter Table Advisor */}
             {showDemandAdvisor && venueId && (
               <div style={{ marginBottom: 16 }}>
                 <TableDemandAdvisorPanel
@@ -744,13 +822,6 @@ export default function CommanderTablesPage() {
                                         Manage Must-Move
                                       </SatinButton>
                                     )}
-                                    <SatinButton
-                                      variant="secondary"
-                                      onClick={(e) => { e.stopPropagation(); setMaintenanceTable(table); }}
-                                      style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 600, color: '#fff' }}
-                                    >
-                                      Maintenance Log
-                                    </SatinButton>
                                     {activeCallCount > 0 && (
                                       <span style={{
                                         padding: '4px 10px', borderRadius: 20, fontSize: 11, fontWeight: 800,
@@ -778,19 +849,33 @@ export default function CommanderTablesPage() {
                                 <div className={SEAT_BOX_CLASS} style={{ ...SEAT_BOX_STYLE, position: 'absolute', top: 0, left: 0, right: 0, aspectRatio: '1 / 1', marginTop: '-18%' }}>
                                   <ClubArenaTableFelt />
 
-                                  {/* Game info in center */}
+                                  {/* Club Logo on top, Club Name under it, Game & Stakes under it */}
                                   <div className="ca-seat-center" style={{
                                     position: 'absolute', top: '48%', left: '50%',
                                     transform: 'translate(-50%, -50%)', zIndex: 5, textAlign: 'center',
+                                    display: 'flex', flexDirection: 'column', alignItems: 'center',
                                   }}>
-                                    <div style={{ fontSize: sp(13, 9), fontWeight: 600, color: 'rgba(255,255,255,0.55)', textTransform: 'uppercase', letterSpacing: 1.5, marginBottom: 4 }}>
-                                      {venue?.name || 'Table'} #{tNum}
+                                    {venueLogoUrl && (
+                                      <img
+                                        src={venueLogoUrl}
+                                        alt=""
+                                        style={{
+                                          width: sp(48, 22),
+                                          height: sp(48, 22),
+                                          borderRadius: '50%',
+                                          objectFit: 'cover',
+                                          marginBottom: sp(6, 3),
+                                          border: '1.5px solid rgba(255,255,255,0.28)',
+                                          boxShadow: '0 4px 14px rgba(0,0,0,0.45)',
+                                        }}
+                                        onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                                      />
+                                    )}
+                                    <div style={{ fontSize: sp(13, 9), fontWeight: 700, color: 'rgba(255,255,255,0.78)', textTransform: 'uppercase', letterSpacing: 1.5, marginBottom: 3 }}>
+                                      {venue?.name || 'Poker Club'} · Table {tNum}
                                     </div>
-                                    <div style={{ fontSize: sp(20, 12), fontWeight: 800, color: 'rgba(255,255,255,0.88)', textTransform: 'uppercase', letterSpacing: 1 }}>
-                                      {(game.game_type || table.game_type || '').toUpperCase()}
-                                    </div>
-                                    <div style={{ fontSize: sp(16, 10), color: 'rgba(255,255,255,0.65)', marginTop: 2, fontWeight: 700 }}>
-                                      {game.stakes || table.stakes || ''}
+                                    <div style={{ fontSize: sp(20, 12), fontWeight: 800, color: 'rgba(255,255,255,0.92)', textTransform: 'uppercase', letterSpacing: 1 }}>
+                                      {(game.game_type || table.game_type || '').toUpperCase()} {game.stakes || table.stakes || ''}
                                     </div>
                                   </div>
 
@@ -910,7 +995,16 @@ export default function CommanderTablesPage() {
                                           overflow: 'hidden',
                                         }}>
                                           {isOccupied ? (
-                                            <span style={{ fontSize: sp(20, 9), fontWeight: 800, color: '#fff' }}>{(firstName.charAt(0) || 'P').toUpperCase()}</span>
+                                            <img
+                                              src={resolvePlayerAvatar(seat.taken?.avatar_url, fullName || `seat-${tNum}-${seat.number}`)}
+                                              alt=""
+                                              draggable={false}
+                                              style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                                              onError={(e) => {
+                                                const fb = fallbackPlayerAvatar(fullName || `seat-${tNum}-${seat.number}`);
+                                                if (e.currentTarget.src !== fb) e.currentTarget.src = fb;
+                                              }}
+                                            />
                                           ) : (
                                             <span style={{ fontSize: sp(16, 8), fontWeight: 600, color: held ? '#F2F7FF' : '#BDD0E2' }}>{seat.number}</span>
                                           )}
@@ -1005,23 +1099,16 @@ export default function CommanderTablesPage() {
           </main>
         </div>
 
-        {/* Add Table Modal */}
+        {/* Add Table Modal (includes Rule Tags + Private Table inside) */}
         {showAddModal && (
           <AddTableModal
             defaultStartNumber={nextTableNumber}
-            onClose={() => setShowAddModal(false)}
-            onSubmit={handleAddTables}
-          />
-        )}
-
-        {/* Lazy-Loaded Escrow Private Table Booking Modal */}
-        {showPrivateBookingModal && (
-          <PrivateTableBookingModal
             venueId={venueId}
             tables={tables}
             selectedTable={selectedTable}
             requestConfirm={requestConfirm}
-            onClose={() => setShowPrivateBookingModal(false)}
+            onClose={() => setShowAddModal(false)}
+            onSubmit={handleAddTables}
             onToast={(t) => setToast(t)}
             onBookingChange={() => {
               fetchTables();

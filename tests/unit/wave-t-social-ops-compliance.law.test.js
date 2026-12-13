@@ -710,7 +710,6 @@ describe('Wave T.6 — Hygiene, Security & Lazy-Loading Contracts', () => {
   });
 
   it('all new Wave T UI components are lazy-loaded via next/dynamic and never import Node crypto', () => {
-    expect(read('pages/commander/floor.js')).toContain('TableBalanceAdvisorDrawer');
     expect(read('pages/commander/dealers.js')).toContain('DealerRotationSchedulePanel');
     expect(read('pages/commander/analytics.js')).toContain('RoomIntelligencePanel');
 

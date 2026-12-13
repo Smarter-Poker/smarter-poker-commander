@@ -1,0 +1,10 @@
+# Tables & Floor Cleanup, Global Flashing Floor Calls, and Black-Rail Table Overhaul
+
+Date: 2026-12-13
+
+## Summary
+- **Dashboard (`?card=floor`)**: Added persistent individual alert dismissal and "Clear Alerts" button on Needs Attention (`POST /api/commander/floor/attention`, stored under `desk_customization.dismissed_floor_alerts` with 24h TTL). Removed redundant "Open Cash Game" tile from the Tables & Floor drawer.
+- **Tables (`/commander/tables`)**: Renamed Demand Advisor to Table Advisor; moved Rule Tags and Private Table (renamed from Private Booking) inside Add Table; consolidated Quick Jump, Floor Audit Log, Print Pit Sheet, and Pit Boss Wallboard into a single Pit Tools dropdown; removed Maintenance filter, Maintenance Log header button, and Table-Change Queue button. Upgraded table felt to a sleek black leather rail with clean bubble-free blue felt, club logo + club name + game/stakes center branding, and real/illustrated player face avatars instead of letter circles.
+- **Floor Map (`/commander/floor`)**: Simplified toolbar from 40+ controls down to compact filter chips (All / Open Seats / Floor Calls), Fit Room, Edit Layout, and Refresh.
+- **Global Flashing Floor Calls & `/commander/floor-calls`**: Added `GlobalFloorCallOverlay` mounted across all non-cashier Commander staff screens, wall TVs, dealer tablets, table tablets, and kiosks (excluding `/commander/cashier*`, `/commander/displays/cashier-customer*`, and cashier role) with red flashing table number banners and one-tap Clear Floor Call resolution across all devices. Enabled redacted device reads on `GET /api/commander/floor-calls` via `guardStaffOrTvRead`. Removed QR Table Concierge, Shift Handover, and Filter Calls from `/commander/floor-calls`.
+- **Dealer Rotation (`/commander/dealer-rotation`)**: Removed duplicate Rotation String panel, Break Queue & Relief Planner, Fairness Optimizer, Test Chime, and excessive micro-badges; streamlined to one clean Push String + At Table / On Break / Available lists.

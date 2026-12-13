@@ -18,7 +18,6 @@ import {
   Clock,
   Coffee,
   Play,
-  RefreshCw,
   UserCheck,
 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -367,18 +366,12 @@ export default function PushStringPanel({
           <div className="flex items-center gap-2">
             <ArrowRightLeft className="w-4 h-4 text-[#F2F7FF] shrink-0" />
             <h2 className="text-sm font-bold tracking-wide text-[#F2F7FF] uppercase">
-              Live Dealer Push String
+              Push String
             </h2>
             <span className="inline-flex items-center rounded-md border border-[#2A4560] bg-[#132A42] px-2 py-0.5 text-xs font-semibold text-[#F2F7FF]">
-              {loading ? 'Loading Tables…' : errorMsg ? 'Tables Unavailable' : `${stringSlots.length} ${stringSlots.length === 1 ? 'Table' : 'Tables'}`}
+              {loading ? 'Loading...' : errorMsg ? 'Unavailable' : `${stringSlots.length} ${stringSlots.length === 1 ? 'Table' : 'Tables'}`}
             </span>
           </div>
-          {!loading && !errorMsg && <p className="mt-1 text-xs text-[#9FB3C8]">
-            On Deck: <span className="font-semibold text-[#F2F7FF]">{onDeck.length}</span>
-            {' · '}
-            On Break: <span className="font-semibold text-[#F2F7FF]">{onBreak.length}</span>
-            {incomingOnDeck ? ` · Next In: ${incomingOnDeck.name}` : ' · No Dealer On Deck'}
-          </p>}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -401,7 +394,7 @@ export default function PushStringPanel({
                       : 'text-[#9FB3C8] hover:bg-[#132A42] hover:text-[#F2F7FF]'
                   }`}
                 >
-                  {mins} Min
+                  {mins}m
                 </button>
               );
             })}
@@ -419,24 +412,12 @@ export default function PushStringPanel({
             }`}
           >
             <Clock className="w-4 h-4 shrink-0" />
-            <span className="text-xs font-semibold text-[#9FB3C8]">Next Push</span>
             <span className="font-mono text-sm font-extrabold tracking-wider">
               {countdownLabel}
             </span>
           </div>
 
-          {/* Refresh Button */}
-          <button
-            type="button"
-            onClick={() => fetchString()}
-            disabled={loading}
-            aria-label="Refresh Push String"
-            className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[#2A4560] bg-[#040D18] text-[#BDD0E2] hover:border-[#1054AE] hover:text-[#F2F7FF] disabled:opacity-50"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-
-          {/* 1-Tap Advance Entire String Button */}
+          {/* 1-Tap Push String Button */}
           <button
             type="button"
             data-focus="push"
@@ -445,7 +426,7 @@ export default function PushStringPanel({
             className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#1054AE] px-4 py-2 text-xs font-bold text-[#F2F7FF] hover:bg-[#0C55C0] disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Play className="w-4 h-4 shrink-0" />
-            <span>{advancing ? 'Advancing String...' : 'Advance Entire String'}</span>
+            <span>{advancing ? 'Pushing...' : 'Push String'}</span>
           </button>
         </div>
       </div>
@@ -524,18 +505,13 @@ export default function PushStringPanel({
         ) : (
           <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
             {/* On Deck Card */}
-            <div className="min-w-[156px] shrink-0 rounded-xl border border-[#1054AE] bg-[#040D18] px-3 py-2.5">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[#F2F7FF] uppercase">
+            <div className="min-w-[136px] shrink-0 rounded-xl border border-[#1054AE] bg-[#040D18] px-3 py-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#9FB3C8] uppercase">
                 <UserCheck className="w-3.5 h-3.5 shrink-0" />
-                <span>On Deck</span>
+                <span>Next In</span>
               </div>
               <div className="mt-1 truncate text-sm font-bold text-[#F2F7FF]">
-                {incomingOnDeck ? incomingOnDeck.name : 'Open Slot'}
-              </div>
-              <div className="mt-0.5 text-xs text-[#9FB3C8]">
-                {incomingOnDeck
-                  ? (incomingOnDeck.current_status === 'on_break' ? 'Returning From Break' : 'Longest Resting')
-                  : 'No Dealer Waiting'}
+                {incomingOnDeck ? incomingOnDeck.name : 'Open'}
               </div>
             </div>
 
@@ -550,35 +526,32 @@ export default function PushStringPanel({
                   <div
                     id={`push-slot-${slot.table_id}`}
                     aria-current={isFocusedSlot ? 'location' : undefined}
-                    className={`min-w-[164px] rounded-xl border bg-[#040D18] px-3 py-2.5 ${
+                    className={`min-w-[144px] rounded-xl border bg-[#040D18] px-3 py-2 ${
                       isFocusedSlot ? 'outline outline-2 -outline-offset-2 outline-[#1054AE] ' : ''
                     }${
                       isOverdueSlot
-                        ? 'border-[#1054AE]'
+                        ? 'border-[#EF4444]'
                         : slot.dealer_id
                           ? 'border-[#2A4560]'
                           : 'border-[#445E77]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-extrabold text-[#F2F7FF] uppercase">
-                        Table {slot.table_number}
+                      <span className="text-[11px] font-extrabold text-[#9FB3C8] uppercase">
+                        T{slot.table_number}
                       </span>
                       {downMins !== null && (
                         <span
-                          className={`text-xs font-bold ${
-                            isOverdueSlot ? 'text-[#F2F7FF]' : 'text-[#9FB3C8]'
+                          className={`text-[11px] font-bold ${
+                            isOverdueSlot ? 'text-[#EF4444]' : 'text-[#9FB3C8]'
                           }`}
                         >
-                          {downMins} Min
+                          {downMins}m
                         </span>
                       )}
                     </div>
                     <div className="mt-1 truncate text-sm font-bold text-[#F2F7FF]">
-                      {slot.dealer_name || 'Open Table'}
-                    </div>
-                    <div className="mt-0.5 truncate text-xs text-[#9FB3C8]">
-                      {slot.game_label || 'Cash Game'}
+                      {slot.dealer_name || 'Open'}
                     </div>
                   </div>
                 </div>
@@ -588,16 +561,13 @@ export default function PushStringPanel({
             {/* To Break Card */}
             <div className="flex items-center gap-2 shrink-0">
               <ArrowRight className="w-4 h-4 text-[#445E77] shrink-0" />
-              <div className="min-w-[156px] rounded-xl border border-[#1054AE] bg-[#040D18] px-3 py-2.5">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-[#F2F7FF] uppercase">
+              <div className="min-w-[136px] shrink-0 rounded-xl border border-[#2A4560] bg-[#040D18] px-3 py-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#9FB3C8] uppercase">
                   <Coffee className="w-3.5 h-3.5 shrink-0" />
                   <span>To Break</span>
                 </div>
                 <div className="mt-1 truncate text-sm font-bold text-[#F2F7FF]">
-                  {outgoingToBreakName || 'No Outgoing Dealer'}
-                </div>
-                <div className="mt-0.5 text-xs text-[#9FB3C8]">
-                  {lastSlot ? `Exits Table ${lastSlot.table_number}` : 'End Of String'}
+                  {outgoingToBreakName || 'None'}
                 </div>
               </div>
             </div>

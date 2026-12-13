@@ -18,12 +18,13 @@
  * TV-safe redacted wallboard payload (no anomaly/system alerts, no member/staff PII).
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { guardStaff } from '../../../src/lib/commander/auth';
 import { guardStaffOrTvRead, shortDisplayName } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { buildFloorAttention } from '../../../src/lib/commander/floorAttentionServer';
+import { buildFloorAttention, dismissFloorAttentionAlerts } from '../../../src/lib/commander/floorAttentionServer';
 import { readPushStringForStaff } from '../dealers/push-string';
 import { readMustMoveStatusForStaff } from '../games/must-move-status';
 
@@ -148,9 +149,27 @@ function redactAttentionForTv(result, now) {
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
-    if (req.method !== 'GET') {
-      res.setHeader('Allow', 'GET');
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      res.setHeader('Allow', 'GET, POST');
       return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' } });
+    }
+    if (req.method === 'POST') {
+      if (!applyRateLimit(req, res, LIMITS.write)) return;
+      const staff = await guardStaff(req, res);
+      if (!staff) return;
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const venueId = body.venue_id || req.query?.venue_id || staff.venue_id;
+      if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Floor Attention')) return;
+      const action = String(body.action || 'dismiss').trim().toLowerCase();
+      if (!['dismiss', 'clear_all'].includes(action)) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid Alert Action' } });
+      }
+      const alertIds = Array.isArray(body.alert_ids) ? body.alert_ids : (body.alert_id ? [body.alert_id] : []);
+      if (alertIds.length === 0) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'At Least One Alert ID Is Required' } });
+      }
+      const dismissed = await dismissFloorAttentionAlerts(getSupabase(), venueId, alertIds, staff, Date.now());
+      return res.status(200).json({ success: true, ...dismissed });
     }
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 

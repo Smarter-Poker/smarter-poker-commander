@@ -45,6 +45,95 @@ import { evaluateCronHeartbeats, MONITORED_CRON_JOBS } from './systemHealthOps';
 
 const ANOMALY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const ANOMALY_MAX_ROWS = 5000;
+const DISMISSED_ALERT_TTL_MS = 24 * 60 * 60 * 1000;
+const DISMISSED_ALERT_MAX_ENTRIES = 300;
+
+export function attentionAlertKey(row) {
+  if (!row || typeof row !== 'object') return '';
+  if (row.id !== undefined && row.id !== null && String(row.id).trim()) {
+    return String(row.id).trim().slice(0, 240);
+  }
+  const composite = [row.href || '', row.label || '', row.detail || '']
+    .map((part) => String(part).trim())
+    .join('|');
+  return composite.slice(0, 240);
+}
+
+export function pruneDismissedFloorAlerts(rawMap, now = Date.now()) {
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return {};
+  const entries = [];
+  for (const [rawKey, rawVal] of Object.entries(rawMap)) {
+    const key = String(rawKey || '').trim().slice(0, 240);
+    if (!key) continue;
+    const ts = typeof rawVal === 'number'
+      ? rawVal
+      : typeof rawVal === 'string'
+        ? Date.parse(rawVal)
+        : (rawVal && typeof rawVal === 'object' ? Date.parse(rawVal.dismissed_at || '') : NaN);
+    if (!Number.isFinite(ts) || now - ts > DISMISSED_ALERT_TTL_MS) continue;
+    entries.push([key, ts]);
+  }
+  entries.sort((a, b) => b[1] - a[1]);
+  return Object.fromEntries(entries.slice(0, DISMISSED_ALERT_MAX_ENTRIES));
+}
+
+export function filterDismissedFeed(feed, dismissedMap) {
+  if (!feed || typeof feed !== 'object' || feed.unavailable || !Array.isArray(feed.rows)) return feed;
+  if (!dismissedMap || Object.keys(dismissedMap).length === 0) return feed;
+  return {
+    ...feed,
+    rows: feed.rows.filter((row) => {
+      const key = attentionAlertKey(row);
+      return !key || !Object.prototype.hasOwnProperty.call(dismissedMap, key);
+    }),
+  };
+}
+
+export async function dismissFloorAttentionAlerts(sb, venueId, alertIds, staff = null, now = Date.now()) {
+  const cleanIds = [...new Set(
+    (Array.isArray(alertIds) ? alertIds : [])
+      .map((id) => String(id || '').trim().slice(0, 240))
+      .filter(Boolean)
+  )].slice(0, 150);
+  if (cleanIds.length === 0) return { dismissed: 0 };
+
+  const { data: existingRow, error: readErr } = await sb
+    .from('commander_venue_settings')
+    .select('venue_id, desk_customization')
+    .eq('venue_id', venueId)
+    .maybeSingle();
+  if (readErr) throw readErr;
+
+  const currentDesk = existingRow?.desk_customization && typeof existingRow.desk_customization === 'object'
+    ? existingRow.desk_customization
+    : {};
+  const nextDismissed = pruneDismissedFloorAlerts(currentDesk.dismissed_floor_alerts, now);
+  for (const id of cleanIds) {
+    nextDismissed[id] = now;
+  }
+  const pruned = pruneDismissedFloorAlerts(nextDismissed, now);
+  const nextDesk = {
+    ...currentDesk,
+    dismissed_floor_alerts: pruned,
+    dismissed_floor_alerts_updated_by: staff?.display_name || staff?.name || staff?.id || null,
+    dismissed_floor_alerts_updated_at: new Date(now).toISOString(),
+  };
+
+  if (existingRow) {
+    const { error: updErr } = await sb
+      .from('commander_venue_settings')
+      .update({ desk_customization: nextDesk })
+      .eq('venue_id', venueId);
+    if (updErr) throw updErr;
+  } else {
+    const { error: insErr } = await sb
+      .from('commander_venue_settings')
+      .insert({ venue_id: venueId, desk_customization: nextDesk });
+    if (insErr) throw insErr;
+  }
+
+  return { dismissed: cleanIds.length, total_dismissed: Object.keys(pruned).length };
+}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LIVE_SESSION_STATUSES = ['active', 'paused', 'meal_break'];
@@ -391,8 +480,12 @@ export async function buildFloorAttention({ sb, staff, handoff = false, now = Da
   const maintenanceSwitchOn = tcConfig.floor_alert_maintenance !== false;
   const unverifiedSwitchOn = tcConfig.floor_alert_unverified_seats !== false
     && deskCustomization?.tablet_ops?.floor_alert_unverified_seats !== false;
+  const dismissedMap = handoff ? {} : pruneDismissedFloorAlerts(deskCustomization?.dismissed_floor_alerts, now);
   const executiveExtras = includeExecutiveAlerts
-    ? { anomaly_alerts: anomalyAlerts, system_alerts: systemAlerts }
+    ? {
+      anomaly_alerts: filterDismissedFeed(anomalyAlerts, dismissedMap),
+      system_alerts: filterDismissedFeed(systemAlerts, dismissedMap),
+    }
     : {};
   if (tier === null) {
     // The plan could not be read: report what the role could see as
@@ -454,14 +547,14 @@ export async function buildFloorAttention({ sb, staff, handoff = false, now = Da
     : null;
   chosen.forEach((feed, index) => {
     const result = results[index];
-    feeds[feed.key] = result.unavailable ? { unavailable: true } : { rows: result.rows };
+    feeds[feed.key] = result.unavailable ? { unavailable: true } : filterDismissedFeed({ rows: result.rows }, dismissedMap);
   });
   return {
     feeds,
-    ...(includeMaintenanceAlerts ? { maintenance_alerts: maintenanceAlerts } : {}),
-    ...(includeOverdueHolds ? { overdue_hold_alerts: overdueHoldAlerts } : {}),
-    ...(includeOverdueFills ? { overdue_fill_alerts: overdueFillAlerts } : {}),
-    ...(includeUnverifiedTournamentSeats ? { unverified_tournament_alerts: unverifiedTournamentAlerts } : {}),
+    ...(includeMaintenanceAlerts ? { maintenance_alerts: filterDismissedFeed(maintenanceAlerts, dismissedMap) } : {}),
+    ...(includeOverdueHolds ? { overdue_hold_alerts: filterDismissedFeed(overdueHoldAlerts, dismissedMap) } : {}),
+    ...(includeOverdueFills ? { overdue_fill_alerts: filterDismissedFeed(overdueFillAlerts, dismissedMap) } : {}),
+    ...(includeUnverifiedTournamentSeats ? { unverified_tournament_alerts: filterDismissedFeed(unverifiedTournamentAlerts, dismissedMap) } : {}),
     alert_thresholds: thresholds,
     unverified_alert_minutes: unverifiedAlertMinutes,
     floor_role_permissions: floorRolePermissions,

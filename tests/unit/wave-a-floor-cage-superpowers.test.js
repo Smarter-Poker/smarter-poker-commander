@@ -580,9 +580,11 @@ describe('Wave A — Heavy Panel Lazy-Loading via next/dynamic({ ssr: false })',
     expect(src).toMatch(/requiresManagerDualCustody/);
   });
 
-  it('pages/commander/floor.js lazy-loads FloorHeatmapBar with ssr: false', () => {
+  it('pages/commander/floor.js uses compact view filters backed by getTableHeatmapStyle', () => {
     const src = read('pages/commander/floor.js');
-    expect(src).toMatch(/const FloorHeatmapBar = dynamic\([\s\S]*?ssr:\s*false/);
+    expect(src).toContain('getTableHeatmapStyle');
+    expect(src).toContain("label: 'Open Seats'");
+    expect(src).toContain('Floor Calls');
   });
 
   it('pages/commander/dealer-rotation.js lazy-loads PushStringPanel with ssr: false', () => {
