@@ -381,6 +381,12 @@ describe('Item #12 - Staff Anomaly Radar Promo, High-Hand & Jackpot Detectors', 
   it('GET /api/reports/anomaly-radar surfaces all 4 new promo/jackpot fraud signals end-to-end', async () => {
     const t = Date.now();
     const recent = (ms) => new Date(t - ms).toISOString();
+    // Anchor both promo awards to midday UTC yesterday (within the 7-day range) so
+    // they always share one America/Chicago business date even during 00:00-03:00 CST.
+    const sameDayMidday = new Date(t - 24 * HOUR);
+    sameDayMidday.setUTCHours(18, 0, 0, 0);
+    const sameDayAward1 = sameDayMidday.toISOString();
+    const sameDayAward2 = new Date(sameDayMidday.getTime() + 2 * HOUR).toISOString();
     harness.reset({
       commander_staff: [MANAGER],
       commander_venue_settings: [{ venue_id: VENUE, desk_customization: {} }],
@@ -390,8 +396,8 @@ describe('Item #12 - Staff Anomaly Radar Promo, High-Hand & Jackpot Detectors', 
       commander_day_closes: [],
       commander_time_clock: [],
       commander_promotion_awards: [
-        { id: 'pa-1', venue_id: VENUE, player_id: 'p1', player_name: 'Split Pete', prize_value: 350, status: 'paid', paid_at: recent(3 * HOUR), created_at: recent(3 * HOUR) },
-        { id: 'pa-2', venue_id: VENUE, player_id: 'p1', player_name: 'Split Pete', prize_value: 350, status: 'paid', paid_at: recent(1 * HOUR), created_at: recent(1 * HOUR) },
+        { id: 'pa-1', venue_id: VENUE, player_id: 'p1', player_name: 'Split Pete', prize_value: 350, status: 'paid', paid_at: sameDayAward1, created_at: sameDayAward1 },
+        { id: 'pa-2', venue_id: VENUE, player_id: 'p1', player_name: 'Split Pete', prize_value: 350, status: 'paid', paid_at: sameDayAward2, created_at: sameDayAward2 },
       ],
       commander_high_hands: [
         { id: 'hh-r1', venue_id: VENUE, player_id: 'p2', player_name: 'Hot Hand Hal', table_number: 3, prize_amount: 150, status: 'paid', updated_at: recent(4 * HOUR), created_at: recent(4 * HOUR) },

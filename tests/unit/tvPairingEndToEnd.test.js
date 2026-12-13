@@ -22,6 +22,7 @@ vi.mock('../../src/lib/commander/venueTimeZone', () => ({
 const dc = await import('../../src/lib/commander/deviceCredential');
 const tvPairing = await import('../../src/lib/commander/tvPairing');
 const { default: pairHandler } = await import('../../pages/api/displays/pair.js');
+const { default: renewCredHandler } = await import('../../pages/api/displays/renew-credential.js');
 const { default: displaysHandler } = await import('../../pages/api/displays/index.js');
 const { default: statusHandler } = await import('../../pages/api/displays/status.js');
 const { default: contentHandler } = await import('../../pages/api/displays/[deviceId]/content.js');
@@ -903,5 +904,312 @@ describe('Forensic Hardening & Anti-Regression Suite (Cross-Protocol, Re-Pair, B
       globalThis.window = prevWin;
       globalThis.localStorage = prevStorage;
     }
+  });
+
+  it('silently renews paired TV credentials via POST /api/displays/renew-credential, revokes the superseded pairing_id, and rejects forged/tablet/deleted callers', async () => {
+    const oldToken = dc.signDeviceCredential({
+      kind: 'tv',
+      venue_id: 12,
+      device_id: 'tv-12-renew1',
+      version: 0,
+      issued_at: Date.now() - 155 * 24 * 60 * 60 * 1000,
+    });
+    const oldParsed = dc.parseDeviceCredential(oldToken);
+    currentDb.tables.commander_table_displays.push({
+      id: 'disp-renew-1',
+      venue_id: 12,
+      device_id: 'tv-12-renew1',
+      device_name: 'Renew Wall TV',
+      device_type: 'tv',
+      display_mode: 'waitlist',
+      rotation_screens: ['waitlist'],
+      rotation_interval: 30,
+      is_online: true,
+      last_heartbeat: new Date().toISOString(),
+      config: { pairing_id: oldParsed.credential.pairing_id },
+    });
+
+    // Security boundaries: GET -> 405, forged -> 401, tablet -> 403
+    expect((await call(renewCredHandler, { method: 'GET' })).statusCode).toBe(405);
+    expect((await call(renewCredHandler, {
+      method: 'POST',
+      headers: { 'x-device-credential': 'forged.signature' },
+    })).statusCode).toBe(401);
+
+    const tabletToken = dc.signDeviceCredential({
+      kind: 'tablet',
+      venue_id: 12,
+      table_number: 4,
+      version: 0,
+    });
+    expect((await call(renewCredHandler, {
+      method: 'POST',
+      headers: { 'x-device-credential': tabletToken },
+    })).statusCode).toBe(403);
+
+    // Valid TV token renews cleanly, rotates pairing_id, and revokes the old pairing_id
+    const renewRes = await call(renewCredHandler, {
+      method: 'POST',
+      headers: { 'x-device-credential': oldToken },
+    });
+    expect(renewRes.statusCode).toBe(200);
+    expect(renewRes.body.data.device_id).toBe('tv-12-renew1');
+    expect(renewRes.body.data.kind).toBe('tv');
+    const newToken = renewRes.body.data.device_credential;
+    expect(typeof newToken).toBe('string');
+    expect(newToken).not.toBe(oldToken);
+
+    const newCheck = await dc.checkDeviceCredential(newToken, harness.client());
+    expect(newCheck.error).toBeUndefined();
+    expect(newCheck.device?.device_id).toBe('tv-12-renew1');
+
+    const oldCheck = await dc.checkDeviceCredential(oldToken, harness.client());
+    expect(oldCheck.error?.code).toBe('DEVICE_CREDENTIAL_REVOKED');
+
+    // /tv kiosk credential (pairing_id: tv-*) also renews cleanly
+    currentDb.tables.commander_table_displays.push({
+      id: 'disp-renew-short',
+      venue_id: 12,
+      device_id: 'tv-k7m4p2',
+      device_name: 'Fire Stick Short',
+      device_type: 'tv',
+      display_mode: 'live_clock',
+      rotation_screens: ['live_clock'],
+      rotation_interval: 30,
+      is_online: true,
+      last_heartbeat: new Date().toISOString(),
+      config: {},
+    });
+    const shortToken = dc.signDeviceCredential({
+      kind: 'kiosk',
+      venue_id: 12,
+      version: 0,
+      pairing_id: 'tv-k7m4p2',
+    });
+    const shortRenew = await call(renewCredHandler, {
+      method: 'POST',
+      headers: { 'x-device-credential': shortToken },
+    });
+    expect(shortRenew.statusCode).toBe(200);
+    expect(shortRenew.body.data.kind).toBe('kiosk');
+
+    // Client helper skips renewal outside the 30-day window and renews inside it
+    const now = Date.now();
+    expect(dcClient.shouldRenewTvCredential(new Date(now + 90 * 864e5).toISOString(), now)).toBe(false);
+    expect(dcClient.shouldRenewTvCredential(new Date(now + 10 * 864e5).toISOString(), now)).toBe(true);
+    expect(dcClient.shouldRenewTvCredential(new Date(now - 1000).toISOString(), now)).toBe(false);
+
+    const store = new Map();
+    const fakeStorage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => { store.set(k, String(v)); },
+      removeItem: (k) => { store.delete(k); },
+    };
+    const prevWin = globalThis.window;
+    const prevStorage = globalThis.localStorage;
+    globalThis.localStorage = fakeStorage;
+    globalThis.window = { localStorage: fakeStorage };
+    try {
+      dcClient.setTvCredential({
+        token: newToken,
+        device_id: 'tv-12-renew1',
+        venue_id: '12',
+        device_name: 'Renew Wall TV',
+        expires_at: new Date(now + 5 * 864e5).toISOString(),
+      });
+      let calledUrl = '';
+      const clientRenew = await dcClient.renewStoredTvCredential({
+        deviceId: 'tv-12-renew1',
+        venueId: '12',
+        now,
+        fetchImpl: async (url) => {
+          calledUrl = url;
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                device_credential: 'rotated-fresh-token',
+                device_id: 'tv-12-renew1',
+                venue_id: 12,
+                device_name: 'Renew Wall TV',
+                expires_at: new Date(now + 180 * 864e5).toISOString(),
+              },
+            }),
+          };
+        },
+      });
+      expect(calledUrl).toBe('/api/commander/displays/renew-credential');
+      expect(clientRenew.renewed).toBe(true);
+      expect(dcClient.getTvCredential('tv-12-renew1')?.token).toBe('rotated-fresh-token');
+    } finally {
+      globalThis.window = prevWin;
+      globalThis.localStorage = prevStorage;
+    }
+  });
+
+  it('supports Unpair Stick (Keep Settings) via PATCH action: unpair_stick and auto-revokes previous stick when re-pairing via invite', async () => {
+    const t0 = Date.now() - 30_000;
+    const firstToken = dc.signDeviceCredential({
+      kind: 'tv',
+      venue_id: 12,
+      device_id: 'tv-12-keep1',
+      version: 0,
+      issued_at: t0,
+    });
+    const firstParsed = dc.parseDeviceCredential(firstToken);
+    currentDb.tables.commander_table_displays.push({
+      id: 'disp-keep-1',
+      venue_id: 12,
+      device_id: 'tv-12-keep1',
+      device_name: 'High Limit Wall TV',
+      device_type: 'tv',
+      display_mode: 'rotation',
+      rotation_screens: ['waitlist', 'high_hand'],
+      rotation_interval: 45,
+      is_online: true,
+      last_heartbeat: new Date().toISOString(),
+      config: {
+        pairing_id: firstParsed.credential.pairing_id,
+        rotation_deg: 90,
+        overscan_pct: 2,
+        text_scale: 125,
+        audio_chimes: true,
+      },
+    });
+
+    const mgrHeaders = await staffHeader(MANAGER_A);
+
+    // 1. Unpair Stick revokes the stick credential while keeping all saved settings intact
+    const unpairRes = await call(configHandler, {
+      method: 'PATCH',
+      query: { deviceId: 'tv-12-keep1' },
+      headers: mgrHeaders,
+      body: { action: 'unpair_stick' },
+    });
+    expect(unpairRes.statusCode).toBe(200);
+    expect(unpairRes.body.data.unpaired).toBe(true);
+    expect(unpairRes.body.data.display.is_online).toBe(false);
+    expect(unpairRes.body.data.display.config.pairing_id).toBeUndefined();
+    expect(unpairRes.body.data.display.config.rotation_deg).toBe(90);
+    expect(unpairRes.body.data.display.config.overscan_pct).toBe(2);
+    expect(unpairRes.body.data.display.config.text_scale).toBe(125);
+    expect(unpairRes.body.data.display.rotation_screens).toEqual(['waitlist', 'high_hand']);
+
+    // Old stick token is immediately revoked
+    expect((await dc.checkDeviceCredential(firstToken, harness.client())).error?.code).toBe('DEVICE_CREDENTIAL_REVOKED');
+
+    // 2. Re-pair replacement stick #2 via invite, then re-pair stick #3 -> stick #2 auto-revoked!
+    const inv2 = await call(pairHandler, {
+      method: 'POST',
+      headers: mgrHeaders,
+      body: { action: 'create_invite', venue_id: 12, device_id: 'tv-12-keep1', reuse_existing: true },
+    });
+    expect(inv2.statusCode).toBe(201);
+    const red2 = await call(pairHandler, {
+      method: 'POST',
+      body: { action: 'redeem_invite', invite_token: inv2.body.data.invite_token },
+    });
+    expect(red2.statusCode).toBe(200);
+    const stick2Token = red2.body.data.device_credential;
+
+    const inv3 = await call(pairHandler, {
+      method: 'POST',
+      headers: mgrHeaders,
+      body: { action: 'create_invite', venue_id: 12, device_id: 'tv-12-keep1', reuse_existing: true },
+    });
+    expect(inv3.statusCode).toBe(201);
+    const red3 = await call(pairHandler, {
+      method: 'POST',
+      body: { action: 'redeem_invite', invite_token: inv3.body.data.invite_token },
+    });
+    expect(red3.statusCode).toBe(200);
+    const stick3Token = red3.body.data.device_credential;
+
+    expect((await dc.checkDeviceCredential(stick2Token, harness.client())).error?.code).toBe('DEVICE_CREDENTIAL_REVOKED');
+    expect((await dc.checkDeviceCredential(stick3Token, harness.client())).error).toBeUndefined();
+  });
+
+  it('validates and persists text_scale, rotation_deg, overscan_pct across config/pair/manual routes and supports cross-VLAN /tv?v= discovery', async () => {
+    const mgrHeaders = await staffHeader(MANAGER_A);
+
+    // 1. Manual POST /api/displays persists rotation_deg, overscan_pct, text_scale and rejects invalid text_scale
+    const badManual = await call(displaysHandler, {
+      method: 'POST',
+      headers: mgrHeaders,
+      body: { venue_id: 12, device_id: 'tv-12-badscale', text_scale: 175 },
+    });
+    expect(badManual.statusCode).toBe(400);
+
+    const goodManual = await call(displaysHandler, {
+      method: 'POST',
+      headers: mgrHeaders,
+      body: {
+        venue_id: 12,
+        device_id: 'tv-12-preset1',
+        device_name: 'Portrait Lobby TV',
+        display_mode: 'waitlist',
+        rotation_deg: 90,
+        overscan_pct: 2,
+        text_scale: 112,
+      },
+    });
+    expect(goodManual.statusCode).toBe(201);
+    expect(goodManual.body.data.display.config).toMatchObject({
+      rotation_deg: 90,
+      orientation: 'portrait',
+      overscan_pct: 2,
+      text_scale: 112,
+    });
+
+    // 2. PATCH /config updates text_scale cleanly and rejects invalid scale
+    const patchBad = await call(configHandler, {
+      method: 'PATCH',
+      query: { deviceId: 'tv-12-preset1' },
+      headers: mgrHeaders,
+      body: { text_scale: 99 },
+    });
+    expect(patchBad.statusCode).toBe(400);
+
+    const patchGood = await call(configHandler, {
+      method: 'PATCH',
+      query: { deviceId: 'tv-12-preset1' },
+      headers: mgrHeaders,
+      body: { text_scale: 125 },
+    });
+    expect(patchGood.statusCode).toBe(200);
+    expect(patchGood.body.data.display.config.text_scale).toBe(125);
+
+    // 3. Cross-VLAN /tv?v=12 announce from a completely different IP is discoverable ONLY by venue 12
+    const annVlan = await call(pairHandler, {
+      method: 'POST',
+      headers: { 'x-forwarded-for': '203.0.113.250' },
+      body: {
+        action: 'announce',
+        source: 'tv_short',
+        venue_id: 12,
+        preferred_code: 'V9N3Q5',
+        preferred_device_id: 'tv-v9n3q5',
+      },
+    });
+    expect(annVlan.statusCode).toBe(201);
+    expect(annVlan.body.data.venue_scoped).toBe(true);
+
+    const disc12 = await call(pairHandler, {
+      method: 'GET',
+      query: { venue_id: '12' },
+      headers: { ...(await staffHeader(MANAGER_A)), 'x-forwarded-for': '198.51.100.1' },
+    });
+    expect(disc12.statusCode).toBe(200);
+    expect(disc12.body.data.discovered.find((d) => d.code === 'V9N3Q5')?.match_reason).toBe('room_link');
+
+    const disc34 = await call(pairHandler, {
+      method: 'GET',
+      query: { venue_id: '34' },
+      headers: { ...(await staffHeader(MANAGER_B)), 'x-forwarded-for': '198.51.100.1' },
+    });
+    expect(disc34.statusCode).toBe(200);
+    expect(disc34.body.data.discovered.some((d) => d.code === 'V9N3Q5')).toBe(false);
   });
 });

@@ -22,7 +22,8 @@ import {
   getTvCredentialHeaders,
   storeDeviceCredential,
 } from '../src/lib/commander/deviceCredentialClient';
-import { detectTvBrandFromUA } from '../src/lib/commander/tvPairing';
+import { detectTvBrandFromUA, tvPairChannelName } from '../src/lib/commander/tvPairing';
+import { supabase } from '../src/lib/supabase';
 import { buildScreenUrl } from '../src/hooks/useDisplayHeartbeat';
 import { apiData } from '../src/lib/commander/apiShape';
 import useWakeLock from '../src/hooks/useWakeLock';
@@ -67,6 +68,11 @@ export default function TvPairingPage() {
   const [pairedInfo, setPairedInfo] = useState(null);
   const launchedRef = useRef(false);
   const announcedCodeRef = useRef('');
+  const pollClaimRef = useRef(null);
+
+  const rawVenueParam = router.query.v ?? router.query.venue ?? router.query.venue_id;
+  const venueParamStr = Array.isArray(rawVenueParam) ? String(rawVenueParam[0] || '').trim() : String(rawVenueParam || '').trim();
+  const requestedVenueId = /^\d+$/.test(venueParamStr) && Number(venueParamStr) > 0 ? Number(venueParamStr) : null;
 
   const resetPairing = useCallback(() => {
     launchedRef.current = false;
@@ -194,6 +200,7 @@ export default function TvPairingPage() {
               source: 'tv_short',
               preferred_code: pairCode,
               preferred_device_id: deviceId,
+              ...(requestedVenueId ? { venue_id: requestedVenueId } : {}),
               screen_resolution: w > 0 && h > 0 ? `${w}x${h}` : '',
               orientation: h > w ? 'portrait' : 'landscape',
               tv_label: detectTvBrandFromUA(typeof navigator !== 'undefined' ? navigator.userAgent : ''),
@@ -205,11 +212,37 @@ export default function TvPairingPage() {
       }
     };
 
+    pollClaimRef.current = pollClaim;
     pollClaim();
     const timer = setInterval(pollClaim, 3000);
     return () => {
       cancelled = true;
+      pollClaimRef.current = null;
       clearInterval(timer);
+    };
+  }, [status, pairCode, requestedVenueId]);
+
+  // 2b. Subscribe to Realtime claimed broadcast so /tv wakes up in <1s when staff pairs it.
+  useEffect(() => {
+    if (status !== 'waiting' || !pairCode || launchedRef.current) return undefined;
+    if (!supabase || typeof supabase.channel !== 'function') return undefined;
+    const chName = tvPairChannelName(pairCode);
+    if (!chName) return undefined;
+    let channel = null;
+    try {
+      channel = supabase.channel(chName);
+      channel
+        .on('broadcast', { event: 'claimed' }, () => {
+          pollClaimRef.current?.();
+        })
+        .subscribe();
+    } catch {
+      channel = null;
+    }
+    return () => {
+      if (channel && typeof supabase.removeChannel === 'function') {
+        try { supabase.removeChannel(channel); } catch { /* ignore */ }
+      }
     };
   }, [status, pairCode]);
 
@@ -270,16 +303,34 @@ export default function TvPairingPage() {
             </div>
           </div>
 
-          <div style={{
-            padding: '10px 18px',
-            borderRadius: 999,
-            background: '#0A1829',
-            border: '1px solid #445E77',
-            fontSize: 18,
-            fontWeight: 700,
-            color: '#BDD0E2',
-          }}>
-            commander.smarter.poker/tv
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            {requestedVenueId && (
+              <div
+                data-testid="tv-room-link-badge"
+                style={{
+                  padding: '10px 16px',
+                  borderRadius: 999,
+                  background: '#1054AE',
+                  border: '1px solid #445E77',
+                  fontSize: 16,
+                  fontWeight: 800,
+                  color: '#FFFFFF',
+                }}
+              >
+                Room Link Active
+              </div>
+            )}
+            <div style={{
+              padding: '10px 18px',
+              borderRadius: 999,
+              background: '#0A1829',
+              border: '1px solid #445E77',
+              fontSize: 18,
+              fontWeight: 700,
+              color: '#BDD0E2',
+            }}>
+              commander.smarter.poker/tv
+            </div>
           </div>
         </header>
 

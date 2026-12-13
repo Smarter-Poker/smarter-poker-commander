@@ -14534,5 +14534,14 @@
   "Black Background": "Fondo Negro",
   "Choose White Background With Black Letters Or Solid Black Background With White Letters For All Printed Member Stickers": "Elige Fondo Blanco Con Letras Negras O Fondo Negro Sólido Con Letras Blancas Para Todas Las Etiquetas De Miembro Impresas",
   "Member Card Sticker Style": "Estilo De Etiqueta De Tarjeta De Miembro",
-  "White Background": "Fondo Blanco"
+  "White Background": "Fondo Blanco",
+  "Unpair TV Stick": "Desvincular Dispositivo De TV",
+  "Unpair The Physical TV Stick From {{1}}? Its Signed Access Is Revoked Immediately, While Your Screen Assignment, Schedule, Rotation, Overscan, And Audio Settings Stay Saved Ready For A Replacement Stick": "¿Desvincular El Dispositivo Físico De TV De {{1}}? Su Acceso Firmado Se Revoca De Inmediato, Mientras Tu Asignación De Pantalla, Horario, Rotación, Margen Seguro Y Ajustes De Audio Quedan Guardados Para Un Reemplazo",
+  "Unpair Stick": "Desvincular TV",
+  "{{1}} Stick Unpaired. Settings Saved Ready For Reconnect": "Dispositivo De {{1}} Desvinculado. Ajustes Guardados Listos Para Reconectar",
+  "Network Error Unpairing TV Stick": "Error De Red Al Desvincular El Dispositivo De TV",
+  "Unpair Stick For {{1}}": "Desvincular Dispositivo Para {{1}}",
+  "Text Scale": "Escala De Texto",
+  "{{1}} Text Scale Set To {{2}}%": "Escala De Texto De {{1}} Configurada En {{2}}%",
+  "Set {{1}} Text Scale To {{2}}%": "Configurar Escala De Texto De {{1}} En {{2}}%"
 }
