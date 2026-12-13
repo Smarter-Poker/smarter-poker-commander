@@ -32,6 +32,7 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { awardTournamentEntryComp, voidTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
 import { lookupVenueMemberByScan, checkMemberScanEligibility } from '../../../../src/lib/commander/memberQrLookup';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
+import { resolveAuditActor } from '../../../../src/lib/commander/auditActor';
 
 
 
@@ -252,14 +253,22 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       });
     }
 
-    // Enforce late-registration cutoff using display playing level (skipping is_break rows)
-    if (tournament.status === 'running' && tournament.late_registration_levels != null) {
-      const playLevel = displayPlayLevelNumber(tournament.blind_structure, tournament.current_level);
-      if (playLevel > Number(tournament.late_registration_levels)) {
+    // Enforce late-registration flag and cutoff using display playing level (skipping is_break rows)
+    if (tournament.status === 'running') {
+      if (tournament.late_reg_open === false) {
         return _result(400, {
           success: false,
           error: { code: 'LATE_REG_CLOSED', message: 'Late Registration Is Closed' }
         });
+      }
+      if (tournament.late_registration_levels != null) {
+        const playLevel = displayPlayLevelNumber(tournament.blind_structure, tournament.current_level);
+        if (playLevel > Number(tournament.late_registration_levels)) {
+          return _result(400, {
+            success: false,
+            error: { code: 'LATE_REG_CLOSED', message: 'Late Registration Is Closed' }
+          });
+        }
       }
     }
 
@@ -892,13 +901,16 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
 
     // Audit log. A re-entry is recorded as its own action so the cage can tell
     // second entries from first entries without diffing the entries table.
+    const auditActor = await resolveAuditActor(getSupabase(), staff);
     await logAction(
       priorEntry
         ? { action: 'reenter_player', category: 'tournament' }
         : { action: 'register_player', category: 'tournament' },
       {
         venueId: tournament.venue_id,
-        staffId: staff.id,
+        staffId: auditActor.staffId,
+        userId: auditActor.userId,
+        actorType: auditActor.actorType,
         targetId: player_id || entry?.id || null,
         targetType: 'commander_tournament_entries',
         targetName: pName || 'Player',
@@ -1008,7 +1020,8 @@ async function handleUnregister(req, res, tournamentId, staff) {
     }
 
     // 2026-08-20: alternates can cancel too (they were stuck before, the
-    // filter only matched status 'registered').
+    // filter only matched status 'registered'). Include 'seated' as well so
+    // pre-start auto-seated cage registrations can be unregistered cleanly.
     const { data: cancelledEntries, error } = await getSupabase()
       .from('commander_tournament_entries')
       .update({
@@ -1018,8 +1031,8 @@ async function handleUnregister(req, res, tournamentId, staff) {
       })
       .eq('tournament_id', tournamentId)
       .eq('player_id', player_id)
-      .in('status', ['registered', 'alternate'])
-      .select('id, player_id, metadata');
+      .in('status', ['registered', 'seated', 'alternate'])
+      .select('id, player_id, table_number, metadata');
 
     if (error) throw error;
 
@@ -1070,14 +1083,33 @@ async function handleUnregister(req, res, tournamentId, staff) {
     }
 
     // Audit log
+    const auditActor = await resolveAuditActor(getSupabase(), staff);
     await logAction({ action: 'unregister_player', category: 'tournament' }, {
       venueId: tournament.venue_id,
-      staffId: staff.id,
+      staffId: auditActor.staffId,
+      userId: auditActor.userId,
+      actorType: auditActor.actorType,
       targetId: player_id,
       targetType: 'commander_tournament_entries',
       metadata: { tournament_id: tournamentId },
       req
     });
+
+    const vacatedTables = new Set();
+    for (const cancelledEntry of Array.isArray(cancelledEntries) ? cancelledEntries : []) {
+      if (cancelledEntry?.table_number != null) {
+        const tblNum = Number(cancelledEntry.table_number);
+        if (Number.isInteger(tblNum) && tblNum > 0) vacatedTables.add(tblNum);
+      }
+    }
+    for (const tblNum of vacatedTables) {
+      broadcastTableSync({
+        venueId: tournament.venue_id,
+        tournamentId,
+        tableNumber: tblNum,
+        reason: 'cage_unregister',
+      });
+    }
 
     return res.status(200).json({
       success: true,

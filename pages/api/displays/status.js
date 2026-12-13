@@ -6,7 +6,12 @@
  * Used by the admin table-tablets page to show green/gray online indicators.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { readDeviceCredentialVersion, DEVICE_CREDENTIAL_TTL_MS } from '../../../src/lib/commander/deviceCredential';
+import {
+    readDeviceRevocationState,
+    isDeviceCredentialRevoked,
+    parseHeartbeatDeviceId,
+    DEVICE_CREDENTIAL_TTL_MS,
+} from '../../../src/lib/commander/deviceCredential';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -48,6 +53,10 @@ export default async function handler(req, res) {
 
       try {
           const tabletsOnly = req.query.kind === 'paired_tablets';
+          const now = Date.now();
+          const revocationState = await readDeviceRevocationState(getSupabase(), resolvedVenueId, now);
+          if (tabletsOnly && revocationState.error) throw revocationState.error;
+
           let query = getSupabase()
               .from('commander_table_displays')
               .select('device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, is_online, last_heartbeat, clock_tournament_id, reported_screen, reported_tournament_id, reported_at, config')
@@ -56,11 +65,9 @@ export default async function handler(req, res) {
           // Limit the registry to the current issuance version and unexpired credentials.
           // Older deployments used a generic display heartbeat, which could also be a preview.
           if (tabletsOnly) {
-              const current = await readDeviceCredentialVersion(getSupabase(), resolvedVenueId);
-              if (current.error) throw current.error;
               query = query.eq('device_type', 'tablet')
-                  .like('device_id', `paired-${resolvedVenueId}-table-%-v${current.version}-%`)
-                  .gte('last_heartbeat', new Date(Date.now() - DEVICE_CREDENTIAL_TTL_MS).toISOString());
+                  .like('device_id', `paired-${resolvedVenueId}-table-%-v${revocationState.version}-%`)
+                  .gte('last_heartbeat', new Date(now - DEVICE_CREDENTIAL_TTL_MS).toISOString());
           }
           const { data, error } = await query.limit(tabletsOnly ? 1000 : 100);
 
@@ -71,20 +78,50 @@ export default async function handler(req, res) {
 
           // Mark devices as offline if heartbeat is stale (>2 min)
           const TWO_MINUTES = 2 * 60 * 1000;
+          const hasRevocationState = !revocationState.error;
           const nonInternal = (data || []).filter((d) => !isInternalPairingRow(d));
-          const rows = tabletsOnly ? nonInternal.filter(d => {
-              const issuedAt = Number(d.device_id.split('-').at(-1));
-              return issuedAt > 0 && Date.now() - issuedAt < DEVICE_CREDENTIAL_TTL_MS;
-          }) : nonInternal;
-          const enriched = rows.map(d => {
-              const { config: rawCfg, ...rest } = d;
-              const telemetry = rawCfg && typeof rawCfg === 'object' ? rawCfg.telemetry : null;
+          const rows = [];
+          for (const d of nonInternal) {
+              const hb = parseHeartbeatDeviceId(d?.device_id);
+              if (tabletsOnly) {
+                  if (!hb) continue;
+                  if (hb.issued_at <= 0 || now - hb.issued_at >= DEVICE_CREDENTIAL_TTL_MS) continue;
+                  const credLike = {
+                      kind: 'tablet',
+                      venue_id: String(resolvedVenueId),
+                      table_number: hb.table_number,
+                      version: hb.version,
+                      issued_at: hb.issued_at,
+                      pairing_id: hb.pairing_id,
+                  };
+                  if (isDeviceCredentialRevoked(credLike, revocationState, now).revoked) continue;
+                  rows.push({ row: d, hb });
+              } else {
+                  if (hb) {
+                      if (hb.issued_at <= 0 || now - hb.issued_at >= DEVICE_CREDENTIAL_TTL_MS) continue;
+                      if (hasRevocationState) {
+                          const credLike = {
+                              kind: 'tablet',
+                              venue_id: String(resolvedVenueId),
+                              table_number: hb.table_number,
+                              version: hb.version,
+                              issued_at: hb.issued_at,
+                              pairing_id: hb.pairing_id,
+                          };
+                          if (isDeviceCredentialRevoked(credLike, revocationState, now).revoked) continue;
+                      }
+                  }
+                  rows.push({ row: d, hb });
+              }
+          }
+          const enriched = rows.map(({ row: d, hb }) => {
+              const telemetry = d.config && typeof d.config === 'object' ? d.config.telemetry : null;
               const appVersion = telemetry?.build_sha || telemetry?.app_version || null;
               return {
-                  ...rest,
+                  ...d,
                   app_version: appVersion ? String(appVersion).slice(0, 64) : null,
-                  ...(tabletsOnly ? { pairing_label: d.device_id.split('-').at(-2).slice(-8).toUpperCase() } : {}),
-                  is_online: Boolean(d.is_online && d.last_heartbeat && (Date.now() - new Date(d.last_heartbeat).getTime()) < TWO_MINUTES),
+                  ...(tabletsOnly && hb ? { pairing_label: hb.pairing_id.slice(-8).toUpperCase() } : {}),
+                  is_online: Boolean(d.is_online && d.last_heartbeat && (now - new Date(d.last_heartbeat).getTime()) < TWO_MINUTES),
               };
           });
 

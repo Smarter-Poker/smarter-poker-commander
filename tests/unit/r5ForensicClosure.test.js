@@ -758,6 +758,8 @@ describe('R5-3 — IRS Pub 1220 FIRE Form W-2G byte layout & delivery receipt in
     expect(lines[4].slice(69, 87)).toBe('000000000000000000');
 
     // Dynamic fallback year when omitted (no hardcoded 2026)
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-12T18:00:00Z'));
     const fallbackTxt = buildIrsFireW2gText(events.map((e) => ({ ...e, event_date: '' })), venue);
     expect(fallbackTxt.split('\r\n')[0].slice(1, 5)).toBe(String(new Date().getFullYear()));
     expect(readSrc('src/lib/commander/irsEfileExport.js')).not.toMatch(/\?\?\s*2026\b/);

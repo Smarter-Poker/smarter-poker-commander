@@ -12,7 +12,7 @@ import { test, expect, type BrowserContext, type Page, type Route } from '@playw
 //      Rapid-Seat auto-advance, Instant Remote Revoke credential wipe, Break Chip Count keypad
 //      (25.5 + K -> 25,500), and Fleet Pairing QR Wall Sheet + Battery/Sync Telemetry badges
 
-test.use({ serviceWorkers: 'block', video: 'off', trace: 'off' });
+test.use({ serviceWorkers: 'block', video: 'off' });
 
 const VENUE = 990042;
 const TOURNAMENT_ID = '44444444-4444-4444-8444-444444444404';
@@ -78,6 +78,9 @@ type Wave4RoomState = {
   t5Players: MockTournamentSeat[];
   t2Players: MockCashSeat[];
   t4MoveOrders: OutgoingMoveOrder[];
+  t4RunnerRequests: Array<{ id: string; request_type: string; seat_number: number; player_name: string; status: string; details?: Record<string, unknown>; created_at: string }>;
+  tabletDataUrls: string[];
+  completedRunnerIds: string[];
   failVerifyWithNetworkReset: boolean;
   revokedTables: Set<number>;
   verifyCalls: Array<{ entryId: string; body: Record<string, unknown>; idempotencyKey: string }>;
@@ -123,6 +126,9 @@ function createWave4RoomState(): Wave4RoomState {
     t5Players: [],
     t2Players: [],
     t4MoveOrders: [],
+    t4RunnerRequests: [],
+    tabletDataUrls: [],
+    completedRunnerIds: [],
     failVerifyWithNetworkReset: false,
     revokedTables: new Set<number>(),
     verifyCalls: [],
@@ -224,7 +230,6 @@ async function attachWave4Context(
         json: {
           success: true,
           data,
-          ...(data && typeof data === 'object' && !Array.isArray(data) ? data : {}),
         },
       });
     const errRes = (status: number, code: string, message: string, extra: Record<string, unknown> = {}) =>
@@ -478,8 +483,8 @@ async function attachWave4Context(
         state.redeemPairCalls.push(body);
         const code = String(body.pairing_code || '');
         const tNum = Number(body.table_number || 4);
-        if (!code || code === 'EXPIRED-CODE') {
-          return errRes(410, 'PAIRING_CODE_EXPIRED', 'Pairing Code Expired Or Invalid - Regenerate Sheet');
+        if (!code || code === 'EXPIRED-CODE' || code === 'EXPIRED') {
+          return errRes(401, 'PAIRING_CODE_EXPIRED', 'Pairing Code Expired Or Invalid - Regenerate Sheet');
         }
         const payloadB64 = Buffer.from(
           JSON.stringify({ v: 1, k: 'tablet', vn: String(VENUE), t: tNum, did: `dev-w4-t${tNum}` }),
@@ -536,9 +541,23 @@ async function attachWave4Context(
       });
     }
 
+    // PATCH /api/commander/services/{id} (Runner request completion)
+    const servicePatchMatch = path.match(/^\/services\/([^/]+)$/);
+    if (method === 'PATCH' && servicePatchMatch) {
+      const reqId = decodeURIComponent(servicePatchMatch[1]);
+      state.completedRunnerIds.push(reqId);
+      state.t4RunnerRequests = state.t4RunnerRequests.filter((r) => String(r.id) !== reqId);
+      return ok({ id: reqId, status: 'completed' });
+    }
+
     // GET /api/commander/dealer/tablet-data
     if (method === 'GET' && path === '/dealer/tablet-data') {
-      const tNum = Number(url.searchParams.get('table') || '4');
+      state.tabletDataUrls.push(`${path}${url.search}`);
+      const rawTable = url.searchParams.get('table');
+      if (!rawTable || !Number.isInteger(Number(rawTable)) || Number(rawTable) < 1) {
+        return errRes(400, 'VALIDATION_ERROR', 'Table Parameter Is Required');
+      }
+      const tNum = Number(rawTable);
       if (state.revokedTables.has(tNum)) {
         return errRes(401, 'DEVICE_CREDENTIAL_REVOKED', 'This Tablet Was Revoked By Floor Staff', {
           code: 'device_revoked',
@@ -633,7 +652,7 @@ async function attachWave4Context(
         high_hand_ticker: null,
         waitlist_count: 0,
         outgoing_move_orders: tNum === 4 ? state.t4MoveOrders : [],
-        runner_requests: [],
+        runner_requests: tNum === 4 ? state.t4RunnerRequests : [],
         incoming_holds: [],
         next_tournament: null,
         tablet_ops: {
@@ -734,23 +753,39 @@ async function attachWave4Context(
               device_type: 'tablet',
               is_online: true,
               last_heartbeat: now,
-              config: {
-                table_number: 4,
-                telemetry: { battery_pct: 84, battery_charging: true, sync_mode: 'live', camera_permission: 'granted' },
-              },
             },
             {
               device_id: 'tablet-table-2',
               device_type: 'tablet',
               is_online: true,
               last_heartbeat: now,
-              config: {
-                table_number: 2,
-                telemetry: { battery_pct: 12, battery_charging: false, sync_mode: 'polling', camera_permission: 'denied' },
-              },
             },
           ],
         },
+      });
+    }
+    if (method === 'GET' && path === '/dealer/device-token') {
+      return ok({
+        devices: [
+          {
+            device_id: 'tablet-table-4',
+            table_number: 4,
+            is_online: true,
+            last_heartbeat: now,
+            low_battery: false,
+            sync_degraded: false,
+            telemetry: { battery_pct: 84, battery_charging: true, sync_mode: 'live', camera_permission: 'granted', telemetry_at: now },
+          },
+          {
+            device_id: 'tablet-table-2',
+            table_number: 2,
+            is_online: true,
+            last_heartbeat: now,
+            low_battery: true,
+            sync_degraded: true,
+            telemetry: { battery_pct: 12, battery_charging: false, sync_mode: 'polling', camera_permission: 'denied', telemetry_at: now },
+          },
+        ],
       });
     }
     if (method === 'GET' && path === '/floor/directives') return ok({ active: [], recent: [] });
@@ -926,7 +961,7 @@ test.describe('Table Tablets Wave 4 Workflows & Two-Device Concurrency', () => {
     }, { tid: TOURNAMENT_ID, eid: ENTRY_1 });
     expect(replay.a.status).toBe(200);
     expect(replay.b.status).toBe(200);
-    expect(replay.b.body?.already_verified ?? replay.b.body?.data?.already_verified).toBe(true);
+    expect(replay.b.body?.data?.already_verified).toBe(true);
   });
 
   test('3. Offline Dealer Verify queue shows Syncing / 1 Queued pill and auto-flushes with X-Idempotency-Key on reconnect', async ({
@@ -1034,6 +1069,14 @@ test.describe('Table Tablets Wave 4 Workflows & Two-Device Concurrency', () => {
     expect(wipeCheck.seatTimersRemaining).toBeNull();
     expect(wipeCheck.staffRemaining).toBeNull();
 
+    // MEDIUM-1 regression: even if revoked state clears on server and an online/poll
+    // fires with 200 public data, the revoked lockout stays locked & zero PII re-hydrates!
+    state.revokedTables.delete(2);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.waitForTimeout(400);
+    await expect(revokedScreen).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByText(/Taylor Rapid One/i)).toHaveCount(0);
+
     // 4B. /commander/dealer/4: Break Chip Count keypad (25.5 + K -> 25,500)
     await page.goto('/commander/dealer/4');
     await expect(page.getByText(/Dana/i).first()).toBeVisible({ timeout: 25_000 });
@@ -1057,7 +1100,19 @@ test.describe('Table Tablets Wave 4 Workflows & Two-Device Concurrency', () => {
     await expect.poll(() => state.chipCalls.length, { timeout: 10_000 }).toBe(1);
     expect(state.chipCalls[0]).toEqual({ entryId: ENTRY_3, chips: 25500 });
 
-    // 4C. /commander/table-tablets: Battery/Sync Telemetry badges + Pairing QR Wall Sheet modal
+    // 4C. /commander/table-tablets: Battery/Sync Telemetry badges (via mergeDeviceTokenTelemetry) + Open Runner Queue + Pairing QR Wall Sheet modal
+    state.t4RunnerRequests = [
+      {
+        id: 'run-req-1',
+        request_type: 'rebuy_runner',
+        seat_number: 3,
+        player_name: 'Dana Cage',
+        status: 'pending',
+        details: { amount: 150 },
+        created_at: new Date().toISOString(),
+      },
+    ];
+    state.tabletDataUrls = [];
     await page.goto('/commander/table-tablets');
     await expect(
       page.locator('[data-testid="battery-badge-4"], [data-testid="table-card-telemetry-4"]').or(page.getByText(/84%/)).first(),
@@ -1065,6 +1120,19 @@ test.describe('Table Tablets Wave 4 Workflows & Two-Device Concurrency', () => {
     await expect(
       page.locator('[data-testid="sync-mode-badge-4"]').or(page.getByText(/\bLive\b/)).first(),
     ).toBeVisible({ timeout: 10_000 });
+
+    // Open Table 4 Fullscreen -> tap Seat 3 to open Player Menu -> verify Open Runner Queue loads via ?table=4 (never ?table_number=) and completes runner request
+    const seat3Card = page.getByText(/Dana Cage/i).first();
+    await expect(seat3Card).toBeVisible({ timeout: 15_000 });
+    await seat3Card.click();
+    await expect.poll(() => state.tabletDataUrls.some((u) => u.includes('?table=4') && !u.includes('table_number=')), { timeout: 10_000 }).toBe(true);
+    await expect(page.getByRole('button', { name: /Close Fullscreen/i })).toBeVisible({ timeout: 10_000 });
+    await page.getByText(/Dana Cage/i).last().click();
+    await expect(page.getByText(/Rebuy Runner/i).first()).toBeVisible({ timeout: 10_000 });
+    await page.getByRole('button', { name: /Mark Complete/i }).first().click();
+    await expect.poll(() => state.completedRunnerIds.includes('run-req-1'), { timeout: 10_000 }).toBe(true);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /Close Fullscreen/i }).click();
 
     const pairingBtn = page
       .locator('[data-testid="open-pairing-qr-sheet-btn"]')
@@ -1114,6 +1182,47 @@ test.describe('Table Tablets Wave 4 Workflows & Two-Device Concurrency', () => {
     await auditBtn.click();
     await expect(page.getByText(/Enter Staff 4-Digit PIN/i).first()).toBeVisible({ timeout: 10_000 });
     await page.keyboard.press('Escape');
+  });
+
+  test('5. Expired ?pair=EXPIRED code returns 401 PAIRING_CODE_EXPIRED, shows error, strips URL, and stores no device token', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const state = createWave4RoomState();
+    state.t4Players = [makeTournamentSeat({ entry_id: ENTRY_3, player_name: 'Dana Cage', seat_number: 3, verified: true })];
+
+    await attachWave4Context(context, baseURL, state, { tableNumber: 4 });
+    // Start with NO existing device credential or staff session so we prove expired ?pair= never stores a token.
+    await page.addInitScript(({ venueId }) => {
+      try {
+        localStorage.removeItem('commander_device_credentials_v1');
+        localStorage.removeItem('commander_device_token');
+        localStorage.removeItem(`commander_device_token_${venueId}_4`);
+        localStorage.removeItem('commander_staff');
+      } catch {}
+    }, { venueId: VENUE });
+
+    await page.goto(`/commander/tablet/4?venue=${VENUE}&pair=EXPIRED`);
+    await expect.poll(() => state.redeemPairCalls.length, { timeout: 15_000 }).toBe(1);
+    expect(state.redeemPairCalls[0]).toMatchObject({
+      action: 'redeem_pairing_code',
+      pairing_code: 'EXPIRED',
+      table_number: 4,
+    });
+    await expect(page.getByText(/Pairing Code Expired|Expired Or Invalid/i).first()).toBeVisible({ timeout: 15_000 });
+    await expect.poll(() => page.url(), { timeout: 10_000 }).not.toContain('pair=');
+
+    const storedAfterExpired = await page.evaluate((venueId) => {
+      const mapRaw = localStorage.getItem('commander_device_credentials_v1');
+      const map = mapRaw ? JSON.parse(mapRaw) : null;
+      return {
+        credFor4: map ? (map[`${venueId}:4`] ?? null) : null,
+        legacyToken: localStorage.getItem('commander_device_token'),
+      };
+    }, VENUE);
+    expect(storedAfterExpired.credFor4).toBeNull();
+    expect(storedAfterExpired.legacyToken).toBeNull();
   });
 });
 

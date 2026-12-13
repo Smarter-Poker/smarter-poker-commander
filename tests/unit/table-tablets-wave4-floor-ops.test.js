@@ -115,7 +115,18 @@ function attachHarnessExtensions(db) {
   const baseFrom = db.client.from;
   db.client.from = (name) => {
     const b = baseFrom(name);
+    const origEq = b.eq;
     const cells = (test) => ({ map: () => ({ includes: (cell) => test(cell) }) });
+    b.eq = (col, val) => {
+      if (typeof col === 'string' && col.startsWith('details->>')) {
+        const jsonKey = col.slice(10);
+        const matchingIds = (db.tables[name] || [])
+          .filter((row) => row?.details && row.details[jsonKey] !== undefined && row.details[jsonKey] !== null && String(row.details[jsonKey]) === String(val))
+          .map((row) => row.id);
+        return b.in('id', matchingIds);
+      }
+      return origEq.call(b, col, val);
+    };
     b.like = (col, pattern) => b.in(col, cells((cell) => likeToRegExp(pattern).test(cell)));
     b.not = (col, op, val) => {
       if (op === 'is' && val === null) {
@@ -129,6 +140,99 @@ function attachHarnessExtensions(db) {
     data: deskPatch(db, args),
     error: null,
   });
+  db.rpcHandlers.commander_seat_waitlist_atomic = (args) => {
+    const wl = (db.tables.commander_waitlist || []).find(
+      (r) => String(r.id) === String(args.p_entry) && String(r.venue_id) === String(args.p_venue)
+    );
+    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    if (!wl || wl.status !== args.p_seen_status || !['waiting', 'called'].includes(wl.status)) {
+      return { data: null, error: { code: 'P0001', message: 'WAITLIST_CHANGED' } };
+    }
+    const deadlineIso = wl.call_expires_at || wl.hold_expires_at || null;
+    if (deadlineIso && Date.parse(deadlineIso) <= nowMs) {
+      return { data: null, error: { code: 'P0001', message: 'WAITLIST_DEADLINE_ELAPSED' } };
+    }
+    const game = (db.tables.commander_games || []).find(
+      (g) => String(g.id) === String(args.p_game) && String(g.venue_id) === String(args.p_venue)
+    );
+    if (!game || !['waiting', 'running'].includes(game.status)) {
+      return { data: null, error: { code: 'P0001', message: 'GAME_CHANGED' } };
+    }
+    const tbl = (db.tables.commander_tables || []).find((t) => String(t.id) === String(args.p_table));
+    const maxSeats = Number(tbl?.max_seats || game.max_players || 9);
+    const seatNum = Number(args.p_seat);
+    if (!Number.isInteger(seatNum) || seatNum < 1 || seatNum > maxSeats) {
+      return { data: null, error: { code: 'P0001', message: 'INVALID_SEAT' } };
+    }
+    db.tables.commander_seats = db.tables.commander_seats || [];
+    const existingSeat = db.tables.commander_seats.find(
+      (s) => String(s.game_id) === String(game.id) && Number(s.seat_number) === seatNum
+    );
+    if (existingSeat) {
+      if (existingSeat.status !== 'empty') {
+        return { data: null, error: { code: 'P0001', message: 'SEAT_TAKEN' } };
+      }
+      Object.assign(existingSeat, {
+        status: 'occupied',
+        player_name: wl.player_name || 'Player',
+        player_id: wl.player_id || null,
+        seated_at: nowIso,
+        away_since: null,
+      });
+    } else {
+      db.tables.commander_seats.push({
+        id: `seat-${game.id}-${seatNum}`,
+        game_id: game.id,
+        seat_number: seatNum,
+        status: 'occupied',
+        player_name: wl.player_name || 'Player',
+        player_id: wl.player_id || null,
+        seated_at: nowIso,
+      });
+    }
+    if (tbl) {
+      db.tables.commander_table_seats = db.tables.commander_table_seats || [];
+      const existingTs = db.tables.commander_table_seats.find(
+        (s) => String(s.venue_id) === String(args.p_venue)
+          && Number(s.table_number) === Number(tbl.table_number)
+          && Number(s.seat_number) === seatNum
+      );
+      if (existingTs) {
+        if (existingTs.status !== 'empty') {
+          return { data: null, error: { code: 'P0001', message: 'SEAT_TAKEN' } };
+        }
+        Object.assign(existingTs, {
+          status: 'occupied',
+          player_name: wl.player_name || 'Player',
+          member_id: null,
+          seated_at: nowIso,
+          away_status: null,
+          away_since: null,
+        });
+      } else {
+        db.tables.commander_table_seats.push({
+          venue_id: args.p_venue,
+          table_number: tbl.table_number,
+          seat_number: seatNum,
+          status: 'occupied',
+          player_name: wl.player_name || 'Player',
+          member_id: null,
+          seated_at: nowIso,
+          away_status: null,
+          away_since: null,
+        });
+      }
+    }
+    wl.status = 'seated';
+    wl.seated_at = nowIso;
+    const occupied = db.tables.commander_seats.filter(
+      (s) => String(s.game_id) === String(game.id) && ['occupied', 'away'].includes(s.status)
+    ).length;
+    game.current_players = occupied;
+    game.status = 'running';
+    return { data: { entry: { ...wl }, current_players: occupied, seated_at: nowIso }, error: null };
+  };
   return db;
 }
 
@@ -216,6 +320,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -550,7 +655,7 @@ describe('1. pages/api/dealer/device-token.js (Telemetry, Revoke Broadcast, Flee
     expect(expiredRedeem.body.error.code).toBe('PAIRING_CODE_EXPIRED');
 
     // TTL > 900s is strictly clamped to 900s max
-    const clampedCode = dc.signPairingCode({ venueId: VENUE_A, tableNumber: 1, version: 2, ttlSeconds: 86400 });
+    const clampedCode = dc.signPairingCode({ deviceId: t1Item.device_id, venueId: VENUE_A, tableNumber: 1, version: 2, ttlSeconds: 86400 });
     const clampedParsed = dc.verifyPairingCode(clampedCode);
     expect(clampedParsed.ok).toBe(true);
     expect(clampedParsed.payload.exp - clampedParsed.payload.iat).toBe(900_000);
@@ -917,6 +1022,8 @@ describe('2. pages/api/dealer/tablet-data.js (Wave 4 Feeds & VIEW_PUBLIC PII Str
 // ---------------------------------------------------------------------------
 describe('3. pages/api/tables/dealer-scan.js (One-Tap Badge Push-In & Handoff Summary)', () => {
   it('clocks out outgoing dealer rotation, starts incoming rotation, broadcasts dealer_push_in, returns handoff_summary, and enforces table lock', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-12T18:00:00Z'));
     const now = Date.now();
     const bizDate = businessDateKey(new Date(now), 'America/Chicago', 4);
     const db = seedRoom({
@@ -1012,8 +1119,8 @@ describe('4. pages/api/floor/seat-hold-action.js (Tablet Incoming Holds & Securi
 
     const db = seedRoom({
       commander_table_seats: [
-        { venue_id: VENUE_A, table_number: 1, seat_number: 5, status: 'reserved', player_name: 'Diana Davis', away_status: 'held', away_since: new Date(now - 8 * MIN).toISOString() },
-        { venue_id: VENUE_A, table_number: 1, seat_number: 8, status: 'reserved', player_name: 'Evan Evans', away_status: 'held', away_since: new Date(now - 1 * MIN).toISOString() },
+        { venue_id: VENUE_A, table_number: 1, seat_number: 5, status: 'reserved', player_name: 'Diana Davis', away_status: null, away_since: new Date(now - 8 * MIN).toISOString() },
+        { venue_id: VENUE_A, table_number: 1, seat_number: 8, status: 'reserved', player_name: 'Evan Evans', away_status: null, away_since: new Date(now - 1 * MIN).toISOString() },
       ],
       commander_waitlist: [
         { id: UUID_WL_1, venue_id: VENUE_A, player_name: 'Diana Davis', game_id: UUID_GAME_1, status: 'called', notes: '[SEAT_HOLD:T1:S5]', hold_expires_at: pastIso },
@@ -1088,24 +1195,45 @@ describe('4. pages/api/floor/seat-hold-action.js (Tablet Incoming Holds & Securi
     });
     expect(broadcastPayloads().at(-1)?.payload?.reason).toBe('seat_hold_arrived');
 
-    // Staff CAN release an unexpired hold early
+    // Staff CAN release an unexpired hold early; default release_status is 'passed'
+    // (safe against Postgres commander_set_waitlist_deadlines() trigger) and explicit 'waiting' works on unexpired holds.
     const wl3 = '44444444-4444-4444-8444-444444444403';
-    db.tables.commander_waitlist.push({
-      id: wl3,
-      venue_id: VENUE_A,
-      player_name: 'Frank Early',
-      game_id: UUID_GAME_1,
-      status: 'called',
-      notes: '[SEAT_HOLD:T1:S9]',
-      hold_expires_at: futureIso,
-    });
+    const wl4 = '44444444-4444-4444-8444-444444444404';
+    db.tables.commander_waitlist.push(
+      {
+        id: wl3,
+        venue_id: VENUE_A,
+        player_name: 'Frank Early',
+        game_id: UUID_GAME_1,
+        status: 'called',
+        notes: '[SEAT_HOLD:T1:S9]',
+        hold_expires_at: futureIso,
+      },
+      {
+        id: wl4,
+        venue_id: VENUE_A,
+        player_name: 'Grace BackToWait',
+        game_id: UUID_GAME_1,
+        status: 'called',
+        notes: '[SEAT_HOLD:T1:S7]',
+        hold_expires_at: futureIso,
+      }
+    );
     const staffEarlyRelease = await call(seatHoldActionHandler, {
       method: 'POST',
       headers: await staffHeader(FLOOR_A),
       body: { action: 'hold_release_expired', table_number: 1, seat_number: 9, waitlist_id: wl3 },
     });
     expect(staffEarlyRelease.statusCode).toBe(200);
-    expect(db.tables.commander_waitlist.find((w) => w.id === wl3).status).toBe('waiting');
+    expect(db.tables.commander_waitlist.find((w) => w.id === wl3).status).toBe('passed');
+
+    const staffReleaseToWaiting = await call(seatHoldActionHandler, {
+      method: 'POST',
+      headers: await staffHeader(FLOOR_A),
+      body: { action: 'hold_release_expired', table_number: 1, seat_number: 7, waitlist_id: wl4, release_status: 'waiting' },
+    });
+    expect(staffReleaseToWaiting.statusCode).toBe(200);
+    expect(db.tables.commander_waitlist.find((w) => w.id === wl4).status).toBe('waiting');
   });
 
   it('rejects tournament tables (400), fails closed on unlinked waitlist rows (403 WAITLIST_NOT_ON_TABLE), and blocks hold_arrived on live/paused/meal_break timed sessions or occupied/away seats (409 SEAT_OCCUPIED / 503)', async () => {
