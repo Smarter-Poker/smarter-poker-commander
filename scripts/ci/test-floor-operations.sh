@@ -35,8 +35,10 @@ psql -Xq -v ON_ERROR_STOP=1 \
   -f supabase/migrations/20261213094002_commander_tablet_end_cash_game.sql \
   -f tests/fixtures/tablet-end-cash-game-proof.sql \
   -f supabase/migrations/20261213104001_commander_waitlist_open_game.sql \
-  -f tests/fixtures/waitlist-game-open-proof.sql
-for migration in supabase/migrations/{20261211000100_commander_floor_operations,20261211022000_commander_floor_staff_transitions,20261211022100_commander_safe_cash_close,20261211033000_commander_atomic_table_break,20261212160626_commander_floor_wave3_atomic_rpcs,20261213094001_commander_waitlist_close_game,20261213094002_commander_tablet_end_cash_game,20261213104001_commander_waitlist_open_game}.sql; do
+  -f tests/fixtures/waitlist-game-open-proof.sql \
+  -f supabase/migrations/20261213110100_commander_waitlist_reorder.sql \
+  -f tests/fixtures/waitlist-reorder-proof.sql
+for migration in supabase/migrations/{20261211000100_commander_floor_operations,20261211022000_commander_floor_staff_transitions,20261211022100_commander_safe_cash_close,20261211033000_commander_atomic_table_break,20261212160626_commander_floor_wave3_atomic_rpcs,20261213094001_commander_waitlist_close_game,20261213094002_commander_tablet_end_cash_game,20261213104001_commander_waitlist_open_game,20261213110100_commander_waitlist_reorder}.sql; do
   proof=$(sed -n '1s/^-- @live-proof: //p' "$migration")
   [[ -n "$proof" && $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $proof") == t ]] || exit 1
 done

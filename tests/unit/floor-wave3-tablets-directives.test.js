@@ -315,12 +315,14 @@ describe('2. GET /api/dealer/tablet-data battery telemetry, ping, directives & r
       headers: { 'x-device-credential': token },
     });
     expect(previewRes.statusCode).toBe(200);
+    expect(previewRes.body.data.dealer_requests).toBeUndefined();
     expect(db.writes('commander_table_displays')).toHaveLength(0);
 
     const anonRes = await callApi(tabletData, {
       query: { table: '4', venue_id: String(ROOM_A), battery_pct: '9', is_charging: '0' },
     });
     expect(anonRes.statusCode).toBe(200);
+    expect(anonRes.body.data.dealer_requests).toBeUndefined();
     expect(anonRes.body.data.ping_requested_at).toBeNull();
     expect(anonRes.body.data.active_directives).toEqual([]);
     expect(db.writes('commander_table_displays')).toHaveLength(0);
@@ -341,6 +343,15 @@ describe('2. GET /api/dealer/tablet-data battery telemetry, ping, directives & r
     });
     seedRoom(store);
 
+    db.on('commander_floor_calls', calls => {
+      if (Number(filterValue(calls, 'eq', 'venue_id')) === ROOM_A &&
+          filterValue(calls, 'eq', 'table_number') === 3 &&
+          filterValue(calls, 'in', 'reason')?.includes('brush') &&
+          filterValue(calls, 'in', 'status')?.includes('acknowledged')) {
+        return { data: [{ id: 'request', reason: 'brush', status: 'acknowledged' }], error: null };
+      }
+      return { data: [], error: null };
+    });
     // Issue real ping via device-token PATCH
     const pingRes = await callApi(deviceToken, {
       method: 'PATCH',
@@ -355,6 +366,7 @@ describe('2. GET /api/dealer/tablet-data battery telemetry, ping, directives & r
       headers: { 'x-device-credential': token3 },
     });
     expect(res.statusCode).toBe(200);
+    expect(res.body.data.dealer_requests).toEqual([{ id: 'request', reason: 'brush', status: 'acknowledged' }]);
     expect(res.body.data.ping_requested_at).toBe(pingRes.body.data.ping_requested_at);
     expect(res.body.data.active_directives.map((d) => d.id)).toEqual(['d-all', 'd-t3']);
 
@@ -415,6 +427,7 @@ describe('2. GET /api/dealer/tablet-data battery telemetry, ping, directives & r
       headers: { 'x-device-credential': kioskToken },
     });
     expect(kioskRes.statusCode).toBe(200);
+    expect(kioskRes.body.data.dealer_requests).toBeUndefined();
     expect(kioskRes.body.data.ping_requested_at).toBeNull();
     expect(kioskRes.body.data.active_directives).toEqual([]);
 

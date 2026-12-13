@@ -226,15 +226,6 @@ function extractErr(json, fallback) {
     return e.message || fallback;
 }
 
-function escapeHtml(value) {
-    return String(value ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-}
-
 function buildTabletAuthHeaders(extra = {}) {
     const headers = { ...extra };
     const staffSess = getStaffSession();
@@ -1772,12 +1763,7 @@ export default function TabletDisplay() {
                 setToastMsg({ type: 'success', text: seatObj ? `Seat ${seatObj.number} Slip Printed` : `Table ${tableNum} Seat Slip Printed` });
             } else {
                 const { openPrintReport } = await import('../../../src/lib/commander/reportExport');
-                const safeVenue = escapeHtml(receiptConfig.venueName);
-                const safeTitle = escapeHtml(receiptConfig.title);
-                const rowsHtml = lines
-                    .map((l) => `<tr><td style="padding:4px 8px;color:#555;">${escapeHtml(l.label)}</td><td style="padding:4px 8px;font-weight:700;text-align:right;">${escapeHtml(l.value)}</td></tr>`)
-                    .join('');
-                openPrintReport({
+                const opened = openPrintReport({
                     title: `${receiptConfig.venueName} - ${receiptConfig.title}`,
                     venueName: receiptConfig.venueName,
                     sections: [
@@ -1787,9 +1773,8 @@ export default function TabletDisplay() {
                             rows: lines.map((l) => [l.label, l.value]),
                         },
                     ],
-                    html: `<div style="max-width:340px;margin:0 auto;font-family:monospace;"><h2 style="text-align:center;margin:0 0 8px;">${safeVenue}</h2><p style="text-align:center;font-weight:700;margin:0 0 12px;">${safeTitle}</p><table style="width:100%;border-collapse:collapse;font-size:13px;">${rowsHtml}</table></div>`,
                 });
-                setToastMsg({ type: 'success', text: 'Seat Slip Print Preview Opened' });
+                setToastMsg(opened ? { type: 'success', text: 'Seat Slip Print Preview Opened' } : { type: 'error', text: 'Failed To Print Seat Slip' });
             }
         } catch {
             setToastMsg({ type: 'error', text: 'Failed To Print Seat Slip' });

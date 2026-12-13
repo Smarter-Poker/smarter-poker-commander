@@ -76,6 +76,23 @@ describe('POST /api/shift-handoff incoming staff', () => {
   });
 });
 
+it('preserves the entire shift at peak load without counting another room', async () => {
+  const rows = (count, fields) => Array.from({ length: count }, (_, id) => ({ id, venue_id: 12, ...fields }));
+  Object.assign(harness.db.tables, {
+    commander_waitlist: [...rows(1000, { status: 'waiting' }), { id: 1001, venue_id: 34, status: 'waiting' }],
+    commander_tables: rows(100, { status: 'in_use' }),
+    commander_games: rows(100, { status: 'running', current_players: 8 }),
+    commander_floor_calls: rows(51, { status: 'pending' }),
+    commander_incidents: rows(501, { incident_status: 'open' }),
+  });
+  const response = await create({ incoming_staff_id: 'floor-a2' });
+  expect(response.statusCode).toBe(201);
+  const saved = handoffs()[1];
+  expect(saved).toMatchObject({ waitlist_count: 1000, open_tables_count: 100, active_players_count: 800, open_incidents_count: 501 });
+  expect(saved.table_snapshot.pending_floor_calls).toHaveLength(51);
+  expect(saved.table_snapshot.open_incidents).toHaveLength(501);
+});
+
 describe('PATCH /api/shift-handoff acknowledgement', () => {
   it('restricted: without a PIN the caller cannot acknowledge as another staff member', async () => {
     const res = await ack({ incoming_staff_id: 'floor-b', staff_name: 'Bob Otherroom' });
