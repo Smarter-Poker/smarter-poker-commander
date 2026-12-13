@@ -1,6 +1,7 @@
 /**
  * Thermal and HTML receipt payload builders for Comp System awards and redemptions.
  */
+import { asNumber } from '../../../../lib/commander/apiShape';
 import { escapeHtml, formatDurationMinutes } from './compsShared';
 import {
   buildReceiptVerificationHtmlBlock,
@@ -107,6 +108,48 @@ export function buildCompReceiptPayload(data) {
     openDrawer: false,
     playerName: data?.memberName || '',
     amount: `$${Number(data?.amount || 0).toFixed(2)}`,
+  };
+}
+
+export function buildCompAwardReceiptData(data, {
+  member, numericAmount, catLabel, durationLabel, isMembership, isFreeTime, compNotes,
+}) {
+  const priorBalance = asNumber(member.comp_balance, 0);
+  const defaultBalance = priorBalance + (isMembership || isFreeTime ? 0 : numericAmount);
+  return {
+    memberName: `${member.first_name} ${member.last_name}`,
+    amount: data.amount ?? numericAmount,
+    category: catLabel,
+    durationLabel,
+    isMembership,
+    notes: data.replayed ? null : compNotes,
+    reason: data.reason,
+    authorizedBy: data.authorized_by,
+    authorizedPin: data.authorized_pin === true,
+    compLogId: data.comp_log_id,
+    newBalance: data.new_balance == null ? defaultBalance : asNumber(data.new_balance, priorBalance),
+    newExpires: data.membership_expires || null,
+    verification_token: data.verification_token || null,
+    verification_url: data.verification_url || null,
+    verification_qr_data_url: data.verification_qr_data_url || null,
+    timestamp: data.created_at || new Date().toLocaleString(),
+    receiptBalance: data.receipt_balance_after,
+  };
+}
+
+export function buildCompVoidReceiptData(logEntry, result) {
+  return {
+    title: 'Comp Void Receipt',
+    memberName: logEntry.member_name || 'Member',
+    amount: result.reversed_amount,
+    category: result.comp_category || logEntry.comp_category || 'Comp',
+    reason: result.reason,
+    authorizedBy: result.authorized_by,
+    authorizedPin: result.authorized_pin === true,
+    compLogId: result.comp_log_id,
+    originalCompLogId: result.voided_comp_id,
+    newBalance: result.new_balance,
+    timestamp: result.created_at,
   };
 }
 

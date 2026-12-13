@@ -43,7 +43,7 @@ import {
   formatDurationMinutes,
 } from '../../src/components/commander/comps/tabs/compsShared';
 import {
-  buildCompReceiptPayload,
+  buildCompReceiptPayload, buildCompVoidReceiptData, buildCompAwardReceiptData,
   buildRedemptionVoucherPayload,
 } from '../../src/components/commander/comps/tabs/compsPrint';
 
@@ -479,21 +479,9 @@ export default function CompSystem() {
       }
       const d = apiData(json);
       broadcastChange('members'); busEmit.celebration('confetti');
-      const receiptData = {
-        memberName: `${selectedMember.first_name} ${selectedMember.last_name}`,
-        amount: d.amount ?? numericAmount, category: catLabel, durationLabel, isMembership,
-        notes: d.replayed ? null : compNotes, reason: d.reason, authorizedBy: d.authorized_by,
-        authorizedPin: d.authorized_pin === true, compLogId: d.comp_log_id,
-        newBalance: d.new_balance === null || d.new_balance === undefined
-          ? asNumber(selectedMember.comp_balance, 0) + (isMembership || isFreeTime ? 0 : numericAmount)
-          : asNumber(d.new_balance, asNumber(selectedMember.comp_balance, 0)),
-        newExpires: d.membership_expires || null,
-        verification_token: d.verification_token || null,
-        verification_url: d.verification_url || null,
-        verification_qr_data_url: d.verification_qr_data_url || null,
-        timestamp: d.created_at || new Date().toLocaleString(),
-        receiptBalance: d.receipt_balance_after,
-      };
+      const receiptData = buildCompAwardReceiptData(d, {
+        member: selectedMember, numericAmount, catLabel, durationLabel, isMembership, isFreeTime, compNotes,
+      });
       setLastAwardData(receiptData); setAwarded(true); playSuccessSound();
       showSuccessPopup({
         title: 'Comp Issued',
@@ -607,19 +595,7 @@ export default function CompSystem() {
         detail: `${logEntry.member_name || 'Member'} - ${logEntry.type === 'redeem' ? 'Redemption Returned' : 'Comp Reversed'}`,
         balance: `New Balance: $${asNumber(d.new_balance, 0).toFixed(2)}`,
       });
-      printCompReceipt({
-        title: 'Comp Void Receipt',
-        memberName: logEntry.member_name || 'Member',
-        amount: d.reversed_amount,
-        category: d.comp_category || logEntry.comp_category || 'Comp',
-        reason: d.reason,
-        authorizedBy: d.authorized_by,
-        authorizedPin: d.authorized_pin === true,
-        compLogId: d.comp_log_id,
-        originalCompLogId: d.voided_comp_id,
-        newBalance: d.new_balance,
-        timestamp: d.created_at,
-      });
+      printCompReceipt(buildCompVoidReceiptData(logEntry, d));
       broadcastChange('members');
       await fetchData();
     } catch (err) {

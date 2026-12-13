@@ -372,7 +372,7 @@ export default async function handler(req, res) {
     const origVoucherMatch = isReplayed
       ? String(replayedTx?.notes || '').match(/^Voucher:\s*([^\s|]+)/)
       : null;
-    const responseVoucherCode = origVoucherMatch?.[1] || (isReplayed ? (replayedTx?.id || null) : voucherCode);
+    const responseVoucherCode = origVoucherMatch?.[1] || voucherCode;
     const newBalance = compResult?.member?.comp_balance !== undefined && compResult?.member?.comp_balance !== null
       ? Math.round(Number(compResult.member.comp_balance) * 100) / 100
       : (isReplayed ? currentBalance : Math.max(0, Math.round((currentBalance - parsedAmount) * 100) / 100));
