@@ -19,6 +19,7 @@ import { X, Users, Clock, Layout, Map, Bell, Trophy,
 , Printer } from 'lucide-react';
 import CommanderErrorBoundary from './CommanderErrorBoundary';
 import PageHeaderSlot from './PageHeaderSlot';
+const ThemeModeToggleLazy = lazy(() => import('./ThemeModeToggle'));
 import { canAccessRoute, getTierConfig, getMinimumTier, hasFeature, NAV_ROUTE_FEATURES } from '../../../lib/commander/tierConfig';
 import { saveStaffOverride, readStaffOverride, clearStaffOverride } from '../../../lib/commander/staffOverride';
 import { canRoleAccessRoute, sensitiveRootFor } from '../../../lib/commander/roleAccess';
@@ -396,6 +397,11 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
       .then((res) => (res.ok ? res.json().catch(() => ({})) : null))
       .then((json) => {
         if (cancelled) return;
+        if (json?.data?.theme_config) {
+          import('../../../lib/commander/themeMode')
+            .then((m) => m.writeCachedVenueTheme(json.data.theme_config))
+            .catch(() => {});
+        }
         const enabled = json?.data?.security_gate_enabled;
         if (enabled === false) {
           try { localStorage.setItem(SECURITY_GATE_STORAGE_KEY, 'off'); } catch (_) {}
@@ -1432,10 +1438,11 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
                   {currentTierLabel} Plan
                 </div>
               )}
+              <Suspense fallback={null}><ThemeModeToggleLazy /></Suspense>
               <AccountSwitcher />
               <button
                 className="cmd-menu-item"
-                style={{ color: '#F2F7FF', fontWeight: 600 }}
+                style={{ color: 'var(--sd-text, #F2F7FF)', fontWeight: 600 }}
                 onClick={() => { setMenuOpen(false); router.push('/hub'); }}
               >
                 <Globe size={18} /> Back To Hub
@@ -1478,7 +1485,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
               {/* Dynamic Club Page Link */}
               <button
                 className="cmd-menu-item"
-                style={{ color: clubPageId ? '#1054AE' : '#1054AE', fontWeight: 600 }}
+                style={{ color: 'var(--sd-text, #F2F7FF)', fontWeight: 600 }}
                 onClick={() => {
                   setMenuOpen(false);
                   if (clubPageId) {

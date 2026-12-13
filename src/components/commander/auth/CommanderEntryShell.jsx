@@ -20,7 +20,7 @@ export default function CommanderEntryShell({
       data-variant={variant}
     >
       <main>
-        <section className={styles.hero} aria-labelledby="commander-entry-title">
+        <section className={styles.hero} data-dark-surface="" aria-labelledby="commander-entry-title">
           <div className={styles.intro}>
             <p className={styles.eyebrow}>Club Commander</p>
             <h1 id="commander-entry-title" className={styles.headline}>

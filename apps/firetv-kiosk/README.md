@@ -6,7 +6,7 @@ Native zero-dependency Android / Amazon Fire OS kiosk app purpose-built for poke
 
 - **Zero Browser Chrome:** True `SYSTEM_UI_FLAG_IMMERSIVE_STICKY` / `WindowInsetsController` fullscreen with no Amazon Silk address bar or status bar.
 - **Hardware Never-Sleep:** Combines `FLAG_KEEP_SCREEN_ON`, `android:keepScreenOn="true"`, and a `PowerManager.PARTIAL_WAKE_LOCK` so Fire TV Sticks stay live 24/7.
-- **Auto-Launch On Power Recovery:** `BootReceiver` listens to `BOOT_COMPLETED` and relaunches the paired wall display immediately after power outages.
+- **Power Recovery:** `BootReceiver` requests launch after `BOOT_COMPLETED`. Fire OS 8 can block background activity starts; on affected Fire Sticks, open Commander TV after restarting. Active fullscreen and automatic startup are separate capabilities. Reboot testing on AFTMA08C15 confirmed the platform restriction; do not promise automatic startup or use an unsupported overlay-permission workaround.
 - **Zero-Typing Pairing:** Opens `https://commander.smarter.poker/tv` on first launch; persists paired room credentials and cookies across reboots.
 - **Instant Audio & Low-RAM Mode:** Sets `mediaPlaybackRequiresUserGesture = false` and injects `window.__COMMANDER_NATIVE_TV_KIOSK__ = true` so tournament horns, PA callouts, and Fire TV low-RAM compositor optimizations work immediately.
 - **Accidental Back-Tap Shield:** Single Back presses are ignored so wall TVs never drop to the Fire TV home screen (press Back 5 times rapidly for maintenance exit). Press Menu to toggle the TV Diagnostic HUD.
