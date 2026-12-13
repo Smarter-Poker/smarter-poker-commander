@@ -88,7 +88,16 @@ export function buildCompReceiptPayload(data) {
     footer: ['STAFF PIN VERIFIED', 'Club Commander'],
   }];
 
-  return { html, thermalReceipts, title: 'Comp Receipt' };
+  return {
+    html,
+    thermalReceipts,
+    title: 'Comp Receipt',
+    role: 'cage',
+    receiptKind: 'comp',
+    openDrawer: false,
+    playerName: data?.memberName || '',
+    amount: `$${Number(data?.amount || 0).toFixed(2)}`,
+  };
 }
 
 export function buildRedemptionVoucherPayload(v) {
@@ -164,5 +173,14 @@ export function buildRedemptionVoucherPayload(v) {
     footer: ['Present This Voucher At Point Of Service.', 'Club Commander'],
   }];
 
-  return { html, thermalReceipts, title: 'Comp Redemption Voucher' };
+  return {
+    html,
+    thermalReceipts,
+    title: 'Comp Redemption Voucher',
+    role: 'cage',
+    receiptKind: 'comp_voucher',
+    openDrawer: false,
+    playerName: v?.member_name || '',
+    amount: `$${Number(v?.amount || 0).toFixed(2)}`,
+  };
 }
