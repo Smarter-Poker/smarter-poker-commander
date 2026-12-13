@@ -806,6 +806,11 @@ export default function CommanderSettingsPage() {
       }
 
       broadcastChange('settings');
+      if (venueId) {
+        import('../../src/lib/commander/tvRealtime')
+          .then((mod) => mod.broadcastTvSignal?.(venueId, 'config', { reason: 'theme_config' }))
+          .catch(() => {});
+      }
       busEmit.celebration('confetti');
       safeWriteSecurityGate(settings.security_gate_enabled);
       cacheVenueThemeAsync(settings.theme_config, venueProfile.timezone);
@@ -1814,6 +1819,7 @@ export default function CommanderSettingsPage() {
                   themeConfig={settings.theme_config}
                   onChangeThemeConfig={(nextCfg) => handleChange('theme_config', nextCfg)}
                   disabled={controlsDisabled}
+                  timeZone={venueProfile.timezone}
                 />
                 <div className="pt-4 border-t border-[#445E77]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>

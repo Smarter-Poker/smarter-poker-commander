@@ -23,6 +23,7 @@ import {
   Layers,
   Loader2,
   Award,
+  Monitor,
 } from 'lucide-react';
 import { commanderFetchJSON } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, asObject } from '../../../lib/commander/apiShape';
@@ -106,6 +107,8 @@ export default function EnterpriseGroupDashboardPanel({
       'Seated Players',
       'Waitlist Count',
       'Active Tournaments',
+      'TVs Online',
+      'Total TVs',
       'Daily Drop',
       'Live Alerts',
     ];
@@ -122,6 +125,8 @@ export default function EnterpriseGroupDashboardPanel({
         escapeCsvCell(prop.seated_players ?? 0),
         escapeCsvCell(prop.waitlist_count ?? 0),
         escapeCsvCell(prop.active_tournaments ?? 0),
+        escapeCsvCell(prop.online_tvs ?? 0),
+        escapeCsvCell(prop.total_tvs ?? 0),
         escapeCsvCell(prop.daily_drop ?? 0),
         escapeCsvCell(alertsText || 'None'),
       ].join(','));
@@ -206,7 +211,7 @@ export default function EnterpriseGroupDashboardPanel({
       )}
 
       {/* Rolled-Up KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
         <KpiCard
           label="Total Properties"
           value={Number(totals.total_properties || 0).toLocaleString('en-US')}
@@ -235,6 +240,12 @@ export default function EnterpriseGroupDashboardPanel({
           label="Active Tournaments"
           value={Number(totals.total_active_tournaments || 0).toLocaleString('en-US')}
           icon={Trophy}
+          accent="#1054AE"
+        />
+        <KpiCard
+          label="TV Fleet Online"
+          value={`${Number(totals.total_online_tvs || 0).toLocaleString('en-US')}/${Number(totals.total_tvs || 0).toLocaleString('en-US')}`}
+          icon={Monitor}
           accent="#1054AE"
         />
         <KpiCard
@@ -365,6 +376,7 @@ export default function EnterpriseGroupDashboardPanel({
                   <th className="py-2.5 px-3 text-right">Seated</th>
                   <th className="py-2.5 px-3 text-right">Waitlist</th>
                   <th className="py-2.5 px-3 text-right">Tournaments</th>
+                  <th className="py-2.5 px-3 text-right">TV Fleet</th>
                   <th className="py-2.5 px-3 text-right">Daily Drop</th>
                   <th className="py-2.5 px-3">Live Alerts</th>
                   <th className="py-2.5 px-3 text-right">Actions</th>
@@ -415,6 +427,16 @@ export default function EnterpriseGroupDashboardPanel({
                       </td>
                       <td className="py-3 px-3 text-right font-semibold text-[#F2F7FF]">
                         {prop.active_tournaments}
+                      </td>
+                      <td className="py-3 px-3 text-right font-semibold text-[#F2F7FF]">
+                        {Number(prop.total_tvs || 0) > 0 ? (
+                          <span className={Number(prop.online_tvs || 0) < Number(prop.total_tvs || 0) ? 'text-[#FCA5A5]' : 'text-[#F2F7FF]'}>
+                            {prop.online_tvs || 0}/{prop.total_tvs || 0}
+                            {Number(prop.degraded_tvs || 0) > 0 ? ` (${prop.degraded_tvs} Deg)` : ''}
+                          </span>
+                        ) : (
+                          <span className="text-[#7F97B0]">0</span>
+                        )}
                       </td>
                       <td className="py-3 px-3 text-right font-bold text-[#F2F7FF]">
                         {formatCurrency(prop.daily_drop)}

@@ -19,6 +19,9 @@ import { DESK_COLOR_KEYS, normalizeSdColor } from './sdPalette';
 
 export const DISPLAY_PREFS_KEY = 'commander_tv_display_prefs_v1';
 export const TV_FORCE_RELOAD_STORAGE_PREFIX = 'commander_tv_force_reload_nonce:';
+export const TV_HARD_REPAIR_STORAGE_PREFIX = 'commander_tv_hard_repair_nonce:';
+export const TV_DEGRADED_FEED_AGE_SEC = 120;
+export const TV_RECENT_ERROR_WINDOW_MS = 5 * 60 * 1000;
 export const TV_ORIENTATIONS = Object.freeze(['landscape', 'portrait']);
 export const TV_BILINGUAL_MODES = Object.freeze(['off', 'rotate', 'dual']);
 export const CHIME_PROFILE_EVENTS = Object.freeze(['high_hand', 'bbj', 'table_break', 'emergency']);
@@ -154,8 +157,12 @@ export function resolveTvOrientation(queryOrientation, deviceConfig, queryRotati
 }
 
 const VIEWPORT_RE = /^\d{2,5}x\d{2,5}$/;
+const ERROR_CODE_RE = /^[A-Za-z0-9_.:-]{1,48}$/;
+const IPV4_RE = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/;
+const NATIVE_VER_RE = /^[0-9A-Za-z._-]{1,24}$/;
 const UNVERSIONED = new Set(['', 'local', 'dev', 'unknown']);
 const WAKE_LOCK_STATES = new Set(['screen+video', 'screen', 'video', 'pending', 'active', 'none', 'starting', 'failed']);
+const VALID_TEXT_SCALES = new Set([100, 112, 125]);
 
 /** Sanitize heartbeat telemetry stored in commander_table_displays.config.telemetry. */
 export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
@@ -189,6 +196,28 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
     : null;
   const hasFireTv = typeof raw.is_fire_tv === 'boolean';
   const hasAudioUnlocked = typeof raw.audio_unlocked === 'boolean';
+  const hasFsRecovery = typeof raw.fullscreen_recovery_required === 'boolean';
+  const scalePctNum = Number(raw.text_scale);
+  const textScale = VALID_TEXT_SCALES.has(scalePctNum) ? scalePctNum : null;
+  const ageNum = Number(raw.data_age_sec);
+  const dataAgeSec = raw.data_age_sec !== undefined && raw.data_age_sec !== null && raw.data_age_sec !== ''
+    && Number.isFinite(ageNum) && ageNum >= 0 && ageNum <= 86400
+    ? Math.round(ageNum)
+    : null;
+  const rawErrCode = typeof raw.last_error_code === 'string' ? raw.last_error_code.trim() : '';
+  const lastErrorCode = ERROR_CODE_RE.test(rawErrCode) ? rawErrCode : '';
+  const rawErrAt = typeof raw.last_error_at === 'string' ? raw.last_error_at.trim() : '';
+  const parsedErrAt = rawErrAt ? Date.parse(rawErrAt) : NaN;
+  const lastErrorAt = Number.isFinite(parsedErrAt) ? new Date(parsedErrAt).toISOString() : '';
+  const rawLanIp = typeof raw.lan_ip === 'string' ? raw.lan_ip.trim() : '';
+  const lanIp = IPV4_RE.test(rawLanIp) ? rawLanIp : '';
+  const rssiNum = Number(raw.wifi_rssi);
+  const wifiRssi = raw.wifi_rssi !== undefined && raw.wifi_rssi !== null && raw.wifi_rssi !== ''
+    && Number.isFinite(rssiNum) && rssiNum >= -120 && rssiNum <= 0
+    ? Math.round(rssiNum)
+    : null;
+  const rawNativeVer = typeof raw.native_app_version === 'string' ? raw.native_app_version.trim() : '';
+  const nativeAppVersion = NATIVE_VER_RE.test(rawNativeVer) ? rawNativeVer : '';
 
   if (
     !versionRaw &&
@@ -202,7 +231,15 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
     rotationDeg === null &&
     overscanPct === null &&
     !hasFireTv &&
-    !hasAudioUnlocked
+    !hasAudioUnlocked &&
+    !hasFsRecovery &&
+    textScale === null &&
+    dataAgeSec === null &&
+    !lastErrorCode &&
+    !lastErrorAt &&
+    !lanIp &&
+    wifiRssi === null &&
+    !nativeAppVersion
   ) {
     return null;
   }
@@ -221,8 +258,79 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
     ...(overscanPct !== null ? { overscan_pct: overscanPct } : {}),
     ...(hasFireTv ? { is_fire_tv: raw.is_fire_tv } : {}),
     ...(hasAudioUnlocked ? { audio_unlocked: raw.audio_unlocked } : {}),
+    ...(hasFsRecovery ? { fullscreen_recovery_required: raw.fullscreen_recovery_required } : {}),
+    ...(textScale !== null ? { text_scale: textScale } : {}),
+    ...(dataAgeSec !== null ? { data_age_sec: dataAgeSec } : {}),
+    ...(lastErrorCode ? { last_error_code: lastErrorCode } : {}),
+    ...(lastErrorAt ? { last_error_at: lastErrorAt } : {}),
+    ...(lanIp ? { lan_ip: lanIp } : {}),
+    ...(wifiRssi !== null ? { wifi_rssi: wifiRssi } : {}),
+    ...(nativeAppVersion ? { native_app_version: nativeAppVersion } : {}),
     reported_at: nowIso,
   };
+}
+
+/**
+ * Honest TV fleet health classification combining heartbeat liveness, feed
+ * freshness (`data_age_sec`), recent API errors, and Fire TV hardware posture.
+ * Returns `{ status: 'healthy' | 'degraded' | 'offline', warnings: string[], data_age_sec: number | null }`.
+ */
+export function classifyTvHealth(device, nowMs = Date.now()) {
+  const isOnline = Boolean(device?.is_online);
+  if (!isOnline) {
+    return { status: 'offline', warnings: [], data_age_sec: null };
+  }
+  const tele = device?.config?.telemetry && typeof device.config.telemetry === 'object'
+    ? device.config.telemetry
+    : {};
+  const warnings = [];
+  const dataAge = Number.isFinite(Number(tele.data_age_sec)) ? Math.round(Number(tele.data_age_sec)) : null;
+  let degraded = false;
+
+  if (dataAge !== null && dataAge > TV_DEGRADED_FEED_AGE_SEC) {
+    degraded = true;
+    const mins = Math.max(2, Math.floor(dataAge / 60));
+    warnings.push(`Feed Stale (${mins}m)`);
+  }
+  if (tele.last_error_code) {
+    const errAtMs = tele.last_error_at ? Date.parse(tele.last_error_at) : nowMs;
+    if (!Number.isFinite(errAtMs) || nowMs - errAtMs <= TV_RECENT_ERROR_WINDOW_MS) {
+      degraded = true;
+      warnings.push(`Feed Error (${tele.last_error_code})`);
+    }
+  }
+  if (tele.fullscreen_recovery_required === true || (tele.is_fire_tv === true && tele.is_fullscreen === false)) {
+    degraded = true;
+    warnings.push('Windowed (Press OK)');
+  }
+  if (tele.wake_lock === 'none' || tele.wake_lock === 'failed') {
+    degraded = true;
+    warnings.push('Wake Lock Off');
+  }
+
+  return {
+    status: degraded ? 'degraded' : 'healthy',
+    warnings,
+    data_age_sec: dataAge,
+  };
+}
+
+/**
+ * Claim a per-TV hard_repair_nonce in sessionStorage (single-shot guard so a
+ * remote cache clear + repair never triggers an infinite reload loop).
+ */
+export function claimTvHardRepair(storage, deviceId, nonce) {
+  const id = String(deviceId || '').trim();
+  const n = String(nonce ?? '').trim();
+  if (!storage || !id || !n) return false;
+  const key = `${TV_HARD_REPAIR_STORAGE_PREFIX}${id}`;
+  try {
+    if (storage.getItem(key) === n) return false;
+    storage.setItem(key, n);
+    return storage.getItem(key) === n;
+  } catch {
+    return false;
+  }
 }
 
 function cleanComparableVersion(value) {
@@ -309,7 +417,8 @@ export function shouldTriggerForceReload({
 export function buildDisplayEmbedUrl(origin, venueId, { theme = 'dark' } = {}) {
   const base = String(origin || 'https://commander.smarter.poker').replace(/\/+$/, '');
   const vid = String(venueId ?? '').trim();
-  const cleanTheme = String(theme || 'dark').toLowerCase() === 'compact' ? 'compact' : 'dark';
+  const rawTheme = String(theme || 'dark').trim().toLowerCase();
+  const cleanTheme = rawTheme === 'compact' ? 'compact' : (rawTheme === 'light' ? 'light' : 'dark');
   if (!vid) return `${base}/commander/displays/embed?theme=${cleanTheme}`;
   return `${base}/commander/displays/embed?venue=${encodeURIComponent(vid)}&theme=${cleanTheme}`;
 }
@@ -318,7 +427,8 @@ export function buildDisplayEmbedUrl(origin, venueId, { theme = 'dark' } = {}) {
 export function buildDisplayEmbedSnippet(origin, venueId, { theme = 'dark', height = 680 } = {}) {
   const url = buildDisplayEmbedUrl(origin, venueId, { theme });
   const h = Math.max(320, Math.min(1400, Math.round(Number(height) || 680)));
-  return `<iframe src="${url}" title="Live Poker Room Board" width="100%" height="${h}" style="border:0;border-radius:16px;overflow:hidden;background:#040D18;" loading="lazy"></iframe>`;
+  const bg = String(theme || '').trim().toLowerCase() === 'light' ? '#F3F6FB' : '#040D18';
+  return `<iframe src="${url}" title="Live Poker Room Board" width="100%" height="${h}" style="border:0;border-radius:16px;overflow:hidden;background:${bg};" loading="lazy"></iframe>`;
 }
 
 /** Build a public promo / live board link for sharing on venue websites & socials. */

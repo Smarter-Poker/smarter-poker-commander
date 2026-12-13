@@ -32,13 +32,10 @@ next to any fail.
 - [ ] On each Amazon Fire TV Stick (one-time per stick so Fire OS never sleeps):
   - Set `Settings > Display & Sounds > Screensaver > Start Time` to `Never` and turn `Ambient Experience` OFF.
   - Disable Fire TV `Still Watching` / `Sleep` power-saving prompts under `Settings > Preferences > Data Usage Monitoring` (OFF).
-  - For guaranteed 24/7 zero-sleep operation without ever needing a remote press after reboot, either run **Fully Kiosk Browser** (Start URL = your display URL, Kiosk Mode ON, Keep Screen On ON, Launch on Boot ON) or disable the Fire OS 20-minute deep-sleep timer once over ADB:
-    ```bash
-    adb connect <FIRE_STICK_IP>:5555
-    adb shell settings put secure sleep_timeout 0
-    adb shell settings put system screen_off_timeout 2147460000
-    ```
-    Commander's display pages also automatically hold both the W3C Screen Wake Lock and a silent looping media wake-lock in the browser so Amazon Silk stays awake continuously.
+  - Install the first-party Commander TV APK with the maintained Mac procedure in [the Fire TV guide](../../apps/firetv-kiosk/README.md#preload-a-stick-for-a-new-club). The packaged APK can be installed without rebuilding. Use a supported Android/Fire OS stick, not Vega OS.
+  - Open Commander TV, then pair its six-character code from the correct club's **Displays > Pair TV Device** on a staff phone/laptop. Assign Waitlist or the desired Clock/event once; do not leave a dedicated board on the default Auto-Rotate setting.
+  - Reopen Commander TV after a Fire OS restart when automatic launch is blocked. Active fullscreen and wake locks do not guarantee unattended reboot recovery or override the TV's own power settings. Verify the full border and correct assignment after reopening.
+  - Moving the stick to club Wi-Fi does not require reinstalling. Preserve app data and use a separate device pairing for each stick. Reset, revocation or credential expiry can require re-pairing. Never copy staff sessions or another TV's credential.
 
 ## 5. Player phone (3 min)
 - [ ] Join the waitlist at the kiosk, scan the QR on the ticket with the phone.

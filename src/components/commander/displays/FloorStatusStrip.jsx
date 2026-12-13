@@ -11,7 +11,7 @@ import { triggerTvAudioAlert } from '../../../lib/commander/tvAudio';
 // (28 px text at 1920x1080, see .cmd-tv-floor-strip). size="compact" keeps the
 // original 14 px row for staff surfaces. When showPoweredBy is true (Waiting List
 // and Tournament Clock TVs), the strip renders as a single locked bottom frame
-// with Dealer Rotation / Table Breaks on the left and "Powered By Smarter.Poker"
+// with Dealer Rotation / Table Breaks on the left and "Powered By Smarter Poker"
 // aligned all the way to the right on the exact same row, with nothing beneath it.
 export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = null, showPoweredBy = false, children = null, footerNote = null }) {
   const [status, setStatus] = useState(null);
@@ -102,7 +102,7 @@ export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = 
         data-tv-powered-by="1"
         className="cmd-tv-powered-by ml-auto shrink-0 text-right font-semibold tracking-wider text-[#BDD0E2] whitespace-nowrap"
       >
-        Powered By Smarter.Poker
+        Powered By Smarter Poker
       </span>
       {children}
     </div>

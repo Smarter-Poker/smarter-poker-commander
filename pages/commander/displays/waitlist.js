@@ -36,6 +36,7 @@ import FloorStatusStrip from '../../../src/components/commander/displays/FloorSt
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
 import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../src/lib/commander/tvOfflineCache';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import {
   DEVICE_CREDENTIAL_HEADER,
@@ -99,6 +100,15 @@ function gameLabel(type, stakes) {
   return [String(type || 'Open').trim().toUpperCase(), normalizeWaitStakes(stakes)].filter(Boolean).join(' ');
 }
 
+function queuePages(entries, columns, rows) {
+  const result = [];
+  for (let i = 0; i < entries.length; i += columns) {
+    const games = entries.slice(i, i + columns);
+    const longest = Math.max(1, ...games.map(([, players]) => players.length));
+    for (let offset = 0; offset < longest; offset += rows) result.push({ games, offset });
+  }
+  return result;
+}
 
 const DEFAULT_CUSTOM = {
   headerColor: '#1054AE',
@@ -163,6 +173,17 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const [lastSuccessAt, setLastSuccessAt] = useState(null);
   const latestSettingsRequest = useRef(0);
   const [currentPage, setCurrentPage] = useState(0);
+  const pageAnchorRef = useRef(null);
+  const pageSnapshotRef = useRef({ pages: [], page: 0 });
+  const navigatePage = useCallback((direction) => {
+    const snapshot = pageSnapshotRef.current;
+    const count = Math.max(1, snapshot.pages.length);
+    const next = (snapshot.page + direction + count) % count;
+    const target = snapshot.pages[next];
+    pageSnapshotRef.current = { ...snapshot, page: next };
+    pageAnchorRef.current = target ? { key: target.games[0]?.[0], offset: target.offset } : null;
+    setCurrentPage(next);
+  }, []);
   const [custom, setCustom] = useState(DEFAULT_CUSTOM);
   const [pixelShift, setPixelShift] = useState({ x: 0, y: 0 });
   const [now] = useClientNow({ intervalMs: 30000 });
@@ -468,6 +489,13 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       }
 
       if (!tablesOk || !waitlistOk) {
+        const cached = loadTvBoardSnapshot('waitlist', venueId);
+        if (cached?.payload && !boardLoaded) {
+          if (Array.isArray(cached.payload.tables)) setTables(cached.payload.tables);
+          if (Array.isArray(cached.payload.waitlists)) setWaitlists(cached.payload.waitlists);
+          if (cached.payload.highHand) setHighHand(cached.payload.highHand);
+          if (cached.payload.badBeatJackpot) setBadBeatJackpot(cached.payload.badBeatJackpot);
+        }
         setFetchError('Reconnecting To The Live Waitlist');
       } else {
         setLastSuccessAt(new Date());
@@ -483,6 +511,18 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       if (isCurrent()) setLoading(false);
     }
   }, [venueId, markGood, pairedRead, getPairedHeaders, notifyWaitlistSeatCalls]);
+
+  useEffect(() => {
+    if (!venueId || !boardLoaded) return;
+    saveTvBoardSnapshot('waitlist', venueId, {
+      tables,
+      waitlists,
+      highHand,
+      badBeatJackpot,
+      announcements,
+      promotions,
+    });
+  }, [venueId, boardLoaded, tables, waitlists, highHand, badBeatJackpot, announcements, promotions]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -564,7 +604,8 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const [rowHeight, setRowHeight] = useState(48);
   const [boardWidth, setBoardWidth] = useState(1280);
   const preferredPlayerFont = Math.round((Number(c.playerFontSize) || 28) * fontScale * Math.max(1, boardWidth / 1280));
-  const playerFontPx = Math.min(preferredPlayerFont, Math.max(18, Math.floor((rowHeight - 10) / 1.3)));
+  // Match the row's actual 3px top/bottom padding, 1px border and name line-height.
+  const playerFontPx = Math.min(preferredPlayerFont, Math.max(18, Math.floor((rowHeight - 7) / 1.17)));
   useEffect(() => {
     const board = boardRef.current;
     if (!board) return;
@@ -588,6 +629,23 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       const desiredRow = isLargeScale ? Math.max(56, preferredPlayerFont * 1.4 + 14) : Math.max(36, Math.min(72, available / 10));
       const rows = Math.max(1, Math.min(10, Math.floor(available / desiredRow)));
       setRowHeight(Math.floor(available / rows));
+      {
+        // A row-capacity change must retain the displayed game/player range.
+        // Reusing the numeric page can switch to a different header, making
+        // wrapped and short pages repeatedly undo each other's measurement.
+        const before = queuePages(gameEntries, capacity.columns, capacity.rows);
+        const previousPage = before[Math.min(currentPage, before.length - 1)];
+        const anchor = pageAnchorRef.current || (previousPage ? { key: previousPage.games[0]?.[0], offset: previousPage.offset } : null);
+        const after = queuePages(gameEntries, columns, rows);
+        if (anchor) {
+          const matching = after.map((candidate, index) => ({ candidate, index })).filter(({ candidate }) => candidate.games.some(([key]) => key === anchor.key));
+          const target = matching.filter(({ candidate }) => candidate.offset <= anchor.offset).at(-1) || matching[0];
+          const nextPage = target?.index ?? Math.max(0, Math.min(currentPage, after.length - 1));
+          const next = after[nextPage];
+          pageAnchorRef.current = next ? { key: target ? anchor.key : next.games[0]?.[0], offset: Math.max(next.offset, Math.min(anchor.offset, next.offset + rows - 1)) } : null;
+          if (nextPage !== currentPage) setCurrentPage(nextPage);
+        }
+      }
       setCapacity(previous => previous.columns === columns && previous.rows === rows ? previous : { columns, rows });
     }
     measure();
@@ -602,35 +660,28 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       }
     });
     return () => observer.disconnect();
-  }, [loading, preferredPlayerFont, isLargeScale, isPortrait, currentPage, capacity.columns, waitlistByGame]);
+  }, [loading, preferredPlayerFont, isLargeScale, isPortrait, currentPage, capacity.columns, capacity.rows, waitlistByGame]);
 
-  const pages = [];
-  for (let i = 0; i < gameEntries.length; i += capacity.columns) {
-    const games = gameEntries.slice(i, i + capacity.columns);
-    const longest = Math.max(1, ...games.map(([, entries]) => entries.length));
-    for (let offset = 0; offset < longest; offset += capacity.rows) pages.push({ games, offset });
-  }
+  const pages = queuePages(gameEntries, capacity.columns, capacity.rows);
   const totalPages = Math.max(1, pages.length);
   const page = Math.min(currentPage, totalPages - 1);
+  pageSnapshotRef.current = { pages, page };
   const { games: visibleGames, offset } = pages[page] || { games: [], offset: 0 };
   useEffect(() => {
     if (totalPages <= 1) return;
-    const timer = setInterval(() => setCurrentPage(previous => (previous + 1) % totalPages), ROTATE_INTERVAL);
+    const timer = setInterval(() => navigatePage(1), ROTATE_INTERVAL);
     return () => clearInterval(timer);
-  }, [totalPages]);
-  useEffect(() => {
-    if (currentPage >= totalPages) setCurrentPage(0);
-  }, [totalPages, currentPage]);
+  }, [totalPages, navigatePage]);
   useEffect(() => {
     if (typeof window === 'undefined' || totalPages <= 1) return undefined;
     const onRemoteNav = (event) => {
       const dir = event?.detail?.direction;
-      if (dir === 'next') setCurrentPage(prev => (prev + 1) % totalPages);
-      else if (dir === 'prev') setCurrentPage(prev => (prev - 1 + totalPages) % totalPages);
+      if (dir === 'next') navigatePage(1);
+      else if (dir === 'prev') navigatePage(-1);
     };
     window.addEventListener('commander-tv-remote-nav', onRemoteNav);
     return () => window.removeEventListener('commander-tv-remote-nav', onRemoteNav);
-  }, [totalPages]);
+  }, [totalPages, navigatePage]);
 
   const goFullscreen = () => {
     requestElementFullscreen(document.documentElement);
@@ -725,9 +776,9 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
           </div>
           <div className={styles.navigation}>
             {totalPages > 1 && <>
-              <button aria-label="Previous Page" onClick={e => { e.stopPropagation(); setCurrentPage((page - 1 + totalPages) % totalPages); }}><ArrowLeft size={16} /></button>
+              <button aria-label="Previous Page" onClick={e => { e.stopPropagation(); navigatePage(-1); }}><ArrowLeft size={16} /></button>
               <span>{tr(`Page ${page + 1}/${totalPages}`)}</span>
-              <button aria-label="Next Page" onClick={e => { e.stopPropagation(); setCurrentPage((page + 1) % totalPages); }}><ArrowRight size={16} /></button>
+              <button aria-label="Next Page" onClick={e => { e.stopPropagation(); navigatePage(1); }}><ArrowRight size={16} /></button>
             </>}
             {isPreview && <button onClick={e => { e.stopPropagation(); goFullscreen(); }} aria-label="Fullscreen"><Maximize2 size={17} /></button>}
           </div>
@@ -738,7 +789,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
           {router.query.device_id && !isPreview && <span>· Reconnecting Automatically</span>}
           {venueId && <button onClick={e => { e.stopPropagation(); fetchData(); }}><RefreshCw size={15} /> Retry</button>}
         </div>}
-        <section className={styles.grid} aria-label="Game Queues" ref={boardRef} style={{ '--columns': capacity.columns }}>
+        <section className={styles.grid} aria-label="Game Queues" ref={boardRef} style={{ '--columns': Math.max(1, visibleGames.length) }}>
           {gameEntries.length === 0 && <div className={styles.empty}><Users size={36} />
             <p>{fetchError && !boardLoaded ? 'Waiting For Live Connection' : tr('No Games Currently Running')}</p>
           </div>}
@@ -772,7 +823,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
                     : source + (webMinutesLeft !== null ? ' · ' + webMinutesLeft + 'm' : ''));
                   return <li key={entry.id} className={isCalled ? styles.calledRow : undefined}>
                     <span className={styles.number}>{isCalled ? '•' : rowNumber}</span>
-                    <div className={styles.player}>
+                    <div className={hold ? `${styles.player} ${styles.playerWithHold}` : styles.player}>
                       <span>{titleCase(displayPlayerName(entry.player_name, showNames))}</span>
                       {hold && <small>{hold}</small>}
                     </div>

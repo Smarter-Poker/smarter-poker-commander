@@ -1059,13 +1059,13 @@ describe('Forensic Hardening & Anti-Regression Suite (Cross-Protocol, Re-Pair, B
     }
   });
 
-  it('silently renews paired TV credentials via POST /api/displays/renew-credential, revokes the superseded pairing_id, and rejects forged/tablet/deleted callers', async () => {
+  it('renews paired TV credentials without revoking the original identity and rejects forged/tablet/deleted callers', async () => {
     const oldToken = dc.signDeviceCredential({
       kind: 'tv',
       venue_id: 12,
       device_id: 'tv-12-renew1',
       version: 0,
-      issued_at: Date.now() - 155 * 24 * 60 * 60 * 1000,
+      issued_at: Date.now() - 179 * 24 * 60 * 60 * 1000,
     });
     const oldParsed = dc.parseDeviceCredential(oldToken);
     currentDb.tables.commander_table_displays.push({
@@ -1100,7 +1100,7 @@ describe('Forensic Hardening & Anti-Regression Suite (Cross-Protocol, Re-Pair, B
       headers: { 'x-device-credential': tabletToken },
     })).statusCode).toBe(403);
 
-    // Valid TV token renews cleanly, rotates pairing_id, and revokes the old pairing_id
+    // A lost response leaves the original valid identity usable; no pairing rotation.
     const renewRes = await call(renewCredHandler, {
       method: 'POST',
       headers: { 'x-device-credential': oldToken },
@@ -1117,7 +1117,8 @@ describe('Forensic Hardening & Anti-Regression Suite (Cross-Protocol, Re-Pair, B
     expect(newCheck.device?.device_id).toBe('tv-12-renew1');
 
     const oldCheck = await dc.checkDeviceCredential(oldToken, harness.client());
-    expect(oldCheck.error?.code).toBe('DEVICE_CREDENTIAL_REVOKED');
+    expect(oldCheck.error).toBeUndefined();
+    expect(newCheck.device?.pairing_id).toBe(oldCheck.device?.pairing_id);
 
     // /tv kiosk credential (pairing_id: tv-*) also renews cleanly
     currentDb.tables.commander_table_displays.push({
@@ -1138,6 +1139,7 @@ describe('Forensic Hardening & Anti-Regression Suite (Cross-Protocol, Re-Pair, B
       venue_id: 12,
       version: 0,
       pairing_id: 'tv-k7m4p2',
+      issued_at: Date.now() - 179 * 86400000,
     });
     const shortRenew = await call(renewCredHandler, {
       method: 'POST',

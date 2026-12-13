@@ -18,6 +18,9 @@ import {
 } from '../../../src/lib/commander/businessDate';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
+import { isTvDevice, TV_OFFLINE_AFTER_MS } from '../../../src/lib/commander/tvSchedule';
+import { classifyTvHealth } from '../../../src/lib/commander/displayPrefs';
 
 const ACTIVE_GAME_STATUSES = new Set(['waiting', 'running', 'active']);
 const ACTIVE_WAITLIST_STATUSES = new Set(['waiting', 'called']);
@@ -44,13 +47,14 @@ function toFiniteNonNegative(val) {
  */
 export function aggregateGroupMetrics(
   venues = [],
-  { activeGames = [], waitlist = [], tournaments = [], cageSummary = [] } = {}
+  { activeGames = [], waitlist = [], tournaments = [], cageSummary = [], displays = [] } = {}
 ) {
   const safeVenues = Array.isArray(venues) ? venues.filter((v) => v && v.id !== undefined && v.id !== null) : [];
   const safeGames = Array.isArray(activeGames) ? activeGames : [];
   const safeWaitlist = Array.isArray(waitlist) ? waitlist : [];
   const safeTournaments = Array.isArray(tournaments) ? tournaments : [];
   const safeCage = Array.isArray(cageSummary) ? cageSummary : [];
+  const safeDisplays = Array.isArray(displays) ? displays : [];
 
   const gamesByVenue = {};
   const seatedByVenue = {};
@@ -89,11 +93,31 @@ export function aggregateGroupMetrics(
     dropByVenue[vid] = (dropByVenue[vid] || 0) + amount;
   }
 
+  const nowMs = Date.now();
+  const tvByVenue = {};
+  for (const d of safeDisplays) {
+    if (!d || d.venue_id === undefined || d.venue_id === null) continue;
+    if (isInternalPairingRow(d) || !isTvDevice(d)) continue;
+    const vid = String(d.venue_id);
+    if (!tvByVenue[vid]) tvByVenue[vid] = { total: 0, online: 0, degraded: 0 };
+    tvByVenue[vid].total += 1;
+    const hbMs = d.last_heartbeat ? Date.parse(d.last_heartbeat) : NaN;
+    const liveOnline = Boolean(d.is_online && Number.isFinite(hbMs) && nowMs - hbMs < TV_OFFLINE_AFTER_MS);
+    if (liveOnline) {
+      tvByVenue[vid].online += 1;
+      const health = classifyTvHealth({ ...d, is_online: true }, nowMs);
+      if (health.status === 'degraded') tvByVenue[vid].degraded += 1;
+    }
+  }
+
   let totalActiveTables = 0;
   let totalSeatedPlayers = 0;
   let totalWaitlist = 0;
   let totalActiveTournaments = 0;
   let totalDailyDrop = 0;
+  let totalTvs = 0;
+  let totalOnlineTvs = 0;
+  let totalDegradedTvs = 0;
 
   const properties = safeVenues.map((v) => {
     const vid = String(v.id);
@@ -102,6 +126,7 @@ export function aggregateGroupMetrics(
     const waitlistCount = waitlistByVenue[vid] || 0;
     const activeTournaments = tournamentsByVenue[vid] || 0;
     const dailyDrop = Math.round((dropByVenue[vid] || 0) * 100) / 100;
+    const tvStats = tvByVenue[vid] || { total: 0, online: 0, degraded: 0 };
     const isOnline =
       activeTables > 0 ||
       seatedPlayers > 0 ||
@@ -114,6 +139,9 @@ export function aggregateGroupMetrics(
     totalWaitlist += waitlistCount;
     totalActiveTournaments += activeTournaments;
     totalDailyDrop += dailyDrop;
+    totalTvs += tvStats.total;
+    totalOnlineTvs += tvStats.online;
+    totalDegradedTvs += tvStats.degraded;
 
     const alerts = [];
     if (waitlistCount >= 10) {
@@ -124,6 +152,12 @@ export function aggregateGroupMetrics(
     }
     if (activeTables > 0 && waitlistCount >= activeTables * 5) {
       alerts.push({ code: 'open_table_recommended', label: 'Open Table Recommended' });
+    }
+    if (tvStats.total > 0 && tvStats.online < tvStats.total) {
+      const offCount = tvStats.total - tvStats.online;
+      alerts.push({ code: 'tv_offline', label: `${offCount} TV${offCount === 1 ? '' : 's'} Offline` });
+    } else if (tvStats.degraded > 0) {
+      alerts.push({ code: 'tv_degraded', label: `${tvStats.degraded} TV${tvStats.degraded === 1 ? '' : 's'} Degraded` });
     }
 
     return {
@@ -138,6 +172,9 @@ export function aggregateGroupMetrics(
       waitlist_count: waitlistCount,
       active_tournaments: activeTournaments,
       daily_drop: dailyDrop,
+      total_tvs: tvStats.total,
+      online_tvs: tvStats.online,
+      degraded_tvs: tvStats.degraded,
       status: isOnline ? 'online' : 'quiet',
       alerts,
     };
@@ -179,6 +216,9 @@ export function aggregateGroupMetrics(
     total_waitlist: totalWaitlist,
     total_active_tournaments: totalActiveTournaments,
     total_daily_drop: roundedTotalDrop,
+    total_tvs: totalTvs,
+    total_online_tvs: totalOnlineTvs,
+    total_degraded_tvs: totalDegradedTvs,
     busiest_property: busiestProperty,
   };
 
@@ -270,7 +310,7 @@ export default async function handler(req, res) {
     const paged = (buildQuery, maxRows = 50000) => readAllPages(buildQuery, { maxRows })
       .then((r) => ({ data: r.rows, error: null }), (error) => ({ data: null, error }));
 
-    const [gamesRes, waitlistRes, tournamentsRes, cageRes] = await Promise.all([
+    const [gamesRes, waitlistRes, tournamentsRes, cageRes, displaysRes] = await Promise.all([
       paged(() => supabase
         .from('commander_games')
         .select('id, venue_id, status, current_players, table_id')
@@ -292,12 +332,17 @@ export default async function handler(req, res) {
         .in('venue_id', venueIds)
         .in('type', ['buy_in', 'add_on', 'time_purchase', 'membership'])
         .gte('created_at', earliestStartIso)),
+      paged(() => supabase
+        .from('commander_table_displays')
+        .select('venue_id, device_id, device_type, is_online, last_heartbeat, config')
+        .in('venue_id', venueIds)),
     ]);
 
     const { data: activeGames, error: gamesErr } = gamesRes;
     const { data: waitlist, error: waitlistErr } = waitlistRes;
     const { data: tournaments, error: tournamentsErr } = tournamentsRes;
     const { data: cageRows, error: cageErr } = cageRes;
+    const { data: displayRows, error: displaysErr } = displaysRes;
 
     if (gamesErr) {
       console.error('[GroupDashboard] Games query error:', gamesErr);
@@ -315,6 +360,9 @@ export default async function handler(req, res) {
       console.error('[GroupDashboard] Cage query error:', cageErr);
       return res.status(500).json({ success: false, error: 'Failed To Load Cage Drop Metrics' });
     }
+    if (displaysErr) {
+      console.warn('[GroupDashboard] Displays fleet query warning:', displaysErr?.message || displaysErr);
+    }
 
     const filteredCage = (cageRows || []).filter((tx) => {
       if (!tx || tx.voided_at) return false;
@@ -327,6 +375,7 @@ export default async function handler(req, res) {
       waitlist: waitlist || [],
       tournaments: tournaments || [],
       cageSummary: filteredCage,
+      displays: displayRows || [],
     });
 
     const enrichedProperties = aggregated.properties.map((prop) => ({
