@@ -105,7 +105,7 @@ export function aggregateDeliverabilityHealth({
   for (const pref of Array.isArray(preferences) ? preferences : []) {
     const np = pref?.notification_preferences;
     if (!np || typeof np !== 'object') continue;
-    if (np.sms === false || np.sms_enabled === false) {
+    if (np.sms === false || (typeof np.sms !== 'boolean' && np.sms_enabled === false)) {
       if (pref.player_id) optedOutKeys.add(`player:${String(pref.player_id)}`);
       else if (pref.id) optedOutKeys.add(`pref:${String(pref.id)}`);
     }

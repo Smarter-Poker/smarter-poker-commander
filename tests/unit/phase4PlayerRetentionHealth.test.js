@@ -116,6 +116,7 @@ const {
   default: myPreferencesHandler,
   DEFAULT_NOTIFICATION_PREFERENCES,
   normalizeNotificationPreferences,
+  mergeNotificationPreferences,
   validatePreferenceUpdates,
 } = await import(routePath('pages/api/player/my-preferences.js'));
 const { default: myPromosCompsHandler } = await import(routePath('pages/api/player/my-promos-comps.js'));
@@ -488,9 +489,248 @@ describe('Item #4: GET & PUT /api/player/my-preferences and /commander/my-promos
   it('validates preference helpers cleanly', () => {
     expect(normalizeNotificationPreferences({ sms_enabled: false, push: false }).sms).toBe(false);
     expect(normalizeNotificationPreferences({ sms_enabled: false, push: false }).push).toBe(false);
+    expect(mergeNotificationPreferences({ sms_enabled: false, phone: '+15551234567' }, { sms: true })).toEqual({
+      phone: '+15551234567',
+      promotions: true,
+      big_wins: true,
+      high_hands: true,
+      sms: true,
+      email: true,
+      push: true,
+    });
     expect(validatePreferenceUpdates(null).ok).toBe(false);
     expect(validatePreferenceUpdates({}).ok).toBe(false);
     expect(validatePreferenceUpdates({ sms: true, email: false })).toEqual({ ok: true, updates: { sms: true, email: false } });
+  });
+
+  it('preserves existing opt-outs and phone on single-row-per-player 23505 insert conflict', async () => {
+    harness.db.tables.commander_player_preferences.push({
+      id: 'pref-single-alice',
+      player_id: USER_ALICE,
+      venue_id: null,
+      notification_preferences: {
+        sms: false,
+        promotions: false,
+        phone: '+15551234567',
+      },
+      updated_at: '2026-12-10T00:00:00.000Z',
+    });
+
+    const updateFilters = [];
+    const baseFrom = harness.db.client.from;
+    harness.db.client.from = (table) => {
+      const builder = baseFrom(table);
+      if (table === 'commander_player_preferences') {
+        builder.insert = () => {
+          const errResult = {
+            data: null,
+            error: {
+              code: '23505',
+              message: 'duplicate key value violates unique constraint "commander_player_preferences_player_id_key"',
+            },
+          };
+          const chain = {
+            select: () => chain,
+            maybeSingle: async () => errResult,
+            then: (ok, bad) => Promise.resolve(errResult).then(ok, bad),
+          };
+          return chain;
+        };
+        const baseUpdate = builder.update.bind(builder);
+        builder.update = (payload) => {
+          const upd = baseUpdate(payload);
+          const recorded = [];
+          const baseEq = upd.eq.bind(upd);
+          upd.eq = (col, val) => {
+            recorded.push([col, val]);
+            return baseEq(col, val);
+          };
+          updateFilters.push(recorded);
+          return upd;
+        };
+      }
+      return builder;
+    };
+
+    const res = await call(myPreferencesHandler, {
+      method: 'PUT',
+      headers: { authorization: 'Bearer token-alice' },
+      body: { venue_id: VENUE_A, notification_preferences: { email: false } },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.notification_preferences).toEqual({
+      promotions: false,
+      big_wins: true,
+      high_hands: true,
+      sms: false,
+      email: false,
+      push: true,
+    });
+
+    const saved = harness.db.tables.commander_player_preferences.find((r) => r.id === 'pref-single-alice');
+    expect(saved.venue_id).toBe(VENUE_A);
+    expect(saved.notification_preferences.sms).toBe(false);
+    expect(saved.notification_preferences.promotions).toBe(false);
+    expect(saved.notification_preferences.email).toBe(false);
+    expect(saved.notification_preferences.phone).toBe('+15551234567');
+    expect(updateFilters).toHaveLength(1);
+    expect(updateFilters[0]).toEqual([
+      ['id', 'pref-single-alice'],
+      ['player_id', USER_ALICE],
+    ]);
+  });
+
+  it('scopes composite-key concurrent-insert 23505 recovery to exact venue row without touching sibling venues', async () => {
+    const siblingSnapshot = {
+      promotions: false,
+      big_wins: false,
+      high_hands: false,
+      sms: false,
+      email: false,
+      push: false,
+      phone: '+12145550199',
+    };
+    harness.db.tables.commander_player_preferences.push({
+      id: 'pref-alice-venue-b',
+      player_id: USER_ALICE,
+      venue_id: VENUE_B,
+      notification_preferences: { ...siblingSnapshot },
+      updated_at: '2026-12-11T00:00:00.000Z',
+    });
+
+    const updateFilters = [];
+    const baseFrom = harness.db.client.from;
+    harness.db.client.from = (table) => {
+      const builder = baseFrom(table);
+      if (table === 'commander_player_preferences') {
+        builder.insert = () => {
+          // Simulate concurrent request inserting the (USER_ALICE, VENUE_A) row right before our insert
+          harness.db.tables.commander_player_preferences.push({
+            id: 'pref-alice-venue-a-race',
+            player_id: USER_ALICE,
+            venue_id: VENUE_A,
+            notification_preferences: {
+              sms: false,
+              promotions: true,
+              phone: '+15125550101',
+            },
+            updated_at: '2026-12-13T00:00:00.000Z',
+          });
+          const errResult = {
+            data: null,
+            error: {
+              code: '23505',
+              message: 'duplicate key value violates unique constraint "commander_player_preferences_player_id_venue_id_key"',
+            },
+          };
+          const chain = {
+            select: () => chain,
+            maybeSingle: async () => errResult,
+            then: (ok, bad) => Promise.resolve(errResult).then(ok, bad),
+          };
+          return chain;
+        };
+        const baseUpdate = builder.update.bind(builder);
+        builder.update = (payload) => {
+          const upd = baseUpdate(payload);
+          const recorded = [];
+          const baseEq = upd.eq.bind(upd);
+          upd.eq = (col, val) => {
+            recorded.push([col, val]);
+            return baseEq(col, val);
+          };
+          updateFilters.push(recorded);
+          return upd;
+        };
+      }
+      return builder;
+    };
+
+    const res = await call(myPreferencesHandler, {
+      method: 'PUT',
+      headers: { authorization: 'Bearer token-alice' },
+      body: { venue_id: VENUE_A, notification_preferences: { email: false } },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.venue_id).toBe(VENUE_A);
+    expect(res.body.data.notification_preferences.sms).toBe(false);
+    expect(res.body.data.notification_preferences.email).toBe(false);
+
+    const venueARow = harness.db.tables.commander_player_preferences.find((r) => r.id === 'pref-alice-venue-a-race');
+    expect(venueARow.notification_preferences.sms).toBe(false);
+    expect(venueARow.notification_preferences.email).toBe(false);
+    expect(venueARow.notification_preferences.phone).toBe('+15125550101');
+
+    // Sibling venue row must remain 100% untouched
+    const siblingRow = harness.db.tables.commander_player_preferences.find((r) => r.id === 'pref-alice-venue-b');
+    expect(siblingRow.venue_id).toBe(VENUE_B);
+    expect(siblingRow.updated_at).toBe('2026-12-11T00:00:00.000Z');
+    expect(siblingRow.notification_preferences).toEqual(siblingSnapshot);
+
+    expect(updateFilters).toHaveLength(1);
+    expect(updateFilters[0]).toEqual([
+      ['id', 'pref-alice-venue-a-race'],
+      ['player_id', USER_ALICE],
+    ]);
+  });
+
+  it('clears stale legacy sms_enabled flag when re-enabling sms and removes player from deliverability opt-outs', async () => {
+    harness.db.tables.commander_player_preferences.push({
+      id: 'pref-legacy-alice',
+      player_id: USER_ALICE,
+      venue_id: VENUE_A,
+      notification_preferences: {
+        sms_enabled: false,
+        email_enabled: false,
+        phone: '+15125550101',
+      },
+      updated_at: '2026-12-10T00:00:00.000Z',
+    });
+
+    // Before re-enabling, deliverability counts legacy sms_enabled: false as opted out
+    const beforeHealth = await call(deliverabilityHandler, {
+      method: 'GET',
+      headers: await staffHeader(FLOOR),
+    });
+    expect(beforeHealth.statusCode).toBe(200);
+    expect(beforeHealth.body.data.sms_opt_out_count).toBe(1);
+
+    // Player re-enables SMS via PUT /api/player/my-preferences
+    const putRes = await call(myPreferencesHandler, {
+      method: 'PUT',
+      headers: { authorization: 'Bearer token-alice' },
+      body: { venue_id: VENUE_A, notification_preferences: { sms: true } },
+    });
+    expect(putRes.statusCode).toBe(200);
+    expect(putRes.body.data.notification_preferences.sms).toBe(true);
+    expect(putRes.body.data.notification_preferences.email).toBe(false);
+
+    const saved = harness.db.tables.commander_player_preferences.find((r) => r.id === 'pref-legacy-alice');
+    expect(saved.notification_preferences.sms).toBe(true);
+    expect(saved.notification_preferences.email).toBe(false);
+    expect(saved.notification_preferences.phone).toBe('+15125550101');
+    expect(Object.prototype.hasOwnProperty.call(saved.notification_preferences, 'sms_enabled')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(saved.notification_preferences, 'email_enabled')).toBe(false);
+
+    // After re-enabling, deliverability no longer counts Alice as opted out
+    const afterHealth = await call(deliverabilityHandler, {
+      method: 'GET',
+      headers: await staffHeader(FLOOR),
+    });
+    expect(afterHealth.statusCode).toBe(200);
+    expect(afterHealth.body.data.sms_opt_out_count).toBe(0);
+
+    // Direct deliverability precedence check: explicit canonical boolean beats stale legacy sms_enabled
+    const precedence = aggregateDeliverabilityHealth({
+      preferences: [
+        { id: 'p-canon-true', player_id: USER_ALICE, notification_preferences: { sms: true, sms_enabled: false } },
+        { id: 'p-legacy-only', player_id: USER_BOB, notification_preferences: { sms_enabled: false } },
+        { id: 'p-canon-false', player_id: USER_EXCLUDED, notification_preferences: { sms: false, sms_enabled: true } },
+      ],
+    });
+    expect(precedence.sms_opt_out_count).toBe(2);
   });
 
   it('wires inline Alerts & Preferences, 1-tap Web Push opt-in, 5 SatinSwitch toggles, and Milestone Progress card on /commander/my-promos', () => {

@@ -69,6 +69,25 @@ export function normalizeNotificationPreferences(raw) {
   return out;
 }
 
+export function mergeNotificationPreferences(existingRaw, updates) {
+  const preserved = existingRaw && typeof existingRaw === 'object' && !Array.isArray(existingRaw)
+    ? { ...existingRaw }
+    : {};
+  const normalizedBase = normalizeNotificationPreferences(preserved);
+  const merged = {
+    ...preserved,
+    ...normalizedBase,
+    ...updates,
+  };
+  for (const key of ALLOWED_PREFERENCE_KEYS) {
+    const legacyKey = `${key}_enabled`;
+    if (Object.prototype.hasOwnProperty.call(merged, legacyKey)) {
+      delete merged[legacyKey];
+    }
+  }
+  return merged;
+}
+
 export function validatePreferenceUpdates(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, error: 'Notification Preferences Object Is Required' };
@@ -248,22 +267,14 @@ export default async function handler(req, res) {
     }
 
     const existingRow = Array.isArray(exactRows) && exactRows.length > 0 ? exactRows[0] : null;
-    const preserved = existingRow?.notification_preferences && typeof existingRow.notification_preferences === 'object'
-      ? existingRow.notification_preferences
-      : {};
-    const normalizedBase = normalizeNotificationPreferences(preserved);
-    const mergedPrefs = {
-      ...preserved,
-      ...normalizedBase,
-      ...validated.updates,
-    };
+    let finalMergedPrefs = mergeNotificationPreferences(existingRow?.notification_preferences, validated.updates);
 
     let savedRow = null;
     if (existingRow) {
       const { data: updated, error: updErr } = await supabase
         .from('commander_player_preferences')
         .update({
-          notification_preferences: mergedPrefs,
+          notification_preferences: finalMergedPrefs,
           updated_at: nowIso,
         })
         .eq('id', existingRow.id)
@@ -284,22 +295,76 @@ export default async function handler(req, res) {
         .insert({
           player_id: userId,
           venue_id: venueId,
-          notification_preferences: mergedPrefs,
+          notification_preferences: finalMergedPrefs,
           updated_at: nowIso,
         })
         .select('id, player_id, venue_id, notification_preferences, updated_at')
         .maybeSingle();
 
       if (insErr) {
-        // Fallback when unique index is on (player_id) alone or concurrent insert raced
+        // Fallback when unique index is on (player_id) alone or concurrent insert raced:
+        // re-read the conflicting row first, merge against its real stored prefs, and update strictly by id.
         if (String(insErr.code) === '23505') {
+          let conflictExactQuery = supabase
+            .from('commander_player_preferences')
+            .select('id, player_id, venue_id, notification_preferences, updated_at')
+            .eq('player_id', userId);
+          if (venueId !== null) {
+            conflictExactQuery = conflictExactQuery.eq('venue_id', venueId);
+          } else {
+            conflictExactQuery = conflictExactQuery.is('venue_id', null);
+          }
+
+          const { data: conflictExactRows, error: conflictReadErr } = await conflictExactQuery.limit(1);
+          if (conflictReadErr) {
+            console.error('[player/my-preferences] conflict exact read error:', conflictReadErr.message || conflictReadErr);
+            return res.status(500).json({
+              success: false,
+              error: { code: 'DATABASE_ERROR', message: 'Failed To Save Alert Preferences' },
+            });
+          }
+
+          let conflictRow = Array.isArray(conflictExactRows) && conflictExactRows.length > 0 ? conflictExactRows[0] : null;
+          const matchedExact = Boolean(conflictRow);
+
+          if (!conflictRow) {
+            const { data: fallbackRows, error: fallbackErr } = await supabase
+              .from('commander_player_preferences')
+              .select('id, player_id, venue_id, notification_preferences, updated_at')
+              .eq('player_id', userId)
+              .order('updated_at', { ascending: false })
+              .limit(1);
+            if (fallbackErr) {
+              console.error('[player/my-preferences] conflict fallback read error:', fallbackErr.message || fallbackErr);
+              return res.status(500).json({
+                success: false,
+                error: { code: 'DATABASE_ERROR', message: 'Failed To Save Alert Preferences' },
+              });
+            }
+            conflictRow = Array.isArray(fallbackRows) && fallbackRows.length > 0 ? fallbackRows[0] : null;
+          }
+
+          if (!conflictRow?.id) {
+            console.error('[player/my-preferences] conflict row missing after 23505');
+            return res.status(500).json({
+              success: false,
+              error: { code: 'DATABASE_ERROR', message: 'Failed To Save Alert Preferences' },
+            });
+          }
+
+          finalMergedPrefs = mergeNotificationPreferences(conflictRow.notification_preferences, validated.updates);
+          const updatePayload = {
+            notification_preferences: finalMergedPrefs,
+            updated_at: nowIso,
+          };
+          if (!matchedExact && venueId !== null) {
+            updatePayload.venue_id = venueId;
+          }
+
           const { data: conflictUpdated, error: conflictErr } = await supabase
             .from('commander_player_preferences')
-            .update({
-              venue_id: venueId,
-              notification_preferences: mergedPrefs,
-              updated_at: nowIso,
-            })
+            .update(updatePayload)
+            .eq('id', conflictRow.id)
             .eq('player_id', userId)
             .select('id, player_id, venue_id, notification_preferences, updated_at')
             .maybeSingle();
@@ -330,7 +395,7 @@ export default async function handler(req, res) {
       data: {
         player_id: userId,
         venue_id: savedRow?.venue_id ?? venueId,
-        notification_preferences: normalizeNotificationPreferences(savedRow?.notification_preferences || mergedPrefs),
+        notification_preferences: normalizeNotificationPreferences(savedRow?.notification_preferences || finalMergedPrefs),
         webpush_configured: webpushConfigured,
         vapid_public_key: vapidPublicKey,
         active_push_subscriptions: activePushCount,
