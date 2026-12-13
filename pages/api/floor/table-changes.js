@@ -35,6 +35,8 @@ import {
   isFloorRequestId,
   invalidRequestId,
 } from '../../../src/lib/commander/floorOperationServer';
+import { resolveAuditActor } from '../../../src/lib/commander/auditActor';
+import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
 
 export const MAX_RECENT_CLOSED_REQUESTS = 25;
 const MAX_ACTIVE_REQUESTS = 100;
@@ -393,11 +395,12 @@ export async function resolveTableChangeTransferPreview(
 }
 
 async function writeAudit(supabase, { venueId, staff, action, requestId, targetName, metadata }) {
+  const { staffId, userId, actorType } = await resolveAuditActor(supabase, staff);
   const { error: auditErr } = await supabase.from('commander_audit_logs').insert({
     venue_id: venueId,
-    staff_id: staff?.id || null,
-    user_id: staff?.user_id || staff?.linked_user_id || null,
-    actor_type: 'staff',
+    staff_id: staffId,
+    user_id: userId,
+    actor_type: actorType,
     actor_name: staff?.display_name || staff?.name || 'Floor Staff',
     action,
     action_category: 'table',
@@ -678,6 +681,14 @@ export default async function handler(req, res) {
           game_type: newRequest.game_type,
           stakes: newRequest.stakes,
         },
+      });
+
+      broadcastTableSync({
+        venueId,
+        tableNumber: fromTable,
+        toTable,
+        reason: 'table_change_added',
+        event_type: 'table_change',
       });
 
       return res.status(201).json({
@@ -1011,6 +1022,35 @@ export default async function handler(req, res) {
         ...(seatMoveSkipped ? { seat_move_skipped: true } : {}),
       },
     });
+
+    if (transferReceipt) {
+      broadcastTableSync({
+        venueId,
+        tableNumber: transferReceipt.from_table ?? updatedItem.from_table ?? null,
+        toTable: transferReceipt.to_table ?? null,
+        reason: 'table_change_completed',
+        event_type: 'table_change',
+      });
+      if (
+        transferReceipt.to_table != null
+        && Number(transferReceipt.to_table) !== Number(transferReceipt.from_table)
+      ) {
+        broadcastTableSync({
+          venueId,
+          tableNumber: transferReceipt.to_table,
+          reason: 'table_change_completed',
+          event_type: 'table_change',
+        });
+      }
+    } else {
+      broadcastTableSync({
+        venueId,
+        tableNumber: updatedItem.from_table ?? null,
+        toTable: updatedItem.seated_table ?? updatedItem.to_table ?? null,
+        reason: `table_change_${action}`,
+        event_type: 'table_change',
+      });
+    }
 
     return res.status(200).json({
       success: true,

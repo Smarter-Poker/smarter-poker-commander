@@ -786,14 +786,29 @@ describe('3. POST /api/dealer/player-scan-in (Tournament & Cash)', () => {
     });
     expect(db.tables.commander_waitlist[0].status).toBe('seated');
 
-    // dealer/scan is staff-only (401 for bare device); staff formatted phone lookup finds Bob "(512) 555-0199"
+    // dealer/scan supports paired table tablets (physical QR only, table-locked) and staff (including formatted phone lookup)
+    // Paired device cannot enumerate by phone (404), is rejected on wrong table (403), and succeeds with physical QR on its own table (200)
     expect(
       (await call(dealerScan, {
         method: 'POST',
         headers: { 'x-device-credential': tokT1 },
         body: { qr_code: '5125550199', table_number: 1 },
       })).statusCode
-    ).toBe(401);
+    ).toBe(404);
+    expect(
+      (await call(dealerScan, {
+        method: 'POST',
+        headers: { 'x-device-credential': tokT1 },
+        body: { qr_code: 'CMD-101-BOB', table_number: 3 },
+      })).statusCode
+    ).toBe(403);
+    const deviceQrScan = await call(dealerScan, {
+      method: 'POST',
+      headers: { 'x-device-credential': tokT1 },
+      body: { qr_code: 'CMD-101-BOB', table_number: 1 },
+    });
+    expect(deviceQrScan.statusCode).toBe(200);
+    expect(deviceQrScan.body.data.member.id).toBe(MEMBER_BOB_UUID);
     const phoneScan = await call(dealerScan, {
       method: 'POST',
       headers: dealerHeaders,
@@ -1152,7 +1167,13 @@ describe('6. Financial, Unseat, Mode-Conflict, Hand-for-Hand & Concierge Hardeni
     expect(hrOk.statusCode).toBe(200);
     expect(hrOk.body.data.active_rules).toEqual(['straddle', 'kill_pot']);
 
-    // tables/dealer-scan accepts dualrate and admin roles + paired tablet fallback from stale staff session
+    // tables/dealer-scan accepts dualrate and admin roles with active commander_dealers rows
+    // + paired tablet fallback from stale staff session
+    harness.db.tables.commander_dealers = [
+      ...(harness.db.tables.commander_dealers || []),
+      { id: DUAL_A.id, venue_id: VENUE_A, name: DUAL_A.display_name, is_active: true, current_status: 'available' },
+      { id: ADMIN_A.id, venue_id: VENUE_A, name: ADMIN_A.display_name, is_active: true, current_status: 'available' },
+    ];
     const scanDual = await call(tablesDealerScan, {
       method: 'POST',
       headers: {

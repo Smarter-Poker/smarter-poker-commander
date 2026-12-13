@@ -29,6 +29,8 @@ import {
   isFloorRequestId,
   invalidRequestId,
 } from '../../../src/lib/commander/floorOperationServer';
+import { resolveAuditActor } from '../../../src/lib/commander/auditActor';
+import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
 
 export const UNDO_WINDOW_MS = 300_000; // 5 minutes strict bound
 const BATCH_CLUSTER_MS = 5_000;
@@ -564,12 +566,17 @@ export default async function handler(req, res) {
       ? Number(rpcData.restored_count)
       : restoredList.length;
 
-    // Write immutable audit entry
+    // Write immutable audit entry (FK-safe for owner-only Path-2 accounts)
+    const restoredTables = restoredList
+      .map((r) => r.table_number)
+      .filter((n) => n != null)
+      .sort((a, b) => Number(a) - Number(b));
+    const { staffId, userId, actorType } = await resolveAuditActor(supabase, staff);
     const { error: auditErr } = await supabase.from('commander_audit_logs').insert({
       venue_id: venueId,
-      staff_id: staff.id || null,
-      user_id: staff.user_id || staff.linked_user_id || null,
-      actor_type: 'staff',
+      staff_id: staffId,
+      user_id: userId,
+      actor_type: actorType,
       actor_name: staff.display_name || staff.name || 'Floor Staff',
       action: 'dealer_push_undo',
       action_category: 'staff',
@@ -583,10 +590,7 @@ export default async function handler(req, res) {
         undone_at: undoneAt,
         undone_rotation_ids: currentRotationIds,
         restored_rotation_ids: restoredList.map((r) => r.rotation_id || r.id).filter(Boolean),
-        tables_restored: restoredList
-          .map((r) => r.table_number)
-          .filter((n) => n != null)
-          .sort((a, b) => Number(a) - Number(b)),
+        tables_restored: restoredTables,
         returned_to_available: analysis.returned_to_available || [],
         operation_key: requestKey,
       },
@@ -594,6 +598,14 @@ export default async function handler(req, res) {
     if (auditErr) {
       console.warn('[dealers/undo-push] Audit insert warning:', auditErr.message || auditErr);
     }
+
+    broadcastTableSync({
+      venueId,
+      tableNumber: restoredTables.length === 1 ? restoredTables[0] : null,
+      table_numbers: restoredTables.length > 0 ? restoredTables : null,
+      reason: 'dealer_push_undo',
+      event_type: 'dealer_push_undo',
+    });
 
     const answer = {
       undone_at: undoneAt,

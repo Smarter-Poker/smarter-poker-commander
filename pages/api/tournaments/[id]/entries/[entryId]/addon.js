@@ -5,13 +5,14 @@
  * Adds chips, sets addon_taken flag (one-time only)
  */
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
-import { guardWriteStaff, guardStaff } from '../../../../../../src/lib/commander/auth';
+import { guardStaff } from '../../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
 import { parseBlindStructure } from '../../../../../../src/lib/parseBlindStructure';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { refuseIfDayClosed } from '../../../../../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
+import { broadcastTableSync } from '../../../../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -213,6 +214,15 @@ export default async function handler(req, res) {
 
       const updatedEntry = result?.entry || {};
       const newChips = updatedEntry.current_chips ?? ((entry.current_chips || 0) + addonChips);
+
+      if (result?.replayed !== true) {
+        broadcastTableSync({
+          venueId: tournament.venue_id,
+          tournamentId,
+          tableNumber: updatedEntry.table_number ?? entry.table_number ?? null,
+          reason: 'tournament_addon',
+        });
+      }
 
       // Advisory only. Computed AFTER the sale so a bad structure can never
       // stop chips reaching a player who has already paid.

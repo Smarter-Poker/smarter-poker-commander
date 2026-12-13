@@ -922,7 +922,7 @@ export default function TableTabletsPage() {
         if (!venueId || !tableNumber) return;
         try {
             const json = await commanderFetchJSON(
-                `/api/commander/dealer/tablet-data?table_number=${encodeURIComponent(tableNumber)}&venue_id=${encodeURIComponent(venueId)}`,
+                `/api/commander/dealer/tablet-data?table=${encodeURIComponent(tableNumber)}&venue_id=${encodeURIComponent(venueId)}`,
                 signal ? { signal } : {}
             );
             if (signal?.aborted || !json?.success) return;
@@ -970,9 +970,28 @@ export default function TableTabletsPage() {
 
     const handleFleetPowerMode = async (mode) => {
         if (!venueId || powerModeBusy) return;
+        let idleTableNumbers = null;
+        if (mode === 'dim') {
+            idleTableNumbers = [...new Set(
+                asArray(tables)
+                    .filter((t) => {
+                        if (!t) return false;
+                        if (t.status === 'in_use') return false;
+                        const hasRunningGame = asArray(t.commander_games).some((g) => g && g.status !== 'closed')
+                            || Boolean(t.current_game && t.current_game.status !== 'closed');
+                        return !hasRunningGame;
+                    })
+                    .map((t) => Number(t.table_number ?? t.number))
+                    .filter((n) => Number.isInteger(n) && n > 0)
+            )].sort((a, b) => a - b);
+            if (idleTableNumbers.length === 0) {
+                setToast({ type: 'info', text: 'No Idle Tables To Dim' });
+                return;
+            }
+        }
         setPowerModeBusy(mode);
         const opName = `fleet-power-${mode}`;
-        const opKey = floorOperationKey(venueId, opName, [venueId, mode]);
+        const opKey = floorOperationKey(venueId, opName, [venueId, mode, ...(idleTableNumbers || [])]);
         try {
             const res = await commanderFetch('/api/commander/dealer/device-token', {
                 method: 'POST',
@@ -984,6 +1003,7 @@ export default function TableTabletsPage() {
                     action: 'fleet_power_mode',
                     venue_id: venueId,
                     mode,
+                    ...(idleTableNumbers ? { table_numbers: idleTableNumbers } : {}),
                 }),
             });
             const json = await parseApiResponse(res);
@@ -1075,7 +1095,18 @@ export default function TableTabletsPage() {
             return floorAttentionRows(feed, { devices: Object.values(displayStatus).flat(), tables }, false, Date.now());
         } catch { return []; }
     }, [displayStatus, tables]);
-    const focusTableId = router.query.tableId ? String(router.query.tableId) : null;
+    const focusTableQueryNum = router.query.table != null && String(router.query.table).trim() !== ''
+        ? Number(router.query.table)
+        : null;
+    const focusTableId = useMemo(() => {
+        if (router.query.tableId) return String(router.query.tableId);
+        if (Number.isInteger(focusTableQueryNum) && focusTableQueryNum > 0) {
+            const matched = tables.find((t) => Number(t.table_number ?? t.number) === focusTableQueryNum);
+            if (matched?.id) return String(matched.id);
+            return `table-num-${focusTableQueryNum}`;
+        }
+        return null;
+    }, [router.query.tableId, focusTableQueryNum, tables]);
     const autoOpened = useRef(false);
     useEffect(() => {
         if (autoOpened.current || loading) return;
@@ -1237,6 +1268,10 @@ export default function TableTabletsPage() {
     };
 
     const reassignTableTablet = async ({ device_id, from_table, to_table }) => {
+        if (Number(to_table) === Number(from_table)) {
+            setToast({ type: 'error', text: 'Select A Different Destination Table' });
+            return null;
+        }
         const opKey = floorOperationKey(venueId, `reassign-${from_table}-${to_table}`, [device_id, to_table]);
         try {
             const res = await commanderFetch('/api/commander/dealer/device-token', {
@@ -1248,12 +1283,61 @@ export default function TableTabletsPage() {
             if (res.ok && json.success) {
                 finishFloorOperation(venueId, `reassign-${from_table}-${to_table}`);
                 writeRecovery.clear();
-                setToast({ type: 'success', text: `Tablet Reassigned From Table ${from_table} To Table ${to_table}` });
+                const d = apiData(json);
+                const destTable = Number(d.to_table ?? to_table);
+                const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+                const normalizeUrl = (u) => {
+                    const clean = String(u || '').trim();
+                    if (!clean) return '';
+                    return clean.startsWith('/') && origin ? `${origin}${clean}` : clean;
+                };
+                let pairingUrl = normalizeUrl(d.pairing_url || d.qr_url);
+                let pairingCode = String(d.pairing_code || '').trim();
+                let expiresAt = d.pairing_expires_at || (pairingCode ? d.expires_at : null) || null;
+                if (!pairingUrl && destTable > 0) {
+                    try {
+                        const pairRes = await commanderFetch('/api/commander/dealer/device-token', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                action: 'fleet_pairing_sheet',
+                                venue_id: venueId,
+                                table_numbers: [destTable],
+                            }),
+                        });
+                        const pairJson = await parseApiResponse(pairRes);
+                        if (pairRes.ok && pairJson?.success) {
+                            const pd = apiData(pairJson);
+                            const firstItem = asArray(pd.items)[0] || asArray(pd.tables)[0] || null;
+                            if (firstItem) {
+                                pairingCode = String(firstItem.pairing_code || '').trim();
+                                pairingUrl = normalizeUrl(firstItem.pairing_url || firstItem.qr_url)
+                                    || (pairingCode
+                                        ? `${origin}/commander/tablet/${destTable}?venue=${encodeURIComponent(venueId || '')}&pair=${encodeURIComponent(pairingCode)}`
+                                        : '');
+                                expiresAt = firstItem.expires_at || pd.expires_at || expiresAt;
+                            }
+                        }
+                    } catch { /* best-effort QR mint fallback */ }
+                }
+                if (!pairingUrl && pairingCode && destTable > 0) {
+                    pairingUrl = `${origin}/commander/tablet/${destTable}?venue=${encodeURIComponent(venueId || '')}&pair=${encodeURIComponent(pairingCode)}`;
+                }
+                setToast({ type: 'success', text: `Tablet Reassigned From Table ${from_table} To Table ${destTable}` });
                 await fetchDisplayStatus();
-                return true;
+                return {
+                    ok: true,
+                    from_table: Number(d.from_table ?? from_table),
+                    to_table: destTable,
+                    pairing_url: pairingUrl,
+                    pairing_code: pairingCode,
+                    pairing_id: d.pairing_id || null,
+                    token: d.token || null,
+                    expires_at: expiresAt || new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+                };
             }
             setToast({ type: 'error', text: apiError(json, 'Could Not Reassign Tablet') });
-            return false;
+            return null;
         } catch (err) {
             if (isNetworkInterruptionError(err)) {
                 writeRecovery.recordInterrupted({
@@ -1263,7 +1347,7 @@ export default function TableTabletsPage() {
                 });
             }
             setToast({ type: 'error', text: 'Network Error - Try Again' });
-            return false;
+            return null;
         }
     };
 
@@ -2905,9 +2989,9 @@ const headers = { 'Content-Type': 'application/json' };
                                 justifyContent: 'space-between',
                                 gap: 10,
                                 flexWrap: 'wrap',
-                                background: toast.type === 'success' ? 'rgba(16, 84, 174, 0.16)' : 'rgba(239, 68, 68, 0.18)',
-                                border: `1px solid ${toast.type === 'success' ? 'rgba(16, 84, 174, 0.5)' : 'rgba(248, 113, 113, 0.55)'}`,
-                                color: toast.type === 'success' ? '#F2F7FF' : '#FCA5A5',
+                                background: toast.type === 'error' ? 'rgba(239, 68, 68, 0.18)' : 'rgba(16, 84, 174, 0.16)',
+                                border: `1px solid ${toast.type === 'error' ? 'rgba(248, 113, 113, 0.55)' : 'rgba(16, 84, 174, 0.5)'}`,
+                                color: toast.type === 'error' ? '#FCA5A5' : '#F2F7FF',
                             }}
                         >
                             <span>{toast.text}</span>
@@ -3331,6 +3415,7 @@ const headers = { 'Content-Type': 'application/json' };
                     manualSeatCode={manualSeatCode}
                     setManualSeatCode={setManualSeatCode}
                     handleSeatScan={handleSeatScan}
+                    seatSubmitRef={seatSubmitRef}
                     closeSeatScanner={closeSeatScanner}
                     addTimeModal={addTimeModal}
                     addTimeMinutes={addTimeMinutes}

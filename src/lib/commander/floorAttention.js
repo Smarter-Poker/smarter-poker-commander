@@ -166,16 +166,12 @@ function parseBatteryReading(entry) {
   if (!entry || typeof entry !== 'object') return null;
   const sources = [entry, entry.config, entry.config?.telemetry, entry.telemetry, entry.battery];
   let level = null;
-  let fromBatteryPct = false;
   let isCharging = null;
   for (const src of sources) {
     if (!src || typeof src !== 'object') continue;
     if (level === null && src.battery_pct !== undefined && src.battery_pct !== null && src.battery_pct !== '') {
       const n = Number(src.battery_pct);
-      if (Number.isFinite(n)) {
-        level = n;
-        fromBatteryPct = true;
-      }
+      if (Number.isFinite(n)) level = n;
     }
     if (level === null && src.battery_level !== undefined && src.battery_level !== null && src.battery_level !== '') {
       const n = Number(src.battery_level);
@@ -190,7 +186,7 @@ function parseBatteryReading(entry) {
   }
   if (level === null || isCharging !== false) return null;
   if (level < 0) return null;
-  if (fromBatteryPct ? level > TABLET_LOW_BATTERY_THRESHOLD : level >= TABLET_LOW_BATTERY_THRESHOLD) return null;
+  if (level > TABLET_LOW_BATTERY_THRESHOLD) return null;
   return { level, isCharging };
 }
 
@@ -863,6 +859,13 @@ export function floorAttentionRows(feed, data, handoff, now, switches = {}) {
       const age = Number.isFinite(minutes) ? ' · ' + Math.max(0, minutes) + ' Min' : '';
       const unclaimed = call.status === 'pending' && !call.responded_by && !call.responded_by_name;
       return {
+        id: call.id,
+        table_number: call.table_number ?? null,
+        priority: call.priority || 'normal',
+        reason: call.reason || null,
+        status: call.status || 'pending',
+        created_at: call.created_at || null,
+        responded_by_name: call.responded_by_name || null,
         href: feed.route + '?callId=' + encodeURIComponent(call.id),
         label: 'Table ' + call.table_number + ' · ' + priorityLabel(call.priority) + ' ' + reasonLabel(call.reason),
         detail: (call.responded_by_name || 'Unclaimed') + age,

@@ -32,20 +32,18 @@ function getSupabase() {
     return _supabase;
 }
 
-// Auth: STAFF - requires valid staff session
+// Auth: STAFF session OR table-locked paired device credential
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
-      if (!applyRateLimit(req, res, LIMITS.write)) return;
-    }
-
     if (req.method !== 'POST') {
+      res.setHeader('Allow', ['POST']);
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
+    if (!applyRateLimit(req, res, LIMITS.write)) return;
 
     const supabase = getSupabase();
-    const caller = await resolveTableTabletCaller(req, res, supabase, { allowDevice: false });
+    const caller = await resolveTableTabletCaller(req, res, supabase, { allowDevice: true });
     if (!caller.ok) return;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
@@ -53,7 +51,12 @@ export default async function handler(req, res) {
 
     if (table_number !== undefined && table_number !== null && table_number !== '') {
       const tNum = parseInt(table_number, 10);
-      if (Number.isInteger(tNum) && tNum >= 1 && denyWrongDeviceTable(res, caller, tNum)) return;
+      if (!Number.isInteger(tNum) || tNum < 1) {
+        return res.status(400).json({ success: false, error: 'Table Number Must Be A Positive Integer' });
+      }
+      if (denyWrongDeviceTable(res, caller, tNum)) return;
+    } else if (caller.access === 'device') {
+      if (denyWrongDeviceTable(res, caller, caller.tableNumber)) return;
     }
 
     if (!qr_code || typeof qr_code !== 'string') {
@@ -61,12 +64,13 @@ export default async function handler(req, res) {
     }
 
     try {
-      // Authoritative case-insensitive, venue-scoped QR / member_number / UUID / phone lookup + cross-club guard
+      // Authoritative case-insensitive, venue-scoped QR / member_number lookup + cross-club guard.
+      // Paired devices require physical QR/card scan (no UUID/phone enumeration); staff keeps UUID & phone lookup.
       const lookup = await lookupVenueMemberByScan(supabase, {
         venueId: caller.venueId,
         rawInput: qr_code,
-        allowUuid: true,
-        allowPhone: true,
+        allowUuid: caller.access === 'staff',
+        allowPhone: caller.access === 'staff',
         detectOtherClubQr: true,
       });
       if (!lookup.ok) {

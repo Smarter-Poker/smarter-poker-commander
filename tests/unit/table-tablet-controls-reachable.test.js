@@ -14,8 +14,15 @@ describe('table tablet controls are reachable', () => {
     expect(tablet).toMatch(/\{ \.\.\.fullScreenStyle, top: headerOffset \}/);
     expect(tablet).not.toMatch(/<div style=\{fullScreenStyle\}>/);
   });
-  it('floating controls start below the tools bar', () => {
-    expect(tablet.match(/top: toolsBarH \+ \(isTabletH4hActive \? 156 : isTournamentTable \? 68 : 12\)/g)).toHaveLength(2);
+  it('table rules and action controls render in normal flow below the tools bar without overlapping seats', () => {
+    const toolsEnd = tablet.indexOf('<TabletFloorToolsBar');
+    const toolbarRow = tablet.indexOf('className="cmd-tablet-toolbar-row"');
+    const ruleTools = tablet.indexOf('className="cmd-tablet-rule-tools"');
+    const actionTools = tablet.indexOf('className="cmd-tablet-action-tools"');
+    expect(toolsEnd).toBeGreaterThan(-1);
+    expect(toolbarRow).toBeGreaterThan(toolsEnd);
+    expect(ruleTools).toBeGreaterThan(toolbarRow);
+    expect(actionTools).toBeGreaterThan(ruleTools);
   });
   it('Escape closes the tablet dialogs', () => {
     expect(tablet).toMatch(/useEscapeToClose\(\[/);

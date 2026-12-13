@@ -74,6 +74,7 @@ export default function TableTabletModals({
     manualSeatCode,
     setManualSeatCode,
     handleSeatScan,
+    seatSubmitRef,
     closeSeatScanner,
     addTimeModal,
     addTimeMinutes,
@@ -568,7 +569,9 @@ export default function TableTabletModals({
                                 value={manualSeatCode}
                                 onChange={e => setManualSeatCode(e.target.value)}
                                 onKeyDown={e => {
-                                    if (e.key === 'Enter' && manualSeatCode.trim()) {
+                                    if (e.key === 'Enter' && manualSeatCode.trim() && !playerActionLoading && !seatSubmitRef?.current) {
+                                        e.preventDefault();
+                                        if (seatSubmitRef) seatSubmitRef.current = true;
                                         handleSeatScan(manualSeatCode.trim(), seatScanner.tableNumber, seatScanner.seatNumber);
                                     }
                                 }}
@@ -581,7 +584,8 @@ export default function TableTabletModals({
                                 disabled={!manualSeatCode.trim() || playerActionLoading}
                                 onClick={() => {
                                     haptic();
-                                    if (manualSeatCode.trim()) {
+                                    if (manualSeatCode.trim() && !playerActionLoading && !seatSubmitRef?.current) {
+                                        if (seatSubmitRef) seatSubmitRef.current = true;
                                         handleSeatScan(manualSeatCode.trim(), seatScanner.tableNumber, seatScanner.seatNumber);
                                     }
                                 }}

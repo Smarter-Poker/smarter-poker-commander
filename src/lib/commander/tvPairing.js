@@ -58,9 +58,12 @@ export function inviteDeviceId(hashPrefix) {
   return `${TV_INVITE_PREFIX}${clean}`;
 }
 
-/** True when a commander_table_displays row is an internal pairing/invite beacon. */
+/** True when a commander_table_displays row is an internal pairing/invite beacon or pending pairing sheet row. */
 export function isInternalPairingRow(row) {
   if (!row || typeof row !== 'object') return false;
+  if (row.config && typeof row.config === 'object' && !Array.isArray(row.config) && row.config.pairing_pending === true) {
+    return true;
+  }
   const dtype = String(row.device_type || '').toLowerCase();
   if (dtype === TV_PENDING_DEVICE_TYPE || dtype === TV_INVITE_DEVICE_TYPE) return true;
   const did = String(row.device_id || '');

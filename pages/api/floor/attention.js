@@ -13,10 +13,12 @@
  * and missed-heartbeat critical alerts. handoff=1 is the Shift Handoff view
  * (every open call, not only unclaimed urgent ones).
  *
- * Auth: STAFF (guardStaff + venue scoping). Read-only.
+ * Auth: STAFF or paired TV display (`guardStaffOrTvRead` + venue scoping). Read-only.
+ * When called by a paired TV display (`isTvDevice === true`), returns a strictly
+ * TV-safe redacted wallboard payload (no anomaly/system alerts, no member/staff PII).
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardStaffOrTvRead, shortDisplayName } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -35,6 +37,114 @@ function getSupabase() {
   return _supabase;
 }
 
+function redactAttentionForTv(result, now) {
+  const rawCalls = Array.isArray(result?.feeds?.calls?.rows) ? result.feeds.calls.rows : [];
+  const safeCalls = rawCalls.map((row) => {
+    const safeResponder = row.responded_by_name
+      ? shortDisplayName(row.responded_by_name, 'Floor Staff')
+      : null;
+    const sinceMs = Number.isFinite(row.since) ? row.since : (row.created_at ? Date.parse(row.created_at) : NaN);
+    const minutes = Number.isFinite(sinceMs) ? Math.max(0, Math.floor((now - sinceMs) / 60000)) : null;
+    const ageSuffix = minutes !== null ? ` · ${minutes} Min` : '';
+    return {
+      id: row.id ?? null,
+      table_number: row.table_number ?? null,
+      priority: row.priority || 'normal',
+      reason: row.reason || null,
+      status: row.status || 'pending',
+      created_at: row.created_at || null,
+      responded_by_name: safeResponder,
+      label: row.label || null,
+      detail: `${safeResponder || 'Unclaimed'}${ageSuffix}`,
+      rank: row.rank ?? 2,
+      since: Number.isFinite(sinceMs) ? sinceMs : 0,
+    };
+  });
+
+  const rawHolds = Array.isArray(result?.overdue_hold_alerts?.rows) ? result.overdue_hold_alerts.rows : [];
+  const safeHolds = rawHolds.map((row) => {
+    const safePlayer = shortDisplayName(row.playerName || row.player_name, 'Player');
+    const tNum = row.tableNumber ?? row.table_number ?? null;
+    const sNum = row.seatNumber ?? row.seat_number ?? null;
+    const holdType = row.holdType || row.hold_type || 'seat_hold';
+    const elapsedMinutes = Number(row.elapsedMinutes ?? row.elapsed_minutes) || 0;
+    return {
+      id: row.id ?? null,
+      tableNumber: tNum,
+      table_number: tNum,
+      seatNumber: sNum,
+      seat_number: sNum,
+      playerName: safePlayer,
+      holdType,
+      elapsedMinutes,
+      label: row.label || 'Overdue Seat Hold',
+      detail: `${safePlayer} · ${elapsedMinutes} Min`,
+      severity: row.severity || 'high',
+    };
+  });
+
+  const rawFills = Array.isArray(result?.overdue_fill_alerts?.rows) ? result.overdue_fill_alerts.rows : [];
+  const safeFills = rawFills.map((row) => {
+    const safeRunner = row.runnerName || row.runner_name
+      ? shortDisplayName(row.runnerName || row.runner_name, 'Runner')
+      : null;
+    const tNum = row.tableNumber ?? row.table_number ?? null;
+    const elapsedMinutes = Number(row.elapsedMinutes ?? row.elapsed_minutes) || 0;
+    return {
+      id: row.id ?? null,
+      callId: row.callId ?? row.call_id ?? null,
+      tableNumber: tNum,
+      table_number: tNum,
+      stage: row.stage || 'requested',
+      runnerName: safeRunner,
+      elapsedMinutes,
+      label: row.label || 'Overdue Chip Fill',
+      detail: `${safeRunner || 'Unclaimed'} · ${elapsedMinutes} Min`,
+      severity: row.severity || 'high',
+    };
+  });
+
+  const rawMaint = Array.isArray(result?.maintenance_alerts?.rows) ? result.maintenance_alerts.rows : [];
+  const safeMaint = rawMaint.map((row) => {
+    const tNum = row.tableNumber ?? row.table_number ?? null;
+    return {
+      id: row.id ?? null,
+      tableNumber: tNum,
+      table_number: tNum,
+      category: row.category || null,
+      label: row.label || (tNum != null ? `Table ${tNum} Maintenance` : 'Table Maintenance'),
+      severity: row.severity || 'medium',
+    };
+  });
+
+  const callsFeed = result?.feeds?.calls?.unavailable
+    ? { unavailable: true }
+    : { rows: safeCalls };
+  const holdsFeed = result?.overdue_hold_alerts?.unavailable
+    ? { unavailable: true }
+    : { rows: safeHolds };
+  const fillsFeed = result?.overdue_fill_alerts?.unavailable
+    ? { unavailable: true }
+    : { rows: safeFills };
+  const maintFeed = result?.maintenance_alerts?.unavailable
+    ? { unavailable: true }
+    : { rows: safeMaint };
+
+  return {
+    feeds: { calls: callsFeed },
+    overdue_hold_alerts: holdsFeed,
+    overdue_fill_alerts: fillsFeed,
+    maintenance_alerts: maintFeed,
+    counts: {
+      calls: safeCalls.length,
+      overdue_holds: safeHolds.length,
+      overdue_fills: safeFills.length,
+      maintenance: safeMaint.length,
+    },
+    generated_at: result?.generated_at || new Date(now).toISOString(),
+  };
+}
+
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -44,20 +154,28 @@ export default async function handler(req, res) {
     }
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
-    const staff = await guardStaff(req, res);
+    const staff = await guardStaffOrTvRead(req, res, getSupabase);
     if (!staff) return;
 
     const venueId = req.query?.venue_id || staff.venue_id;
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Floor Attention')) return;
 
     const handoff = req.query?.handoff === '1' || req.query?.handoff === 'true';
+    const now = Date.now();
+    const effectiveStaff = staff.isTvDevice === true
+      ? { ...staff, role: 'floor' }
+      : staff;
     const result = await buildFloorAttention({
       sb: getSupabase(),
-      staff,
+      staff: effectiveStaff,
       handoff,
-      now: Date.now(),
+      now,
       reads: { pushString: readPushStringForStaff, mustMove: readMustMoveStatusForStaff },
     });
+
+    if (staff.isTvDevice === true) {
+      return res.status(200).json({ success: true, ...redactAttentionForTv(result, now) });
+    }
     return res.status(200).json({ success: true, ...result });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

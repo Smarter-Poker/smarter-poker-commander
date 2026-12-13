@@ -14,7 +14,13 @@
  */
 import { canAccessRoute, normalizeTier } from './tierConfig';
 import { canRoleAccessRoute } from './roleAccess';
-import { readDeviceCredentialVersion, DEVICE_CREDENTIAL_TTL_MS } from './deviceCredential';
+import {
+  readDeviceRevocationState,
+  isDeviceCredentialRevoked,
+  parseHeartbeatDeviceId,
+  DEVICE_CREDENTIAL_TTL_MS,
+} from './deviceCredential';
+import { isInternalPairingRow } from './tvPairing';
 import { loadVenueSettings } from './venueSettings';
 import {
   allowedFloorFeeds,
@@ -90,8 +96,10 @@ async function readFloorCalls(sb, venueId, params) {
 }
 
 // The paired tablet registry read (pages/api/displays/status.js, kind=paired_tablets).
+const LEGACY_PAIRED_TABLET_RE = /^paired-[^-]+-table-(\d+)-v(\d+)-(\d+)$/;
+
 async function readPairedTablets(sb, venueId, now) {
-  const current = await readDeviceCredentialVersion(sb, venueId);
+  const current = await readDeviceRevocationState(sb, venueId, now);
   if (current.error) throw current.error;
   const rows = await rowsOf(sb.from('commander_table_displays')
     .select('device_id, device_type, last_heartbeat, config')
@@ -101,9 +109,36 @@ async function readPairedTablets(sb, venueId, now) {
     .gte('last_heartbeat', new Date(now - DEVICE_CREDENTIAL_TTL_MS).toISOString())
     .order('last_heartbeat', { ascending: false })
     .limit(1000));
-  return rows.filter(d => {
-    const issuedAt = Number(String(d.device_id).split('-').at(-1));
-    return issuedAt > 0 && now - issuedAt < DEVICE_CREDENTIAL_TTL_MS;
+  return rows.filter((d) => {
+    if (isInternalPairingRow(d)) return false;
+    const hb = parseHeartbeatDeviceId(d?.device_id);
+    if (hb) {
+      if (hb.issued_at <= 0 || now - hb.issued_at >= DEVICE_CREDENTIAL_TTL_MS) return false;
+      const credLike = {
+        kind: 'tablet',
+        venue_id: String(venueId),
+        table_number: hb.table_number,
+        version: hb.version,
+        issued_at: hb.issued_at,
+        pairing_id: hb.pairing_id,
+      };
+      return !isDeviceCredentialRevoked(credLike, current, now).revoked;
+    }
+    const legacy = LEGACY_PAIRED_TABLET_RE.exec(String(d?.device_id || ''));
+    if (!legacy) return false;
+    const tableNum = Number(legacy[1]);
+    const version = Number(legacy[2]);
+    const issuedAt = Number(legacy[3]);
+    if (issuedAt <= 0 || now - issuedAt >= DEVICE_CREDENTIAL_TTL_MS) return false;
+    const credLike = {
+      kind: 'tablet',
+      venue_id: String(venueId),
+      table_number: tableNum,
+      version,
+      issued_at: issuedAt,
+      pairing_id: null,
+    };
+    return !isDeviceCredentialRevoked(credLike, current, now).revoked;
   });
 }
 

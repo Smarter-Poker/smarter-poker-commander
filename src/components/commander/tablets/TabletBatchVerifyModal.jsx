@@ -8,7 +8,7 @@
  *   POST /api/commander/tournaments/${tournamentId}/tables/${tableNumber}/verify-batch
  * with `X-Idempotency-Key` and automatic offline queuing on network/5xx errors.
  */
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { AlertTriangle, CheckCircle2, CheckSquare, Square, Loader2, UserX, X } from 'lucide-react';
 import { SatinButton, SatinDialog } from '../shared/Satin';
 import { apiData, apiError } from '../../../lib/commander/apiShape';
@@ -51,21 +51,53 @@ export default function TabletBatchVerifyModal({
   const [presentMap, setPresentMap] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [errorText, setErrorText] = useState('');
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
     if (!open) {
+      wasOpenRef.current = false;
       setErrorText('');
       return;
     }
-    const next = {};
-    for (const p of candidates) {
-      const eid = String(p.entry_id || p.id || '');
-      if (!eid) continue;
-      // Pre-check Pending Verify & Incoming Move as Present; Absent / Blinded-Off starts unchecked
-      next[eid] = p.absent_marked === true ? false : true;
+    const justOpened = !wasOpenRef.current;
+    wasOpenRef.current = true;
+    if (justOpened) {
+      const next = {};
+      for (const p of candidates) {
+        const eid = String(p.entry_id || p.id || '');
+        if (!eid) continue;
+        // Pre-check Pending Verify & Incoming Move as Present; Absent / Blinded-Off starts unchecked
+        next[eid] = p.absent_marked === true ? false : true;
+      }
+      setPresentMap(next);
+      setErrorText('');
+      return;
     }
-    setPresentMap(next);
-    setErrorText('');
+    // While open remains true, preserve dealer's toggled selections across 1Hz/10s prop refreshes:
+    // only seed newly arrived entry IDs with defaults and prune removed entry IDs.
+    setPresentMap((prev) => {
+      const activeIds = new Set();
+      const next = {};
+      let changed = false;
+      for (const p of candidates) {
+        const eid = String(p.entry_id || p.id || '');
+        if (!eid) continue;
+        activeIds.add(eid);
+        if (Object.prototype.hasOwnProperty.call(prev, eid)) {
+          next[eid] = prev[eid];
+        } else {
+          next[eid] = p.absent_marked === true ? false : true;
+          changed = true;
+        }
+      }
+      for (const prevId of Object.keys(prev)) {
+        if (!activeIds.has(prevId)) {
+          changed = true;
+          break;
+        }
+      }
+      return changed ? next : prev;
+    });
   }, [open, candidates]);
 
   const toggleSeat = (entryId, forcedVal) => {
@@ -176,7 +208,7 @@ export default function TabletBatchVerifyModal({
           disabled={submitting}
           onClick={() => onClose?.()}
           aria-label="Close Verify Roster"
-          className="p-2"
+          style={{ minWidth: 44, minHeight: 44, padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
         >
           <X className="w-4 h-4" />
         </SatinButton>

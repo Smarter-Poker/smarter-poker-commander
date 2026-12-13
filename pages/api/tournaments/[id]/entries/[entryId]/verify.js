@@ -23,6 +23,7 @@ import {
   extractEntryVerificationFields,
   broadcastTableSync,
 } from '../../../../../../src/lib/commander/tableTabletAuth';
+import { resolveAuditActor } from '../../../../../../src/lib/commander/auditActor';
 
 let _supabase = null;
 function getSupabase() {
@@ -397,10 +398,15 @@ export default async function handler(req, res) {
 
     // Non-fatal immutable audit log
     try {
+      const auditActor = await resolveAuditActor(
+        supabase,
+        caller.access === 'device' ? { isDevice: true } : caller.staff
+      );
       const { error: auditErr } = await supabase.from('commander_audit_logs').insert({
         venue_id: tournament.venue_id,
-        staff_id: caller.staffId || null,
-        actor_type: caller.access === 'device' ? 'api' : 'staff',
+        staff_id: auditActor.staffId,
+        user_id: auditActor.userId,
+        actor_type: auditActor.actorType,
         actor_name: caller.label,
         action: 'tournament_player_verified',
         action_category: 'tournament',
