@@ -3010,6 +3010,19 @@ export default function DisplayManagement() {
               color="#1054AE"
             />
             <DisplayCard
+              icon={Trophy}
+              title="Free Rolls Wallboard"
+              description="Live Free Roll Qualifiers, On The Bubble Watch, Stack Tiers, Countdown, And Check-In QR"
+              url={`${getBaseUrl()}/commander/displays/freerolls`}
+              path="/commander/displays/freerolls"
+              venueId={venueId}
+              {...sendProps('freerolls', 'freerolls', 'Free Rolls Board')}
+              copied={copied}
+              onCopy={copyUrl}
+              onOpen={openDisplay}
+              color="#1054AE"
+            />
+            <DisplayCard
               icon={Monitor}
               title="Announcements"
               description="Room-Wide Messages, Urgent Alerts, Room Open/Closed Status"

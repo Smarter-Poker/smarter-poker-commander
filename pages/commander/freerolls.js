@@ -55,6 +55,11 @@ const FreerollEditorModal = dynamic(
   { ssr: false }
 );
 
+const FreerollOpsPanel = dynamic(
+  () => import('../../src/components/commander/FreerollOpsPanel'),
+  { ssr: false }
+);
+
 const STATUS_COLORS = {
   active: { bg: 'bg-[#1054AE]/15', text: 'text-[#F2F7FF]' },
   completed: { bg: 'bg-[#9FB3C8]/10', text: 'text-[#9FB3C8]' },
@@ -151,6 +156,7 @@ function createBlankForm() {
     prize_pool: '',
     prize_description: '',
     max_qualifiers: '',
+    is_public: false,
     status: 'qualifying',
     settings: buildDefaultFreerollSettings(),
   };
@@ -189,6 +195,8 @@ export default function FreerollsManagement() {
 
   const [showTemplates, setShowTemplates] = useState(true);
   const [launchingTemplateId, setLaunchingTemplateId] = useState(null);
+  const [venueTemplates, setVenueTemplates] = useState([]);
+  const [deletingTemplateId, setDeletingTemplateId] = useState(null);
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingFreerollId, setEditingFreerollId] = useState(null);
@@ -210,6 +218,7 @@ export default function FreerollsManagement() {
     points_earned: '',
     custom_value: '',
     bonus_chips: '',
+    override_reason: '',
     is_alternate: false,
     manually_added: true,
   });
@@ -267,12 +276,30 @@ export default function FreerollsManagement() {
     }
   }, []);
 
+  /* ── Fetch Saved Venue Templates ── */
+  const fetchVenueTemplates = useCallback(async (signal = undefined) => {
+    try {
+      const res = await commanderFetch('/api/commander/freerolls/templates', signal ? { signal } : {});
+      const json = await readJson(res);
+      if (signal?.aborted) return;
+      if (!apiFailed(res, json)) {
+        const d = apiData(json);
+        setVenueTemplates(asArray(d.templates));
+      }
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        setVenueTemplates([]);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     if (!staff) return;
     const c = new AbortController();
     fetchFreerolls(c.signal);
+    fetchVenueTemplates(c.signal);
     return () => c.abort();
-  }, [staff, fetchFreerolls]);
+  }, [staff, fetchFreerolls, fetchVenueTemplates]);
 
   /* ── Fetch Qualifications for a Freeroll ── */
   const fetchQualifications = useCallback(async (freerollId, background = false) => {
@@ -379,6 +406,7 @@ export default function FreerollsManagement() {
           prize_pool: draft.prize_pool ? parseFloat(draft.prize_pool) : 0,
           prize_description: draft.prize_description || null,
           max_qualifiers: draft.max_qualifiers ? parseInt(draft.max_qualifiers, 10) : null,
+          is_public: Boolean(draft.is_public),
           status: draft.status || 'qualifying',
           settings: draft.settings,
         }),
@@ -410,8 +438,179 @@ export default function FreerollsManagement() {
     const draft = buildFreerollDraftFromTemplate(templateId, new Date());
     if (!draft) return;
     setEditingFreerollId(null);
-    setForm(draft);
+    setForm({ ...draft, is_public: Boolean(draft.is_public) });
     setEditorOpen(true);
+  };
+
+  /* ── Saved Venue Custom Templates: Launch, Customize, Save, Delete ── */
+  const buildDraftFromVenueTemplate = (tpl) => {
+    const d = tpl?.defaults && typeof tpl.defaults === 'object' ? tpl.defaults : {};
+    return {
+      template_id: tpl.id || null,
+      name: d.name || tpl.name || '',
+      description: d.description || tpl.tagline || '',
+      qualification_type: d.qualification_type || tpl.qualification_type || 'cash_hours',
+      qualification_threshold:
+        d.qualification_threshold !== undefined && d.qualification_threshold !== null
+          ? String(d.qualification_threshold)
+          : tpl.qualification_threshold !== undefined && tpl.qualification_threshold !== null
+            ? String(tpl.qualification_threshold)
+            : '20',
+      qualification_period: d.qualification_period || tpl.qualification_period || 'weekly',
+      qualification_game_types:
+        Array.isArray(d.qualification_game_types) && d.qualification_game_types.length
+          ? d.qualification_game_types
+          : ['nlhe'],
+      qualification_min_stakes: d.qualification_min_stakes || '',
+      qualification_rules_text: d.qualification_rules_text || '',
+      qualification_start: '',
+      qualification_end: '',
+      scheduled_date: '',
+      prize_pool:
+        d.prize_pool !== undefined && d.prize_pool !== null
+          ? String(d.prize_pool)
+          : tpl.prize_pool !== undefined && tpl.prize_pool !== null
+            ? String(tpl.prize_pool)
+            : '',
+      prize_description: d.prize_description || '',
+      max_qualifiers:
+        d.max_qualifiers ? String(d.max_qualifiers) : tpl.max_qualifiers ? String(tpl.max_qualifiers) : '',
+      is_public: Boolean(d.is_public),
+      status: 'qualifying',
+      settings: normalizeFreerollSettings({ ...(d.settings || {}), linked_tournament_id: null }),
+    };
+  };
+
+  const handleOneClickLaunchVenueTemplate = async (tpl) => {
+    if (launchingTemplateId || submitRef.current) return;
+    if (featureDisabled) {
+      showToast('info', 'Freerolls Are Not Enabled For This Venue.');
+      return;
+    }
+    const draft = buildDraftFromVenueTemplate(tpl);
+    setLaunchingTemplateId(`venue:${tpl.id}`);
+    submitRef.current = true;
+    try {
+      const res = await commanderFetch('/api/commander/freerolls', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: draft.name,
+          description: draft.description || null,
+          template_id: draft.template_id,
+          qualification_type: draft.qualification_type,
+          qualification_threshold: draft.qualification_threshold ? parseFloat(draft.qualification_threshold) : 0,
+          qualification_period: draft.qualification_period,
+          qualification_game_types: draft.qualification_game_types,
+          qualification_min_stakes: draft.qualification_min_stakes || null,
+          qualification_rules_text: draft.qualification_rules_text || null,
+          scheduled_date: null,
+          prize_pool: draft.prize_pool ? parseFloat(draft.prize_pool) : 0,
+          prize_description: draft.prize_description || null,
+          max_qualifiers: draft.max_qualifiers ? parseInt(draft.max_qualifiers, 10) : null,
+          is_public: Boolean(draft.is_public),
+          status: 'qualifying',
+          settings: draft.settings,
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        showToast('error', extractError(json, 'Failed To Launch Venue Template'));
+        return;
+      }
+      const created = apiData(json).freeroll;
+      showToast('success', `${draft.name} Launched From Venue Template!`);
+      await fetchFreerolls();
+      if (created?.id) {
+        setExpandedId(created.id);
+        fetchQualifications(created.id);
+      }
+      broadcastChange('settings');
+      busEmit.celebration('confetti');
+    } catch {
+      showToast('error', 'Network Error');
+    } finally {
+      submitRef.current = false;
+      setLaunchingTemplateId(null);
+    }
+  };
+
+  const handleCustomizeVenueTemplate = (tpl) => {
+    setEditingFreerollId(null);
+    setForm(buildDraftFromVenueTemplate(tpl));
+    setEditorOpen(true);
+  };
+
+  const handleSaveVenueTemplate = async (fr) => {
+    try {
+      const cleanSettings = normalizeFreerollSettings({ ...(fr.settings || {}), linked_tournament_id: null });
+      const res = await commanderFetch('/api/commander/freerolls/templates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: fr.name,
+          badge: qualLabel(fr.qualification_type).toUpperCase(),
+          tagline: fr.description || `Custom Venue Template (${qualLabel(fr.qualification_type)})`,
+          qualification_type: fr.qualification_type || 'cash_hours',
+          qualification_period: fr.qualification_period || 'weekly',
+          qualification_threshold: Number(fr.qualification_threshold) || 0,
+          prize_pool: Number(fr.prize_pool) || 0,
+          max_qualifiers: fr.max_qualifiers ? parseInt(fr.max_qualifiers, 10) : null,
+          defaults: {
+            name: fr.name,
+            description: fr.description || '',
+            qualification_type: fr.qualification_type || 'cash_hours',
+            qualification_threshold: Number(fr.qualification_threshold) || 0,
+            qualification_period: fr.qualification_period || 'weekly',
+            qualification_game_types: Array.isArray(fr.qualification_game_types) ? fr.qualification_game_types : ['nlhe'],
+            qualification_min_stakes: fr.qualification_min_stakes || '',
+            qualification_rules_text: fr.qualification_rules_text || '',
+            prize_pool: Number(fr.prize_pool) || 0,
+            prize_description: fr.prize_description || '',
+            max_qualifiers: fr.max_qualifiers ? parseInt(fr.max_qualifiers, 10) : null,
+            is_public: Boolean(fr.is_public),
+            status: 'qualifying',
+            settings: cleanSettings,
+          },
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        showToast('error', extractError(json, 'Failed To Save Venue Template'));
+        return;
+      }
+      showToast('success', `Saved "${fr.name}" As Venue Template`);
+      await fetchVenueTemplates();
+    } catch {
+      showToast('error', 'Network Error');
+    }
+  };
+
+  const handleDeleteVenueTemplate = (tpl) => {
+    requestConfirm(
+      `Delete Saved Venue Template "${tpl.name}"? Existing Freerolls Created From It Will Not Be Affected.`,
+      async () => {
+        if (deletingTemplateId) return;
+        setDeletingTemplateId(tpl.id);
+        try {
+          const res = await commanderFetch(`/api/commander/freerolls/templates?id=${encodeURIComponent(tpl.id)}`, {
+            method: 'DELETE',
+          });
+          const json = await readJson(res);
+          if (apiFailed(res, json)) {
+            showToast('error', extractError(json, 'Failed To Delete Venue Template'));
+            return;
+          }
+          showToast('success', 'Venue Template Deleted');
+          await fetchVenueTemplates();
+        } catch {
+          showToast('error', 'Network Error');
+        } finally {
+          setDeletingTemplateId(null);
+        }
+      },
+      { confirmLabel: 'Delete Template', variant: 'danger' }
+    );
   };
 
   /* ── Open Create Blank / Open Edit Existing / Duplicate ── */
@@ -439,6 +638,7 @@ export default function FreerollsManagement() {
       prize_pool: fr.prize_pool !== undefined && fr.prize_pool !== null ? String(fr.prize_pool) : '',
       prize_description: fr.prize_description || '',
       max_qualifiers: fr.max_qualifiers ? String(fr.max_qualifiers) : '',
+      is_public: Boolean(fr.is_public),
       status: fr.status || 'upcoming',
       settings: normalizeFreerollSettings(fr.settings),
     });
@@ -463,6 +663,7 @@ export default function FreerollsManagement() {
       prize_pool: fr.prize_pool !== undefined && fr.prize_pool !== null ? String(fr.prize_pool) : '',
       prize_description: fr.prize_description || '',
       max_qualifiers: fr.max_qualifiers ? String(fr.max_qualifiers) : '',
+      is_public: Boolean(fr.is_public),
       status: 'upcoming',
       settings: normalizeFreerollSettings({ ...(fr.settings || {}), linked_tournament_id: null }),
     });
@@ -510,6 +711,7 @@ export default function FreerollsManagement() {
         prize_pool: form.prize_pool ? parseFloat(form.prize_pool) : 0,
         prize_description: form.prize_description || null,
         max_qualifiers: form.max_qualifiers ? parseInt(form.max_qualifiers, 10) : null,
+        is_public: Boolean(form.is_public),
         status: form.status || 'upcoming',
         settings: normalizeFreerollSettings(form.settings),
       };
@@ -666,6 +868,7 @@ export default function FreerollsManagement() {
         points_earned: addPlayerForm.points_earned ? parseInt(addPlayerForm.points_earned, 10) : 0,
         custom_value: addPlayerForm.custom_value || null,
         bonus_chips: addPlayerForm.bonus_chips ? parseInt(addPlayerForm.bonus_chips, 10) : undefined,
+        override_reason: addPlayerForm.override_reason.trim() || null,
         is_alternate: Boolean(addPlayerForm.is_alternate),
         manually_added: addPlayerForm.manually_added,
         is_qualified: addPlayerForm.manually_added ? true : undefined,
@@ -689,6 +892,7 @@ export default function FreerollsManagement() {
         points_earned: '',
         custom_value: '',
         bonus_chips: '',
+        override_reason: '',
         is_alternate: false,
         manually_added: true,
       });
@@ -899,64 +1103,151 @@ export default function FreerollsManagement() {
             </div>
 
             {showTemplates && (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {FREEROLL_TEMPLATES.map((tpl) => {
-                  const d = tpl.defaults;
-                  const s = d.settings;
-                  const isBusy = launchingTemplateId === tpl.id;
-                  return (
-                    <div
-                      key={tpl.id}
-                      className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-3.5 flex flex-col justify-between gap-3"
-                    >
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#2D53D3]/25 text-[#F2F7FF] border border-[#2D53D3]/50">
-                            {tpl.badge}
-                          </span>
-                          <span className="text-xs font-bold text-white">${Number(d.prize_pool).toLocaleString()} GTD</span>
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {FREEROLL_TEMPLATES.map((tpl) => {
+                    const d = tpl.defaults;
+                    const s = d.settings;
+                    const isBusy = launchingTemplateId === tpl.id;
+                    return (
+                      <div
+                        key={tpl.id}
+                        className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-3.5 flex flex-col justify-between gap-3"
+                      >
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#2D53D3]/25 text-[#F2F7FF] border border-[#2D53D3]/50">
+                              {tpl.badge}
+                            </span>
+                            <span className="text-xs font-bold text-white">${Number(d.prize_pool).toLocaleString()} GTD</span>
+                          </div>
+                          <h3 className="text-sm font-bold text-white leading-snug">{tpl.name}</h3>
+                          <p className="text-xs text-[#A9BDD1] leading-relaxed">{tpl.tagline}</p>
+                          <div className="flex flex-wrap gap-1.5 pt-1 text-[11px] text-[#9FB3C8]">
+                            <span className="px-1.5 py-0.5 rounded bg-[#0D192E] border border-[#1E3A5F]">
+                              {s.stack_config.mode === 'tiered'
+                                ? `${s.stack_config.tiers.length} Stack Tiers`
+                                : s.stack_config.mode === 'per_unit'
+                                  ? `${(s.stack_config.base_chips / 1000).toFixed(0)}K + Bonus`
+                                  : `${(s.stack_config.base_chips / 1000).toFixed(0)}K Flat`}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-[#0D192E] border border-[#1E3A5F]">
+                              {s.tournament_config.blind_level_minutes}m BBA
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-[#0D192E] border border-[#1E3A5F] capitalize">
+                              {d.qualification_period}
+                            </span>
+                          </div>
                         </div>
-                        <h3 className="text-sm font-bold text-white leading-snug">{tpl.name}</h3>
-                        <p className="text-xs text-[#A9BDD1] leading-relaxed">{tpl.tagline}</p>
-                        <div className="flex flex-wrap gap-1.5 pt-1 text-[11px] text-[#9FB3C8]">
-                          <span className="px-1.5 py-0.5 rounded bg-[#0D192E] border border-[#1E3A5F]">
-                            {s.stack_config.mode === 'tiered'
-                              ? `${s.stack_config.tiers.length} Stack Tiers`
-                              : s.stack_config.mode === 'per_unit'
-                                ? `${(s.stack_config.base_chips / 1000).toFixed(0)}K + Bonus`
-                                : `${(s.stack_config.base_chips / 1000).toFixed(0)}K Flat`}
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded bg-[#0D192E] border border-[#1E3A5F]">
-                            {s.tournament_config.blind_level_minutes}m BBA
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded bg-[#0D192E] border border-[#1E3A5F] capitalize">
-                            {d.qualification_period}
-                          </span>
-                        </div>
-                      </div>
 
-                      <div className="flex items-center gap-2 pt-1 border-t border-[#1E3A5F]/60">
-                        <SatinButton
-                          variant="primary"
-                          disabled={Boolean(launchingTemplateId) || featureDisabled}
-                          onClick={() => handleOneClickLaunchTemplate(tpl.id)}
-                          className="flex-1 py-1.5 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1"
-                        >
-                          {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5" />}
-                          {isBusy ? 'Launching...' : '1-Click Launch'}
-                        </SatinButton>
-                        <SatinButton
-                          variant="secondary"
-                          disabled={Boolean(launchingTemplateId)}
-                          onClick={() => handleCustomizeTemplate(tpl.id)}
-                          className="py-1.5 px-2.5 rounded-lg text-xs font-semibold flex items-center gap-1"
-                        >
-                          <Sliders className="w-3.5 h-3.5" /> Customize
-                        </SatinButton>
+                        <div className="flex items-center gap-2 pt-1 border-t border-[#1E3A5F]/60">
+                          <SatinButton
+                            variant="primary"
+                            disabled={Boolean(launchingTemplateId) || featureDisabled}
+                            onClick={() => handleOneClickLaunchTemplate(tpl.id)}
+                            className="flex-1 py-1.5 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1"
+                          >
+                            {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5" />}
+                            {isBusy ? 'Launching...' : '1-Click Launch'}
+                          </SatinButton>
+                          <SatinButton
+                            variant="secondary"
+                            disabled={Boolean(launchingTemplateId)}
+                            onClick={() => handleCustomizeTemplate(tpl.id)}
+                            className="py-1.5 px-2.5 rounded-lg text-xs font-semibold flex items-center gap-1"
+                          >
+                            <Sliders className="w-3.5 h-3.5" /> Customize
+                          </SatinButton>
+                        </div>
                       </div>
+                    );
+                  })}
+                </div>
+
+                {venueTemplates.length > 0 && (
+                  <div className="pt-3 border-t border-[#1E3A5F] space-y-2.5" data-testid="venue-templates-section">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#A9BDD1]">
+                        Saved Venue Templates ({venueTemplates.length})
+                      </h3>
                     </div>
-                  );
-                })}
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {venueTemplates.map((tpl) => {
+                        const d = tpl.defaults && typeof tpl.defaults === 'object' ? tpl.defaults : {};
+                        const s = normalizeFreerollSettings(d.settings);
+                        const prizePool = Number(d.prize_pool ?? tpl.prize_pool) || 0;
+                        const isBusy = launchingTemplateId === `venue:${tpl.id}`;
+                        const isDeleting = deletingTemplateId === tpl.id;
+                        return (
+                          <div
+                            key={tpl.id}
+                            className="rounded-xl bg-[#0D192E] border border-[#1054AE]/50 p-3.5 flex flex-col justify-between gap-3"
+                          >
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#1054AE]/25 text-[#F2F7FF] border border-[#1054AE]/50">
+                                  {tpl.badge || 'VENUE TEMPLATE'}
+                                </span>
+                                <span className="text-xs font-bold text-white">
+                                  ${prizePool.toLocaleString()} GTD
+                                </span>
+                              </div>
+                              <h4 className="text-sm font-bold text-white leading-snug">{tpl.name}</h4>
+                              {tpl.tagline && (
+                                <p className="text-xs text-[#A9BDD1] leading-relaxed line-clamp-2">{tpl.tagline}</p>
+                              )}
+                              <div className="flex flex-wrap gap-1.5 pt-1 text-[11px] text-[#9FB3C8]">
+                                <span className="px-1.5 py-0.5 rounded bg-[#0D192E] border border-[#1E3A5F]">
+                                  {s.stack_config.mode === 'tiered'
+                                    ? `${(s.stack_config.tiers || []).length} Stack Tiers`
+                                    : `${Math.round((Number(s.stack_config.base_chips) || 15000) / 1000)}K Base`}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-[#0D192E] border border-[#1E3A5F]">
+                                  {s.tournament_config.blind_level_minutes}m Blinds
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-[#0D192E] border border-[#1E3A5F] capitalize">
+                                  {tpl.qualification_period || d.qualification_period || 'weekly'}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 pt-1 border-t border-[#1E3A5F]/60">
+                              <SatinButton
+                                variant="primary"
+                                size="sm"
+                                disabled={Boolean(launchingTemplateId) || featureDisabled}
+                                onClick={() => handleOneClickLaunchVenueTemplate(tpl)}
+                                className="flex-1 py-1.5 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1"
+                              >
+                                {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5" />}
+                                {isBusy ? 'Launching...' : '1-Click Launch'}
+                              </SatinButton>
+                              <SatinButton
+                                variant="secondary"
+                                size="sm"
+                                disabled={Boolean(launchingTemplateId)}
+                                onClick={() => handleCustomizeVenueTemplate(tpl)}
+                                className="py-1.5 px-2 rounded-lg text-xs font-semibold flex items-center gap-1"
+                              >
+                                <Sliders className="w-3.5 h-3.5" /> Customize
+                              </SatinButton>
+                              <SatinButton
+                                variant="danger"
+                                size="sm"
+                                disabled={isDeleting}
+                                onClick={() => handleDeleteVenueTemplate(tpl)}
+                                aria-label={`Delete Template ${tpl.name}`}
+                                className="p-1.5 rounded-lg text-xs font-semibold"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </SatinButton>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </section>
@@ -1190,6 +1481,27 @@ export default function FreerollsManagement() {
                           </div>
                         )}
 
+                        {/* Event-Day Operations, Readiness & ROI Command Panel */}
+                        <FreerollOpsPanel
+                          freeroll={fr}
+                          rows={frQuals}
+                          venueName={staff?.venue_name || 'Poker Room'}
+                          onRefresh={async () => {
+                            await fetchQualifications(fr.id, true);
+                            await fetchFreerolls();
+                          }}
+                          onToast={showToast}
+                          onOpenTv={(event) =>
+                            window.open(
+                              `/commander/displays/freerolls?freeroll_id=${encodeURIComponent(event.id)}`,
+                              '_blank',
+                              'noopener,noreferrer'
+                            )
+                          }
+                          onSaveVenueTemplate={handleSaveVenueTemplate}
+                          onRequestConfirm={requestConfirm}
+                        />
+
                         {/* Action Bar */}
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#1E3A5F]">
                           <div className="flex flex-wrap items-center gap-2">
@@ -1341,7 +1653,7 @@ export default function FreerollsManagement() {
                                 </div>
                               </div>
 
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                                 <input
                                   value={addPlayerForm.custom_value}
                                   onChange={(e) => setAddPlayerForm({ ...addPlayerForm, custom_value: e.target.value })}
@@ -1355,6 +1667,12 @@ export default function FreerollsManagement() {
                                   value={addPlayerForm.bonus_chips}
                                   onChange={(e) => setAddPlayerForm({ ...addPlayerForm, bonus_chips: e.target.value })}
                                   placeholder="Bonus Chips (Optional)"
+                                  className="px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE]"
+                                />
+                                <input
+                                  value={addPlayerForm.override_reason}
+                                  onChange={(e) => setAddPlayerForm({ ...addPlayerForm, override_reason: e.target.value })}
+                                  placeholder="Override Reason (Optional)"
                                   className="px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE]"
                                 />
                               </div>
@@ -1411,6 +1729,7 @@ export default function FreerollsManagement() {
                               rows={frQuals}
                               onRefresh={(id) => fetchQualifications(id, true)}
                               onRemove={handleRemovePlayer}
+                              onToast={showToast}
                             />
                           ) : (
                             <div className="p-4 text-center text-[#9FB3C8] text-sm bg-[#0D192E] rounded-lg">

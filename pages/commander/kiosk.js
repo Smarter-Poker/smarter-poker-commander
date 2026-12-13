@@ -21,6 +21,10 @@ const KioskCompRedemptionPanel = dynamic(
   () => import('../../src/components/commander/kiosk/KioskCompRedemptionPanel'),
   { ssr: false }
 );
+const PlayerFreerollProgressPanel = dynamic(
+  () => import('../../src/components/commander/player/PlayerFreerollProgressPanel'),
+  { ssr: false }
+);
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Search, Phone, ChevronRight, Loader2, CheckCircle2,
@@ -893,6 +897,7 @@ export default function MembershipKiosk() {
       setSuccessMeta({
         receiptTitle: 'Member Check-In Receipt',
         playerName: titleCase(member.first_name || fullName || 'Player'),
+        playerId: member.user_id || member.id || null,
         gamesLabel: checkedGames.join(', '),
         milestonesAwarded: asArray(checkinResult.data?.milestones_awarded),
         winbackRedeemed: checkinResult.data?.winback_redeemed || null,
@@ -1006,6 +1011,7 @@ export default function MembershipKiosk() {
         setSuccessMeta({
           receiptTitle: 'Member Check-In Receipt',
           playerName: titleCase(displayName),
+          playerId: matchedMember?.user_id || matchedMember?.id || wlMatches[0]?.player_id || null,
           gamesLabel: wlCheckedGames.join(', '),
           milestonesAwarded: asArray(checkinPayload?.milestones_awarded),
           winbackRedeemed: checkinPayload?.winback_redeemed || null,
@@ -1118,6 +1124,7 @@ export default function MembershipKiosk() {
         setSuccessMeta({
           receiptTitle: 'Member Check-In Receipt',
           playerName: titleCase(displayName),
+          playerId: matchedMember?.user_id || matchedMember?.id || wlMatches[0]?.player_id || null,
           gamesLabel: wlCheckedGames.join(', '),
           milestonesAwarded: asArray(phoneCheckinPayload?.milestones_awarded),
           winbackRedeemed: phoneCheckinPayload?.winback_redeemed || null,
@@ -1653,6 +1660,18 @@ export default function MembershipKiosk() {
                           Redeem Comps (${Number(successMeta.compBalance || 0).toFixed(2)})
                         </SatinButton>
                       </div>
+                    </div>
+                  )}
+                  {venueId && successMeta?.playerId && (
+                    <div className="my-3">
+                      <PlayerFreerollProgressPanel
+                        mode="kiosk"
+                        venueId={venueId}
+                        playerId={successMeta.playerId}
+                        memberName={successMeta.playerName || ''}
+                        staffHeader={staffHeader}
+                        venueName={displayVenueName}
+                      />
                     </div>
                   )}
                   <p role="status">{printingReceipt ? 'Sending Your Receipt To The Printer...' : printStatus}</p>

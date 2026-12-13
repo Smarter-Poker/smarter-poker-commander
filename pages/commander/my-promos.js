@@ -13,10 +13,16 @@
  * zero emojis, zero em-dashes, Title Case UI labels, 44x44px touch targets.
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import DigitalCustomerReceipts from '../../src/components/commander/player/DigitalCustomerReceipts';
+
+const PlayerFreerollProgressPanel = dynamic(
+  () => import('../../src/components/commander/player/PlayerFreerollProgressPanel'),
+  { ssr: false }
+);
 import {
   Trophy, DollarSign, Gift, Bell, Sparkles, Clock, RefreshCw,
   LogIn, Link2, Award, MapPin, Loader2, AlertCircle, ShieldCheck,
@@ -680,6 +686,12 @@ export default function MyPromosPage() {
               key={payload?.user_id}
               venues={venues}
               userId={payload?.user_id}
+              resolvePlayerToken={resolvePlayerToken}
+            />
+
+            <PlayerFreerollProgressPanel
+              mode="player"
+              venueId={selectedVenueId !== 'all' ? selectedVenueId : null}
               resolvePlayerToken={resolvePlayerToken}
             />
 

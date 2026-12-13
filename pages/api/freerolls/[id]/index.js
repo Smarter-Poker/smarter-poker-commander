@@ -19,6 +19,11 @@ import {
   normalizeFreerollSettings,
   deepMergeSettings,
 } from '../../../../src/lib/commander/freerollTemplates';
+import {
+  verifySameOperatorSisterVenues,
+  verifyVenueOwnedFreerollRefs,
+} from '../../../../src/lib/commander/freerollSecurity';
+import { QUALIFICATION_COLUMNS } from '../../../../src/lib/commander/rewardPointsRetirement';
 import { freerollFieldError } from '../index';
 
 let _supabase = null;
@@ -69,7 +74,7 @@ export default async function handler(req, res) {
 
     if (req.method === 'PUT' || req.method === 'PATCH') {
       if (denyUnlessRole(res, guard, SUPERVISOR_ROLES, 'Updating A Freeroll')) return;
-      return updateFreeroll(req, res, existing);
+      return updateFreeroll(req, res, existing, guard);
     }
 
     if (req.method === 'DELETE') {
@@ -102,7 +107,7 @@ async function deleteFreeroll(req, res, existing) {
   return res.status(200).json({ success: true, data: { deleted_id: existing.id } });
 }
 
-async function updateFreeroll(req, res, existing) {
+async function updateFreeroll(req, res, existing, guard) {
   const body = req.body || {};
   if (body.qualification_type && !FREEROLL_QUALIFICATION_TYPE_VALUES.includes(body.qualification_type)) {
     return res.status(400).json({
@@ -160,11 +165,104 @@ async function updateFreeroll(req, res, existing) {
       : parseInt(body.max_qualifiers, 10);
   }
   if (body.status !== undefined) patch.status = body.status;
+  if (body.is_public !== undefined) patch.is_public = Boolean(body.is_public);
+  if (body.frozen_at !== undefined) patch.frozen_at = body.frozen_at || null;
+  if (body.rsvp_sent_at !== undefined) patch.rsvp_sent_at = body.rsvp_sent_at || null;
+  if (body.parent_series_id !== undefined) patch.parent_series_id = body.parent_series_id || null;
   if (body.settings !== undefined) {
     const merged = req.method === 'PATCH'
       ? deepMergeSettings(normalizeFreerollSettings(existing.settings), body.settings)
       : normalizeFreerollSettings(body.settings);
     patch.settings = merged;
+  }
+
+  const effectiveSettingsForValidation = patch.settings || normalizeFreerollSettings(existing.settings);
+  if (
+    body.settings !== undefined &&
+    effectiveSettingsForValidation.sister_venues?.enabled &&
+    Array.isArray(effectiveSettingsForValidation.sister_venues.venue_ids) &&
+    effectiveSettingsForValidation.sister_venues.venue_ids.length > 0
+  ) {
+    let sisterCheck;
+    try {
+      sisterCheck = await verifySameOperatorSisterVenues(
+        getSupabase(),
+        existing.venue_id,
+        effectiveSettingsForValidation.sister_venues.venue_ids
+      );
+    } catch (sisErr) {
+      console.warn('[freerolls/update] sister venue verification unavailable:', sisErr?.message || sisErr);
+      return res.status(503).json({
+        success: false,
+        error: { code: 'OPERATOR_CHECK_UNAVAILABLE', message: 'Sister Venue Ownership Verification Temporarily Unavailable' },
+      });
+    }
+    if (sisterCheck.unauthorized.length > 0) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'Sister Venue Pooling Requires Shared Venue Ownership' },
+      });
+    }
+  }
+
+  const refError = await verifyVenueOwnedFreerollRefs(getSupabase(), existing.venue_id, {
+    linkedTournamentId:
+      body.settings !== undefined ? effectiveSettingsForValidation.linked_tournament_id : null,
+    parentSeriesId: body.parent_series_id !== undefined ? patch.parent_series_id : null,
+  });
+  if (refError) {
+    return res.status(refError.status).json({
+      success: false,
+      error: { code: refError.code, message: refError.message },
+    });
+  }
+
+  // When transitioning to 'closed' without an existing freeze timestamp,
+  // record an immutable snapshot in commander_freeroll_snapshots and set frozen_at.
+  if (body.status === 'closed' && !existing.frozen_at) {
+    const frozenAt = new Date().toISOString();
+    patch.frozen_at = frozenAt;
+    const roster = [];
+    const pageSize = 500;
+    for (let from = 0; ; from += pageSize) {
+      const { data: page, error: rosterErr } = await getSupabase()
+        .from('commander_freeroll_qualifications')
+        .select(QUALIFICATION_COLUMNS)
+        .eq('freeroll_id', existing.id)
+        .range(from, from + pageSize - 1);
+      if (rosterErr) throw rosterErr;
+      const list = Array.isArray(page) ? page : [];
+      roster.push(...list);
+      if (list.length < pageSize) break;
+    }
+
+    const qualifiedCount = roster.filter((r) => r.is_qualified && !r.is_alternate).length;
+    const alternateCount = roster.filter((r) => r.is_alternate).length;
+    const effectiveSettings = patch.settings || normalizeFreerollSettings(existing.settings);
+    const { error: snapErr } = await getSupabase()
+      .from('commander_freeroll_snapshots')
+      .insert({
+        freeroll_id: existing.id,
+        venue_id: existing.venue_id,
+        frozen_by: guard?.id || null,
+        frozen_by_name: guard?.display_name || guard?.role || 'Staff',
+        reason: 'Qualification Window Closed',
+        qualified_count: qualifiedCount,
+        alternate_count: alternateCount,
+        total_tracked: roster.length,
+        roster_snapshot: roster,
+        rules_snapshot: {
+          qualification_type: patch.qualification_type ?? existing.qualification_type,
+          qualification_threshold: patch.qualification_threshold ?? existing.qualification_threshold,
+          qualification_period: patch.qualification_period ?? existing.qualification_period,
+          qualification_start: patch.qualification_start ?? existing.qualification_start,
+          qualification_end: patch.qualification_end ?? existing.qualification_end,
+          prize_pool: patch.prize_pool ?? existing.prize_pool,
+          max_qualifiers: patch.max_qualifiers ?? existing.max_qualifiers,
+          settings: effectiveSettings,
+        },
+      });
+    if (snapErr) throw snapErr;
   }
 
   const { data: updated, error } = await getSupabase()
