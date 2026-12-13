@@ -173,13 +173,14 @@ test('Members directory Linked/Unlinked filter, badges, and Add Member profile p
   await expect(page.getByText('Alice Aces').first()).toBeVisible();
   await expect(page.getByText('Walkin Guest').first()).toBeVisible();
 
-  const linkGroup = page.getByRole('group', { name: 'Account Link Filters' });
-  await linkGroup.getByRole('button', { name: 'Linked', exact: true }).click();
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  const account = page.getByLabel('Player Account', { exact: true });
+  await account.selectOption('linked');
   await expect.poll(() => new URLSearchParams(memberQueries.at(-1) || '').get('linked')).toBe('linked');
   await expect(page.getByText('Alice Aces').first()).toBeVisible();
   await expect(page.getByText('Walkin Guest')).toHaveCount(0);
 
-  await linkGroup.getByRole('button', { name: 'Unlinked', exact: true }).click();
+  await account.selectOption('unlinked');
   await expect.poll(() => new URLSearchParams(memberQueries.at(-1) || '').get('linked')).toBe('unlinked');
   await expect(page.getByText('Walkin Guest').first()).toBeVisible();
 

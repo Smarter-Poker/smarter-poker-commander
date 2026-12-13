@@ -19,6 +19,7 @@ import {
   deviceCredentialHeaders,
   getTvCredential,
   isDeviceCredentialRefusal,
+  renewStoredTvCredential,
   TV_CREDENTIAL_REVOKED_EVENT,
 } from '../lib/commander/deviceCredentialClient';
 import { apiData, asArray } from '../lib/commander/apiShape';
@@ -41,6 +42,7 @@ import {
 const HEARTBEAT_INTERVAL_MS = 45000;
 const FORCE_RELOAD_RETRY_MS = 5000;
 const FORCE_RELOAD_MAX_DEFER_MS = 10 * 60 * 1000;
+const TV_RENEW_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 const SCREEN_TO_PATH = {
   waitlist: '/commander/displays/waitlist',
@@ -303,6 +305,7 @@ export default function useDisplayHeartbeat({
   const lastSeenReloadNonceRef = useRef(undefined);
   const forceReloadRetryRef = useRef(null);
   const syncNowRef = useRef(null);
+  const lastRenewAttemptRef = useRef(0);
 
   useEffect(() => {
     if (disabled || isPreview || !deviceId || deviceConfigRef.current) return;
@@ -510,6 +513,18 @@ export default function useDisplayHeartbeat({
         }
         if (typeof onConfigRef.current === 'function') {
           onConfigRef.current(display);
+        }
+
+        // Opportunistic zero-downtime 180-day TV credential renewal (checked at most once per 6h).
+        if (!getStaffSession() && (useDirectDeviceFetch || getTvCredential(deviceId || null))) {
+          const nowMs = Date.now();
+          if (nowMs - lastRenewAttemptRef.current >= TV_RENEW_CHECK_INTERVAL_MS) {
+            lastRenewAttemptRef.current = nowMs;
+            renewStoredTvCredential({
+              deviceId,
+              venueId: resolvedVenue || display.venue_id || null,
+            }).catch(() => {});
+          }
         }
 
         // Check per-TV remote reload_requested_at / force_reload_nonce (single-shot via sessionStorage)

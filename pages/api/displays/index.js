@@ -9,6 +9,13 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { denyUnlessRole, DISPLAY_ROLES } from '../../../src/lib/commander/roleGuard';
 import { cleanDeviceType, cleanDisplayMode, cleanRotationScreens, cleanDeviceName } from '../../../src/lib/commander/displayRegistration';
+import {
+  TV_ROTATIONS,
+  TV_TEXT_SCALE_PCTS,
+  normalizeOverscanPct,
+  normalizeTvRotation,
+  normalizeTvTextScale,
+} from '../../../src/lib/commander/tvViewportFit';
 import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -122,6 +129,9 @@ async function handlePost(req, res, staff) {
     rotation_screens = ['waitlist', 'high_hand', 'promotions'],
     rotation_interval = 30,
     clock_tournament_id,
+    rotation_deg,
+    overscan_pct,
+    text_scale,
   } = body;
 
   const staffVenueId = staff && staff !== true ? staff.venue_id : null;
@@ -158,6 +168,32 @@ async function handlePost(req, res, staff) {
 
   const safeInterval = Math.min(300, Math.max(5, Number(rotation_interval) || 30));
   const safeScreens = cleanRotationScreens(rotation_screens) || ['waitlist', 'high_hand', 'promotions'];
+
+  let safeRotationDeg = undefined;
+  if (rotation_deg !== undefined && rotation_deg !== null && rotation_deg !== '') {
+    const rot = Number(rotation_deg);
+    if (!TV_ROTATIONS.includes(rot)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Rotation Must Be 0, 90, Or 270 Degrees' }
+      });
+    }
+    safeRotationDeg = normalizeTvRotation(rot);
+  }
+  const safeOverscanPct = overscan_pct !== undefined && overscan_pct !== null && overscan_pct !== ''
+    ? normalizeOverscanPct(overscan_pct)
+    : undefined;
+  let safeTextScale = undefined;
+  if (text_scale !== undefined && text_scale !== null && text_scale !== '') {
+    const sc = Number(text_scale);
+    if (!TV_TEXT_SCALE_PCTS.includes(sc)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Text Scale Must Be 100, 112, Or 125 Percent' }
+      });
+    }
+    safeTextScale = normalizeTvTextScale(sc);
+  }
 
   try {
     // Validate table_id belongs to this venue when supplied
@@ -210,7 +246,7 @@ async function handlePost(req, res, staff) {
     // Check if device already registered
     const { data: existing, error: existingErr } = await getSupabase()
       .from('commander_table_displays')
-      .select('id, venue_id')
+      .select('id, venue_id, config')
       .eq('device_id', cleanDeviceId)
       .maybeSingle();
 
@@ -218,6 +254,19 @@ async function handlePost(req, res, staff) {
 
     if (existing) {
       if (denyCrossVenue(res, staff, existing, 'Display')) return;
+
+      const hasConfigPatch = safeRotationDeg !== undefined || safeOverscanPct !== undefined || safeTextScale !== undefined;
+      const mergedConfig = hasConfigPatch
+        ? {
+            ...(existing.config && typeof existing.config === 'object' && !Array.isArray(existing.config) ? existing.config : {}),
+            ...(safeRotationDeg !== undefined ? {
+              rotation_deg: safeRotationDeg,
+              ...(safeRotationDeg === 90 || safeRotationDeg === 270 ? { orientation: 'portrait' } : {}),
+            } : {}),
+            ...(safeOverscanPct !== undefined ? { overscan_pct: safeOverscanPct } : {}),
+            ...(safeTextScale !== undefined ? { text_scale: safeTextScale } : {}),
+          }
+        : undefined;
 
       // Update existing (no updated_at column on commander_table_displays)
       const { data: display, error } = await getSupabase()
@@ -231,6 +280,7 @@ async function handlePost(req, res, staff) {
           rotation_screens: safeScreens,
           rotation_interval: safeInterval,
           ...(validatedTournamentId !== undefined ? { clock_tournament_id: validatedTournamentId } : {}),
+          ...(mergedConfig !== undefined ? { config: mergedConfig } : {}),
           // Existing heartbeat belongs to the physical screen.
         })
         .eq('id', existing.id)
@@ -247,6 +297,14 @@ async function handlePost(req, res, staff) {
       });
     }
 
+    const initialConfig = {};
+    if (safeRotationDeg !== undefined) {
+      initialConfig.rotation_deg = safeRotationDeg;
+      if (safeRotationDeg === 90 || safeRotationDeg === 270) initialConfig.orientation = 'portrait';
+    }
+    if (safeOverscanPct !== undefined) initialConfig.overscan_pct = safeOverscanPct;
+    if (safeTextScale !== undefined) initialConfig.text_scale = safeTextScale;
+
     // Create new
     const { data: display, error } = await getSupabase()
       .from('commander_table_displays')
@@ -260,6 +318,7 @@ async function handlePost(req, res, staff) {
         rotation_screens: safeScreens,
         rotation_interval: safeInterval,
         ...(validatedTournamentId !== undefined ? { clock_tournament_id: validatedTournamentId } : {}),
+        ...(Object.keys(initialConfig).length > 0 ? { config: initialConfig } : {}),
         is_online: false,
         last_heartbeat: null
       })

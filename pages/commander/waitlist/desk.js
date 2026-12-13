@@ -15,7 +15,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import {
-  Loader2, Users, UserPlus, ArrowLeft, ArrowRight, ArrowRightLeft,
+  Loader2, Users, ArrowRight, ArrowRightLeft,
   MessageSquare, Phone, Plus, CheckCircle,
   Search, Clock, AlertTriangle, RefreshCw,
 } from 'lucide-react';
@@ -223,7 +223,6 @@ export default function WaitlistDesk() {
   const [selectedGame, setSelectedGame] = useState('');
   const [showMore, setShowMore] = useState(false);
   const [showAudio, setShowAudio] = useState(false);
-  const [preferenceCount, setPreferenceCount] = useState(null);
   const [showSettings, setShowSettings] = useState(false);
   const [custom, setCustom] = useState(DEFAULT_CUSTOM);
   const [holdMinutes, setHoldMinutes] = useState(null);
@@ -1410,18 +1409,16 @@ export default function WaitlistDesk() {
         />
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '4px 12px', padding: '8px 16px', borderBottom: `2px solid ${c.borderColor}44`, background: c.cardBgColor }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: '0 1 auto', minWidth: 0 }}>
-            <button type="button" onClick={() => router.back()} aria-label="Go Back" style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '6px', display: 'flex', alignItems: 'center' }}>
-              <ArrowLeft size={18} color={accentText} />
-            </button>
             {c.logoUrl && <img src={c.logoUrl} alt="Club Logo" style={{ height: '56px', width: 'auto', borderRadius: '6px', objectFit: 'contain' }} loading="lazy" />}
             <span style={{ fontSize: '20px', fontWeight: 700, color: accentText, letterSpacing: '0.5px', textTransform: 'uppercase', maxWidth: 'min(240px, 46vw)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {venueName || 'Poker Room'}
             </span>
           </div>
           <span className="wl-sync" role="status">
-            {!online ? 'Offline' : loadError || stale ? 'Updates Paused' : sync.status === 'live' ? 'Live' : 'Reconnecting'}
-            {updatedAt && <> · Last Update <time dateTime={updatedAt}>{roomTime(updatedAt)}</time></>}
-            {' · '}{publicAccess === 'join' ? 'Players Can Join Online' : publicAccess === 'view' ? 'Players Can View Online' : 'Join At Desk'}
+            {(!online || loadError || stale || sync.status !== 'live') && (
+              <>{!online ? 'Offline' : loadError || stale ? 'Updates Paused' : 'Reconnecting'} · </>
+            )}
+            {publicAccess === 'join' ? 'Players Can Join Online' : publicAccess === 'view' ? 'Players Can View Online' : 'Join At Desk'}
           </span>
           <span className="wl-summary">{totalWaiting} Waiting · {totalCalled} Called · {allGames.length} Games</span>
         </div>
@@ -1432,11 +1429,9 @@ export default function WaitlistDesk() {
             <input ref={searchInputRef} type="search" aria-label="Search Waitlist Players"
               placeholder="Search All Games By Name Or Phone" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
           </label>
-          <select aria-label="Source Filter" disabled={Boolean(searchLower)} value={searchLower ? 'all' : sourceFilter} onChange={e => setSourceFilter(e.target.value)}>
-            {SOURCE_FILTERS.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
-          </select>
-          <button className="wl-primary" type="button" onClick={() => openAddPlayer()}><UserPlus size={16} />Add Player</button>
-          <button type="button" onClick={() => setShowTableChanges(true)}><ArrowRightLeft size={16} />Table Changes{preferenceCount !== null && ` (${tableChangeEntries.length + preferenceCount})`}</button>
+          <button className="wl-primary" type="button" onClick={() => setShowAddGame(true)}>Add Game <Plus size={16} aria-hidden="true" /></button>
+          <button className="wl-primary" type="button" onClick={() => openAddPlayer()}>Add Player <Plus size={16} aria-hidden="true" /></button>
+          <button className="wl-primary" type="button" onClick={() => setShowTableChanges(true)}>Table Change <Plus size={16} aria-hidden="true" /></button>
           <button type="button" aria-expanded={showMore} aria-controls="wl-tools" onClick={() => setShowMore(v => !v)}>More</button>
         </div>
         {showMore && (
@@ -1447,7 +1442,6 @@ export default function WaitlistDesk() {
               ['History', () => setShowHistory(true)],
               ['Fairness Audit', () => setShowFairnessAudit(true)],
               ['Announcements & Audio', () => setShowAudio(v => !v)],
-              ['Add Game', () => setShowAddGame(true)],
               ['Desk Settings', () => { initialCustomRef.current = custom; setShowSettings(true); }],
             ].map(([label, open]) => (
               <button type="button" key={label} onClick={() => { setShowMore(false); open(); }}>{label}</button>
@@ -1541,7 +1535,6 @@ export default function WaitlistDesk() {
             <p style={{ color: `${c.textColor}88`, marginTop: '12px', fontSize: '16px', fontWeight: 600 }}>
               {loadError ? 'Game List Unavailable' : filtering ? 'No Players Match This Filter' : 'No Games Yet'}
             </p>
-            {!loadError && !filtering && <button type="button" className="wl-close" onClick={() => setShowAddGame(true)}>Add Game</button>}
           </div>
         ) : (
           <div>
@@ -1895,6 +1888,14 @@ export default function WaitlistDesk() {
             custom={custom}
             defaultGame={addGameType}
             defaultSource={addDefaultSource}
+            deskFilter={
+              <label className="wl-desk-filter">
+                Source Filter
+                <select aria-label="Source Filter" disabled={Boolean(searchLower)} value={searchLower ? 'all' : sourceFilter} onChange={e => setSourceFilter(e.target.value)}>
+                  {SOURCE_FILTERS.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
+                </select>
+              </label>
+            }
           />
         )}
 
@@ -1951,7 +1952,7 @@ export default function WaitlistDesk() {
             onReorder={(entry, dir) => handleReorder(entry, dir, tableChangeEntries)}
           >
             <TableChangeBoardPanel venueId={venueId} tables={tables} nowMs={nowMs}
-              onCountChange={setPreferenceCount} onToast={setToast} onRefresh={() => fetchData()} />
+              onToast={setToast} onRefresh={() => fetchData()} />
           </TableChangeDrawer>
         </div>
 
@@ -2038,6 +2039,7 @@ export default function WaitlistDesk() {
         .wl-count { color:white; }
         .wl-call-receipt { display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap; width:100%; font-size:12px; color:#c5dcef; }
         .wl-call-receipt button { cursor:pointer; color:#eaf6ff; padding:4px 9px; background:#11283e; border:1px solid #49657c; border-radius:5px; }
+        .wl-desk-filter { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; }
         .wl-sync { font-size:12px; color:#b8cfe1; }
         .wl-signup-result { display:grid; gap:8px; margin-top:14px; border-top:1px solid #49657c; padding-top:12px; }
         .wl-signup-result button,.wl-signup-submit { border:1px solid #6e93b8; color:#f1f7ff; background:#173451; padding:9px 12px; border-radius:6px; cursor:pointer; }
