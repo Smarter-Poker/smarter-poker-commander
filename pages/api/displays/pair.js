@@ -253,6 +253,8 @@ async function upsertPairedTvRow({
   rotationScreens,
   rotationInterval,
   clockTournamentId,
+  rotationDeg,
+  overscanPct,
   telemetry,
   pairingId,
   markOnline,
@@ -318,6 +320,13 @@ async function upsertPairedTvRow({
       ? { ...existing.config }
       : {};
     if (pairingId) baseCfg.pairing_id = pairingId;
+    if (rotationDeg !== undefined) {
+      baseCfg.rotation_deg = normalizeTvRotation(rotationDeg);
+      if (rotationDeg === 90 || rotationDeg === 270) baseCfg.orientation = 'portrait';
+    }
+    if (overscanPct !== undefined) {
+      baseCfg.overscan_pct = normalizeOverscanPct(overscanPct);
+    }
     if (telemetry) baseCfg.telemetry = { ...(baseCfg.telemetry || {}), ...telemetry };
 
     const patch = {
@@ -346,6 +355,13 @@ async function upsertPairedTvRow({
 
   const nextCfg = {};
   if (pairingId) nextCfg.pairing_id = pairingId;
+  if (rotationDeg !== undefined) {
+    nextCfg.rotation_deg = normalizeTvRotation(rotationDeg);
+    if (rotationDeg === 90 || rotationDeg === 270) nextCfg.orientation = 'portrait';
+  }
+  if (overscanPct !== undefined) {
+    nextCfg.overscan_pct = normalizeOverscanPct(overscanPct);
+  }
   if (telemetry) nextCfg.telemetry = telemetry;
 
   const { data: inserted, error: insErr } = await supabase
@@ -694,58 +710,81 @@ async function handlePoll(req, res, body) {
   });
 }
 
-async function handleClaim(req, res, body) {
-  const staff = await guardStaff(req, res);
-  if (!staff) return;
-
-  const staffVenueId = staff && staff !== true ? staff.venue_id : null;
-  const venueId = body.venue_id || staffVenueId;
-  if (!venueId) {
-    return res.status(400).json({
-      success: false,
-      error: { code: 'MISSING_VENUE', message: 'Venue ID Is Required' },
-    });
-  }
-  if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Display')) return;
-  if (denyUnlessRole(res, staff, DISPLAY_ROLES, 'Pairing A Display')) return;
-
-  const code = normalizeBeaconPairCode(body.code);
-  if (!code) {
-    return res.status(400).json({
-      success: false,
-      error: { code: 'INVALID_CODE', message: 'Enter The 6-Character Pairing Code Shown On The TV Screen' },
-    });
-  }
-
+async function handleClaim(req, res, body, prevalidated = null) {
+  let staff = prevalidated?.staff || null;
+  let venueId = prevalidated?.venueId || null;
+  let code = prevalidated?.code || null;
+  let pending = prevalidated?.pending || null;
+  let cfg = prevalidated?.cfg || null;
   const supabase = getSupabase();
-  const nowMs = Date.now();
+  const nowMs = prevalidated?.nowMs || Date.now();
   const nowIso = new Date(nowMs).toISOString();
-  const rowDeviceId = pendingDeviceId(code);
 
-  const { data: pending, error: readErr } = await supabase
-    .from('commander_table_displays')
-    .select('id, device_id, device_name, device_type, config')
-    .eq('device_id', rowDeviceId)
-    .eq('device_type', TV_PENDING_DEVICE_TYPE)
-    .is('venue_id', null)
-    .maybeSingle();
+  if (!prevalidated) {
+    staff = await guardStaff(req, res);
+    if (!staff) return;
 
-  if (readErr) {
-    console.warn('[displays/pair] claim read error:', readErr.message || readErr);
-    return res.status(500).json({
-      success: false,
-      error: { code: 'SERVER_ERROR', message: 'Could Not Look Up Pairing Code' },
-    });
+    const staffVenueId = staff && staff !== true ? staff.venue_id : null;
+    venueId = body.venue_id || staffVenueId;
+    if (!venueId) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'MISSING_VENUE', message: 'Venue ID Is Required' },
+      });
+    }
+    if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Display')) return;
+    if (denyUnlessRole(res, staff, DISPLAY_ROLES, 'Pairing A Display')) return;
+
+    code = normalizeBeaconPairCode(body.code || body.pair_code);
+    if (!code) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_CODE', message: 'Enter The 6-Character Pairing Code Shown On The TV Screen' },
+      });
+    }
+
+    const rowDeviceId = pendingDeviceId(code);
+    const { data: pendingRow, error: readErr } = await supabase
+      .from('commander_table_displays')
+      .select('id, device_id, device_name, device_type, config')
+      .eq('device_id', rowDeviceId)
+      .eq('device_type', TV_PENDING_DEVICE_TYPE)
+      .is('venue_id', null)
+      .maybeSingle();
+
+    if (readErr) {
+      console.warn('[displays/pair] claim read error:', readErr.message || readErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SERVER_ERROR', message: 'Could Not Look Up Pairing Code' },
+      });
+    }
+
+    pending = pendingRow;
+    cfg = pending?.config && typeof pending.config === 'object' ? pending.config : null;
+    const expMs = cfg?.expires_at ? Date.parse(cfg.expires_at) : 0;
+    if (!pending || !cfg || cfg.claimed === true || !Number.isFinite(expMs) || expMs <= nowMs) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'CODE_NOT_FOUND', message: 'TV Pairing Code Not Found Or Expired. Check The Code On The TV And Try Again.' },
+      });
+    }
   }
 
-  const cfg = pending?.config && typeof pending.config === 'object' ? pending.config : null;
-  const expMs = cfg?.expires_at ? Date.parse(cfg.expires_at) : 0;
-  if (!pending || !cfg || cfg.claimed === true || !Number.isFinite(expMs) || expMs <= nowMs) {
-    return res.status(404).json({
-      success: false,
-      error: { code: 'CODE_NOT_FOUND', message: 'TV Pairing Code Not Found Or Expired. Check The Code On The TV And Try Again.' },
-    });
+  let rotationDeg;
+  if (body.rotation_deg !== undefined && body.rotation_deg !== null && body.rotation_deg !== '') {
+    const rotNum = Number(body.rotation_deg);
+    if (!TV_ROTATIONS.includes(rotNum)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Rotation Must Be 0, 90, Or 270 Degrees' },
+      });
+    }
+    rotationDeg = rotNum;
   }
+  const overscanPct = body.overscan_pct !== undefined && body.overscan_pct !== null && body.overscan_pct !== ''
+    ? normalizeOverscanPct(body.overscan_pct)
+    : undefined;
 
   const revState = await readDeviceCredentialVersion(supabase, venueId);
   if (revState.error) {
@@ -790,7 +829,7 @@ async function handleClaim(req, res, body) {
 
   const telemetry = {
     ...(cfg.screen_resolution ? { viewport: cfg.screen_resolution } : {}),
-    orientation: cfg.orientation || 'landscape',
+    orientation: rotationDeg === 90 || rotationDeg === 270 ? 'portrait' : (cfg.orientation || 'landscape'),
     ...(cfg.tv_brand ? { tv_brand: cfg.tv_brand } : {}),
     reported_at: nowIso,
   };
@@ -806,6 +845,8 @@ async function handleClaim(req, res, body) {
     rotationScreens: body.rotation_screens || ['waitlist', 'high_hand', 'promotions'],
     rotationInterval: body.rotation_interval || 30,
     clockTournamentId: body.clock_tournament_id,
+    rotationDeg,
+    overscanPct,
     telemetry,
     pairingId,
     markOnline: true,
@@ -874,11 +915,65 @@ async function handleClaim(req, res, body) {
     data: {
       paired: true,
       code,
+      pair_code: code,
       formatted_code: formatPairCode(code),
+      device_id: display.device_id,
       display,
       redirect_url: redirectUrl,
     },
   });
+}
+
+async function handleUnifiedClaim(req, res, body) {
+  const staff = await guardStaff(req, res);
+  if (!staff) return;
+
+  const staffVenueId = staff && staff !== true ? staff.venue_id : null;
+  const venueId = body.venue_id || staffVenueId;
+  if (!venueId) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'MISSING_VENUE', message: 'Venue ID Is Required' },
+    });
+  }
+  if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Display')) return;
+  if (denyUnlessRole(res, staff, DISPLAY_ROLES, 'Pairing A Display')) return;
+
+  const code = normalizeBeaconPairCode(body.code || body.pair_code);
+  if (!code) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'INVALID_CODE', message: 'Enter The 6-Character Pairing Code Shown On The TV' },
+    });
+  }
+
+  const supabase = getSupabase();
+  const nowMs = Date.now();
+  const rowDeviceId = pendingDeviceId(code);
+
+  const { data: pending, error: readErr } = await supabase
+    .from('commander_table_displays')
+    .select('id, device_id, device_name, device_type, config')
+    .eq('device_id', rowDeviceId)
+    .eq('device_type', TV_PENDING_DEVICE_TYPE)
+    .is('venue_id', null)
+    .maybeSingle();
+
+  if (readErr) {
+    console.warn('[displays/pair] unified claim lookup error:', readErr.message || readErr);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'SERVER_ERROR', message: 'Could Not Look Up Pairing Code' },
+    });
+  }
+
+  const cfg = pending?.config && typeof pending.config === 'object' ? pending.config : null;
+  const expMs = cfg?.expires_at ? Date.parse(cfg.expires_at) : 0;
+  if (pending && cfg && cfg.claimed !== true && Number.isFinite(expMs) && expMs > nowMs) {
+    return await handleClaim(req, res, body, { staff, venueId, code, pending, cfg, nowMs });
+  }
+
+  return await handleClaimPost(req, res, staff);
 }
 
 async function handleCreateInvite(req, res, body) {
@@ -1187,13 +1282,12 @@ export default async function handler(req, res) {
     if (req.method === 'POST') {
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const action = String(body.action || '').trim().toLowerCase();
-      if (action) {
+      if (action && action !== 'claim') {
         // Poll runs every 3s on a waiting TV, so use read limit for poll and write limit for mutations.
         if (!applyRateLimit(req, res, action === 'poll' ? LIMITS.read : LIMITS.write)) return;
 
         if (action === 'announce') return await handleAnnounce(req, res, body);
         if (action === 'poll') return await handlePoll(req, res, body);
-        if (action === 'claim') return await handleClaim(req, res, body);
         if (action === 'create_invite') return await handleCreateInvite(req, res, body);
         if (action === 'redeem_invite') return await handleRedeemInvite(req, res, body);
 
@@ -1204,10 +1298,7 @@ export default async function handler(req, res) {
       }
 
       if (!applyRateLimit(req, res, LIMITS.write)) return;
-      const staff = await guardStaff(req, res);
-      if (!staff) return;
-      if (denyUnlessRole(res, staff, DISPLAY_ROLES, 'Pairing A Display')) return;
-      return await handleClaimPost(req, res, staff);
+      return await handleUnifiedClaim(req, res, body);
     }
 
     res.setHeader('Allow', ['GET', 'POST']);
@@ -1349,7 +1440,15 @@ async function handleClaimPost(req, res, staff) {
     if (updErr) throw updErr;
     return res.status(200).json({
       success: true,
-      data: { display: updated, pair_code: code, device_id: rawDeviceId },
+      data: {
+        paired: true,
+        code,
+        formatted_code: formatPairCode(code),
+        display: updated,
+        pair_code: code,
+        device_id: rawDeviceId,
+        redirect_url: buildPairedTargetUrl(updated),
+      },
     });
   }
 
@@ -1375,7 +1474,15 @@ async function handleClaimPost(req, res, staff) {
   if (insErr) throw insErr;
   return res.status(201).json({
     success: true,
-    data: { display: created, pair_code: code, device_id: rawDeviceId },
+    data: {
+      paired: true,
+      code,
+      formatted_code: formatPairCode(code),
+      display: created,
+      pair_code: code,
+      device_id: rawDeviceId,
+      redirect_url: buildPairedTargetUrl(created),
+    },
   });
 }
 

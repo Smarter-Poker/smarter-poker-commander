@@ -19,6 +19,8 @@ import useWakeLock from '../../../src/hooks/useWakeLock';
 import useClientNow from '../../../src/hooks/useClientNow';
 import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import { getTvCredential } from '../../../src/lib/commander/deviceCredentialClient';
+import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
 import TvTakeoverOverlay from '../../../src/components/commander/displays/TvTakeoverOverlay';
@@ -74,6 +76,11 @@ export default function LiveTournamentClockDisplay() {
         setVenueId(String(staff.venue_id));
         return;
       }
+      const tvCred = getTvCredential(null);
+      if (tvCred?.venue_id) {
+        setVenueId(String(tvCred.venue_id));
+        return;
+      }
       const paired = JSON.parse(localStorage.getItem('commander_paired_tv_v1') || 'null');
       if (paired?.venue_id) {
         setVenueId(String(paired.venue_id));
@@ -89,6 +96,8 @@ export default function LiveTournamentClockDisplay() {
     disabled: isPreview,
     screenReady: !loading,
   });
+  const bilingual = useVenueBilingualMode(venueId || null, router.query.bilingual || router.query.lang);
+  const tr = bilingual.tr;
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
 
   const fetchLiveClock = useCallback(async (signal) => {
@@ -169,9 +178,14 @@ export default function LiveTournamentClockDisplay() {
                   {venueName || 'Club Commander Poker Room'}
                 </div>
                 <h1 style={{ fontSize: 38, fontWeight: 900, color: '#FFFFFF', margin: 0, lineHeight: 1.05 }}>
-                  Live Tournament Clock
+                  {tr('Live Tournament Clock')}
                 </h1>
               </div>
+              {bilingual.badgeLabel && (
+                <span data-tv-bilingual-badge={bilingual.mode} className="text-lg font-extrabold px-2.5 py-0.5 rounded-full bg-[#040D18]/60 border border-[#445E77] text-[#F2F7FF]">
+                  {bilingual.badgeLabel}
+                </span>
+              )}
             </div>
             <div style={{
               padding: '10px 20px',
@@ -182,7 +196,7 @@ export default function LiveTournamentClockDisplay() {
               fontWeight: 800,
               color: '#F2F7FF',
             }}>
-              Auto-Follow Active
+              {tr('Auto-Follow Active')}
             </div>
           </header>
 
@@ -202,7 +216,7 @@ export default function LiveTournamentClockDisplay() {
                 }}>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: 18, fontWeight: 800, letterSpacing: 2, textTransform: 'uppercase', color: '#BDD0E2', marginBottom: 8 }}>
-                      {activeTournament ? 'Live Event In Progress' : 'Next Scheduled Tournament'}
+                      {activeTournament ? tr('Live Event In Progress') : tr('Next Scheduled Tournament')}
                     </div>
                     <div style={{ fontSize: 48, fontWeight: 900, color: '#FFFFFF', lineHeight: 1.1, marginBottom: 12 }}>
                       {nextEvent.name}
@@ -265,7 +279,7 @@ export default function LiveTournamentClockDisplay() {
                     ? 'Checking Tournament Schedule...'
                     : !venueId
                       ? 'Pair This Wall TV To Begin'
-                      : 'Standing By For Next Tournament'}
+                      : tr('Standing By For Next Tournament')}
                 </div>
                 <div style={{ fontSize: 22, color: '#BDD0E2', maxWidth: 760 }}>
                   {!venueId
@@ -281,7 +295,7 @@ export default function LiveTournamentClockDisplay() {
       </TvOrientationFrame>
       <TvDimOverlay config={deviceConfig} venueName={venueName} />
       <TvTakeoverOverlay venueId={venueId || null} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId || null} venueName={venueName} />
+      <TvEmergencyOverlay venueId={venueId || null} venueName={venueName} deviceConfig={deviceConfig} />
     </>
   );
 }

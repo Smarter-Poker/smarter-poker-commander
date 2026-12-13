@@ -16,8 +16,11 @@ import { getStaffSession } from '../lib/commander/clientAuth';
 import {
   DEVICE_CREDENTIAL_HEADER,
   clearDeviceCredential,
+  clearTvCredential,
   deviceCredentialHeaders,
+  getTvCredential,
   isDeviceCredentialRefusal,
+  TV_CREDENTIAL_REVOKED_EVENT,
 } from '../lib/commander/deviceCredentialClient';
 import { apiData, asArray } from '../lib/commander/apiShape';
 import {
@@ -30,7 +33,6 @@ import {
   extractVerifiedHealthVersion,
 } from '../lib/commander/versionSkew';
 import { useTvRealtime } from '../lib/commander/tvRealtime';
-import { getTvCredential, TV_CREDENTIAL_REVOKED_EVENT } from '../lib/commander/deviceCredentialClient';
 
 const HEARTBEAT_INTERVAL_MS = 45000;
 const FORCE_RELOAD_RETRY_MS = 5000;
@@ -135,6 +137,9 @@ export function buildScreenUrl(screen, deviceId, venueId, tournamentId, extra = 
   if (slug === 'stream_overlay') {
     const ov = extra && typeof extra === 'object' ? extra : {};
     if (tournamentId || ov.tournament_id) params.set('tournamentId', String(tournamentId || ov.tournament_id));
+    if (ov.table_number !== undefined && ov.table_number !== null && String(ov.table_number).trim() !== '') {
+      params.set('table', String(ov.table_number).trim());
+    }
     if (venueId) params.set('venueId', String(venueId));
     if (ov.bg === 'chroma' || ov.bg === 'transparent') params.set('bg', ov.bg);
     if (ov.position === 'top' || ov.position === 'bottom') params.set('position', ov.position);
@@ -189,7 +194,7 @@ export function shouldNavigateToTargetScreen({
     }
     if (cur.pathname !== tgt.pathname) return true;
     if (cleanMode === 'stream_overlay') {
-      for (const key of ['tournamentId', 'bg', 'position']) {
+      for (const key of ['tournamentId', 'table', 'bg', 'position']) {
         if ((cur.params.get(key) || '') !== (tgt.params.get(key) || '')) return true;
       }
       const targetVenue = tgt.params.get('venue_id') || '';
@@ -310,7 +315,20 @@ export default function useDisplayHeartbeat({
         const errJson = await response.clone().json().catch(() => null);
         if (!isDeviceCredentialRefusal(response.status, errJson)) return false;
         clearDeviceCredential(resolvedVenue, null);
+        clearTvCredential(deviceId || null);
         try { localStorage.removeItem('commander_paired_tv_v1'); } catch { /* ignore */ }
+        if (typeof window !== 'undefined') {
+          try {
+            window.dispatchEvent(new CustomEvent(TV_CREDENTIAL_REVOKED_EVENT, {
+              detail: {
+                device_id: deviceId,
+                venue_id: resolvedVenue,
+                source: 'room',
+                code: errJson?.error?.code || 'DEVICE_CREDENTIAL_REVOKED',
+              },
+            }));
+          } catch { /* CustomEvent unavailable */ }
+        }
         return true;
       };
 

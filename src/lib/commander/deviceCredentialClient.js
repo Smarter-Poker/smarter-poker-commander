@@ -252,6 +252,8 @@ export async function fetchWithTvCredential(url, opts, send) {
   let effectiveOpts = opts || {};
   let attachedToken = '';
   let attachedDeviceId = '';
+  let attachedVenueId = '';
+  let attachedSource = '';
 
   if (!hasDeviceCredentialHeader(effectiveOpts.headers)) {
     let queryDeviceId = null;
@@ -265,19 +267,24 @@ export async function fetchWithTvCredential(url, opts, send) {
     if (tvCred && tvCred.token) {
       attachedToken = tvCred.token;
       attachedDeviceId = tvCred.device_id || '';
+      attachedVenueId = tvCred.venue_id || queryVenueId || '';
+      attachedSource = 'tv';
       effectiveOpts = { ...effectiveOpts, headers: withDeviceCredentialHeader(effectiveOpts.headers, tvCred.token) };
     } else {
       // Fallback for Fire TVs paired via zero-typing /tv (stored as room-scoped kiosk credential).
       let fallbackVenue = queryVenueId;
-      if (!fallbackVenue) {
-        try {
-          const saved = JSON.parse(window.localStorage.getItem('commander_paired_tv_v1') || 'null');
-          if (saved && saved.venue_id) fallbackVenue = String(saved.venue_id);
-        } catch { /* ignore */ }
-      }
+      let fallbackDeviceId = queryDeviceId || '';
+      try {
+        const saved = JSON.parse(window.localStorage.getItem('commander_paired_tv_v1') || 'null');
+        if (!fallbackVenue && saved && saved.venue_id) fallbackVenue = String(saved.venue_id);
+        if (!fallbackDeviceId && saved && saved.device_id) fallbackDeviceId = String(saved.device_id);
+      } catch { /* ignore */ }
       const roomToken = fallbackVenue ? getDeviceCredential(fallbackVenue, null) : '';
       if (roomToken) {
         attachedToken = roomToken;
+        attachedDeviceId = fallbackDeviceId;
+        attachedVenueId = fallbackVenue;
+        attachedSource = 'room';
         effectiveOpts = { ...effectiveOpts, headers: withDeviceCredentialHeader(effectiveOpts.headers, roomToken) };
       }
     }
@@ -288,15 +295,35 @@ export async function fetchWithTvCredential(url, opts, send) {
   if (attachedToken && response.status === 401 && typeof window !== 'undefined') {
     const body = await response.clone().json().catch(() => null);
     if (isDeviceCredentialRefusal(response.status, body)) {
-      const current = getTvCredential(attachedDeviceId);
-      if (current && current.token === attachedToken) {
-        clearTvCredential(attachedDeviceId);
-        try {
-          window.dispatchEvent(new CustomEvent(TV_CREDENTIAL_REVOKED_EVENT, {
-            detail: { device_id: attachedDeviceId, code: body?.error?.code || 'DEVICE_CREDENTIAL_REVOKED' },
-          }));
-        } catch { /* CustomEvent unavailable */ }
+      if (attachedSource === 'tv') {
+        const current = getTvCredential(attachedDeviceId);
+        if (current && current.token === attachedToken) {
+          clearTvCredential(attachedDeviceId);
+        }
+        if (attachedVenueId && getDeviceCredential(attachedVenueId, null) === attachedToken) {
+          clearDeviceCredential(attachedVenueId, null);
+          try { window.localStorage.removeItem('commander_paired_tv_v1'); } catch { /* ignore */ }
+        }
+      } else if (attachedSource === 'room') {
+        if (attachedVenueId && getDeviceCredential(attachedVenueId, null) === attachedToken) {
+          clearDeviceCredential(attachedVenueId, null);
+        }
+        try { window.localStorage.removeItem('commander_paired_tv_v1'); } catch { /* ignore */ }
+        const tvCurrent = getTvCredential(attachedDeviceId || null);
+        if (tvCurrent && tvCurrent.token === attachedToken) {
+          clearTvCredential(tvCurrent.device_id);
+        }
       }
+      try {
+        window.dispatchEvent(new CustomEvent(TV_CREDENTIAL_REVOKED_EVENT, {
+          detail: {
+            device_id: attachedDeviceId,
+            venue_id: attachedVenueId,
+            source: attachedSource,
+            code: body?.error?.code || 'DEVICE_CREDENTIAL_REVOKED',
+          },
+        }));
+      } catch { /* CustomEvent unavailable */ }
     }
   }
   return response;

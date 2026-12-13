@@ -64,7 +64,7 @@
   background-color: #0a1829;
   background-image: var(--sd-key-light);
 }
-.cmd-satin-btn[data-variant][aria-pressed="true"] {
+.cmd-satin-btn[data-variant]:not([data-variant="danger"])[aria-pressed="true"] {
   border-color: #46627d;
   background-image: var(--sd-cobalt);
   color: #fff;

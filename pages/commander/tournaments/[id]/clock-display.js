@@ -32,6 +32,8 @@ import { normalizeClockPreset, normalizeSdColor } from '../../../../src/lib/comm
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
 import { playSoundPack } from '../../../../src/lib/commander/soundEngine';
+import { isWithinTvQuietHours } from '../../../../src/lib/commander/tvAudio';
+import { useVenueBilingualMode } from '../../../../src/lib/commander/tvBilingual';
 import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
 import {
   loadDisplayPrefs,
@@ -318,6 +320,10 @@ export default function ClockDisplay() {
     disabled: previewParam,
     screenReady: Boolean(data?.tournament?.id === id && !loadError),
   });
+  const deviceConfigRef = useRef(deviceConfig);
+  deviceConfigRef.current = deviceConfig;
+  const bilingual = useVenueBilingualMode(resolvedVenueId, router.query.bilingual || router.query.lang);
+  const tr = bilingual.tr;
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
   const nextRead = useRef(0);
   const appliedRead = useRef(0);
@@ -394,9 +400,13 @@ export default function ClockDisplay() {
     };
   }, []);
 
-  // Shared soundEngine playback honoring displayOpts.sound_pack
+  // Shared soundEngine playback honoring displayOpts.sound_pack and per-TV quiet hours
   const playAlert = useCallback((type, soundPack = 'classic') => {
     if (mutedRef.current || typeof window === 'undefined') return;
+    const cfg = deviceConfigRef.current;
+    if (isWithinTvQuietHours(cfg?.config?.audio_profile?.quiet_hours, new Date(), cfg?.time_zone)) {
+      return;
+    }
     const event = type === 'break' ? 'break' : type === 'final' ? 'final' : 'level_end';
     playSoundPack(soundPack || 'classic', event, { force: true });
   }, []);
@@ -687,11 +697,17 @@ export default function ClockDisplay() {
       const levelChanged = prevLevelRef.current !== null && currentLevel !== prevLevelRef.current;
       const enteringBreak = Boolean(breakKey && breakKey !== lastBreakAlertKeyRef.current && prevLevelRef.current !== null);
 
+      const inQuietHours = isWithinTvQuietHours(
+        deviceConfigRef.current?.config?.audio_profile?.quiet_hours,
+        new Date(),
+        deviceConfigRef.current?.time_zone
+      );
+
       if (levelChanged) {
         if (displayOpts.sound_level_change !== false) {
           playAlert('level', soundPack);
         }
-        if (voiceEnabledRef.current && !mutedRef.current && !onBreakNow) {
+        if (voiceEnabledRef.current && !mutedRef.current && !inQuietHours && !onBreakNow) {
           const curBlinds = asObject(clockObj.current_blinds);
           const dispLevel = clockObj.display_level ?? (blindRows.length
             ? blindRows.slice(0, (currentLevel || 0) + 1).filter(l => !l.is_break).length
@@ -712,7 +728,7 @@ export default function ClockDisplay() {
           if (displayOpts.sound_break !== false) {
             playAlert('break', soundPack);
           }
-          if (voiceEnabledRef.current && !mutedRef.current) {
+          if (voiceEnabledRef.current && !mutedRef.current && !inQuietHours) {
             const breakMins = Number(currentRowObj?.duration ?? currentRowObj?.duration_minutes ?? 0);
             const durSpeech = breakMins > 0 ? ` ${breakMins} Minute Break.` : '';
             const curColorUp = formatColorUpLabel(currentRowObj?.color_up);
@@ -728,7 +744,7 @@ export default function ClockDisplay() {
         if (displayOpts.sound_final_table !== false) {
           playAlert('final', soundPack);
         }
-        if (voiceEnabledRef.current && !mutedRef.current) {
+        if (voiceEnabledRef.current && !mutedRef.current && !inQuietHours) {
           announceCustom('Final Table. Players Please Take Your Assigned Seats.', { force: true, playChime: false });
         }
       }
@@ -1394,8 +1410,11 @@ export default function ClockDisplay() {
 
         <ClockDisplayHeader
           venueName={data.venue?.name || t.venue_name || (String(getStaffData()?.venue_id) === String(resolvedVenueId) ? getStaffData()?.venue_name : '')}
-          title={(t.name || 'Tournament') + (rehearsalScene ? ' · Preview' : '')}
+          title={(t.name || tr('Tournament')) + (rehearsalScene ? ' · Preview' : '')}
           logo={displayOpts.logo_url}
+          tr={tr}
+          bilingualBadge={bilingual.badgeLabel}
+          bilingualMode={bilingual.mode}
         />
 
         {/* ===== FULL-WIDTH CUSTOM ANNOUNCEMENT TICKER ===== */}
@@ -1434,22 +1453,23 @@ export default function ClockDisplay() {
         {activeScreen === SCREENS.CLOCK && (
           <TournamentClockBoard
             countdown={formatClock(displaySeconds)} level={currentLevel}
-            status={isH4H ? 'HAND FOR HAND' : isBreak ? (manualBreakSeconds != null ? 'BREAK - PLAY RESUMES IN' : 'BREAK') : clockState.status === 'paused' && !['scheduled', 'registration', 'registering'].includes(t.status) ? 'PAUSED' : null}
+            status={isH4H ? tr('HAND FOR HAND') : isBreak ? (manualBreakSeconds != null ? 'BREAK - PLAY RESUMES IN' : tr('BREAK')) : clockState.status === 'paused' && !['scheduled', 'registration', 'registering'].includes(t.status) ? tr('PAUSED') : null}
             registration={['scheduled', 'registration', 'registering'].includes(t.status) && clockState.status !== 'running'
-              ? 'Registration Open' : t.late_registration_levels > 0 ? (stats.late_reg_open ? 'Late Reg Open' : 'Late Reg Closed') : null}
+              ? tr('Registration Open') : t.late_registration_levels > 0 ? (stats.late_reg_open ? tr('Late Reg Open') : tr('Late Reg Closed')) : null}
             totalEntries={totalEntries} playersRemaining={playersIn} averageStack={avgStack} totalChips={totalChips}
             blinds={`${(blinds.small_blind || 0).toLocaleString()} / ${(blinds.big_blind || 0).toLocaleString()}`}
             ante={formatAnteLabel(blinds)} onTimerClick={toggleControls}
             progress={(currentRow?.duration || currentRow?.duration_minutes) > 0 ? 100 * (1 - displaySeconds / ((currentRow.duration || currentRow.duration_minutes) * 60)) : 0}
             nextRound={displayOpts.show_next_round !== false && Object.keys(nextBlinds).length > 0 ? (nextBlinds.is_break
-              ? <><strong>Next Round</strong> - Break ({nextBlinds.duration ?? nextBlinds.duration_minutes ?? 0} Min){afterBreakBlinds && <div>After Break: {(afterBreakBlinds.small_blind || 0).toLocaleString()} / {(afterBreakBlinds.big_blind || 0).toLocaleString()} · {formatAnteLabel(afterBreakBlinds)}</div>}</>
-              : <>Next Level {(nextBlinds.small_blind || 0).toLocaleString()} / {(nextBlinds.big_blind || 0).toLocaleString()} · {formatAnteLabel(nextBlinds)}</>) : null}
+              ? <><strong>Next Round</strong> - {tr('Break')} ({nextBlinds.duration ?? nextBlinds.duration_minutes ?? 0} Min){afterBreakBlinds && <div>After Break: {(afterBreakBlinds.small_blind || 0).toLocaleString()} / {(afterBreakBlinds.big_blind || 0).toLocaleString()} · {formatAnteLabel(afterBreakBlinds)}</div>}</>
+              : <>{tr('Next Level')} {(nextBlinds.small_blind || 0).toLocaleString()} / {(nextBlinds.big_blind || 0).toLocaleString()} · {formatAnteLabel(nextBlinds)}</>) : null}
             prizePool={prizePool} showPrizePool={displayOpts.show_prize_pool !== false} showPayouts={displayOpts.show_payouts !== false}
             payouts={remainingPayouts.map((p, i) => ({ place: p.place || i + 1, amount: resolvePayoutAmount(p, prizePool) }))}
             nextBreak={nextBreakSec ? formatClock(nextBreakSec) : '--:--'} colorUp={nextColorUpLabel}
             leaders={chipLeaders} payoutPage={payoutPage}
+            tr={tr}
             denominations={displayOpts.show_chip_colors && chipDenoms.length > 0 ? <div style={{ display: 'flex', gap: 8, fontSize: '1cqw' }}>{chipDenoms.map((ch, i) => <span key={i}><i style={{ display: 'inline-block', width: '.7em', height: '.7em', borderRadius: '50%', marginRight: 4, background: normalizeSdColor(ch.color, '#1054AE') }} />{ch.label || formatChipCount(ch.value)}</span>)}</div> : null}
-            qr={showQr && !previewParam && qrImageUrl ? <><img src={qrImageUrl} alt="Live Tournament Public Page QR Code" /><span>Live Updates</span></> : null}
+            qr={showQr && !previewParam && qrImageUrl ? <><img src={qrImageUrl} alt="Live Tournament Public Page QR Code" /><span>{tr('Live Updates')}</span></> : null}
           />
 
         )}
@@ -1783,7 +1803,7 @@ export default function ClockDisplay() {
       </TvOrientationFrame>
       <TvDimOverlay config={deviceConfig} venueName={t.venue_name || ''} />
       <TvTakeoverOverlay venueId={resolvedVenueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={resolvedVenueId} />
+      <TvEmergencyOverlay venueId={resolvedVenueId} deviceConfig={deviceConfig} />
     </>
   );
 }

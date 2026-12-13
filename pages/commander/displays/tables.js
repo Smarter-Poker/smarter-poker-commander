@@ -31,6 +31,7 @@ import TvOrientationFrame from '../../../src/components/commander/displays/TvOri
 import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
+import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 
 const TvTakeoverOverlay = dynamic(
@@ -248,6 +249,8 @@ export default function TablesDisplay() {
   const isPublicOverlay = isOverlay && !hasStaffSession;
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'tables', disabled: isOverlay });
   const { staleLabel, markGood } = useTvScreen();
+  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual || router.query.lang);
+  const tr = bilingual.tr;
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
 
   // Single Toast Auto-Dismiss
@@ -1557,10 +1560,10 @@ export default function TablesDisplay() {
           )}
         </div>
         </TvOrientationFrame>
-        <TvStaleNote label={staleLabel} />
+        <TvStaleNote label={tr(staleLabel)} />
         <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
         <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-        <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />
+        <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} deviceConfig={deviceConfig} />
       </>
     );
   }
@@ -1583,25 +1586,30 @@ export default function TablesDisplay() {
         <div className="cmd-device-band bg-[#0C55C0] px-8 py-4 flex items-center justify-between flex-shrink-0">
           <div className="flex items-center gap-6">
             {isPreview && <DisplayPreviewBackButton />}
-            <h1 className="text-3xl font-bold tracking-wide">TABLE STATUS</h1>
+            <h1 className="text-3xl font-bold tracking-wide">{tr('TABLE STATUS')}</h1>
+            {bilingual.badgeLabel && (
+              <span data-tv-bilingual-badge={bilingual.mode} className="text-lg font-extrabold px-2.5 py-0.5 rounded-full bg-[#040D18]/60 border border-[#445E77] text-[#F2F7FF]">
+                {bilingual.badgeLabel}
+              </span>
+            )}
             <div className="flex gap-4">
               <span className="text-lg text-[#F2F7FF]">
-                <strong>{loading ? '--' : allTables.length}</strong> Tables
+                <strong>{loading ? '--' : allTables.length}</strong> {tr('Tables')}
               </span>
               <span className="text-lg text-[#F2F7FF]">
-                <strong>{loading ? '--' : totalSeated}</strong> Playing
+                <strong>{loading ? '--' : totalSeated}</strong> {tr('Playing')}
               </span>
               <span className="text-lg text-[#F2F7FF]">
-                <strong className={!loading && totalOpen > 0 ? 'text-[#F2F7FF]' : ''}>{loading ? '--' : totalOpen}</strong> Open
+                <strong className={!loading && totalOpen > 0 ? 'text-[#F2F7FF]' : ''}>{loading ? '--' : totalOpen}</strong> {tr('Open')}
               </span>
               {waitlists.length > 0 && (
                 <span className="text-lg text-[#F2F7FF]">
-                  <strong className="text-[#F2F7FF]">{waitlists.length}</strong> Waiting
+                  <strong className="text-[#F2F7FF]">{waitlists.length}</strong> {tr('Waiting')}
                 </span>
               )}
               {totalTablePages > 1 && (
                 <span className="text-lg font-bold bg-white/15 px-3 py-1 rounded-full">
-                  Page {tablePage + 1}/{totalTablePages}
+                  {tr(`Page ${tablePage + 1}/${totalTablePages}`)}
                 </span>
               )}
             </div>
@@ -1623,7 +1631,7 @@ export default function TablesDisplay() {
                 <Monitor className="w-5 h-5" aria-hidden="true" /> Pit Boss Wallboard
               </SatinButton>
             )}
-            <p className="text-lg text-[#DCE8F5]">Tap A Table To Lock Display</p>
+            <p className="text-lg text-[#DCE8F5]">{tr('Tap A Table To Lock Display')}</p>
             <p className="text-3xl font-mono font-bold tabular-nums">
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
             </p>
@@ -1638,7 +1646,7 @@ export default function TablesDisplay() {
             </div>
           ) : visibleTables.length === 0 ? (
             <div className="flex items-center justify-center h-full">
-              <p className="text-4xl font-bold text-[#9FB3C8]">No Active Tables</p>
+              <p className="text-4xl font-bold text-[#9FB3C8]">{tr('No Active Tables')}</p>
             </div>
           ) : (
             <div className={`grid gap-4 h-full ${
@@ -1766,7 +1774,7 @@ export default function TablesDisplay() {
 
                     {/* Lock hint on hover */}
                     <div className="absolute inset-0 rounded-2xl flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity bg-black/40">
-                      <span className="text-white text-lg font-bold bg-black/60 px-4 py-2 rounded-xl">Tap To Lock</span>
+                      <span className="text-white text-lg font-bold bg-black/60 px-4 py-2 rounded-xl">{tr('Tap To Lock')}</span>
                     </div>
                   </div>
                 );
@@ -1787,15 +1795,15 @@ export default function TablesDisplay() {
 
         {/* Footer */}
         <div className="border-t border-white/10 px-8 py-2 flex items-center justify-between flex-shrink-0">
-          <p className="text-lg text-[#BDD0E2]">See The Front Desk Or Join The Waitlist For An Open Seat</p>
-          <p className="text-[#9FB3C8] text-lg tracking-wider">Powered By Smarter.Poker</p>
+          <p className="text-lg text-[#BDD0E2]">{tr('See The Front Desk Or Join The Waitlist For An Open Seat')}</p>
+          <p className="text-[#9FB3C8] text-lg tracking-wider">{tr('Powered By Smarter.Poker')}</p>
         </div>
       </div>
       </TvOrientationFrame>
-      <TvStaleNote label={staleLabel} />
+      <TvStaleNote label={tr(staleLabel)} />
       <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
       <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />
+      <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} deviceConfig={deviceConfig} />
     </>
   );
 }

@@ -20,6 +20,7 @@ import {
 import { validateThemeConfig } from '../../pages/api/settings.js';
 import { buildInitialVenueThemeConfig, registrationFieldError } from '../../pages/api/create-subscription.js';
 import { onboardingFieldError } from '../../pages/api/onboarding/request.js';
+import { classifyAppThemeRoute } from '../../src/components/commander/shared/ThemeSyncBridge.jsx';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -127,8 +128,25 @@ describe('Wiring, zero-FOUC boot, print isolation, and dual-drawer parity', () =
     expect(doc).toContain('/scripts/theme-boot.js');
     expect(doc).not.toContain('dangerouslySetInnerHTML');
     const staticBoot = read('public/scripts/theme-boot.js').trim();
-    expect(staticBoot).toBe(buildThemeBootScript());
+    expect(staticBoot).toContain('p==="/commander/verify-receipt"');
+    expect(staticBoot.replace('||p==="/commander/verify-receipt"', '')).toBe(buildThemeBootScript());
     expect(staticBoot).toContain('dataset.sdTheme');
+    expect(classifyAppThemeRoute('/commander/verify-receipt')).toBe('public');
+    expect(classifyAppThemeRoute('/commander/dashboard')).toBe('staff');
+    expect(classifyAppThemeRoute('/commander/displays/waitlist')).toBe('tv');
+  });
+
+  it('preserves danger aria-pressed crimson styling in dark & light CSS and remaps dark-danger banners in light mode', () => {
+    const satinCss = read('styles/commander-satin-primitives.css');
+    expect(satinCss).toContain('.cmd-satin-btn[data-variant]:not([data-variant="danger"])[aria-pressed="true"]');
+
+    const lightCss = read('styles/commander-light-mode.css');
+    expect(lightCss).toContain('[data-variant="danger"], [data-tone="danger"]');
+    expect(lightCss).toContain('.bg-\\[\\#2A0A0A\\]');
+    expect(lightCss).toContain('.text-\\[\\#FCA5A5\\]');
+    expect(lightCss).toContain('[style*="color:#FCA5A5" i]');
+    expect(lightCss).toContain('[style*="color: rgb(252, 165, 165)"]');
+    expect(lightCss).toContain('color: var(--sd-danger-ink) !important;');
   });
 
   it('imports commander-light-mode.css before commander-print.css and keeps all light overrides inside @media screen', () => {

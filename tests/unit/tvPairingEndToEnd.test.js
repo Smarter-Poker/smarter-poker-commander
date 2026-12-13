@@ -6,6 +6,8 @@
  * tvPairing.js and the in-memory database (no mocked auth or shortcuts).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
 import { deskPatch } from './helpers/cmdRpcHarness';
 
@@ -528,5 +530,146 @@ describe('Live TV Discovery + 6-Char Code Pairing Handshake (/api/displays/pair)
     expect(forgedTvRes.statusCode).toBe(401);
     expect(forgedTvRes.body.error.code).toBe('DEVICE_CREDENTIAL_INVALID');
     expect(throwingGetter).not.toHaveBeenCalled();
+  });
+
+  it('unifies cross-protocol 6-char pairing codes in both directions and persists rotation_deg & overscan_pct', async () => {
+    // Direction 1: /commander/displays/pair announces beacon; staff claims WITHOUT action='claim' (FireTvProControls flow)
+    const ann = await call(pairHandler, {
+      method: 'POST',
+      headers: { 'x-forwarded-for': '198.51.100.55', 'user-agent': 'Mozilla/5.0 (Linux; Android 9; AFTMM) Silk/100' },
+      body: { action: 'announce', screen_resolution: '1920x1080', orientation: 'portrait' },
+    });
+    expect(ann.statusCode).toBe(201);
+    const { code, poll_secret } = ann.body.data;
+
+    const claimWithoutAction = await call(pairHandler, {
+      method: 'POST',
+      headers: await staffHeader(MANAGER_A),
+      body: {
+        venue_id: 12,
+        code,
+        device_name: 'Lobby Portrait Stick',
+        display_mode: 'waitlist',
+        rotation_deg: 90,
+        overscan_pct: 3,
+      },
+    });
+    expect(claimWithoutAction.statusCode).toBe(200);
+    expect(claimWithoutAction.body.data.paired).toBe(true);
+    expect(claimWithoutAction.body.data.display.config.rotation_deg).toBe(90);
+    expect(claimWithoutAction.body.data.display.config.overscan_pct).toBe(3);
+
+    const pollAfterCrossClaim = await call(pairHandler, {
+      method: 'POST',
+      body: { action: 'poll', code, poll_secret },
+    });
+    expect(pollAfterCrossClaim.statusCode).toBe(200);
+    expect(pollAfterCrossClaim.body.data.status).toBe('paired');
+    expect(typeof pollAfterCrossClaim.body.data.device_credential).toBe('string');
+
+    // Direction 2: /tv displays a locally generated 6-char code with no announce beacon; staff claims WITH action='claim'
+    const claimWithAction = await call(pairHandler, {
+      method: 'POST',
+      headers: await staffHeader(MANAGER_A),
+      body: {
+        action: 'claim',
+        venue_id: 12,
+        code: 'Q7W-8E9',
+        device_name: 'Bar Fire Stick',
+        display_mode: 'promotions',
+        rotation_deg: 270,
+        overscan_pct: 4,
+      },
+    });
+    expect(claimWithAction.statusCode).toBe(201);
+    expect(claimWithAction.body.data.paired).toBe(true);
+    expect(claimWithAction.body.data.code).toBe('Q7W8E9');
+
+    const tvPickup = await call(pairHandler, {
+      method: 'GET',
+      query: { code: 'Q7W8E9', device_id: 'tv-q7w8e9' },
+    });
+    expect(tvPickup.statusCode).toBe(200);
+    expect(tvPickup.body.data.paired).toBe(true);
+    expect(tvPickup.body.data.device_id).toBe('tv-q7w8e9');
+    expect(typeof tvPickup.body.data.device_credential).toBe('string');
+    const savedStickRow = harness.db.tables.commander_table_displays.find((d) => d.device_id === 'tv-q7w8e9');
+    expect(savedStickRow.config.rotation_deg).toBe(270);
+    expect(savedStickRow.config.overscan_pct).toBe(4);
+  });
+
+  it('clears both tv and room credential stores and always dispatches TV_CREDENTIAL_REVOKED_EVENT on 401 refusal', async () => {
+    const clientMod = await import('../../src/lib/commander/deviceCredentialClient');
+    const storageMap = new Map();
+    const dispatched = [];
+    const prevWindow = globalThis.window;
+    const prevLocalStorage = globalThis.localStorage;
+    const prevCustomEvent = globalThis.CustomEvent;
+    const prevFetch = globalThis.fetch;
+
+    const fakeStorage = {
+      getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+      setItem: (k, v) => { storageMap.set(k, String(v)); },
+      removeItem: (k) => { storageMap.delete(k); },
+    };
+    globalThis.localStorage = fakeStorage;
+    globalThis.CustomEvent = class FakeCustomEvent {
+      constructor(type, init = {}) {
+        this.type = type;
+        this.detail = init.detail;
+      }
+    };
+    globalThis.window = {
+      location: { pathname: '/commander/displays/waitlist', search: '?venue_id=12&device_id=tv-unit-1' },
+      localStorage: fakeStorage,
+      dispatchEvent: (ev) => { dispatched.push(ev); return true; },
+    };
+    const fakeSend = vi.fn(async () => ({
+      status: 401,
+      ok: false,
+      clone() {
+        return {
+          json: async () => ({ success: false, error: { code: 'DEVICE_CREDENTIAL_REVOKED', message: 'Revoked' } }),
+        };
+      },
+    }));
+
+    try {
+      // Case 1: unified TV credential store ('tv')
+      clientMod.setTvCredential({
+        token: 'tok-tv-1',
+        venue_id: '12',
+        device_id: 'tv-unit-1',
+        device_name: 'Unit TV 1',
+      });
+      await clientMod.fetchWithTvCredential('/api/commander/displays/takeover?venue_id=12', {}, fakeSend);
+      expect(clientMod.getTvCredential('tv-unit-1')).toBeNull();
+      expect(dispatched.some((e) => e.type === clientMod.TV_CREDENTIAL_REVOKED_EVENT)).toBe(true);
+
+      // Case 2: legacy room credential store ('room') + commander_paired_tv_v1 mirror
+      dispatched.length = 0;
+      globalThis.window.location = { pathname: '/commander/displays/waitlist', search: '?venue_id=12' };
+      clientMod.storeDeviceCredential('12', 'tok-room-1', null, null);
+      fakeStorage.setItem('commander_paired_tv_v1', JSON.stringify({ device_id: 'tv-unit-2', venue_id: 12 }));
+      await clientMod.fetchWithTvCredential('/api/commander/displays/takeover?venue_id=12', {}, fakeSend);
+      expect(clientMod.getDeviceCredential('12', null)).toBe('');
+      expect(fakeStorage.getItem('commander_paired_tv_v1')).toBeNull();
+      expect(dispatched.some((e) => e.type === clientMod.TV_CREDENTIAL_REVOKED_EVENT && e.detail?.source === 'room')).toBe(true);
+    } finally {
+      if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+      if (prevLocalStorage === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevLocalStorage;
+      if (prevCustomEvent === undefined) delete globalThis.CustomEvent; else globalThis.CustomEvent = prevCustomEvent;
+      globalThis.fetch = prevFetch;
+    }
+
+    const root = join(__dirname, '..', '..');
+    const tvPageSrc = readFileSync(join(root, 'pages/tv.js'), 'utf8');
+    expect(tvPageSrc).toContain('setTvCredential');
+    expect(tvPageSrc).toContain('getTvCredential');
+    const hbSrc = readFileSync(join(root, 'src/hooks/useDisplayHeartbeat.js'), 'utf8');
+    expect(hbSrc).toContain('TV_CREDENTIAL_REVOKED_EVENT');
+    const waitlistSrc = readFileSync(join(root, 'pages/commander/displays/waitlist.js'), 'utf8');
+    expect(waitlistSrc).toContain('getTvCredential');
+    expect(waitlistSrc).toContain('getDeviceCredential');
   });
 });

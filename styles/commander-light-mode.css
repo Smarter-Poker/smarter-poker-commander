@@ -260,11 +260,11 @@
     color: var(--sd-text) !important;
   }
 
-  /* Keep primary cobalt & selected keys crisp white text */
+  /* Keep primary cobalt & selected keys crisp white text (preserve red danger controls) */
   html[data-sd-theme="light"] .cmd-sd :is(button, a, [role="button"], [role="tab"]):is(
     .bg-\[\#0C55C0\], .bg-\[\#1054AE\], .cmd-btn-primary, .sd-primary,
     [data-variant="primary"], [aria-selected="true"], [aria-pressed="true"], [aria-current="page"]
-  ):not(:where([data-artwork="approved-global-header"] *, [data-cobalt-global-header] *, [aria-label="Mobile Commander Navigation"] *, .cmd-satin-switch, [data-variant="card"])) {
+  ):not(:where([data-artwork="approved-global-header"] *, [data-cobalt-global-header] *, [aria-label="Mobile Commander Navigation"] *, .cmd-satin-switch, [data-variant="card"], [data-variant="danger"], [data-tone="danger"])) {
     border-color: #1054ae;
     background-color: #1054ae;
     background-image: var(--sd-cobalt);
@@ -512,6 +512,14 @@
   ):not(:where(.cmd-sd-header *, header.approved-global-header *, .bg-\[\#0C55C0\] *, [data-dark-surface], [data-dark-surface] *, [data-camera-scanner], [data-camera-scanner] *, button[aria-pressed="true"], button[aria-selected="true"])) {
     background-color: #f6fafe;
   }
+  /* Danger alert & kill-switch dark crimson surfaces -> high-contrast soft crimson in Light Mode */
+  html[data-sd-theme="light"] .cmd-sd :is(
+    .bg-\[\#2A0A0A\], [class*="bg-[#2A0A0A]/"]
+  ):not(:where(.cmd-sd-header *, header.approved-global-header *, [data-dark-surface], [data-dark-surface] *, [data-tv-emergency], [data-tv-emergency] *)) {
+    background-color: #fef2f2;
+    border-color: #dc2626;
+    color: #7f1d1d;
+  }
   /* Inline dark panel & page root backgrounds */
   html[data-sd-theme="light"] .cmd-sd :is(div, section, article, main, form, aside, header, footer, nav, ul, li):is(
     [style*="background:#040D18" i], [style*="background: #040D18" i],
@@ -655,6 +663,24 @@
   )) {
     color: var(--sd-silver) !important;
   }
+  /* Pastel crimson alert text -> deep WCAG AA danger ink on light surfaces */
+  html[data-sd-theme="light"] .cmd-sd :is(
+    .text-\[\#FCA5A5\],
+    [style*="color:#FCA5A5" i], [style*="color: #FCA5A5" i],
+    [style*="color: rgb(252, 165, 165)"]
+  ):not(:where(
+    .cmd-sd-header, .cmd-sd-header *,
+    header.approved-global-header, header.approved-global-header *,
+    [data-dark-surface], [data-dark-surface] *,
+    [data-tv-emergency], [data-tv-emergency] *,
+    [data-variant="danger"], [data-variant="danger"] *,
+    .bg-\[\#EF4444\], .bg-\[\#EF4444\] *,
+    .bg-\[\#DC2626\], .bg-\[\#DC2626\] *,
+    .bg-red-600, .bg-red-600 *,
+    .bg-red-700, .bg-red-700 *
+  )) {
+    color: var(--sd-danger-ink) !important;
+  }
 
   /* CommanderLayout styled-jsx hamburger drawer Light Mode parity (matches StandaloneGlobalHeader) */
   html[data-sd-theme="light"] .cmd-sd .cmd-menu-panel {
@@ -754,7 +780,9 @@
 
   /* Light Mode TV display opt-in (only when venue display_theme="light" or ?theme=light) */
   html[data-sd-theme="light"] .commander-public-screen > .bg-black,
-  html[data-sd-theme="light"] .commander-public-screen > [data-tv-orientation] > .bg-black {
+  html[data-sd-theme="light"] .commander-public-screen > [data-tv-orientation] > .bg-black,
+  html[data-sd-theme="light"] .commander-public-screen [data-tv-stage-canvas] > .bg-black,
+  html[data-sd-theme="light"] .commander-public-screen [data-tv-stage-canvas] > [data-tv-orientation] > .bg-black {
     background-color: var(--sd-ink);
     background-image: linear-gradient(180deg, #f0f5fb 0%, #e4ecf5 100%);
     color: var(--sd-text);

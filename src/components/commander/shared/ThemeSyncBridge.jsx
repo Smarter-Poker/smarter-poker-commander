@@ -12,12 +12,22 @@ import {
   THEME_CHANGE_EVENT,
   THEME_STORAGE_KEY,
   VENUE_THEME_CACHE_KEY,
+  applyThemeToDocument,
   classifyThemeRoute,
+  detectOsPrefersLight,
   readCachedVenueTheme,
+  readStoredThemeMode,
+  resolveEffectiveTheme,
   syncCurrentDocumentTheme,
 } from '@smarter-poker/commander-shared/lib/commander/themeMode';
 import PublicThemeToggle from './PublicThemeToggle';
 import { installVersionSkewRecovery } from '../../../lib/commander/versionSkew';
+
+export function classifyAppThemeRoute(pathname) {
+  const p = String(pathname || '');
+  if (p === '/commander/verify-receipt') return 'public';
+  return classifyThemeRoute(p);
+}
 
 export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false }) {
   // Recover floor tablets, kiosks, and TVs cleanly after production deploys
@@ -30,7 +40,29 @@ export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false
     []
   );
   useEffect(() => {
-    const sync = () => syncCurrentDocumentTheme({ pathname });
+    const sync = () => {
+      const routeKind = classifyAppThemeRoute(pathname);
+      if (routeKind !== classifyThemeRoute(pathname)) {
+        let urlOverride = null;
+        try {
+          const q = new URLSearchParams(window.location.search).get('theme');
+          if (q === 'light' || q === 'dark') urlOverride = q;
+        } catch { /* ignore */ }
+        const mode = readStoredThemeMode();
+        const venue = readCachedVenueTheme();
+        const osPrefersLight = detectOsPrefersLight();
+        const effective = resolveEffectiveTheme({
+          mode,
+          venueConfig: venue,
+          osPrefersLight,
+          routeKind,
+          urlThemeOverride: urlOverride,
+        });
+        applyThemeToDocument(effective, mode || effective);
+        return;
+      }
+      syncCurrentDocumentTheme({ pathname });
+    };
     sync();
 
     const onThemeEvent = () => sync();
@@ -64,7 +96,7 @@ export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false
     };
   }, [pathname, asPath]);
 
-  const routeKind = classifyThemeRoute(pathname);
+  const routeKind = classifyAppThemeRoute(pathname);
   if (!isOutputOnly && (routeKind === 'public' || routeKind === 'kiosk')) {
     return <PublicThemeToggle />;
   }

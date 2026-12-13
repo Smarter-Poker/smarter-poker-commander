@@ -22,18 +22,26 @@ const CHIME_LABELS = {
 
 export default function TvAudioProfileEditor({ device, disabled, onSave }) {
   const [draft, setDraft] = useState(() => sanitizeTvChimeProfiles(device?.config?.audio_profile));
+  const [masterChimes, setMasterChimes] = useState(() => Boolean(device?.config?.audio_chimes));
   const [state, setState] = useState(null);
-  const savedKey = JSON.stringify(device?.config?.audio_profile || null);
+  const savedKey = JSON.stringify({
+    audio_profile: device?.config?.audio_profile || null,
+    audio_chimes: Boolean(device?.config?.audio_chimes),
+  });
   const inFlight = useRef(false);
+  const masterTouchedRef = useRef(false);
   const deviceRef = useRef(device);
   deviceRef.current = device;
 
   useEffect(() => {
     setDraft(sanitizeTvChimeProfiles(deviceRef.current?.config?.audio_profile));
+    setMasterChimes(Boolean(deviceRef.current?.config?.audio_chimes));
+    masterTouchedRef.current = false;
   }, [savedKey]);
 
   const name = device?.device_name || device?.device_id || 'TV';
   const saving = state?.status === 'saving';
+  const anyChimeEnabled = CHIME_PROFILE_EVENTS.some((evt) => Boolean(draft.chimes?.[evt]?.enabled));
 
   const updateChime = (evt, patch) => {
     setDraft((prev) => ({
@@ -57,8 +65,18 @@ export default function TvAudioProfileEditor({ device, disabled, onSave }) {
     if (inFlight.current || disabled) return;
     inFlight.current = true;
     setState({ status: 'saving' });
-    const result = await onSave(device.device_id, { audio_profile: draft });
+    const nextMasterChimes = masterTouchedRef.current
+      ? masterChimes
+      : (masterChimes || anyChimeEnabled);
+    const result = await onSave(device.device_id, {
+      audio_profile: draft,
+      audio_chimes: nextMasterChimes,
+    });
     inFlight.current = false;
+    if (result?.ok) {
+      setMasterChimes(nextMasterChimes);
+      masterTouchedRef.current = false;
+    }
     setState(result?.ok
       ? { status: 'saved', text: 'Audio Profile Saved' }
       : { status: 'failed', text: result?.message || 'Failed To Save Audio Profile' });
@@ -68,9 +86,29 @@ export default function TvAudioProfileEditor({ device, disabled, onSave }) {
     <details className="pt-2 border-t border-[#445E77]/40">
       <summary className="cursor-pointer text-xs font-semibold text-[#BDD0E2] flex items-center gap-1.5">
         <Volume2 className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
-        Chime Profiles &amp; Quiet Hours{draft.quiet_hours.enabled ? ' (Quiet Hours On)' : ''}
+        Chime Profiles &amp; Quiet Hours{masterChimes ? ' (Chimes On)' : ' (Master Muted)'}{draft.quiet_hours.enabled ? ' · Quiet Hours On' : ''}
       </summary>
       <form onSubmit={handleSubmit} className="mt-2 space-y-2.5" aria-label={`Audio Chime Profiles For ${name}`}>
+        <div className="rounded-lg border border-[#2A4560] bg-[#040D18] p-2.5 flex flex-wrap items-center justify-between gap-2">
+          <label className="flex items-center gap-2 text-xs font-semibold text-[#F2F7FF]">
+            <input
+              type="checkbox"
+              checked={masterChimes}
+              onChange={(e) => {
+                masterTouchedRef.current = true;
+                setMasterChimes(e.target.checked);
+              }}
+            />
+            Enable Master Audio Chimes On This TV
+          </label>
+          <span className="text-[11px] font-semibold text-[#BDD0E2]">
+            {masterChimes
+              ? 'Master Chimes Active'
+              : anyChimeEnabled && !masterTouchedRef.current
+                ? 'Will Auto-Enable When Saved'
+                : 'All Chimes Muted'}
+          </span>
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           {CHIME_PROFILE_EVENTS.map((evt) => {
             const cfg = draft.chimes[evt];

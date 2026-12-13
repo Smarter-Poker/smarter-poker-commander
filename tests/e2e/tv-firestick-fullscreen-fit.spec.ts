@@ -538,3 +538,21 @@ test('Silk visual viewport changes and every burn-in extreme keep all four board
     }
   }
 });
+
+test('Lobby and Cashier Customer TV stage routes keep #__next > * visible with non-zero bounding height', async ({ page, context, baseURL }) => {
+  await installTournamentClockRoom(context, baseURL);
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  for (const route of [
+    `/commander/lobby?venue_id=${TV_VENUE_ID}`,
+    `/commander/displays/cashier-customer?venue_id=${TV_VENUE_ID}`,
+  ]) {
+    await page.goto(route, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    const rootChild = page.locator('#__next > *').first();
+    await expect(rootChild, `${route}: #__next > * must be visible`).toBeVisible({ timeout: 30_000 });
+    const box = await rootChild.boundingBox();
+    expect(box, `${route}: #__next > * must have a bounding box`).not.toBeNull();
+    expect(box!.height, `${route}: #__next > * height must be > 0`).toBeGreaterThan(0);
+    await expect(page.locator('.commander-public-screen--tv-stage')).toHaveCount(1);
+  }
+});
