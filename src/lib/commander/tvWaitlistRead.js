@@ -9,6 +9,7 @@ import { hasPublicWaitlist } from './publicWaitlistAccess';
 import { shortDisplayName } from './deviceCredential';
 import { annotateRunningNow, onlyRunningWindowed } from './promotionSchedule';
 import { venueTimeZone } from './businessDate';
+import { normalizeVenueThemeConfig } from '@smarter-poker/commander-shared/lib/commander/themeMode';
 
 const DESK_DISPLAY_KEYS = ['headerColor', 'accentColor', 'bgColor', 'cardBgColor', 'textColor', 'borderColor', 'logoUrl', 'tickerMessage', 'gameTypes', 'playerFontSize', 'waitlistTheme'];
 const QUEUE_DISPLAY_KEYS = ['id', 'game_type', 'stakes', 'position', 'status', 'signup_method', 'created_at', 'called_at', 'last_called_at', 'call_count', 'call_expires_at', 'checked_in_at', 'hold_expires_at', 'called_table_number', 'place_in_line', 'live_wait_minutes'];
@@ -26,15 +27,23 @@ export async function readTvWaitlistSettings(db, venueId) {
   if (venue.error) throw venue.error;
   if (!venue.data) throw new Error('TV Venue Not Found');
   const row = settings.data || {};
+  const timeZone = venueTimeZone(venue.data);
+  const rawThemeConfig = row.desk_customization?.tc_config?.theme_config;
   return {
     settings: {
-      venue_profile: { id: venue.data.id, ...venueDisplayBrand(venue.data, venueId), public_waitlist_available: hasPublicWaitlist(venue.data) },
+      venue_profile: {
+        id: venue.data.id,
+        ...venueDisplayBrand(venue.data, venueId),
+        timezone: timeZone,
+        public_waitlist_available: hasPublicWaitlist(venue.data),
+      },
       show_player_names_on_display: row.show_player_names_on_display === true,
       auto_refresh_interval: row.auto_refresh_interval,
       desk_customization: pick(row.desk_customization || {}, DESK_DISPLAY_KEYS),
+      theme_config: normalizeVenueThemeConfig(rawThemeConfig),
     },
     holdMinutes: remoteHoldMinutes(row),
-    timeZone: venueTimeZone(venue.data),
+    timeZone,
   };
 }
 

@@ -56,7 +56,6 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getStaffData } from '../../../lib/commander/clientAuth';
 import { hasRole, PRINT_QUEUE_ROLES } from '../../../lib/commander/roleGuard';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
-import { tryReconnectThermalPrinter } from '../../../lib/commander/escposPrinter';
 import useDebounce from '../../../hooks/useDebounce';
 import {
   pricedMembershipTiers,
@@ -554,9 +553,17 @@ export default function AddMemberModal({
     setShowCamera(false);
   }, []);
 
+  const reconnectThermalPrinterLazy = useCallback(async () => {
+    try {
+      const mod = await import('../../../lib/commander/escposPrinter');
+      await mod.tryReconnectThermalPrinter();
+    } catch {
+      /* ignore reconnect failures when printer is absent */
+    }
+  }, []);
+
   useEffect(() => {
     mountedRef.current = true;
-    tryReconnectThermalPrinter().catch(() => {});
     return () => {
       mountedRef.current = false;
       pendingIdImagesRef.current = null;
@@ -1314,6 +1321,7 @@ export default function AddMemberModal({
 
       let printOutcome = { receiptPrinted: false, qrStickerPrinted: false, method: 'none' };
       try {
+        await reconnectThermalPrinterLazy();
         printOutcome = await autoPrintEnrollmentDocs({
           receiptHtml,
           receiptThermal,
@@ -1414,6 +1422,7 @@ export default function AddMemberModal({
         });
       }
       if (!printed) {
+        await reconnectThermalPrinterLazy();
         printed = await autoPrintThermalReceipt(enrollmentComplete.receiptTx, {
           venueName: enrollmentComplete.venueName,
           isReprint: true,
@@ -1439,6 +1448,7 @@ export default function AddMemberModal({
     setReprinting('qr');
     setPrintError('');
     try {
+      await reconnectThermalPrinterLazy();
       const res = await autoPrintMemberCard(enrollmentComplete.member, {
         venueName: enrollmentComplete.venueName,
         theme: enrollmentComplete.cardTheme || venueCardTheme || getMemberCardPrintPrefs().theme || 'light',

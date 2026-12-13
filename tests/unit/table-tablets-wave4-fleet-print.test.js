@@ -204,7 +204,8 @@ describe('2. FleetPairingQrSheetModal.jsx: Printable All-Tables Pairing QR Wall 
     expect(src).toContain("action: 'fleet_pairing_sheet'");
     expect(src).toContain('/api/commander/dealer/device-token');
     expect(src).toContain('window.print()');
-    expect(src).toContain("import QRCode from 'qrcode'");
+    expect(src).toContain("from '../../../lib/commander/qrSymbol'");
+    expect(src).not.toContain("from 'qrcode'");
     expect(src).toContain('Print QR Wall Sheet');
     expect(src).toContain('Codes Expire In 15 Minutes');
     expect(src).toContain("params.set('pair'");

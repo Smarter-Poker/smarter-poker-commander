@@ -20,7 +20,6 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import Head from 'next/head';
 import Link from 'next/link';
-import { createClient } from '@supabase/supabase-js';
 import {
   Printer, RefreshCw, Check, X, RotateCcw, AlertTriangle,
   Loader2, Bell, Layers, Zap, ZapOff, Volume2, VolumeX,
@@ -88,12 +87,6 @@ const PrinterHealthBanner = dynamic(
   () => import('../../src/components/commander/print/PrinterHealthBanner'),
   { ssr: false }
 );
-
-const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
-const supabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
-const supabase = (typeof window !== 'undefined' && supabaseUrl && supabaseAnonKey)
-  ? createClient(supabaseUrl, supabaseAnonKey)
-  : null;
 
 const POLL_INTERVAL = 15000;
 const AUTO_PRINT_KEY = 'commander_print_station_autoprint';
@@ -705,19 +698,22 @@ export default function PrintStation() {
 
   useCommanderSync(venueId, () => fetchJobs(), { entities: ['print_jobs', 'tables'] });
 
-  // Supabase Realtime
+  // Supabase Realtime (lazy-loaded via shared publishable-key client)
   useEffect(() => {
-    if (!supabase || !venueId) return undefined;
+    if (!venueId) return undefined;
+    let disposed = false;
     let reconnects = 0;
     const MAX_RECONNECT = 3;
     let currentChannel = null;
     let reconnectTimer = null;
+    let sbClient = null;
 
-    function connectChannel() {
+    function connectChannel(sb) {
+      if (disposed || !sb || typeof sb.channel !== 'function') return;
       if (currentChannel) {
-        try { supabase.removeChannel(currentChannel); } catch { /* ignore */ }
+        try { sb.removeChannel(currentChannel); } catch { /* ignore */ }
       }
-      const channel = supabase
+      const channel = sb
         .channel(`print-station-${venueId}-${Date.now()}`)
         .on('postgres_changes', {
           event: '*',
@@ -726,22 +722,35 @@ export default function PrintStation() {
           filter: `venue_id=eq.${venueId}`,
         }, () => fetchJobs())
         .subscribe((status) => {
+          if (disposed) return;
           if (status === 'SUBSCRIBED') {
             reconnects = 0;
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
             if (reconnects < MAX_RECONNECT) {
               reconnects++;
-              reconnectTimer = setTimeout(connectChannel, 3000 * reconnects);
+              reconnectTimer = setTimeout(() => connectChannel(sb), 3000 * reconnects);
             }
           }
         });
       currentChannel = channel;
     }
 
-    connectChannel();
+    import('../../src/lib/supabase')
+      .then((mod) => {
+        if (disposed) return;
+        const sb = mod?.supabase || mod?.default || null;
+        if (!sb) return;
+        sbClient = sb;
+        connectChannel(sb);
+      })
+      .catch(() => { /* poll fallback remains active */ });
+
     return () => {
+      disposed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
-      if (currentChannel) supabase.removeChannel(currentChannel);
+      if (currentChannel && sbClient && typeof sbClient.removeChannel === 'function') {
+        try { sbClient.removeChannel(currentChannel); } catch { /* ignore */ }
+      }
     };
   }, [venueId, fetchJobs]);
 
@@ -1547,7 +1556,10 @@ export default function PrintStation() {
 
   const totalCards = queued.reduce((sum, j) => sum + (Number(j.receipt_count) || 0), 0);
   const notMineCount = allQueued.filter(j => !isMine(j)).length;
-  const reviewComplete = reviewJob?.payload?.print_delivery_review?.copies.every(({ state }, index) =>
+  const reviewCopies = Array.isArray(reviewJob?.payload?.print_delivery_review?.copies)
+    ? reviewJob.payload.print_delivery_review.copies
+    : [];
+  const reviewComplete = reviewCopies.length > 0 && reviewCopies.every(({ state }, index) =>
     state === 'sent' || reviewJob.recovery_jobs?.some((job) => job.index === index && job.status === 'printed')
   );
   const list = tab === 'queue' ? queued : tab === 'all' ? allQueued : tab === 'review' ? openReviews : recent;
@@ -1698,7 +1710,7 @@ export default function PrintStation() {
               <SatinButton variant="ghost" onClick={() => setReviewJob(null)}>Close</SatinButton>
             </div>
             <ul className="mt-3 space-y-2">
-              {reviewJob.payload.print_delivery_review.copies.map(({ receipt, state }, index) => {
+              {reviewCopies.map(({ receipt, state }, index) => {
                 const recovered = reviewJob.recovery_jobs?.find((job) => job.index === index);
                 const status = recovered?.found ? 'Copy Confirmed On Paper'
                   : recovered?.needsReview ? 'Recovery Needs Review'

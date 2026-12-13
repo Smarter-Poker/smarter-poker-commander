@@ -8,7 +8,7 @@
  * via window.print() with a dedicated @media print wall-sheet layout.
  */
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import QRCode from 'qrcode';
+import { qrSymbol } from '../../../lib/commander/qrSymbol';
 import {
   QrCode,
   Printer,
@@ -82,15 +82,7 @@ export function WallSheetQrSvg({ target, size = 152 }) {
   const symbol = useMemo(() => {
     if (!target) return null;
     try {
-      const { modules } = QRCode.create(String(target), { errorCorrectionLevel: 'M' });
-      if (!modules || !modules.size || !modules.data) return null;
-      const cells = [];
-      for (let i = 0; i < modules.data.length; i += 1) {
-        if (modules.data[i]) {
-          cells.push(`M${i % modules.size} ${Math.floor(i / modules.size)}h1v1h-1z`);
-        }
-      }
-      return { width: modules.size + 8, path: cells.join('') };
+      return qrSymbol(String(target));
     } catch {
       return null;
     }
@@ -328,7 +320,7 @@ export default function FleetPairingQrSheetModal({
       {/* Modal Header (Hidden In Print) */}
       <div className="fleet-qr-no-print" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <QrCode size={20} color="#F2F7FF" aria-hidden="true" />
+          <QrCode size={20} style={{ color: 'var(--sd-text, #F2F7FF)' }} aria-hidden="true" />
           <div>
             <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>
               Pairing QR Wall Sheet
