@@ -182,6 +182,10 @@ function normalizeMyFreerollItem(raw) {
   const doubleQualifierPolicy = String(
     raw.double_qualifier_policy || settings.double_qualifier_policy || 'bonus_chips'
   );
+  const deferAllowed =
+    raw.defer_allowed === true ||
+    doubleQualifierPolicy === 'defer_next' ||
+    settings.registration_rules?.no_show_policy === 'defer_allowed';
   const voucherValue = Math.max(
     0,
     Number(
@@ -231,6 +235,7 @@ function normalizeMyFreerollItem(raw) {
     raffleTickets: Math.max(0, Number(qual.raffle_tickets ?? raw.raffle_tickets ?? 0) || 0),
     sessionBreakdown: rawSessions,
     doubleQualifierPolicy,
+    deferAllowed,
     deferTargets: rawDeferTargets,
     voucherValue,
     deferredToFreerollId,
@@ -841,7 +846,7 @@ export default function PlayerFreerollProgressPanel({
             !item.checkedInAt &&
             !item.deferredToFreerollId &&
             item.voucherClaimedAmount <= 0 &&
-            item.doubleQualifierPolicy === 'defer_next' &&
+            item.deferAllowed &&
             item.deferTargets.length > 0;
           const canClaimVoucher =
             item.isQualified &&

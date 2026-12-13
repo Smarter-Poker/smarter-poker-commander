@@ -24,6 +24,7 @@ import { logAction } from '../../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { openPinGate, sendPinRefusal } from '../../../../src/lib/commander/pinGuessBudget';
 
 const FREEROLL_QUAL_WRITE_ROLES = [...SUPERVISOR_ROLES, 'gm'];
 const MANAGER_OVERRIDE_ROLES = ['owner', 'manager', 'gm', 'admin'];
@@ -55,7 +56,37 @@ function sendError(res, status, code, message, extra = null) {
   });
 }
 
-async function resolveManagerPinOverride(req, venueId, guard) {
+// Highest stack the room's own rules can hand out. A typed starting or bagged
+// stack above this (plus the PIN threshold) is a manual chip override.
+function maxRuleStack(settings) {
+  const sc = settings?.stack_config || {};
+  const tierMax = Array.isArray(sc.tiers) ? Math.max(0, ...sc.tiers.map((t) => Number(t?.chips) || 0)) : 0;
+  return Math.max(Number(sc.base_chips) || 15000, Number(sc.max_chips_cap) || 0, tierMax);
+}
+
+/** Whether this write needs the Manager PIN under the room's security controls. */
+function needsManagerPin(settings, { manuallyAdded = false, bonusChips, startingChips, baggedChips }) {
+  const pinControls = settings?.security_controls || {};
+  if (!pinControls.require_manager_pin_for_overrides) return false;
+  const threshold = Math.max(0, Number(pinControls.pin_chip_threshold) || 5000);
+  const num = (v) => (v === undefined || v === null || v === '' ? null : Number(v));
+  const bonus = num(bonusChips);
+  const stackCeiling = maxRuleStack(settings) + threshold;
+  const starting = num(startingChips);
+  const bagged = num(baggedChips);
+  return (
+    Boolean(manuallyAdded) ||
+    (bonus !== null && bonus > threshold) ||
+    (starting !== null && starting > stackCeiling) ||
+    (bagged !== null && bagged > stackCeiling)
+  );
+}
+
+// Returns { verified, staffId, staffName } or { refused: true } once the
+// response has been sent (guess budget locked out or unavailable). Manager
+// PIN tries draw on the same guess budget as every other staff PIN route
+// (src/lib/commander/pinGuessBudget.js); the client can never assert it.
+async function resolveManagerPinOverride(req, res, venueId, guard) {
   const callerRole = String(guard?.role || '').toLowerCase();
   if (MANAGER_OVERRIDE_ROLES.includes(callerRole)) {
     return {
@@ -66,20 +97,28 @@ async function resolveManagerPinOverride(req, venueId, guard) {
   }
 
   const rawPin = req.body?.manager_pin;
-  if (rawPin !== undefined && rawPin !== null && String(rawPin).trim() !== '') {
-    const cleanPin = String(rawPin).trim();
-    if (/^\d{4,12}$/.test(cleanPin)) {
-      const pinStaff = await verifyPin(venueId, cleanPin);
-      if (pinStaff && MANAGER_OVERRIDE_ROLES.includes(String(pinStaff.role || '').toLowerCase())) {
-        return {
-          verified: true,
-          staffId: pinStaff.id || null,
-          staffName: pinStaff.display_name || pinStaff.role || 'Manager',
-        };
-      }
-    }
+  if (rawPin === undefined || rawPin === null || String(rawPin).trim() === '') {
+    return { verified: false, staffId: null, staffName: null };
   }
-
+  const cleanPin = String(rawPin).trim();
+  const pinGate = await openPinGate(getSupabase(), { staff: guard, venueId, tag: 'freerolls/manager-override' });
+  if (pinGate.refusal) {
+    sendPinRefusal(res, pinGate.refusal);
+    return { refused: true };
+  }
+  const pinStaff = /^\d{4,12}$/.test(cleanPin) ? await verifyPin(venueId, cleanPin) : null;
+  if (pinStaff && MANAGER_OVERRIDE_ROLES.includes(String(pinStaff.role || '').toLowerCase())) {
+    return {
+      verified: true,
+      staffId: pinStaff.id || null,
+      staffName: pinStaff.display_name || pinStaff.role || 'Manager',
+    };
+  }
+  const down = await pinGate.fail();
+  if (down) {
+    sendPinRefusal(res, down);
+    return { refused: true };
+  }
   return { verified: false, staffId: null, staffName: null };
 }
 
@@ -472,16 +511,16 @@ async function handlePatch(req, res, freerollId, freerollRow, guard) {
     if (tier_label !== undefined) patch.tier_label = tier_label ? String(tier_label).slice(0, 60) : null;
     if (notes !== undefined) patch.notes = notes ? String(notes).slice(0, 500) : null;
 
-    const pinControls = settings.security_controls || {};
-    const pinThreshold = Math.max(0, Number(pinControls.pin_chip_threshold) || 5000);
-    const requiresPin =
-      Boolean(pinControls.require_manager_pin_for_overrides) &&
-      patch.bonus_chips !== undefined &&
-      patch.bonus_chips > pinThreshold;
+    const requiresPin = needsManagerPin(settings, {
+      bonusChips: patch.bonus_chips,
+      startingChips: patch.starting_chips,
+      baggedChips: patch.bagged_chips,
+    });
 
-    let pinCheck = { verified: Boolean(req.body?.override_pin_verified), staffId: null, staffName: null };
+    let pinCheck = { verified: false, staffId: null, staffName: null };
     if (requiresPin) {
-      pinCheck = await resolveManagerPinOverride(req, freerollRow.venue_id, guard);
+      pinCheck = await resolveManagerPinOverride(req, res, freerollRow.venue_id, guard);
+      if (pinCheck.refused) return;
       if (!pinCheck.verified) {
         return sendError(
           res,
@@ -492,7 +531,8 @@ async function handlePatch(req, res, freerollId, freerollRow, guard) {
         );
       }
     } else if (req.body?.manager_pin) {
-      pinCheck = await resolveManagerPinOverride(req, freerollRow.venue_id, guard);
+      pinCheck = await resolveManagerPinOverride(req, res, freerollRow.venue_id, guard);
+      if (pinCheck.refused) return;
     }
 
     const { data: updated, error } = await getSupabase()
@@ -885,17 +925,17 @@ async function upsertQualification(req, res, freerollId, freerollRow, guard) {
       finalBonusChips += (parsedDoubleQual - 1) * perExtra;
     }
 
-    const pinControls = settings.security_controls || {};
-    const pinThreshold = Math.max(0, Number(pinControls.pin_chip_threshold) || 5000);
-    const manualBonusInput =
-      bonus_chips !== undefined && bonus_chips !== null && bonus_chips !== '' ? Number(bonus_chips) : 0;
-    const requiresPin =
-      Boolean(pinControls.require_manager_pin_for_overrides) &&
-      (Boolean(manually_added) || manualBonusInput > pinThreshold);
+    const requiresPin = needsManagerPin(settings, {
+      manuallyAdded: manually_added,
+      bonusChips: bonus_chips,
+      startingChips: starting_chips,
+      baggedChips: bagged_chips,
+    });
 
-    let pinCheck = { verified: Boolean(req.body?.override_pin_verified), staffId: null, staffName: null };
+    let pinCheck = { verified: false, staffId: null, staffName: null };
     if (requiresPin) {
-      pinCheck = await resolveManagerPinOverride(req, freerollRow.venue_id, guard);
+      pinCheck = await resolveManagerPinOverride(req, res, freerollRow.venue_id, guard);
+      if (pinCheck.refused) return;
       if (!pinCheck.verified) {
         return sendError(
           res,
@@ -906,7 +946,8 @@ async function upsertQualification(req, res, freerollId, freerollRow, guard) {
         );
       }
     } else if (req.body?.manager_pin) {
-      pinCheck = await resolveManagerPinOverride(req, freerollRow.venue_id, guard);
+      pinCheck = await resolveManagerPinOverride(req, res, freerollRow.venue_id, guard);
+      if (pinCheck.refused) return;
     }
 
     const nowIso = new Date().toISOString();

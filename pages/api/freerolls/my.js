@@ -358,6 +358,9 @@ async function handleGetMyFreerolls(req, res, supabase, { playerId, staff }) {
       deferred_to_freeroll_id: qual?.deferred_to_freeroll_id || null,
       voucher_claimed_amount: Number(qual?.voucher_claimed_amount) || 0,
       double_qualifier_policy: settings.double_qualifier_policy || 'bonus_chips',
+      defer_allowed:
+        settings.double_qualifier_policy === 'defer_next' ||
+        settings.registration_rules?.no_show_policy === 'defer_allowed',
       double_qualifier_voucher_value: Number(settings.double_qualifier_voucher_value) || 0,
       defer_targets: deferTargets,
       sponsor,
@@ -558,8 +561,7 @@ async function handlePostMyAction(req, res, supabase, { playerId, staff }) {
 
     const deferPolicyEnabled =
       settings.double_qualifier_policy === 'defer_next' ||
-      settings.registration_rules?.no_show_policy === 'defer_allowed' ||
-      targetInSameVenue;
+      settings.registration_rules?.no_show_policy === 'defer_allowed';
     if (!deferPolicyEnabled) {
       return sendError(res, 403, 'DEFERRAL_NOT_ALLOWED', 'Seat Deferral Is Not Enabled For This Freeroll');
     }

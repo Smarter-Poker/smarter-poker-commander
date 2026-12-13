@@ -907,12 +907,7 @@ export default function FreerollsManagement() {
         is_alternate: Boolean(addPlayerForm.is_alternate),
         manually_added: addPlayerForm.manually_added,
         is_qualified: addPlayerForm.manually_added ? true : undefined,
-        ...(pinOverride.override_pin_verified
-          ? {
-              override_pin_verified: true,
-              manager_pin_staff_id: pinOverride.manager_pin_staff_id || null,
-            }
-          : {}),
+        ...(pinOverride.manager_pin ? { manager_pin: pinOverride.manager_pin } : {}),
       };
       const res = await commanderFetch(`/api/commander/freerolls/${freerollId}/qualifications`, {
         method: 'POST',
@@ -1855,11 +1850,7 @@ export default function FreerollsManagement() {
           const targetId = pinModalFreerollId;
           setPinModalFreerollId(null);
           if (targetId) {
-            await executeAddPlayer(targetId, {
-              override_pin_verified: true,
-              manager_pin: verifiedPin || undefined,
-              manager_pin_staff_id: verifiedStaff?.id || null,
-            });
+            await executeAddPlayer(targetId, { manager_pin: verifiedPin || undefined });
           }
         }}
       />
