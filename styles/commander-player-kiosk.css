@@ -330,3 +330,50 @@
  [data-player-kiosk] .kiosk-flow:has(.checkin-title) .space-y-5>*+* {margin-top:1.3cqw}
  [data-player-kiosk] .kiosk-flow .kiosk-result-name {height:auto}
 }
+
+/* Native desktop measurements from the 700px flow panels. */
+@media(min-width:701px){
+ [data-player-kiosk] .kiosk-stage:not(:has(.kiosk-welcome)) {width:min(100%,700px);min-height:490px;padding:6px 18px 12px}
+ [data-player-kiosk] .kiosk-header {min-height:28px;font-size:22px}
+ [data-player-kiosk] .kiosk-header .kiosk-back {width:86px;height:36px;min-height:36px}
+ [data-player-kiosk] .kiosk-flow:has(.reference-title) h2.reference-title {height:64px;margin-bottom:4px}
+ [data-player-kiosk] .kiosk-flow:has(.checkin-title) {width:81%}
+ [data-player-kiosk] .kiosk-flow:has(.checkin-title)>div>button:first-of-type {height:auto;aspect-ratio:7.45;max-height:none}
+ [data-player-kiosk] .kiosk-manual summary {width:69%;height:42px}
+ [data-player-kiosk] .kiosk-flow:has(.waiting-title),[data-player-kiosk] .kiosk-flow.kiosk-signup {width:87%}
+ [data-player-kiosk] .kiosk-stage .kiosk-game-options button {min-height:46px;padding:1px 14px}
+ [data-player-kiosk] .kiosk-game-options button p:first-child {font-size:19px;line-height:1.15}
+ [data-player-kiosk] .kiosk-game-options button p:nth-child(2) {font-size:15px;margin:0}
+ [data-player-kiosk] .kiosk-stats {margin:6px 16px;gap:8px 14px}
+ [data-player-kiosk] .kiosk-stage .kiosk-stats .kiosk-readout {border:0!important;border-image:none!important;background:var(--tile-art) center/100% 100% no-repeat!important;box-shadow:none!important;padding:6px 6px 5px 33%;min-height:65px}
+ [data-player-kiosk] .kiosk-stats .kiosk-readout::before {display:none}
+ [data-player-kiosk] .kiosk-stats .kiosk-readout span {font-size:14px;line-height:1.2}
+ [data-player-kiosk] .kiosk-stats .kiosk-readout strong {font-size:23px;line-height:1.2}
+ [data-player-kiosk] .kiosk-consents {font-size:14px;line-height:1.25}
+ [data-player-kiosk] .kiosk-flow .kiosk-account-actions {margin:9px 0 0}
+ [data-player-kiosk] .kiosk-flow .kiosk-tabs {margin:7px 0}
+ [data-player-kiosk] .kiosk-flow .kiosk-registration-result {margin:12px -4% 0}
+}
+.kiosk-stats>:nth-child(1) {--tile-art:url('/images/commander/kiosk/metric-time.webp')}
+.kiosk-stats>:nth-child(2) {--tile-art:url('/images/commander/kiosk/metric-hours.webp')}
+.kiosk-stats>:nth-child(3) {--tile-art:url('/images/commander/kiosk/metric-points.webp')}
+.kiosk-stats>:nth-child(4) {--tile-art:url('/images/commander/kiosk/metric-visit.webp')}
+@media(min-width:701px){
+ [data-player-kiosk][data-kiosk-mode] .kiosk-stage .kiosk-header {height:23px;min-height:23px;line-height:23px;margin:0;flex:none}
+ [data-player-kiosk][data-kiosk-mode] .kiosk-stage .kiosk-header .kiosk-back {position:absolute;top:-4px;left:-8px;min-height:36px;padding:0}
+ [data-player-kiosk][lang="en"] .kiosk-stage .kiosk-flow h2.reference-title {height:64px;margin:0 auto 4px}
+ [data-player-kiosk][lang="en"] .kiosk-stage .kiosk-flow:has(.checkin-title)>div>button:first-of-type {height:70px;min-height:70px}
+ [data-player-kiosk] .kiosk-flow .kiosk-checkin-result {width:115%;margin-left:-7.5%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) 54px;gap:8px;align-items:center;padding:2px 8px}
+ [data-player-kiosk] .kiosk-flow .kiosk-checkin-result .kiosk-result-name {font-size:19px!important}
+ [data-player-kiosk] .kiosk-flow .kiosk-checkin-result button {min-height:36px;padding:1px}
+ [data-player-kiosk] .kiosk-checkin-result .kiosk-result-name::before {display:none}
+ [data-player-kiosk] .kiosk-flow .kiosk-game-options~*,[data-player-kiosk] .kiosk-flow:has(.waiting-title)>div>*+* {margin-top:7px}
+ [data-player-kiosk] .kiosk-player-row {min-height:40px;font-size:18px}
+ [data-player-kiosk] .kiosk-signup-fields {gap:6px}
+ [data-player-kiosk] .kiosk-stage .kiosk-signup-fields label:has(input:not([type="checkbox"])) {grid-template-columns:21% minmax(0,1fr);gap:6px;font-size:15px}
+ [data-player-kiosk] .kiosk-stage .kiosk-signup-fields input:not([type="checkbox"]) {min-height:36px;height:36px;font-size:17px}
+ [data-player-kiosk] .kiosk-flow .kiosk-registration-result {width:117%;margin-left:-8.5%;display:grid;grid-template-columns:minmax(0,1.7fr) 62px minmax(0,1fr) 54px;align-items:center;gap:8px}
+ [data-player-kiosk] .kiosk-flow .kiosk-registration-result button {min-height:36px;padding:1px}
+ [data-player-kiosk] .kiosk-registration-result p {font-size:13px;line-height:1.3}
+ [data-player-kiosk] .kiosk-lifetime {font-size:13px;margin:5px 0}
+}

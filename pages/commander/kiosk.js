@@ -501,6 +501,7 @@ export default function MembershipKiosk() {
         };
         merged.set(key, {
           ...existing,
+          displayName: patch.displayName || existing.displayName || gCode,
           running_tables: existing.running_tables + (patch.running_tables || 0),
           waiting_count: existing.waiting_count + (patch.waiting_count || 0)
         });
@@ -526,7 +527,7 @@ export default function MembershipKiosk() {
       gameTypesArr
         .filter(gt => gt && gt.is_active !== false)
         .forEach(gt => {
-          upsertGame(gt.short_code || gt.name, gt.stakes);
+          upsertGame(gt.short_code || gt.name, gt.stakes, { displayName: gt.name });
         });
 
       // 3. Existing waitlist entries (counts waiting players per game+stakes)
@@ -1989,10 +1990,10 @@ export default function MembershipKiosk() {
                             : 'border-[#445E77] text-[#F2F7FF] active:border-[#1054AE]'
                             }`}
                         >
-                          <p className="text-lg font-bold">{g.label}</p>
+                          <p className="text-lg font-bold">{[g.stakes, g.displayName].filter(Boolean).join(' ')}</p>
                           <p className="text-xs text-[#BDD0E2] mt-1">
-                            {g.running_tables > 0 ? `${g.running_tables} Running` : 'Interest List'}
-                            {g.waiting_count > 0 ? ` · ${g.waiting_count} Waiting` : ''}
+                            {g.waiting_count} {g.waiting_count === 1 ? 'Player Waiting' : 'Players Waiting'}
+                            {g.running_tables > 0 ? ` · ${g.running_tables} Running` : ''}
                           </p>
 
                         </SatinButton>

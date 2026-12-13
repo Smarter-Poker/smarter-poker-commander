@@ -108,7 +108,7 @@ for (const width of [390, 768, 1440]) {
     await page.getByPlaceholder('First And Last Name').fill('Alex Morgan');
     await page.getByPlaceholder('555-123-4567').fill('3125550100');
     await page.getByRole('button', { name: /Next/ }).click();
-    await page.getByRole('button', { name: /\$1\/\$2 NLH/ }).click();
+    await page.getByRole('button', { name: /\$1\/\$2 No-Limit Holdem/ }).click();
     await verifySurface(page, `${width}-select-game`);
     await page.getByRole('button', { name: 'Join Waiting List', exact: true }).click();
     await expect(page.getByText('#2', { exact: true })).toBeVisible();
