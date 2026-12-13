@@ -92,6 +92,7 @@ export function resolveTvOrientation(queryOrientation, deviceConfig) {
 
 const VIEWPORT_RE = /^\d{2,5}x\d{2,5}$/;
 const UNVERSIONED = new Set(['', 'local', 'dev', 'unknown']);
+const WAKE_LOCK_STATES = new Set(['screen+video', 'screen', 'video', 'pending', 'active', 'none', 'starting', 'failed']);
 
 /** Sanitize heartbeat telemetry stored in commander_table_displays.config.telemetry. */
 export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
@@ -103,13 +104,49 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
   const orientation = TV_ORIENTATIONS.includes(orientRaw) ? orientRaw : '';
   const screenRaw = typeof raw.screen === 'string' ? raw.screen.trim().slice(0, 32) : '';
 
-  if (!versionRaw && !viewport && !orientation) return null;
+  const hasFullscreen = typeof raw.is_fullscreen === 'boolean';
+  const wakeRaw = typeof raw.wake_lock === 'string' ? raw.wake_lock.trim().toLowerCase() : '';
+  const wakeLock = WAKE_LOCK_STATES.has(wakeRaw) ? wakeRaw : '';
+  const scaleNum = Number(raw.stage_scale);
+  const stageScale = Number.isFinite(scaleNum) && scaleNum > 0 && scaleNum <= 4
+    ? Number(scaleNum.toFixed(3))
+    : null;
+  const rotNum = Number(raw.rotation_deg);
+  const rotationDeg = rotNum === 0 || rotNum === 90 || rotNum === 270 ? rotNum : null;
+  const overNum = Number(raw.overscan_pct);
+  const overscanPct = Number.isFinite(overNum) && overNum >= 0 && overNum <= 5
+    ? Math.round(overNum * 2) / 2
+    : null;
+  const hasFireTv = typeof raw.is_fire_tv === 'boolean';
+  const hasAudioUnlocked = typeof raw.audio_unlocked === 'boolean';
+
+  if (
+    !versionRaw &&
+    !viewport &&
+    !orientation &&
+    !hasFullscreen &&
+    !wakeLock &&
+    stageScale === null &&
+    rotationDeg === null &&
+    overscanPct === null &&
+    !hasFireTv &&
+    !hasAudioUnlocked
+  ) {
+    return null;
+  }
 
   return {
     ...(versionRaw ? { app_version: versionRaw } : {}),
     ...(viewport ? { viewport } : {}),
     ...(orientation ? { orientation } : {}),
     ...(screenRaw ? { screen: screenRaw } : {}),
+    ...(hasFullscreen ? { is_fullscreen: raw.is_fullscreen } : {}),
+    ...(wakeLock ? { wake_lock: wakeLock } : {}),
+    ...(stageScale !== null ? { stage_scale: stageScale } : {}),
+    ...(rotationDeg !== null ? { rotation_deg: rotationDeg } : {}),
+    ...(overscanPct !== null ? { overscan_pct: overscanPct } : {}),
+    ...(hasFireTv ? { is_fire_tv: raw.is_fire_tv } : {}),
+    ...(hasAudioUnlocked ? { audio_unlocked: raw.audio_unlocked } : {}),
     reported_at: nowIso,
   };
 }
