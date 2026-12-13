@@ -18,7 +18,8 @@ import {
     UtensilsCrossed,
     Plus,
 } from 'lucide-react';
-import { apiData } from '../../../lib/commander/apiShape';
+import { apiData, apiError } from '../../../lib/commander/apiShape';
+import { SatinButton } from '../shared/Satin';
 
 function isTournamentTable(table) {
     const mode = table?.mode || table?.table_purpose || 'cash';
@@ -46,6 +47,7 @@ export default function TableTabletModals({
     addonTournamentPlayer,
     restoreTournamentEntry,
     updateTournamentChipCount,
+    onVerifyTournamentPlayer,
     removePlayer,
     callSessionAction,
     fetchAll,
@@ -61,6 +63,8 @@ export default function TableTabletModals({
     setRestoreConfirm,
     seatScanner,
     seatScannerVideoRef,
+    seatCameraFacing = 'environment',
+    onToggleSeatCamera,
     manualSeatCode,
     setManualSeatCode,
     handleSeatScan,
@@ -90,6 +94,7 @@ export default function TableTabletModals({
     manualDealerCode,
     setManualDealerCode,
     handleDealerScan,
+    dealerScanSubmitting = false,
     showPinModal,
     setShowPinModal,
     pinValue,
@@ -150,18 +155,55 @@ export default function TableTabletModals({
                             </div>
                             <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>{showPlayerMenu.taken?.player_name || 'Player'}</h3>
                             <p style={{ margin: '4px 0 0', fontSize: 13, color: '#9FB3C8' }}>Seat {showPlayerMenu.number} · Table {showPlayerMenu.tableNumber}</p>
+                            {(() => {
+                                const hdrTable = tables.find(t => (t.table_number || t.number) === showPlayerMenu.tableNumber);
+                                const isTournHdr = hdrTable && isTournamentTable(hdrTable);
+                                const taken = showPlayerMenu.taken || {};
+                                const pendingVerify = Boolean(
+                                    isTournHdr && (
+                                        taken.pending_verification
+                                        || taken.verified === false
+                                        || taken.status === 'registered'
+                                        || taken.status === 'seated'
+                                    )
+                                );
+                                if (!isTournHdr) return null;
+                                return (
+                                    <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                        {taken.current_chips != null && (
+                                            <span style={{ padding: '3px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700, background: 'rgba(34, 197, 94, 0.16)', border: '1px solid rgba(34, 197, 94, 0.5)', color: '#22C55E', fontFamily: 'monospace' }}>
+                                                {Number(taken.current_chips).toLocaleString()} Chips
+                                            </span>
+                                        )}
+                                        {pendingVerify && (
+                                            <span style={{ padding: '3px 10px', borderRadius: 999, fontSize: 12, fontWeight: 800, background: 'rgba(245, 158, 11, 0.18)', border: '1px solid rgba(245, 158, 11, 0.7)', color: '#F59E0B' }}>
+                                                Pending Verify
+                                            </span>
+                                        )}
+                                    </div>
+                                );
+                            })()}
                         </div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                             {(() => {
                                 const menuTable = tables.find(t => (t.table_number || t.number) === showPlayerMenu.tableNumber);
                                 const isTournMenu = menuTable && isTournamentTable(menuTable);
-                                const entryId = showPlayerMenu.taken?.entry_id;
-                                const tournId = showPlayerMenu.taken?.tournament_id || menuTable?.tournament_id;
-                                const pName = showPlayerMenu.taken?.player_name || 'Player';
+                                const taken = showPlayerMenu.taken || {};
+                                const entryId = taken.entry_id;
+                                const tournId = taken.tournament_id || menuTable?.tournament_id;
+                                const pName = taken.player_name || 'Player';
+                                const needsVerify = Boolean(
+                                    isTournMenu && (
+                                        taken.pending_verification
+                                        || taken.verified === false
+                                        || taken.status === 'registered'
+                                        || taken.status === 'seated'
+                                    )
+                                );
                                 const iconSize = 16;
                                 const actions = isTournMenu ? [
                                     { label: 'Move Player (This Table)', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#F2F7FF', action: () => { setMovingPlayer({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber }); setShowPlayerMenu(null); setToast({ type: 'success', text: 'Tap An Empty Seat To Move ' + pName }); } },
-                                    { label: 'Move To Another Table', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#F2F7FF', action: () => { setCrossTableMoveFor({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber, isTourn: true, entryId, tournId }); setShowPlayerMenu(null); } },
+                                    { label: 'Move To Another Table', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#F2F7FF', action: () => { setCrossTableMoveFor({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber, fromTable: showPlayerMenu.tableNumber, fromSeat: showPlayerMenu.number, isTourn: true, entryId, tournId }); setShowPlayerMenu(null); } },
                                     {
                                         label: 'Bust Player',
                                         icon: React.createElement(Skull, { size: iconSize }),
@@ -192,41 +234,60 @@ export default function TableTabletModals({
                                         : []),
                                 ] : [
                                     { label: 'Move Seat (This Table)', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#F2F7FF', action: () => { setMovingPlayer({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber }); setShowPlayerMenu(null); setToast({ type: 'success', text: 'Tap An Empty Seat To Move ' + pName }); } },
-                                    { label: 'Move To Another Table', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#F2F7FF', action: () => { setCrossTableMoveFor({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber, isTourn: false }); setShowPlayerMenu(null); } },
+                                    { label: 'Move To Another Table', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#F2F7FF', action: () => { setCrossTableMoveFor({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber, fromTable: showPlayerMenu.tableNumber, fromSeat: showPlayerMenu.number, isTourn: false }); setShowPlayerMenu(null); } },
                                     { label: 'Remove Player', icon: React.createElement(XCircle, { size: iconSize }), color: '#EF4444', action: () => removePlayer(showPlayerMenu.tableNumber, showPlayerMenu.number) },
                                     ...(showPlayerMenu.taken?.session_status === 'paused' || showPlayerMenu.taken?.session_status === 'meal_break'
-                                        ? [{ label: 'Resume Timer', icon: React.createElement(Clock, { size: iconSize }), color: '#F2F7FF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'resume'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name} Resumed` }); } else { setToast({ type: 'error', text: json.error || 'Resume Failed' }); } setShowPlayerMenu(null); fetchAll(); } }]
-                                        : [{ label: 'Pause Timer', icon: React.createElement(Timer, { size: iconSize }), color: '#F2F7FF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'pause'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name} Paused` }); } else { setToast({ type: 'error', text: json.error || 'Pause Failed' }); } setShowPlayerMenu(null); fetchAll(); } }]
+                                        ? [{ label: 'Resume Timer', icon: React.createElement(Clock, { size: iconSize }), color: '#F2F7FF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'resume'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name} Resumed` }); } else { setToast({ type: 'error', text: apiError(json, 'Resume Failed') }); } setShowPlayerMenu(null); fetchAll(); } }]
+                                        : [{ label: 'Pause Timer', icon: React.createElement(Timer, { size: iconSize }), color: '#F2F7FF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'pause'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name} Paused` }); } else { setToast({ type: 'error', text: apiError(json, 'Pause Failed') }); } setShowPlayerMenu(null); fetchAll(); } }]
                                     ),
-                                    { label: 'Missed Blinds', icon: React.createElement(AlertTriangle, { size: iconSize }), color: '#EF4444', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'missed_blinds'); if (json.success) { const count = apiData(json).missed_blinds_count; if (count >= 3) { setToast({ type: 'error', text: `${apiData(json).player_name} Removed - 3 Missed Blinds` }); await removePlayer(showPlayerMenu.tableNumber, showPlayerMenu.number); } else { setToast({ type: 'success', text: `Missed Blind #${count} For ${apiData(json).player_name}` }); } fetchAll(); } else { setToast({ type: 'error', text: json.error || 'Failed' }); } setShowPlayerMenu(null); } },
-                                    { label: '30-Min Meal Break', icon: React.createElement(UtensilsCrossed, { size: iconSize }), color: '#F2F7FF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'meal_break'); if (json.success) { setToast({ type: 'success', text: `30-Min Meal Break For ${apiData(json).player_name}` }); } else { setToast({ type: 'error', text: json.error || 'Failed' }); } setShowPlayerMenu(null); fetchAll(); } },
+                                    { label: 'Missed Blinds', icon: React.createElement(AlertTriangle, { size: iconSize }), color: '#EF4444', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'missed_blinds'); if (json.success) { const count = apiData(json).missed_blinds_count; if (count >= 3) { setToast({ type: 'error', text: `${apiData(json).player_name} Removed - 3 Missed Blinds` }); await removePlayer(showPlayerMenu.tableNumber, showPlayerMenu.number); } else { setToast({ type: 'success', text: `Missed Blind #${count} For ${apiData(json).player_name}` }); } fetchAll(); } else { setToast({ type: 'error', text: apiError(json, 'Failed') }); } setShowPlayerMenu(null); } },
+                                    { label: '30-Min Meal Break', icon: React.createElement(UtensilsCrossed, { size: iconSize }), color: '#F2F7FF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'meal_break'); if (json.success) { setToast({ type: 'success', text: `30-Min Meal Break For ${apiData(json).player_name}` }); } else { setToast({ type: 'error', text: apiError(json, 'Failed') }); } setShowPlayerMenu(null); fetchAll(); } },
                                     { label: 'Add Time', icon: React.createElement(Plus, { size: iconSize }), color: '#F2F7FF', action: () => { setAddTimeMinutes('60'); setAddTimeModal({ tableNumber: showPlayerMenu.tableNumber, seatNumber: showPlayerMenu.number, playerName: pName }); setShowPlayerMenu(null); } },
                                 ];
-                                return actions.map((btn, i) => (
-                                    <button
-                                        key={i}
-                                        type="button"
-                                        onClick={() => { haptic(); btn.action(); }}
-                                        disabled={playerActionLoading}
-                                        style={{ padding: '14px 16px', borderRadius: 12, border: '1px solid #2A4560', borderLeft: `3px solid ${btn.color}`, cursor: 'pointer', background: '#132A42', color: '#F2F7FF', fontSize: 15, fontWeight: 700, textAlign: 'left', display: 'flex', alignItems: 'center', gap: 10, transition: 'background 0.15s' }}
-                                    >
-                                        <span style={{ color: btn.color, display: 'inline-flex', alignItems: 'center' }}>{btn.icon}</span>
-                                        <span>{btn.label}</span>
-                                    </button>
-                                ));
+                                return (
+                                    <>
+                                        {needsVerify && typeof onVerifyTournamentPlayer === 'function' && (
+                                            <SatinButton
+                                                variant="primary"
+                                                size="md"
+                                                disabled={playerActionLoading}
+                                                data-testid="verify-player-active-btn"
+                                                onClick={() => { haptic('heavy'); onVerifyTournamentPlayer(showPlayerMenu); }}
+                                                style={{ width: '100%', minHeight: 50, justifyContent: 'flex-start', padding: '14px 16px', gap: 10, fontSize: 15, fontWeight: 800 }}
+                                            >
+                                                <CheckCircle size={18} color="#22C55E" aria-hidden="true" />
+                                                <span>Verify Player Active</span>
+                                            </SatinButton>
+                                        )}
+                                        {actions.map((btn, i) => (
+                                            <button
+                                                key={i}
+                                                type="button"
+                                                onClick={() => { haptic(); btn.action(); }}
+                                                disabled={playerActionLoading}
+                                                style={{ padding: '14px 16px', borderRadius: 12, border: '1px solid #2A4560', borderLeft: `3px solid ${btn.color}`, cursor: 'pointer', background: '#132A42', color: '#F2F7FF', fontSize: 15, fontWeight: 700, textAlign: 'left', display: 'flex', alignItems: 'center', gap: 10, transition: 'background 0.15s' }}
+                                            >
+                                                <span style={{ color: btn.color, display: 'inline-flex', alignItems: 'center' }}>{btn.icon}</span>
+                                                <span>{btn.label}</span>
+                                            </button>
+                                        ))}
+                                    </>
+                                );
                             })()}
                         </div>
                         {chipCountInput !== null && tables.find(t => (t.table_number || t.number) === showPlayerMenu?.tableNumber && isTournamentTable(t)) && (() => {
                             const appendDigit = (d) => { const raw = (chipCountInput || '').replace(/[^0-9]/g, '') + d; if (raw.length > 10) return; setChipCountInput(parseInt(raw, 10).toLocaleString()); };
                             const backspace = () => { const raw = (chipCountInput || '').replace(/[^0-9]/g, ''); if (!raw) return; const trimmed = raw.slice(0, -1); setChipCountInput(trimmed ? parseInt(trimmed, 10).toLocaleString() : ''); };
                             const clearAll = () => setChipCountInput('');
-                            const rawVal = parseInt((chipCountInput || '').replace(/[^0-9]/g, ''), 10);
+                            const rawDigits = (chipCountInput || '').replace(/[^0-9]/g, '');
+                            const rawVal = rawDigits === '' ? '' : parseInt(rawDigits, 10);
+                            const chipDisabled = rawVal === '' || Number.isNaN(rawVal) || playerActionLoading;
                             const kBtn = { minHeight: 56, borderRadius: 10, border: '1px solid #2A4560', background: '#132A42', color: '#F2F7FF', fontSize: 22, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'background 0.1s' };
                             return (
                                 <div style={{ marginTop: 16 }}>
                                     <div style={{ padding: '14px 16px', borderRadius: 12, border: '2px solid #1054AE', background: '#040D18', marginBottom: 10, textAlign: 'center', minHeight: 52, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                        <span style={{ fontSize: chipCountInput ? 28 : 16, fontWeight: 800, color: chipCountInput ? '#F2F7FF' : '#9FB3C8', letterSpacing: 2, fontVariantNumeric: 'tabular-nums' }}>
-                                            {chipCountInput || 'Enter Chip Count'}
+                                        <span style={{ fontSize: chipCountInput !== '' ? 28 : 16, fontWeight: 800, color: chipCountInput !== '' ? '#F2F7FF' : '#9FB3C8', letterSpacing: 2, fontVariantNumeric: 'tabular-nums' }}>
+                                            {chipCountInput !== '' ? chipCountInput : 'Enter Chip Count'}
                                         </span>
                                     </div>
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
@@ -239,9 +300,9 @@ export default function TableTabletModals({
                                     </div>
                                     <button
                                         type="button"
-                                        disabled={!rawVal || isNaN(rawVal) || playerActionLoading}
+                                        disabled={chipDisabled}
                                         onClick={async () => {
-                                            if (!rawVal || isNaN(rawVal)) return;
+                                            if (rawVal === '' || Number.isNaN(rawVal)) return;
                                             haptic();
                                             const eId = showPlayerMenu.taken?.entry_id;
                                             const tId = showPlayerMenu.taken?.tournament_id || tables.find(t => (t.table_number || t.number) === showPlayerMenu?.tableNumber)?.tournament_id;
@@ -254,9 +315,9 @@ export default function TableTabletModals({
                                             setChipCountInput(null);
                                             setShowPlayerMenu(null);
                                         }}
-                                        style={{ width: '100%', marginTop: 10, padding: '14px', borderRadius: 12, background: (!rawVal || isNaN(rawVal)) ? '#2A4560' : '#1054AE', border: 'none', color: (!rawVal || isNaN(rawVal)) ? '#9FB3C8' : '#040D18', fontSize: 16, fontWeight: 800, cursor: (!rawVal || isNaN(rawVal)) ? 'not-allowed' : 'pointer', transition: 'background 0.2s' }}
+                                        style={{ width: '100%', marginTop: 10, padding: '14px', borderRadius: 12, background: (rawVal === '' || Number.isNaN(rawVal)) ? '#2A4560' : '#1054AE', border: 'none', color: (rawVal === '' || Number.isNaN(rawVal)) ? '#9FB3C8' : '#F2F7FF', fontSize: 16, fontWeight: 800, cursor: chipDisabled ? 'not-allowed' : 'pointer', transition: 'background 0.2s' }}
                                     >
-                                        {playerActionLoading ? 'Saving...' : `Save - ${rawVal && !isNaN(rawVal) ? rawVal.toLocaleString() : '0'} Chips`}
+                                        {playerActionLoading ? 'Saving...' : `Save - ${rawVal !== '' && !Number.isNaN(rawVal) ? rawVal.toLocaleString() : '0'} Chips`}
                                     </button>
                                 </div>
                             );
@@ -359,53 +420,80 @@ export default function TableTabletModals({
                 </div>
             )}
 
-            {/* ── SEAT SCANNER MODAL (Camera + Manual Member Number / QR Fallback For iPads) ── */}
-            {seatScanner && (
-                <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.92)', zIndex: 10003, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-                    <div style={{ textAlign: 'center', marginBottom: 16 }}>
-                        <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'center' }}><ScanLine size={36} color="#1054AE" /></div>
-                        <h3 style={{ fontSize: 20, fontWeight: 800, color: '#F2F7FF', margin: 0 }}>Scan Player For Seat {seatScanner.seatNumber}</h3>
-                        <p style={{ fontSize: 13, color: '#9FB3C8', margin: '6px 0 0' }}>Hold QR Code In Front Of Camera Or Enter Member Number Below</p>
-                    </div>
-                    <div style={{ width: '100%', maxWidth: 400, aspectRatio: '4/3', borderRadius: 16, overflow: 'hidden', border: '3px solid #1054AE', position: 'relative', background: '#040D18' }}>
-                        <video ref={seatScannerVideoRef} style={{ width: '100%', height: '100%', objectFit: 'cover' }} playsInline muted />
-                    </div>
-                    <div style={{ width: '100%', maxWidth: 400, marginTop: 14, display: 'flex', gap: 8 }}>
-                        <input
-                            type="text"
-                            value={manualSeatCode}
-                            onChange={e => setManualSeatCode(e.target.value)}
-                            onKeyDown={e => {
-                                if (e.key === 'Enter' && manualSeatCode.trim()) {
-                                    handleSeatScan(manualSeatCode.trim(), seatScanner.tableNumber, seatScanner.seatNumber);
-                                }
-                            }}
-                            placeholder="Member Number Or QR Code..."
-                            style={{ flex: 1, padding: '12px 14px', borderRadius: 10, background: '#0A1829', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 14 }}
-                        />
-                        <button
-                            type="button"
-                            disabled={!manualSeatCode.trim() || playerActionLoading}
-                            onClick={() => {
-                                haptic();
-                                if (manualSeatCode.trim()) {
-                                    handleSeatScan(manualSeatCode.trim(), seatScanner.tableNumber, seatScanner.seatNumber);
-                                }
-                            }}
-                            style={{ padding: '12px 18px', borderRadius: 10, background: '#0C55C0', border: 'none', color: '#F2F7FF', fontSize: 14, fontWeight: 700, cursor: 'pointer', opacity: !manualSeatCode.trim() ? 0.5 : 1 }}
+            {/* ── SEAT SCANNER MODAL (Camera + Front/Back Toggle + Hardware Wedge + Manual Fallback) ── */}
+            {seatScanner && (() => {
+                const scannerTable = tables.find(t => (t.table_number || t.number) === seatScanner.tableNumber);
+                const isScannerTourn = Boolean(seatScanner.isTournament || (scannerTable && isTournamentTable(scannerTable)));
+                return (
+                    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.92)', zIndex: 10003, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+                        <div style={{ textAlign: 'center', marginBottom: 14, maxWidth: 440 }}>
+                            <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'center' }}><ScanLine size={36} color="#1054AE" /></div>
+                            <h3 style={{ fontSize: 20, fontWeight: 800, color: '#F2F7FF', margin: 0 }}>
+                                {isScannerTourn ? 'Scan Player QR — Register, Seat & Verify' : 'Scan Player QR — Seat & Start Session'}
+                            </h3>
+                            <p style={{ fontSize: 13, color: '#9FB3C8', margin: '6px 0 0' }}>
+                                Table {seatScanner.tableNumber} · Seat {seatScanner.seatNumber} · Use Camera, USB / Bluetooth Scanner, Or Enter Member Number Below
+                            </p>
+                        </div>
+                        <div style={{ width: '100%', maxWidth: 400, aspectRatio: '4/3', borderRadius: 16, overflow: 'hidden', border: '3px solid #1054AE', position: 'relative', background: '#040D18' }}>
+                            <video ref={seatScannerVideoRef} style={{ width: '100%', height: '100%', objectFit: 'cover' }} playsInline muted />
+                        </div>
+                        {typeof onToggleSeatCamera === 'function' && (
+                            <div style={{ width: '100%', maxWidth: 400, marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                                <SatinButton
+                                    variant="secondary"
+                                    size="sm"
+                                    onClick={() => { haptic('light'); onToggleSeatCamera(); }}
+                                    data-testid="toggle-seat-camera-btn"
+                                    style={{ minHeight: 44 }}
+                                >
+                                    <Camera size={15} aria-hidden="true" />
+                                    {seatCameraFacing === 'environment' ? 'Rear Camera (Switch To Front)' : 'Front Camera (Switch To Rear)'}
+                                </SatinButton>
+                                <span style={{ fontSize: 11, fontWeight: 700, color: '#BDD0E2', padding: '4px 10px', borderRadius: 999, background: 'rgba(16, 84, 174, 0.16)', border: '1px solid rgba(16, 84, 174, 0.45)' }}>
+                                    Hardware Wedge Ready
+                                </span>
+                            </div>
+                        )}
+                        <div style={{ width: '100%', maxWidth: 400, marginTop: 12, display: 'flex', gap: 8 }}>
+                            <input
+                                type="text"
+                                value={manualSeatCode}
+                                onChange={e => setManualSeatCode(e.target.value)}
+                                onKeyDown={e => {
+                                    if (e.key === 'Enter' && manualSeatCode.trim()) {
+                                        handleSeatScan(manualSeatCode.trim(), seatScanner.tableNumber, seatScanner.seatNumber);
+                                    }
+                                }}
+                                placeholder="Member Number Or QR Code..."
+                                style={{ flex: 1, padding: '12px 14px', borderRadius: 10, background: '#0A1829', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 14 }}
+                            />
+                            <SatinButton
+                                variant="primary"
+                                size="md"
+                                disabled={!manualSeatCode.trim() || playerActionLoading}
+                                onClick={() => {
+                                    haptic();
+                                    if (manualSeatCode.trim()) {
+                                        handleSeatScan(manualSeatCode.trim(), seatScanner.tableNumber, seatScanner.seatNumber);
+                                    }
+                                }}
+                                style={{ minHeight: 44 }}
+                            >
+                                {isScannerTourn ? 'Seat & Verify' : 'Seat'}
+                            </SatinButton>
+                        </div>
+                        <SatinButton
+                            variant="danger"
+                            size="md"
+                            onClick={() => { haptic(); closeSeatScanner(); }}
+                            style={{ marginTop: 12, minHeight: 44, padding: '12px 44px' }}
                         >
-                            Seat
-                        </button>
+                            Cancel
+                        </SatinButton>
                     </div>
-                    <button
-                        type="button"
-                        onClick={() => { haptic(); closeSeatScanner(); }}
-                        style={{ marginTop: 12, padding: '12px 44px', borderRadius: 12, background: '#EF4444', border: 'none', color: '#F2F7FF', fontSize: 15, fontWeight: 700, cursor: 'pointer' }}
-                    >
-                        Cancel
-                    </button>
-                </div>
-            )}
+                );
+            })()}
 
             {/* ── INLINE ADD TIME MODAL (replaces blocking window.prompt) ── */}
             {addTimeModal && (
@@ -431,7 +519,7 @@ export default function TableTabletModals({
                                         borderRadius: 10,
                                         cursor: 'pointer',
                                         border: `1px solid ${addTimeMinutes === String(m) ? '#1054AE' : '#445E77'}`,
-                                        background: addTimeMinutes === String(m) ? '#0C55C0' : '#132A42',
+                                        background: addTimeMinutes === String(m) ? '#1054AE' : '#132A42',
                                         color: '#F2F7FF',
                                         fontSize: 14,
                                         fontWeight: 700,
@@ -451,7 +539,7 @@ export default function TableTabletModals({
                         />
                         <div style={{ display: 'flex', gap: 10 }}>
                             <button type="button" onClick={() => setAddTimeModal(null)} style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#132A42', border: 'none', color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
-                            <button type="button" onClick={submitAddTimeModal} disabled={playerActionLoading} style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#0C55C0', border: 'none', color: '#F2F7FF', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>Add Time</button>
+                            <button type="button" onClick={submitAddTimeModal} disabled={playerActionLoading} style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#1054AE', border: 'none', color: '#F2F7FF', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>Add Time</button>
                         </div>
                     </div>
                 </div>
@@ -498,19 +586,29 @@ export default function TableTabletModals({
                                                         onClick={async () => {
                                                             haptic();
                                                             if (crossTableMoveFor.isTourn && crossTableMoveFor.entryId && crossTableMoveFor.tournId) {
-                                                                await moveTournamentPlayer(crossTableMoveFor.tournId, crossTableMoveFor.entryId, targetNum, s, crossTableMoveFor.player_name);
+                                                                const fromTable = crossTableMoveFor.fromTable ?? crossTableMoveFor.tableNumber;
+                                                                const fromSeat = crossTableMoveFor.fromSeat ?? crossTableMoveFor.seat?.number;
+                                                                await moveTournamentPlayer(
+                                                                    crossTableMoveFor.tournId,
+                                                                    crossTableMoveFor.entryId,
+                                                                    targetNum,
+                                                                    s,
+                                                                    crossTableMoveFor.player_name,
+                                                                    fromTable,
+                                                                    fromSeat
+                                                                );
                                                             } else {
                                                                 const json = await callSessionAction(crossTableMoveFor.tableNumber, crossTableMoveFor.seat.number, 'move', { target_table: targetNum, target_seat: s });
                                                                 if (json.success) {
                                                                     setToast({ type: 'success', text: `${crossTableMoveFor.player_name} Moved To Table ${targetNum} Seat ${s}` });
                                                                     fetchAll();
                                                                 } else {
-                                                                    setToast({ type: 'error', text: json.error || 'Move Failed' });
+                                                                    setToast({ type: 'error', text: apiError(json, 'Move Failed') });
                                                                 }
                                                             }
                                                             setCrossTableMoveFor(null);
                                                         }}
-                                                        style={{ padding: '10px 0', borderRadius: 8, background: '#0C55C0', border: 'none', color: '#F2F7FF', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
+                                                        style={{ padding: '10px 0', borderRadius: 8, background: '#1054AE', border: 'none', color: '#F2F7FF', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
                                                     >
                                                         S{s}
                                                     </button>
@@ -560,7 +658,7 @@ export default function TableTabletModals({
                                 type="button"
                                 onClick={submitTrayHighHand}
                                 disabled={hhBusy || !hhPlayerName.trim() || !hhDescription.trim()}
-                                style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#0C55C0', border: 'none', color: '#F2F7FF', fontSize: 14, fontWeight: 700, cursor: 'pointer', opacity: (hhBusy || !hhPlayerName.trim() || !hhDescription.trim()) ? 0.5 : 1 }}
+                                style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#1054AE', border: 'none', color: '#F2F7FF', fontSize: 14, fontWeight: 700, cursor: 'pointer', opacity: (hhBusy || !hhPlayerName.trim() || !hhDescription.trim()) ? 0.5 : 1 }}
                             >
                                 {hhBusy ? 'Sending...' : 'Submit Alert'}
                             </button>
@@ -641,7 +739,7 @@ export default function TableTabletModals({
                                         <button
                                             type="button"
                                             onClick={startDealerCamera}
-                                            style={{ padding: '10px 24px', background: '#0C55C0', color: '#F2F7FF', border: 'none', borderRadius: 10, cursor: 'pointer', fontWeight: 700, fontSize: 14, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                                            style={{ padding: '10px 24px', background: '#1054AE', color: '#F2F7FF', border: 'none', borderRadius: 10, cursor: 'pointer', fontWeight: 700, fontSize: 14, display: 'inline-flex', alignItems: 'center', gap: 6 }}
                                         >
                                             <Camera size={16} /> Open Scanner
                                         </button>
@@ -655,17 +753,17 @@ export default function TableTabletModals({
                                             type="text"
                                             value={manualDealerCode}
                                             onChange={e => setManualDealerCode(e.target.value)}
-                                            onKeyDown={e => { if (e.key === 'Enter' && manualDealerCode.trim()) handleDealerScan(manualDealerCode.trim()); }}
+                                            onKeyDown={e => { if (e.key === 'Enter' && !dealerScanSubmitting && manualDealerCode.trim()) handleDealerScan(manualDealerCode.trim()); }}
                                             placeholder="Employee Code Or QR..."
                                             style={{ flex: 1, padding: '10px 12px', borderRadius: 8, background: '#040D18', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 13 }}
                                         />
                                         <button
                                             type="button"
-                                            disabled={!manualDealerCode.trim()}
-                                            onClick={() => { if (manualDealerCode.trim()) handleDealerScan(manualDealerCode.trim()); }}
-                                            style={{ padding: '10px 14px', borderRadius: 8, background: '#0C55C0', border: 'none', color: '#F2F7FF', fontSize: 13, fontWeight: 700, cursor: 'pointer', opacity: !manualDealerCode.trim() ? 0.5 : 1 }}
+                                            disabled={dealerScanSubmitting || !manualDealerCode.trim()}
+                                            onClick={() => { if (!dealerScanSubmitting && manualDealerCode.trim()) handleDealerScan(manualDealerCode.trim()); }}
+                                            style={{ padding: '10px 14px', borderRadius: 8, background: '#1054AE', border: 'none', color: '#F2F7FF', fontSize: 13, fontWeight: 700, cursor: (dealerScanSubmitting || !manualDealerCode.trim()) ? 'not-allowed' : 'pointer', opacity: (dealerScanSubmitting || !manualDealerCode.trim()) ? 0.5 : 1 }}
                                         >
-                                            Assign
+                                            {dealerScanSubmitting ? 'Assigning...' : 'Assign'}
                                         </button>
                                     </div>
                                 </div>
@@ -712,7 +810,7 @@ export default function TableTabletModals({
                             </div>
                             <h3 style={{ margin: 0, fontSize: 20, fontWeight: 800, color: '#F2F7FF' }}>Unlock Tablet</h3>
                             <p style={{ margin: '6px 0 0', fontSize: 13, color: '#9FB3C8' }}>
-                                Enter Manager Or Owner PIN To Unlock
+                                Enter Owner, Manager, Or Admin PIN To Unlock
                             </p>
                         </div>
 
