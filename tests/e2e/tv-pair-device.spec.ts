@@ -356,7 +356,7 @@ test('revoked TV credential clears itself and returns the wall TV to /commander/
 
   await expect(tvPage).toHaveURL(/\/commander\/displays\/pair\?unpaired=1&venue=101/, { timeout: 15000 });
   await expect(tvPage.getByTestId('tv-pair-code')).toHaveText('K7M-4P2', { timeout: 15000 });
-  await expect(tvPage.getByRole('alert')).toContainText('This TV Was Unpaired By Staff');
+  await expect(tvPage.locator('[role="alert"]:not(#__next-route-announcer__)')).toContainText('This TV Was Unpaired By Staff');
 
   const cleared = await tvPage.evaluate(() => JSON.parse(localStorage.getItem('commander_tv_credential_v1') || '{}'));
   expect(cleared?.byId?.['tv-101-revoked']).toBeUndefined();
