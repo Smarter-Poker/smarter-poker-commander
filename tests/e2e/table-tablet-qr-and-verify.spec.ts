@@ -169,7 +169,6 @@ async function setupTabletRoom(context: BrowserContext, baseURL: string | undefi
         json: {
           success: true,
           data,
-          ...(data && typeof data === 'object' && !Array.isArray(data) ? data : {}),
         },
       });
 
@@ -315,7 +314,15 @@ async function setupTabletRoom(context: BrowserContext, baseURL: string | undefi
 
     // GET /api/commander/dealer/tablet-data
     if (method === 'GET' && path === '/dealer/tablet-data') {
-      const tNum = Number(url.searchParams.get('table') || '4');
+      const rawTable = url.searchParams.get('table');
+      if (!rawTable || !Number.isInteger(Number(rawTable)) || Number(rawTable) < 1) {
+        return route.fulfill({
+          status: 400,
+          headers,
+          json: { success: false, error: { code: 'VALIDATION_ERROR', message: 'Table Parameter Is Required' } },
+        });
+      }
+      const tNum = Number(rawTable);
       if (tNum === 2) {
         return ok({
           venue_name: 'Commander Verify Club',

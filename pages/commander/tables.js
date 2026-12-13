@@ -774,7 +774,7 @@ export default function CommanderTablesPage() {
                               </div>
 
                               {/* ── Oval Table Visualization (cropped viewport) ── */}
-                              <div style={clubArenaRoomStyle({ position: 'relative', width: '100%', paddingBottom: '64%', overflow: 'hidden' })}>
+                              <div data-dark-surface="" style={clubArenaRoomStyle({ position: 'relative', width: '100%', paddingBottom: '64%', overflow: 'hidden' })}>
                                 <div className={SEAT_BOX_CLASS} style={{ ...SEAT_BOX_STYLE, position: 'absolute', top: 0, left: 0, right: 0, aspectRatio: '1 / 1', marginTop: '-18%' }}>
                                   <ClubArenaTableFelt />
 
@@ -830,33 +830,33 @@ export default function CommanderTablesPage() {
 
                                     // Fixed P0-11 Timer computation (works for both time-billing and rake venues)
                                     let timerText = null;
-                                    let timerColor = '#1054AE';
+                                    let timerColor = '#93C5FD';
                                     if (isOccupied && seat.taken) {
                                       if (sessStatus === 'meal_break') {
                                         timerText = 'MEAL';
-                                        timerColor = '#1054AE';
+                                        timerColor = '#E2EDF8';
                                       } else if (sessStatus === 'paused') {
                                         timerText = 'PAUSED';
-                                        timerColor = '#1054AE';
+                                        timerColor = '#E2EDF8';
                                       } else if (seat.taken.time_remaining != null && !seat.taken.is_tournament && !isTournamentTable) {
                                         const rem = Math.max(0, (seat.taken.time_remaining || 0) - deltaSec);
                                         const mins = Math.floor(rem / 60);
                                         const secs = rem % 60;
                                         timerText = rem <= 0 ? 'EXPIRED' : `${mins}:${String(secs).padStart(2, '0')}`;
-                                        timerColor = rem <= 0 ? '#EF4444' : rem <= 300 ? '#EF4444' : rem <= 900 ? '#1054AE' : '#1054AE';
+                                        timerColor = rem <= 0 ? '#EF4444' : rem <= 300 ? '#EF4444' : rem <= 900 ? '#E2EDF8' : '#93C5FD';
                                       } else if (seat.taken.started_at && nowMs) {
                                         const elapsed = Math.max(0, Math.floor((nowMs - new Date(seat.taken.started_at).getTime()) / 1000));
                                         const hrs = Math.floor(elapsed / 3600);
                                         const mins = Math.floor((elapsed % 3600) / 60);
                                         timerText = `${hrs}:${String(mins).padStart(2, '0')}`;
-                                        timerColor = '#1054AE';
+                                        timerColor = '#93C5FD';
                                       }
                                       if (missedCount > 0) {
                                         timerText = timerText ? `${timerText} · MB${missedCount}` : `MB${missedCount}`;
                                       }
                                     } else if (held) {
                                       timerText = 'HELD';
-                                      timerColor = '#1054AE';
+                                      timerColor = '#E2EDF8';
                                     }
 
                                     const seatBorder = isOccupied

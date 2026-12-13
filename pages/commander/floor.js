@@ -91,13 +91,13 @@ const STATUS_CONFIG = {
 };
 
 const GAME_COLORS = {
-  NLH: '#1054AE',
-  PLO: '#1054AE',
-  PLO5: '#1054AE',
-  MIXED: '#1054AE',
-  TOURNAMENT: '#1054AE',
+  NLH: '#93C5FD',
+  PLO: '#93C5FD',
+  PLO5: '#93C5FD',
+  MIXED: '#93C5FD',
+  TOURNAMENT: '#93C5FD',
   OMAHA: '#EF4444',
-  NLO: '#1054AE',
+  NLO: '#93C5FD',
 };
 
 const TABLE_WIDTH = 166;
@@ -1985,6 +1985,7 @@ export default function FloorMap() {
                     {/* Table oval */}
                     <div
                       data-floor-table-face=""
+                      data-dark-surface=""
                       style={{
                         width: '100%', height: '100%',
                         borderRadius: '50%',
@@ -2134,7 +2135,7 @@ export default function FloorMap() {
                       <div style={{
                         position: 'absolute', top: -8, left: -8,
                         width: 22, height: 22, borderRadius: 11,
-                        background: '#1054AE', color: '#040D18',
+                        background: '#1054AE', color: '#FFFFFF',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
                         zIndex: 15, boxShadow: '0 2px 6px rgba(0,0,0,0.5)',
                       }}>

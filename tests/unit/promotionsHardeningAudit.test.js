@@ -4,7 +4,7 @@
  * Covers all 15 permanent root-cause fixes across Promotions Compliance,
  * Jackpots, W-2G, Close-Day Tie-Out, Role Matrix Parity, and Domain A hardening.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
@@ -136,11 +136,17 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 // ============================================================================
 // 1. Reserve-Pool Payout Cage Tie-Out
 // ============================================================================
 describe('1. Reserve-pool payout writes cage row and ties out to zero variance', () => {
   it('calls recordPromoPayout on jackpot-ledger payout and produces cage_tie_out_variance === 0', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-12T18:00:00Z'));
     const todayKey = businessDateKey(new Date(), 'America/Chicago', 0);
     const db = seed({
       commander_venue_settings: [{

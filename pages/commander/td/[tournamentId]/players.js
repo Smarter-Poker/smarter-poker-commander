@@ -19,6 +19,7 @@ import {
   buildBuyinReceiptsHtml,
   buildSeatChangeCardsHtml,
   buildThermalReceiptsForJob,
+  formatSeatAssignmentSlip,
   autoPrintReceipt,
   autoPrintSeatChangeCards,
 } from '../../../../src/lib/commander/receiptTemplates';
@@ -280,6 +281,8 @@ export default function TDPlayers() {
       if (!isLiveSeatedStatus(p.status)) return false;
     } else if (filter === 'pending_verify') {
       if (!p.pending_verification) return false;
+    } else if (filter === 'alternate') {
+      if (p.status !== 'alternate' && p.status !== 'waitlist') return false;
     } else if (filter !== 'all' && p.status !== filter) {
       return false;
     }
@@ -287,7 +290,9 @@ export default function TDPlayers() {
     return true;
   }).sort((a, b) => {
     // Alternates are a queue, not a name list: first registered is next up.
-    if (a.status === 'alternate' && b.status === 'alternate') {
+    const aAlt = a.status === 'alternate' || a.status === 'waitlist';
+    const bAlt = b.status === 'alternate' || b.status === 'waitlist';
+    if (aAlt && bAlt) {
       return (a.queue_position || 9999) - (b.queue_position || 9999);
     }
     // Bagged players are read as a chip-count sheet, biggest stack first,
@@ -579,8 +584,11 @@ export default function TDPlayers() {
         const d = apiData(json);
         const seat = d.seat_assignment;
         const entry = d.entry || {};
+        const resolvedVenueName = floor?.tournament?.venue_name || floor?.venue?.name || club?.name || 'Poker Room';
         const reentryReceipt = {
           copyLabel: 'PLAYER COPY',
+          venue_name: resolvedVenueName,
+          venueName: resolvedVenueName,
           tournament_name: floor?.tournament?.name || 'Tournament',
           player_name: player.player_name || 'Player',
           player_id: player.user_id || '',
@@ -631,11 +639,33 @@ export default function TDPlayers() {
     }
   };
 
-  // Reprint / queue thermal seat card for an active seated player
+  // Reprint / queue thermal seat ticket for an active seated player
   const performPrintSeatCard = async (player) => {
     setActionLoading('print-seat');
     try {
+      const resolvedVenueName = floor?.tournament?.venue_name || floor?.venue?.name || club?.name || 'Poker Room';
+      const slip = formatSeatAssignmentSlip({
+        venueName: resolvedVenueName,
+        tournamentName: floor?.tournament?.name || 'Tournament',
+        playerName: player.player_name || 'Player',
+        tableNumber: player.table_number || '',
+        seatNumber: player.seat_number || '',
+        startingChips: player.current_chips ?? floor?.tournament?.starting_chips ?? null,
+        buyinAmount: (Number(floor?.tournament?.buyin_amount) || 0) + (Number(floor?.tournament?.buyin_fee) || 0),
+        qrCode: player.qr_code || player.entry_id || '',
+        registeredAt: player.registered_at || new Date().toISOString(),
+      });
+      const localRes = await autoPrintReceipt({
+        html: slip.html,
+        thermalReceipts: slip.thermalReceipts,
+        title: slip.title || `Seat Ticket, ${player.player_name}`,
+      });
+      if (localRes.printed) {
+        setToast({ type: 'success', text: `Seat Ticket Auto-Printed For ${player.player_name}.` });
+        return;
+      }
       const receipts = [{
+        venue_name: resolvedVenueName,
         tournament_name: floor?.tournament?.name || 'Tournament',
         buyin_amount: floor?.tournament?.buyin_amount ?? null,
         player_name: player.player_name || 'Player',
@@ -646,17 +676,6 @@ export default function TDPlayers() {
         chips: player.current_chips ?? null,
         timestamp: new Date().toISOString()
       }];
-      const html = buildSeatChangeCardsHtml(receipts, { title: `Seat Card, ${player.player_name}` });
-      const thermalReceipts = buildThermalReceiptsForJob({ job_type: 'seat_change', payload: { receipts } });
-      const localRes = await autoPrintReceipt({
-        html,
-        thermalReceipts,
-        title: `Seat Card, ${player.player_name}`
-      });
-      if (localRes.printed) {
-        setToast({ type: 'success', text: `Seat Card Auto-Printed For ${player.player_name}.` });
-        return;
-      }
       const res = await safety.write('/api/commander/print-jobs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1612,7 +1631,7 @@ export default function TDPlayers() {
           background: toast.type === 'success' ? '#1054AE'
             : toast.type === 'warning' ? '#1054AE'
               : '#EF4444',
-          color: toast.type === 'warning' ? '#040D18' : '#fff', fontSize: 13, fontWeight: 600,
+          color: '#FFFFFF', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,
           animation: 'slideUp 0.3s ease',
@@ -1620,7 +1639,7 @@ export default function TDPlayers() {
         }}>
           <span>{toast.text}</span>
           <button onClick={() => setToast(null)} style={{
-            background: 'none', border: 'none', color: toast.type === 'warning' ? '#040D18' : '#fff',
+            background: 'none', border: 'none', color: '#FFFFFF',
             cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
           }}>×</button>
         </div>

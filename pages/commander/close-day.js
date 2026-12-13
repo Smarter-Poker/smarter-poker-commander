@@ -593,14 +593,22 @@ export default function CloseDay() {
   useEffect(() => {
     if (step !== 3) return undefined;
     const onKeyDown = (e) => {
-      if (showReopenModal) return;
+      if (showReopenModal || showVaultMarkersDrawer || showAdjustmentPanel || showHistory) return;
+      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+      const targetEl = e?.target || activeEl;
+      if (
+        (activeEl && (['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName) || activeEl.isContentEditable))
+        || (targetEl && (['INPUT', 'TEXTAREA', 'SELECT'].includes(targetEl.tagName) || targetEl.isContentEditable))
+      ) {
+        return;
+      }
       if (e.key >= '0' && e.key <= '9') { e.preventDefault(); setPinError(''); setPin((prev) => (prev.length < 4 ? prev + e.key : prev)); }
       else if (e.key === 'Backspace') { e.preventDefault(); setPinError(''); setPin((prev) => prev.slice(0, -1)); }
       else if (e.key === 'Enter' && pin.length === 4 && !verifying && !(checklistBlocking > 0)) { e.preventDefault(); submitClose(); }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [step, pin, verifying, checklistBlocking, showReopenModal, submitClose]);
+  }, [step, pin, verifying, checklistBlocking, showReopenModal, showVaultMarkersDrawer, showAdjustmentPanel, showHistory, submitClose]);
 
   const printZReport = (record = null) => {
     const html = buildZReportHtml({

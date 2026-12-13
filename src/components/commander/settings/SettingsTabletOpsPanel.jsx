@@ -7,7 +7,7 @@
  * which atomically patches ONLY the `tablet_ops` key via fn_commander_desk_patch
  * and preserves every sibling key in `desk_customization`.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Loader2, RotateCcw, Save } from 'lucide-react';
 import { SatinButton, SatinChip } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -57,6 +57,8 @@ export default function SettingsTabletOpsPanel({
   canManageSettings = true,
   settingsLoaded = true,
   onSaved = null,
+  onDirtyChange = null,
+  onLocalSave = null,
 }) {
   const [ops, setOps] = useState(() => normalizeTabletOpsConfig(initialTabletOps));
   const [savedOps, setSavedOps] = useState(() => normalizeTabletOpsConfig(initialTabletOps));
@@ -65,11 +67,24 @@ export default function SettingsTabletOpsPanel({
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
+  const isDirty = JSON.stringify(ops) !== JSON.stringify(savedOps);
+  const isDirtyRef = useRef(false);
+  isDirtyRef.current = isDirty;
+
+  useEffect(() => {
+    if (typeof onDirtyChange === 'function') onDirtyChange(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => () => {
+    if (typeof onDirtyChange === 'function') onDirtyChange(false);
+  }, [onDirtyChange]);
+
   useEffect(() => {
     if (initialTabletOps === undefined || initialTabletOps === null) return;
     const normalized = normalizeTabletOpsConfig(initialTabletOps);
-    setOps(normalized);
     setSavedOps(normalized);
+    if (isDirtyRef.current) return;
+    setOps(normalized);
     setUnverifiedDraft(String(normalized.unverified_alert_minutes));
     setDimDraft(String(normalized.idle_tablet_dim_minutes));
   }, [initialTabletOps]);
@@ -80,7 +95,6 @@ export default function SettingsTabletOpsPanel({
   const dimInvalid = dimDraft.trim() === '' || !Number.isInteger(dimNum) || dimNum < 5 || dimNum > 120;
   const hasValidationError = unverifiedInvalid || dimInvalid;
 
-  const isDirty = JSON.stringify(ops) !== JSON.stringify(savedOps);
   const disabled = controlsDisabled || !settingsLoaded || !canManageSettings || saving;
 
   const updateField = useCallback((key, value) => {
@@ -128,13 +142,14 @@ export default function SettingsTabletOpsPanel({
       setUnverifiedDraft(String(persisted.unverified_alert_minutes));
       setDimDraft(String(persisted.idle_tablet_dim_minutes));
       setFeedback({ tone: 'ok', text: 'Table Tablet Operations Settings Saved' });
+      if (typeof onLocalSave === 'function') onLocalSave(persisted);
       if (typeof onSaved === 'function') onSaved(persisted);
     } catch {
       setFeedback({ tone: 'error', text: 'Network Error Saving Table Tablet Settings' });
     } finally {
       setSaving(false);
     }
-  }, [disabled, hasValidationError, isDirty, ops, unverifiedNum, dimNum, onSaved]);
+  }, [disabled, hasValidationError, isDirty, ops, unverifiedNum, dimNum, onLocalSave, onSaved]);
 
   return (
     <section id="tablet-ops" className="cmd-panel scroll-mt-40" aria-labelledby="tablet-ops-heading">

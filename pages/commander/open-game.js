@@ -373,9 +373,16 @@ export default function OpenGame() {
     });
   }, [activeGames, allTables, selectedGame, stakes]);
 
+  const resolveTableSeatCount = (tbl, fallback = 9) => {
+    const maxSeats = Number(tbl?.max_seats);
+    if (Number.isInteger(maxSeats) && maxSeats > 0) return maxSeats;
+    if (typeof tbl?.seats === 'number' && Number.isInteger(tbl.seats) && tbl.seats > 0) return tbl.seats;
+    if (Array.isArray(tbl?.seats) && tbl.seats.length > 0) return tbl.seats.length;
+    return fallback;
+  };
   const matchedCatalogEntry = selectedGame && catalog.find(c =>
     normalizeCode(c.short_code) === normalizeCode(selectedGame.type) && normalizeStakesKey(c.stakes) === normalizeStakesKey(stakes));
-  const gameSeatLimit = Math.min(10, selectedTable?.max_seats || selectedTable?.seats || 9,
+  const gameSeatLimit = Math.min(10, resolveTableSeatCount(selectedTable, 9),
     appliedPresetMeta?.max_players || matchedCatalogEntry?.max_players || selectedGame?.max_players || 10);
 
   // Matching waitlist players for Step 3 (normalized game_type + stakes)
@@ -395,7 +402,7 @@ export default function OpenGame() {
   const reviewGame = () => {
     const parent = matchingActiveGames.find(game => !game.is_must_move) || matchingActiveGames[0];
     setParentGameId(parent?.id || '');
-    setLinkMustMove(Boolean(parent) && (appliedPresetMeta ? Boolean(appliedPresetMeta.is_must_move || parent) : true));
+    setLinkMustMove(Boolean(parent) && (appliedPresetMeta ? Boolean(appliedPresetMeta.is_must_move) : true));
     const defaultCount = Math.min(10, Math.max(1, gameSeatLimit));
     setNotifyTopCount(defaultCount);
     const shouldNotify = openedFromWaitlist || matchingWaitlist.length > 0;
@@ -526,30 +533,32 @@ export default function OpenGame() {
     setShowSavePresetForm(true);
   };
 
-  const handleSavePreset = async (e) => {
-    e.preventDefault();
-    if (savingPreset || !selectedGame || !stakes || !venueId) return;
-    const cleanName = presetName.trim();
+  const handleSavePreset = async (e, overridePayload = null) => {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    if (savingPreset || !venueId) return;
+    if (!overridePayload && (!selectedGame || !stakes)) return;
+    const cleanName = String(overridePayload?.name ?? presetName).trim();
     if (!cleanName) {
       setToast({ type: 'error', text: 'Enter A Preset Name Before Saving' });
       return;
     }
+    const payload = overridePayload || {
+      venue_id: venueId,
+      kind: 'open_game',
+      name: cleanName,
+      game_type: selectedGame.type,
+      stakes,
+      min_buyin: presetMinBuyin === '' ? null : Number(presetMinBuyin),
+      max_buyin: presetMaxBuyin === '' ? null : Number(presetMaxBuyin),
+      max_players: Number(presetMaxPlayers) || 9,
+      is_must_move: Boolean(presetMustMove),
+    };
     setSavingPreset(true);
     try {
       const res = await commanderFetch('/api/commander/floor/presets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          venue_id: venueId,
-          kind: 'open_game',
-          name: cleanName,
-          game_type: selectedGame.type,
-          stakes,
-          min_buyin: presetMinBuyin === '' ? null : Number(presetMinBuyin),
-          max_buyin: presetMaxBuyin === '' ? null : Number(presetMaxBuyin),
-          max_players: Number(presetMaxPlayers) || 9,
-          is_must_move: Boolean(presetMustMove),
-        }),
+        body: JSON.stringify(payload),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
@@ -565,7 +574,7 @@ export default function OpenGame() {
         writeRecovery.recordInterrupted({
           actionLabel: `Save Preset ${cleanName}`,
           operationKey: `preset-save:${venueId}:${cleanName}`,
-          meta: { kind: 'save_preset' },
+          meta: { kind: 'save_preset', payload },
         });
       } else {
         setToast({ type: 'error', text: 'Could Not Save Game Preset. Please Try Again.' });
@@ -677,7 +686,7 @@ export default function OpenGame() {
       }
       if (matchedTable) {
         setSelectedTable(matchedTable);
-        const cap = Math.min(10, Math.max(1, matchedTable.max_seats || matchedTable.seats || resolvedGame.max_players || 9));
+        const cap = Math.min(10, Math.max(1, resolveTableSeatCount(matchedTable, resolvedGame.max_players || 9)));
         setNotifyTopCount(cap);
         const matchingIds = allWaitlist
           .filter((w) => normalizeCode(w.game_type) === code && normalizeStakesKey(w.stakes) === normalizeStakesKey(resolvedStakes))
@@ -876,6 +885,8 @@ export default function OpenGame() {
               writeRecovery.clear();
               if (st?.meta?.kind === 'open') {
                 openTable({ callSelectedPlayers: Boolean(st.meta.callSelectedPlayers) });
+              } else if (st?.meta?.kind === 'save_preset') {
+                handleSavePreset(null, st.meta.payload || null);
               } else {
                 fetchRoomState();
               }
@@ -1264,7 +1275,7 @@ export default function OpenGame() {
                           <p className="text-lg font-bold text-white">Table {tNum}</p>
                           <p className="text-xs text-[#BDD0E2]">
                             {t.table_name && t.table_name !== `Table ${tNum}` ? `${t.table_name} · ` : ''}
-                            {t.max_seats || t.seats || 9} Seats
+                            {resolveTableSeatCount(t, 9)} Seats
                           </p>
                         </div>
                         {isSelected && <Check className="w-6 h-6 text-[#F2F7FF]" />}
