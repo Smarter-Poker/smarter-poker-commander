@@ -18,7 +18,14 @@ import {
   DESK_VERSION_COLUMNS,
   DESK_CONFLICT_BODY,
   patchDeskKeyIfUnchanged,
+  setDeskKey,
 } from '../../../src/lib/commander/deskCustomizationWrite';
+import {
+  mergeDailySlideImpressions,
+  mergeZoneSlideImpressions,
+  localDateKey,
+} from '../../../src/lib/commander/tvSlides';
+import { normalizeTvZone } from '../../../src/lib/commander/tvZones';
 
 let _supabase = null;
 function getSupabase() {
@@ -115,9 +122,10 @@ export default async function handler(req, res) {
 
       const prevCount = Math.max(0, Math.floor(Number(slides[idx].impressions) || 0));
       const nextCount = Math.min(100_000_000, prevCount + delta);
+      const nowIso = new Date().toISOString();
       const nextSlides = slides.map((s, i) => (
         i === idx
-          ? { ...s, impressions: nextCount, last_impression_at: new Date().toISOString() }
+          ? { ...s, impressions: nextCount, last_impression_at: nowIso }
           : s
       ));
 
@@ -137,6 +145,29 @@ export default async function handler(req, res) {
         console.warn('[displays/impressions] save error:', result.error.message || result.error);
         return res.status(500).json({ success: false, error: 'Failed To Record Slide Impression' });
       }
+
+      // Phase F: merge rolling 60-day daily & zone proof-of-play buckets (non-fatal)
+      try {
+        const prevAnalytics = desk.tc_config?.slide_analytics && typeof desk.tc_config.slide_analytics === 'object'
+          ? desk.tc_config.slide_analytics
+          : {};
+        const cleanZone = normalizeTvZone(body.zone) || 'unassigned';
+        const deltaMap = { [slideId]: delta };
+        const nextAnalytics = {
+          daily: mergeDailySlideImpressions(prevAnalytics.daily, deltaMap, localDateKey(nowIso), 60),
+          by_zone: mergeZoneSlideImpressions(prevAnalytics.by_zone, deltaMap, cleanZone),
+          updated_at: nowIso,
+        };
+        const { error: anaErr } = await setDeskKey(supabase, {
+          venueId,
+          path: ['tc_config', 'slide_analytics'],
+          value: nextAnalytics,
+          updatedBy,
+        });
+        if (anaErr) {
+          console.warn('[displays/impressions] analytics merge warning:', anaErr.message || anaErr);
+        }
+      } catch { /* non-fatal */ }
 
       return res.status(200).json({
         success: true,

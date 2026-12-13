@@ -590,6 +590,7 @@ export default async function handler(req, res) {
         ...(body.auto_bbj_takeover !== undefined ? { auto_bbj_takeover: Boolean(body.auto_bbj_takeover) } : {}),
         ...(body.auto_tournament_takeover !== undefined ? { auto_tournament_takeover: Boolean(body.auto_tournament_takeover) } : {}),
         ...(body.auto_new_game_takeover !== undefined ? { auto_new_game_takeover: Boolean(body.auto_new_game_takeover) } : {}),
+        ...(body.low_bandwidth_mode !== undefined ? { low_bandwidth_mode: Boolean(body.low_bandwidth_mode) } : {}),
         high_hand_takeover_zone: zoneInput || '',
       });
       const { error: saveErr } = await setDeskKey(supabase, {

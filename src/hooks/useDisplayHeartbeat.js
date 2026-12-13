@@ -307,6 +307,7 @@ export default function useDisplayHeartbeat({
     !disabled && !isPreview && queryDeviceId ? getCachedDeviceConfig(queryDeviceId) : null
   ));
   const [credentialRevoked, setCredentialRevoked] = useState(false);
+  const lowBandwidthMode = Boolean(deviceConfig?.low_bandwidth_mode || deviceConfig?.config?.low_bandwidth_mode);
   const onConfigRef = useRef(onConfig);
   onConfigRef.current = onConfig;
   const deviceConfigRef = useRef(null);
@@ -420,7 +421,17 @@ export default function useDisplayHeartbeat({
     window.location.reload();
   }, []);
 
-  // 45s heartbeat + remote /config polling
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.__commanderLowBandwidth = lowBandwidthMode;
+      if (document?.documentElement?.dataset) {
+        document.documentElement.dataset.tvLowBandwidth = lowBandwidthMode ? '1' : '0';
+      }
+    } catch { /* ignore */ }
+  }, [lowBandwidthMode]);
+
+  // 45s heartbeat + remote /config polling (135s in Low-Bandwidth / Cellular Failover mode)
   useEffect(() => {
     if (disabled || isPreview || !deviceId) return undefined;
 
@@ -702,7 +713,8 @@ export default function useDisplayHeartbeat({
 
     syncNowRef.current = syncDevice;
     syncDevice();
-    const timer = setInterval(syncDevice, HEARTBEAT_INTERVAL_MS);
+    const intervalMs = lowBandwidthMode ? HEARTBEAT_INTERVAL_MS * 3 : HEARTBEAT_INTERVAL_MS;
+    const timer = setInterval(syncDevice, intervalMs);
 
     return () => {
       cancelled = true;
@@ -714,7 +726,7 @@ export default function useDisplayHeartbeat({
         forceReloadRetryRef.current = null;
       }
     };
-  }, [disabled, deviceId, effectiveVenueId, currentScreen, tournamentId, screenReady, isPreview, router, scheduleForceReload, executeHardRepair]);
+  }, [disabled, deviceId, effectiveVenueId, currentScreen, tournamentId, screenReady, isPreview, lowBandwidthMode, router, scheduleForceReload, executeHardRepair]);
 
   // React immediately (<1s) to remote config, identify, calibrate, test_audio, hard_repair, or force_reload broadcast signals
   useTvRealtime(effectiveVenueId, (batch) => {

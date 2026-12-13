@@ -17,6 +17,112 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { readVenueAdjustmentsDelta } from '../../../src/lib/commander/accountingPeriodLock';
 import { roundMoney } from '../../../src/lib/commander/cageReport';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
+import { isTvDevice } from '../../../src/lib/commander/tvSchedule';
+import { classifyTvHealth } from '../../../src/lib/commander/displayPrefs';
+
+const TV_HEARTBEAT_STALE_MS = 2 * 60 * 1000;
+
+async function buildTvFleetDigest(supabase, venueId) {
+  try {
+    const [dispRes, setRes] = await Promise.all([
+      supabase
+        .from('commander_table_displays')
+        .select('device_id, device_name, device_type, is_online, last_heartbeat, config')
+        .eq('venue_id', venueId)
+        .limit(200),
+      supabase
+        .from('commander_venue_settings')
+        .select('desk_customization')
+        .eq('venue_id', venueId)
+        .maybeSingle(),
+    ]);
+    if (dispRes?.error) {
+      console.warn('[reports/summary] tv fleet digest read warning:', dispRes.error.message || dispRes.error);
+      return null;
+    }
+    if (setRes?.error) {
+      console.warn('[reports/summary] tv slides digest read warning:', setRes.error.message || setRes.error);
+    }
+    const rows = Array.isArray(dispRes?.data) ? dispRes.data : [];
+    const tvs = rows.filter((d) => !isInternalPairingRow(d) && isTvDevice(d));
+    const nowMs = Date.now();
+    let onlineTvs = 0;
+    let offlineTvs = 0;
+    let degradedTvs = 0;
+    let hdmiOffTvs = 0;
+    let uptimeSum = 0;
+    let uptimeSamples = 0;
+    let totalDrops7d = 0;
+    const impressionsBySlide = {};
+    let totalSponsorImpressions = 0;
+
+    for (const dev of tvs) {
+      const hbMs = dev.last_heartbeat ? Date.parse(dev.last_heartbeat) : NaN;
+      const freshOnline = dev.is_online === true && Number.isFinite(hbMs) && (nowMs - hbMs) <= TV_HEARTBEAT_STALE_MS;
+      const health = classifyTvHealth({ ...dev, is_online: freshOnline });
+      const tele = dev.config?.telemetry && typeof dev.config.telemetry === 'object' ? dev.config.telemetry : {};
+      if (freshOnline) {
+        onlineTvs += 1;
+        if (health.status === 'degraded') degradedTvs += 1;
+        if (tele.hdmi_connected === false) hdmiOffTvs += 1;
+      } else {
+        offlineTvs += 1;
+      }
+      if (Number.isFinite(Number(tele.uptime_pct))) {
+        uptimeSum += Number(tele.uptime_pct);
+        uptimeSamples += 1;
+      }
+      if (Number.isFinite(Number(tele.disconnect_count_7d))) {
+        totalDrops7d += Math.max(0, Math.round(Number(tele.disconnect_count_7d)));
+      }
+      const counts = dev.config?.slide_impressions;
+      if (counts && typeof counts === 'object') {
+        for (const [sid, val] of Object.entries(counts)) {
+          const n = Number(val);
+          if (Number.isFinite(n) && n > 0) {
+            const add = Math.round(n);
+            impressionsBySlide[sid] = (impressionsBySlide[sid] || 0) + add;
+            totalSponsorImpressions += add;
+          }
+        }
+      }
+    }
+
+    const desk = setRes?.data?.desk_customization && typeof setRes.data.desk_customization === 'object'
+      ? setRes.data.desk_customization
+      : {};
+    const slides = Array.isArray(desk.display_slides)
+      ? desk.display_slides
+      : (Array.isArray(desk.tc_config?.sponsor_slides) ? desk.tc_config.sponsor_slides : []);
+    let topSlideTitle = '';
+    let topSlideCount = 0;
+    for (const s of slides) {
+      const sid = String(s?.id || '');
+      const cnt = Math.max(Number(impressionsBySlide[sid]) || 0, Number(s?.impressions) || 0);
+      if (cnt > topSlideCount) {
+        topSlideCount = cnt;
+        topSlideTitle = String(s?.title || sid);
+      }
+    }
+
+    return {
+      total_tvs: tvs.length,
+      online_tvs: onlineTvs,
+      offline_tvs: offlineTvs,
+      degraded_tvs: degradedTvs,
+      hdmi_off_tvs: hdmiOffTvs,
+      avg_uptime_pct: uptimeSamples > 0 ? Math.round((uptimeSum / uptimeSamples) * 10) / 10 : null,
+      total_drops_7d: totalDrops7d,
+      total_sponsor_impressions: totalSponsorImpressions,
+      top_slide_title: topSlideTitle || null,
+      top_slide_impressions: topSlideCount,
+    };
+  } catch (err) {
+    console.warn('[reports/summary] tv fleet digest non-fatal warning:', err?.message || err);
+    return null;
+  }
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -107,11 +213,12 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Invalid Date Range' });
     }
 
-    const [current, prev, currentAdjustments, prevAdjustments] = await Promise.all([
+    const [current, prev, currentAdjustments, prevAdjustments, tvFleetDigest] = await Promise.all([
       computePeriodMetrics(getSupabase(), venueId, currentWindow.start, currentWindow.end),
       computePeriodMetrics(getSupabase(), venueId, prevWindow.start, prevWindow.end),
       readVenueAdjustmentsDelta(getSupabase(), venueId, keys.startKey, keys.endKey),
       readVenueAdjustmentsDelta(getSupabase(), venueId, prevWindow.start_key, prevWindow.end_key),
+      buildTvFleetDigest(getSupabase(), venueId),
     ]);
 
     const currentAdjDelta = currentAdjustments?.adjustments_net_delta || 0;
@@ -166,6 +273,7 @@ export default async function handler(req, res) {
           label: range,
           timezone: timeZone,
         },
+        ...(tvFleetDigest ? { tv_fleet_digest: tvFleetDigest } : {}),
       },
     });
   } catch (err) {

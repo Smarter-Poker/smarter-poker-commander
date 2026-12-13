@@ -78,9 +78,11 @@ export function useVenueDisplaySlides(venueId, deviceConfig = null, scheduleCont
     return filterEligibleSponsorSlides(source, { isTournamentBreak, isIdle });
   }, [deviceSlides, venueSlides, isTournamentBreak, isIdle]);
 
-  // Pre-cache active remote slide image URLs into bounded CacheStorage for offline Wi-Fi survival.
+  // Pre-cache active remote slide image URLs into bounded CacheStorage for offline Wi-Fi survival
+  // (skipped when venue Low-Bandwidth / Cellular Failover Mode is enabled).
   useEffect(() => {
     if (eligibleSlides.length === 0) return;
+    if (typeof window !== 'undefined' && window.__commanderLowBandwidth === true) return;
     const urls = eligibleSlides.map((s) => s?.image_url).filter((u) => typeof u === 'string' && /^https:\/\//i.test(u));
     if (urls.length > 0) {
       precacheTvMediaAssets(urls).catch(() => {});
@@ -282,10 +284,16 @@ export default function TvSlideRotation({
     const timer = setTimeout(() => {
       recordImpressionKey(key, Date.now());
       const sendReq = hasDeviceCred && !hasStaff ? fetch : commanderFetch;
+      const tvZone = typeof window !== 'undefined' ? (window.__commanderLastTvConfig?.config?.zone || '') : '';
       sendReq('/api/commander/displays/impressions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...credHeaders },
-        body: JSON.stringify({ venue_id: venueId, slide_id: slideId, count: 1 }),
+        body: JSON.stringify({
+          venue_id: venueId,
+          slide_id: slideId,
+          count: 1,
+          ...(tvZone ? { zone: tvZone } : {}),
+        }),
       }).catch(() => {});
     }, 1500);
     return () => clearTimeout(timer);
@@ -295,10 +303,11 @@ export default function TvSlideRotation({
   const Icon = CATEGORY_ICONS[slide.category] || Sparkles;
   const badgeText = slideCategoryLabel(slide.category);
 
+  const lowBandwidth = typeof window !== 'undefined' && window.__commanderLowBandwidth === true;
   return (
     <div
       data-tv-custom-slide={slide.id || 'custom'}
-      className={`slide-in w-full cmd-tv-panel cmd-tv-panel--hero rounded-3xl text-center flex flex-col items-center justify-center ${
+      className={`${lowBandwidth ? '' : 'slide-in '}w-full cmd-tv-panel cmd-tv-panel--hero rounded-3xl text-center flex flex-col items-center justify-center ${
         compact ? 'p-5' : 'px-10 py-10'
       }`}
       style={{ maxWidth: '100%' }}
