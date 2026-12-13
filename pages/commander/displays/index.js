@@ -1817,6 +1817,16 @@ export default function DisplayManagement() {
                   >
                     Auto New Game Takeover
                   </SatinChip>
+                  <SatinChip
+                    selected={tvAutomation.low_bandwidth_mode}
+                    disabled={!venueId || savingAutomation || !canOperateTakeovers}
+                    title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
+                    data-testid="tv-low-bandwidth-chip"
+                    onClick={() => handleSaveTvAutomation({ low_bandwidth_mode: !tvAutomation.low_bandwidth_mode })}
+                    className="min-h-[38px] px-3 text-xs font-semibold"
+                  >
+                    Low-Bandwidth Mode
+                  </SatinChip>
                   {tvAutomation.auto_high_hand_takeover && (
                     <select
                       aria-label="Auto High-Hand Takeover Zone"
@@ -2183,6 +2193,7 @@ export default function DisplayManagement() {
           {devices.length > 0 && (
             <TvWallGridOverview
               devices={devices}
+              venueId={venueId}
               serverVersion={serverVersion}
               selectedZone={selectedZoneFilter}
               onSelectZone={setSelectedZoneFilter}

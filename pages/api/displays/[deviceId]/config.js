@@ -20,7 +20,12 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { cleanTvSchedule, effectiveDisplay } from '../../../../src/lib/commander/tvSchedule';
-import { TV_ORIENTATIONS, sanitizeTvChimeProfiles } from '../../../../src/lib/commander/displayPrefs';
+import {
+  TV_ORIENTATIONS,
+  sanitizeTvChimeProfiles,
+  normalizeWallSlice,
+  normalizeFallbackScreen,
+} from '../../../../src/lib/commander/displayPrefs';
 import { TV_ROTATIONS, TV_TEXT_SCALE_PCTS, normalizeOverscanPct, normalizeTvTextScale } from '../../../../src/lib/commander/tvViewportFit';
 import { sanitizeDisplaySlides } from '../../../../src/lib/commander/tvSlides';
 import { sanitizeWallZoneName, normalizeStaggerIndex } from '../../../../src/lib/commander/tvWallZones';
@@ -145,24 +150,25 @@ async function handleGet(req, res, deviceId, staff) {
     const timeZone = await fetchVenueTimeZone(getSupabase(), display.venue_id);
     const evaluated = effectiveDisplay(display, new Date(), timeZone);
 
-    // Optional Room-Close Auto-Dim: when the room is explicitly closed
-    // (`room_open === false`) and venue TV automation has `auto_dim_when_room_closed`
-    // enabled, dim every TV automatically without per-TV schedules.
+    // Optional Room-Close Auto-Dim & Venue Low-Bandwidth Mode: read venue settings
+    // so paired TVs inherit room_open auto-dim and cellular failover settings.
     evaluated.auto_dimmed_by_room_close = false;
-    if (!evaluated.dimmed) {
-      const { data: vSettings, error: vSetErr } = await getSupabase()
-        .from('commander_venue_settings')
-        .select('room_open, desk_customization')
-        .eq('venue_id', display.venue_id)
-        .maybeSingle();
-      if (vSetErr) {
-        console.warn('[displays/config] room_open auto-dim lookup warning:', vSetErr.message || vSetErr);
-      } else if (
-        vSettings?.room_open === false
-        && vSettings?.desk_customization?.tc_config?.tv_automation?.auto_dim_when_room_closed === true
-      ) {
+    evaluated.low_bandwidth_mode = false;
+    const { data: vSettings, error: vSetErr } = await getSupabase()
+      .from('commander_venue_settings')
+      .select('room_open, desk_customization')
+      .eq('venue_id', display.venue_id)
+      .maybeSingle();
+    if (vSetErr) {
+      console.warn('[displays/config] venue settings lookup warning:', vSetErr.message || vSetErr);
+    } else if (vSettings) {
+      const tvAuto = vSettings?.desk_customization?.tc_config?.tv_automation;
+      if (!evaluated.dimmed && vSettings.room_open === false && tvAuto?.auto_dim_when_room_closed === true) {
         evaluated.dimmed = true;
         evaluated.auto_dimmed_by_room_close = true;
+      }
+      if (tvAuto?.low_bandwidth_mode === true) {
+        evaluated.low_bandwidth_mode = true;
       }
     }
 
@@ -483,6 +489,24 @@ async function handlePatch(req, res, deviceId, staff) {
       }
       nextConfig = { ...(nextConfig || baseConfig), dim_mode: dm };
     }
+    if (body.wall_slice !== undefined) {
+      const slice = normalizeWallSlice(body.wall_slice);
+      if (slice === null) {
+        return bad('Wall Slice Must Be 1/2, 2/2, 1/3, 2/3, 3/3, Or Empty');
+      }
+      nextConfig = { ...(nextConfig || baseConfig) };
+      if (slice) nextConfig.wall_slice = slice;
+      else delete nextConfig.wall_slice;
+    }
+    if (body.fallback_screen !== undefined) {
+      const fb = normalizeFallbackScreen(body.fallback_screen);
+      if (fb === null) {
+        return bad('Invalid Fallback Screen');
+      }
+      nextConfig = { ...(nextConfig || baseConfig) };
+      if (fb) nextConfig.fallback_screen = fb;
+      else delete nextConfig.fallback_screen;
+    }
     if (body.sync_playlist !== undefined) {
       nextConfig = { ...(nextConfig || baseConfig), sync_playlist: Boolean(body.sync_playlist) };
     }
@@ -539,8 +563,9 @@ async function handlePatch(req, res, deviceId, staff) {
         : {};
       const CLONEABLE_KEYS = [
         'orientation', 'rotation_deg', 'overscan_pct', 'text_scale', 'zone', 'dim_mode',
-        'theme_override', 'tv_schedule', 'standard', 'audio_chimes', 'voice_callouts',
-        'audio_profile', 'sync_playlist', 'playlist_offset', 'stream_overlay', 'custom_slides',
+        'wall_slice', 'fallback_screen', 'theme_override', 'tv_schedule', 'standard',
+        'audio_chimes', 'voice_callouts', 'audio_profile', 'sync_playlist',
+        'playlist_offset', 'stream_overlay', 'custom_slides',
       ];
       const merged = { ...(nextConfig || baseConfig) };
       for (const k of CLONEABLE_KEYS) {
