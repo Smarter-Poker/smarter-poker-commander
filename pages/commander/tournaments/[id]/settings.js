@@ -95,7 +95,7 @@ export function computeSettingsPrizePool({
 }) {
   const entries = Math.max(0, Number(estimatedEntries) || 0);
   const buyin = Math.max(0, Number(buyinAmount) || 0);
-  const bounty = ['bounty', 'pko'].includes(tournamentType)
+  const bounty = ['bounty', 'pko', 'mystery_bounty'].includes(tournamentType)
     ? Math.min(buyin, Math.max(0, Number(bountyAmount) || 0))
     : 0;
   const netBuyin = Math.max(0, buyin - bounty);
@@ -651,7 +651,7 @@ export default function TournamentSettings() {
     const denom = Number(payoutDenomination) || 1;
     next.payout_denomination = denom > 1 ? denom : 1;
 
-    if (['bounty', 'pko'].includes(tournamentType) && bountyAmount !== '') {
+    if (['bounty', 'pko', 'mystery_bounty'].includes(tournamentType) && bountyAmount !== '') {
       next.bounty_amount = parseInt(bountyAmount, 10) || 0;
     } else if (next.bounty_amount !== undefined) {
       delete next.bounty_amount;
@@ -726,7 +726,7 @@ export default function TournamentSettings() {
           addon_amount: addonCost,
           addon_chips: addonChips,
           max_entries: maxEntries !== '' ? parseInt(maxEntries, 10) : null,
-          bounty_amount: ['bounty', 'pko'].includes(tournamentType)
+          bounty_amount: ['bounty', 'pko', 'mystery_bounty'].includes(tournamentType)
             ? (bountyAmount === '' ? null : parseInt(bountyAmount, 10))
             : null,
           leaderboard_id: leaderboardId || null,
@@ -908,7 +908,7 @@ export default function TournamentSettings() {
         payout_structure: payoutPayload,
         paying_places: payoutPayload.length,
         leaderboard_id: leaderboardId || null,
-        bounty_amount: ['bounty', 'pko'].includes(tournamentType)
+        bounty_amount: ['bounty', 'pko', 'mystery_bounty'].includes(tournamentType)
           ? (bountyAmount === '' ? null : parseInt(bountyAmount, 10))
           : null,
         settings: buildSettings(),
@@ -1363,7 +1363,7 @@ export default function TournamentSettings() {
               </div>
 
               {/* Bounty / PKO */}
-              {['bounty', 'pko'].includes(tournamentType) && (
+              {['bounty', 'pko', 'mystery_bounty'].includes(tournamentType) && (
                 <div>
                   <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">
                     {tournamentType === 'pko' ? 'Starting Bounty' : 'Bounty Per Knockout'}

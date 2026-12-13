@@ -18,7 +18,6 @@ import {
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData, getStaffSession, getToken } from '../../../src/lib/commander/clientAuth';
-import { createClient } from '@supabase/supabase-js';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
@@ -47,12 +46,6 @@ import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { STAFF_PIN_ENTRY_MAX } from '../../../src/lib/commander/staffPinRules';
 
 const STAFF_PIN_ENTRY_MIN = 4;
-
-const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
-const supabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
-const supabase = (typeof window !== 'undefined' && supabaseUrl && supabaseAnonKey)
-  ? createClient(supabaseUrl, supabaseAnonKey)
-  : null;
 
 function formatCountdown(seconds) {
   if (seconds === null || seconds === undefined) return '--:--';
@@ -538,17 +531,21 @@ export default function PlayerTableDisplay() {
   }, [fetchData]);
 
   useEffect(() => {
-    if (!supabase || !router.isReady || !tableNumber) return;
+    if (typeof window === 'undefined' || !router.isReady || !tableNumber) return undefined;
+    let disposed = false;
     let reconnects = 0;
     const MAX_RECONNECT = 3;
     let currentChannel = null;
+    let unsubBroadcast = null;
     let reconnectTimer = null;
+    let activeClient = null;
 
     function connectChannel() {
+      if (disposed || !activeClient) return;
       if (currentChannel) {
-        try { supabase.removeChannel(currentChannel); } catch { /* ignore */ }
+        try { activeClient.removeChannel(currentChannel); } catch { /* ignore */ }
       }
-      let channel = supabase
+      let channel = activeClient
         .channel(`player-${tableNumber}-${Date.now()}`)
         .on('postgres_changes', {
           event: '*', schema: 'public',
@@ -584,6 +581,7 @@ export default function PlayerTableDisplay() {
           }, () => scheduleRefetch());
       }
       channel.subscribe((status) => {
+        if (disposed) return;
         if (status === 'SUBSCRIBED') {
           reconnects = 0;
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
@@ -596,41 +594,53 @@ export default function PlayerTableDisplay() {
       currentChannel = channel;
     }
 
-    connectChannel();
-    const unsubBroadcast = effectiveVenueId
-      ? subscribeTableSync(supabase, effectiveVenueId, tableNumber, (payload) => {
-            const evt = String(payload?.event_type || payload?.reason || '');
-            if (evt === 'device_revoked') {
-              const localDeviceId = extractLocalDeviceId(getDeviceCredential(effectiveVenueId, tableNumber));
-              if (!matchesDeviceRevokePayload(payload, { tableNumber, localDeviceId })) return;
-              wipeLocalPlayerStateRef.current?.({
-                reason: payload?.reason || 'Tablet Unpaired - Scan Or Enter Manager PIN',
-              });
-              return;
-            }
-            if (evt === 'fleet_power_mode') {
-              if (!matchesFleetPowerPayload(payload, tableNumber)) return;
-              const nextMode = String(payload?.mode || '').toLowerCase();
-              if (nextMode === 'dim' || nextMode === 'wake') {
-                setPowerModeCommand({ mode: nextMode, ts: Date.now() });
+    import('../../../src/lib/supabase')
+      .then((mod) => {
+        const supabase = mod?.supabase || mod?.default || null;
+        if (disposed || !supabase) return;
+        activeClient = supabase;
+        connectChannel();
+        unsubBroadcast = effectiveVenueId
+          ? subscribeTableSync(supabase, effectiveVenueId, tableNumber, (payload) => {
+                if (disposed) return;
+                const evt = String(payload?.event_type || payload?.reason || '');
+                if (evt === 'device_revoked') {
+                  const localDeviceId = extractLocalDeviceId(getDeviceCredential(effectiveVenueId, tableNumber));
+                  if (!matchesDeviceRevokePayload(payload, { tableNumber, localDeviceId })) return;
+                  wipeLocalPlayerStateRef.current?.({
+                    reason: payload?.reason || 'Tablet Unpaired - Scan Or Enter Manager PIN',
+                  });
+                  return;
+                }
+                if (evt === 'fleet_power_mode') {
+                  if (!matchesFleetPowerPayload(payload, tableNumber)) return;
+                  const nextMode = String(payload?.mode || '').toLowerCase();
+                  if (nextMode === 'dim' || nextMode === 'wake') {
+                    setPowerModeCommand({ mode: nextMode, ts: Date.now() });
+                  }
+                  return;
+                }
+                scheduleRefetch();
+              },
+              {
+                onStatusChange: (nextStatus) => {
+                  if (!disposed) setSyncStatus(nextStatus);
+                },
               }
-              return;
-            }
-            scheduleRefetch();
-          },
-          {
-            onStatusChange: (nextStatus) => setSyncStatus(nextStatus),
-          }
-        )
-      : null;
+            )
+          : null;
+      })
+      .catch(() => {});
+
     return () => {
+      disposed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (refetchTimer.current) clearTimeout(refetchTimer.current);
       if (typeof unsubBroadcast === 'function') {
         try { unsubBroadcast(); } catch { /* ignore */ }
       }
-      if (currentChannel) {
-        try { supabase.removeChannel(currentChannel); } catch { /* ignore */ }
+      if (currentChannel && activeClient) {
+        try { activeClient.removeChannel(currentChannel); } catch { /* ignore */ }
       }
     };
   }, [router.isReady, tableNumber, effectiveVenueId, scheduleRefetch]);
@@ -1103,7 +1113,7 @@ export default function PlayerTableDisplay() {
           <div className="flex-1 w-full flex items-center justify-center min-w-0">
           <div className="relative w-full max-w-2xl" style={{ aspectRatio: '16/10' }}>
             {/* Table felt */}
-            <div className="absolute inset-[10%] rounded-[50%] bg-[#122B46]/30 border-2 border-[#1054AE]/40" />
+            <div className="absolute inset-[10%] rounded-[50%] bg-[var(--cmd-surface-2)] border-2 border-[#1054AE]/40" />
 
             {/* Center label */}
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center">
@@ -1364,12 +1374,12 @@ export default function PlayerTableDisplay() {
                   : (isTexas ? getTimeColor(t, pStatus) : '#1054AE');
                 const isExpired = !isTournPlayer && isTexas && !isPaused && t !== null && t <= 0;
                 return (
-                  <button
+                  <SatinButton
                     key={p.entry_id || p.session_id || p.seat_number}
-                    type="button"
+                    variant={isExpired ? 'danger' : 'secondary'}
+                    size="sm"
                     onClick={(e) => { e.stopPropagation(); setSelectedPlayer(p); }}
                     className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl cursor-pointer ${isExpired ? 'expired-pulse' : ''}`}
-                    style={{ backgroundColor: `${color}15`, border: `1px solid ${color}50` }}
                   >
                     <span className="text-xs text-[#BDD0E2]">S{p.seat_number}</span>
                     <span className="text-sm font-semibold text-white">{p.player_name?.split(' ')[0]}</span>
@@ -1386,14 +1396,17 @@ export default function PlayerTableDisplay() {
                         {isPendingVerify ? 'Pending Verification' : 'Active'}
                       </span>
                     )}
-                    <span className="text-base font-mono font-bold tabular-nums" style={{ color }}>
+                    <span
+                      className={`text-base font-mono font-bold tabular-nums ${isExpired ? 'text-white' : ''}`}
+                      style={isExpired ? undefined : { color }}
+                    >
                       {isTournPlayer
                         ? (Number(p.current_chips) > 0 ? Number(p.current_chips).toLocaleString() : '--')
                         : isTexas
                           ? (isExpired ? 'EXPIRED' : formatCountdown(t))
                           : formatElapsed(p.started_at, nowMs || Date.now())}
                     </span>
-                  </button>
+                  </SatinButton>
                 );
               })}
             </div>

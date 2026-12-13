@@ -55,9 +55,10 @@ export default async function handler(req, res) {
   }
 }
 
-function hydrateTemplate(row) {
+function hydrateTemplate(row, calibrationMap = null) {
     if (!row || typeof row !== 'object') return row;
     const settings = (row.settings && typeof row.settings === 'object') ? row.settings : {};
+    const stats = calibrationMap && row.id ? (calibrationMap.get(String(row.id)) || null) : null;
     return {
         ...row,
         bounty_amount: row.bounty_amount !== undefined ? row.bounty_amount : (settings.bounty_amount ?? null),
@@ -69,6 +70,19 @@ function hydrateTemplate(row) {
         bag_and_tag_level: row.bag_and_tag_level ?? settings.bag_and_tag_level ?? null,
         structure_notes: row.structure_notes ?? settings.structure_notes ?? null,
         tour: row.tour ?? settings.tour ?? null,
+        currency: settings.currency || 'USD',
+        table_max: settings.table_max || 9,
+        redraw_levels: Array.isArray(settings.redraw_levels) ? settings.redraw_levels : [27, 18, 9],
+        payout_preset: settings.payout_preset || null,
+        fee_breakdown: settings.fee_breakdown || null,
+        dealer_bonus: settings.dealer_bonus || null,
+        shot_clock: settings.shot_clock || null,
+        tda_rules: settings.tda_rules || null,
+        is_favorite: Boolean(settings.is_favorite),
+        is_locked: Boolean(settings.is_locked),
+        archived: Boolean(settings.archived),
+        template_version: Number(settings.template_version) || 1,
+        calibration_stats: stats,
     };
 }
 
@@ -96,7 +110,50 @@ async function listTemplates(req, res, staff) {
 
         if (error) throw error;
 
-        return res.status(200).json({ success: true, data: { templates: (data || []).map(hydrateTemplate) } });
+        // Optional actual-vs-projected runtime calibration across past completed runs
+        let calibrationMap = null;
+        if (String(req.query.include_stats || '') === '1' || String(req.query.include_stats || '') === 'true') {
+            const { data: pastRuns, error: pastRunsErr } = await getSupabase()
+                .from('commander_tournaments')
+                .select('actual_start, ended_at, current_level, settings')
+                .eq('venue_id', resolvedVenueId)
+                .eq('status', 'completed')
+                .not('actual_start', 'is', null)
+                .not('ended_at', 'is', null)
+                .order('ended_at', { ascending: false })
+                .limit(500);
+            if (pastRunsErr) {
+                console.warn('[templates] runtime calibration query failed:', pastRunsErr.message);
+            }
+
+            calibrationMap = new Map();
+            const buckets = new Map();
+            for (const run of (pastRuns || [])) {
+                const tid = run?.settings?.template_id;
+                if (!tid) continue;
+                const mins = Math.round((Date.parse(run.ended_at) - Date.parse(run.actual_start)) / 60000);
+                if (!Number.isFinite(mins) || mins <= 10 || mins > 2880) continue;
+                const key = String(tid);
+                if (!buckets.has(key)) buckets.set(key, { runs: 0, totalMins: 0, totalLevels: 0 });
+                const b = buckets.get(key);
+                b.runs += 1;
+                b.totalMins += mins;
+                b.totalLevels += Number(run.current_level) || 0;
+            }
+            for (const [k, b] of buckets.entries()) {
+                calibrationMap.set(k, {
+                    run_count: b.runs,
+                    avg_duration_minutes: Math.round(b.totalMins / b.runs),
+                    avg_finish_level: Math.round(b.totalLevels / b.runs),
+                });
+            }
+        }
+
+        const hydrated = (data || []).map((row) => hydrateTemplate(row, calibrationMap));
+        // Favorites first, then newest
+        hydrated.sort((a, b) => Number(b.is_favorite) - Number(a.is_favorite));
+
+        return res.status(200).json({ success: true, data: { templates: hydrated } });
     } catch (error) {
         console.warn('List templates error:', error);
         return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
@@ -139,7 +196,9 @@ async function createTemplate(req, res, staff) {
             late_registration_levels, allows_rebuys, rebuy_amount, rebuy_chips,
             max_rebuys, rebuy_end_level, allows_addon, addon_amount, addon_chips,
             max_entries, bounty_amount, is_multi_day, total_days, flight_label,
-            bag_and_tag_level, structure_notes, tour, settings, leaderboard_id,
+            bag_and_tag_level, structure_notes, tour, currency, table_max, redraw_levels,
+            payout_preset, fee_breakdown, dealer_bonus, shot_clock, tda_rules,
+            is_favorite, is_locked, archived, settings, leaderboard_id,
             // "Save from tournament" mode
             from_tournament_id
         } = req.body || {};
@@ -239,6 +298,18 @@ async function createTemplate(req, res, staff) {
         }
         if (structure_notes !== undefined) cleanSettings.structure_notes = structure_notes ? String(structure_notes).trim() : null;
         if (tour !== undefined) cleanSettings.tour = tour ? String(tour).trim() : null;
+        if (currency !== undefined) cleanSettings.currency = String(currency || 'USD').toUpperCase();
+        if (table_max !== undefined && table_max !== null) cleanSettings.table_max = Number(table_max) || 9;
+        if (Array.isArray(redraw_levels)) cleanSettings.redraw_levels = redraw_levels.map(Number).filter(Number.isFinite);
+        if (payout_preset !== undefined) cleanSettings.payout_preset = payout_preset || null;
+        if (fee_breakdown && typeof fee_breakdown === 'object') cleanSettings.fee_breakdown = fee_breakdown;
+        if (dealer_bonus && typeof dealer_bonus === 'object') cleanSettings.dealer_bonus = dealer_bonus;
+        if (shot_clock && typeof shot_clock === 'object') cleanSettings.shot_clock = shot_clock;
+        if (tda_rules && typeof tda_rules === 'object') cleanSettings.tda_rules = tda_rules;
+        if (is_favorite !== undefined) cleanSettings.is_favorite = Boolean(is_favorite);
+        if (is_locked !== undefined) cleanSettings.is_locked = Boolean(is_locked);
+        if (archived !== undefined) cleanSettings.archived = Boolean(archived);
+        cleanSettings.template_version = Number(cleanSettings.template_version) || 1;
 
         // Missing stack / late-reg levels take the room's Settings values (D-8).
         const roomSettings = await loadVenueSettings(resolvedVenueId, getSupabase());

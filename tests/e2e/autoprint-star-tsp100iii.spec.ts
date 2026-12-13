@@ -811,6 +811,230 @@ test('Phase 6 Hardening: rejects invalid Desk Routing IP, reprints Audit Log on 
   await expect(page.locator('[data-desktop-runtime]')).toContainText('Up To Date (1.1.7)');
 });
 
+test('Phase 7 POS v2.0: selectable 3 templates + venue cloud save, paper-roll gauge, calibration card, Desktop spool retry, firewall check, CloudPRNT, System Info fleet, and Members keyboard nav + Quick Reprint Strip', async ({ page, context, baseURL }) => {
+  const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
+  await installStaffSession(context, { withMockStarPrinter: false, withMockLanStarPrinter: false });
+
+  const bridgeCalls: Array<{ path: string; method: string; body: Record<string, unknown> }> = [];
+  const apiCalls: Array<{ path: string; method: string; body: Record<string, unknown> }> = [];
+  let spoolJobs = [
+    { id: 'sp-e2e-1', title: 'Buy-In Slip (Offline)', host: '192.168.0.80', port: 9100, attempts: 1, lastError: 'ETIMEDOUT', createdAt: new Date().toISOString() },
+  ];
+
+  await context.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, PUT, OPTIONS' };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+
+    if (url.origin === 'http://127.0.0.1:18100') {
+      const body = ['POST', 'PUT'].includes(route.request().method()) ? (route.request().postDataJSON() || {}) : {};
+      bridgeCalls.push({ path: url.pathname, method: route.request().method(), body });
+      if (url.pathname === '/health') {
+        return route.fulfill({
+          headers,
+          json: {
+            ok: true,
+            service: 'club-commander-print-bridge',
+            version: '1.1.8',
+            updateStatus: 'up-to-date',
+            capabilities: {
+              lanDiscovery: true,
+              rawTcp9100: true,
+              rawTcp9100Batch: true,
+              silentOsPrint: true,
+              starStatus: true,
+              starHttpStatus: true,
+              cashDrawerKick: true,
+              starBuzzer: true,
+              diskSpool: true,
+              networkDiagnostics: true,
+            },
+          },
+        });
+      }
+      if (url.pathname === '/discover') {
+        return route.fulfill({
+          headers,
+          json: {
+            ok: true,
+            printers: [
+              { host: '192.168.0.80', port: 9100, mac: '00:1D:12:C9:4C:8E', firmware: 'V2.3', name: 'Star TSP100III (TSP143IIIW)', manufacturer: 'Star Micronics', model: 'TSP143IIIW', protocol: 'star-graphic', isStarTsp100: true, isThermalReceiptPrinter: true },
+            ],
+            scannedSubnets: ['192.168.0.0/24'],
+          },
+        });
+      }
+      if (url.pathname === '/status') {
+        return route.fulfill({
+          headers,
+          json: { ok: true, online: true, statusSupported: true, statusSource: 'http-prnstas', coverOpen: false, paperOut: false, paperLow: false, cutterError: false, host: '192.168.0.80', port: 9100 },
+        });
+      }
+      if (url.pathname === '/spool') {
+        return route.fulfill({ headers, json: { ok: true, count: spoolJobs.length, items: spoolJobs } });
+      }
+      if (url.pathname === '/spool/retry') {
+        const retried = spoolJobs.length;
+        spoolJobs = [];
+        return route.fulfill({ headers, json: { ok: true, succeeded: retried, remaining: 0 } });
+      }
+      if (url.pathname === '/diagnostics/network') {
+        return route.fulfill({
+          headers,
+          json: {
+            ok: true,
+            platform: 'darwin',
+            subnets: ['192.168.0.0/24'],
+            udpBroadcastOk: true,
+            udpError: null,
+            target: {
+              host: '192.168.0.80',
+              port: 9100,
+              tcpReachable: true,
+              tcpLatencyMs: 9,
+              statusSupported: true,
+              statusSource: 'http-prnstas',
+              online: true,
+              coverOpen: false,
+              paperOut: false,
+              paperLow: false,
+              cutterError: false,
+            },
+            firewallHint: null,
+          },
+        });
+      }
+      if (url.pathname === '/print-raw') {
+        return route.fulfill({ headers, json: { ok: true, printed: true, bytesWritten: 4096, host: body.host, port: body.port } });
+      }
+      if (url.pathname === '/system-printers') {
+        return route.fulfill({ headers, json: { ok: true, printers: [] } });
+      }
+      return route.fulfill({ status: 404, headers, json: { ok: false } });
+    }
+
+    if (url.pathname.startsWith('/api/')) {
+      const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+      const body = ['POST', 'PUT'].includes(route.request().method()) ? (route.request().postDataJSON() || {}) : {};
+      apiCalls.push({ path, method: route.request().method(), body });
+      if (path === '/print-jobs') return route.fulfill({ headers, json: { success: true, data: { jobs: [] } } });
+      if (path === '/print-jobs/audit') return route.fulfill({ headers, json: { success: true, data: { logged: true, reprint_number: 1 } } });
+      if (path === '/settings') {
+        if (route.request().method() === 'POST' && body.action === 'rotate_cloudprnt_token') {
+          return route.fulfill({
+            headers,
+            json: {
+              success: true,
+              data: { cloudprnt_url: 'https://commander.smarter.poker/api/commander/print-jobs/cloudprnt?venue_id=990001&token=test_token_1234567890' },
+            },
+          });
+        }
+        return route.fulfill({ headers, json: { success: true, data: { pos_print_settings: {} } } });
+      }
+      if (path === '/desktop-release') {
+        return route.fulfill({ headers, json: { available: true, release: { version: '1.1.8', publishedAt: '2026-12-13T16:30:00Z', platforms: { mac: [], windows: [], linux: [] } } } });
+      }
+      if (path === '/system-info') {
+        return route.fulfill({
+          headers,
+          json: {
+            success: true,
+            data: {
+              version: '2.0.0',
+              commit_sha: 'testsha',
+              environment: 'production',
+              venue: { id: 990001, name: 'Fixture Poker Club', timezone: 'America/Chicago', created_at: '2026-01-01T00:00:00Z' },
+              counts: { tables: 10, active_staff: 4, active_games: 3, total_members: 120 },
+              health: { database: 'ok' },
+              displays: { total: 2, online: 2, offline: 0, devices: [] },
+              print_queue: { pending: 0, failed: 0, last_printed_at: null },
+              recent_log: [],
+            },
+          },
+        });
+      }
+      if (path === '/members') {
+        return route.fulfill({
+          headers,
+          json: {
+            success: true,
+            data: {
+              total: 2,
+              members: [
+                { id: 'mem-kb-1', first_name: 'Alice', last_name: 'Alpha', member_number: 'M-101', membership_status: 'active', membership_tier: 'vip', time_balance_minutes: 120, comp_balance: 25 },
+                { id: 'mem-kb-2', first_name: 'Bob', last_name: 'Beta', member_number: 'M-102', membership_status: 'active', membership_tier: 'monthly', time_balance_minutes: 60, comp_balance: 10 },
+              ],
+            },
+          },
+        });
+      }
+      if (path === '/members/mem-kb-2') {
+        return route.fulfill({
+          headers,
+          json: {
+            success: true,
+            data: {
+              member: { id: 'mem-kb-2', first_name: 'Bob', last_name: 'Beta', member_number: 'M-102', membership_status: 'active', membership_tier: 'monthly', time_balance_minutes: 60, comp_balance: 10 },
+              receipts: [],
+            },
+          },
+        });
+      }
+      return route.fulfill({ headers, json: { success: true, data: {} } });
+    }
+    if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
+    if (url.origin !== origin) return route.abort('blockedbyclient');
+    return route.continue();
+  });
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/commander/print-station');
+
+  // 1. Desktop v1.1.8 Disk Spool banner surfaces waiting offline slip -> 1-click Retry All drains it
+  await expect(page.getByTestId('desktop-print-spool-banner')).toBeVisible();
+  await page.getByTestId('retry-all-desktop-spool-btn').click();
+  await expect.poll(() => bridgeCalls.some((c) => c.path === '/spool/retry')).toBe(true);
+  await expect(page.getByTestId('desktop-print-spool-banner')).toBeHidden();
+
+  // 2. Selectable 3 templates -> switch standard to Championship MSPT -> Save As Venue Standard syncs PUT /api/settings
+  await page.getByTestId('select-template-championship-mspt').click();
+  await expect(page.getByTestId('standard-badge-championship-mspt')).toBeVisible();
+  await page.getByTestId('save-venue-pos-profile-btn').click();
+  await expect.poll(() => apiCalls.some((c) => c.path === '/settings' && c.method === 'PUT' && Boolean((c.body as Record<string, unknown>).pos_print_settings))).toBe(true);
+
+  // 3. Calibration Card, Paper-Roll Fuel Gauge reset, Firewall Check, Cut Mode, Margin Trim, CloudPRNT
+  await page.getByTestId('print-calibration-card-btn').click();
+  await expect.poll(() => bridgeCalls.some((c) => c.path === '/print-raw')).toBe(true);
+  await expect(page.getByTestId('paper-roll-fuel-gauge')).toBeVisible();
+  await page.getByTestId('reset-paper-roll-btn').click();
+
+  await page.getByTestId('run-network-diag-btn').click();
+  await expect(page.getByTestId('network-diagnostics-output')).toContainText('9ms');
+
+  await page.getByTestId('cut-mode-full').click();
+  await page.getByTestId('margin-trim-compact').click();
+  await page.getByTestId('toggle-star-buzzer').click();
+  await page.getByTestId('toggle-1d-barcode').click();
+
+  await page.getByTestId('generate-cloudprnt-url-btn').click();
+  await expect(page.getByText(/cloudprnt\?venue_id=990001/i)).toBeVisible();
+
+  // 4. System Info mounts Workstation Thermal Print Fleet card
+  await page.goto('/commander/system-info');
+  await expect(page.getByTestId('system-print-fleet-card')).toBeVisible();
+  await expect(page.getByTestId('system-print-fleet-card')).toContainText('v1.1.8');
+
+  // 5. Members desktop row keyboard ArrowDown + Enter navigates directly to Bob Beta's profile with Quick Reprint Strip
+  await page.goto('/commander/members');
+  const firstRow = page.locator('tr[data-member-row="mem-kb-1"]');
+  await expect(firstRow).toBeVisible();
+  await firstRow.focus();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/commander\/members\/mem-kb-2/);
+  await expect(page.getByTestId('member-quick-reprint-strip')).toBeVisible();
+});
+
 test('Print Station holds an uncertain batch and queues only the selected missing copy', async ({ page, context, baseURL }) => {
   const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
   await installStaffSession(context, { withMockStarPrinter: true });

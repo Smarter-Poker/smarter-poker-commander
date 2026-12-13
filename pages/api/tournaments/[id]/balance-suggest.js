@@ -127,18 +127,32 @@ export default async function handler(req, res) {
         return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Read Table Configuration' } });
       }
 
-      // Seat capacity is PER TABLE. Reading tables[0].max_seats and applying it
-      // to every table suggested seat 9 on an 8-handed table (and hid the real
-      // open seat on a 10-handed one) whenever a room mixes table sizes.
+      // Seat capacity is PER TABLE, capped by the tournament template's table_max
+      // (e.g., 8-max High Roller, 7-max H.O.R.S.E., 6-max Short Deck) so balancing
+      // never over-seats a non-9-max event.
+      const templateTableMax = Number(tournament.settings?.table_max);
+      const effectiveCap = Number.isFinite(templateTableMax) && templateTableMax >= 2 && templateTableMax <= 10
+        ? templateTableMax
+        : null;
       const seatsByTable = {};
       for (const t of (tables || [])) {
-        if (t && t.table_number != null) seatsByTable[t.table_number] = t.max_seats || 9;
+        if (t && t.table_number != null) {
+          const physMax = t.max_seats || 9;
+          seatsByTable[t.table_number] = effectiveCap ? Math.min(physMax, effectiveCap) : physMax;
+        }
       }
-      const maxSeatsFor = (tn) => seatsByTable[tn] || 9;
+      const maxSeatsFor = (tn) => seatsByTable[tn] || effectiveCap || 9;
       // Conservative denominator for "can the field fit on fewer tables" - the
       // SMALLEST table capacity, so a break is never suggested that will not fit.
       const capacities = Object.values(seatsByTable).map(Number).filter(Number.isFinite);
-      const minTableCapacity = capacities.length > 0 ? Math.min(...capacities) : 9;
+      const minTableCapacity = capacities.length > 0 ? Math.min(...capacities) : (effectiveCap || 9);
+
+      const redrawLevels = Array.isArray(tournament.settings?.redraw_levels)
+        ? tournament.settings.redraw_levels.map(Number).filter(Number.isFinite)
+        : [];
+      const redrawAlert = redrawLevels.includes(entries.length)
+        ? { players_remaining: entries.length, message: `Redraw Trigger Reached (${entries.length} Players Remaining)` }
+        : null;
 
       // Count players per table
       const tableCounts = {};
@@ -289,6 +303,8 @@ export default async function handler(req, res) {
             type: 'balance',
             moves,
             table_counts: tableCounts,
+            table_max: effectiveCap || minTableCapacity,
+            redraw_alert: redrawAlert,
             message: moves.length > 0
               ? `Move ${moves[0].player_name} From Table ${fromTable} To Table ${toTable}`
               : 'No Valid Moves Found'
@@ -298,7 +314,14 @@ export default async function handler(req, res) {
 
       return res.status(200).json({
         success: true,
-        data: { type: 'none', moves: [], table_counts: tableCounts, message: 'Tables Are Balanced' }
+        data: {
+          type: 'none',
+          moves: [],
+          table_counts: tableCounts,
+          table_max: effectiveCap || minTableCapacity,
+          redraw_alert: redrawAlert,
+          message: 'Tables Are Balanced'
+        }
       });
 
     } catch (err) {

@@ -127,7 +127,7 @@ export const COMMANDER_ROUTE_CATALOG = [
   { label: 'Tournament Manager', href: '/commander/tournaments', group: 'Tournaments', keywords: 'events mtt sng create' },
   { label: 'Tournament Controls', href: '/commander/tournament-controls', group: 'Tournaments', keywords: 'clock td live' },
   { label: 'Tournament Calendar', href: '/commander/tournament-maintenance', group: 'Tournaments', keywords: 'calendar schedule maintenance recurring' },
-  { label: 'Clock Setup & Themes', href: '/commander/clock-setup', group: 'Tournaments', keywords: 'blinds colors sounds presets' },
+  { label: 'Tournament Clocks', href: '/commander/displays?filter=clock', group: 'Tournaments', keywords: 'clock setup themes blinds colors sounds presets screens' },
   { label: 'Tournament Leaderboards', href: '/commander/tournament-leaderboards', group: 'Tournaments', keywords: 'poy points standings' },
   { label: 'Leagues & Series', href: '/commander/leagues', group: 'Tournaments', keywords: 'season standings' },
   { label: 'Free Rolls', href: '/commander/freerolls', group: 'Tournaments', keywords: 'freeroll cash hours points qualifier templates' },

@@ -25,7 +25,18 @@ function getSupabase() {
   return _supabase;
 }
 
-// Auth: action='request' -> guardStaff + DISPLAY_ROLES; proof submit -> paired floor TV (resolveFloorCaller) OR guardStaff
+// Auth: action='request' -> guardStaff + DISPLAY_ROLES; proof submit -> paired wall TV (resolveFloorCaller) OR guardStaff + DISPLAY_ROLES
+function hasHeader(req, name) {
+  const headers = req?.headers;
+  if (!headers || typeof headers !== 'object') return false;
+  if (headers[name]) return true;
+  const lower = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === lower && v) return true;
+  }
+  return false;
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
@@ -40,22 +51,54 @@ export default async function handler(req, res) {
     const action = String(body.action || 'submit').trim().toLowerCase();
 
     let caller = null;
-    if (action !== 'request' && !req.headers['x-staff-session'] && req.headers[DEVICE_CREDENTIAL_HEADER]) {
-      const devCaller = await resolveFloorCaller(req, getSupabase);
-      if (devCaller.kind === 'error') {
-        return res.status(devCaller.error.status).json({ success: false, error: devCaller.error });
+    if (action !== 'request' && hasHeader(req, DEVICE_CREDENTIAL_HEADER)) {
+      // resolveFloorCaller accepts a valid staff session OR falls back cleanly
+      // to a valid device credential when x-staff-session is stale/expired.
+      const floorCaller = await resolveFloorCaller(req, getSupabase);
+      if (floorCaller.kind === 'error') {
+        return res.status(floorCaller.error.status).json({ success: false, error: floorCaller.error });
       }
-      if (devCaller.kind !== 'device') {
+      if (floorCaller.kind !== 'device' && floorCaller.kind !== 'staff') {
         return res.status(401).json({
           success: false,
-          error: { code: 'AUTH_REQUIRED', message: 'A Staff Session Or A Paired Device Is Required' },
+          error: { code: 'AUTH_REQUIRED', message: 'A Staff Session Or A Paired Wall TV Credential Is Required' },
         });
       }
-      caller = devCaller;
+      caller = floorCaller;
     } else {
       const staff = await guardStaff(req, res);
       if (!staff) return;
       caller = { kind: 'staff', venue_id: staff.venue_id, staff };
+    }
+
+    // Enforce strict RBAC and device-kind isolation before reading any DB row.
+    if (action === 'request') {
+      if (caller.kind !== 'staff') {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'Staff Session Required To Request Live Proof' },
+        });
+      }
+      if (denyUnlessRole(res, caller.staff, DISPLAY_ROLES, 'Requesting Live TV Proof')) return;
+    } else if (caller.kind === 'staff') {
+      if (denyUnlessRole(res, caller.staff, DISPLAY_ROLES, 'Submitting Live TV Proof')) return;
+    } else if (caller.kind === 'device') {
+      const dev = caller.device || {};
+      const isDedicatedTv = dev.kind === 'tv'
+        && typeof dev.device_id === 'string'
+        && Boolean(dev.device_id.trim());
+      const isShortTvKiosk = dev.kind === 'kiosk'
+        && typeof dev.pairing_id === 'string'
+        && dev.pairing_id.startsWith('tv-');
+      if (!isDedicatedTv && !isShortTvKiosk) {
+        return res.status(403).json({
+          success: false,
+          error: {
+            code: 'DEVICE_KIND_NOT_ALLOWED',
+            message: 'Only Paired Wall TV Credentials Can Submit Live TV Proof',
+          },
+        });
+      }
     }
 
     const supabase = getSupabase();
@@ -75,40 +118,18 @@ export default async function handler(req, res) {
         error: { code: 'WRONG_VENUE', message: 'Display Belongs To A Different Venue' },
       });
     }
-    // A table tablet or paired wall TV credential is bound to itself only and
-    // cannot overwrite another device's live proof snapshot.
-    if (
-      caller.kind === 'device'
-      && caller.device?.kind === 'tablet'
-      && deviceId !== `tablet-${caller.venue_id}-table-${caller.device.table_number}`
-    ) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'WRONG_DEVICE', message: 'This Device Can Only Report Itself' },
-      });
-    }
-    if (
-      caller.kind === 'device'
-      && caller.device?.kind === 'tv'
-      && typeof caller.device.device_id === 'string'
-      && deviceId !== caller.device.device_id
-    ) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'WRONG_DEVICE', message: 'This Wall TV Can Only Report Itself' },
-      });
-    }
-    if (
-      caller.kind === 'device'
-      && caller.device?.kind === 'kiosk'
-      && typeof caller.device.pairing_id === 'string'
-      && caller.device.pairing_id.startsWith('tv-')
-      && deviceId !== caller.device.pairing_id
-    ) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'WRONG_DEVICE', message: 'This Wall TV Can Only Report Itself' },
-      });
+    // A paired wall TV credential is strictly bound to its own device_id and
+    // cannot overwrite another TV's live proof snapshot.
+    if (caller.kind === 'device') {
+      const boundDeviceId = caller.device.kind === 'tv'
+        ? caller.device.device_id
+        : caller.device.pairing_id;
+      if (deviceId !== boundDeviceId) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'WRONG_DEVICE', message: 'This Wall TV Can Only Report Itself' },
+        });
+      }
     }
 
     const { data: existing, error: loadErr } = await supabase
@@ -137,14 +158,6 @@ export default async function handler(req, res) {
     const nowIso = new Date().toISOString();
 
     if (action === 'request') {
-      if (caller.kind !== 'staff') {
-        return res.status(403).json({
-          success: false,
-          error: { code: 'FORBIDDEN', message: 'Staff Session Required To Request Live Proof' },
-        });
-      }
-      if (denyUnlessRole(res, caller.staff, DISPLAY_ROLES, 'Requesting Live TV Proof')) return;
-
       const nextCfg = { ...baseCfg, proof_requested_at: nowIso };
       const maxConfigBytes = baseCfg?.last_proof?.thumbnail_data_url ? 40000 : 4000;
       if (JSON.stringify(nextCfg).length > maxConfigBytes) {

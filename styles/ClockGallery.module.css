@@ -1,0 +1,79 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(10px, 1.6vw, 18px);
+  margin: 18px 0;
+}
+
+@media (min-width: 1100px) {
+  .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+.grid .card {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 0;
+  padding: 4px;
+  white-space: normal;
+  text-align: center;
+}
+
+.art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  isolation: isolate;
+  padding-bottom: 6px;
+  overflow: hidden;
+  border-radius: 7px 7px 3px 3px;
+  background: radial-gradient(ellipse at 26% 8%, var(--light), transparent 70%), var(--face);
+  box-shadow: inset 0 1px 1px #ffffff40, inset 0 -8px 26px #0006, 0 1px 0 #ffffff26;
+}
+
+.art::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(120deg, transparent 12%, #ffffff14 26%, transparent 44%),
+              repeating-radial-gradient(ellipse 55% 12% at 50% 90%, transparent 0 36%, #ffffff14 39%, transparent 41%);
+  mask-image: linear-gradient(transparent, #000);
+  z-index: -1;
+}
+
+.art img {
+  height: clamp(88px, 16vw, 144px);
+  width: auto;
+  object-fit: contain;
+  /* The dashboard icon has an opaque square backing. Follow the polished clock rim. */
+  clip-path: polygon(23% 21%, 81% 20%, 87% 23%, 90% 28%, 84% 58%, 91% 75%, 90% 78%, 77% 80%, 16% 76%, 13% 73%, 20% 26%);
+}
+
+.check {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--sd-cobalt, #1054AE);
+  box-shadow: inset 0 1px 2px #fff9, 0 3px 6px #0009;
+  color: #fff;
+}
+
+.caption { width: 100%; padding: 9px 3px; }
+.swatches { display: flex; justify-content: center; gap: 8px; margin: -21px 0 8px; position: relative; }
+.swatches span {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  box-shadow: inset 0 1px 2px #fff8, 0 0 0 1px #ffffff47, 0 2px 4px #000;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .art img { transition: transform 180ms ease; }
+  .card:is(:hover, :focus-visible, [aria-pressed="true"]) img { transform: translateY(-3px) scale(1.07); }
+}
