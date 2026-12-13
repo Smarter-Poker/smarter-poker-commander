@@ -67,11 +67,19 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET') {
       const state = await readAutomationPause(supabase, venueId);
+      if (state.error) {
+        return res.status(503).json({
+          success: false,
+          code: 'AUTOMATION_PAUSE_UNAVAILABLE',
+          error: 'Could Not Verify Room Automation Pause State. Please Try Again.',
+        });
+      }
+      const { error: _ignoredErr, ...safeState } = state;
       return res.status(200).json({
         success: true,
         data: {
           venue_id: venueId,
-          ...state,
+          ...safeState,
         },
       });
     }

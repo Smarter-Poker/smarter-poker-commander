@@ -410,6 +410,13 @@ async function updateHighHand(req, res, id, staff) {
         if (errCode === 'P0002') {
           return res.status(404).json({ success: false, error: 'High Hand Not Found' });
         }
+        if (errCode === '23505') {
+          return res.status(409).json({
+            success: false,
+            code: 'IDEMPOTENCY_KEY_CONFLICT',
+            error: 'Idempotency Key Conflict',
+          });
+        }
         if (errCode === 'P0001') {
           return res.status(409).json({ success: false, error: 'High Hand Already Marked Paid' });
         }
@@ -705,62 +712,35 @@ async function voidHighHand(res, existing, staff, nowIso, idem = { commit: async
     return res.status(400).json({ success: false, error: 'Only A Verified High Hand Is Voided. Delete An Unverified One.' });
   }
 
-  // Confirm the row has not transitioned to paid between read and void.
-  let casGuard = getSupabase()
+  // Single-statement atomic CAS transition: unpaid verified hands have no cage
+  // or W-2G rows, and requiring status != 'paid' plus the read status/notes in
+  // one UPDATE guarantees a concurrent payout can never be overwritten to
+  // 'rejected' (zero TOCTOU window).
+  let write = getSupabase()
     .from('commander_high_hands')
-    .update({ updated_at: nowIso })
+    .update({
+      status: VOIDED_STATUS,
+      verified: false,
+      verified_at: null,
+      verified_by: null,
+      updated_at: nowIso,
+    })
     .eq('id', existing.id)
     .eq('venue_id', existing.venue_id)
     .neq('status', 'paid');
   if (existing.notes === null || existing.notes === undefined) {
-    casGuard = casGuard.is('notes', null);
+    write = write.is('notes', null);
   } else if (String(existing.notes).length <= 1024) {
-    casGuard = casGuard.eq('notes', existing.notes);
+    write = write.eq('notes', existing.notes);
   } else if (existing.updated_at) {
-    casGuard = casGuard.eq('updated_at', existing.updated_at);
+    write = write.eq('updated_at', existing.updated_at);
   }
-  casGuard = existing.status === null || existing.status === undefined ? casGuard.is('status', null) : casGuard.eq('status', existing.status);
-  const { data: casRows, error: casErr } = await casGuard.select('id');
-  if (casErr) throw casErr;
-  const casHit = Array.isArray(casRows) ? casRows[0] : casRows;
-  if (!casHit) {
-    await idem.fail();
-    return res.status(409).json({ success: false, error: 'High Hand Changed While Voiding. Refresh And Try Again.' });
-  }
-
-  const { data: rpcData, error } = await getSupabase().rpc('fn_commander_promo_payout_atomic', {
-    p_venue_id: Number(existing.venue_id),
-    p_source_kind: 'high_hand',
-    p_record_id: existing.id,
-    p_action: 'void',
-    p_prize_amount: null,
-    p_player_name: existing.player_name || null,
-    p_player_id: existing.player_id || null,
-    p_table_number: existing.table_number || null,
-    p_promotion_id: existing.promotion_id || null,
-    p_staff_id: staff.id || null,
-    p_staff_name: staff.display_name || staff.name || null,
-    p_notes: null,
-    p_metadata: null,
-    p_cage_idempotency_key: `promo-payout:high-hand:${existing.id}`,
-    p_tax_event_type: 'high_hand',
-    p_tax_event_date: null,
-    p_tax_threshold: 600,
-    p_print_payload: null,
-    p_now: nowIso,
-  });
-  if (error) {
-    await idem.fail();
-    const errCode = String(error.code || '');
-    if (errCode === 'P0002') {
-      return res.status(404).json({ success: false, error: 'High Hand Not Found' });
-    }
-    if (errCode === 'P0001') {
-      return res.status(409).json({ success: false, error: 'High Hand Changed While Voiding. Refresh And Try Again.' });
-    }
-    throw error;
-  }
-  const row = rpcData?.record || null;
+  write = existing.status === null || existing.status === undefined
+    ? write.is('status', null)
+    : write.eq('status', existing.status);
+  const { data: rows, error } = await write.select('*');
+  if (error) throw error;
+  const row = Array.isArray(rows) ? rows[0] : rows;
   if (!row) {
     await idem.fail();
     return res.status(409).json({ success: false, error: 'High Hand Changed While Voiding. Refresh And Try Again.' });
@@ -769,10 +749,8 @@ async function voidHighHand(res, existing, staff, nowIso, idem = { commit: async
   const voidPayload = {
     success: true,
     high_hand: enriched,
-    tax_voided_count: Number(rpcData?.tax_voided_count) || 0,
     data: {
       high_hand: enriched,
-      tax_voided_count: Number(rpcData?.tax_voided_count) || 0,
     },
     message: 'High Hand Voided',
   };

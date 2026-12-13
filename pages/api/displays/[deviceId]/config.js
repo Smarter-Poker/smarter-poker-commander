@@ -193,8 +193,7 @@ async function handlePatch(req, res, deviceId, staff) {
       if (denyCrossVenue(res, staff, tableRow, 'Table')) return;
     }
 
-    // 2026-07-25 audit fix: dropped updated_at - commander_table_displays has
-    // no such column and the write errored against production.
+    // updated_at is explicitly advanced below via nextUpdatedAt() for optimistic CAS.
     const updates = {};
 
     if (table_id !== undefined) updates.table_id = table_id || null;

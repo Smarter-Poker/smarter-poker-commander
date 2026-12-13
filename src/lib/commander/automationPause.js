@@ -46,7 +46,7 @@ export function readAutomationPauseIn(desk) {
 /** Read current room automation pause state from `commander_venue_settings`. */
 export async function readAutomationPause(supabase, venueId) {
   if (!supabase || venueId === null || venueId === undefined || venueId === '') {
-    return { ...DEFAULT_AUTOMATION_PAUSE, updated_at: null };
+    return { ...DEFAULT_AUTOMATION_PAUSE, updated_at: null, error: null };
   }
   try {
     const { data, error } = await supabase
@@ -56,21 +56,27 @@ export async function readAutomationPause(supabase, venueId) {
       .maybeSingle();
     if (error) {
       console.warn('[automationPause] read warning:', error.message || error);
-      return { ...DEFAULT_AUTOMATION_PAUSE, updated_at: null };
+      return { ...DEFAULT_AUTOMATION_PAUSE, updated_at: null, error };
     }
     return {
       ...readAutomationPauseIn(data?.desk_customization),
       updated_at: data?.updated_at || null,
+      error: null,
     };
   } catch (err) {
     console.warn('[automationPause] read warning:', err?.message || err);
-    return { ...DEFAULT_AUTOMATION_PAUSE, updated_at: null };
+    return { ...DEFAULT_AUTOMATION_PAUSE, updated_at: null, error: err };
   }
 }
 
-/** Returns true iff room auto-comps and promo automation are currently paused. */
+/**
+ * Returns true when room auto-comps and promo automation are paused, OR when
+ * the settings lookup errors (fail-safe: pauses automated earning/takeovers
+ * without throwing or blocking manual staff actions).
+ */
 export async function isAutomationPaused(supabase, venueId) {
   const state = await readAutomationPause(supabase, venueId);
+  if (state.error) return true;
   return state.paused === true;
 }
 

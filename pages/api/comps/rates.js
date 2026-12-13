@@ -410,15 +410,6 @@ async function updateRate(req, res, staff) {
 
     updates.updated_at = nextUpdatedAt(existing.updated_at);
 
-    if (updates.is_default === true) {
-      noteWrite(await getSupabase()
-        .from('commander_comp_rates')
-        .update({ is_default: false })
-        .eq('venue_id', venueId)
-        .eq('rate_type', updates.rate_type || existing.rate_type)
-        .neq('id', rateId), 'comps/rates:commander_comp_rates.update');
-    }
-
     let updateQuery = getSupabase()
       .from('commander_comp_rates')
       .update(updates)
@@ -435,6 +426,17 @@ async function updateRate(req, res, staff) {
     if (!updated) {
       if (expectedUpdatedAt) return sendConcurrentModification(res, null);
       return res.status(404).json({ success: false, error: 'Comp Rate Not Found' });
+    }
+
+    // Clear sibling default rows strictly AFTER the CAS-guarded update commits
+    // so a 409 CONCURRENT_MODIFICATION loser can never wipe existing defaults.
+    if (updates.is_default === true) {
+      noteWrite(await getSupabase()
+        .from('commander_comp_rates')
+        .update({ is_default: false })
+        .eq('venue_id', venueId)
+        .eq('rate_type', updated.rate_type || existing.rate_type)
+        .neq('id', rateId), 'comps/rates:commander_comp_rates.update');
     }
 
     return res.status(200).json({ success: true, data: { rate: updated }, rate: updated });

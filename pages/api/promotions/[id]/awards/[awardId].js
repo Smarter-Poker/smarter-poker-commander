@@ -248,6 +248,13 @@ async function updateAward(req, res, promotionId, awardId, staff) {
         if (errCode === 'P0002') {
           return res.status(404).json({ success: false, error: 'Award Not Found' });
         }
+        if (errCode === '23505') {
+          return res.status(409).json({
+            success: false,
+            code: 'IDEMPOTENCY_KEY_CONFLICT',
+            error: 'Idempotency Key Conflict',
+          });
+        }
         if (errCode === 'P0001') {
           return res.status(409).json({ success: false, error: 'Award Already Paid Or Updated' });
         }
@@ -352,12 +359,23 @@ async function updateAward(req, res, promotionId, awardId, staff) {
         if (errCode === 'P0002') {
           return res.status(404).json({ success: false, error: 'Award Not Found' });
         }
+        if (errCode === '23505') {
+          return res.status(409).json({
+            success: false,
+            code: 'IDEMPOTENCY_KEY_CONFLICT',
+            error: 'Idempotency Key Conflict',
+          });
+        }
         if (errCode === 'P0001') {
           return res.status(400).json({ success: false, error: 'Award Already Voided' });
         }
         throw error;
       }
       updatedAward = rpcData?.record || null;
+      if (!updatedAward) {
+        await idem.fail();
+        return res.status(409).json({ success: false, error: 'Award Could Not Be Voided' });
+      }
       cageTxId = rpcData?.cage_tx_id || null;
       taxVoidedCount = Number(rpcData?.tax_voided_count) || 0;
     }

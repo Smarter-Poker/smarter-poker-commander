@@ -798,7 +798,7 @@ REVOKE ALL ON FUNCTION public.fn_commander_comp_totals(integer) FROM PUBLIC, ano
 GRANT EXECUTE ON FUNCTION public.fn_commander_comp_totals(integer) TO service_role;
 
 -- ============================================================================
--- RPC 6: public.fn_commander_comp_liability_aging
+-- 1. public.fn_commander_comp_liability_aging
 -- ============================================================================
 CREATE OR REPLACE FUNCTION public.fn_commander_comp_liability_aging(
   p_venue_id integer,
@@ -826,10 +826,12 @@ BEGIN
     RAISE EXCEPTION 'fn_commander_comp_liability_aging: p_venue_id is required'
       USING ERRCODE = '22023';
   END IF;
+
   IF p_expiry_days IS NOT NULL AND p_expiry_days < 0 THEN
     RAISE EXCEPTION 'fn_commander_comp_liability_aging: p_expiry_days must be >= 0'
       USING ERRCODE = '22023';
   END IF;
+
   IF p_warning_days IS NOT NULL AND p_warning_days < 0 THEN
     RAISE EXCEPTION 'fn_commander_comp_liability_aging: p_warning_days must be >= 0'
       USING ERRCODE = '22023';
@@ -841,7 +843,9 @@ BEGIN
   v_limit := LEAST(GREATEST(COALESCE(p_member_limit, 100), 0), 500);
 
   WITH last_logs AS (
-    SELECT l.member_id, MAX(l.created_at) AS last_log_at
+    SELECT
+      l.member_id,
+      MAX(l.created_at) AS last_log_at
     FROM public.commander_member_comp_log l
     WHERE l.venue_id = p_venue_id
       AND COALESCE(l.type, '') NOT IN ('void', 'expired')
@@ -850,24 +854,38 @@ BEGIN
   ),
   base AS (
     SELECT
-      m.id, m.user_id,
+      m.id,
+      m.user_id,
       COALESCE(m.first_name, '') AS first_name,
       COALESCE(m.last_name, '') AS last_name,
-      COALESCE(NULLIF(btrim(COALESCE(m.first_name, '') || ' ' || COALESCE(m.last_name, '')), ''), 'Member') AS member_name,
+      COALESCE(
+        NULLIF(btrim(COALESCE(m.first_name, '') || ' ' || COALESCE(m.last_name, '')), ''),
+        'Member'
+      ) AS member_name,
       NULLIF(m.member_number, '') AS member_number,
       NULLIF(m.email, '') AS email,
       NULLIF(m.phone, '') AS phone,
       round(COALESCE(m.comp_balance, 0), 2) AS comp_balance,
       COALESCE(GREATEST(m.last_visit, ll.last_log_at), m.created_at) AS last_activity_at
     FROM public.commander_members m
-    LEFT JOIN last_logs ll ON ll.member_id = m.id
+    LEFT JOIN last_logs ll
+      ON ll.member_id = m.id
     WHERE m.venue_id = p_venue_id
       AND COALESCE(m.comp_balance, 0) > 0
       AND round(COALESCE(m.comp_balance, 0), 2) > 0
   ),
   aged AS (
     SELECT
-      b.*,
+      b.id,
+      b.user_id,
+      b.first_name,
+      b.last_name,
+      b.member_name,
+      b.member_number,
+      b.email,
+      b.phone,
+      b.comp_balance,
+      b.last_activity_at,
       CASE
         WHEN b.last_activity_at IS NOT NULL THEN
           GREATEST(0, floor(extract(epoch FROM (v_now - b.last_activity_at)) / 86400.0)::integer)
@@ -877,16 +895,38 @@ BEGIN
   ),
   classified AS (
     SELECT
-      a.*,
+      a.id,
+      a.user_id,
+      a.first_name,
+      a.last_name,
+      a.member_name,
+      a.member_number,
+      a.email,
+      a.phone,
+      a.comp_balance,
+      a.last_activity_at,
+      a.inactive_days,
       CASE
-        WHEN v_expiry_days > 0 AND a.last_activity_at IS NOT NULL THEN GREATEST(0, v_expiry_days - a.inactive_days)
+        WHEN v_expiry_days > 0 AND a.last_activity_at IS NOT NULL THEN
+          GREATEST(0, v_expiry_days - a.inactive_days)
         ELSE NULL::integer
       END AS days_until_expiry,
-      (v_expiry_days > 0 AND a.last_activity_at IS NOT NULL AND (v_expiry_days - a.inactive_days) <= 0) AS eligible_for_expiry,
-      (v_expiry_days > 0 AND a.last_activity_at IS NOT NULL AND (v_expiry_days - a.inactive_days) > 0 AND (v_expiry_days - a.inactive_days) <= v_warning_days) AS expiring_soon,
+      (
+        v_expiry_days > 0
+        AND a.last_activity_at IS NOT NULL
+        AND (v_expiry_days - a.inactive_days) <= 0
+      ) AS eligible_for_expiry,
+      (
+        v_expiry_days > 0
+        AND a.last_activity_at IS NOT NULL
+        AND (v_expiry_days - a.inactive_days) > 0
+        AND (v_expiry_days - a.inactive_days) <= v_warning_days
+      ) AS expiring_soon,
       CASE
-        WHEN v_expiry_days > 0 AND a.last_activity_at IS NOT NULL AND (v_expiry_days - a.inactive_days) <= 0 THEN 'eligible_for_expiry'
-        WHEN v_expiry_days > 0 AND a.last_activity_at IS NOT NULL AND (v_expiry_days - a.inactive_days) <= v_warning_days THEN 'expiring_soon'
+        WHEN v_expiry_days > 0 AND a.last_activity_at IS NOT NULL AND (v_expiry_days - a.inactive_days) <= 0 THEN
+          'eligible_for_expiry'
+        WHEN v_expiry_days > 0 AND a.last_activity_at IS NOT NULL AND (v_expiry_days - a.inactive_days) <= v_warning_days THEN
+          'expiring_soon'
         ELSE 'active'
       END AS status
     FROM aged a
@@ -908,12 +948,25 @@ BEGIN
   expiring_top AS (
     SELECT
       jsonb_build_object(
-        'id', c.id, 'user_id', c.user_id, 'first_name', c.first_name, 'last_name', c.last_name,
-        'member_name', c.member_name, 'member_number', c.member_number, 'email', c.email, 'phone', c.phone,
+        'id', c.id,
+        'user_id', c.user_id,
+        'first_name', c.first_name,
+        'last_name', c.last_name,
+        'member_name', c.member_name,
+        'member_number', c.member_number,
+        'email', c.email,
+        'phone', c.phone,
         'comp_balance', c.comp_balance,
-        'last_activity_at', CASE WHEN c.last_activity_at IS NOT NULL THEN to_char(c.last_activity_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') ELSE NULL END,
-        'inactive_days', c.inactive_days, 'days_until_expiry', c.days_until_expiry,
-        'status', c.status, 'eligible_for_expiry', c.eligible_for_expiry, 'expiring_soon', c.expiring_soon
+        'last_activity_at', CASE
+          WHEN c.last_activity_at IS NOT NULL THEN
+            to_char(c.last_activity_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+          ELSE NULL
+        END,
+        'inactive_days', c.inactive_days,
+        'days_until_expiry', c.days_until_expiry,
+        'status', c.status,
+        'eligible_for_expiry', c.eligible_for_expiry,
+        'expiring_soon', c.expiring_soon
       ) AS item,
       COALESCE(c.days_until_expiry, 9999) AS sort_days,
       c.comp_balance AS sort_balance,
@@ -926,12 +979,25 @@ BEGIN
   eligible_top AS (
     SELECT
       jsonb_build_object(
-        'id', c.id, 'user_id', c.user_id, 'first_name', c.first_name, 'last_name', c.last_name,
-        'member_name', c.member_name, 'member_number', c.member_number, 'email', c.email, 'phone', c.phone,
+        'id', c.id,
+        'user_id', c.user_id,
+        'first_name', c.first_name,
+        'last_name', c.last_name,
+        'member_name', c.member_name,
+        'member_number', c.member_number,
+        'email', c.email,
+        'phone', c.phone,
         'comp_balance', c.comp_balance,
-        'last_activity_at', CASE WHEN c.last_activity_at IS NOT NULL THEN to_char(c.last_activity_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') ELSE NULL END,
-        'inactive_days', c.inactive_days, 'days_until_expiry', c.days_until_expiry,
-        'status', c.status, 'eligible_for_expiry', c.eligible_for_expiry, 'expiring_soon', c.expiring_soon
+        'last_activity_at', CASE
+          WHEN c.last_activity_at IS NOT NULL THEN
+            to_char(c.last_activity_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+          ELSE NULL
+        END,
+        'inactive_days', c.inactive_days,
+        'days_until_expiry', c.days_until_expiry,
+        'status', c.status,
+        'eligible_for_expiry', c.eligible_for_expiry,
+        'expiring_soon', c.expiring_soon
       ) AS item,
       c.comp_balance AS sort_balance,
       c.inactive_days AS sort_inactive,
@@ -942,7 +1008,10 @@ BEGIN
     LIMIT v_limit
   )
   SELECT jsonb_build_object(
-    'policy', jsonb_build_object('comp_expiry_days', v_expiry_days, 'comp_expiry_warning_days', v_warning_days),
+    'policy', jsonb_build_object(
+      'comp_expiry_days', v_expiry_days,
+      'comp_expiry_warning_days', v_warning_days
+    ),
     'total_liability', s.total_liability,
     'active_member_count', s.active_member_count,
     'expiring_soon_count', s.expiring_soon_count,
@@ -950,10 +1019,19 @@ BEGIN
     'eligible_expiry_count', s.eligible_expiry_count,
     'eligible_expiry_amount', s.eligible_expiry_amount,
     'aging_buckets', jsonb_build_object(
-      'under_30', s.under_30, 'days_30_89', s.days_30_89, 'days_90_179', s.days_90_179, 'days_180_plus', s.days_180_plus
+      'under_30', s.under_30,
+      'days_30_89', s.days_30_89,
+      'days_90_179', s.days_90_179,
+      'days_180_plus', s.days_180_plus
     ),
-    'expiring_soon_members', COALESCE((SELECT jsonb_agg(et.item ORDER BY et.sort_days ASC, et.sort_balance DESC, et.sort_id ASC) FROM expiring_top et), '[]'::jsonb),
-    'eligible_members', COALESCE((SELECT jsonb_agg(el.item ORDER BY el.sort_balance DESC, el.sort_inactive DESC, el.sort_id ASC) FROM eligible_top el), '[]'::jsonb),
+    'expiring_soon_members', COALESCE(
+      (SELECT jsonb_agg(et.item ORDER BY et.sort_days ASC, et.sort_balance DESC, et.sort_id ASC) FROM expiring_top et),
+      '[]'::jsonb
+    ),
+    'eligible_members', COALESCE(
+      (SELECT jsonb_agg(el.item ORDER BY el.sort_balance DESC, el.sort_inactive DESC, el.sort_id ASC) FROM eligible_top el),
+      '[]'::jsonb
+    ),
     'truncated', false,
     'truncated_members', false,
     'truncated_logs', false,
@@ -971,8 +1049,11 @@ REVOKE ALL ON FUNCTION public.fn_commander_comp_liability_aging(integer, integer
 GRANT EXECUTE ON FUNCTION public.fn_commander_comp_liability_aging(integer, integer, integer, timestamptz, integer)
   TO service_role;
 
+COMMENT ON FUNCTION public.fn_commander_comp_liability_aging(integer, integer, integer, timestamptz, integer) IS
+  'Law-10.5 service-role-only STABLE SECURITY INVOKER RPC computing venue comp liability aging buckets, totals, expiring-soon roster, and eligible-for-expiry roster matching Commander src/lib/commander/compExpiry.js.';
+
 -- ============================================================================
--- RPC 7: public.fn_commander_jackpot_ledger_mutate
+-- 2. public.fn_commander_jackpot_ledger_mutate
 -- ============================================================================
 CREATE OR REPLACE FUNCTION public.fn_commander_jackpot_ledger_mutate(
   p_venue_id integer,
@@ -1006,7 +1087,11 @@ DECLARE
   v_created_by text;
   v_backup_pool_key text;
   v_cage_idem text;
+  v_tax_notes text;
   v_now timestamptz;
+  v_write_now timestamptz;
+  v_pool_last_at timestamptz := NULL;
+  v_backup_last_at timestamptz := NULL;
   v_seed_cents bigint;
   v_tax_threshold numeric;
   v_tax_event_date date;
@@ -1023,58 +1108,105 @@ DECLARE
   v_house_topup_id uuid := NULL;
   v_backup_auto_seed jsonb := NULL;
   v_cage_tx_id uuid := NULL;
+  v_cage_existing_venue_id integer := NULL;
+  v_cage_existing_type text := NULL;
+  v_cage_existing_amount numeric := NULL;
   v_cage_recorded boolean := false;
   v_tax_event_id uuid := NULL;
 BEGIN
+  SET LOCAL lock_timeout = '2s';
+  SET LOCAL statement_timeout = '8s';
+
   IF p_venue_id IS NULL THEN
-    RAISE EXCEPTION 'fn_commander_jackpot_ledger_mutate: p_venue_id is required' USING ERRCODE = '22023';
+    RAISE EXCEPTION 'fn_commander_jackpot_ledger_mutate: p_venue_id is required'
+      USING ERRCODE = '22023';
   END IF;
+
   v_pool_key := btrim(COALESCE(p_pool_key, ''));
   IF v_pool_key = '' THEN
-    RAISE EXCEPTION 'fn_commander_jackpot_ledger_mutate: p_pool_key is required' USING ERRCODE = '22023';
+    RAISE EXCEPTION 'fn_commander_jackpot_ledger_mutate: p_pool_key is required'
+      USING ERRCODE = '22023';
   END IF;
+
   v_entry_type := lower(btrim(COALESCE(p_entry_type, '')));
   IF v_entry_type NOT IN ('drop', 'payout', 'seed_in', 'adjustment') THEN
-    RAISE EXCEPTION 'fn_commander_jackpot_ledger_mutate: invalid p_entry_type %', COALESCE(p_entry_type, '<null>') USING ERRCODE = '22023';
+    RAISE EXCEPTION 'fn_commander_jackpot_ledger_mutate: invalid p_entry_type %',
+      COALESCE(p_entry_type, '<null>')
+      USING ERRCODE = '22023';
   END IF;
+
   IF p_amount_cents IS NULL THEN
-    RAISE EXCEPTION 'fn_commander_jackpot_ledger_mutate: p_amount_cents is required' USING ERRCODE = '22023';
+    RAISE EXCEPTION 'fn_commander_jackpot_ledger_mutate: p_amount_cents is required'
+      USING ERRCODE = '22023';
   END IF;
+
   IF v_entry_type IN ('drop', 'payout', 'seed_in') AND p_amount_cents <= 0 THEN
-    RAISE EXCEPTION 'fn_commander_jackpot_ledger_mutate: p_amount_cents must be positive for %', v_entry_type USING ERRCODE = '22023';
+    RAISE EXCEPTION 'fn_commander_jackpot_ledger_mutate: p_amount_cents must be positive for %',
+      v_entry_type
+      USING ERRCODE = '22023';
   END IF;
+
   IF v_entry_type = 'adjustment' AND p_amount_cents = 0 THEN
-    RAISE EXCEPTION 'fn_commander_jackpot_ledger_mutate: p_amount_cents must be non-zero for adjustment' USING ERRCODE = '22023';
+    RAISE EXCEPTION 'fn_commander_jackpot_ledger_mutate: p_amount_cents must be non-zero for adjustment'
+      USING ERRCODE = '22023';
   END IF;
+
   v_seed_cents := COALESCE(p_seed_amount_cents, 0);
   IF v_seed_cents < 0 THEN
-    RAISE EXCEPTION 'fn_commander_jackpot_ledger_mutate: p_seed_amount_cents must be >= 0' USING ERRCODE = '22023';
+    RAISE EXCEPTION 'fn_commander_jackpot_ledger_mutate: p_seed_amount_cents must be >= 0'
+      USING ERRCODE = '22023';
   END IF;
+
   v_tax_threshold := COALESCE(p_tax_threshold, 600);
   IF v_tax_threshold < 0 THEN
-    RAISE EXCEPTION 'fn_commander_jackpot_ledger_mutate: p_tax_threshold must be >= 0' USING ERRCODE = '22023';
+    RAISE EXCEPTION 'fn_commander_jackpot_ledger_mutate: p_tax_threshold must be >= 0'
+      USING ERRCODE = '22023';
   END IF;
 
   v_notes := NULLIF(btrim(COALESCE(p_notes, '')), '');
   v_created_by := NULLIF(btrim(COALESCE(p_created_by, '')), '');
   v_backup_pool_key := NULLIF(btrim(COALESCE(p_backup_pool_key, '')), '');
   v_cage_idem := NULLIF(btrim(COALESCE(p_cage_idempotency_key, '')), '');
+  v_tax_notes := NULLIF(btrim(COALESCE(p_tax_notes, '')), '');
   v_now := COALESCE(p_now, now());
 
   IF v_entry_type = 'payout' AND v_seed_cents > 0 AND v_backup_pool_key IS NOT NULL AND v_backup_pool_key = v_pool_key THEN
-    RAISE EXCEPTION 'fn_commander_jackpot_ledger_mutate: p_backup_pool_key must differ from p_pool_key' USING ERRCODE = '22023';
+    RAISE EXCEPTION 'fn_commander_jackpot_ledger_mutate: p_backup_pool_key must differ from p_pool_key'
+      USING ERRCODE = '22023';
   END IF;
 
+  -- Serialize all jackpot pool ledger mutations for this venue inside this transaction.
   PERFORM pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended('commander_jackpot_ledger:' || p_venue_id::text, 0)
   );
 
-  SELECT l.balance_after_cents INTO v_current_balance_cents
+  SELECT l.balance_after_cents, l.created_at
+    INTO v_current_balance_cents, v_pool_last_at
     FROM public.commander_jackpot_ledger l
-   WHERE l.venue_id = p_venue_id AND l.pool_key = v_pool_key
+   WHERE l.venue_id = p_venue_id
+     AND l.pool_key = v_pool_key
    ORDER BY l.created_at DESC, l.id DESC
    LIMIT 1;
   v_current_balance_cents := COALESCE(v_current_balance_cents, 0);
+
+  IF v_backup_pool_key IS NOT NULL THEN
+    SELECT l.balance_after_cents, l.created_at
+      INTO v_backup_balance_cents, v_backup_last_at
+      FROM public.commander_jackpot_ledger l
+     WHERE l.venue_id = p_venue_id
+       AND l.pool_key = v_backup_pool_key
+     ORDER BY l.created_at DESC, l.id DESC
+     LIMIT 1;
+    v_backup_balance_cents := GREATEST(0::bigint, COALESCE(v_backup_balance_cents, 0));
+  END IF;
+
+  -- Guarantee strictly monotonic ledger timestamps under the venue lock so
+  -- lock-wait inversion or +2ms auto-seed entries never mask a later mutation.
+  v_write_now := GREATEST(
+    v_now,
+    COALESCE(v_pool_last_at + interval '1 millisecond', v_now),
+    COALESCE(v_backup_last_at + interval '1 millisecond', v_now)
+  );
 
   IF v_entry_type = 'payout' THEN
     v_after_primary_cents := v_current_balance_cents - p_amount_cents;
@@ -1091,25 +1223,21 @@ BEGIN
   INSERT INTO public.commander_jackpot_ledger
     (venue_id, pool_key, entry_type, amount_cents, balance_after_cents, notes, created_by, created_at)
   VALUES
-    (p_venue_id, v_pool_key, v_entry_type, p_amount_cents, v_after_primary_cents, v_notes, v_created_by, v_now)
+    (p_venue_id, v_pool_key, v_entry_type, p_amount_cents, v_after_primary_cents,
+     v_notes, v_created_by, v_write_now)
   RETURNING * INTO v_entry;
 
   v_pool_balance_cents := v_after_primary_cents;
-
-  IF v_backup_pool_key IS NOT NULL THEN
-    SELECT l.balance_after_cents INTO v_backup_balance_cents
-      FROM public.commander_jackpot_ledger l
-     WHERE l.venue_id = p_venue_id AND l.pool_key = v_backup_pool_key
-     ORDER BY l.created_at DESC, l.id DESC
-     LIMIT 1;
-    v_backup_balance_cents := GREATEST(0::bigint, COALESCE(v_backup_balance_cents, 0));
-  END IF;
 
   IF v_entry_type = 'payout' THEN
     v_amount_dollars := round(p_amount_cents / 100.0, 2);
 
     IF v_seed_cents > 0 THEN
-      v_backup_transfer_cents := CASE WHEN v_backup_pool_key IS NOT NULL THEN LEAST(v_seed_cents, COALESCE(v_backup_balance_cents, 0)) ELSE 0 END;
+      IF v_backup_pool_key IS NOT NULL THEN
+        v_backup_transfer_cents := LEAST(v_seed_cents, COALESCE(v_backup_balance_cents, 0));
+      ELSE
+        v_backup_transfer_cents := 0;
+      END IF;
 
       IF v_backup_transfer_cents > 0 THEN
         v_backup_balance_cents := v_backup_balance_cents - v_backup_transfer_cents;
@@ -1119,26 +1247,31 @@ BEGIN
           (venue_id, pool_key, entry_type, amount_cents, balance_after_cents, notes, created_by, created_at)
         VALUES
           (p_venue_id, v_backup_pool_key, 'transfer_out', v_backup_transfer_cents, v_backup_balance_cents,
-           'Auto-Seed Transfer Out To ' || v_pool_key, v_created_by, v_now + interval '1 millisecond')
+           'Auto-Seed Transfer Out To ' || v_pool_key, v_created_by, v_write_now + interval '1 millisecond')
         RETURNING id INTO v_transfer_out_id;
 
         INSERT INTO public.commander_jackpot_ledger
           (venue_id, pool_key, entry_type, amount_cents, balance_after_cents, notes, created_by, created_at)
         VALUES
           (p_venue_id, v_pool_key, 'seed_in', v_backup_transfer_cents, v_pool_balance_cents,
-           'Auto-Seeded From ' || v_backup_pool_key, v_created_by, v_now + interval '1 millisecond')
+           'Auto-Seeded From ' || v_backup_pool_key, v_created_by, v_write_now + interval '1 millisecond')
         RETURNING id INTO v_seed_in_id;
       END IF;
 
       v_house_topup_cents := v_seed_cents - v_backup_transfer_cents;
       IF v_house_topup_cents > 0 THEN
         v_pool_balance_cents := v_pool_balance_cents + v_house_topup_cents;
+
         INSERT INTO public.commander_jackpot_ledger
           (venue_id, pool_key, entry_type, amount_cents, balance_after_cents, notes, created_by, created_at)
         VALUES
           (p_venue_id, v_pool_key, 'seed_in', v_house_topup_cents, v_pool_balance_cents,
-           CASE WHEN v_backup_pool_key IS NOT NULL THEN 'House Top-Up Seed After Backup (' || v_backup_pool_key || ')' ELSE 'House Seed In' END,
-           v_created_by, v_now + interval '2 milliseconds')
+           CASE
+             WHEN v_backup_pool_key IS NOT NULL THEN
+               'House Top-Up Seed After Backup (' || v_backup_pool_key || ')'
+             ELSE 'House Seed In'
+           END,
+           v_created_by, v_write_now + interval '2 milliseconds')
         RETURNING id INTO v_house_topup_id;
       END IF;
 
@@ -1153,7 +1286,10 @@ BEGIN
         'house_topup_amount', round(v_house_topup_cents / 100.0, 2),
         'backup_balance_cents', v_backup_balance_cents,
         'main_balance_cents', v_pool_balance_cents,
-        'backup_balance_after', CASE WHEN v_backup_balance_cents IS NOT NULL THEN round(v_backup_balance_cents / 100.0, 2) ELSE NULL END,
+        'backup_balance_after', CASE
+          WHEN v_backup_balance_cents IS NOT NULL THEN round(v_backup_balance_cents / 100.0, 2)
+          ELSE NULL
+        END,
         'main_balance_after', round(v_pool_balance_cents / 100.0, 2),
         'transfer_out_entry_id', v_transfer_out_id,
         'seed_in_entry_id', v_seed_in_id,
@@ -1167,38 +1303,70 @@ BEGIN
       VALUES
         (p_venue_id,
          left(COALESCE(NULLIF(btrim(COALESCE(p_cage_player_name, '')), ''), 'Jackpot Winner'), 120),
-         'cash_out', v_amount_dollars, 'cash', p_cage_processed_by,
-         left('[PROMO PAYOUT] ' || COALESCE(v_notes, v_pool_key), 500), v_cage_idem, v_now)
+         'cash_out',
+         v_amount_dollars,
+         'cash',
+         p_cage_processed_by,
+         left('[PROMO PAYOUT] ' || COALESCE(v_notes, v_pool_key), 500),
+         v_cage_idem,
+         v_now)
       ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
       RETURNING id INTO v_cage_tx_id;
 
       IF v_cage_tx_id IS NULL THEN
-        SELECT ct.id INTO v_cage_tx_id FROM public.commander_cash_transactions ct WHERE ct.idempotency_key = v_cage_idem LIMIT 1;
+        SELECT ct.id, ct.venue_id, ct.type, ct.amount
+          INTO v_cage_tx_id, v_cage_existing_venue_id, v_cage_existing_type, v_cage_existing_amount
+          FROM public.commander_cash_transactions ct
+         WHERE ct.idempotency_key = v_cage_idem
+         LIMIT 1;
+
+        IF v_cage_tx_id IS NULL
+           OR v_cage_existing_venue_id IS DISTINCT FROM p_venue_id
+           OR v_cage_existing_type IS DISTINCT FROM 'cash_out'
+           OR round(COALESCE(v_cage_existing_amount, 0), 2) IS DISTINCT FROM v_amount_dollars THEN
+          RAISE EXCEPTION 'fn_commander_jackpot_ledger_mutate: idempotency_key conflict'
+            USING ERRCODE = '23505';
+        END IF;
       END IF;
       v_cage_recorded := (v_cage_tx_id IS NOT NULL);
     END IF;
 
     IF p_tax_player_id IS NOT NULL AND (p_amount_cents / 100.0) >= v_tax_threshold THEN
       v_tax_event_date := COALESCE(p_tax_event_date, (v_now AT TIME ZONE 'UTC')::date);
-      IF p_tax_notes IS NOT NULL AND btrim(p_tax_notes) <> '' THEN
-        SELECT te.id INTO v_tax_event_id FROM public.commander_tax_events te
-         WHERE te.venue_id = p_venue_id AND te.player_id = p_tax_player_id
-           AND te.event_type = 'jackpot' AND te.event_date = v_tax_event_date AND te.notes = p_tax_notes
-         ORDER BY te.created_at DESC LIMIT 1;
+
+      IF v_tax_notes IS NOT NULL THEN
+        SELECT te.id
+          INTO v_tax_event_id
+          FROM public.commander_tax_events te
+         WHERE te.venue_id = p_venue_id
+           AND te.player_id = p_tax_player_id
+           AND te.event_type = 'jackpot'
+           AND te.event_date = v_tax_event_date
+           AND te.notes = v_tax_notes
+         ORDER BY te.created_at DESC
+         LIMIT 1;
       ELSE
-        SELECT te.id INTO v_tax_event_id FROM public.commander_tax_events te
-         WHERE te.venue_id = p_venue_id AND te.player_id = p_tax_player_id
-           AND te.event_type = 'jackpot' AND te.event_date = v_tax_event_date
-           AND te.gross_amount = v_amount_dollars AND te.notes IS NULL AND te.created_at = v_now
-         ORDER BY te.created_at DESC LIMIT 1;
+        SELECT te.id
+          INTO v_tax_event_id
+          FROM public.commander_tax_events te
+         WHERE te.venue_id = p_venue_id
+           AND te.player_id = p_tax_player_id
+           AND te.event_type = 'jackpot'
+           AND te.event_date = v_tax_event_date
+           AND te.gross_amount = v_amount_dollars
+           AND te.notes IS NULL
+           AND te.created_at = v_now
+         ORDER BY te.created_at DESC
+         LIMIT 1;
       END IF;
+
       IF v_tax_event_id IS NULL THEN
         INSERT INTO public.commander_tax_events
           (venue_id, player_id, event_type, event_date, gross_amount, buy_in, net_amount,
            withholding_required, withholding_amount, w2g_generated, notes, created_at)
         VALUES
           (p_venue_id, p_tax_player_id, 'jackpot', v_tax_event_date, v_amount_dollars, 0, v_amount_dollars,
-           false, 0, false, p_tax_notes, v_now)
+           false, 0, false, v_tax_notes, v_now)
         RETURNING id INTO v_tax_event_id;
       END IF;
     END IF;
@@ -1220,8 +1388,11 @@ REVOKE ALL ON FUNCTION public.fn_commander_jackpot_ledger_mutate(integer, text, 
 GRANT EXECUTE ON FUNCTION public.fn_commander_jackpot_ledger_mutate(integer, text, text, bigint, text, text, text, bigint, text, uuid, text, uuid, date, numeric, text, timestamptz)
   TO service_role;
 
+COMMENT ON FUNCTION public.fn_commander_jackpot_ledger_mutate(integer, text, text, bigint, text, text, text, bigint, text, uuid, text, uuid, date, numeric, text, timestamptz) IS
+  'Law-10.5 service-role-only SECURITY INVOKER atomic jackpot pool ledger mutation RPC. Serializes per-venue writes via pg_advisory_xact_lock, enforces non-negative pool balances, atomically handles backup auto-seed transfer and house top-up, and idempotently records cage cash_out and W-2G draft tax events.';
+
 -- ============================================================================
--- RPC 8: public.fn_commander_promo_payout_atomic
+-- 3. public.fn_commander_promo_payout_atomic
 -- ============================================================================
 CREATE OR REPLACE FUNCTION public.fn_commander_promo_payout_atomic(
   p_venue_id integer,
@@ -1265,6 +1436,7 @@ DECLARE
   v_record_tag text;
   v_source_tag text;
   v_amount numeric := 0;
+  v_player_id uuid := NULL;
   v_player_name text := 'Winner';
   v_table_number integer := NULL;
   v_cage_label text := 'Promotion Payout';
@@ -1272,6 +1444,9 @@ DECLARE
   v_award public.commander_promotion_awards;
   v_record jsonb := NULL;
   v_cage_tx_id uuid := NULL;
+  v_cage_existing_venue_id integer := NULL;
+  v_cage_existing_type text := NULL;
+  v_cage_existing_amount numeric := NULL;
   v_tax_event_id uuid := NULL;
   v_tax_deleted integer := 0;
   v_tax_annotated integer := 0;
@@ -1279,111 +1454,211 @@ DECLARE
   v_print_job_id uuid := NULL;
   v_meta_patch jsonb;
 BEGIN
+  SET LOCAL lock_timeout = '2s';
+  SET LOCAL statement_timeout = '8s';
+
   IF p_venue_id IS NULL OR p_record_id IS NULL THEN
-    RAISE EXCEPTION 'fn_commander_promo_payout_atomic: p_venue_id and p_record_id are required' USING ERRCODE = '22023';
+    RAISE EXCEPTION 'fn_commander_promo_payout_atomic: p_venue_id and p_record_id are required'
+      USING ERRCODE = '22023';
   END IF;
+
   v_source_kind := lower(btrim(COALESCE(p_source_kind, '')));
   IF v_source_kind NOT IN ('high_hand', 'award') THEN
-    RAISE EXCEPTION 'fn_commander_promo_payout_atomic: invalid p_source_kind %', COALESCE(p_source_kind, '<null>') USING ERRCODE = '22023';
+    RAISE EXCEPTION 'fn_commander_promo_payout_atomic: invalid p_source_kind %',
+      COALESCE(p_source_kind, '<null>')
+      USING ERRCODE = '22023';
   END IF;
+
   v_action := lower(btrim(COALESCE(p_action, '')));
   IF v_action NOT IN ('pay', 'void') THEN
-    RAISE EXCEPTION 'fn_commander_promo_payout_atomic: invalid p_action %', COALESCE(p_action, '<null>') USING ERRCODE = '22023';
+    RAISE EXCEPTION 'fn_commander_promo_payout_atomic: invalid p_action %',
+      COALESCE(p_action, '<null>')
+      USING ERRCODE = '22023';
   END IF;
+
   IF p_prize_amount IS NOT NULL AND p_prize_amount < 0 THEN
-    RAISE EXCEPTION 'fn_commander_promo_payout_atomic: p_prize_amount must be >= 0' USING ERRCODE = '22023';
+    RAISE EXCEPTION 'fn_commander_promo_payout_atomic: p_prize_amount must be >= 0'
+      USING ERRCODE = '22023';
   END IF;
+
   v_tax_threshold := COALESCE(p_tax_threshold, 600);
   IF v_tax_threshold < 0 THEN
-    RAISE EXCEPTION 'fn_commander_promo_payout_atomic: p_tax_threshold must be >= 0' USING ERRCODE = '22023';
+    RAISE EXCEPTION 'fn_commander_promo_payout_atomic: p_tax_threshold must be >= 0'
+      USING ERRCODE = '22023';
+  END IF;
+
+  IF p_metadata IS NOT NULL AND jsonb_typeof(p_metadata) <> 'object' THEN
+    RAISE EXCEPTION 'fn_commander_promo_payout_atomic: p_metadata must be a JSON object'
+      USING ERRCODE = '22023';
   END IF;
 
   v_now := COALESCE(p_now, now());
   v_now_iso := to_char(v_now AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
   v_cage_idem := NULLIF(btrim(COALESCE(p_cage_idempotency_key, '')), '');
   v_record_tag := '[RECORD_ID:' || p_record_id::text || ']';
-  v_source_tag := CASE WHEN v_source_kind = 'high_hand' THEN '[Source: high-hand:' || p_record_id::text || ']' ELSE '[Source: award:' || p_record_id::text || ']' END;
+  v_source_tag := CASE
+    WHEN v_source_kind = 'high_hand' THEN '[Source: high-hand:' || p_record_id::text || ']'
+    ELSE '[Source: award:' || p_record_id::text || ']'
+  END;
 
   IF v_source_kind = 'high_hand' THEN
-    SELECT * INTO v_hh FROM public.commander_high_hands h WHERE h.id = p_record_id AND h.venue_id = p_venue_id FOR UPDATE;
+    SELECT *
+      INTO v_hh
+      FROM public.commander_high_hands h
+     WHERE h.id = p_record_id
+       AND h.venue_id = p_venue_id
+     FOR UPDATE;
+
     IF NOT FOUND THEN
-      RAISE EXCEPTION 'fn_commander_promo_payout_atomic: high hand % not found for venue %', p_record_id, p_venue_id USING ERRCODE = 'P0002';
+      RAISE EXCEPTION 'fn_commander_promo_payout_atomic: high hand % not found for venue %',
+        p_record_id, p_venue_id
+        USING ERRCODE = 'P0002';
     END IF;
+
     IF v_action = 'pay' THEN
       IF v_hh.status = 'paid' OR COALESCE(v_hh.notes, '') LIKE '%[PAID%' THEN
-        RAISE EXCEPTION 'fn_commander_promo_payout_atomic: high hand % is already paid', p_record_id USING ERRCODE = 'P0001';
+        RAISE EXCEPTION 'fn_commander_promo_payout_atomic: high hand % is already paid',
+          p_record_id
+          USING ERRCODE = 'P0001';
       END IF;
       IF v_hh.status = 'rejected' THEN
-        RAISE EXCEPTION 'fn_commander_promo_payout_atomic: rejected high hand % cannot be paid', p_record_id USING ERRCODE = 'P0001';
+        RAISE EXCEPTION 'fn_commander_promo_payout_atomic: rejected high hand % cannot be paid',
+          p_record_id
+          USING ERRCODE = 'P0001';
       END IF;
+
       v_amount := round(COALESCE(p_prize_amount, v_hh.prize_amount, 0), 2);
-      v_player_name := COALESCE(NULLIF(btrim(COALESCE(p_player_name, '')), ''), NULLIF(btrim(COALESCE(v_hh.player_name, '')), ''), 'High Hand Winner');
+      v_player_name := COALESCE(
+        NULLIF(btrim(COALESCE(p_player_name, '')), ''),
+        NULLIF(btrim(COALESCE(v_hh.player_name, '')), ''),
+        'High Hand Winner'
+      );
       v_table_number := COALESCE(p_table_number, v_hh.table_number);
-      v_cage_label := 'High Hand' || CASE WHEN v_table_number IS NOT NULL AND v_table_number > 0 THEN ' Table ' || v_table_number::text ELSE '' END;
+      v_cage_label := 'High Hand' || CASE
+        WHEN v_table_number IS NOT NULL AND v_table_number > 0 THEN ' Table ' || v_table_number::text
+        ELSE ''
+      END;
 
       UPDATE public.commander_high_hands h
-         SET status = 'paid', verified = true, verified_by = COALESCE(h.verified_by, p_staff_id),
-             verified_at = COALESCE(h.verified_at, v_now), prize_amount = v_amount,
+         SET status       = 'paid',
+             verified     = true,
+             verified_by  = COALESCE(h.verified_by, p_staff_id),
+             verified_at  = COALESCE(h.verified_at, v_now),
+             prize_amount = v_amount,
              promotion_id = COALESCE(p_promotion_id, h.promotion_id),
-             player_name = COALESCE(NULLIF(btrim(COALESCE(p_player_name, '')), ''), h.player_name),
-             player_id = COALESCE(p_player_id, h.player_id),
-             table_number = v_table_number, notes = COALESCE(p_notes, h.notes), updated_at = v_now
-       WHERE h.id = p_record_id AND h.venue_id = p_venue_id
+             player_name  = COALESCE(NULLIF(btrim(COALESCE(p_player_name, '')), ''), h.player_name),
+             player_id    = COALESCE(p_player_id, h.player_id),
+             table_number = v_table_number,
+             notes        = COALESCE(p_notes, h.notes),
+             updated_at   = v_now
+       WHERE h.id = p_record_id
+         AND h.venue_id = p_venue_id
       RETURNING h.* INTO v_hh;
+
+      v_player_id := v_hh.player_id;
       v_record := to_jsonb(v_hh);
     ELSE
       IF v_hh.status = 'rejected' THEN
-        RAISE EXCEPTION 'fn_commander_promo_payout_atomic: high hand % is already rejected', p_record_id USING ERRCODE = 'P0001';
+        RAISE EXCEPTION 'fn_commander_promo_payout_atomic: high hand % is already rejected',
+          p_record_id
+          USING ERRCODE = 'P0001';
       END IF;
+
       UPDATE public.commander_high_hands h
-         SET status = 'rejected', verified = false, verified_at = NULL, verified_by = NULL,
-             notes = COALESCE(p_notes, h.notes), updated_at = v_now
-       WHERE h.id = p_record_id AND h.venue_id = p_venue_id
+         SET status      = 'rejected',
+             verified    = false,
+             verified_at = NULL,
+             verified_by = NULL,
+             notes       = COALESCE(p_notes, h.notes),
+             updated_at  = v_now
+       WHERE h.id = p_record_id
+         AND h.venue_id = p_venue_id
       RETURNING h.* INTO v_hh;
+
       v_record := to_jsonb(v_hh);
     END IF;
   ELSE
-    SELECT * INTO v_award FROM public.commander_promotion_awards a WHERE a.id = p_record_id AND a.venue_id = p_venue_id FOR UPDATE;
+    SELECT *
+      INTO v_award
+      FROM public.commander_promotion_awards a
+     WHERE a.id = p_record_id
+       AND a.venue_id = p_venue_id
+     FOR UPDATE;
+
     IF NOT FOUND THEN
-      RAISE EXCEPTION 'fn_commander_promo_payout_atomic: promotion award % not found for venue %', p_record_id, p_venue_id USING ERRCODE = 'P0002';
+      RAISE EXCEPTION 'fn_commander_promo_payout_atomic: promotion award % not found for venue %',
+        p_record_id, p_venue_id
+        USING ERRCODE = 'P0002';
     END IF;
-    v_meta_patch := COALESCE(p_metadata, '{}'::jsonb) || jsonb_build_object('updated_by', p_staff_id, 'updated_at', v_now_iso);
+
+    v_meta_patch := COALESCE(p_metadata, '{}'::jsonb) || jsonb_build_object(
+      'updated_by', p_staff_id,
+      'updated_at', v_now_iso
+    );
     IF NULLIF(btrim(COALESCE(p_staff_name, '')), '') IS NOT NULL THEN
       v_meta_patch := v_meta_patch || jsonb_build_object('updated_by_name', btrim(p_staff_name));
     END IF;
+
     IF v_action = 'pay' THEN
       IF v_award.status = 'paid' THEN
-        RAISE EXCEPTION 'fn_commander_promo_payout_atomic: promotion award % is already paid', p_record_id USING ERRCODE = 'P0001';
+        RAISE EXCEPTION 'fn_commander_promo_payout_atomic: promotion award % is already paid',
+          p_record_id
+          USING ERRCODE = 'P0001';
       END IF;
       IF v_award.status = 'void' THEN
-        RAISE EXCEPTION 'fn_commander_promo_payout_atomic: void promotion award % cannot be paid', p_record_id USING ERRCODE = 'P0001';
+        RAISE EXCEPTION 'fn_commander_promo_payout_atomic: void promotion award % cannot be paid',
+          p_record_id
+          USING ERRCODE = 'P0001';
       END IF;
+
       v_amount := round(COALESCE(p_prize_amount, v_award.prize_value::numeric, 0), 2);
-      v_player_name := COALESCE(NULLIF(btrim(COALESCE(p_player_name, '')), ''), NULLIF(btrim(COALESCE(v_award.player_name, '')), ''), 'Promotion Winner');
+      v_player_name := COALESCE(
+        NULLIF(btrim(COALESCE(p_player_name, '')), ''),
+        NULLIF(btrim(COALESCE(v_award.player_name, '')), ''),
+        'Promotion Winner'
+      );
       v_table_number := p_table_number;
-      v_cage_label := COALESCE(NULLIF(btrim(COALESCE(v_award.prize_description, '')), ''), 'Promotion Payout');
+      v_cage_label := COALESCE(
+        NULLIF(btrim(COALESCE(v_award.prize_description, '')), ''),
+        'Promotion Payout'
+      );
 
       UPDATE public.commander_promotion_awards a
-         SET status = 'paid',
-             prize_value = CASE WHEN p_prize_amount IS NOT NULL THEN round(p_prize_amount)::integer ELSE a.prize_value END,
+         SET status      = 'paid',
+             prize_value = CASE
+               WHEN p_prize_amount IS NOT NULL THEN round(p_prize_amount)::integer
+               ELSE a.prize_value
+             END,
              approved_by = COALESCE(a.approved_by, p_staff_id),
              approved_at = COALESCE(a.approved_at, v_now),
-             paid_at = v_now,
+             paid_at     = v_now,
              player_name = COALESCE(NULLIF(btrim(COALESCE(p_player_name, '')), ''), a.player_name),
-             player_id = COALESCE(p_player_id, a.player_id),
-             notes = COALESCE(p_notes, a.notes),
-             metadata = COALESCE(a.metadata, '{}'::jsonb) || v_meta_patch
-       WHERE a.id = p_record_id AND a.venue_id = p_venue_id
+             player_id   = COALESCE(p_player_id, a.player_id),
+             notes       = COALESCE(p_notes, a.notes),
+             metadata    = COALESCE(a.metadata, '{}'::jsonb) || v_meta_patch
+       WHERE a.id = p_record_id
+         AND a.venue_id = p_venue_id
       RETURNING a.* INTO v_award;
+
+      -- Align cage cash_out and W-2G gross amount with the stored integer award prize_value.
+      v_amount := round(v_award.prize_value::numeric, 2);
+      v_player_id := v_award.player_id;
       v_record := to_jsonb(v_award);
     ELSE
       IF v_award.status = 'void' THEN
-        RAISE EXCEPTION 'fn_commander_promo_payout_atomic: promotion award % is already void', p_record_id USING ERRCODE = 'P0001';
+        RAISE EXCEPTION 'fn_commander_promo_payout_atomic: promotion award % is already void',
+          p_record_id
+          USING ERRCODE = 'P0001';
       END IF;
+
       UPDATE public.commander_promotion_awards a
-         SET status = 'void', notes = COALESCE(p_notes, a.notes), metadata = COALESCE(a.metadata, '{}'::jsonb) || v_meta_patch
-       WHERE a.id = p_record_id AND a.venue_id = p_venue_id
+         SET status   = 'void',
+             notes    = COALESCE(p_notes, a.notes),
+             metadata = COALESCE(a.metadata, '{}'::jsonb) || v_meta_patch
+       WHERE a.id = p_record_id
+         AND a.venue_id = p_venue_id
       RETURNING a.* INTO v_award;
+
       v_record := to_jsonb(v_award);
     END IF;
   END IF;
@@ -1393,29 +1668,70 @@ BEGIN
       INSERT INTO public.commander_cash_transactions
         (venue_id, player_name, table_number, type, amount, payment_method, processed_by, notes, idempotency_key, created_at)
       VALUES
-        (p_venue_id, left(v_player_name, 120),
+        (p_venue_id,
+         left(v_player_name, 120),
          CASE WHEN v_table_number IS NOT NULL AND v_table_number > 0 THEN v_table_number ELSE NULL END,
-         'cash_out', v_amount, 'cash', p_staff_id, left('[PROMO PAYOUT] ' || v_cage_label, 500), v_cage_idem, v_now)
+         'cash_out',
+         v_amount,
+         'cash',
+         p_staff_id,
+         left('[PROMO PAYOUT] ' || v_cage_label, 500),
+         v_cage_idem,
+         v_now)
       ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
       RETURNING id INTO v_cage_tx_id;
+
       IF v_cage_tx_id IS NULL THEN
-        SELECT ct.id INTO v_cage_tx_id FROM public.commander_cash_transactions ct WHERE ct.idempotency_key = v_cage_idem LIMIT 1;
+        SELECT ct.id, ct.venue_id, ct.type, ct.amount
+          INTO v_cage_tx_id, v_cage_existing_venue_id, v_cage_existing_type, v_cage_existing_amount
+          FROM public.commander_cash_transactions ct
+         WHERE ct.idempotency_key = v_cage_idem
+         LIMIT 1;
+
+        IF v_cage_tx_id IS NULL
+           OR v_cage_existing_venue_id IS DISTINCT FROM p_venue_id
+           OR v_cage_existing_type IS DISTINCT FROM 'cash_out'
+           OR round(COALESCE(v_cage_existing_amount, 0), 2) IS DISTINCT FROM v_amount THEN
+          RAISE EXCEPTION 'fn_commander_promo_payout_atomic: idempotency_key conflict'
+            USING ERRCODE = '23505';
+        END IF;
       END IF;
     END IF;
 
-    IF p_player_id IS NOT NULL AND v_amount >= v_tax_threshold THEN
-      v_tax_type := COALESCE(NULLIF(btrim(COALESCE(p_tax_event_type, '')), ''), CASE WHEN v_source_kind = 'high_hand' THEN 'high_hand' ELSE 'promotion' END);
+    IF v_player_id IS NOT NULL AND v_amount >= v_tax_threshold THEN
+      v_tax_type := COALESCE(
+        NULLIF(btrim(COALESCE(p_tax_event_type, '')), ''),
+        CASE WHEN v_source_kind = 'high_hand' THEN 'high_hand' ELSE 'promotion' END
+      );
       v_tax_event_date := COALESCE(p_tax_event_date, (v_now AT TIME ZONE 'UTC')::date);
-      SELECT te.id INTO v_tax_event_id FROM public.commander_tax_events te
-       WHERE te.venue_id = p_venue_id AND (position(v_record_tag IN COALESCE(te.notes, '')) > 0 OR position(v_source_tag IN COALESCE(te.notes, '')) > 0)
-       ORDER BY te.created_at DESC LIMIT 1;
+
+      SELECT te.id
+        INTO v_tax_event_id
+        FROM public.commander_tax_events te
+       WHERE te.venue_id = p_venue_id
+         AND (
+           position(v_record_tag IN COALESCE(te.notes, '')) > 0
+           OR position(v_source_tag IN COALESCE(te.notes, '')) > 0
+         )
+       ORDER BY te.created_at DESC
+       LIMIT 1;
+
       IF v_tax_event_id IS NULL THEN
-        v_tax_notes := btrim(concat_ws(' ', CASE WHEN v_player_name <> '' THEN '[Player: ' || v_player_name || ']' ELSE NULL END, v_source_tag, v_record_tag, NULLIF(btrim(COALESCE(p_notes, '')), '')));
+        v_tax_notes := btrim(
+          concat_ws(
+            ' ',
+            CASE WHEN v_player_name <> '' THEN '[Player: ' || v_player_name || ']' ELSE NULL END,
+            v_source_tag,
+            v_record_tag,
+            NULLIF(btrim(COALESCE(p_notes, '')), '')
+          )
+        );
         INSERT INTO public.commander_tax_events
           (venue_id, player_id, event_type, event_date, gross_amount, buy_in, net_amount,
            withholding_required, withholding_amount, w2g_generated, notes, created_at)
         VALUES
-          (p_venue_id, p_player_id, v_tax_type, v_tax_event_date, v_amount, 0, v_amount, false, 0, false, v_tax_notes, v_now)
+          (p_venue_id, v_player_id, v_tax_type, v_tax_event_date, v_amount, 0, v_amount,
+           false, 0, false, v_tax_notes, v_now)
         RETURNING id INTO v_tax_event_id;
       END IF;
     END IF;
@@ -1424,32 +1740,63 @@ BEGIN
       INSERT INTO public.commander_print_jobs
         (venue_id, job_type, status, title, payload, receipt_count, source, table_number, created_by, created_at)
       VALUES
-        (p_venue_id, 'payout', 'queued',
-         COALESCE(NULLIF(btrim(COALESCE(p_print_payload->>'title', '')), ''), CASE WHEN v_source_kind = 'high_hand' THEN 'High Hand Payout: ' ELSE 'Promotion Payout: ' END || v_player_name),
+        (p_venue_id,
+         'payout',
+         'queued',
+         COALESCE(
+           NULLIF(btrim(COALESCE(p_print_payload->>'title', '')), ''),
+           CASE WHEN v_source_kind = 'high_hand' THEN 'High Hand Payout: ' ELSE 'Promotion Payout: ' END || v_player_name
+         ),
          p_print_payload,
-         CASE WHEN jsonb_typeof(p_print_payload->'receipts') = 'array' THEN GREATEST(1, jsonb_array_length(p_print_payload->'receipts')) ELSE 1 END,
+         CASE
+           WHEN jsonb_typeof(p_print_payload->'receipts') = 'array' THEN
+             GREATEST(1, jsonb_array_length(p_print_payload->'receipts'))
+           ELSE 1
+         END,
          COALESCE(NULLIF(btrim(COALESCE(p_print_payload->>'source', '')), ''), 'promotions_payout'),
          CASE WHEN v_table_number IS NOT NULL AND v_table_number > 0 THEN v_table_number ELSE NULL END,
-         p_staff_id, v_now)
+         p_staff_id,
+         v_now)
       RETURNING id INTO v_print_job_id;
     END IF;
   ELSE
-    v_effective_cage_idem := COALESCE(v_cage_idem, CASE WHEN v_source_kind = 'high_hand' THEN 'promo-payout:high-hand:' || p_record_id::text ELSE 'promo-payout:award:' || p_record_id::text END);
+    v_effective_cage_idem := COALESCE(
+      v_cage_idem,
+      CASE
+        WHEN v_source_kind = 'high_hand' THEN 'promo-payout:high-hand:' || p_record_id::text
+        ELSE 'promo-payout:award:' || p_record_id::text
+      END
+    );
+
     UPDATE public.commander_cash_transactions ct
-       SET voided_at = v_now, voided_by = p_staff_id,
-           void_reason = COALESCE(NULLIF(btrim(COALESCE(p_notes, '')), ''), CASE WHEN v_source_kind = 'high_hand' THEN 'High Hand Voided' ELSE 'Promotion Award Voided' END)
-     WHERE ct.venue_id = p_venue_id AND ct.idempotency_key = v_effective_cage_idem AND ct.voided_at IS NULL
+       SET voided_at   = v_now,
+           voided_by   = p_staff_id,
+           void_reason = COALESCE(
+             NULLIF(btrim(COALESCE(p_notes, '')), ''),
+             CASE WHEN v_source_kind = 'high_hand' THEN 'High Hand Voided' ELSE 'Promotion Award Voided' END
+           )
+     WHERE ct.venue_id = p_venue_id
+       AND ct.idempotency_key = v_effective_cage_idem
+       AND ct.voided_at IS NULL
     RETURNING ct.id INTO v_cage_tx_id;
 
     DELETE FROM public.commander_tax_events te
-     WHERE te.venue_id = p_venue_id AND COALESCE(te.w2g_generated, false) = false
-       AND (position(v_record_tag IN COALESCE(te.notes, '')) > 0 OR position(v_source_tag IN COALESCE(te.notes, '')) > 0);
+     WHERE te.venue_id = p_venue_id
+       AND COALESCE(te.w2g_generated, false) = false
+       AND (
+         position(v_record_tag IN COALESCE(te.notes, '')) > 0
+         OR position(v_source_tag IN COALESCE(te.notes, '')) > 0
+       );
     GET DIAGNOSTICS v_tax_deleted = ROW_COUNT;
 
     UPDATE public.commander_tax_events te
        SET notes = btrim(COALESCE(te.notes, '')) || ' [VOIDED]'
-     WHERE te.venue_id = p_venue_id AND te.w2g_generated = true
-       AND (position(v_record_tag IN COALESCE(te.notes, '')) > 0 OR position(v_source_tag IN COALESCE(te.notes, '')) > 0)
+     WHERE te.venue_id = p_venue_id
+       AND te.w2g_generated = true
+       AND (
+         position(v_record_tag IN COALESCE(te.notes, '')) > 0
+         OR position(v_source_tag IN COALESCE(te.notes, '')) > 0
+       )
        AND position('[VOIDED]' IN COALESCE(te.notes, '')) = 0;
     GET DIAGNOSTICS v_tax_annotated = ROW_COUNT;
 
@@ -1469,3 +1816,6 @@ REVOKE ALL ON FUNCTION public.fn_commander_promo_payout_atomic(integer, text, uu
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.fn_commander_promo_payout_atomic(integer, text, uuid, text, numeric, text, uuid, integer, uuid, uuid, text, text, jsonb, text, text, date, numeric, jsonb, timestamptz)
   TO service_role;
+
+COMMENT ON FUNCTION public.fn_commander_promo_payout_atomic(integer, text, uuid, text, numeric, text, uuid, integer, uuid, uuid, text, text, jsonb, text, text, date, numeric, jsonb, timestamptz) IS
+  'Law-10.5 service-role-only SECURITY INVOKER atomic high-hand and promotion award pay/void RPC. Locks the winning row FOR UPDATE, enforces status transitions, and atomically manages cage cash_out rows, W-2G draft/voided tax events, and queued thermal payout print jobs.';

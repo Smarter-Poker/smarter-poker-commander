@@ -87,6 +87,9 @@ function computeTotalPromoFunds(pools) {
   );
 }
 
+const TRANSFER_TO_RE = /^\[TRANSFER_TO:([a-z0-9_]+)\]\s*/i;
+const TRANSFER_IN_RE = /^\[TRANSFER_IN:[^\]]+\]\s*/i;
+
 function mergeDedicatedJackpotLedger(dedicatedRows, jsonbPools, jsonbEntries) {
   const byId = new Map();
   for (const item of jsonbEntries) {
@@ -106,21 +109,36 @@ function mergeDedicatedJackpotLedger(dedicatedRows, jsonbPools, jsonbEntries) {
       seenPools.add(row.pool_key);
     }
 
-    if (row.entry_type === 'transfer_in') continue;
+    const rawNotes = String(row.notes || '');
+    if (row.entry_type === 'transfer_in' || TRANSFER_IN_RE.test(rawNotes)) continue;
 
     const idStr = String(row.id);
     const mirror = byId.get(idStr) || null;
     seenIds.add(idStr);
+
+    const transferMatch = row.entry_type === 'adjustment' && Number(row.amount_cents) < 0
+      ? rawNotes.match(TRANSFER_TO_RE)
+      : null;
+    const isPairedTransfer = Boolean(transferMatch || mirror?.entry_type === 'transfer');
+    const resolvedType = isPairedTransfer ? 'transfer' : row.entry_type;
+    const resolvedTarget = transferMatch
+      ? transferMatch[1]
+      : (mirror?.target_pool || null);
+    const resolvedNote = transferMatch
+      ? rawNotes.replace(TRANSFER_TO_RE, '').trim()
+      : (row.notes || mirror?.note || '');
+    const rawAmount = roundMoney(fromCents(row.amount_cents));
+
     entries.push({
       id: idStr,
       at: row.created_at || mirror?.at || null,
       pool: row.pool_key,
-      entry_type: row.entry_type,
-      amount: roundMoney(fromCents(row.amount_cents)),
+      entry_type: resolvedType,
+      amount: isPairedTransfer ? Math.abs(rawAmount) : rawAmount,
       balance_after: roundMoney(fromCents(row.balance_after_cents)),
       actor: row.created_by || mirror?.actor || 'Manager',
-      note: row.notes || mirror?.note || '',
-      target_pool: mirror?.target_pool || null,
+      note: resolvedNote,
+      target_pool: resolvedTarget,
     });
   }
 
@@ -350,7 +368,7 @@ export default async function handler(req, res) {
           seedAmountCents = toCents(requestedSeed);
         }
         const cageKeyRef = idem.requestId || crypto.randomUUID();
-        cageIdemKey = `promo-payout:pool-payout:${cageKeyRef}`;
+        cageIdemKey = `promo-payout:pool-payout:${venueInt}:${cageKeyRef}`;
         taxCtx = await resolvePromoTaxContext(supabase, {
           venueId: venue_id,
           amount: parsedAmount,
@@ -372,7 +390,7 @@ export default async function handler(req, res) {
           : entry_type;
       const rpcAmountCents = entry_type === 'transfer' ? -amountCents : amountCents;
       const rpcNotes = entry_type === 'transfer'
-        ? (cleanNote || `Transfer To ${POOL_LABELS[resolvedTargetPool] || resolvedTargetPool}`)
+        ? `[TRANSFER_TO:${resolvedTargetPool}]${cleanNote ? ` ${cleanNote}` : ''}`
         : (cleanNote || null);
 
       const { data: rpcData, error: rpcErr } = await supabase.rpc('fn_commander_jackpot_ledger_mutate', {
@@ -400,6 +418,13 @@ export default async function handler(req, res) {
         if (errCode === 'P0001') {
           return res.status(400).json({ success: false, error: 'Insufficient Pool Balance' });
         }
+        if (errCode === '23505') {
+          return res.status(409).json({
+            success: false,
+            code: 'IDEMPOTENCY_KEY_CONFLICT',
+            error: 'Idempotency Key Conflict',
+          });
+        }
         if (errCode === '22023') {
           return res.status(400).json({ success: false, error: rpcErr.message || 'Invalid Jackpot Ledger Mutation' });
         }
@@ -413,27 +438,77 @@ export default async function handler(req, res) {
 
       let transferTargetData = null;
       if (entry_type === 'transfer' && resolvedTargetPool) {
-        const { data: targetData, error: targetErr } = await supabase.rpc('fn_commander_jackpot_ledger_mutate', {
-          p_venue_id: venueInt,
-          p_pool_key: resolvedTargetPool,
-          p_entry_type: 'seed_in',
-          p_amount_cents: amountCents,
-          p_notes: cleanNote || `Transfer From ${POOL_LABELS[pool] || pool}`,
-          p_created_by: actor,
-          p_backup_pool_key: null,
-          p_seed_amount_cents: 0,
-          p_cage_player_name: null,
-          p_cage_processed_by: null,
-          p_cage_idempotency_key: null,
-          p_tax_player_id: null,
-          p_tax_event_date: null,
-          p_tax_threshold: 600,
-          p_tax_notes: null,
-          p_now: nowIso,
-        });
+        let targetErr = null;
+        let targetData = null;
+        try {
+          const targetRes = await supabase.rpc('fn_commander_jackpot_ledger_mutate', {
+            p_venue_id: venueInt,
+            p_pool_key: resolvedTargetPool,
+            p_entry_type: 'seed_in',
+            p_amount_cents: amountCents,
+            p_notes: `[TRANSFER_IN:${rpcData.entry.id}] ${cleanNote || `Transfer From ${POOL_LABELS[pool] || pool}`}`,
+            p_created_by: actor,
+            p_backup_pool_key: null,
+            p_seed_amount_cents: 0,
+            p_cage_player_name: null,
+            p_cage_processed_by: null,
+            p_cage_idempotency_key: null,
+            p_tax_player_id: null,
+            p_tax_event_date: null,
+            p_tax_threshold: 600,
+            p_tax_notes: null,
+            p_now: nowIso,
+          });
+          targetData = targetRes?.data || null;
+          targetErr = targetRes?.error || (!targetData?.entry ? new Error('Missing transfer target entry') : null);
+        } catch (ex) {
+          targetErr = ex;
+        }
+
         if (targetErr) {
-          await idem.fail();
-          throw targetErr;
+          console.error('[jackpot-ledger] transfer target credit failed, attempting source rollback:', targetErr?.message || targetErr);
+          let compOk = false;
+          try {
+            const compRes = await supabase.rpc('fn_commander_jackpot_ledger_mutate', {
+              p_venue_id: venueInt,
+              p_pool_key: pool,
+              p_entry_type: 'adjustment',
+              p_amount_cents: amountCents,
+              p_notes: `[TRANSFER_ROLLBACK:${rpcData.entry.id}] Compensation after target credit failure`,
+              p_created_by: actor,
+              p_backup_pool_key: null,
+              p_seed_amount_cents: 0,
+              p_cage_player_name: null,
+              p_cage_processed_by: null,
+              p_cage_idempotency_key: null,
+              p_tax_player_id: null,
+              p_tax_event_date: null,
+              p_tax_threshold: 600,
+              p_tax_notes: null,
+              p_now: new Date().toISOString(),
+            });
+            compOk = Boolean(!compRes?.error && compRes?.data?.entry);
+          } catch (compEx) {
+            console.error('[jackpot-ledger] transfer source rollback ALSO failed:', compEx?.message || compEx);
+          }
+
+          if (compOk) {
+            await idem.fail();
+            return res.status(500).json({
+              success: false,
+              code: 'TRANSFER_ROLLED_BACK',
+              error: 'Jackpot Pool Transfer Failed And Was Rolled Back. Please Retry.',
+            });
+          }
+
+          // Compensation failed: do NOT call idem.fail() so the receipt stays
+          // reserved and retrying the same Idempotency-Key cannot double-debit.
+          return res.status(500).json({
+            success: false,
+            code: 'TRANSFER_PARTIAL_FAILURE',
+            error: 'Jackpot Pool Transfer Partially Applied. Reconcile Ledger Before Retrying.',
+            source_entry_id: String(rpcData.entry.id),
+          });
         }
         transferTargetData = targetData;
       }

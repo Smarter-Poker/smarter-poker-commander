@@ -365,6 +365,51 @@ BEGIN
     RAISE EXCEPTION 'Proof 7 failed: jackpot over-payout must raise P0001';
   END IF;
 
+  -- Monotonic timestamp guarantee: passing an earlier p_now still advances
+  -- created_at strictly past the +2ms auto-seed row so later reads see the new balance.
+  v_res2 := public.fn_commander_jackpot_ledger_mutate(
+    v_venue_id, 'primary_bbj', 'drop', 10000, 'Out-of-order clock drop', 'Manager',
+    NULL, 0, NULL, NULL, NULL, NULL, NULL, 600, NULL, v_now - interval '10 seconds'
+  );
+  IF (v_res2->>'pool_balance_cents')::bigint IS DISTINCT FROM 60000
+     OR ((v_res2->'entry'->>'created_at')::timestamptz <= v_now + interval '2 milliseconds') THEN
+    RAISE EXCEPTION 'Proof 7 failed: monotonic v_write_now check mismatch %', v_res2;
+  END IF;
+
+  -- Cross-venue / mismatched-amount cage idempotency_key conflict raises 23505.
+  v_caught := false;
+  BEGIN
+    PERFORM public.fn_commander_jackpot_ledger_mutate(
+      v_venue_id, 'primary_bbj', 'payout', 10000, 'Forged amount reuse', 'Manager',
+      NULL, 0, 'Alice Active', v_staff_id, 'promo-payout:pool-payout:proof-1',
+      NULL, NULL, 600, NULL, v_now + interval '5 seconds'
+    );
+  EXCEPTION WHEN unique_violation THEN
+    IF SQLSTATE = '23505' THEN v_caught := true; END IF;
+  END;
+  IF NOT v_caught THEN
+    RAISE EXCEPTION 'Proof 7 failed: mismatched-amount cage idempotency_key must raise 23505';
+  END IF;
+
+  -- Cross-venue reuse of the same cage idempotency_key raises 23505.
+  PERFORM public.fn_commander_jackpot_ledger_mutate(
+    v_other_venue_id, 'primary_bbj', 'drop', 100000, 'Other venue drop', 'Manager',
+    NULL, 0, NULL, NULL, NULL, NULL, NULL, 600, NULL, v_now
+  );
+  v_caught := false;
+  BEGIN
+    PERFORM public.fn_commander_jackpot_ledger_mutate(
+      v_other_venue_id, 'primary_bbj', 'payout', 100000, 'Cross-venue key reuse', 'Manager',
+      NULL, 0, 'Alice Active', v_staff_id, 'promo-payout:pool-payout:proof-1',
+      NULL, NULL, 600, NULL, v_now + interval '6 seconds'
+    );
+  EXCEPTION WHEN unique_violation THEN
+    IF SQLSTATE = '23505' THEN v_caught := true; END IF;
+  END;
+  IF NOT v_caught THEN
+    RAISE EXCEPTION 'Proof 7 failed: cross-venue cage idempotency_key must raise 23505';
+  END IF;
+
   -- ==========================================================================
   -- 8. fn_commander_promo_payout_atomic (high_hand + award pay/void + W-2G)
   -- ==========================================================================
@@ -376,8 +421,9 @@ BEGIN
   VALUES
     (v_hh_id, v_venue_id, v_promo_id, v_player_a, 'Alice Active', '8', 5, 1000.00, true, v_now - interval '5 minutes', 'verified', 'Quad Aces');
 
+  -- Pass p_player_id => NULL to prove W-2G still drafts using existing row's player_id.
   v_res := public.fn_commander_promo_payout_atomic(
-    v_venue_id, 'high_hand', v_hh_id, 'pay', 1000.00, 'Alice Active', v_player_a, 5, v_promo_id,
+    v_venue_id, 'high_hand', v_hh_id, 'pay', 1000.00, 'Alice Active', NULL, 5, v_promo_id,
     v_staff_id, 'Manager', 'Quad Aces [PAID $1000]', '{"dual_custody":true}'::jsonb,
     'promo-payout:high-hand:' || v_hh_id::text, 'high_hand', DATE '2026-12-13', 600,
     '{"title":"High Hand Payout: Alice Active ($1,000)","source":"promotions_payout","receipts":[{"amount":1000}]}'::jsonb,
@@ -387,7 +433,7 @@ BEGIN
      OR (v_res->>'cage_tx_id') IS NULL
      OR (v_res->>'tax_event_id') IS NULL
      OR (v_res->>'print_job_id') IS NULL THEN
-    RAISE EXCEPTION 'Proof 8 failed: high_hand pay mismatch %', v_res;
+    RAISE EXCEPTION 'Proof 8 failed: high_hand pay (p_player_id => NULL) mismatch %', v_res;
   END IF;
 
   SELECT job_type, status INTO v_print_job_type, v_print_status
@@ -435,12 +481,49 @@ BEGIN
     (v_award_draft_id, v_promo_id, v_venue_id, v_player_a, 'Alice Active', 'drawing', 800, 'Cash Drawing', 'approved'),
     (v_award_gen_id, v_promo_id, v_venue_id, v_player_b, 'Sam Soon', 'drawing', 1200, 'Grand Drawing', 'pending');
 
+  -- Fractional award prize_amount (800.60 -> integer 801) aligns award, cage, and W-2G.
   v_res := public.fn_commander_promo_payout_atomic(
-    v_venue_id, 'award', v_award_draft_id, 'pay', 800, 'Alice Active', v_player_a, NULL, v_promo_id,
+    v_venue_id, 'award', v_award_draft_id, 'pay', 800.60, 'Alice Active', NULL, NULL, v_promo_id,
     v_staff_id, 'Manager', 'Paid drawing', '{"tier":"gold"}'::jsonb,
     'promo-payout:award:' || v_award_draft_id::text, 'promotion', DATE '2026-12-13', 600,
-    '{"title":"Drawing Payout","source":"promotions_payout","receipts":[{"amount":800}]}'::jsonb, v_now
+    '{"title":"Drawing Payout","source":"promotions_payout","receipts":[{"amount":801}]}'::jsonb, v_now
   );
+  SELECT amount INTO v_bal FROM public.commander_cash_transactions WHERE id = (v_res->>'cage_tx_id')::uuid;
+  IF (v_res->'record'->>'prize_value')::integer IS DISTINCT FROM 801
+     OR v_bal IS DISTINCT FROM 801.00
+     OR (v_res->>'tax_event_id') IS NULL THEN
+    RAISE EXCEPTION 'Proof 8 failed: award integer rounding / p_player_id NULL mismatch %, cage %', v_res, v_bal;
+  END IF;
+
+  -- Non-object p_metadata refused with 22023.
+  v_caught := false;
+  BEGIN
+    PERFORM public.fn_commander_promo_payout_atomic(
+      v_venue_id, 'award', v_award_gen_id, 'pay', 1200, 'Sam Soon', v_player_b, NULL, v_promo_id,
+      v_staff_id, 'Manager', 'Bad meta', '["not-an-object"]'::jsonb,
+      'promo-payout:award:' || v_award_gen_id::text, 'promotion', DATE '2026-12-13', 600, NULL, v_now
+    );
+  EXCEPTION WHEN invalid_parameter_value THEN
+    IF SQLSTATE = '22023' THEN v_caught := true; END IF;
+  END;
+  IF NOT v_caught THEN
+    RAISE EXCEPTION 'Proof 8 failed: non-object p_metadata must raise 22023';
+  END IF;
+
+  -- Reusing an existing cage idempotency_key with mismatched amount raises 23505.
+  v_caught := false;
+  BEGIN
+    PERFORM public.fn_commander_promo_payout_atomic(
+      v_venue_id, 'award', v_award_gen_id, 'pay', 1200, 'Sam Soon', v_player_b, NULL, v_promo_id,
+      v_staff_id, 'Manager', 'Key collision', NULL,
+      'promo-payout:award:' || v_award_draft_id::text, 'promotion', DATE '2026-12-13', 600, NULL, v_now
+    );
+  EXCEPTION WHEN unique_violation THEN
+    IF SQLSTATE = '23505' THEN v_caught := true; END IF;
+  END;
+  IF NOT v_caught THEN
+    RAISE EXCEPTION 'Proof 8 failed: colliding cage idempotency_key must raise 23505';
+  END IF;
   v_res2 := public.fn_commander_promo_payout_atomic(
     v_venue_id, 'award', v_award_draft_id, 'void', NULL, NULL, NULL, NULL, NULL,
     v_staff_id, 'Manager', 'Voided drawing', NULL, NULL, NULL, NULL, 600, NULL, v_now + interval '3 seconds'
