@@ -1,11 +1,10 @@
 /**
  * Comp System - Table Captain 1:1+ Parity
- * /commander/comps
- *
  * Tabs (lazy-loaded via next/dynamic): Dashboard | Issue Comp | Redeem | Comp Log | Rates
  * Owns top-level state, auth/role, hardware wedge scan listener, header, tab bar,
  * PrintQueueAlertDrawer, PendingSyncBanner, and AutomationPauseBanner.
  */
+import useClubBranding from '../../src/lib/commander/useClubBranding';
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 import dynamic from 'next/dynamic';
@@ -100,6 +99,7 @@ const TABS = [
 ];
 
 export default function CompSystem() {
+  const { clubName: receiptClubName, logoUrl: receiptClubLogo } = useClubBranding();
   const router = useRouter();
   const { timeZone: venueTimeZone } = useBusinessDate();
 
@@ -420,14 +420,14 @@ export default function CompSystem() {
 
   const printCompReceipt = async (data) => {
     try {
-      const res = await autoPrintReceipt(buildCompReceiptPayload(data));
+      const res = await autoPrintReceipt(buildCompReceiptPayload({ ...data, venueName: receiptClubName, venueLogoUrl: receiptClubLogo }));
       if (!res.printed) setToast({ type: 'error', text: 'Could Not Auto-Print Receipt. Check Printer Settings.' });
     } catch (e) { console.warn('Receipt print failed:', e); }
   };
 
   const printRedemptionVoucher = async (v) => {
     try {
-      const res = await autoPrintReceipt(buildRedemptionVoucherPayload(v));
+      const res = await autoPrintReceipt(buildRedemptionVoucherPayload({ ...v, venueName: receiptClubName, venueLogoUrl: receiptClubLogo }));
       if (!res.printed) setToast({ type: 'error', text: 'Could Not Auto-Print Voucher. Check Printer Settings.' });
     } catch (e) { console.warn('Voucher print failed:', e); }
   };

@@ -86,6 +86,7 @@ export default function TDRegisterPlayer() {
     const [printingSeatTicket, setPrintingSeatTicket] = useState(false);
     const [venueAutoPrintSeatTicket, setVenueAutoPrintSeatTicket] = useState(false);
     const [venueProfileName, setVenueProfileName] = useState('');
+    const [venueReceiptLogo, setVenueReceiptLogo] = useState('');
     const [paymentMethod, setPaymentMethod] = useState(DEFAULT_PAYMENT_METHOD);
     const [autoPrintTicket, setAutoPrintTicket] = useState(true);
     const [message, setMessage] = useState(null);
@@ -207,6 +208,7 @@ export default function TDRegisterPlayer() {
                 setVenueAutoPrintSeatTicket(extractTabletOps(payload)?.auto_print_seat_ticket === true);
                 const vName = payload?.venue_profile?.name || payload?.venue_name || '';
                 if (vName) setVenueProfileName(vName);
+                setVenueReceiptLogo(payload?.club_logo_url || '');
             })
             .catch(() => {});
         return () => controller.abort();
@@ -535,8 +537,8 @@ export default function TDRegisterPlayer() {
 
         return copies.map(copyLabel => ({
             copyLabel,
-            venue_name: staff.venue_name || venue.name || '',
-            venue_logo_url: venue.logo_url || staff.venue_logo_url || '',
+            venue_name: venueProfileName || staff.venue_name || venue.name || '',
+            venue_logo_url: venueReceiptLogo || venue.logo_url || staff.venue_logo_url || '',
             venue_city: staff.venue_city || venue.city || '',
             venue_state: staff.venue_state || venue.state || '',
             tournament_name: tournament?.name || 'Tournament',
@@ -640,6 +642,7 @@ export default function TDRegisterPlayer() {
             try { venue = JSON.parse(localStorage.getItem('commander_venue') || '{}') || {}; } catch { /* ignore */ }
             const slip = formatSeatAssignmentSlip({
                 venueName: venueProfileName || staff.venue_name || venue.name || 'Poker Room',
+                venueLogoUrl: venueReceiptLogo || venue.logo_url || staff.venue_logo_url,
                 tournamentName: tournament?.name || 'Tournament',
                 playerName: result.playerName || 'Player',
                 tableNumber: result.tableNumber,
