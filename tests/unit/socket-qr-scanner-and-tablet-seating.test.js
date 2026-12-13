@@ -961,6 +961,8 @@ describe('9. Wave 5 Full QR Ecosystem (LRU Cache, Seat Transfer QR, Security Flo
     const parsed = parseSeatTransferToken(token);
     expect(parsed).toEqual({
       code: token,
+      version: 1,
+      signed: false,
       venueId: 1996,
       fromTable: 3,
       toTable: 7,

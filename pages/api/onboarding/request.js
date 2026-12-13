@@ -75,6 +75,7 @@ async function durableOnboardingLimit(ip, email) {
   }
 }
 
+// Auth: PUBLIC - venue onboarding demo request intake form (rate-limited)
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');

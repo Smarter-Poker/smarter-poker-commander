@@ -11,6 +11,7 @@ import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { getLatestDesktopRelease } from '../../src/lib/commander/desktopReleaseSource';
 import { RELEASES_PAGE_URL } from '../../src/lib/commander/desktopRelease';
 
+// Auth: PUBLIC - read-only desktop release download catalog
 export default async function handler(req, res) {
   try {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
