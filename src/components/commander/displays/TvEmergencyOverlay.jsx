@@ -9,7 +9,7 @@
  * Shares the deduplicated venue takeover poller and listens for <1s Realtime
  * 'emergency' signals so it appears and clears immediately with zero leak.
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { AlertTriangle, ShieldAlert, Clock } from 'lucide-react';
 import { useCommanderSync } from '../../../lib/commander/useCommanderSync';
 import { useTvRealtime } from '../../../lib/commander/tvRealtime';
@@ -18,6 +18,7 @@ import {
   refreshTvTakeoverStore,
 } from '../../../lib/commander/tvTakeoverStore';
 import { playUrgentFloorCall } from '../../../lib/commander/soundEngine';
+import { triggerTvAudioAlert } from '../../../lib/commander/tvAudio';
 
 export const TV_EMERGENCY_Z_INDEX = 110;
 export const TV_TAKEOVER_Z_INDEX = 90;
@@ -67,9 +68,11 @@ function formatEmergencyTimestamp(iso) {
   }
 }
 
-export default function TvEmergencyOverlay({ venueId, venueName = '', notice: explicitNotice = null }) {
+export default function TvEmergencyOverlay({ venueId, venueName = '', notice: explicitNotice = null, deviceConfig = null }) {
   const [storeNotice, setStoreNotice] = useState(null);
   const [playedId, setPlayedId] = useState(null);
+  const deviceConfigRef = useRef(deviceConfig);
+  deviceConfigRef.current = deviceConfig;
 
   useEffect(() => {
     if (explicitNotice || !venueId) return undefined;
@@ -96,10 +99,22 @@ export default function TvEmergencyOverlay({ venueId, venueName = '', notice: ex
     if (playedId !== active.id) {
       setPlayedId(active.id);
       try {
-        playUrgentFloorCall({ force: true });
+        if (deviceConfigRef.current) {
+          triggerTvAudioAlert(
+            'emergency',
+            {
+              headline: active.headline || active.title || 'Emergency Room Notice',
+              message: active.message || active.subtext || '',
+            },
+            deviceConfigRef.current,
+            { timeZone: deviceConfigRef.current?.time_zone }
+          );
+        } else {
+          playUrgentFloorCall({ force: true });
+        }
       } catch { /* ignore autoplay restriction */ }
     }
-  }, [isLive, active?.id, playedId]);
+  }, [isLive, active?.id, active?.headline, active?.title, active?.message, active?.subtext, playedId]);
 
   if (!isLive) return null;
 
