@@ -318,21 +318,28 @@ export default function ObsBridgePanel({
     try {
       const cleanTournamentId = String(overlayTournamentId || '').trim();
       const body = {
-        venue_id: venueId,
-        action: 'sync_lobby_tv',
-        device_id: selectedDeviceId,
-        mode: 'live',
-        ...(targetStream?.table_number != null ? { table_number: targetStream.table_number } : {}),
-        ...(cleanTournamentId && UUID_PATTERN.test(cleanTournamentId) ? { tournament_id: cleanTournamentId } : {}),
-        bg: overlayBg === 'chroma' ? 'chroma' : 'transparent',
-        position: overlayPosition === 'top' ? 'top' : 'bottom',
+        display_mode: 'stream_overlay',
+        stream_overlay: {
+          ...(cleanTournamentId ? { tournament_id: cleanTournamentId } : {}),
+          ...(targetStream?.table_number != null ? { table_number: targetStream.table_number } : {}),
+          bg: overlayBg === 'chroma' ? 'chroma' : 'transparent',
+          position: overlayPosition === 'top' ? 'top' : 'bottom',
+        },
       };
+      if (!cleanTournamentId) {
+        body.clock_tournament_id = null;
+      } else if (UUID_PATTERN.test(cleanTournamentId)) {
+        body.clock_tournament_id = cleanTournamentId;
+      }
 
-      const res = await commanderFetch('/api/commander/streaming/health', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
+      const res = await commanderFetch(
+        `/api/commander/displays/${encodeURIComponent(selectedDeviceId)}/config`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }
+      );
       const json = await readJson(res);
       if (!res.ok || json?.success !== true) {
         onNotify?.({

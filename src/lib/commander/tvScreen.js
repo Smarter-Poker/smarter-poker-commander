@@ -216,6 +216,10 @@ export function isTvQuiet(doc) {
     const animations = typeof doc.getAnimations === 'function' ? doc.getAnimations() : [];
     return !animations.some(animation => {
       if (animation.playState !== 'running') return false;
+      const target = animation.effect?.target;
+      if (target && typeof target.hasAttribute === 'function' && target.hasAttribute('data-tv-orbiter')) {
+        return false;
+      }
       const end = animation.effect?.getComputedTiming?.().endTime;
       return Number.isFinite(end);
     });

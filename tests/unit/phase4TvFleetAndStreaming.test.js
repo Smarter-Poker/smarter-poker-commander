@@ -319,6 +319,33 @@ describe('Item #7: Broadcast Telemetry Health API & OBS WebSocket v5 Bridge', ()
     expect(restoredRow.config.pre_stream_restore).toBeUndefined();
     expect(restoredRow.config.custom_tag).toBe('keep-me');
 
+    // Manual Push Feature Table Overlay via PATCH /displays/:id/config records pre_stream_restore too
+    const manualPush = await call(deviceConfigHandler, {
+      method: 'PATCH',
+      query: { deviceId: 'tv-lobby-main' },
+      headers: await staffHeader(FLOOR),
+      body: {
+        display_mode: 'stream_overlay',
+        stream_overlay: { table_number: 4, bg: 'transparent', position: 'bottom' },
+      },
+    });
+    expect(manualPush.statusCode).toBe(200);
+    expect(manualPush.body.data.display.display_mode).toBe('stream_overlay');
+    expect(manualPush.body.data.display.config.pre_stream_restore.display_mode).toBe('waitlist');
+
+    const restoreAfterPush = await call(streamHealthHandler, {
+      method: 'POST',
+      headers: await staffHeader(FLOOR),
+      body: {
+        venue_id: 12,
+        action: 'sync_lobby_tv',
+        device_id: 'tv-lobby-main',
+        mode: 'off_air',
+      },
+    });
+    expect(restoreAfterPush.statusCode).toBe(200);
+    expect(harness.db.tables.commander_table_displays[0].display_mode).toBe('waitlist');
+
     // API hygiene 0/0/0 check on new route
     const hygiene = scanApiHygieneFile(read('pages/api/streaming/health.js'));
     expect(hygiene).toEqual({ missing_no_store: 0, raw_error_leak: 0, soft_200_failure: 0 });
@@ -380,6 +407,8 @@ describe('Item #7: Broadcast Telemetry Health API & OBS WebSocket v5 Bridge', ()
     expect(bridgeSrc).toContain('Test OBS Connection');
     expect(bridgeSrc).toContain('Auto-Switch Lobby TV');
     expect(bridgeSrc).toContain('buildTransparentObsSourceUrl');
+    expect(bridgeSrc).toContain('/api/commander/displays/${encodeURIComponent(selectedDeviceId)}/config');
+    expect(bridgeSrc).toContain("display_mode: 'stream_overlay'");
     expect(bridgeSrc).toContain('/api/commander/streaming/health');
     expect(bridgeSrc).not.toMatch(/Total Viewers|viewer_count/i);
 
@@ -555,8 +584,9 @@ describe('Item #16: Burn-In Pixel-Shift Orbiter, Emergency Override & Per-TV Chi
     expect(res.body.data.active_emergency.category).toBe('weather');
 
     const idxSrc = read('pages/commander/displays/index.js');
-    expect(idxSrc).toContain('Clear Emergency Alert');
-    expect(idxSrc).toContain("title: 'Clear Emergency Alert'");
+    expect(idxSrc).toContain('Clear Emergency Notice');
+    expect(idxSrc).toContain('SUPERVISOR_ROLES.includes(staffRole)');
+    expect(idxSrc).toContain("title: 'Broadcast Emergency Room Notice'");
   });
 
   it('supports per-TV chime profiles (high_hand, bbj, table_break, emergency), volume scaling, quiet hours & config PATCH persistence', async () => {

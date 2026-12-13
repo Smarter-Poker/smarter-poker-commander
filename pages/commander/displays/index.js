@@ -493,16 +493,9 @@ export default function DisplayManagement() {
   const handleClearEmergency = async () => {
     if (!venueId || takeoverBusy) return;
     if (staffRole && !SUPERVISOR_ROLES.includes(staffRole)) {
-      setToast({ type: 'error', text: 'Manager, Owner, Or Floor Role Required To Clear Emergency Alert' });
+      setToast({ type: 'error', text: 'Manager, Owner, Or Floor Role Required To Clear Emergency Notice' });
       return;
     }
-    const ok = await requestConfirm({
-      title: 'Clear Emergency Alert',
-      message: 'Confirm That The Room Is Safe And Clear The Active Emergency Override From Every Room TV?',
-      confirmLabel: 'Clear Emergency Alert',
-      destructive: true,
-    });
-    if (!ok) return;
     setTakeoverBusy('clear_emergency');
     try {
       const res = await commanderFetch(
@@ -511,15 +504,15 @@ export default function DisplayManagement() {
       );
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) {
-        setToast({ type: 'error', text: extractError(json, 'Failed To Clear Emergency Alert') });
+        setToast({ type: 'error', text: extractError(json, 'Failed To Clear Emergency Notice') });
       } else {
         setActiveEmergency(null);
         broadcastChange('displays');
         broadcastTvSignal(venueId, 'emergency', { cleared: true });
-        setToast({ type: 'success', text: 'Emergency Alert Cleared' });
+        setToast({ type: 'success', text: 'Emergency Room Notice Cleared' });
       }
     } catch {
-      setToast({ type: 'error', text: 'Network Error Clearing Emergency Alert' });
+      setToast({ type: 'error', text: 'Network Error Clearing Emergency Notice' });
     } finally {
       setTakeoverBusy(null);
     }
@@ -916,12 +909,12 @@ export default function DisplayManagement() {
                 <SatinButton
                   variant="danger"
                   size="sm"
-                  disabled={Boolean(takeoverBusy)}
+                  disabled={Boolean(takeoverBusy) || Boolean(staffRole && !SUPERVISOR_ROLES.includes(staffRole))}
                   onClick={handleClearEmergency}
                   className="min-h-[44px] px-4 text-xs font-bold flex items-center gap-1.5"
                 >
                   <XCircle className="w-4 h-4" aria-hidden="true" />
-                  {takeoverBusy === 'clear_emergency' ? 'Clearing...' : 'Clear Emergency Alert'}
+                  {takeoverBusy === 'clear_emergency' ? 'Clearing...' : 'Clear Emergency Notice'}
                 </SatinButton>
               </div>
             )}

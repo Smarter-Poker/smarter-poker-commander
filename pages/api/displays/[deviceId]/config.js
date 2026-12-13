@@ -138,7 +138,7 @@ async function handlePatch(req, res, deviceId, staff) {
     // venue - a valid session at any venue could previously edit any display.
     const { data: existing, error: loadError } = await getSupabase()
       .from('commander_table_displays')
-      .select('id, venue_id, config, display_mode, rotation_screens, rotation_interval')
+      .select('id, venue_id, config, display_mode, rotation_screens, rotation_interval, clock_tournament_id')
       .eq('device_id', deviceId)
       .maybeSingle();
 
@@ -302,6 +302,21 @@ async function handlePatch(req, res, deviceId, staff) {
       } else {
         return bad('Invalid Stream Overlay Config');
       }
+    }
+    if (
+      updates.display_mode === 'stream_overlay'
+      && existing.display_mode !== 'stream_overlay'
+      && !(nextConfig || baseConfig).pre_stream_restore
+    ) {
+      nextConfig = {
+        ...(nextConfig || baseConfig),
+        pre_stream_restore: {
+          display_mode: existing.display_mode || 'rotation',
+          rotation_screens: Array.isArray(existing.rotation_screens) ? existing.rotation_screens : [],
+          rotation_interval: Number(existing.rotation_interval) || 30,
+          clock_tournament_id: existing.clock_tournament_id || null,
+        },
+      };
     }
     if (body.custom_slides !== undefined) {
       if (body.custom_slides === null) {

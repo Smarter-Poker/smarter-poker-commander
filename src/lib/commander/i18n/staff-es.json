@@ -13926,6 +13926,7 @@
   "Emergency Alert Cleared": "Alerta De Emergencia Desactivada",
   "Network Error Clearing Emergency Alert": "Error De Red Al Desactivar La Alerta De Emergencia",
   "Manager, Owner, Or Floor Role Required To Clear Emergency Alert": "Se Requiere Rol De Gerente, Dueño O Piso Para Desactivar La Alerta De Emergencia",
+  "Manager, Owner, Or Floor Role Required To Clear Emergency Notice": "Se Requiere Rol De Gerente, Dueño O Piso Para Quitar El Aviso De Emergencia",
   "Confirm That The Room Is Safe And Clear The Active Emergency Override From Every Room TV?": "Confirmar Que La Sala Es Segura Y Quitar La Alerta De Emergencia De Todos Los Televisores?",
   "Failed To Clear Emergency Alert": "No Se Pudo Desactivar La Alerta De Emergencia",
   "Bilingual TV Display Set To {{1}}": "Pantalla TV Bilingüe Configurada En {{1}}",
