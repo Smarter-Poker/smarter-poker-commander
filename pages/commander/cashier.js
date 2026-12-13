@@ -1459,7 +1459,7 @@ export default function Cashier() {
     .catch(() => setMessage({ type: 'error', text: 'Unable To Start NFC Reader' }));
 
   const handleThermalToolbarPrint = () => loadCashierDeviceActions()
-    .then((m) => m.runThermalToolbarPrint({ transactions, selectedPlayer, venueName, formatCurrency, setThermalConnected, setMessage }))
+    .then((m) => m.runThermalToolbarPrint({ transactions, selectedPlayer, ...receiptOptions, formatCurrency, setThermalConnected, setMessage }))
     .catch(() => setMessage({ type: 'error', text: 'Thermal Printer Error' }));
 
   useEffect(() => () => {

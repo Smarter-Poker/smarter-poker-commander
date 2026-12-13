@@ -1876,6 +1876,7 @@ export default function TabletDisplay() {
                         onDismissDealerHandoff={() => setDealerHandoffBanner(null)}
                         outgoingMoveOrders={outgoingMoveOrders}
                         venueName={venueName}
+                        venueLogoUrl={data?.venue_logo_url}
                         tableNum={tableNum}
                         onNotify={setToastMsg}
                     />
