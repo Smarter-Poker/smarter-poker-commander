@@ -340,7 +340,9 @@ export default function useDisplayHeartbeat({
     try {
       if (typeof window.caches !== 'undefined' && typeof window.caches.keys === 'function') {
         const keys = await window.caches.keys();
-        await Promise.all(keys.map((k) => window.caches.delete(k).catch(() => false)));
+        await Promise.all(keys.map(async (k) => {
+          try { return await window.caches.delete(k); } catch { return false; }
+        }));
       }
     } catch { /* ignore cache API restrictions */ }
     try {
