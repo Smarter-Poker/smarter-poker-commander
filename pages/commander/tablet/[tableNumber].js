@@ -484,7 +484,8 @@ export default function TabletDisplay() {
                         (
                             k.startsWith('commander_device_credential') ||
                             k.startsWith('commander_seat_timers_') ||
-                            k.startsWith('commander_pending_actions_v1') ||
+                            k === 'commander_pending_actions_v1' ||
+                            k.startsWith('commander_pending_actions_v1:') ||
                             k === 'commander_offline_write_queue'
                         )
                     ) {

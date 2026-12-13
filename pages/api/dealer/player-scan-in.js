@@ -362,13 +362,6 @@ export async function seatOrVerifyTournamentMember(
       }
       throw upErr;
     }
-    if (!updated) {
-      return res.status(409).json({
-        success: false,
-        error: { code: 'ENTRY_UPDATE_CONFLICT', message: 'Tournament Entry Changed Concurrently. Please Scan Again.' },
-      });
-    }
-
     const seatMismatch = Boolean(
       requestedSeat != null &&
       existing.seat_number != null &&
@@ -464,13 +457,6 @@ export async function seatOrVerifyTournamentMember(
       }
       throw upErr;
     }
-    if (!updated) {
-      return res.status(409).json({
-        success: false,
-        error: { code: 'ENTRY_UPDATE_CONFLICT', message: 'Tournament Entry Changed Concurrently. Please Scan Again.' },
-      });
-    }
-
     if (!updated) {
       return res.status(409).json({
         success: false,
