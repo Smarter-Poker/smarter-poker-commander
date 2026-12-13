@@ -286,10 +286,10 @@ export default function CommanderPowerHost() {
       } catch { /* ignore */ }
     };
     syncThemeState();
-    window.addEventListener('smarter-poker:theme-change', syncThemeState);
+    window.addEventListener('commander:theme-change', syncThemeState);
     window.addEventListener('storage', syncThemeState);
     return () => {
-      window.removeEventListener('smarter-poker:theme-change', syncThemeState);
+      window.removeEventListener('commander:theme-change', syncThemeState);
       window.removeEventListener('storage', syncThemeState);
     };
   }, []);

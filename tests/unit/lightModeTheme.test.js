@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import {
   THEME_STORAGE_KEY,
   THEME_COOKIE_NAME,
+  THEME_CHANGE_EVENT,
   THEME_META_COLORS,
   normalizeThemeMode,
   normalizeThemeChoice,
@@ -152,6 +153,7 @@ describe('Wiring, zero-FOUC boot, print isolation, and dual-drawer parity', () =
     expect(read('pages/commander/settings.js')).toContain('theme_config');
     expect(read('pages/commander/register.js')).toContain('data-register-theme-card="light"');
     expect(read('src/components/commander/shared/CommanderPowerHost.jsx')).toContain('Switch To Light Mode');
+    expect(read('src/components/commander/shared/CommanderPowerHost.jsx')).toContain(THEME_CHANGE_EVENT);
     expect(read('pages/_app.js')).toContain('ThemeSyncBridge');
     expect(read('src/components/commander/shared/ThemeSyncBridge.jsx')).toContain('PublicThemeToggle');
   });
