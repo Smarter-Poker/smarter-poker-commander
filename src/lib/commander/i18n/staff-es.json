@@ -15317,5 +15317,7 @@
   "{{1}} Ready For Replacement Stick. Scan QR Or Enter Code Now": "{{1}} listo para dispositivo de reemplazo. Escanea el QR o ingresa el código ahora",
   "Network Error Starting Hardware Stick Swap": "Error de red al iniciar el reemplazo del dispositivo",
   "Failed To Unpair Old TV Stick": "No se pudo desvincular el dispositivo de TV anterior",
-  "Revoke The Old Stick On {{1}}, Preserve All Display Settings, Zones, Schedules, And Impressions, And Immediately Generate A Fresh Pairing QR / Code For The Replacement Stick": "¿Revocar el dispositivo anterior en {{1}}, conservar toda la configuración, zonas, horarios e impresiones y generar de inmediato un nuevo código QR / emparejamiento para el dispositivo de reemplazo?"
+  "Revoke The Old Stick On {{1}}, Preserve All Display Settings, Zones, Schedules, And Impressions, And Immediately Generate A Fresh Pairing QR / Code For The Replacement Stick": "¿Revocar el dispositivo anterior en {{1}}, conservar toda la configuración, zonas, horarios e impresiones y generar de inmediato un nuevo código QR / emparejamiento para el dispositivo de reemplazo?",
+  "Standings & Controls": "Clasificación Y Controles",
+  "Commander - Leagues": "Commander - Ligas"
 }

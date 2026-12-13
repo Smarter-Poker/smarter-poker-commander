@@ -507,11 +507,13 @@
       "registered_at": "string"
     },
     "commander_freeroll_qualifications": {
+      "bonus_chips": "number | null",
       "created_at": "string | null",
       "custom_value": "string | null",
       "freeroll_id": "string | null",
       "hours_logged": "number | null",
       "id": "string",
+      "is_alternate": "boolean",
       "is_qualified": "boolean | null",
       "manually_added": "boolean | null",
       "notes": "string | null",
@@ -519,6 +521,9 @@
       "player_name": "string | null",
       "points_earned": "number | null",
       "qualified_at": "string | null",
+      "seat_priority": "number | null",
+      "starting_chips": "number | null",
+      "tier_label": "string | null",
       "updated_at": "string | null"
     },
     "commander_freerolls": {
@@ -530,14 +535,18 @@
       "name": "string",
       "prize_description": "string | null",
       "prize_pool": "number | null",
+      "qualification_end": "string | null",
       "qualification_game_types": "string[] | null",
       "qualification_min_stakes": "string | null",
       "qualification_period": "string | null",
       "qualification_rules_text": "string | null",
+      "qualification_start": "string | null",
       "qualification_threshold": "number | null",
       "qualification_type": "string",
       "scheduled_date": "string | null",
+      "settings": "Json",
       "status": "string | null",
+      "template_id": "string | null",
       "updated_at": "string | null",
       "venue_id": "number | null"
     },

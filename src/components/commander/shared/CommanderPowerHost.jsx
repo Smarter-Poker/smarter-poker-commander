@@ -130,6 +130,7 @@ export const COMMANDER_ROUTE_CATALOG = [
   { label: 'Clock Setup & Themes', href: '/commander/clock-setup', group: 'Tournaments', keywords: 'blinds colors sounds presets' },
   { label: 'Tournament Leaderboards', href: '/commander/tournament-leaderboards', group: 'Tournaments', keywords: 'poy points standings' },
   { label: 'Leagues & Series', href: '/commander/leagues', group: 'Tournaments', keywords: 'season standings' },
+  { label: 'Free Rolls', href: '/commander/freerolls', group: 'Tournaments', keywords: 'freeroll cash hours points qualifier templates' },
   { label: 'Tournament Settings & Templates', href: '/commander/tournament-settings', group: 'Tournaments', keywords: 'rules defaults receipts templates structures reusable' },
 
   // Displays, Promotions & Comms

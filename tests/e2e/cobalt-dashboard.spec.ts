@@ -35,7 +35,7 @@ const EXPECTED_CARDS: readonly Card[] = [
       ['Tournament Clocks', '/commander/displays?filter=clock'],
       ['Leagues', '/commander/leagues'],
       ['Clock Setup', '/commander/clock-setup'],
-      ['Free Rolls', '/commander/leagues?tab=freerolls'],
+      ['Free Rolls', '/commander/freerolls'],
       ['Tournament Calendar', '/commander/tournament-maintenance'],
       ['Tournament Director', '/commander/tournament-controls'],
     ],
@@ -529,7 +529,7 @@ test('closing an opened tools menu leaves one Back step to the previous visit', 
     await expect(menu).toBeVisible();
     if (category === 'Tournaments & Events') {
       await menu.getByRole('button', { name: 'Free Rolls', exact: true }).click();
-      await expect(page).toHaveURL(/leagues\?tab=freerolls$/);
+      await expect(page).toHaveURL(/\/commander\/freerolls$/);
       await page.getByRole('button', { name: 'Go Back', exact: true }).first().click();
       await expect(menu).toBeVisible();
     }
@@ -1647,20 +1647,18 @@ test('Free Rolls roster searches by name and preserves registration and check-in
   await expect(roster.getByText('Lee White')).toHaveCount(0);
 });
 
-test('two Back presses restore a filtered subpage and its originating tool menu', async ({ page, dashboard }) => {
+test('Back from dedicated Free Rolls restores its originating tool menu and legacy leagues tab redirects cleanly', async ({ page, dashboard }) => {
   await dashboard.open('/commander/dashboard?card=tournaments');
   const menu = roomDialog(page, 'Tournaments & Events');
   await menu.getByRole('button', { name: 'Free Rolls', exact: true }).click();
-  await expect(page).toHaveURL(/\/commander\/leagues\?tab=freerolls$/);
+  await expect(page).toHaveURL(/\/commander\/freerolls$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Free Rolls', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Leagues', exact: true }).click();
-  await expect(page).toHaveURL(/\/commander\/leagues$/);
   const back = page.getByRole('button', { name: 'Go Back', exact: true }).first();
   await back.click();
-  await expect(page).toHaveURL(/\/commander\/leagues\?tab=freerolls$/);
-  await expect(page.getByRole('heading', { level: 1, name: 'Free Rolls', exact: true })).toBeVisible();
-  await back.click();
   await expect(menu).toBeVisible();
+  await page.goto('/commander/leagues?tab=freerolls');
+  await expect(page).toHaveURL(/\/commander\/freerolls$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Free Rolls', exact: true })).toBeVisible();
 });
 
 test('owner reviews test data and this device’s offline history in the selected club', async ({ dashboard, page }) => {
