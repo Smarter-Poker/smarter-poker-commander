@@ -20,6 +20,7 @@ export const DEFAULT_MAX_SESSION_HOURS = 24;
 export const DEFAULT_SEAT_HOLD_ALERT_MINUTES = 15;
 export const DEFAULT_MEAL_BREAK_ALERT_MINUTES = 45;
 export const DEFAULT_RUNNER_SLA_ALERT_MINUTES = 5;
+export const DEFAULT_UNVERIFIED_TOURNAMENT_MINUTES = 10;
 const CLOCK_STATUSES = ['active', 'paused', 'meal_break'];
 const CLOCK_STATUS_NOTES = { paused: ' · Paused', meal_break: ' · Meal Break' };
 const SEAT_HOLD_STATUSES = new Set(['away', 'reserved', 'held']);
@@ -57,6 +58,14 @@ export function floorAlertThresholds(source) {
     floor_alert_runner_sla_enabled: src.floor_alert_runner_sla_enabled !== false,
     runner_sla_alert_minutes: clampInt(src.runner_sla_alert_minutes, 1, 30, DEFAULT_RUNNER_SLA_ALERT_MINUTES),
   };
+}
+
+export function resolveUnverifiedAlertMinutes(source) {
+  if (!source || typeof source !== 'object') return DEFAULT_UNVERIFIED_TOURNAMENT_MINUTES;
+  const raw = source.tablet_ops?.unverified_alert_minutes
+    ?? source.desk_customization?.tablet_ops?.unverified_alert_minutes
+    ?? source.unverified_alert_minutes;
+  return clampInt(raw, 3, 60, DEFAULT_UNVERIFIED_TOURNAMENT_MINUTES);
 }
 
 // Per-room switches (Settings, Waitlist & Floor). A switch that was never
@@ -149,22 +158,46 @@ function parseTableNumberFromKey(value) {
 
 function parseBatteryReading(entry) {
   if (!entry || typeof entry !== 'object') return null;
-  const sources = [entry, entry.config, entry.telemetry, entry.battery];
+  const sources = [entry, entry.config, entry.config?.telemetry, entry.telemetry, entry.battery];
   let level = null;
+  let fromBatteryPct = false;
   let isCharging = null;
   for (const src of sources) {
     if (!src || typeof src !== 'object') continue;
+    if (level === null && src.battery_pct !== undefined && src.battery_pct !== null && src.battery_pct !== '') {
+      const n = Number(src.battery_pct);
+      if (Number.isFinite(n)) {
+        level = n;
+        fromBatteryPct = true;
+      }
+    }
     if (level === null && src.battery_level !== undefined && src.battery_level !== null && src.battery_level !== '') {
       const n = Number(src.battery_level);
       if (Number.isFinite(n)) level = n;
+    }
+    if (isCharging === null && typeof src.battery_charging === 'boolean') {
+      isCharging = src.battery_charging;
     }
     if (isCharging === null && typeof src.is_charging === 'boolean') {
       isCharging = src.is_charging;
     }
   }
   if (level === null || isCharging !== false) return null;
-  if (level < 0 || level >= TABLET_LOW_BATTERY_THRESHOLD) return null;
+  if (level < 0) return null;
+  if (fromBatteryPct ? level > TABLET_LOW_BATTERY_THRESHOLD : level >= TABLET_LOW_BATTERY_THRESHOLD) return null;
   return { level, isCharging };
+}
+
+function parseSyncModeReading(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const sources = [entry, entry.config, entry.config?.telemetry, entry.telemetry];
+  for (const src of sources) {
+    if (!src || typeof src !== 'object') continue;
+    if (typeof src.sync_mode === 'string' && src.sync_mode.trim()) {
+      return src.sync_mode.trim().toLowerCase();
+    }
+  }
+  return null;
 }
 
 function collectTcTabletEntries(tcConfig) {
@@ -204,12 +237,28 @@ function collectTcTabletEntries(tcConfig) {
   return entries;
 }
 
-export function lowBatteryTabletRows(devices, tcConfig = null) {
+export function lowBatteryTabletRows(devices, tcConfig = null, tables = null) {
+  const openTables = Array.isArray(tables)
+    ? new Set(
+      tables
+        .filter((t) => t && t.status === 'in_use')
+        .map((t) => String(t.table_number ?? t.number ?? ''))
+        .filter(Boolean)
+    )
+    : null;
   const lowByTable = new Map();
   const consider = (tableNum, record) => {
+    if (openTables && !openTables.has(String(tableNum))) return;
     const reading = parseBatteryReading(record);
     if (!reading) return;
-    const observed = Date.parse(record.updated_at || record.last_heartbeat || record.reported_at || '') || 0;
+    const observed = Date.parse(
+      record.config?.telemetry?.telemetry_at
+      || record.telemetry?.telemetry_at
+      || record.updated_at
+      || record.last_heartbeat
+      || record.reported_at
+      || ''
+    ) || 0;
     const prev = lowByTable.get(tableNum);
     if (!prev || reading.level < prev.level) {
       lowByTable.set(tableNum, { tableNumber: tableNum, level: reading.level, since: observed });
@@ -232,15 +281,154 @@ export function lowBatteryTabletRows(devices, tcConfig = null) {
       href: '/commander/table-tablets?table=' + encodeURIComponent(item.tableNumber),
       label: 'Table ' + item.tableNumber + ' Tablet Low Battery (' + Math.round(item.level) + '%)',
       detail: 'Unplugged · Plug In Charger',
+      priority: 'high',
       severity: item.level <= 5 ? 'critical' : 'high',
       rank: 1,
       since: item.since,
     }));
 }
 
+export function syncDegradedTabletRows(devices, tables = null, tcConfig = null) {
+  const openTables = Array.isArray(tables)
+    ? new Set(
+      tables
+        .filter((t) => t && t.status === 'in_use')
+        .map((t) => String(t.table_number ?? t.number ?? ''))
+        .filter(Boolean)
+    )
+    : null;
+  const degradedByTable = new Map();
+  const consider = (tableNum, record) => {
+    if (openTables && !openTables.has(String(tableNum))) return;
+    const syncMode = parseSyncModeReading(record);
+    if (syncMode !== 'offline') return;
+    const observed = Date.parse(
+      record.config?.telemetry?.telemetry_at
+      || record.telemetry?.telemetry_at
+      || record.updated_at
+      || record.last_heartbeat
+      || record.reported_at
+      || ''
+    ) || 0;
+    if (!degradedByTable.has(tableNum)) {
+      degradedByTable.set(tableNum, { tableNumber: tableNum, syncMode, since: observed });
+    }
+  };
+  if (Array.isArray(devices)) {
+    for (const device of devices) {
+      const tableNum = parseTableNumberFromKey(device?.device_id || device?.table_number);
+      if (tableNum) consider(tableNum, device);
+    }
+  }
+  for (const entry of collectTcTabletEntries(tcConfig)) {
+    consider(entry.tableNumber, entry.record);
+  }
+  return [...degradedByTable.values()]
+    .sort((a, b) => Number(a.tableNumber) - Number(b.tableNumber))
+    .map(item => ({
+      id: 'tablet-sync:' + item.tableNumber,
+      kind: 'tablet_sync_degraded',
+      href: '/commander/table-tablets?table=' + encodeURIComponent(item.tableNumber),
+      label: 'Table ' + item.tableNumber + ' Tablet Sync Offline',
+      detail: 'Realtime Sync Disconnected · Check Tablet Network',
+      priority: 'medium',
+      severity: 'medium',
+      rank: 2,
+      since: item.since,
+      tableNumber: Number(item.tableNumber),
+      syncMode: item.syncMode,
+    }));
+}
+
+/**
+ * Unverified tournament seat alerts: entries with `status = 'seated'` and no
+ * `metadata.verified_at` whose registration / tournament start exceeds
+ * `unverified_alert_minutes` while the tournament is `'running'`.
+ */
+export function unverifiedTournamentSeatRows(data, now = Date.now(), options = {}) {
+  if (!data || typeof data !== 'object') throw new Error('Incomplete Floor Response');
+  const tournaments = Array.isArray(data.tournaments) ? data.tournaments : [];
+  const entries = Array.isArray(data.entries) ? data.entries : [];
+  const alertMinutes = clampInt(
+    options?.unverifiedAlertMinutes
+      ?? data?.unverifiedAlertMinutes
+      ?? resolveUnverifiedAlertMinutes(data?.desk_customization || options?.desk_customization || options),
+    3,
+    60,
+    DEFAULT_UNVERIFIED_TOURNAMENT_MINUTES
+  );
+
+  const runningById = new Map();
+  for (const t of tournaments) {
+    if (!t || !t.id) continue;
+    if (String(t.status || '').trim().toLowerCase() !== 'running') continue;
+    runningById.set(String(t.id), t);
+  }
+  if (runningById.size === 0) return [];
+
+  const rows = [];
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object') continue;
+    if (String(entry.status || '').trim().toLowerCase() !== 'seated') continue;
+    const tournament = runningById.get(String(entry.tournament_id || ''));
+    if (!tournament) continue;
+    const meta = entry.metadata && typeof entry.metadata === 'object' ? entry.metadata : {};
+    if (meta.verified_at) continue;
+
+    const tableNum = Number(entry.table_number);
+    if (!Number.isInteger(tableNum) || tableNum < 1) continue;
+
+    const regMs = entry.registered_at ? Date.parse(entry.registered_at) : NaN;
+    const startMs = tournament.actual_start ? Date.parse(tournament.actual_start) : NaN;
+    let sinceMs = NaN;
+    if (Number.isFinite(regMs) && Number.isFinite(startMs)) {
+      sinceMs = Math.max(regMs, startMs);
+    } else if (Number.isFinite(regMs)) {
+      sinceMs = regMs;
+    } else if (Number.isFinite(startMs)) {
+      sinceMs = startMs;
+    }
+    if (!Number.isFinite(sinceMs)) continue;
+
+    const elapsedMinutes = Math.floor((now - sinceMs) / 60000);
+    if (!Number.isFinite(elapsedMinutes) || elapsedMinutes < alertMinutes) continue;
+
+    const seatNum = Number(entry.seat_number);
+    const hasSeat = Number.isInteger(seatNum) && seatNum > 0;
+    const seatSuffix = hasSeat ? ` Seat ${seatNum}` : '';
+    const playerName = String(entry.player_name || 'Player').trim() || 'Player';
+    const href = `/commander/td/${encodeURIComponent(tournament.id)}/tables?table=${encodeURIComponent(tableNum)}`;
+
+    rows.push({
+      id: `unverified-tournament-seat:${entry.id || `${tournament.id}:${tableNum}:${seatNum || 0}`}`,
+      kind: 'unverified_tournament_seat',
+      href,
+      label: `Table ${tableNum}${seatSuffix} Unverified Player (${elapsedMinutes} Min)`,
+      detail: `${playerName}${tournament.name ? ` · ${tournament.name}` : ''}`,
+      priority: elapsedMinutes >= alertMinutes * 2 ? 'urgent' : 'high',
+      severity: elapsedMinutes >= alertMinutes * 2 ? 'critical' : 'high',
+      rank: 1,
+      since: sinceMs,
+      tournamentId: tournament.id,
+      entryId: entry.id || null,
+      tableNumber: tableNum,
+      seatNumber: hasSeat ? seatNum : null,
+      playerName,
+      elapsedMinutes,
+    });
+  }
+
+  return rows.sort(
+    (a, b) => (b.elapsedMinutes - a.elapsedMinutes)
+      || (a.tableNumber - b.tableNumber)
+      || ((a.seatNumber || 0) - (b.seatNumber || 0))
+  );
+}
+
 // data = { devices, tables, tc_config? }. Only open (in_use) tables with at
 // least one paired tablet are considered for heartbeat staleness; low-battery
-// unplugged paired tablets (< 15% and is_charging === false) are also flagged.
+// unplugged paired tablets (<= 15% battery_pct and battery_charging === false)
+// and sync_mode === 'offline' tablets on open tables are also flagged.
 function tabletRows(feed, data, now) {
   const devices = data?.devices;
   const tables = data?.tables;
@@ -269,8 +457,10 @@ function tabletRows(feed, data, now) {
       since: last ?? 0,
     });
   }
-  const lowBattery = lowBatteryTabletRows(devices, data?.tc_config || data?.tablet_telemetry || null);
-  return [...rows, ...lowBattery];
+  const tcSource = data?.tc_config || data?.tablet_telemetry || null;
+  const lowBattery = lowBatteryTabletRows(devices, tcSource, tables);
+  const syncDegraded = syncDegradedTabletRows(devices, tables, tcSource);
+  return [...rows, ...lowBattery, ...syncDegraded];
 }
 
 // Tables in maintenance status with an unresolved features.maintenance_issue.
@@ -657,6 +847,7 @@ export function floorAttentionRows(feed, data, handoff, now, switches = {}) {
   if (feed.key === 'maintenance') return tableMaintenanceRows(Array.isArray(data) ? data : data?.tables, now);
   if (feed.key === 'overdue_holds') return overdueSeatHoldRows(data, now, switches);
   if (feed.key === 'overdue_fills') return overdueChipFillRows(data, now, switches);
+  if (feed.key === 'unverified_tournament') return unverifiedTournamentSeatRows(data, now, switches);
   const rows = feed.field ? data?.[feed.field] : data;
   if (!Array.isArray(rows)) throw new Error('Incomplete Floor Response');
   if (feed.key === 'calls') {
