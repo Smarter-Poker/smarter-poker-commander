@@ -37,7 +37,7 @@ import {
   previewAnnouncerVoice,
 } from '../../../../src/lib/commander/announcementVoices';
 import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
-import { SatinButton } from '../../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
 
 const triggerTvTournamentMoment = (vid, payload) => {
   if (!vid) return;
@@ -1776,65 +1776,74 @@ export default function TDClock() {
         )}
         {/* Message Modal */}
         {showMessage && (
-          <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center p-4"
-            onClick={() => setShowMessage(false)}>
-            <div className="bg-[#0A1829] rounded-2xl w-full max-w-lg p-5 space-y-4" onClick={e => e.stopPropagation()}>
-              <h3 className="text-lg font-bold text-white">Broadcast To Displays</h3>
-              <textarea value={messageText} onChange={e => setMessageText(e.target.value)}
-                placeholder="Message To Show On Clock Displays..."
-                rows={2}
-                className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-[#F2F7FF] text-base placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE] resize-none"
-                autoFocus />
-              <div className="flex gap-2 flex-wrap">
-                {['Color Up', 'Break Time', 'Last Hand', 'Seats Open', 'Registration Closed'].map(q => (
-                  <SatinButton variant="secondary" key={q} onClick={() => setMessageText(q)}
-                    className="px-3 py-2 rounded-lg text-[#BDD0E2] text-xs active:bg-[#1B3753]">{q}</SatinButton>
-                ))}
-              </div>
-              <label className="flex items-center gap-2 text-xs font-semibold text-[#F2F7FF] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={broadcastOverPa}
-                  onChange={(e) => setBroadcastOverPa(e.target.checked)}
-                  className="w-4 h-4 accent-[#1054AE]"
-                />
-                Also Announce Over Room PA
-              </label>
-              <div className="flex gap-3">
-                <SatinButton variant="secondary" onClick={() => setShowMessage(false)}
-                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</SatinButton>
-                <SatinButton variant="primary" onClick={sendMessage} disabled={!messageText.trim()}
-                  className="flex-1 py-3 rounded-xl text-white font-medium active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2">
-                  <Volume2 className="w-4 h-4" /> Broadcast
-                </SatinButton>
-              </div>
+          <SatinDialog
+            id="td-clock-broadcast-message"
+            open
+            onDismiss={() => setShowMessage(false)}
+            labelledBy="td-clock-broadcast-title"
+            className="items-end sm:items-center"
+            sheetClassName="w-full max-w-lg p-5 space-y-4"
+          >
+            <h3 id="td-clock-broadcast-title" className="text-lg font-bold text-white">Broadcast To Displays</h3>
+            <textarea value={messageText} onChange={e => setMessageText(e.target.value)}
+              placeholder="Message To Show On Clock Displays..."
+              rows={2}
+              className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-[#F2F7FF] text-base placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE] resize-none"
+              autoFocus />
+            <div className="flex gap-2 flex-wrap">
+              {['Color Up', 'Break Time', 'Last Hand', 'Seats Open', 'Registration Closed'].map(q => (
+                <SatinButton variant="secondary" key={q} onClick={() => setMessageText(q)}
+                  className="px-3 py-2 rounded-lg text-[#BDD0E2] text-xs active:bg-[#1B3753]">{q}</SatinButton>
+              ))}
             </div>
-          </div>
+            <label className="flex items-center gap-2 text-xs font-semibold text-[#F2F7FF] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={broadcastOverPa}
+                onChange={(e) => setBroadcastOverPa(e.target.checked)}
+                className="w-4 h-4 accent-[#1054AE]"
+              />
+              Also Announce Over Room PA
+            </label>
+            <div className="flex gap-3">
+              <SatinButton variant="secondary" onClick={() => setShowMessage(false)}
+                className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</SatinButton>
+              <SatinButton variant="primary" onClick={sendMessage} disabled={!messageText.trim()}
+                className="flex-1 py-3 rounded-xl text-white font-medium active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2">
+                <Volume2 className="w-4 h-4" /> Broadcast
+              </SatinButton>
+            </div>
+          </SatinDialog>
         )}
 
         {/* End Tournament Confirmation */}
         {showEndConfirm && (
-          <div className="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-4"
-            onClick={() => setShowEndConfirm(false)}>
-            <div className="bg-[#0A1829] rounded-2xl w-full max-w-sm p-6 border border-[#445E77]" onClick={e => e.stopPropagation()}>
-              <div className="text-center mb-4">
-                <div className="w-14 h-14 rounded-full mx-auto mb-3 flex items-center justify-center" style={{ backgroundColor: '#EF444420' }}>
-                  <Square className="w-7 h-7 text-[#EF4444]" />
-                </div>
-                <h3 className="text-lg font-bold text-white">End Tournament?</h3>
-                <p className="text-sm text-[#BDD0E2] mt-1">This Marks The Tournament Completed And Stops The Clock. This Cannot Be Undone.</p>
+          <SatinDialog
+            id="td-clock-end-tournament"
+            open
+            onDismiss={() => { if (actionLoading !== 'end') setShowEndConfirm(false); }}
+            disableEscape={actionLoading === 'end'}
+            tone="danger"
+            labelledBy="td-clock-end-title"
+            sheetClassName="w-full max-w-sm p-6"
+          >
+            <div className="text-center mb-4">
+              <div className="w-14 h-14 rounded-full mx-auto mb-3 flex items-center justify-center" style={{ backgroundColor: '#EF444420' }}>
+                <Square className="w-7 h-7 text-[#EF4444]" />
               </div>
-              <div className="flex gap-3">
-                <SatinButton variant="secondary" onClick={() => setShowEndConfirm(false)}
-                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</SatinButton>
-                <SatinButton variant="danger" onClick={async () => { setShowEndConfirm(false); await clockAction('end'); }}
-                  disabled={actionLoading === 'end'}
-                  className="flex-1 py-3 rounded-xl text-white font-bold active:opacity-80 disabled:opacity-50">
-                  {actionLoading === 'end' ? 'Ending...' : 'End Tournament'}
-                </SatinButton>
-              </div>
+              <h3 id="td-clock-end-title" className="text-lg font-bold text-white">End Tournament?</h3>
+              <p className="text-sm text-[#BDD0E2] mt-1">This Marks The Tournament Completed And Stops The Clock. This Cannot Be Undone.</p>
             </div>
-          </div>
+            <div className="flex gap-3">
+              <SatinButton variant="secondary" onClick={() => setShowEndConfirm(false)}
+                className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</SatinButton>
+              <SatinButton variant="danger" onClick={async () => { setShowEndConfirm(false); await clockAction('end'); }}
+                disabled={actionLoading === 'end'}
+                className="flex-1 py-3 rounded-xl text-white font-bold active:opacity-80 disabled:opacity-50">
+                {actionLoading === 'end' ? 'Ending...' : 'End Tournament'}
+              </SatinButton>
+            </div>
+          </SatinDialog>
         )}
 
         {/* Bottom Nav (hidden in fullscreen) */}

@@ -695,7 +695,7 @@ export default function TokePoolModal({
                   </thead>
                   <tbody className="divide-y divide-[#1E3A5F] text-sm">
                     {rows.map((dealer) => (
-                      <tr key={dealer.dealer_id} className="hover:bg-[#132240]/60 transition-colors">
+                      <tr key={dealer.dealer_id} className="hover:bg-[var(--cmd-surface-2)] transition-colors">
                         <td className="py-2.5 px-4">
                           <div className="font-semibold text-white">{dealer.dealer_name}</div>
                           {dealer.employee_id && (

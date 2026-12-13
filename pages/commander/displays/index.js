@@ -1,4 +1,3 @@
-import ClockDisplayThemes from '../../../src/components/commander/displays/ClockDisplayThemes';
 /**
  * Display Management Hub
  * /commander/displays
@@ -35,7 +34,7 @@ import useVenueTimeZone from '../../../src/hooks/useVenueTimeZone';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { MANAGER_ROLES, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { isTournamentDirector } from '../../../src/lib/commander/tournamentRoles';
-import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinPanel } from '../../../src/components/commander/shared/Satin';
 import {
   tvVersionStatus,
   isTvVersionOutdated,
@@ -61,6 +60,17 @@ import TvAudioProfileEditor from '../../../src/components/commander/displays/TvA
 import TvWallGridOverview from '../../../src/components/commander/displays/TvWallGridOverview';
 import TvCardPhaseBControls from '../../../src/components/commander/displays/TvCardPhaseBControls';
 import { degradedReasonLabel } from '../../../src/lib/commander/tvLiveProof';
+
+const ClockPresetStudio = dynamic(
+  () => import('../clock-setup').then(module => module.ClockPresetStudio),
+  { loading: () => <p role="status" className="p-4">Loading Clock Presets...</p> },
+);
+
+const CLOCK_STEPS = [
+  { title: 'Clock Presets', body: 'Pick A Starter Theme Or Saved Preset. Customize It And Check Both The Blind Level And Break Before Saving.', target: '#clock-templates' },
+  { title: 'Live Clocks', body: 'Preview An Event, Open Its Display Or Send It To A TV.', target: '#display-clocks' },
+  { title: 'Paired Screens', body: 'Check What Each TV Reports And Assign Its Event.', target: '#clock-screens' },
+];
 
 const AutomationPauseBanner = dynamic(
   () => import('../../../src/components/commander/shared/AutomationPauseBanner'),
@@ -1299,9 +1309,9 @@ export default function DisplayManagement() {
   });
 
   return (
-    <CommanderLayout title={clockOnly ? 'Tournament Clocks' : 'TV Displays'} backHref="/commander/dashboard?card=displays">
+    <CommanderLayout title={clockOnly ? 'Tournament Clocks' : 'TV Displays'} backHref={clockOnly ? '/commander/dashboard?card=tournaments' : '/commander/dashboard?card=displays'}>
       <SEOHead
-        title="Commander - Displays Hub"
+        title={clockOnly ? 'Commander - Tournament Clocks' : 'Commander - Displays Hub'}
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
@@ -1309,8 +1319,8 @@ export default function DisplayManagement() {
 
         <PageBar
           title={clockOnly ? "Tournament Clocks" : "Display Management"}
-          summary="Choose A Screen, Preview It, Or Copy Its TV Link. Pair A Device To Control It Remotely."
-          steps={DISPLAY_STEPS}
+          summary={clockOnly ? 'Create Clock Presets, Preview Events And Manage Tournament Screens.' : 'Choose A Screen, Preview It, Or Copy Its TV Link. Pair A Device To Control It Remotely.'}
+          steps={clockOnly ? CLOCK_STEPS : DISPLAY_STEPS}
           className="px-4 pt-2 pb-1"
         >
           {venueId && <AutomationPauseBanner venueId={venueId} staff={staff} onNotify={setToast} />}
@@ -1330,7 +1340,7 @@ export default function DisplayManagement() {
           ))}
         </nav>}
         {toast && (
-          <div className="fixed bottom-6 right-4 left-4 sm:left-auto sm:max-w-sm z-[9999]">
+          <div className="fixed top-24 right-4 left-4 sm:left-auto sm:max-w-sm z-[9999]">
             <div role={toast.type === 'success' ? 'status' : 'alert'} className={`rounded-xl px-4 py-3 text-sm font-semibold border bg-[#0A1829] shadow-2xl ${
               toast.type === 'success'
                 ? 'border-[#1054AE]/60 text-[#F2F7FF]'
@@ -2805,54 +2815,33 @@ export default function DisplayManagement() {
         </div>
 
         </>}
-        {clockOnly && <nav className="flex flex-wrap items-center justify-end gap-4 px-4 py-3" aria-label="Clock Tools"><Link href="/commander/clock-setup">Clock Setup</Link><Link href="/commander/displays">All Displays</Link></nav>}
         {clockOnly && (
-          <section className="px-4 pb-4" aria-label="Paired Clock Screens">
-            <h2 className="text-sm font-semibold mb-2">Paired Clock Screens</h2>
-            {screenFeed.updatedAt && <p className="text-sm">Last Successful Update {new Date(screenFeed.updatedAt).toLocaleString()}</p>}
-            {screenFeed.unavailable && <div role="alert">Screen Status Unavailable <button type="button" onClick={() => fetchData()}>Retry Status</button></div>}
-            {!loading && !screenFeed.unavailable && !devices.some(d => ['tv', 'monitor', 'projector'].includes(d.device_type)) && (
-              <p className="text-sm text-[#BDD0E2]">Pair A TV In <Link href="/commander/displays">All Displays</Link> To Assign Its Tournament.</p>
-            )}
-            {devices.filter(d => ['tv', 'monitor', 'projector'].includes(d.device_type)).map(d => {
-              const name = d.device_name || d.device_id;
-              const assignedName = d.assigned_event?.name || tournaments.find(t => t.id === d.clock_tournament_id)?.name;
-              const reportedName = d.reported_event?.name || tournaments.find(t => t.id === d.reported_tournament_id)?.name;
-              const reported = d.reported_screen === 'clock' ? (reportedName || 'Tournament Clock') : d.reported_screen;
-              const status = clockScreenStatus(d, Date.now());
-              const path = buildScreenUrl('clock', d.device_id, venueId, d.clock_tournament_id);
-              return (
-                <article key={d.device_id} className="rounded-xl border border-[#445E77] p-3 mb-2 space-y-2">
-                  <h3 className="font-semibold">{name} · {screenFeed.unavailable ? 'Last Known Status' : status === 'Screen Offline' ? 'Offline' : 'Online'}</h3>
-                  <p className="text-sm">Last Connected {d.last_heartbeat ? new Date(d.last_heartbeat).toLocaleString() : 'never'}</p>
-                  <p className="text-sm">Last Reported Screen: {reported || 'No Screen Reported'}{d.reported_at ? ' · ' + new Date(d.reported_at).toLocaleString() : ''}</p>
-                  {d.display_mode === 'clock' && d.clock_tournament_id && <p role="status" className="text-sm">{screenFeed.unavailable ? 'Event Could Not Be Verified' : status} · {assignedName || 'Assigned Tournament'}</p>}
-                  <div className="flex flex-wrap items-center gap-3">
-                    <label>Assigned Event <select aria-label={`Assigned Event For ${name}`} className="bg-[#0A1829] text-white p-2" value={d.display_mode === 'clock' ? d.clock_tournament_id || '' : ''} disabled={Boolean(updatingDeviceId)}
-                      onChange={e => handleUpdateDeviceConfig(d.device_id, { display_mode: e.target.value ? 'clock' : 'rotation', clock_tournament_id: e.target.value || null })}>
-                      <option value="">No Assigned Event</option>
-                      {d.clock_tournament_id && !activeTournaments.some(t => t.id === d.clock_tournament_id) && <option value={d.clock_tournament_id}>{assignedName || 'Assigned Tournament'}</option>}
-                      {activeTournaments.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-                    </select></label>
-                    {d.display_mode === 'clock' && d.clock_tournament_id && (
-                      <button type="button" onClick={() => copyUrl(getBaseUrl() + path)}>{copied === getBaseUrl() + path ? 'Copied' : 'Copy TV Link'}</button>
-                    )}
-                  </div>
-                </article>
-              );
-            })}
-          </section>
+          <div className="px-4 pb-5">
+            <nav aria-label="Clock Tools" className="grid grid-cols-2 gap-2 sm:grid-cols-4 mb-4">
+              {[
+                ['Clock Presets', '#clock-templates'],
+                ['Live Clocks', '#display-clocks'],
+                ['Paired Screens', '#clock-screens'],
+              ].map(([label, href]) => (
+                <a key={href} href={href} className="cmd-satin-btn flex items-center justify-center text-sm font-semibold text-center"
+                  data-variant="secondary">{label}</a>
+              ))}
+              <Link href="/commander/displays" className="cmd-satin-btn text-sm font-semibold text-center" data-variant="secondary">All Displays</Link>
+            </nav>
+            {staff?.venue_id && <ClockPresetStudio key={staff.venue_id} staff={staff} canEdit={SUPERVISOR_ROLES.includes(staffRole)} />}
+          </div>
         )}
-        {clockOnly && <div className="px-4"><ClockDisplayThemes venueId={venueId} canEdit={['owner', 'manager', 'admin', 'dualrate', 'floor'].includes(staffRole)} /></div>}
+
         {/* Tournament Clock Displays */}
         <div id="display-clocks" className="scroll-mt-24 px-4 pb-3">
           <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">
-            Tournament Clocks
+            {clockOnly ? 'Live Clocks' : 'Tournament Clocks'}
           </h2>
 
           <div className="mb-2">
             <DisplayCard
-              icon={Trophy}
+              icon={Clock}
+              clockCard
               title="Live Tournament Clock (Auto-Follow)"
               description="Automatically Follows Whichever Room Tournament Is Running, On Break, Or Final Table And Shows Next Event Countdown Between Events"
               url={`${getBaseUrl()}/commander/displays/live-clock`}
@@ -2894,6 +2883,7 @@ export default function DisplayManagement() {
                   <DisplayCard
                     key={t.id}
                     icon={Clock}
+                    clockCard
                     title={t.name}
                     description={`${statusLabel} - Level ${(t.current_level || 0) + 1}`}
                     url={`${getBaseUrl()}/commander/tournaments/${t.id}/clock-display`}
@@ -2930,13 +2920,52 @@ export default function DisplayManagement() {
             </div>
           ) : (
             <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-6 text-center">
-              <img alt="" src={`${process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || ''}/images/smarterdesign/headers/training-scenario-demo-seal.webp`} width="64" height="64" className="rounded-full mx-auto mb-2" />
+              <img alt="" src={`${process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || ''}/images/commander/poker-tools/displays-filter-clock.webp`} width="64" height="64" className="rounded-full mx-auto mb-2" />
               <p className="text-sm text-[#BDD0E2]">No Active Tournaments</p>
               <p className="text-xs text-[#BDD0E2]/70 mt-1">Start A Tournament To Enable Clock Display</p>
             </div>
           )}
         </div>
 
+        {clockOnly && (
+          <section id="clock-screens" className="scroll-mt-24 px-4 pb-4" aria-label="Paired Clock Screens">
+            <h2 className="text-sm font-semibold mb-2">Paired Clock Screens</h2>
+            {screenFeed.updatedAt && <p className="text-sm">Last Successful Update {new Date(screenFeed.updatedAt).toLocaleString()}</p>}
+            {screenFeed.unavailable && <div role="alert">Screen Status Unavailable <SatinButton size="sm" onClick={() => fetchData()}>Retry Status</SatinButton></div>}
+            {!loading && !screenFeed.unavailable && !devices.some(d => ['tv', 'monitor', 'projector'].includes(d.device_type)) && (
+              <p className="text-sm text-[#BDD0E2]">Pair A TV In <Link href="/commander/displays">All Displays</Link> To Assign Its Tournament.</p>
+            )}
+            <div className="mt-3 grid gap-3 lg:grid-cols-2">
+            {devices.filter(d => ['tv', 'monitor', 'projector'].includes(d.device_type)).map(d => {
+              const name = d.device_name || d.device_id;
+              const assignedName = d.assigned_event?.name || tournaments.find(t => t.id === d.clock_tournament_id)?.name;
+              const reportedName = d.reported_event?.name || tournaments.find(t => t.id === d.reported_tournament_id)?.name;
+              const reported = d.reported_screen === 'clock' ? (reportedName || 'Tournament Clock') : d.reported_screen;
+              const status = clockScreenStatus(d, Date.now());
+              const path = buildScreenUrl('clock', d.device_id, venueId, d.clock_tournament_id);
+              return (
+                <SatinPanel as="article" key={d.device_id} className="min-w-0 break-words p-4 space-y-2">
+                  <h3 className="font-semibold">{name} · {screenFeed.unavailable ? 'Last Known Status' : status === 'Screen Offline' ? 'Offline' : 'Online'}</h3>
+                  <p className="text-sm">Last Connected {d.last_heartbeat ? new Date(d.last_heartbeat).toLocaleString() : 'never'}</p>
+                  <p className="text-sm">Last Reported Screen: {reported || 'No Screen Reported'}{d.reported_at ? ' · ' + new Date(d.reported_at).toLocaleString() : ''}</p>
+                  {d.display_mode === 'clock' && d.clock_tournament_id && <p role="status" className="text-sm">{screenFeed.unavailable ? 'Event Could Not Be Verified' : status} · {assignedName || 'Assigned Tournament'}</p>}
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="min-w-0 flex-1 basis-52 text-sm">Assigned Event <select aria-label={`Assigned Event For ${name}`} className="block rounded-lg mt-1 w-full bg-[#0A1829] text-white p-2" value={d.display_mode === 'clock' ? d.clock_tournament_id || '' : ''} disabled={Boolean(updatingDeviceId)}
+                      onChange={e => handleUpdateDeviceConfig(d.device_id, { display_mode: e.target.value ? 'clock' : 'rotation', clock_tournament_id: e.target.value || null })}>
+                      <option value="">No Assigned Event</option>
+                      {d.clock_tournament_id && !activeTournaments.some(t => t.id === d.clock_tournament_id) && <option value={d.clock_tournament_id}>{assignedName || 'Assigned Tournament'}</option>}
+                      {activeTournaments.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                    </select></label>
+                    {d.display_mode === 'clock' && d.clock_tournament_id && (
+                      <SatinButton size="sm" onClick={() => copyUrl(getBaseUrl() + path)}>{copied === getBaseUrl() + path ? 'Copied' : 'Copy TV Link'}</SatinButton>
+                    )}
+                  </div>
+                </SatinPanel>
+              );
+            })}
+            </div>
+          </section>
+        )}
         {!clockOnly && <>
         {/* Room Displays */}
         <div className="px-4 pb-3">
@@ -3303,7 +3332,7 @@ export default function DisplayManagement() {
   );
 }
 
-function DisplayCard({ icon: Icon, title, description, url, path, venueId = null, copied, onCopy, onOpen, color, send, extraAction = null }) {
+function DisplayCard({ icon: Icon, title, description, url, path, venueId = null, copied, onCopy, onOpen, color, send, extraAction = null, clockCard = false }) {
   const effectivePath = withVenueParam(path, venueId);
   const effectiveUrl = url ? withVenueParam(url, venueId) : url;
   const previewPath = buildPreviewPath(effectivePath);
@@ -3311,7 +3340,7 @@ function DisplayCard({ icon: Icon, title, description, url, path, venueId = null
   // One row per screen: what it is on the left, the three things staff do
   // with it on the right. On a phone the actions wrap under the text.
   return (
-    <div className="cmd-display-card bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3 flex flex-col md:flex-row md:items-center gap-3">
+    <div className={`cmd-display-card bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3 flex flex-col gap-3 ${clockCard ? 'min-w-0 break-words' : 'md:flex-row md:items-center'}`}>
       <div className="flex items-start gap-3 flex-1 min-w-0">
         <div
           className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
@@ -3325,7 +3354,7 @@ function DisplayCard({ icon: Icon, title, description, url, path, venueId = null
           <code className="block text-[11px] text-[#7F97B0] truncate mt-1" title={effectiveUrl}>{effectiveUrl}</code>
         </div>
       </div>
-      <div className="flex flex-wrap md:flex-nowrap items-start gap-2 md:shrink-0">
+      <div className={`flex flex-wrap items-start gap-2 ${clockCard ? 'min-w-0 [&>*]:max-w-full' : 'md:flex-nowrap md:shrink-0'}`}>
         {extraAction}
         {send && <SendToTvControl {...send} title={send.title || title} />}
         <SatinButton variant="secondary"

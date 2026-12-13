@@ -173,6 +173,15 @@ export const SATIN_DIALOG_IDS = {
   'td-seat-draw-results': 'pages/commander/td/[tournamentId]/tables.js',
   'td-break-receipts-summary': 'pages/commander/td/[tournamentId]/tables.js',
   'td-table-confirm-action': 'pages/commander/td/[tournamentId]/tables.js',
+  'time-billing-pin-authorize': 'pages/commander/time-billing.js',
+  'td-clock-broadcast-message': 'pages/commander/td/[tournamentId]/clock.js',
+  'td-clock-end-tournament': 'pages/commander/td/[tournamentId]/clock.js',
+  'td-control-activity-log': 'pages/commander/td/[tournamentId]/index.js',
+  'td-control-multi-day': 'pages/commander/td/[tournamentId]/index.js',
+  'td-control-assign-tables': 'pages/commander/td/[tournamentId]/index.js',
+  'td-control-broadcast-message': 'pages/commander/td/[tournamentId]/index.js',
+  'td-control-push-alert': 'pages/commander/td/[tournamentId]/index.js',
+  'td-control-final-table': 'pages/commander/td/[tournamentId]/index.js',
 };
 
 /**
