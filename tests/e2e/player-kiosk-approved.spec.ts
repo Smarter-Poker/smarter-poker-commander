@@ -41,7 +41,7 @@ async function fixtures(page: Page, baseURL: string | undefined) {
     const body = request.method() === 'POST' ? request.postDataJSON() : null;
     if (body) writes.push({ path, body });
     if (path === '/settings') return route.fulfill({ json: { success: true, data: { venue_profile: { name: 'Club JAQK' }, club_logo_url: '/images/commander/kiosk/club-jaqk.webp', venue_type: 'poker_club' } } });
-    if (path === '/game-types') return route.fulfill({ json: { success: true, data: [{ id: 'nlh', name: 'No-Limit Holdem', short_code: 'NLH', stakes: '1/2', is_active: true }] } });
+    if (path === '/game-types') return route.fulfill({ json: { success: true, data: [{ id: 'nlh', name: 'No-Limit Holdem', short_code: 'NLH', stakes: '1/2', is_active: true }, { id: 'nlh25', name: 'No-Limit Holdem', short_code: 'NLH', stakes: '2/5', is_active: true }] } });
     if (path === '/members/scan') return route.fulfill({ json: { success: true, data: { member: MEMBER } } });
     if (path === '/members/checkin') return route.fulfill({ json: { success: true, data: { member_id: MEMBER.id, total_visits: 15 } } });
     if (path === '/kiosk/account') return route.fulfill({ json: { success: true, data: { member: body.action === 'update' ? { ...MEMBER, ...body.profile } : MEMBER, rewards: { points: 2450, hours: 128.5 }, visits: [{ id: 'visit-1', checked_in_at: '2026-12-11T18:00:00Z' }], sessions: [], points: [{ id: 'credit-1', transaction_type: 'earned', amount: 5, balance_after: 45, created_at: '2026-12-11T18:00:00Z' }], unavailable: [] } } });
@@ -108,8 +108,8 @@ for (const width of [390, 768, 1440]) {
     await page.getByPlaceholder('First And Last Name').fill('Alex Morgan');
     await page.getByPlaceholder('555-123-4567').fill('3125550100');
     await page.getByRole('button', { name: /Next/ }).click();
-    await verifySurface(page, `${width}-select-game`);
     await page.getByRole('button', { name: /\$1\/\$2 NLH/ }).click();
+    await verifySurface(page, `${width}-select-game`);
     await page.getByRole('button', { name: 'Join Waiting List', exact: true }).click();
     await expect(page.getByText('#2', { exact: true })).toBeVisible();
     await verifySurface(page, `${width}-waitlist-confirmation`);

@@ -100,7 +100,7 @@
 /* Artwork sampled from the approved flow board. Nine-slicing preserves its
    painted metal corners while the live labels and controls resize. */
 [data-player-kiosk][data-kiosk-mode] {
-  display:grid; align-content:center; justify-items:center; padding:clamp(5px,2vw,30px);
+  display:grid; grid-template-columns:minmax(0,1fr); align-content:center; justify-items:center; padding:clamp(5px,2vw,30px);
   background:radial-gradient(ellipse at 50% 30%,#102338,#020811 80%);
   --blue-art:url('/images/commander/kiosk/blue-material.webp');
   --steel-art:url('/images/commander/kiosk/steel-material.webp');
@@ -212,7 +212,7 @@
  [data-player-kiosk][lang="en"] .kiosk-stage .kiosk-flow button {color:ButtonText!important}
 }
 @media(min-width:701px) {
- [data-player-kiosk] .kiosk-stage .kiosk-destination {border:0!important;border-image:none!important;border-radius:12px!important;box-shadow:none!important;background:var(--home-key) center/100% 100% no-repeat!important;aspect-ratio:4.12;min-height:92px;padding:8px 3% 8px 39%}
+ [data-player-kiosk] .kiosk-stage .kiosk-destination {border:0!important;border-image:none!important;border-radius:12px!important;box-shadow:none!important;background:var(--home-key) center/100% 100% no-repeat!important;aspect-ratio:4.12;width:100%;min-width:0;min-height:92px;padding:8px 3% 8px 39%}
  [data-player-kiosk] .kiosk-destination-copy {border:0;padding:0;gap:4px}
  [data-player-kiosk] .kiosk-destination .kiosk-chrome-icon {display:none}
  [data-player-kiosk] .kiosk-destination:has([data-kiosk-icon="checkin"]) {--home-key:url('/images/commander/kiosk/welcome-checkin.webp')}
@@ -221,3 +221,12 @@
  [data-player-kiosk] .kiosk-destination:has([data-kiosk-icon="member"]) {--home-key:url('/images/commander/kiosk/welcome-member.webp')}
  [data-player-kiosk] .kiosk-stage .kiosk-rewards {--home-key:url('/images/commander/kiosk/welcome-points.webp');aspect-ratio:8.4;justify-content:flex-start;padding-left:44%}
 }
+
+[data-player-kiosk] .kiosk-card-example {position:relative;container-type:inline-size}
+[data-player-kiosk] .kiosk-example-venue,[data-player-kiosk] .kiosk-example-mark {position:absolute;background:#24272a;color:white;display:grid;place-items:center}
+[data-player-kiosk] .kiosk-example-venue {top:18%;left:35%;width:32%;height:17%;font-size:3cqw;font-weight:700;white-space:nowrap;overflow:hidden}
+[data-player-kiosk] .kiosk-example-mark {top:36%;left:58.5%;width:9.5%;height:33%}
+[data-player-kiosk] .kiosk-example-mark img {height:100%;object-fit:contain}
+[data-player-kiosk][lang="en"] :is(.account-title,.member-title) {clip-path:polygon(0 0,34% 0,34% 11%,100% 11%,100% 100%,0 100%)}
+[data-player-kiosk] .kiosk-player-row {display:flex;align-items:center;gap:14px;border:5px solid transparent;border-image:var(--steel-art) 9 13 fill stretch;padding:2px 12px}
+[data-player-kiosk] .kiosk-player-row .kiosk-chrome-icon {width:32px;height:30px}

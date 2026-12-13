@@ -1380,7 +1380,7 @@ export default function MembershipKiosk() {
                   {t(lang, 'scanPlayerCard', 'Scan Player Card')}
                 </SatinButton>
                 <figure className="kiosk-camera-guide">
-                  <img src="/images/commander/kiosk/scan-example.webp" alt="Example Of A Player Card Held Inside The Camera Guides" />
+                  <div className="kiosk-card-example"><img src="/images/commander/kiosk/scan-example.webp" alt="Example Of A Player Card Held Inside The Camera Guides" /><span className="kiosk-example-venue">{displayVenueName}</span><span className="kiosk-example-mark">{logoUrl && <img src={logoUrl} alt="" />}</span></div>
                   <figcaption>Position Your QR Code In The Camera</figcaption>
                 </figure>
                 <details className="kiosk-manual"><summary>Enter Player Details</summary>
@@ -1929,8 +1929,7 @@ export default function MembershipKiosk() {
             {mode === 'join_game' && (
               <div className="w-full max-w-md space-y-4">
                 <h2 className="reference-title waiting-title text-center">{lang === 'es' ? 'Unirse A La Lista' : 'Join Waiting List'}</h2><div className="kiosk-steps" aria-label="Waiting List Progress"><span>1. Identify</span><span aria-current="step">2. Select Game</span></div>
-                <p className="text-center text-[#BDD0E2] text-sm mb-2">
-                  Joining As <span className="text-white font-bold">{titleCase(joinName)}</span>
+                <p className="kiosk-player-row"><KioskIcon name="member" /> <strong>{titleCase(joinName)}</strong>
                 </p>
 
                 {gamesLoading ? (
@@ -2007,13 +2006,7 @@ export default function MembershipKiosk() {
                   </SatinButton>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => setMode('join_name')}
-                  className="w-full py-3 rounded-xl bg-transparent text-[#BDD0E2] text-base active:text-white"
-                >
-                  Back To Name
-                </button>
+
               </div>
             )}
 
