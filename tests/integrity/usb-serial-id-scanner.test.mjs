@@ -298,13 +298,13 @@ test('AddMemberModal holds ID images in ref only, uploads to Club DB endpoint, a
   assert.match(modal, /encodeEphemeralIdCanvas/);
   assert.match(modal, /onReleaseFaceReader=\{releaseFaceReader\}/);
   assert.match(modal, /const pendingIdImagesRef = useRef\(null\)/);
-  assert.match(modal, /\/api\/commander\/members\/\$\{encodeURIComponent\(createdMember\.id\)\}\/id-images/);
+  assert.match(modal, /\/api\/commander\/members\/\$\{encodeURIComponent\([^)]+\)\}\/id-images/);
   assert.match(modal, /ID Images Ready \(Club Database Only - Never Saved To Device\)/);
   assert.match(modal, /new Uint8ClampedArray\(frame\.rgba\)/);
-  // Wipes on Clear, unmount, resetAndClose, and post-upload finally.
+  // Wipes on Clear, unmount, resetAndClose, and successful post-upload (retained in memory only for Retry ID Image Upload on failure).
   assert.match(modal, /clearPendingIdImages/);
-  assert.match(modal, /return \(\) => \{\s*pendingIdImagesRef\.current = null;\s*\};/);
-  assert.match(modal, /finally\s*\{\s*pendingIdImagesRef\.current = null;/);
+  assert.match(modal, /return \(\) => \{[\s\S]*?pendingIdImagesRef\.current = null;[\s\S]*?\};/);
+  assert.match(modal, /if \(imgRes\.ok && imgJson\?\.success\)[\s\S]*?pendingIdImagesRef\.current = null;/);
   // Never writes ID images to browser persistent storage or caches.
   assert.doesNotMatch(modal, /\bsessionStorage\b/);
   assert.doesNotMatch(modal, /\bindexedDB\b/);

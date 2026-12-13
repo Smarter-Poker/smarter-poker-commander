@@ -20,6 +20,11 @@ import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../../../src/lib/comma
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
 import { setDeskKey } from '../../../../../src/lib/commander/deskCustomizationWrite';
 import { restrictSettingsRoomOpening } from '../../../../../src/lib/commander/roomOpening';
+import {
+  HARD_STOP_CHARITY_ONLY_ERROR,
+  maskHardStopFields,
+  resolveVenueHardStopEligibility,
+} from '../../../../../src/lib/commander/hardStopAccess';
 
 let _supabase = null;
 function getSupabase() {
@@ -141,7 +146,13 @@ export default async function handler(req, res) {
       if (error) {
         return res.status(500).json({ success: false, error: 'Failed To Load Venue Settings' });
       }
-      return res.status(200).json({ success: true, data: { settings: redactVenueSettingsRow(data) } });
+      const { allowed: hardStopAllowed } = await resolveVenueHardStopEligibility(supabase, id);
+      const redacted = redactVenueSettingsRow(data);
+      const settingsOut = hardStopAllowed ? redacted : maskHardStopFields(redacted);
+      return res.status(200).json({
+        success: true,
+        data: { settings: { ...settingsOut, hard_stop_available: hardStopAllowed } },
+      });
     }
 
     if (req.method === 'PATCH') {
@@ -179,6 +190,19 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: cleaned.error });
       }
       Object.assign(filtered, cleaned.fields);
+
+      const { allowed: hardStopAllowed } = await resolveVenueHardStopEligibility(supabase, id);
+      if (!hardStopAllowed) {
+        if (filtered.hard_stop_enabled === true) {
+          return res.status(403).json({
+            success: false,
+            error: HARD_STOP_CHARITY_ONLY_ERROR,
+          });
+        }
+        delete filtered.hard_stop_enabled;
+        delete filtered.hard_stop_time;
+        delete filtered.last_hard_stop_date;
+      }
 
       if (filtered.room_open !== undefined) {
         const { data: existing, error: readError } = await supabase
@@ -234,7 +258,12 @@ export default async function handler(req, res) {
 
       if (error) return res.status(500).json({ success: false, error: 'Failed To Update Settings' });
       if (!data) return res.status(500).json({ success: false, error: 'Failed To Update Settings' });
-      return res.status(200).json({ success: true, data: { settings: redactVenueSettingsRow(data) } });
+      const redacted = redactVenueSettingsRow(data);
+      const settingsOut = hardStopAllowed ? redacted : maskHardStopFields(redacted);
+      return res.status(200).json({
+        success: true,
+        data: { settings: { ...settingsOut, hard_stop_available: hardStopAllowed } },
+      });
     }
   } catch (err) {
     try {

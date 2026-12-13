@@ -15,7 +15,13 @@ import {
   SILENT_AUTOPRINT_KEY,
   LAN_PRINTER_STORAGE_KEY,
   SYSTEM_PRINTER_STORAGE_KEY,
+  LOCAL_PRINT_BRIDGE_URL,
+  EXCLUDED_USB_VENDOR_IDS,
   identifyThermalPrinter,
+  isExcludedNonPrinterUsbDevice,
+  isThermalPrinterUsbDevice,
+  probeLocalPrintBridge,
+  resetLocalPrintBridgeState,
   buildEscPosReceipt,
   buildStarGraphicReceipt,
   isSilentAutoPrintEnabled,
@@ -531,6 +537,125 @@ describe('Star TSP100III WebUSB recognition & Star Graphic Mode encoder', () => 
     setSavedSystemPrinter('');
     expect(getSavedSystemPrinter()).toBe('');
   });
+
+  it('connects regular web browsers to the localhost Companion Print Bridge (127.0.0.1:18100), refuses non-thermal Brother default auto-hijack, and strictly excludes E-Seek M280v2 ID scanners from WebUSB/WebSerial', async () => {
+    delete globalThis.window.clubCommanderLanPrinter;
+    delete globalThis.window.clubCommanderDesktop;
+    resetLocalPrintBridgeState();
+
+    // 1. E-Seek M280v2 ID scanner (VID 0x28A6 / M280V2) must NEVER be attached as a thermal printer
+    const fakeM280 = {
+      vendorId: 0x28a6,
+      productId: 0x0282,
+      manufacturerName: 'E-Seek',
+      productName: 'M280V2',
+      opened: false,
+      configurations: [{ configurationValue: 1, interfaces: [{ interfaceNumber: 0, alternates: [{ alternateSetting: 0, interfaceClass: 0xff, endpoints: [{ direction: 'in', type: 'bulk', endpointNumber: 6 }] }] }] }],
+      open: vi.fn(async () => {}),
+      claimInterface: vi.fn(async () => {}),
+    };
+    expect(EXCLUDED_USB_VENDOR_IDS).toContain(0x28a6);
+    expect(isExcludedNonPrinterUsbDevice(fakeM280)).toBe(true);
+    expect(isThermalPrinterUsbDevice(fakeM280)).toBe(false);
+    expect(isThermalPrinterUsbDevice({ vendorId: STAR_VENDOR_ID, productId: 0x0003, productName: 'TSP143IIIU' })).toBe(true);
+
+    // Pre-populate stale M280V2 entry in localStorage and verify reconnect ignores it AND skips fakeM280
+    globalThis.window.localStorage.setItem('commander_thermal_printer_info', JSON.stringify({ name: 'M280V2', vendorId: 0x28a6, productId: 0x0282, transport: 'usb', protocol: 'escpos' }));
+    setMockNavigator({
+      usb: {
+        getDevices: vi.fn(async () => [fakeM280]),
+        addEventListener: vi.fn(),
+      },
+      serial: {
+        getPorts: vi.fn(async () => [{ getInfo: () => ({ usbVendorId: 0x28a6, usbProductId: 0x0282 }), open: vi.fn() }]),
+      },
+    });
+
+    // Mock localhost companion bridge at 127.0.0.1:18100 (regular Chrome/Safari browser with NO Electron preload!)
+    const fetchCalls = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url, init = {}) => {
+      fetchCalls.push({ url: String(url), method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null });
+      const u = String(url);
+      if (u === `${LOCAL_PRINT_BRIDGE_URL}/health`) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, service: 'club-commander-print-bridge', version: '1.1.5' }) };
+      }
+      if (u === `${LOCAL_PRINT_BRIDGE_URL}/discover`) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            printers: [{ host: '192.168.0.55', port: 9100, name: 'Star TSP100III (TSP143IIILAN)', protocol: 'star-graphic', isStarTsp100: true, isThermalReceiptPrinter: true }],
+            scannedSubnets: ['192.168.0.0/24'],
+          }),
+        };
+      }
+      if (u === `${LOCAL_PRINT_BRIDGE_URL}/print-raw`) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, printed: true, bytesSent: 4200, host: '192.168.0.55', port: 9100 }) };
+      }
+      if (u === `${LOCAL_PRINT_BRIDGE_URL}/system-printers`) {
+        // Only Brother QL-820NWB (non-thermal default!) is installed in OS CUPS
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            printers: [
+              { name: 'Brother_QL_820NWB', displayName: 'Brother QL-820NWB', isDefault: true, isStarTsp100: false, isThermalReceiptPrinter: false },
+            ],
+          }),
+        };
+      }
+      if (u === `${LOCAL_PRINT_BRIDGE_URL}/print-silent`) {
+        const parsed = init.body ? JSON.parse(init.body) : {};
+        return { ok: true, status: 200, json: async () => ({ ok: true, printed: true, deviceName: parsed.deviceName || '' }) };
+      }
+      return { ok: false, status: 404, json: async () => ({ ok: false }) };
+    });
+
+    try {
+      const probe = await probeLocalPrintBridge({ force: true });
+      expect(probe.available).toBe(true);
+      expect(probe.mode).toBe('http');
+      expect(isDesktopLanPrintingAvailable()).toBe(true);
+      expect(isDesktopSilentPrintAvailable()).toBe(true);
+
+      // Auto-reconnect discovers Star TSP100III over 127.0.0.1:18100 and NEVER opens M280V2
+      const reconnected = await tryReconnectThermalPrinter();
+      expect(reconnected.connected).toBe(true);
+      expect(reconnected.transport).toBe('lan');
+      expect(reconnected.host).toBe('192.168.0.55');
+      expect(fakeM280.open).not.toHaveBeenCalled();
+
+      // Printing sends base64 Star Graphic Mode bytes to 127.0.0.1:18100/print-raw
+      const printRes = await autoPrintReceipt({
+        html: '<html><body>Test</body></html>',
+        thermalReceipts: [{ venueName: 'Club Commander', title: 'TEST SLIP', lines: ['Browser Bridge OK'] }],
+        title: 'Test Slip',
+      });
+      expect(printRes.printed).toBe(true);
+      expect(printRes.method).toBe('direct');
+      const rawCall = fetchCalls.find((c) => c.url === `${LOCAL_PRINT_BRIDGE_URL}/print-raw`);
+      expect(rawCall).toBeTruthy();
+      expect(rawCall.body.host).toBe('192.168.0.55');
+      expect(rawCall.body.bytesBase64).toBeTruthy();
+      const decoded = Buffer.from(rawCall.body.bytesBase64, 'base64');
+      expect(Array.from(decoded.slice(0, 4))).toEqual([0x1b, 0x2a, 0x72, 0x52]);
+
+      // In Auto mode when ONLY Brother QL-820NWB is in OS printers, printHtmlSilentlyViaDesktop
+      // MUST refuse to hijack the Brother label printer!
+      await disconnectThermalPrinter({ forgetLan: true });
+      setSavedSystemPrinter('');
+      const autoSkipped = await printHtmlSilentlyViaDesktop('<html><body>Receipt</body></html>');
+      expect(autoSkipped.printed).toBe(false);
+      expect(autoSkipped.skippedNonThermalDefault).toBe(true);
+      expect(fetchCalls.filter((c) => c.url === `${LOCAL_PRINT_BRIDGE_URL}/print-silent`)).toHaveLength(0);
+    } finally {
+      globalThis.fetch = origFetch;
+      resetLocalPrintBridgeState();
+    }
+  });
 });
 
 describe('Source contracts: Members framed-box click & Universal Auto-Print Standard', () => {
@@ -575,7 +700,8 @@ describe('Source contracts: Members framed-box click & Universal Auto-Print Stan
     expect(read('src/components/commander/cashier/ThermalReceiptModal.jsx')).toContain('autoPrintThermalReceipt');
     expect(read('pages/commander/comps.js')).toContain('autoPrintReceipt');
     expect(read('pages/commander/time-billing.js')).toContain('autoPrintReceipt');
-    expect(read('pages/commander/kiosk.js')).toContain('isSilentAutoPrintEnabled');
+    expect(read('pages/commander/kiosk.js')).toContain('autoPrintReceipt');
+    expect(read('pages/commander/kiosk.js')).toContain('forceDirect: true');
     expect(read('src/components/commander/kiosk/KioskCompRedemptionPanel.jsx')).toContain('autoPrintReceipt');
   });
 });

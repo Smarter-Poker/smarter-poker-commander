@@ -248,7 +248,7 @@ const nextConfig = {
       "font-src 'self' data: https://fonts.gstatic.com https://commander.smarter.poker",
       "img-src 'self' data: blob: https:",
       "media-src 'self' data: blob: https://commander.smarter.poker https://smarter.poker",
-      "connect-src 'self' blob: data: https://*.supabase.co wss://*.supabase.co https://commander.smarter.poker https://smarter.poker https://api.stripe.com",
+      "connect-src 'self' blob: data: https://*.supabase.co wss://*.supabase.co https://commander.smarter.poker https://smarter.poker https://api.stripe.com http://127.0.0.1:18100",
       "frame-src 'self' https://js.stripe.com https://hooks.stripe.com https://commander.smarter.poker https://smarter.poker",
       "base-uri 'self'",
       "form-action 'self' https://commander.smarter.poker https://smarter.poker",

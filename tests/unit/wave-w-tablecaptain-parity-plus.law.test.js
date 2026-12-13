@@ -293,7 +293,8 @@ describe('Wave W: Fail-Closed Security & Wiring Contracts', () => {
     expect(readSrc('pages/commander/waitlist/desk.js')).toContain('TableRuleTagsDrawer');
     expect(readSrc('pages/commander/tablet/[tableNumber].js')).toContain('TabletFloorToolsBar');
     expect(readSrc('pages/commander/must-move.js')).toContain('must-move-decline');
-    expect(readSrc('pages/commander/kiosk.js')).toContain('KioskTournamentPanel');
+    expect(readSrc('pages/commander/kiosk.js')).not.toContain('KioskTournamentPanel');
+    expect(readSrc('pages/commander/kiosk.js')).toContain('KioskAccountPanel');
     expect(readSrc('pages/commander/close-day.js')).toContain('CloseDayTokePoolCard');
     expect(readSrc('pages/commander/displays/combined.js')).toContain('RoomBoardTickerStrip');
     expect(readSrc('pages/commander/displays/waitlist.js')).toContain('RoomBoardTickerStrip');

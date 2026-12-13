@@ -43,9 +43,10 @@ describe('A21: kiosk self sign-up', () => {
     expect(validateKioskSignup({ first_name: 'A', last_name: 'B', phone: '7085550100' }).error).toMatch(/Terms/);
     expect(validateKioskSignup({ first_name: 'A', last_name: 'B', phone: '7085550100', email: 'x', consent: true }).error).toMatch(/Email/);
   });
-  it('creates a player with no membership', () => {
+  it('defers paid club activation to the desk', () => {
     const src = fs.readFileSync('pages/api/kiosk/member-signup.js', 'utf8');
-    expect(src).toMatch(/membership_active: false/);
+    expect(src).toMatch(/membership_active: !paymentRequired/);
+    expect(src).toMatch(/kioskMembershipNeedsPayment\(venue.venue_type\)/);
     expect(src).toMatch(/membership_tier: 'standard'/);
     expect(src).toMatch(/time_balance_minutes: 0/);
   });
