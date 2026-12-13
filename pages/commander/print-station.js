@@ -137,6 +137,7 @@ export function buildTestReceiptHtml(options = {}) {
   const stationName = options.stationName || 'Primary Print Station';
   const stamp = options.timestamp ? new Date(options.timestamp) : new Date();
   const body = `<div class="slip">
+    ${receiptLogoHtml(options.venueLogoUrl || options.venue_logo_url)}
     <div class="venue">${escapeHtml(venueName)}</div>
     <div class="title">80mm Thermal Printer Test Slip</div>
     <div class="row"><span>Station:</span><span class="b">${escapeHtml(stationName)}</span></div>
@@ -387,7 +388,10 @@ function buildHtmlForAnyJob(job) {
   if (firstKind === 'member_card') return buildMemberCardBatchHtml(receipts);
   if (firstKind === 'w2g') return buildW2GReceiptHtml(receipts[0]);
   if (firstKind === 'test_slip') return buildTestReceiptHtml(receipts[0]);
-  if (firstKind === 'cashier_receipt') return buildCashierReceiptHtml(receipts, { title: titleFor(job) });
+  if (firstKind === 'cashier_receipt') {
+    const copies = job.source === 'reprint' ? receipts.map((receipt) => ({ ...receipt, isReprint: true })) : receipts;
+    return buildCashierReceiptHtml(copies, { title: titleFor(job) });
+  }
   return buildJobHtml(job);
 }
 
@@ -792,16 +796,27 @@ export default function PrintStation() {
   const printJob = useCallback(async (jobArg, { silent = false, isReprint = false } = {}) => {
     const loaded = await withReceipts(jobArg);
     const loadedReceipts = loaded?.payload?.receipts;
-    const stationLogo = receiptBrand?.venueId === venueId &&
-      String(loaded?.venue_id) === String(venueId) ? receiptBrand.logoUrl : '';
+    const isStationVenue = String(loaded?.venue_id) === String(venueId);
+    let stationLogo = isStationVenue && receiptBrand?.venueId === venueId ? receiptBrand?.logoUrl : '';
+    let stationVenueName = venueName;
+    if (isStationVenue && receiptBrand?.venueId !== venueId && Array.isArray(loadedReceipts) &&
+        loadedReceipts.some((receipt) => !receipt.venueLogoUrl && !receipt.venue_logo_url)) {
+      try {
+        const response = await commanderFetch('/api/commander/settings', {});
+        const settings = response.ok ? apiData(await response.json()) : null;
+        stationLogo = settings?.club_logo_url || '';
+        stationVenueName = settings?.venue_profile?.name || venueName;
+      } catch { /* Use the saved receipt identity and default logo if settings are unavailable. */ }
+    }
     const job = Array.isArray(loadedReceipts) ? {
       ...loaded,
       payload: {
         ...loaded.payload,
         receipts: loadedReceipts.map((receipt) => ({
           ...receipt,
-          venue_name: receipt.venue_name || receipt.venueName || venueName,
+          venue_name: receipt.venue_name || receipt.venueName || stationVenueName,
           venue_logo_url: receipt.venue_logo_url || receipt.venueLogoUrl || stationLogo,
+          venueLogoUrl: receipt.venueLogoUrl || receipt.venue_logo_url || stationLogo,
         })),
       },
     } : loaded;
@@ -833,7 +848,8 @@ export default function PrintStation() {
     const firstKind = firstReceipt?.receipt_kind || job?.job_type || 'receipt';
     const prepared = firstKind === PREPARED_PRINT_COPY;
     const effectiveReprint = isReprint || job?.source === 'reprint';
-    const role = getPrintJobRole(job);
+    const payoutDue = Boolean(job.payload?.tournament_bust_payout);
+    const role = payoutDue ? 'tournament' : getPrintJobRole(job);
     const receiptKind = firstKind === 'cashier_receipt'
       ? 'cashier'
       : (job?.job_type === 'buyin' ? 'buyin' : firstKind);
@@ -860,7 +876,7 @@ export default function PrintStation() {
       isReprint: effectiveReprint,
       isRemoteQueue: true,
       deferCopyReview: true,
-      openDrawer: firstKind === 'w2g' || prepared ? false : undefined,
+      openDrawer: payoutDue || firstKind === 'w2g' || prepared ? false : undefined,
       disableDualCopy: true,
       dedupeKey: !isReprint && job?.id ? `job:${job.id}` : '',
       ...(isMemberCardJob

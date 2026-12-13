@@ -1,4 +1,8 @@
 {
+  "Print Complete Receipt Sample Pack": "Imprimir el paquete completo de muestras de recibos",
+  "Printing Complete Sample Pack...": "Imprimiendo el paquete completo de muestras...",
+  "Complete Receipt Sample Pack Sent To Printer": "Paquete completo de muestras de recibos enviado a la impresora",
+  "Complete Receipt Sample Pack Could Not Be Sent": "No se pudo enviar el paquete completo de muestras de recibos",
   "Review Unconfirmed Print Job": "Revisar trabajo de impresión sin confirmar",
   "Check That The Original Station Has Stopped Sending This Job. Then Check Which Copies Came Out": "Confirme que la estación original dejó de enviar este trabajo. Luego revise cuáles copias salieron",
   "Could Not Load Open Print Reviews": "No se pudieron cargar las revisiones abiertas",

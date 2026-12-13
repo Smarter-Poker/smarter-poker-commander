@@ -12,6 +12,7 @@
  *  - Auto-Print enabled by default as the Club Commander receipt standard
  */
 
+import { configuredReceiptLogo, DEFAULT_RECEIPT_LOGO_URL } from './receiptBrand';
 import { normalizeReceiptCopyCount, POS_PRINT_SETTINGS_KEY } from './receiptCopyPolicy';
 import {
   normalizeVenuePosPrintSettings,
@@ -4470,6 +4471,13 @@ async function loadReceiptLogo(url, rowBytes, density = 'normal') {
   }
 }
 
+async function loadBrandedReceiptLogo(url, rowBytes, density) {
+  const source = configuredReceiptLogo(url);
+  const rows = await loadReceiptLogo(source, rowBytes, density);
+  if (rows.some((row) => row.some(Boolean)) || source === DEFAULT_RECEIPT_LOGO_URL) return rows;
+  return loadReceiptLogo(DEFAULT_RECEIPT_LOGO_URL, rowBytes, density);
+}
+
 function encodeReceiptForTarget(receipt, info, isReprint, logoRows) {
   const original = receipt instanceof Uint8Array
     ? _escposPayloads.get(receipt)
@@ -4523,7 +4531,7 @@ export async function printEscPosReceipt(receipt, options = {}) {
     : receipt;
   const payload = normalizeReceipt(original);
   const { rowBytes, density } = resolveRasterMetrics(payload);
-  const logoRows = await loadReceiptLogo(payload.venueLogoUrl, rowBytes, density);
+  const logoRows = original ? await loadBrandedReceiptLogo(payload.venueLogoUrl, rowBytes, density) : [];
   const bytes = encodeReceiptForTarget(receipt, info, isReprint, logoRows);
 
   // Serialize writes so multi-copy tournament receipts never interleave transfers
@@ -4637,7 +4645,8 @@ export async function printReceiptsDirect(receipts, options = {}) {
     for (const item of list) {
       const norm = normalizeReceipt(item);
       const { rowBytes, density } = resolveRasterMetrics(norm);
-      const logoRows = await loadReceiptLogo(norm.venueLogoUrl, rowBytes, density);
+      const logoRows = item instanceof Uint8Array && !_escposPayloads.has(item)
+        ? [] : await loadBrandedReceiptLogo(norm.venueLogoUrl, rowBytes, density);
       const encoded = encodeReceiptForTarget(item, info, Boolean(options?.isReprint || item?.isReprint), logoRows);
       encodedList.push(encoded);
       totalDotRows += info.protocol === 'star-graphic'

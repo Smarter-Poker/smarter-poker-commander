@@ -1,0 +1,71 @@
+import {
+  TOURNAMENT_RECEIPT_TEMPLATES, buildBuyinThermalPayload, buildSampleTournamentReceipt,
+  buildCageZReportThermalPayload, buildThermalReceiptsForJob, buildVoidThermalPayload,
+} from './receiptTemplates';
+import { buildCashierThermalPayload } from '../../components/commander/cashier/cashierUtils';
+
+const sampleNotice = 'SAMPLE ONLY - NO CASH VALUE';
+const cashierTypes = ['buy_in', 'add_on', 'cash_out', 'time_purchase', 'membership', 'chip_fill', 'table_credit', 'promo_payout', 'void'];
+const tournamentActions = [
+  ['rebuy', 'rebuy'], ['addon', 'addon'], ['bounty', 'custom'], ['chop', 'payout'],
+  ['payout', 'payout'], ['chip_race', 'chip_race'], ['chip_race_summary', 'chip_race'],
+];
+
+export function buildCompleteReceiptSamples({ venueName, venueLogoUrl, timestamp = new Date().toISOString() }) {
+  const identity = { venueName, venueLogoUrl, venue_name: venueName, venue_logo_url: venueLogoUrl, timestamp };
+  const player = { ...identity, player_name: 'Sample Player', tournament_name: 'Sample Deepstack', table_number: 12, seat_number: 3 };
+  const queue = (type, receipt, options) => buildThermalReceiptsForJob({
+    job_type: type, payload: { receipts: [{ ...player, ...receipt }] },
+  }, options);
+  const buyin = { ...buildSampleTournamentReceipt({ venueName }), ...player };
+  const samples = [
+    ...TOURNAMENT_RECEIPT_TEMPLATES.map(({ id }, index) => buildBuyinThermalPayload(
+      buyin, ['CUSTOMER COPY', 'DEALER COPY', 'CASINO COPY'][index], { templateId: id },
+    )),
+    buildBuyinThermalPayload({ ...buyin, is_alternate: true, alternate_number: 17 }, 'CUSTOMER COPY'),
+    buildBuyinThermalPayload(buyin, 'CUSTOMER COPY', { isReprint: true }),
+    ...cashierTypes.map((type, index) => buildCashierThermalPayload({
+      ...identity, id: `SAMPLE-${index + 1}`, type, created_at: timestamp, amount: 40,
+      player_name: player.player_name, payment_method: 'cash',
+      ...(type === 'membership' ? { amount_collected: 50, change_due: 10 } : {}),
+    }, { venueName, venueLogoUrl, copyLabel: 'CUSTOMER COPY' })),
+    ...tournamentActions.flatMap(([actionType, type]) => queue(type, {
+      actionType, amount: 75, chips: 1500, lines: [{ label: 'Finish', value: '4th' }],
+    })),
+    ...queue('payout', { actionType: 'payout', amount: 75, lines: [{ label: 'Status', value: 'Paid at cage' }] })
+      .map((receipt) => ({ ...receipt, isReprint: true })),
+    ...queue('payout', {
+      actionType: 'Tournament Prize Due', amount: 75,
+      lines: [{ label: 'Finish', value: '4th' }, { label: 'Status', value: 'Present at cage' }],
+    }),
+    ...queue('seat_change', { from_table: 4, from_seat: 6, to_table: 12, to_seat: 3, chips: 25000 }, { copies: ["Player's Copy"] }),
+    ...queue('table_break', { from_table: 4, from_seat: 6, to_table: 12, to_seat: 3, chips: 25000 }),
+    ...queue('custom', { receipt_kind: 'cash_seat', game_type: 'NLH', stakes: '$1/$2', buyin_amount: 100 }),
+    ...queue('custom', { receipt_kind: 'seat_transfer', from_table: 4, to_table: 12, to_seat: 3, game_label: '$1/$2 NLH' }),
+    ...queue('custom', { receipt_kind: 'bag_tag', chips: 25000, flight_label: 'Day 1A' }),
+    ...[
+      'TIME BILLING PAYMENT RECEIPT', 'TIME BILLING SESSION SUMMARY',
+      'COMP AWARD RECEIPT', 'MEMBERSHIP COMP RECEIPT', 'COMP REDEMPTION VOUCHER',
+      'HIGH HAND PAYOUT SLIP', 'JACKPOT PAYOUT SLIP', 'DRAWING PAYOUT SLIP',
+      'CHIP FILL RUNNER SLIP', 'CHIP CREDIT RUNNER SLIP',
+    ].map((title) => ({
+      title,
+      lines: [{ label: 'Player', value: player.player_name }, { label: 'Station', value: 'Sample Station' }],
+      total: '$25.00',
+    })),
+    ...queue('custom', { receipt_kind: 'comp_voucher', voucher_code: 'SAMPLE', amount: 25, new_balance: 12, member_name: player.player_name }),
+    ...queue('payout', { receipt_kind: 'tournament_results', results: [{ position: 1, player_name: player.player_name, amount: 200 }], total_paid: 200 }),
+    ...queue('payout', { receipt_kind: 'reconciliation', counts: { entries: 12 }, balanced: true }),
+    ...queue('custom', { receipt_kind: 'w2g', winner_name: player.player_name, gross_proceeds: 6000, wager: 100 }),
+    ...queue('custom', { receipt_kind: 'test_slip', stationName: 'Sample Print Station' }),
+    buildCageZReportThermalPayload(identity),
+    buildVoidThermalPayload({ ...identity, player_name: player.player_name, amount: 40, reason: 'Example correction' }),
+  ];
+  return samples.map((receipt, index) => ({
+    ...receipt,
+    venueName,
+    venueLogoUrl,
+    subtitle: `SAMPLE ${String(index + 1).padStart(2, '0')}/${samples.length}`,
+    footer: [...(Array.isArray(receipt.footer) ? receipt.footer : []), sampleNotice],
+  }));
+}
