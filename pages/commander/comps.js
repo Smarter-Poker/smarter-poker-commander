@@ -481,7 +481,9 @@ export default function CompSystem() {
       broadcastChange('members'); busEmit.celebration('confetti');
       const receiptData = {
         memberName: `${selectedMember.first_name} ${selectedMember.last_name}`,
-        amount: numericAmount, category: catLabel, durationLabel, isMembership, notes: compNotes, authorizedBy: authorizerName,
+        amount: d.amount ?? numericAmount, category: catLabel, durationLabel, isMembership,
+        notes: d.replayed ? null : compNotes, reason: d.reason, authorizedBy: d.authorized_by,
+        authorizedPin: d.authorized_pin === true, compLogId: d.comp_log_id,
         newBalance: d.new_balance === null || d.new_balance === undefined
           ? asNumber(selectedMember.comp_balance, 0) + (isMembership || isFreeTime ? 0 : numericAmount)
           : asNumber(d.new_balance, asNumber(selectedMember.comp_balance, 0)),
@@ -489,7 +491,8 @@ export default function CompSystem() {
         verification_token: d.verification_token || null,
         verification_url: d.verification_url || null,
         verification_qr_data_url: d.verification_qr_data_url || null,
-        timestamp: new Date().toLocaleString(),
+        timestamp: d.created_at || new Date().toLocaleString(),
+        receiptBalance: d.receipt_balance_after,
       };
       setLastAwardData(receiptData); setAwarded(true); playSuccessSound();
       showSuccessPopup({
@@ -592,7 +595,7 @@ export default function CompSystem() {
       const res = await commanderFetch('/api/commander/comps/balances', {
         method: 'PATCH',
         headers: buildOverrideHeaders(authorizer),
-        body: JSON.stringify({ comp_log_id: logEntry.id, authorized_by: authorizerName, authorized_pin: true, override_staff_session: authorizer, void_reason: `${actionLabel} By ${authorizerName}` }),
+        body: JSON.stringify({ comp_log_id: logEntry.id, authorized_by: authorizerName, authorized_pin: true, override_staff_session: authorizer, void_reason: actionLabel }),
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) { setToast({ type: 'error', text: extractError(json, `Void Failed (${res.status})`) }); return; }
@@ -603,6 +606,19 @@ export default function CompSystem() {
         amount: `$${Math.abs(asNumber(logEntry.amount, 0)).toFixed(2)}`,
         detail: `${logEntry.member_name || 'Member'} - ${logEntry.type === 'redeem' ? 'Redemption Returned' : 'Comp Reversed'}`,
         balance: `New Balance: $${asNumber(d.new_balance, 0).toFixed(2)}`,
+      });
+      printCompReceipt({
+        title: 'Comp Void Receipt',
+        memberName: logEntry.member_name || 'Member',
+        amount: d.reversed_amount,
+        category: d.comp_category || logEntry.comp_category || 'Comp',
+        reason: d.reason,
+        authorizedBy: d.authorized_by,
+        authorizedPin: d.authorized_pin === true,
+        compLogId: d.comp_log_id,
+        originalCompLogId: d.voided_comp_id,
+        newBalance: d.new_balance,
+        timestamp: d.created_at,
       });
       broadcastChange('members');
       await fetchData();

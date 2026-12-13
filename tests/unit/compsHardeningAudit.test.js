@@ -135,6 +135,7 @@ function installRichCompLedger(db) {
       comp_category: a.p_comp_category || null,
       notes: a.p_notes || null,
       authorized_by: a.p_authorized_by || null,
+      authorized_pin: Boolean(a.p_authorized_pin),
       processed_by: a.p_processed_by || null,
       idempotency_key: a.p_idempotency_key || null,
       created_at: new Date().toISOString(),
@@ -208,7 +209,7 @@ describe('1. Replay Forgery 409 & Original Voucher Code Replay (kiosk-redeem & r
   let db;
   beforeEach(() => {
     db = resetWithExtras({
-      commander_staff: [CASHIER, MANAGER],
+      commander_staff: [CASHIER, MANAGER, OWNER],
       commander_venue_settings: [{ venue_id: VENUE_ID, time_billing_rate: 12 }],
       commander_members: [
         { id: 'mem-1', venue_id: VENUE_ID, user_id: 'usr-1', first_name: 'Jordan', last_name: 'Ace', member_number: 'M-101', comp_balance: 100, time_balance_minutes: 0, membership_status: 'active', notes: null },
@@ -219,6 +220,45 @@ describe('1. Replay Forgery 409 & Original Voucher Code Replay (kiosk-redeem & r
       commander_print_jobs: [],
     });
     installRichCompLedger(db);
+  });
+
+  it('prints the original PIN authorizer and reference after a repeat under a different supervisor', async () => {
+    const { signStaffSession } = await import('../../src/lib/commander/auth');
+    const headers = await staffHeader(CASHIER);
+    const body = {
+      member_id: 'mem-1', amount: 100, redemption_type: 'food_beverage',
+      idempotency_key: 'signed-comp-receipt', description: 'Sample dinner', authorized_by: 'Forged Display',
+    };
+    const unsignedClaim = JSON.parse((await staffHeader(MANAGER))['x-staff-session']);
+    const forged = await call(redeemHandler, {
+      method: 'POST', headers,
+      body: { ...body, override_staff_session: { ...unsignedClaim, receipt_auth: 'pin_override' } },
+    });
+    expect(forged.statusCode).toBe(403);
+
+    const override = row => signStaffSession({ id: row.id, venue_id: row.venue_id, role: row.role, receipt_auth: 'pin_override' });
+    const first = await call(redeemHandler, {
+      method: 'POST', headers,
+      body: { ...body, override_staff_session: override(MANAGER) },
+    });
+    expect(first.statusCode).toBe(200);
+    expect(first.body.data).toMatchObject({
+      amount: 100, authorized_by: MANAGER.display_name, authorized_pin: true,
+      new_balance: 0, reason: expect.stringContaining('Sample dinner'),
+    });
+    const replay = await call(redeemHandler, {
+      method: 'POST', headers,
+      body: { ...body, description: 'Replacement message', override_staff_session: override(OWNER) },
+    });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.body.data).toMatchObject({
+      replayed: true,
+      authorized_by: MANAGER.display_name, authorized_pin: true,
+      comp_log_id: first.body.data.comp_log_id, voucher_code: first.body.data.voucher_code,
+      verification_token: first.body.data.verification_token,
+      reason: first.body.data.reason,
+    });
+    expect(db.tables.commander_member_comp_log).toHaveLength(1);
   });
 
   it('kiosk-redeem returns 409 IDEMPOTENCY_KEY_CONFLICT on mismatched member, amount, category, or non-redeem row, and never queues a voucher', async () => {

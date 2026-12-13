@@ -255,8 +255,16 @@ export default async function handler(req, res) {
       });
     }
 
+    let priorLog = null;
+    if (idemKey) {
+      const { data, error } = await supabase.from('commander_member_comp_log')
+        .select('*').eq('venue_id', member.venue_id).eq('member_id', member.id)
+        .eq('idempotency_key', idemKey).maybeSingle();
+      if (error) throw error;
+      priorLog = data;
+    }
     const currentBalance = Math.round((Number(member.comp_balance) || 0) * 100) / 100;
-    if (currentBalance < parsedAmount) {
+    if (!priorLog && currentBalance < parsedAmount) {
       return res.status(400).json({
         success: false,
         code: 'INSUFFICIENT_BALANCE',
@@ -265,7 +273,7 @@ export default async function handler(req, res) {
     }
 
     let timeDeltaMinutes = 0;
-    if (redemption_type === 'cash_time') {
+    if (redemption_type === 'cash_time' && !priorLog) {
       const { data: settings, error: settingsErr } = await supabase
         .from('commander_venue_settings')
         .select('time_billing_rate')
@@ -331,11 +339,12 @@ export default async function handler(req, res) {
     }
 
     const isReplayed = compResult?.replayed === true;
-    let replayedTx = isReplayed ? (compResult?.transaction || null) : null;
+    let replayedTx = isReplayed ? (compResult?.transaction || priorLog || null) : null;
     if (isReplayed && !replayedTx && idemKey) {
       const { data: existingLog, error: existingLogErr } = await supabase
         .from('commander_member_comp_log')
-        .select('id, member_id, venue_id, type, amount, comp_category, notes, created_at')
+        .select('id, member_id, venue_id, type, amount, comp_category, notes, balance_after, created_at')
+        .eq('venue_id', member.venue_id).eq('member_id', member.id)
         .eq('idempotency_key', idemKey)
         .maybeSingle();
       if (existingLogErr) throw existingLogErr;
@@ -363,14 +372,17 @@ export default async function handler(req, res) {
     const origVoucherMatch = isReplayed
       ? String(replayedTx?.notes || '').match(/^Voucher:\s*([^\s|]+)/)
       : null;
-    const responseVoucherCode = origVoucherMatch?.[1] || voucherCode;
+    const responseVoucherCode = origVoucherMatch?.[1] || (isReplayed ? (replayedTx?.id || null) : voucherCode);
     const newBalance = compResult?.member?.comp_balance !== undefined && compResult?.member?.comp_balance !== null
       ? Math.round(Number(compResult.member.comp_balance) * 100) / 100
       : (isReplayed ? currentBalance : Math.max(0, Math.round((currentBalance - parsedAmount) * 100) / 100));
     const newTimeBalance = compResult?.member?.time_balance_minutes !== undefined && compResult?.member?.time_balance_minutes !== null
       ? Number(compResult.member.time_balance_minutes)
       : (Number(member.time_balance_minutes) || 0) + (isReplayed ? 0 : timeDeltaMinutes);
-    const createdAt = (isReplayed && replayedTx?.created_at) ? replayedTx.created_at : new Date().toISOString();
+    const original = replayedTx || compResult?.transaction;
+    const createdAt = original?.created_at || new Date().toISOString();
+    const persistedMinutes = String(original?.notes || '').match(/(?:^|\|)\s*\+(\d+)m Time Credit(?:\s*\||$)/i);
+    const printedMinutes = persistedMinutes ? Number(persistedMinutes[1]) : (isReplayed ? null : timeDeltaMinutes);
 
     let compLogId = compResult?.transaction?.id || replayedTx?.id || compResult?.log_id || null;
     if (!compLogId && idemKey) {
@@ -378,6 +390,7 @@ export default async function handler(req, res) {
         const { data: logRow, error: logErr } = await supabase
           .from('commander_member_comp_log')
           .select('id')
+          .eq('venue_id', member.venue_id).eq('member_id', member.id)
           .eq('idempotency_key', idemKey)
           .maybeSingle();
         if (logErr) {
@@ -409,6 +422,9 @@ export default async function handler(req, res) {
         receipts: [
           {
             receipt_kind: 'comp_voucher',
+            comp_log_id: compLogId,
+            reason: menuOption.label,
+            authorized_by: 'Kiosk Self-Service',
             voucher_code: responseVoucherCode,
             member_id: member.id,
             member_name: memberName,
@@ -451,7 +467,8 @@ export default async function handler(req, res) {
         amount: parsedAmount,
         redemption_type,
         redemption_label: menuOption.label,
-        time_minutes_added: timeDeltaMinutes,
+        time_minutes_added: printedMinutes,
+        receipt_balance_after: original?.balance_after ?? null,
         new_balance: newBalance,
         new_time_balance: newTimeBalance,
         replayed: isReplayed,

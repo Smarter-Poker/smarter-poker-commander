@@ -382,7 +382,10 @@ export default async function handler(req, res) {
             auth_type: hasBadgeQr ? 'badge_qr' : 'pin',
             pin_verified: true,
             venue_name: sessionVenueName(venueRes.error ? null : venueRes.data),
-            ...(isOverride ? overrideSessionFields() : {}),
+            ...(isOverride ? {
+              ...overrideSessionFields(),
+              receipt_auth: hasBadgeQr ? 'badge_override' : 'pin_override',
+            } : {}),
           }),
           permissions,
           venue,
