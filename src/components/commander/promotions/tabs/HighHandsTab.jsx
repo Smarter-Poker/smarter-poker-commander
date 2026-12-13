@@ -43,6 +43,7 @@ function HighHandCard({ highHand, onVerify, onPay, onPreviewPhoto, busy = false,
                 variant="secondary"
                 size="sm"
                 onClick={() => printPromoPayoutSlip({
+                  venueId: highHand.venue_id,
                   title: 'High Hand Payout Slip',
                   playerName: highHand.profiles?.display_name || highHand.player_name || 'Player',
                   amount: highHand.prize_amount,

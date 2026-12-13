@@ -1,3 +1,4 @@
+import { readActiveReceiptVenueBrand } from '../../../../src/lib/commander/receiptVenueBrand';
 /**
  * Tournament Director - Reports & Cash Drawer Reconciliation
  * /commander/td/[tournamentId]/reports
@@ -402,6 +403,9 @@ export default function TDReports() {
 
         setBusy(true);
         try {
+            const brand = await readActiveReceiptVenueBrand(reportData.tournament?.venue_id ?? staff.venue_id);
+            receipt.venue_name = brand.venueName || receipt.venue_name;
+            receipt.venue_logo_url = brand.venueLogoUrl;
             const title = `Cash Drawer Reconciliation, ${reportData.tournament?.name || 'Tournament'}`;
             const html = buildReconciliationHtml([receipt], { title });
             const thermalReceipts = buildThermalReceiptsForJob({ job_type: 'payout', payload: { receipts: [receipt] } });
