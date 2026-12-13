@@ -632,9 +632,12 @@ export default function TDRegisterPlayer() {
             const seatNumber = seat?.seat_number ?? entry.seat_number ?? '';
             const buyin = tournament?.buyin_amount || 0;
 
+            const isPendingVerify = Boolean(tableNumber && seatNumber && entry.status !== 'active' && !entry.metadata?.verified_at);
+
             setLastResult({
                 playerName, playerId, isAlternate, tableNumber, seatNumber, entryId: entry.id,
                 reentry: !!reentryOf,
+                pendingVerification: isPendingVerify,
                 printed: false
             });
             setMessage({
@@ -642,7 +645,7 @@ export default function TDRegisterPlayer() {
                 text: isAlternate
                     ? `${playerName} Added To The Alternates List. Field Is Full.`
                     : tableNumber && seatNumber
-                        ? `${playerName} ${reentryOf ? 'Re-Entered' : 'Registered'}, Table ${tableNumber} Seat ${seatNumber}`
+                        ? `${playerName} ${reentryOf ? 'Re-Entered' : 'Registered'} - Auto-Added To Table ${tableNumber}, Seat ${seatNumber} - Awaiting Dealer Verification`
                         : `${playerName} ${reentryOf ? 'Re-Entered' : 'Registered'}${buyin > 0 ? `, $${buyin.toLocaleString()} Buy-In` : ''}`
             });
 
@@ -656,6 +659,7 @@ export default function TDRegisterPlayer() {
 
             await fetchTournament();
             broadcastChange('tournaments');
+            broadcastChange('tables');
             try { busEmit.celebration('confetti'); } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
             setSelectedPlayer(null);
             setReentryName(null);
@@ -771,6 +775,7 @@ export default function TDRegisterPlayer() {
             setSelectedWaitlist([]);
             await fetchTournament();
             broadcastChange('tournaments');
+            broadcastChange('tables');
             await fetchWaitlist();
         } catch (err) {
             console.warn('[td/register] conversion failed:', err?.message || err);
@@ -940,18 +945,33 @@ export default function TDRegisterPlayer() {
                                 </p>
                             </div>
                         ) : lastResult.tableNumber && lastResult.seatNumber ? (
-                            <div style={{ display: 'flex', gap: 12, justifyContent: 'center', padding: '4px 0 2px' }}>
-                                {[{ label: 'Table', value: lastResult.tableNumber }, { label: 'Seat', value: lastResult.seatNumber }].map(b => (
-                                    <div key={b.label} style={{ textAlign: 'center' }}>
-                                        <p style={{ fontSize: 11, fontWeight: 700, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: '0.05em', margin: '0 0 4px' }}>{b.label}</p>
-                                        <div style={{
-                                            minWidth: 72, minHeight: 60, border: '2px solid #1054AE', borderRadius: 10,
-                                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                            fontSize: 30, fontWeight: 800, color: '#fff' }}>
-                                            {b.value}
+                            <div>
+                                <div style={{ display: 'flex', gap: 12, justifyContent: 'center', padding: '4px 0 2px' }}>
+                                    {[{ label: 'Table', value: lastResult.tableNumber }, { label: 'Seat', value: lastResult.seatNumber }].map(b => (
+                                        <div key={b.label} style={{ textAlign: 'center' }}>
+                                            <p style={{ fontSize: 11, fontWeight: 700, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: '0.05em', margin: '0 0 4px' }}>{b.label}</p>
+                                            <div style={{
+                                                minWidth: 72, minHeight: 60, border: '2px solid #1054AE', borderRadius: 10,
+                                                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                                fontSize: 30, fontWeight: 800, color: '#fff' }}>
+                                                {b.value}
+                                            </div>
                                         </div>
+                                    ))}
+                                </div>
+                                {lastResult.pendingVerification !== false && (
+                                    <div style={{ display: 'flex', justifyContent: 'center', marginTop: 10 }}>
+                                        <span style={{
+                                            display: 'inline-flex', alignItems: 'center', gap: 6,
+                                            padding: '5px 12px', borderRadius: 999,
+                                            background: 'rgba(16, 84, 174, 0.22)',
+                                            border: '1px solid rgba(242, 247, 255, 0.45)',
+                                            color: '#F2F7FF', fontSize: 12, fontWeight: 700, textAlign: 'center',
+                                        }}>
+                                            Auto-Added To Table {lastResult.tableNumber}, Seat {lastResult.seatNumber} - Awaiting Dealer Verification
+                                        </span>
                                     </div>
-                                ))}
+                                )}
                             </div>
                         ) : (
                             <p style={{ fontSize: 12, color: '#BDD0E2', margin: 0 }}>

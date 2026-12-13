@@ -84,7 +84,18 @@ describe('page content shares the image header frame', () => {
 });
 
 describe('dense pages have readable text', () => {
-  const PAGES = ['pages/commander/comps.js', 'pages/commander/floor-calls.js', 'pages/commander/incidents.js'];
+  const PAGES = [
+    'pages/commander/comps.js',
+    'src/components/commander/comps/CompRateSimulatorPanel.jsx',
+    'src/components/commander/comps/tabs/CompsDashboardTab.jsx',
+    'src/components/commander/comps/tabs/CompsIssueTab.jsx',
+    'src/components/commander/comps/tabs/CompsRedeemTab.jsx',
+    'src/components/commander/comps/tabs/CompsLogTab.jsx',
+    'src/components/commander/comps/tabs/CompsRatesTab.jsx',
+    'src/components/commander/comps/tabs/CompsModals.jsx',
+    'pages/commander/floor-calls.js',
+    'pages/commander/incidents.js',
+  ];
   const TOO_SMALL = [
     /text-\[(?:[0-9]|1[01])px\]/g,
     /fontSize:\s*'?(?:[0-9]|1[01])(?:px)?'?\s*[,}]/g,
@@ -100,7 +111,11 @@ describe('dense pages have readable text', () => {
   }
 
   it('body copy on those pages is 13px', () => {
-    const comps = read('pages/commander/comps.js');
+    const comps = [
+      'pages/commander/comps.js',
+      'src/components/commander/comps/tabs/CompsIssueTab.jsx',
+      'src/components/commander/comps/tabs/CompsRatesTab.jsx',
+    ].map(read).join('\n');
     expect(comps).toMatch(/<p className="text-\[13px\] text-\[#93A9C0\]">\{cat\.desc\}<\/p>/);
     expect(comps).toMatch(/text-\[13px\] text-\[#BDD0E2\]">Paid Per Hour Of Play/);
     expect(read('pages/commander/floor-calls.js')).toMatch(/fontSize: 13, color: '#9FB3C8', margin: '0 0 6px', lineHeight: 1\.4 \}\}>\{call\.description\}/);

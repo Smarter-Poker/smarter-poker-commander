@@ -11,6 +11,12 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
+import {
+  resolveTableTabletCaller,
+  denyWrongDeviceTable,
+  broadcastTableSync,
+} from '../../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -29,9 +35,14 @@ const VALID_ACTIONS = new Set([
   'disable',
   'table_complete',
   'table_in_progress',
+  'table_reset',
   'next_hand',
+  'advance',
   'reset_round'
 ]);
+
+const TABLE_SCOPED_ACTIONS = new Set(['table_complete', 'table_in_progress', 'table_reset']);
+const TABLE_H4H_ROLES = new Set(['owner', 'manager', 'admin', 'dualrate', 'floor', 'dealer']);
 
 /**
  * Pure helper computing synchronized Hand-For-Hand progress across active tables.
@@ -77,7 +88,7 @@ async function fetchActiveTables(supabase, tournamentId) {
         .from('commander_tournament_entries')
         .select('id, table_number')
         .eq('tournament_id', tournamentId)
-        .in('status', ['active', 'seated'])
+        .in('status', LIVE_SEAT_STATUSES)
         .not('table_number', 'is', null),
       { maxRows: 50000 }
     ));
@@ -97,15 +108,17 @@ async function fetchActiveTables(supabase, tournamentId) {
   return { activeTables, error: null };
 }
 
-async function logHandForHandAudit(supabase, { tournament, staff, action, h4hState, progress }) {
+async function logHandForHandAudit(supabase, { tournament, staff, caller, action, h4hState, progress }) {
   try {
+    const actorType = caller?.access === 'device' ? 'device' : 'staff';
+    const actorName = caller?.label || staff?.display_name || staff?.name || null;
     const { error: auditErr } = await supabase
       .from('commander_audit_logs')
       .insert({
         venue_id: tournament.venue_id,
-        staff_id: staff?.id || null,
-        actor_type: 'staff',
-        actor_name: staff?.display_name || staff?.name || null,
+        staff_id: caller?.staffId || staff?.id || null,
+        actor_type: actorType,
+        actor_name: actorName,
         action: `hand_for_hand_${action}`,
         action_category: 'tournament',
         target_type: 'tournament',
@@ -155,7 +168,9 @@ function buildResponseData(h4hState, activeTables) {
   };
 }
 
-// Auth: any active staff session for THIS venue (guardStaff + denyCrossVenue).
+// Auth: staff session (guardStaff) OR paired table tablet credential (resolveTableTabletCaller + denyCrossVenue).
+// Room-wide actions (start/stop/next_hand/advance/reset_round) require director roles via denyNonDirector;
+// table-scoped actions (table_complete/table_in_progress/table_reset) allow dealers and table-locked tablets.
 export default async function handler(req, res) {
   try {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
@@ -164,7 +179,9 @@ export default async function handler(req, res) {
       return;
     }
 
-    const _g = await guardStaff(req, res); if (!_g) return;
+    const supabase = getSupabase();
+    const caller = await resolveTableTabletCaller(req, res, supabase);
+    if (!caller.ok) return;
     res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method !== 'GET' && req.method !== 'POST') {
@@ -172,7 +189,33 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' } });
     }
 
-    if (req.method === 'POST' && denyNonDirector(res, _g)) return;
+    const body = req.method === 'POST' && req.body && typeof req.body === 'object' ? req.body : {};
+    let requestedAction = '';
+    if (req.method === 'POST') {
+      requestedAction = typeof body.action === 'string' ? body.action.trim().toLowerCase() : '';
+      if (!requestedAction) {
+        requestedAction = body.active === false ? 'stop' : 'start';
+      }
+      if (TABLE_SCOPED_ACTIONS.has(requestedAction)) {
+        if (caller.access === 'staff') {
+          const staffRole = String(caller.role || '').toLowerCase();
+          if (!TABLE_H4H_ROLES.has(staffRole)) {
+            return res.status(403).json({
+              success: false,
+              error: { code: 'FORBIDDEN', message: 'Dealer Or Tournament Director Role Required' },
+            });
+          }
+        }
+      } else {
+        if (caller.access === 'device') {
+          return res.status(403).json({
+            success: false,
+            error: { code: 'FORBIDDEN', message: 'Tournament Director Role Required' },
+          });
+        }
+        if (denyNonDirector(res, caller.staff)) return;
+      }
+    }
 
     const { id: tournamentId } = req.query;
     if (!tournamentId) {
@@ -180,8 +223,6 @@ export default async function handler(req, res) {
     }
 
     try {
-      const supabase = getSupabase();
-
       const { data: tournament, error: tErr } = await supabase
         .from('commander_tournaments')
         .select('id, venue_id, name, settings')
@@ -199,8 +240,8 @@ export default async function handler(req, res) {
         return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
       }
 
-      // Venue scope: a valid session for one room must never reach another room's tournament.
-      if (denyCrossVenue(res, _g, tournament)) return;
+      // Venue scope: a valid session or device for one room must never reach another room's tournament.
+      if (denyCrossVenue(res, { venue_id: caller.venueId }, tournament)) return;
 
       const settings = (tournament.settings && typeof tournament.settings === 'object') ? tournament.settings : {};
       const clockState = (settings.clock_state && typeof settings.clock_state === 'object') ? settings.clock_state : {};
@@ -232,11 +273,7 @@ export default async function handler(req, res) {
       }
 
       // POST: support explicit actions + backward-compatible { active: boolean } toggle
-      const body = (req.body && typeof req.body === 'object') ? req.body : {};
-      let action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : '';
-      if (!action) {
-        action = body.active === false ? 'stop' : 'start';
-      }
+      const action = requestedAction;
 
       if (!VALID_ACTIONS.has(action)) {
         return res.status(400).json({
@@ -249,6 +286,7 @@ export default async function handler(req, res) {
       let nextH4HState;
       let updatedClockState = { ...clockState };
       let shouldAudit = false;
+      let actionTableNum = null;
 
       if (action === 'start' || action === 'enable') {
         nextH4HState = {
@@ -280,14 +318,54 @@ export default async function handler(req, res) {
           hand_for_hand_started_at: null
         };
         shouldAudit = true;
-      } else if (action === 'table_complete' || action === 'table_in_progress') {
-        const tableNum = Number(body.table_number);
+      } else if (action === 'table_complete' || action === 'table_in_progress' || action === 'table_reset') {
+        if (!currentActive) {
+          return res.status(409).json({
+            success: false,
+            error: { code: 'H4H_NOT_ACTIVE', message: 'Hand-For-Hand Is Not Active' },
+          });
+        }
+
+        const rawTable = body.table_number !== undefined && body.table_number !== null && body.table_number !== ''
+          ? body.table_number
+          : (caller.access === 'device' ? caller.tableNumber : null);
+        const tableNum = Number(rawTable);
         if (!Number.isInteger(tableNum) || tableNum <= 0) {
           return res.status(400).json({
             success: false,
             error: { code: 'VALIDATION_ERROR', message: 'Valid Positive Table Number Required' }
           });
         }
+        if (denyWrongDeviceTable(res, caller, tableNum)) return;
+
+        let tableAssignedToTournament = activeTables.includes(tableNum);
+        if (!tableAssignedToTournament) {
+          const { data: assignedTbl, error: assignedTblErr } = await supabase
+            .from('commander_tables')
+            .select('id')
+            .eq('venue_id', tournament.venue_id)
+            .eq('tournament_id', tournamentId)
+            .eq('table_number', tableNum)
+            .maybeSingle();
+          if (assignedTblErr) {
+            console.error('[tournaments/hand-for-hand] table assignment lookup failed', {
+              tournamentId, tableNum, code: assignedTblErr.code, message: assignedTblErr.message,
+            });
+            return res.status(500).json({
+              success: false,
+              error: { code: 'DB_ERROR', message: 'Failed To Verify Tournament Table Assignment' },
+            });
+          }
+          tableAssignedToTournament = Boolean(assignedTbl);
+        }
+        if (!tableAssignedToTournament) {
+          return res.status(403).json({
+            success: false,
+            error: { code: 'TABLE_NOT_IN_TOURNAMENT', message: 'Table Is Not Assigned To This Tournament' },
+          });
+        }
+
+        actionTableNum = tableNum;
 
         const prevCompleted = Array.isArray(existingH4H.completed_tables)
           ? existingH4H.completed_tables.map((t) => Number(t)).filter((n) => Number.isInteger(n) && n > 0)
@@ -297,10 +375,7 @@ export default async function handler(req, res) {
           ? [...new Set([...prevCompleted, tableNum])].sort((a, b) => a - b)
           : prevCompleted.filter((t) => t !== tableNum);
 
-        const effectiveActiveTables = activeTables.length > 0 && !activeTables.includes(tableNum) && action === 'table_complete'
-          ? [...activeTables, tableNum].sort((a, b) => a - b)
-          : activeTables;
-        const progressPreview = computeHandForHandProgress(effectiveActiveTables, nextCompletedRaw);
+        const progressPreview = computeHandForHandProgress(activeTables, nextCompletedRaw);
 
         nextH4HState = {
           active: true,
@@ -310,14 +385,8 @@ export default async function handler(req, res) {
           started_at: existingH4H.started_at || clockState.hand_for_hand_started_at || nowIso,
           updated_at: nowIso
         };
-        if (!clockState.hand_for_hand) {
-          updatedClockState = {
-            ...clockState,
-            hand_for_hand: true,
-            hand_for_hand_started_at: nextH4HState.started_at
-          };
-        }
-      } else if (action === 'next_hand' || action === 'reset_round') {
+        shouldAudit = true;
+      } else if (action === 'next_hand' || action === 'advance' || action === 'reset_round') {
         const currentRound = Math.max(1, Number(existingH4H.round_number) || 1);
         nextH4HState = {
           active: true,
@@ -359,12 +428,20 @@ export default async function handler(req, res) {
       if (shouldAudit) {
         await logHandForHandAudit(supabase, {
           tournament,
-          staff: _g,
+          staff: caller.staff,
+          caller,
           action,
           h4hState: nextH4HState,
           progress: responseData
         });
       }
+
+      broadcastTableSync({
+        venueId: tournament.venue_id,
+        tournamentId,
+        tableNumber: actionTableNum,
+        reason: `hand_for_hand_${action}`,
+      });
 
       return res.status(200).json({
         success: true,

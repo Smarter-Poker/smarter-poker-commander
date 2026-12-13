@@ -16,6 +16,7 @@ import { LIVE_SEAT_STATUSES } from '../../../../../../src/lib/commander/tourname
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 
 import { seatHasChanged, matchEntrySnapshot, rejectChangedEntry } from '../../../../../../src/lib/commander/tournamentTicket';
+import { broadcastTableSync } from '../../../../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -51,7 +52,7 @@ export default async function handler(req, res) {
 
       const { data: tournament, error: tournamentErr } = await getSupabase()
         .from('commander_tournaments')
-        .select('id, venue_id')
+        .select('id, venue_id, starting_chips')
         .eq('id', tournamentId)
         .maybeSingle();
       if (tournamentErr) {
@@ -164,20 +165,24 @@ export default async function handler(req, res) {
         : entry.status;
 
       const moveId = randomUUID();
+      const seatUpdatePayload = {
+        table_number: tableNum,
+        seat_number: seatNum,
+        status: newStatus,
+        ...(!(Number(entry.current_chips) > 0) && Number(tournament.starting_chips) > 0
+          ? { current_chips: Number(tournament.starting_chips) }
+          : {}),
+        metadata: {
+          ...(entry.metadata || {}),
+          last_moved_at: new Date().toISOString(),
+          correction_audit: { action: 'seat_correction', id: moveId, staff_id: _g.id, staff_name: _g.display_name || _g.name || null },
+          last_moved_from: { table: fromTable, seat: fromSeat },
+          move_reason: 'seat_change'
+        }
+      };
       const write = getSupabase()
         .from('commander_tournament_entries')
-        .update({
-          table_number: tableNum,
-          seat_number: seatNum,
-          status: newStatus,
-          metadata: {
-            ...(entry.metadata || {}),
-            last_moved_at: new Date().toISOString(),
-            correction_audit: { action: 'seat_correction', id: moveId, staff_id: _g.id, staff_name: _g.display_name || _g.name || null },
-            last_moved_from: { table: fromTable, seat: fromSeat },
-            move_reason: 'seat_change'
-          }
-        })
+        .update(seatUpdatePayload)
         .eq('id', entryId)
         .eq('tournament_id', tournamentId);
       const { data: updated, error: uErr } = await matchEntrySnapshot(write, entry).select().maybeSingle();
@@ -196,6 +201,20 @@ export default async function handler(req, res) {
 
       if (!updated) return rejectChangedEntry(res);
 
+      broadcastTableSync({
+        venueId: tournament.venue_id,
+        tournamentId,
+        tableNumber: tableNum,
+        reason: 'entry_seated',
+      });
+      if (fromTable != null && Number(fromTable) !== tableNum) {
+        broadcastTableSync({
+          venueId: tournament.venue_id,
+          tournamentId,
+          tableNumber: fromTable,
+          reason: 'entry_seated',
+        });
+      }
 
       return res.status(200).json({
         success: true,

@@ -802,7 +802,7 @@ export default function DailyPresetsPage() {
 
   const canManage = staff?.role === 'owner' || staff?.role === 'manager';
   const canOpenRoom = ['owner', 'manager', 'dualrate', 'floor', 'admin'].includes(String(staff?.role || '').toLowerCase());
-  const canHardStop = !tierKnown || hasFeature(currentTier, 'close_day');
+  const canHardStop = tierKnown && hasFeature(currentTier, 'hard_stop');
   const availableTablesCount = venueTables.filter((t) => t.status === 'available').length;
   const openTablesCount = venueTables.filter((t) => t.status === 'in_use').length;
 
@@ -817,7 +817,9 @@ export default function DailyPresetsPage() {
         <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
           <PageBar
             title="Daily Presets"
-            summary="Launch Tables, Promotions, And Daily Tournaments In One Click, Capture Your Live Floor Layout, And Configure Hard Stop And Comp Rate Controls."
+            summary={canHardStop
+              ? 'Launch Tables, Promotions, And Daily Tournaments In One Click, Capture Your Live Floor Layout, And Configure Hard Stop And Comp Rate Controls.'
+              : 'Launch Tables, Promotions, And Daily Tournaments In One Click, Capture Your Live Floor Layout, And Configure Comp Rate Controls.'}
             steps={PRESET_STEPS}
             className="bg-[#0A1829] border-b border-[#445E77] px-4 py-2"
           >
@@ -917,7 +919,7 @@ export default function DailyPresetsPage() {
               </div>
             )}
 
-            {/* Hard Stop Countdown Reminder - Charity + Club only (RP-P0-4 honest UI copy) */}
+            {/* Hard Stop Countdown Reminder - Charity accounts only (RP-P0-4 honest UI copy) */}
             {canHardStop && canManage && (
               <div className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
                 <div className="p-4 border-b border-[#445E77] flex items-center justify-between">

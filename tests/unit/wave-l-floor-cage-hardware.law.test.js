@@ -519,7 +519,11 @@ describe('Wave L.4 — Casino Blind Cage Count & Manager PIN Co-Sign', () => {
     expect(drawerSrc).toContain('/api/commander/staff/verify-pin');
     expect(drawerSrc).toContain('Manager PIN Co-Sign Required');
 
-    const closeDaySrc = read('pages/commander/close-day.js');
+    const closeDaySrc = [
+      'pages/commander/close-day.js',
+      'src/components/commander/close-day/CloseDayStep2ZReport.jsx',
+      'src/components/commander/close-day/CloseDayStep3BlindCount.jsx',
+    ].map(read).join('\n');
     expect(closeDaySrc).toContain('evaluateBlindCageCount');
     expect(closeDaySrc).toContain('Blind Count Mode');
     expect(closeDaySrc).toContain('Submit Blind Count');
@@ -580,7 +584,10 @@ describe('Wave L.5 — Visual 5-Card High-Hand Picker & Poker Hand Evaluator', (
     expect(pickerSrc).toContain('export function SuitSvg');
     expect(pickerSrc).toContain('<svg');
 
-    const highHandsSrc = read('pages/commander/high-hands.js');
+    const highHandsSrc = [
+      'pages/commander/high-hands.js',
+      'src/components/commander/high-hands/HighHandsPayoutModal.jsx',
+    ].map(read).join('\n');
     expect(highHandsSrc).toContain('VisualFiveCardPicker');
     expect(highHandsSrc).toContain('<VisualFiveCardPicker');
     expect(highHandsSrc).toContain('1-Tap Publish To All TVs');
@@ -616,8 +623,10 @@ describe('Wave L.6 — TMW / Meal-Lock Timers & Web NFC / ESC-POS Hardware Wirin
     expect(kioskSrc).toContain('src/lib/commander/nfcReader');
     expect(kioskSrc).toContain('startNfcScan');
     expect(kioskSrc).toContain('src/lib/commander/escposPrinter');
-    expect(kioskSrc).toContain('printEscPosReceipt');
-    expect(kioskSrc).toContain('connectThermalPrinter');
+    expect(kioskSrc).toContain('autoPrintReceipt');
+    expect(kioskSrc).toContain('forceDirect: true');
+    expect(kioskSrc).toContain('tryReconnectThermalPrinter');
+    expect(kioskSrc).not.toContain('Thermal Printer Ready');
     expect(kioskSrc).toContain('Thermal Printer');
 
     const cashierSrc = read('pages/commander/cashier.js');

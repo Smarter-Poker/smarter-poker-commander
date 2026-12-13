@@ -1,3 +1,4 @@
+import { isPendingKioskMembership } from './kioskMembership';
 /**
  * Authoritative Server Member QR Lookup & Club Isolation Guard
  *
@@ -161,27 +162,53 @@ export async function lookupVenueMemberByScan(
     member = byNum?.[0] || null;
   }
 
-  // 3. Optional fallback by UUID (legacy cards)
+  // 3. Optional fallback by UUID (legacy cards / direct member id lookup)
   if (!member && allowUuid && UUID_RE.test(token)) {
+    const normalizedUuid = token.toLowerCase();
     const { data: byId, error: idErr } = await supabase
       .from('commander_members')
       .select('*')
       .eq('venue_id', venueId)
-      .eq('id', token)
+      .eq('id', normalizedUuid)
       .limit(1);
     if (idErr) throw idErr;
     member = byId?.[0] || null;
   }
 
   // 4. Optional fallback by 10-15 digit phone number (strictly scoped to venueId)
+  // Matches digits-only AND normalized formatted patterns safely via parameterized .in()
   if (!member && allowPhone) {
     const digits = token.replace(/\D/g, '');
-    if (/^[+()\d -]+$/.test(token) && digits.length >= 10 && digits.length <= 15) {
+    if (/^[+()\d .-]+$/.test(token) && digits.length >= 10 && digits.length <= 15) {
+      const candidateSet = new Set([digits, `+${digits}`]);
+      const addTenDigitVariants = (ten) => {
+        const a = ten.slice(0, 3);
+        const b = ten.slice(3, 6);
+        const c = ten.slice(6, 10);
+        candidateSet.add(ten);
+        candidateSet.add(`1${ten}`);
+        candidateSet.add(`+1${ten}`);
+        candidateSet.add(`${a}-${b}-${c}`);
+        candidateSet.add(`(${a}) ${b}-${c}`);
+        candidateSet.add(`(${a})${b}-${c}`);
+        candidateSet.add(`${a}.${b}.${c}`);
+        candidateSet.add(`${a} ${b} ${c}`);
+        candidateSet.add(`+1 ${a}-${b}-${c}`);
+        candidateSet.add(`+1 (${a}) ${b}-${c}`);
+        candidateSet.add(`1-${a}-${b}-${c}`);
+      };
+      if (digits.length === 10) {
+        addTenDigitVariants(digits);
+      } else if (digits.length === 11 && digits.startsWith('1')) {
+        addTenDigitVariants(digits.slice(1));
+      }
+      candidateSet.add(token);
+
       const { data: byPhone, error: phoneErr } = await supabase
         .from('commander_members')
         .select('*')
         .eq('venue_id', venueId)
-        .eq('phone', digits)
+        .in('phone', [...candidateSet])
         .limit(2);
       if (phoneErr) throw phoneErr;
       if (byPhone?.length > 1) {
@@ -247,6 +274,7 @@ export async function checkMemberScanEligibility(supabase, { member, venueId }) 
     return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Member Not Found' };
   }
 
+  if (isPendingKioskMembership(member)) return { ok: false, status: 403, code: 'MEMBERSHIP_PAYMENT_REQUIRED', error: 'Please Pay For Your Membership At The Desk Before Playing' };
   const status = String(member.membership_status || '').toLowerCase();
   if (status === 'banned') {
     return {

@@ -1558,7 +1558,7 @@ export default function TablesDisplay() {
         </div>
         </TvOrientationFrame>
         <TvStaleNote label={staleLabel} />
-        <TvDimOverlay config={deviceConfig} />
+        <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
         <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
         <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />
       </>
@@ -1793,7 +1793,7 @@ export default function TablesDisplay() {
       </div>
       </TvOrientationFrame>
       <TvStaleNote label={staleLabel} />
-      <TvDimOverlay config={deviceConfig} />
+      <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
       <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
       <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />
     </>

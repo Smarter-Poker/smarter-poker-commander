@@ -53,67 +53,69 @@ function formatMemberSince(createdAt) {
     return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
 }
 
+function splitClubLines(venueName) {
+    const words = String(venueName || 'Club Commander').trim().split(/\s+/).filter(Boolean);
+    if (words.length <= 1) return words.length ? words : ['CLUB'];
+    if (words.length <= 3) return words;
+    return [words[0], words.slice(1, -1).join(' '), words[words.length - 1]];
+}
+
+function pickNameFontVw(name) {
+    const len = String(name || '').trim().length;
+    if (len <= 14) return '10.5vw';
+    if (len <= 20) return '7.8vw';
+    return '6.2vw';
+}
+
+function pickClubFontVw(lines) {
+    const maxLen = Math.max(...lines.map((w) => w.length), 1);
+    if (maxLen <= 5) return '7.2vw';
+    if (maxLen <= 8) return '5.2vw';
+    return '4.1vw';
+}
+
+function pickTierFontVw(tier) {
+    const len = String(tier || '').trim().length;
+    if (len <= 6) return '5.0vw';
+    if (len <= 9) return '4.0vw';
+    return '3.3vw';
+}
+
+function pickIdFontVw(id) {
+    const len = String(id || '').trim().length;
+    if (len <= 14) return '8.2vw';
+    if (len <= 18) return '7.0vw';
+    return '5.5vw';
+}
+
 /**
- * Build the redesigned centered-QR member card HTML document.
+ * Build the redesigned full-bleed landscape centered-QR member sticker HTML.
  *
- * - Default `'80mm'`: full-width 80mm thermal printout (72mm printable width),
- *   pure black on white, with a large 52mm x 52mm QR code centered in the middle.
- * - `'cr80'`: standard 86mm x 54mm card-stock layout with a large 32mm x 32mm
- *   QR code centered in the middle.
+ * Uses 100% of the printed sticker width & height (`100vw x 100vh`) with zero
+ * dead side margin, zero filler footer text, pure black-on-white thermal ink,
+ * giant full-width member name & ID, bold flanking club name & tier badge,
+ * and a large centered QR code in the middle.
  */
 export function buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, options = {}) {
     if (!member) return '';
     const format = options.format === 'cr80' ? 'cr80' : '80mm';
-    const safeVenue = escapeHtml(venueName || 'Club Commander');
+    const pageSize = format === 'cr80' ? '86mm 54mm' : '76mm 51mm';
+    const rawVenue = String(venueName || 'Club Commander').trim();
+    const clubLines = splitClubLines(rawVenue);
     const rawFullName = member.name || `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';
     const safeFullName = escapeHtml(rawFullName);
-    const safeTier = escapeHtml(String(member.membership_tier || 'Member').toUpperCase());
-    const safeMemberNumber = escapeHtml(member.member_number || getMemberCardQrPayload(member) || '');
-    const safeMemberSince = escapeHtml(formatMemberSince(member.created_at));
+    const rawTier = String(member.membership_tier || 'MEMBER').replace(/_/g, ' ').trim().toUpperCase() || 'MEMBER';
+    const safeTier = escapeHtml(rawTier);
+    const rawMemberNumber = String(member.member_number || getMemberCardQrPayload(member) || '').trim();
+    const safeMemberNumber = escapeHtml(rawMemberNumber);
     const safeQrSrc = sanitizeImageUrl(resolvedQrUrl);
     const qrMarkup = safeQrSrc ? `<img src="${safeQrSrc}" alt="Member QR Code" />` : '';
+    const clubMarkup = clubLines.map((word) => `<div class="club-word">${escapeHtml(word)}</div>`).join('');
 
-    if (format === 'cr80') {
-        return `<!DOCTYPE html>
-<html>
-  <head>
-    <meta charset="utf-8" />
-    <title>Member Card - ${safeFullName}</title>
-    <style>
-      @page { size: 86mm 54mm; margin: 0; }
-      * { box-sizing: border-box; margin: 0; padding: 0; }
-      html, body { width: 86mm; height: 54mm; margin: 0; padding: 0; background: #fff; color: #000; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; }
-      .card { width: 86mm; height: 54mm; padding: 2.5mm 4mm; display: flex; flex-direction: column; align-items: center; justify-content: space-between; text-align: center; border: 1.5px solid #000; }
-      .header { width: 100%; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #000; padding-bottom: 1mm; }
-      .venue { font-size: 9pt; font-weight: 900; text-transform: uppercase; letter-spacing: 0.4px; }
-      .tier { font-size: 6.5pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.8px; padding: 1px 5px; border: 1px solid #000; border-radius: 2px; }
-      .middle { display: flex; flex-direction: column; align-items: center; justify-content: center; flex: 1; }
-      .name { font-size: 10pt; font-weight: 900; text-transform: uppercase; line-height: 1.1; margin-bottom: 1mm; }
-      .qr { width: 29mm; height: 29mm; background: #fff; padding: 1mm; display: flex; align-items: center; justify-content: center; }
-      .qr img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
-      .member-number { font-size: 7.5pt; font-weight: 800; font-family: monospace; letter-spacing: 0.5px; margin-top: 0.5mm; }
-      .footer { width: 100%; display: flex; justify-content: space-between; font-size: 6pt; font-weight: 700; border-top: 1px solid #000; padding-top: 1mm; }
-    </style>
-  </head>
-  <body>
-    <div class="card">
-      <div class="header">
-        <div class="venue">${safeVenue}</div>
-        <div class="tier">${safeTier}</div>
-      </div>
-      <div class="middle">
-        <div class="name">${safeFullName}</div>
-        <div class="qr">${qrMarkup}</div>
-        <div class="member-number">${safeMemberNumber}</div>
-      </div>
-      <div class="footer">
-        <span>Member Since ${safeMemberSince}</span>
-        <span>CLUB COMMANDER</span>
-      </div>
-    </div>
-  </body>
-</html>`;
-    }
+    const nameSize = pickNameFontVw(rawFullName);
+    const clubSize = pickClubFontVw(clubLines);
+    const tierSize = pickTierFontVw(rawTier);
+    const idSize = pickIdFontVw(rawMemberNumber);
 
     return `<!DOCTYPE html>
 <html>
@@ -121,37 +123,30 @@ export function buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, o
     <meta charset="utf-8" />
     <title>Member Card - ${safeFullName}</title>
     <style>
-      @page { size: 80mm auto; margin: 0; }
+      @page { size: ${pageSize}; margin: 0; }
       * { box-sizing: border-box; margin: 0; padding: 0; }
-      html, body { margin: 0; padding: 0; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; }
-      .card { width: 72mm; margin: 0 auto; padding: 5mm 3mm 6mm; text-align: center; }
-      .venue { font-size: 20px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.8px; line-height: 1.15; }
-      .tier-wrap { margin: 2mm 0 2.5mm; }
-      .tier { display: inline-block; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 1.2px; padding: 2px 8px; border: 1.5px solid #000; border-radius: 3px; }
-      .divider { border-top: 1.5px solid #000; margin: 2.5mm 0; }
-      .name { font-size: 19px; font-weight: 900; text-transform: uppercase; line-height: 1.15; margin: 2mm 0 1mm; word-break: break-word; }
-      .qr { width: 52mm; height: 52mm; margin: 3mm auto; padding: 2mm; background: #fff; border: 1.5px solid #000; display: flex; align-items: center; justify-content: center; }
+      html, body { width: 100%; height: 100%; margin: 0; padding: 0; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; overflow: hidden; }
+      .card { width: 100vw; height: 100vh; padding: 1.5mm 2.2mm; display: flex; flex-direction: column; justify-content: space-between; text-align: center; background: #fff; color: #000; overflow: hidden; }
+      .top-name { font-size: ${nameSize}; font-weight: 900; text-transform: uppercase; line-height: 0.96; letter-spacing: 0.2px; border-bottom: 2.5px solid #000; padding-bottom: 1.2mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .mid-row { flex: 1; min-height: 0; width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center; gap: 1.5mm; padding: 1mm 0; }
+      .flank-left { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+      .club-word { font-size: ${clubSize}; font-weight: 900; text-transform: uppercase; line-height: 0.98; letter-spacing: -0.2px; }
+      .qr { width: 57vh; height: 57vh; max-width: 48vw; max-height: 100%; background: #fff; display: flex; align-items: center; justify-content: center; }
       .qr img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
-      .member-number { font-size: 14px; font-weight: 800; font-family: monospace; letter-spacing: 0.6px; margin: 2mm 0 1mm; }
-      .meta { font-size: 11px; font-weight: 700; margin-top: 1mm; }
-      .scan-note { font-size: 10px; font-weight: 700; margin-top: 2mm; line-height: 1.3; }
-      .footer { display: flex; justify-content: space-between; font-size: 10px; font-weight: 700; margin-top: 2.5mm; padding-top: 2mm; border-top: 1px dashed #000; }
+      .flank-right { width: 100%; display: flex; align-items: center; justify-content: center; }
+      .tier { display: inline-block; width: 100%; font-size: ${tierSize}; font-weight: 900; text-transform: uppercase; letter-spacing: 0.3px; line-height: 1; padding: 1.8mm 1mm; border: 2.5px solid #000; border-radius: 3px; background: #fff; color: #000; text-align: center; }
+      .member-number { font-family: 'Courier New', Courier, monospace; font-size: ${idSize}; font-weight: 900; line-height: 1; letter-spacing: 0.5px; border-top: 2.5px solid #000; padding-top: 1.2mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     </style>
   </head>
   <body>
     <div class="card">
-      <div class="venue">${safeVenue}</div>
-      <div class="tier-wrap"><span class="tier">${safeTier}</span></div>
-      <div class="divider"></div>
-      <div class="name">${safeFullName}</div>
-      <div class="qr">${qrMarkup}</div>
-      <div class="member-number">${safeMemberNumber}</div>
-      <div class="meta">Valid At ${safeVenue} Only</div>
-      <div class="scan-note">Scan At Desk, Cashier, Tables &amp; Tournaments</div>
-      <div class="footer">
-        <span>Member Since ${safeMemberSince}</span>
-        <span>CLUB COMMANDER</span>
+      <div class="top-name">${safeFullName}</div>
+      <div class="mid-row">
+        <div class="flank-left">${clubMarkup}</div>
+        <div class="qr">${qrMarkup}</div>
+        <div class="flank-right"><div class="tier">${safeTier}</div></div>
       </div>
+      <div class="member-number">${safeMemberNumber}</div>
     </div>
   </body>
 </html>`;
@@ -172,16 +167,20 @@ export default function MemberCard({
         if (!token) return String(qrCodeUrl || '').trim();
         try { return qrImageUrl(token); } catch { return ''; }
     }, [token, qrCodeUrl]);
+    const printQrUrl = useMemo(() => {
+        if (!token) return String(qrCodeUrl || '').trim();
+        try { return qrImageUrl(token, { quietZone: 1 }); } catch { return resolvedQrUrl; }
+    }, [token, qrCodeUrl, resolvedQrUrl]);
     const memberSinceText = formatMemberSince(member?.created_at);
 
     const handlePrint = async () => {
         if (onPrint) {
-            onPrint(resolvedQrUrl, { member, venueName, token, format: printFormat });
+            onPrint(printQrUrl || resolvedQrUrl, { member, venueName, token, format: printFormat });
             return;
         }
         if (!member || typeof window === 'undefined' || typeof document === 'undefined') return;
 
-        const html = buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, { format: printFormat });
+        const html = buildPrintableMemberCardHtml(member, venueName, printQrUrl || resolvedQrUrl, { format: printFormat });
         if (!html) return;
 
         // Zero-popup hidden iframe print (eliminates tiny 400x300 popup windows and popup-blocker errors)

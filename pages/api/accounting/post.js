@@ -78,7 +78,10 @@ export default async function handler(req, res) {
     if (dateKey > facts.todayKey) return sendError(res, 400, 'FUTURE_DATE', 'That Business Day Has Not Happened Yet');
     if (!facts.over) return sendError(res, 409, 'DAY_NOT_CLOSED', 'Close Day Before Posting Today\'s Journal');
 
-    const journal = await buildDayJournal(supabase, venueId, dateKey, { facts });
+    const journal = await buildDayJournal(supabase, venueId, dateKey, {
+      facts,
+      includePromotions: true,
+    });
     if (journal.lines.length === 0) return sendError(res, 422, 'EMPTY_DAY', 'No Money Activity To Post For That Day');
     if (journal.debitCents !== journal.creditCents) {
       return sendError(res, 422, 'UNBALANCED', 'Debits Do Not Equal Credits. Nothing Was Posted.');
@@ -195,11 +198,21 @@ export default async function handler(req, res) {
       console.warn('[accounting/post] posted but not recorded:', provider, doneErr.code || 'error');
       return sendError(res, 500, 'POSTED_NOT_RECORDED', `Posted To ${impl.label} (Ref ${result.provider_ref}) But Not Recorded Here. Do Not Post Again.`);
     }
+    const jackpotDrops = Number(journal.summary?.jackpot_drops ?? journal.promotions?.jackpot_drops_total ?? 0) || 0;
+    const promoPayouts = Number(journal.summary?.promo_payouts ?? journal.promotions?.total_promo_payouts ?? 0) || 0;
     try {
       await logAction({ action: 'accounting_post', category: 'export' }, {
         venueId, staffId: staff.id, targetType: POSTS_TABLE, targetId: postId,
         targetName: `${impl.label} ${dateKey}`,
-        metadata: { provider, business_date: dateKey, provider_ref: result.provider_ref, line_count: journal.lines.length, total_debits: money(journal.debitCents) },
+        metadata: {
+          provider,
+          business_date: dateKey,
+          provider_ref: result.provider_ref,
+          line_count: journal.lines.length,
+          total_debits: money(journal.debitCents),
+          jackpot_drops: jackpotDrops,
+          promo_payouts: promoPayouts,
+        },
         req,
       });
     } catch { /* audit is best effort */ }
@@ -213,6 +226,8 @@ export default async function handler(req, res) {
         provider_ref: result.provider_ref,
         line_count: journal.lines.length,
         total_debits: money(journal.debitCents),
+        jackpot_drops: jackpotDrops,
+        promo_payouts: promoPayouts,
         posted_at: postedAt,
       },
     });

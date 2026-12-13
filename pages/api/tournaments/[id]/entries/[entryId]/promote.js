@@ -21,6 +21,7 @@ import { seatConflictResponse, isUniqueViolation, conflictError } from '../../..
 import { notifyNextAlternates } from '../../../../../../src/lib/commander/alternateNotifications';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
+import { broadcastTableSync } from '../../../../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -246,6 +247,13 @@ export default async function handler(req, res) {
       })().catch(err => console.warn('[promote.js] SMS notification failed:', err?.message || err));
     }
 
+
+    broadcastTableSync({
+      venueId: tournament.venue_id,
+      tournamentId,
+      tableNumber,
+      reason: 'promote_alternate',
+    });
 
     return res.status(200).json({
       success: true,

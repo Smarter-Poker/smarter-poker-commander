@@ -45,6 +45,44 @@ function safeImageUrl(url) {
   return escapeHtml(raw);
 }
 
+const RECEIPT_VERIFY_TOKEN_RE = /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+
+/**
+ * Pure client-safe verification URL resolver for printed receipts and thermal
+ * QR payloads. Accepts a pre-built safe verification URL or a signed `v1.*.*`
+ * token and returns `/commander/verify-receipt?t=...` (or '' when absent/invalid).
+ */
+export function resolveReceiptVerificationUrl(receipt) {
+  if (!receipt || typeof receipt !== 'object') return '';
+  const directUrl = String(
+    receipt.verification_url ?? receipt.verificationUrl ?? receipt.qr_verify_url ?? ''
+  ).trim();
+  if (directUrl) {
+    if (/^\/commander\/verify-receipt\?t=[A-Za-z0-9_.%-]+$/i.test(directUrl)) {
+      return directUrl;
+    }
+    if (/^https?:\/\/[^/\s]+\/commander\/verify-receipt\?t=[A-Za-z0-9_.%-]+$/i.test(directUrl)) {
+      return directUrl;
+    }
+  }
+  const token = String(receipt.verification_token ?? receipt.verificationToken ?? '').trim();
+  if (token && RECEIPT_VERIFY_TOKEN_RE.test(token)) {
+    return `/commander/verify-receipt?t=${encodeURIComponent(token)}`;
+  }
+  return '';
+}
+
+function receiptVerificationHtmlBlock(receipt) {
+  const verifyUrl = resolveReceiptVerificationUrl(receipt);
+  if (!verifyUrl) return '';
+  const qrImg = safeImageUrl(receipt?.verification_qr_data_url ?? receipt?.verificationQrDataUrl ?? '');
+  return `<div class="verify-block" data-receipt-verification-url="${escapeHtml(verifyUrl)}" style="margin-top:3mm;padding-top:2mm;border-top:1px dashed #000;text-align:center;">
+  <div style="font-size:10px;font-weight:bold;letter-spacing:0.5px;">TAMPER-EVIDENT VERIFICATION</div>
+  ${qrImg ? `<div style="margin:2mm 0;"><img src="${qrImg}" alt="Verification QR" style="width:28mm;height:28mm;object-fit:contain;" /></div>` : ''}
+  <div style="font-size:9px;word-break:break-all;margin-top:1mm;">${escapeHtml(verifyUrl)}</div>
+</div>`;
+}
+
 /* ── Formatting ───────────────────────────────────────────────── */
 
 function fmtDate(ts) {
@@ -347,6 +385,7 @@ function actionReceiptFragment(receipt) {
   const costNum = Number(cost);
   const chipsNum = Number(chips);
   const extraLines = Array.isArray(r.lines) ? r.lines : [];
+  const verificationHtml = receiptVerificationHtmlBlock(r);
 
   return `<div class="r">
   <div class="c b md">${escapeHtml(tournamentName)}</div>
@@ -355,6 +394,7 @@ function actionReceiptFragment(receipt) {
   ${Number.isFinite(costNum) && costNum > 0 ? `<div class="rw md"><span>Cost:</span><span class="b">$${escapeHtml(costNum.toLocaleString())}</span></div>` : ''}
   ${Number.isFinite(chipsNum) && chipsNum > 0 ? `<div class="rw md"><span>Chips Added:</span><span class="b">${escapeHtml(chipsNum.toLocaleString())}</span></div>` : ''}
   ${extraLines.map(line => `<div class="rw md"><span>${escapeHtml(line?.label ?? '')}</span><span class="b">${escapeHtml(line?.value ?? line ?? '')}</span></div>`).join('')}
+  ${verificationHtml}
   <div class="d"></div>
   <div class="c sm" style="margin-top:2mm;opacity:.6">${escapeHtml(stamp.toLocaleTimeString())}</div>
   <div class="c sm" style="opacity:.4;margin-top:1mm">Smarter.Poker</div>
@@ -776,6 +816,77 @@ function isCompVoucherReceipt(receipt) {
   return !!receipt && receipt.receipt_kind === 'comp_voucher';
 }
 
+/** A custom job is a cashier/membership payment receipt when its receipts say so. */
+function isCashierReceipt(receipt) {
+  return !!receipt && receipt.receipt_kind === 'cashier_receipt';
+}
+
+const CASHIER_RECEIPT_CSS = `
+@page { margin: 0; size: 80mm auto; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: 'Courier New', monospace; background: #fff; color: #000; -webkit-print-color-adjust: exact; }
+.r { width: 72mm; padding: 4mm; margin: 0 auto; page-break-after: always; border-bottom: 1px dashed #000; }
+.r:last-child { page-break-after: avoid; border-bottom: none; }
+.c { text-align: center; }
+.b { font-weight: bold; }
+.venue { text-align: center; font-size: 16px; font-weight: bold; text-transform: uppercase; line-height: 1.2; }
+.sub { text-align: center; font-size: 11px; margin-top: 1mm; }
+.title { text-align: center; font-size: 14px; font-weight: bold; text-transform: uppercase; margin: 2mm 0; }
+.d { border-top: 1px dashed #000; margin: 2.5mm 0; }
+.rw { display: flex; justify-content: space-between; gap: 6px; font-size: 11px; line-height: 1.5; margin-bottom: 1mm; }
+.rw-val { font-weight: bold; text-align: right; word-break: break-word; }
+.line { font-size: 11px; line-height: 1.5; margin-bottom: 1mm; word-break: break-word; }
+.total { text-align: center; font-size: 22px; font-weight: bold; margin: 2mm 0; }
+.foot { text-align: center; font-size: 10px; color: #333; margin-top: 1.5mm; line-height: 1.4; }
+`.trim();
+
+function cashierReceiptFragment(receipt) {
+  const r = receipt || {};
+  const venueName = r.venueName ?? r.venue_name ?? 'Club Commander';
+  const subtitle = r.subtitle ? String(r.subtitle).trim() : '';
+  const title = r.title ? String(r.title).trim() : 'PAYMENT RECEIPT';
+  const lines = Array.isArray(r.lines) ? r.lines.filter((x) => x !== null && x !== undefined) : [];
+  const total = r.total !== null && r.total !== undefined ? String(r.total).trim() : '';
+  const footerList = Array.isArray(r.footer)
+    ? r.footer.filter(Boolean).map((s) => String(s).trim())
+    : (r.footer ? String(r.footer).split('\n').map((s) => s.trim()).filter(Boolean) : ['Smarter.Poker Club Commander']);
+
+  const lineHtml = lines.map((item) => {
+    if (item && typeof item === 'object') {
+      const label = String(item.label ?? item.key ?? '').trim();
+      const value = String(item.value ?? '').trim();
+      return `<div class="rw"><span>${escapeHtml(label ? `${label}:` : '')}</span><span class="rw-val">${escapeHtml(value)}</span></div>`;
+    }
+    return `<div class="line">${escapeHtml(String(item))}</div>`;
+  }).join('\n  ');
+
+  const footerHtml = footerList
+    .map((line) => `<div class="foot">${escapeHtml(line)}</div>`)
+    .join('\n  ');
+
+  return `<div class="r">
+  <div class="venue">${escapeHtml(venueName)}</div>
+  ${subtitle ? `<div class="sub">${escapeHtml(subtitle)}</div>` : ''}
+  <div class="d"></div>
+  <div class="title">${escapeHtml(title)}</div>
+  <div class="d"></div>
+  ${lineHtml}
+  ${total ? `<div class="d"></div><div class="total">${escapeHtml(total)}</div>` : ''}
+  <div class="d"></div>
+  ${footerHtml}
+</div>`;
+}
+
+/**
+ * Render cashier / membership payment receipts (`receipt_kind: 'cashier_receipt'`)
+ * into an 80mm plain black-on-white thermal HTML document for Print Station.
+ */
+export function buildCashierReceiptHtml(receipts, options = {}) {
+  const list = Array.isArray(receipts) ? receipts : [receipts].filter(Boolean);
+  const title = options.title || list[0]?.title || 'Payment Receipt';
+  return htmlDoc(title, CASHIER_RECEIPT_CSS, list.map(cashierReceiptFragment).join('\n'));
+}
+
 export function buildCompVoucherHtml(receipts, options = {}) {
   const list = Array.isArray(receipts) ? receipts : [receipts].filter(Boolean);
   const body = list.map((r) => `
@@ -794,6 +905,7 @@ export function buildCompVoucherHtml(receipts, options = {}) {
   <div style="text-align:center;font-size:24px;font-weight:bold;margin:6px 0;">$${Number(r.amount || 0).toFixed(2)}</div>
   <div style="border-top:1px dashed #000;margin:6px 0;"></div>
   <div style="display:flex;justify-content:space-between;margin:3px 0;"><span>Remaining Comps:</span><strong>$${Number(r.new_balance || 0).toFixed(2)}</strong></div>
+  ${receiptVerificationHtmlBlock(r)}
   <div style="text-align:center;font-size:10px;margin-top:8px;">Present This Voucher At Point Of Service.</div>
 </div>`).join('\n');
   return htmlDoc(options.title || 'Comp Redemption Voucher', '@page { size: 80mm auto; margin: 0; } body { margin: 0; padding: 2mm; }', body);
@@ -858,9 +970,15 @@ export function buildJobHtml(job) {
       );
     case 'custom':
     case 'chip_race':
-      // Bag-and-tag and kiosk comp vouchers file under 'custom' because
-      // commander_print_jobs_job_type_check accepts only the installed enum.
-      // Each dispatches on receipt_kind so genuine custom cards stay untouched.
+      // Cashier/membership receipts, bag-and-tag, and kiosk comp vouchers file
+      // under 'custom' because commander_print_jobs_job_type_check accepts only
+      // the installed enum. Each dispatches on receipt_kind cleanly.
+      if (receipts.some(isCashierReceipt)) {
+        return buildCashierReceiptHtml(
+          receipts.filter(isCashierReceipt),
+          { title: job?.title || 'Payment Receipt' }
+        );
+      }
       if (receipts.some(isCompVoucherReceipt)) {
         return buildCompVoucherHtml(
           receipts.filter(isCompVoucherReceipt),
@@ -976,12 +1094,14 @@ function buildActionThermalPayload(r, defaultAction = 'Receipt') {
     }
   }
   lines.push({ label: 'Time', value: `${fmtDate(receipt.timestamp)} ${fmtTime(receipt.timestamp)}`.trim() });
+  const verifyUrl = resolveReceiptVerificationUrl(receipt);
 
   return {
     venueName: receipt.venueName ?? receipt.venue_name ?? 'Club Commander',
     title: `${actionType.toUpperCase()} RECEIPT`,
     lines,
     total: Number.isFinite(costNum) && costNum > 0 ? `$${costNum.toLocaleString()}` : '',
+    ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: 'Scan To Verify Receipt', verification_url: verifyUrl } : {}),
     footer: ['Smarter.Poker Club Commander'],
   };
 }
@@ -1001,6 +1121,22 @@ export function buildThermalReceiptsForJob(job, options = {}) {
   if (receipts.length === 0) return [];
   const fallbackVenue = options.venueName || 'Club Commander Poker Room';
   const firstKind = receipts[0]?.receipt_kind;
+
+  if (firstKind === 'cashier_receipt' || receipts.some(isCashierReceipt)) {
+    return receipts.filter(isCashierReceipt).map((r) => {
+      const footer = Array.isArray(r.footer)
+        ? r.footer.filter(Boolean).map((s) => String(s))
+        : (r.footer ? [String(r.footer)] : ['Smarter.Poker Club Commander']);
+      return {
+        venueName: r.venueName || r.venue_name || fallbackVenue,
+        ...(r.subtitle ? { subtitle: String(r.subtitle) } : {}),
+        title: String(r.title || 'PAYMENT RECEIPT'),
+        lines: Array.isArray(r.lines) ? r.lines : [],
+        total: r.total !== null && r.total !== undefined ? String(r.total) : '',
+        footer,
+      };
+    });
+  }
 
   if (firstKind === 'cash_seat') {
     const d = receipts[0] || {};
@@ -1100,20 +1236,24 @@ export function buildThermalReceiptsForJob(job, options = {}) {
   }
 
   if (receipts.some(isCompVoucherReceipt)) {
-    return receipts.filter(isCompVoucherReceipt).map((r) => ({
-      venueName: r.venue_name || fallbackVenue,
-      title: 'COMP REDEMPTION VOUCHER',
-      lines: [
-        { label: 'Voucher Code', value: r.voucher_code || 'VOUCHER' },
-        { label: 'Member', value: r.member_name || 'Member' },
-        ...(r.member_number ? [{ label: 'Member #', value: r.member_number }] : []),
-        { label: 'Redeem For', value: r.redemption_label || r.redemption_type || 'Comp Voucher' },
-        ...(Number(r.time_minutes_added) > 0 ? [{ label: 'Table Time', value: `+${r.time_minutes_added} Min` }] : []),
-        { label: 'Remaining', value: `$${Number(r.new_balance || 0).toFixed(2)}` },
-      ],
-      total: `$${Number(r.amount || 0).toFixed(2)}`,
-      footer: ['Present Voucher At Point Of Service', 'Smarter.Poker Club Commander'],
-    }));
+    return receipts.filter(isCompVoucherReceipt).map((r) => {
+      const verifyUrl = resolveReceiptVerificationUrl(r);
+      return {
+        venueName: r.venue_name || fallbackVenue,
+        title: 'COMP REDEMPTION VOUCHER',
+        lines: [
+          { label: 'Voucher Code', value: r.voucher_code || 'VOUCHER' },
+          { label: 'Member', value: r.member_name || 'Member' },
+          ...(r.member_number ? [{ label: 'Member #', value: r.member_number }] : []),
+          { label: 'Redeem For', value: r.redemption_label || r.redemption_type || 'Comp Voucher' },
+          ...(Number(r.time_minutes_added) > 0 ? [{ label: 'Table Time', value: `+${r.time_minutes_added} Min` }] : []),
+          { label: 'Remaining', value: `$${Number(r.new_balance || 0).toFixed(2)}` },
+        ],
+        total: `$${Number(r.amount || 0).toFixed(2)}`,
+        ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: 'Scan To Verify Voucher', verification_url: verifyUrl } : {}),
+        footer: ['Present Voucher At Point Of Service', 'Smarter.Poker Club Commander'],
+      };
+    });
   }
 
   if (receipts.some(isBagTagReceipt)) {

@@ -11,6 +11,8 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessPermission } from '../../../src/lib/commander/roleGuard';
+import { LIVE_SEAT_STATUSES } from '../../../src/lib/commander/tournamentSeating';
+import { isTournamentTableRow } from '../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -208,11 +210,11 @@ async function handlePatch(req, res, tableId) {
     // ═══════════════════════════════════════════════════════════════════
     const newMode = updates.mode || updates.table_purpose;
     if (newMode) {
-      // Fetch the table's current mode and check for active games
+      // Fetch the table's current mode, tournament_id, and check for active games
       const { data: tableWithGames, error: modeCheckErr } = await getSupabase()
         .from('commander_tables')
         .select(`
-          mode, table_purpose,
+          mode, table_purpose, tournament_id,
           commander_games!commander_games_table_id_fkey (id, status, game_type, stakes)
         `)
         .eq('id', tableId)
@@ -226,13 +228,13 @@ async function handlePatch(req, res, tableId) {
       }
 
       if (tableWithGames) {
-        const currentMode = tableWithGames.mode || tableWithGames.table_purpose || 'cash';
+        const wasTournament = isTournamentTableRow(tableWithGames);
         const activeGames = (tableWithGames.commander_games || []).filter(
           g => ['running', 'waiting', 'breaking'].includes(g.status)
         );
 
-        // Switching from cash → tournament while cash game is active
-        if (currentMode !== 'tournament' && (newMode === 'tournament') && activeGames.length > 0) {
+        // Switching from cash -> tournament while cash game is active
+        if (!wasTournament && newMode === 'tournament' && activeGames.length > 0) {
           return res.status(400).json({
             success: false,
             error: {
@@ -242,15 +244,43 @@ async function handlePatch(req, res, tableId) {
           });
         }
 
-        // Switching from tournament → cash while tournament game is active
-        if (currentMode === 'tournament' && (newMode === 'cash' || newMode === 'cash_game') && activeGames.length > 0) {
-          return res.status(400).json({
-            success: false,
-            error: {
-              code: 'MODE_CONFLICT',
-              message: `Cannot Switch To Cash Mode, Table Has ${activeGames.length} Active Tournament Game(s). Close All Games First.`
+        // Switching AWAY from tournament while live tournament players are seated here
+        if (wasTournament && newMode !== 'tournament') {
+          if (tableWithGames.tournament_id) {
+            const { data: liveEntries, error: liveErr } = await getSupabase()
+              .from('commander_tournament_entries')
+              .select('id, player_name')
+              .eq('tournament_id', tableWithGames.tournament_id)
+              .eq('table_number', existing.table_number)
+              .in('status', LIVE_SEAT_STATUSES)
+              .limit(1);
+            if (liveErr) {
+              console.error('[tables/id] live tournament entry check failed:', liveErr.message || liveErr);
+              return res.status(500).json({
+                success: false,
+                error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Tournament Players On Table' }
+              });
             }
-          });
+            if (liveEntries?.length > 0) {
+              return res.status(409).json({
+                success: false,
+                error: {
+                  code: 'MODE_CONFLICT',
+                  message: 'Cannot Switch Table Out Of Tournament Mode While Live Tournament Players Are Seated Here. Move Or Break The Table First.'
+                }
+              });
+            }
+          }
+
+          if (activeGames.length > 0) {
+            return res.status(400).json({
+              success: false,
+              error: {
+                code: 'MODE_CONFLICT',
+                message: `Cannot Switch To Cash Mode, Table Has ${activeGames.length} Active Tournament Game(s). Close All Games First.`
+              }
+            });
+          }
         }
       }
     }

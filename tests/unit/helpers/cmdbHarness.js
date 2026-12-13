@@ -25,6 +25,10 @@ export function resetWithExtras(seed = {}) {
     b.not = (col, op, value) => {
       if (op === 'is' && value === null) return b.in(col, predicate((cell) => !isNullish(cell)));
       if (op === 'eq') return b.in(col, predicate((cell) => cell !== String(value)));
+      if (op === 'in') {
+        const items = String(value).replace(/^\(|\)$/g, '').split(',').map((s) => s.trim().replace(/^["']|["']$/g, ''));
+        return b.in(col, predicate((cell) => !items.includes(cell)));
+      }
       throw new Error(`cmdbHarness: not(${op}) is not emulated`);
     };
     b.lte = (col, value) => b.in(col, predicate((cell) => !isNullish(cell) && cell <= String(value)));

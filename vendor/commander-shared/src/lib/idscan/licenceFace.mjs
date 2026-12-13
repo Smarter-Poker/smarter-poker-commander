@@ -52,6 +52,14 @@ const STATE_NAMES = {
 };
 
 const STATE_CODES = new Set(Object.values(STATE_NAMES));
+const STATE_NAME_ENTRIES = Object.entries(STATE_NAMES).sort((a, b) => b[0].length - a[0].length);
+const NON_HEADER_STATE_LINE_RE = /^(?:[\s|~_\-—–•·.,;:«»"'\\/[\](){}=+*$<>°§]*(?:[1238]|4[ABD]|15)\b|(?:LN|FN|MI|DOB|D0B|OOB|EXP|ISS|DLN?|OLN|ADDR|ADDRESS|SURNAME|FIRST\s+NAME|LAST\s+NAME|GIVEN\s+NAMES|FAMILY\s+NAME)\b|\d+\s+)/i;
+const STREET_ADDRESS_LINE_RE = /\b(?:ST|STREET|AVE|AVENUE|RD|ROAD|DR|DRIVE|BLVD|BOULEVARD|CT|COURT|LN|LANE|HWY|HIGHWAY|PL|PLACE|WAY|PKWY|PARKWAY|TER|TERRACE|CIR|CIRCLE|TRL|TRAIL|LOOP|SQ|SQUARE|EXPY|FWY|RTE|ROUTE|APT|STE|SUITE|UNIT|BLDG|FLR)\b|\b\d+(?:ST|ND|RD|TH)\b/i;
+const CITY_STATE_ZIP_RE = /\b([A-Z]{2,}),?\s+\b([A-Z]{2})\s+(?:\d{5}(?:-\d{4})?|[A-Z]\d[A-Z]\s?\d[A-Z]\d)\b/;
+const NON_CITY_WORDS_BEFORE_STATE = new Set([
+    'DRIVER', 'DRIVERS', 'LICENSE', 'LICENCE', 'CARD', 'STATE', 'REAL', 'PHOTO',
+    'FEDERAL', 'OFFICIAL', 'VALID', 'NUMBER', 'NO', 'DL', 'DLN', 'ID', 'OLN',
+]);
 
 /** Trimmed, non-empty lines, original characters kept. */
 export function toLines(text) {
@@ -107,29 +115,86 @@ function valueFor(lines, labels, accept = null) {
             if (!m) continue;
             const value = m[1].trim();
             if (value) {
-                if (!accept || accept(value, i, false)) return { value, line: i };
+                if (!accept || accept(value, i, false)) return { value, line: i, isNextLine: false };
                 continue;
             }
             // Some layouts print the label and its value on separate lines.
             if (i + 1 < lines.length) {
                 const nextVal = lines[i + 1].trim();
-                if (!accept || accept(nextVal, i + 1, true)) return { value: nextVal, line: i + 1 };
+                if (!accept || accept(nextVal, i, true)) return { value: nextVal, line: i + 1, isNextLine: true };
             }
         }
     }
     return null;
 }
 
+const DATE_LABEL_GROUPS = [
+    { key: 'dob', labels: ['3', 'DOB', 'D0B', 'OOB', 'DATE OF BIRTH', 'BIRTH'] },
+    { key: 'exp', labels: ['4B', 'EXP', 'EXPIRES', 'EXPIRATION'] },
+    { key: 'iss', labels: ['4A', 'ISS', 'ISSUED', 'ISSUE DATE'] },
+];
+
+const ALWAYS_OTHER_DATE_BOUNDARY_PARTS = [
+    '4d(?=[\\s:.#]|$|DLN?\\b|ID\\b)',
+    '(?:DLN|DL#|ID#|OLN|SEX|HGT|WGT|EYES|HAIR|CLASS|END|RESTR?)(?=[\\s:.#]|$)',
+];
+
+function buildDateTruncator(labels) {
+    const own = new Set(labels.map((l) => String(l).toUpperCase()));
+    const parts = [...ALWAYS_OTHER_DATE_BOUNDARY_PARTS];
+    const hasDob = DATE_LABEL_GROUPS[0].labels.some((l) => own.has(l));
+    const hasExp = DATE_LABEL_GROUPS[1].labels.some((l) => own.has(l));
+    const hasIss = DATE_LABEL_GROUPS[2].labels.some((l) => own.has(l));
+
+    if (!hasDob) {
+        parts.push(
+            '3(?=\\s+(?:DOB|D0B|OOB|DATE\\s+OF\\s+BIRTH|BIRTH|\\d{1,2}\\s*[/\\-.]\\s*\\d)|:)',
+            '(?:DOB|D0B|OOB|DATE\\s+OF\\s+BIRTH|BIRTH)(?=[\\s:.#]|$)',
+        );
+    }
+    if (!hasExp) {
+        parts.push(
+            '4b(?=[\\s:.#]|$|EXP\\b|EXPIRES\\b|EXPIRATION\\b)',
+            '(?:EXPIRES|EXPIRATION|EXP)(?=[\\s:.#]|$)',
+        );
+    }
+    if (!hasIss) {
+        parts.push(
+            '4a(?=[\\s:.#]|$|ISS\\b|ISSUED\\b|ISSUE\\b)',
+            '(?:ISSUE\\s+DATE|ISSUED|ISS)(?=[\\s:.#]|$)',
+        );
+    }
+    const boundaryRe = new RegExp(`(?:^|\\s)(?:${parts.join('|')})`, 'i');
+    return (raw) => {
+        const str = String(raw || '');
+        const match = boundaryRe.exec(str);
+        if (!match) return { text: str, truncated: false };
+        return { text: str.slice(0, match.index).trim(), truncated: true };
+    };
+}
+
 function dateFor(lines, labels) {
+    const truncate = buildDateTruncator(labels);
     for (const label of labels) {
-        const found = valueFor(lines, [label], (val, lineIdx) => Boolean(faceDate(val) || faceDate(lines[lineIdx + 1])));
+        const found = valueFor(lines, [label], (val, lineIdx, isNextLine) => {
+            const { text, truncated } = truncate(val);
+            if (faceDate(text)) return true;
+            // When the label sat alone on lineIdx, valueFor already stepped onto
+            // lines[lineIdx + 1] (isNextLine === true); never skip ahead to lineIdx + 2.
+            if (isNextLine || truncated) return false;
+            const nextLine = lines[lineIdx + 1];
+            if (!nextLine) return false;
+            return Boolean(faceDate(truncate(nextLine).text));
+        });
         if (!found) continue;
-        const onLine = faceDate(found.value);
+        const onLine = faceDate(truncate(found.value).text);
         if (onLine) return onLine;
         // "4b EXP" with the date wrapped onto the next line.
-        const next = lines[found.line + 1];
-        const wrapped = faceDate(next);
-        if (wrapped) return wrapped;
+        if (!found.isNextLine) {
+            const next = lines[found.line + 1];
+            const wrapped = next ? faceDate(truncate(next).text) : null;
+            if (wrapped) return wrapped;
+        }
     }
     return null;
 }
@@ -150,21 +215,42 @@ function cleanName(value) {
 
 export function findState(lines) {
     const upper = lines.map((l) => l.toUpperCase());
-    for (const [name, code] of Object.entries(STATE_NAMES)) {
-        const re = new RegExp(`\\b${name}\\b`);
-        if (upper.some((l) => re.test(l))) return code;
+    // Prefer the city/state/ZIP address line so street names ("123 CALIFORNIA AVE")
+    // and person names ("VIRGINIA", "WASHINGTON") never hijack the issuing state.
+    for (const line of upper) {
+        const m = line.match(CITY_STATE_ZIP_RE);
+        if (m && STATE_CODES.has(m[2]) && !NON_CITY_WORDS_BEFORE_STATE.has(m[1])) {
+            return m[2];
+        }
     }
+    // Fallback to full state/province names printed in the top card header only.
+    const headerLines = upper.slice(0, 4);
+    for (const line of headerLines) {
+        if (NON_HEADER_STATE_LINE_RE.test(line)) continue;
+        for (const [name, code] of STATE_NAME_ENTRIES) {
+            const re = new RegExp(`\\b${name}\\b`);
+            if (re.test(line)) return code;
+        }
+    }
+    // Last-resort bare "ST 12345" line (excluding "ID 12345" licence-number lookalikes).
     for (const line of upper) {
         const withZip = line.match(/,?\s*\b([A-Z]{2})\s+(?:\d{5}(?:-\d{4})?|[A-Z]\d[A-Z]\s?\d[A-Z]\d)\b/);
-        if (withZip && STATE_CODES.has(withZip[1])) return withZip[1];
+        if (withZip && STATE_CODES.has(withZip[1]) && !(withZip[1] === 'ID' && /^\s*ID\b/.test(line))) {
+            return withZip[1];
+        }
     }
     return null;
 }
 
 const ID_DATE_STRIP_RE = /\b\d{1,2}\s*[/\-.]\s*(?:\d\s?\d|\d)\s*[/\-.]\s*\d{4}\b/g;
-const ID_TRAILING_MARKER_RE = /(?:^|\s)(?:4[ab](?=[\s:.#]|$|EXP\b|ISS\b)|3(?=[\s:.#]|$)|(?:EXP|ISS|DOB|D0B|OOB|CLASS|SEX|HGT|WGT|EYES|END|RESTR?)(?=[\s:.#]|$)).*$/i;
-const ILLINOIS_DL_RE = /\b([A-Z]\d{3}[\s-]+\d{4}[\s-]+\d{4})(?![A-Z0-9-])/i;
+const ID_TRAILING_MARKER_RE = /(?:^|\s)(?:4[ab](?=[\s:.#]|$|EXP\b|ISS\b)|3(?=[\s:.#]|$)|15(?=\s+SEX\b)|9(?=\s+(?:CLASS|END)\b)|12(?=\s+RESTR?\b)|(?:EXP|ISS|DOB|D0B|OOB|CLASS|SEX|HGT|WGT|EYES|END|RESTR?)(?=[\s:.#]|$)).*$/i;
+const ILLINOIS_DL_RE = /\b([A-Z]\d{3}[\s-]+\d{4}[\s-]+\d{4})(?![\s-]?\d|[A-Z0-9-])/i;
+const SPACED_ALPHA_DL_RE = /\b([A-Z]\d{2,4}(?:[\s-]+\d{1,5}){2,4})(?![A-Z0-9-])/i;
+const SPACED_NUM_DL_RE = /\b(\d{2,4}(?:\s+\d{2,4}){1,3})(?![A-Z0-9-])/g;
 const GLUED_4D_RE = /(?:^|[\s|~_\-—–•·.,;:«»"'\\/[\](){}=+*$<>°§])4d(?=[A-Z0-9])(.*)$/i;
+const ID_LABEL_ONLY_RE = /^(?:(?:4d|DLN?|ID|OLN|LIC(?:EN[CS]E)?|DRIVER'?S?|NO|NUM(?:BER)?)\b[\s:.#\-/]*)+$/i;
+const BARE_ID_LABEL_RE = /(?:^|[\s|~_\-—–•·.;:«»"'\\/[\](){}=+*$<>°§])ID\b[\s:.#]*(.*)$/i;
+const BARE_ID_DISALLOWED_PREFIX_RE = /(?:STATE|REAL|PHOTO|FEDERAL|OFFICIAL|VALID|DRIVER'?S?|NON-?DRIVER|CARD|,)\s+ID\b/i;
 
 function stripIdNoise(raw) {
     return String(raw || '')
@@ -172,11 +258,35 @@ function stripIdNoise(raw) {
         .replace(ID_DATE_STRIP_RE, ' ');
 }
 
+function isDisallowedSpacedNumeric(rawGroup) {
+    const normalized = rawGroup.trim().replace(/\s+/g, ' ');
+    // Phone numbers: 555 123 4567 or 555 1234
+    if (/^\d{3} \d{3} \d{4}$/.test(normalized) || /^\d{3} \d{4}$/.test(normalized)) return true;
+    // Dates printed with spaces: MM DD YYYY or YYYY MM DD
+    if (/^(?:0?[1-9]|1[0-2]) (?:0?[1-9]|[12]\d|3[01]) (?:19|20)\d{2}$/.test(normalized)) return true;
+    if (/^(?:19|20)\d{2} (?:0?[1-9]|1[0-2]) (?:0?[1-9]|[12]\d|3[01])$/.test(normalized)) return true;
+    // ZIP+4: 60601 1234
+    if (/^\d{5} \d{4}$/.test(normalized)) return true;
+    return false;
+}
+
 function extractIdToken(raw) {
     const cleaned = stripIdNoise(raw);
+    const spacedAlpha = cleaned.match(SPACED_ALPHA_DL_RE);
+    if (spacedAlpha) {
+        const normalized = spacedAlpha[1].toUpperCase().replace(/[\s-]+/g, '-');
+        const alnumLen = normalized.replace(/-/g, '').length;
+        if (alnumLen >= 8 && alnumLen <= 20) return normalized;
+    }
     const illinois = cleaned.match(ILLINOIS_DL_RE);
     if (illinois) {
         return illinois[1].toUpperCase().replace(/[\s-]+/g, '-');
+    }
+    for (const m of cleaned.matchAll(SPACED_NUM_DL_RE)) {
+        const rawGroup = m[1];
+        if (isDisallowedSpacedNumeric(rawGroup)) continue;
+        const compact = rawGroup.replace(/\s+/g, '');
+        if (compact.length >= 7 && compact.length <= 15) return compact;
     }
     // Five characters minimum. No US licence number is four, and every
     // shorter match is a fragment of something else. Iterate all tokens so a
@@ -187,6 +297,7 @@ function extractIdToken(raw) {
         if (candidate.length < 5) continue;
         if (!/\d/.test(candidate)) continue;
         if (/^(?:19|20)\d{2}$/.test(candidate)) continue;
+        if (/^\d{1,4}(?:ST|ND|RD|TH)$/.test(candidate)) continue;
         if (/^\d{5}(?:-\d{4})?$/.test(candidate)) continue;
         if (/^\d{3}-\d{3}-\d{4}$/.test(candidate) || /^\d{3}-\d{4}$/.test(candidate)) continue;
         if (/^\d{1,2}-\d{1,2}-\d{2,4}$/.test(candidate) || /^\d{4}-\d{1,2}-\d{1,2}$/.test(candidate)) continue;
@@ -200,17 +311,24 @@ function extractIdToken(raw) {
  *
  * Reads off AAMVA and state labels (tolerating multi-line wraps like
  * "4d DLN\nB212-1234-5678", inline trailing fields/dates on the same line,
- * missing whitespace after "4d", and OCR lookalikes like "40"), plus a strict
- * Illinois/Midwest LNNN-NNNN-NNNN standalone fallback when red-ink OCR drops
- * the label completely. Arbitrary bare alphanumeric runs (discriminators,
- * audit numbers, ZIPs, dates, phone numbers) are never accepted.
+ * missing whitespace after "4d", spaced multi-group NY/PA/FL/WI numbers,
+ * and OCR lookalikes like "40"), plus a strict Illinois/Midwest
+ * LNNN-NNNN-NNNN standalone fallback when red-ink OCR drops the label
+ * completely. Arbitrary bare alphanumeric runs (discriminators, audit numbers,
+ * ZIPs, dates, phone numbers, street addresses, or DL CLASS/RESTR lines) are
+ * never accepted.
  */
 export function findIdNumber(lines) {
     const acceptIdCandidate = (val, lineIdx, isNextLine = false) => {
         if (extractIdToken(val)) return true;
         if (isNextLine) return false;
-        if (/\d/.test(stripIdNoise(val))) return false;
-        return lineIdx + 1 < lines.length && Boolean(extractIdToken(lines[lineIdx + 1]));
+        // Only fall through to the next line when the remaining text on this
+        // line is strictly a continuation of the ID label (e.g. "4d DLN"),
+        // never a different sub-field like "DL CLASS D" or "DL RESTR: NONE".
+        if (!ID_LABEL_ONLY_RE.test(String(val || '').trim())) return false;
+        const nextLine = lines[lineIdx + 1];
+        if (!nextLine || STREET_ADDRESS_LINE_RE.test(nextLine)) return false;
+        return Boolean(extractIdToken(nextLine));
     };
 
     const primaryLabels = [
@@ -221,8 +339,10 @@ export function findIdNumber(lines) {
     if (found) {
         const onLine = extractIdToken(found.value);
         if (onLine) return onLine;
-        const wrapped = extractIdToken(lines[found.line + 1]);
-        if (wrapped) return wrapped;
+        if (!found.isNextLine) {
+            const wrapped = extractIdToken(lines[found.line + 1]);
+            if (wrapped) return wrapped;
+        }
     }
 
     // Tolerate missing whitespace right after 4d (e.g. "4dB123-4567-8901").
@@ -233,13 +353,44 @@ export function findIdNumber(lines) {
         if (glued) return glued;
     }
 
-    // OCR lookalike "40" for "4d" at line start.
-    const foundLookalike = valueFor(lines, ['40'], acceptIdCandidate);
+    // Careful "ID" label support (e.g. New York "ID 123 456 789"), refusing
+    // headings like "STATE ID", "REAL ID", "ID CARD", and "BOISE, ID 83702".
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (BARE_ID_DISALLOWED_PREFIX_RE.test(line)) continue;
+        const m = line.match(BARE_ID_LABEL_RE);
+        if (!m) continue;
+        const rest = m[1].trim();
+        if (rest) {
+            if (/^(?:CARD|TYPE|ONLY|CLASS|RESTR?)\b/i.test(rest)) continue;
+            const onLine = extractIdToken(rest);
+            if (onLine) return onLine;
+            continue;
+        }
+        if (i + 1 < lines.length) {
+            const nextLine = lines[i + 1];
+            if (!STREET_ADDRESS_LINE_RE.test(nextLine)) {
+                const wrapped = extractIdToken(nextLine);
+                if (wrapped) return wrapped;
+            }
+        }
+    }
+
+    // OCR lookalike "40" for "4d" at line start — reject street addresses
+    // (e.g. "40 W 123RD ST", "40 OAK AVE") before extracting any token.
+    const acceptLookalike40 = (val, lineIdx, isNextLine = false) => {
+        const sourceLine = lines[lineIdx] || '';
+        if (STREET_ADDRESS_LINE_RE.test(sourceLine) || STREET_ADDRESS_LINE_RE.test(val)) return false;
+        return acceptIdCandidate(val, lineIdx, isNextLine);
+    };
+    const foundLookalike = valueFor(lines, ['40'], acceptLookalike40);
     if (foundLookalike) {
         const onLine = extractIdToken(foundLookalike.value);
         if (onLine) return onLine;
-        const wrapped = extractIdToken(lines[foundLookalike.line + 1]);
-        if (wrapped) return wrapped;
+        if (!foundLookalike.isNextLine) {
+            const wrapped = extractIdToken(lines[foundLookalike.line + 1]);
+            if (wrapped) return wrapped;
+        }
     }
 
     // Standalone Illinois / Midwest LNNN-NNNN-NNNN (or spaced) fallback when
@@ -289,8 +440,16 @@ function cleanAddressLine(value) {
     return cleaned.length >= 4 && /\d/.test(cleaned) && /[A-Za-z]{2,}/.test(cleaned) ? cleaned : '';
 }
 
+const ADDRESS_DATE_FRAGMENT_RE = /^(?:[/\-.]\s*\d{1,2}\s*[/\-.]\s*\d{2,4}|\d{1,2}\s*[/\-.]\s*(?:19|20)\d{2})\b/;
+
+function isPlausibleAddressLine(value) {
+    const raw = String(value || '').trim();
+    if (!raw || ADDRESS_DATE_FRAGMENT_RE.test(raw) || faceDate(raw)) return false;
+    return Boolean(cleanAddressLine(raw));
+}
+
 function findAddress(lines) {
-    const streetRaw = valueFor(lines, ['8', 'ADDR', 'ADDRESS'])?.value || '';
+    const streetRaw = valueFor(lines, ['8', 'ADDR', 'ADDRESS'], isPlausibleAddressLine)?.value || '';
     const street = cleanAddressLine(streetRaw);
     let city = '';
     let state = '';
@@ -350,7 +509,7 @@ export function parseLicenceFace(text) {
     const issued = dateFor(lines, ['4a', 'ISS', 'ISSUED', 'ISSUE DATE']);
     const idNumber = findIdNumber(lines);
     const addr = findAddress(lines);
-    const state = findState(lines) || addr.state;
+    const state = addr.state || findState(lines);
 
     const upper = lines.map((l) => l.toUpperCase()).join(' ');
     const isIdCard = /\bIDENTIFICATION CARD\b/.test(upper) && !/\bDRIVER'?S? LICENSE\b/.test(upper);
@@ -394,10 +553,10 @@ export function parseLicenceFace(text) {
 export function looksLikeLicenceFace(text) {
     const lines = toLines(text);
     if (lines.length < 2) return false;
-    const upper = lines.join(' ').toUpperCase();
-    if (/\bDRIVER'?S? LICENSE\b|\bIDENTIFICATION CARD\b|\bDRIVER LICENSE\b/.test(upper)) return true;
+    const upper = lines.join('\n').toUpperCase();
+    if (/\bDRIVER'?S? LICEN[CS]E\b|\bIDENTIFICATION CARD\b|\bDRIVER LICEN[CS]E\b/.test(upper)) return true;
     // Or the AAMVA face labels, which no other document prints together.
-    const labels = [/\bDOB\b/, /\bEXP\b/, /\bDLN\b/, /^\s*4d\b/m, /^\s*4b\b/m];
+    const labels = [/\bDOB\b/, /\bEXP\b/, /\bDLN\b/, /(?:^|\s)4D\b/im, /(?:^|\s)4B\b/im];
     return labels.filter((re) => re.test(upper)).length >= 2;
 }
 

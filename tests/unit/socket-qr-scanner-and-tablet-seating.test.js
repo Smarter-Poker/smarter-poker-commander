@@ -255,7 +255,8 @@ describe('3. Full-Suite Operational QR Wiring Contracts', () => {
 
   it('Waitlist Desk, Comps, Time Billing, TD Desk, High Hands, Staff, and Settings Diagnostics are all wired cleanly', () => {
     expect(read('pages/commander/waitlist/desk.js')).toContain('WaitlistQrActionBar');
-    expect(read('pages/commander/comps.js')).toContain('CompQuickRedeemBar');
+    expect(read('src/components/commander/comps/tabs/CompsIssueTab.jsx')).toContain('CompQuickRedeemBar');
+    expect(read('src/components/commander/comps/tabs/CompsRedeemTab.jsx')).toContain('CompQuickRedeemBar');
     expect(read('pages/commander/time-billing.js')).toContain('TimeScanActionBar');
     expect(read('pages/commander/td/[tournamentId]/index.js')).toContain('TdQrActionBar');
     expect(read('pages/commander/high-hands.js')).toContain('HARDWARE_SCAN_EVENT');
@@ -425,6 +426,7 @@ describe('4. Paired Table Tablet Auth & 1-Tap Transfer Enforcement on POST /api/
           }
           return { data: null, error: null };
         },
+        then: (resolve, reject) => Promise.resolve({ data: [], error: null }).then(resolve, reject),
       };
       return chain;
     };
@@ -434,6 +436,14 @@ describe('4. Paired Table Tablet Auth & 1-Tap Transfer Enforcement on POST /api/
     }));
     vi.doMock('../../src/lib/supabaseServerClient', () => ({
       createClient: () => ({ from: makeChain, rpc: rpcSpy }),
+    }));
+    vi.doMock('../../src/lib/commander/deviceCredential', () => ({
+      DEVICE_CREDENTIAL_HEADER: 'x-device-credential',
+      resolveFloorCaller: vi.fn(async () => ({
+        kind: 'staff',
+        venue_id: 1996,
+        staff: { id: 'staff-1', venue_id: 1996, role: 'floor' },
+      })),
     }));
     vi.doMock('../../src/lib/commander/auth', () => ({
       guardStaff: vi.fn(async () => ({ id: 'staff-1', venue_id: 1996, role: 'floor' })),
@@ -448,7 +458,7 @@ describe('4. Paired Table Tablet Auth & 1-Tap Transfer Enforcement on POST /api/
           first_name: 'Devon',
           last_name: 'Cross',
           membership_status: 'active',
-          time_balance_minutes: 60,
+          time_balance_minutes: 0,
           photo_url: 'https://example.com/devon.jpg',
         },
       })),

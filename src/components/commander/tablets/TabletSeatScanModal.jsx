@@ -295,6 +295,9 @@ export default function TabletSeatScanModal({
         playerName,
         photoUrl: d.photo_url || null,
         seatNumber: seatNum,
+        mode: d.mode || 'cash',
+        action: d.action || null,
+        currentChips: d.current_chips ?? null,
         timeMinutes: d.time_allocated_minutes ?? d.time_minutes ?? null,
         subtitle: d.moved
           ? `Moved From Table ${d.from_table} Seat ${d.from_seat} To Table ${tableNumber} Seat ${seatNum}`
@@ -302,6 +305,7 @@ export default function TabletSeatScanModal({
       });
       setManualCode('');
       broadcastChange('tables');
+      if (d.mode === 'tournament') broadcastChange('tournaments');
       broadcastChange('members');
       onSeated?.(d);
 
@@ -661,13 +665,18 @@ export default function TabletSeatScanModal({
           )}
           <div>
             <p className="text-base font-bold text-[#F2F7FF]">
-              {seatedBanner.isDealer ? `${seatedBanner.playerName} Signed In` : `${seatedBanner.playerName} Seated`}
+              {seatedBanner.isDealer
+                ? `${seatedBanner.playerName} Signed In`
+                : seatedBanner.mode === 'tournament'
+                  ? `${seatedBanner.playerName} Registered & Verified`
+                  : `${seatedBanner.playerName} Seated`}
             </p>
             <p className="text-xs text-[#BDD0E2]">
               {seatedBanner.subtitle || (
                 <>
                   Table {tableNumber}{seatedBanner.seatNumber ? ` · Seat ${seatedBanner.seatNumber}` : ''}
-                  {seatedBanner.timeMinutes ? ` · ${seatedBanner.timeMinutes} Min` : ''}
+                  {seatedBanner.currentChips ? ` · ${Number(seatedBanner.currentChips).toLocaleString()} Chips` : ''}
+                  {!seatedBanner.currentChips && seatedBanner.timeMinutes ? ` · ${seatedBanner.timeMinutes} Min` : ''}
                 </>
               )}
             </p>

@@ -6,7 +6,12 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
-import { resolveFloorCaller, DEVICE_CREDENTIAL_HEADER } from '../../../../src/lib/commander/deviceCredential';
+import {
+  resolveFloorCaller,
+  DEVICE_CREDENTIAL_HEADER,
+  extractPairingId,
+  revokeSingleDeviceCredential,
+} from '../../../../src/lib/commander/deviceCredential';
 import { denyUnlessRole, DISPLAY_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { cleanDeviceType, cleanDisplayMode, cleanRotationScreens, cleanDeviceName } from '../../../../src/lib/commander/displayRegistration';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
@@ -42,12 +47,34 @@ export default async function handler(req, res) {
 
     // Paired wall TVs without a staff login read their own room-scoped config
     // using their signed floor device credential (x-device-credential).
+    // Bound strictly to their own device_id so one TV cannot read another TV.
     if (req.method === 'GET' && !req.headers['x-staff-session'] && req.headers[DEVICE_CREDENTIAL_HEADER]) {
       const caller = await resolveFloorCaller(req, getSupabase());
       if (caller.kind === 'error') {
         return res.status(caller.error.status).json({ success: false, error: caller.error });
       }
       if (caller.kind === 'device') {
+        const cleanReqDeviceId = String(deviceId || '').trim();
+        if (
+          caller.device.kind === 'tablet' &&
+          cleanReqDeviceId !== `tablet-${caller.venue_id}-table-${caller.device.table_number}`
+        ) {
+          return res.status(403).json({
+            success: false,
+            error: { code: 'WRONG_DEVICE', message: 'This Device Can Only Read Its Own Config' },
+          });
+        }
+        if (
+          caller.device.kind === 'kiosk' &&
+          typeof caller.device.pairing_id === 'string' &&
+          caller.device.pairing_id.startsWith('tv-') &&
+          cleanReqDeviceId !== caller.device.pairing_id
+        ) {
+          return res.status(403).json({
+            success: false,
+            error: { code: 'WRONG_DEVICE', message: 'This Wall TV Can Only Read Its Own Config' },
+          });
+        }
         const _deviceCaller = { venue_id: caller.venue_id, role: 'device', device: caller.device };
         return handleGet(req, res, deviceId, _deviceCaller);
       }
@@ -124,7 +151,12 @@ async function handleGet(req, res, deviceId, staff) {
     const timeZone = await fetchVenueTimeZone(getSupabase(), display.venue_id);
     return res.status(200).json({
       success: true,
-      data: { display: effectiveDisplay(display, new Date(), timeZone) }
+      data: {
+        display: {
+          ...effectiveDisplay(display, new Date(), timeZone),
+          time_zone: timeZone,
+        },
+      },
     });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
@@ -280,7 +312,13 @@ async function handlePatch(req, res, deviceId, staff) {
     if (body.orientation !== undefined) {
       const orient = String(body.orientation || '').trim().toLowerCase();
       if (!TV_ORIENTATIONS.includes(orient)) return bad('Orientation Must Be Landscape Or Portrait');
-      nextConfig = { ...(nextConfig || baseConfig), orientation: orient };
+      nextConfig = {
+        ...(nextConfig || baseConfig),
+        orientation: orient,
+        // Switching explicitly to landscape clears any prior 90/270 software rotation
+        // unless the same request explicitly passes a rotation_deg.
+        ...(orient === 'landscape' && body.rotation_deg === undefined ? { rotation_deg: 0 } : {}),
+      };
     }
     if (body.rotation_deg !== undefined) {
       const rot = Number(body.rotation_deg);
@@ -288,7 +326,9 @@ async function handlePatch(req, res, deviceId, staff) {
       nextConfig = {
         ...(nextConfig || baseConfig),
         rotation_deg: rot,
-        ...(rot === 90 || rot === 270 ? { orientation: 'portrait' } : {}),
+        // Keep orientation synchronized in both directions so switching 90/270 -> 0
+        // restores landscape instead of leaving the TV trapped in portrait layout.
+        ...(body.orientation === undefined ? { orientation: (rot === 90 || rot === 270) ? 'portrait' : 'landscape' } : {}),
       };
     }
     if (body.overscan_pct !== undefined) {
@@ -447,6 +487,17 @@ async function handleDelete(req, res, deviceId, staff) {
       .eq('venue_id', existing.venue_id);
 
     if (error) throw error;
+
+    // Immediately revoke any floor device credential issued for this wall TV so
+    // an unpaired Fire TV Stick cannot continue reading room configs or heartbeating.
+    if (extractPairingId(String(deviceId || ''))) {
+      const revoked = await revokeSingleDeviceCredential(getSupabase(), existing.venue_id, String(deviceId), {
+        updatedBy: staff?.id || null,
+      });
+      if (revoked?.error) {
+        console.warn('[displays/config] Failed to revoke deleted TV credential:', revoked.error?.message || revoked.error);
+      }
+    }
 
     return res.status(200).json({
       success: true,

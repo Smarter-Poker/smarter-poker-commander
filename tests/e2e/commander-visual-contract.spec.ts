@@ -39,6 +39,7 @@ const AUDIT_SHOTS_DIR = process.env.AUDIT_SHOTS_DIR || '';
 // Routes that intentionally omit the global header (display/TV-connected screens
 // per PR #452 / isDisplayOrTvRoute in pages/_app.js, plus chroma overlays).
 const NO_GLOBAL_HEADER_ROUTES = new Set([
+  '/commander/kiosk',
   '/commander/lobby',
   '/commander/player/[tableNumber]',
   '/commander/tablet/[tableNumber]',
@@ -120,6 +121,9 @@ async function seedMockStaffAndApis(page: Page) {
     }));
     // Suppress the 2s delayed club-page setup reminder using CommanderLayout's exact dismissal key
     localStorage.setItem('club_page_popup_dismissed', new Date().toISOString());
+    // Prevent /commander/login from redirecting out to live https://smarter.poker/commander/login?bridge=1
+    // during local visual-contract runs (same loop-breaker used by login-bridge/pin-gate/cobalt-dashboard specs).
+    sessionStorage.setItem('commander_auto_bridge_ts', String(Date.now()));
   });
 
   // Fulfill external Supabase traffic deterministically so offline/mock audits never stall

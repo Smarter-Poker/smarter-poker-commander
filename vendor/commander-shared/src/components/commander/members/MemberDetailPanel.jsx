@@ -100,6 +100,29 @@ function formatDateOfBirth(value) {
     return parsed.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
 }
 
+function buildEditForm(source) {
+    if (!source) return {};
+    const addr = source.address || {};
+    return {
+        first_name: source.first_name || '',
+        last_name: source.last_name || '',
+        email: source.email || '',
+        phone: source.phone || '',
+        date_of_birth: toDateInputValue(source.date_of_birth),
+        id_type: source.id_type || 'drivers_license',
+        id_number: source.id_number || '',
+        id_state: source.id_state || '',
+        id_expiry: toDateInputValue(source.id_expiry),
+        address_street: addr.street || '',
+        address_city: addr.city || '',
+        address_state: addr.state || '',
+        address_zip: addr.zip || '',
+        membership_tier: source.membership_tier || 'daily',
+        membership_status: source.membership_status || 'active',
+        notes: source.notes || '',
+    };
+}
+
 // Defined at module scope so React never remounts inputs on every keystroke
 function Field({ label, children }) {
     return (
@@ -110,7 +133,14 @@ function Field({ label, children }) {
     );
 }
 
-export default function MemberDetailPanel({ member, venueName, onClose, onUpdate }) {
+export default function MemberDetailPanel({
+    member,
+    venueName,
+    onClose,
+    onUpdate,
+    onPrepareIdCapture,
+    onReleaseFaceReader,
+}) {
     const [fullMember, setFullMember] = useState(member || null);
     const [detailLoaded, setDetailLoaded] = useState(false);
     const [editing, setEditing] = useState(false);
@@ -136,6 +166,11 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
     const [showIdCapture, setShowIdCapture] = useState(false);
     const frontIdCanvasRef = useRef(null);
     const backIdCanvasRef = useRef(null);
+    const mountedRef = useRef(true);
+    const memberRef = useRef(member);
+    memberRef.current = member;
+    const prevMemberIdRef = useRef(undefined);
+    const memberId = member?.id || null;
 
     const collapseIdImageCanvases = useCallback(() => {
         collapseCanvas(frontIdCanvasRef.current);
@@ -145,33 +180,44 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
 
     // Always collapse ID image canvases on unmount.
     useEffect(() => {
+        mountedRef.current = true;
         return () => {
+            mountedRef.current = false;
             collapseCanvas(frontIdCanvasRef.current);
             collapseCanvas(backIdCanvasRef.current);
         };
     }, []);
 
-    // Hydrate full member detail (list endpoint strips date_of_birth and id_number)
+    // Hydrate full member detail (list endpoint strips date_of_birth and id_number).
+    // Full UI reset ONLY runs when member?.id actually changes, never on same-member
+    // prop updates (onUpdate / SWR focus revalidation).
     useEffect(() => {
-        setFullMember(member || null);
-        setDetailLoaded(false);
-        setEditing(false);
-        setShowIdImages(false);
-        setShowIdCapture(false);
-        setIdImagesError('');
-        setIdImagesNotice('');
-        collapseIdImageCanvases();
-        if (!member?.id) return;
+        const currentProp = memberRef.current || null;
+        const idChanged = prevMemberIdRef.current !== memberId;
+        prevMemberIdRef.current = memberId;
+
+        if (idChanged) {
+            setFullMember(currentProp);
+            setEditForm(buildEditForm(currentProp));
+            setDetailLoaded(false);
+            setEditing(false);
+            setShowIdImages(false);
+            setShowIdCapture(false);
+            setIdImagesError('');
+            setIdImagesNotice('');
+            collapseIdImageCanvases();
+        }
+        if (!memberId) return undefined;
 
         const controller = new AbortController();
         let active = true;
-        commanderFetch(`/api/commander/members/${encodeURIComponent(member.id)}`, { signal: controller.signal })
+        commanderFetch(`/api/commander/members/${encodeURIComponent(memberId)}`, { signal: controller.signal })
             .then(async (res) => {
                 const json = await res.json().catch(() => null);
                 if (!active || !res.ok || !json?.success) return;
                 const detailed = apiData(json).member;
                 if (detailed) {
-                    setFullMember(prev => (prev ? { ...prev, ...detailed } : detailed));
+                    setFullMember((prev) => (prev && prev.id === detailed.id ? { ...prev, ...detailed } : detailed));
                     setDetailLoaded(true);
                 }
             })
@@ -185,7 +231,27 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
             active = false;
             controller.abort();
         };
-    }, [member, collapseIdImageCanvases]);
+    }, [memberId, collapseIdImageCanvases]);
+
+    // Merge parent updates for the SAME member without resetting open viewers, notices, or edit state.
+    useEffect(() => {
+        if (!member || !member.id || prevMemberIdRef.current !== member.id) return;
+        setFullMember((prev) => {
+            if (!prev || prev.id !== member.id) return member;
+            const next = { ...prev };
+            for (const [key, val] of Object.entries(member)) {
+                if (val !== undefined) next[key] = val;
+            }
+            return next;
+        });
+    }, [member]);
+
+    // Keep editForm synchronized with latest hydrated/updated member data when not actively editing.
+    useEffect(() => {
+        if (!editing && fullMember) {
+            setEditForm(buildEditForm(fullMember));
+        }
+    }, [fullMember, editing]);
 
     const activeMemberId = (fullMember || member)?.id || null;
     const activeFrontPath = (fullMember || member)?.id_front_storage_path || null;
@@ -291,45 +357,138 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
         onClose();
     }, [collapseIdImageCanvases, onClose]);
 
-    const handleIdCaptureComplete = useCallback(async ({ idImages }) => {
+    const handleOpenIdCapture = useCallback(() => {
+        setIdImagesError('');
+        setIdImagesNotice('');
+        if (typeof onPrepareIdCapture === 'function') {
+            Promise.resolve()
+                .then(() => onPrepareIdCapture())
+                .catch(() => {})
+                .finally(() => {
+                    if (mountedRef.current) setShowIdCapture(true);
+                });
+            return;
+        }
+        setShowIdCapture(true);
+    }, [onPrepareIdCapture]);
+
+    const handleIdCaptureComplete = useCallback(async ({ fields = null, idImages = null, portraitPhotoUrl = null } = {}) => {
         const current = fullMember || member;
         if (!current?.id) return;
-        if (!idImages || (!idImages.front && !idImages.back)) {
+        const hasImages = Boolean(idImages && (idImages.front || idImages.back));
+        const decodedFields = isPlainObject(fields) ? fields : {};
+        const validPortrait = typeof portraitPhotoUrl === 'string' && portraitPhotoUrl.trim()
+            ? portraitPhotoUrl.trim()
+            : '';
+
+        // Populate only missing member identity fields; never overwrite existing non-empty values.
+        const missingPatch = {};
+        if (!sanitizeOptionalText(current.id_number)) {
+            const nextIdNumber = sanitizeOptionalText(decodedFields.id_number);
+            if (nextIdNumber) missingPatch.id_number = nextIdNumber;
+        }
+        if (!sanitizeDateField(current.date_of_birth)) {
+            const nextDob = sanitizeDateField(decodedFields.date_of_birth);
+            if (nextDob) missingPatch.date_of_birth = nextDob;
+        }
+        if (!sanitizeOptionalText(current.id_state)) {
+            const nextIdState = sanitizeOptionalText(decodedFields.id_state);
+            if (nextIdState) missingPatch.id_state = nextIdState;
+        }
+        if (!sanitizeDateField(current.id_expiry)) {
+            const nextExpiry = sanitizeDateField(decodedFields.id_expiry);
+            if (nextExpiry) missingPatch.id_expiry = nextExpiry;
+        }
+        if (!sanitizeOptionalText(current.photo_url) && validPortrait) {
+            missingPatch.photo_url = validPortrait;
+        }
+        const hasMissingPatch = Object.keys(missingPatch).length > 0;
+
+        if (!hasImages && !hasMissingPatch) {
             setIdImagesError('No ID Images Were Captured. Please Try Again.');
             return;
         }
+
         setUploadingIdImages(true);
         setIdImagesError('');
         setIdImagesNotice('');
         try {
-            const res = await commanderFetch(
-                `/api/commander/members/${encodeURIComponent(current.id)}/id-images`,
-                {
-                    method: 'POST',
-                    body: JSON.stringify(idImages),
-                },
-            );
-            const json = await res.json().catch(() => null);
-            if (!res.ok || !json?.success) {
-                setIdImagesError(extractError(json, `Failed To Save Club ID Images (${res.status})`));
-                return;
+            let merged = { ...current };
+            let savedImages = false;
+            let savedDetails = false;
+            let detailsWarning = '';
+
+            if (hasImages) {
+                const res = await commanderFetch(
+                    `/api/commander/members/${encodeURIComponent(current.id)}/id-images`,
+                    {
+                        method: 'POST',
+                        body: JSON.stringify(idImages),
+                    },
+                );
+                const json = await res.json().catch(() => null);
+                if (!res.ok || !json?.success) {
+                    setIdImagesError(extractError(json, `Failed To Save Club ID Images (${res.status})`));
+                    return;
+                }
+                const payload = apiData(json);
+                const metaSource = isPlainObject(payload.member) ? payload.member : payload;
+                if (metaSource.id_front_storage_path !== undefined) {
+                    merged.id_front_storage_path = metaSource.id_front_storage_path;
+                }
+                if (metaSource.id_back_storage_path !== undefined) {
+                    merged.id_back_storage_path = metaSource.id_back_storage_path;
+                }
+                if (metaSource.id_images_captured_at !== undefined) {
+                    merged.id_images_captured_at = metaSource.id_images_captured_at;
+                }
+                savedImages = true;
             }
-            const payload = apiData(json);
-            const metaSource = isPlainObject(payload.member) ? payload.member : payload;
-            const merged = { ...current };
-            if (metaSource.id_front_storage_path !== undefined) {
-                merged.id_front_storage_path = metaSource.id_front_storage_path;
+
+            if (hasMissingPatch) {
+                const putRes = await commanderFetch(
+                    `/api/commander/members/${encodeURIComponent(current.id)}`,
+                    {
+                        method: 'PUT',
+                        body: JSON.stringify(missingPatch),
+                    },
+                );
+                const putJson = await putRes.json().catch(() => null);
+                if (putRes.ok && putJson?.success) {
+                    const updatedMember = apiData(putJson).member;
+                    if (isPlainObject(updatedMember)) {
+                        for (const [k, v] of Object.entries(updatedMember)) {
+                            if (v !== undefined) merged[k] = v;
+                        }
+                    } else {
+                        merged = { ...merged, ...missingPatch };
+                    }
+                    if (missingPatch.photo_url && !merged.effective_photo_url) {
+                        merged.effective_photo_url = merged.photo_url || missingPatch.photo_url;
+                    }
+                    savedDetails = true;
+                } else {
+                    const putErr = extractError(putJson, `Failed To Update Member Details (${putRes.status})`);
+                    if (!savedImages) {
+                        setIdImagesError(putErr);
+                        return;
+                    }
+                    detailsWarning = putErr;
+                }
             }
-            if (metaSource.id_back_storage_path !== undefined) {
-                merged.id_back_storage_path = metaSource.id_back_storage_path;
-            }
-            if (metaSource.id_images_captured_at !== undefined) {
-                merged.id_images_captured_at = metaSource.id_images_captured_at;
-            }
+
             setFullMember(merged);
             if (onUpdate) onUpdate(merged);
-            setIdImagesNotice('Club ID Images Saved Privately.');
-            if (showIdImages) {
+            if (detailsWarning) {
+                setIdImagesError(`Club ID Images Saved, But Missing Details Could Not Be Updated (${detailsWarning}).`);
+            } else if (savedImages && savedDetails) {
+                setIdImagesNotice('Club ID Images And Missing ID Details Saved Privately.');
+            } else if (savedImages) {
+                setIdImagesNotice('Club ID Images Saved Privately.');
+            } else if (savedDetails) {
+                setIdImagesNotice('Missing ID Details Saved.');
+            }
+            if (savedImages && showIdImages) {
                 setIdImagesReloadKey((k) => k + 1);
             }
         } catch (err) {
@@ -355,25 +514,7 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
     const startEdit = () => {
         collapseIdImageCanvases();
         setShowIdImages(false);
-        const addr = activeMember.address || {};
-        setEditForm({
-            first_name: activeMember.first_name || '',
-            last_name: activeMember.last_name || '',
-            email: activeMember.email || '',
-            phone: activeMember.phone || '',
-            date_of_birth: toDateInputValue(activeMember.date_of_birth),
-            id_type: activeMember.id_type || 'drivers_license',
-            id_number: activeMember.id_number || '',
-            id_state: activeMember.id_state || '',
-            id_expiry: toDateInputValue(activeMember.id_expiry),
-            address_street: addr.street || '',
-            address_city: addr.city || '',
-            address_state: addr.state || '',
-            address_zip: addr.zip || '',
-            membership_tier: activeMember.membership_tier || 'daily',
-            membership_status: activeMember.membership_status || 'active',
-            notes: activeMember.notes || '',
-        });
+        setEditForm(buildEditForm(activeMember));
         setEditing(true);
     };
 
@@ -740,11 +881,7 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
                                         <button
                                             type="button"
                                             disabled={uploadingIdImages}
-                                            onClick={() => {
-                                                setIdImagesError('');
-                                                setIdImagesNotice('');
-                                                setShowIdCapture(true);
-                                            }}
+                                            onClick={handleOpenIdCapture}
                                             className="flex-1 py-2 px-3 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
                                         >
                                             {uploadingIdImages
@@ -908,6 +1045,7 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
                 isOpen={showIdCapture}
                 onClose={() => setShowIdCapture(false)}
                 onComplete={handleIdCaptureComplete}
+                onReleaseFaceReader={onReleaseFaceReader}
             />
         </div>
     );

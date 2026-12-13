@@ -45,6 +45,7 @@ export const EXCLUDED_ROUTES = {
   '/commander/admin/pin-entry': 'The Admin PIN Gate, Asserted As The Gate Of Every Admin Route',
   '/commander/check-in/[code]': 'Public Player Check-In By QR Code',
   '/commander/my-promos': 'Authenticated Player Promos, Comps & Rewards Portal, Not A Staff Page',
+  '/commander/verify-receipt': 'Public Player And Regulator Receipt Verification Page, Not A Staff Page',
   '/commander/waitlist/status/[id]': 'Public Player Waitlist Status On The Player Phone',
   '/commander/kiosk': 'Lobby Kiosk Device With Its Own Device Materials',
   '/commander/lobby': 'Full-Screen Lobby TV Display',
@@ -98,6 +99,7 @@ export const SATIN_DIALOG_IDS = {
   'floor-quick-jump': 'src/components/commander/floor/FloorQuickJumpBar.jsx',
   'seat-waitlist-bridge': 'src/components/commander/tables/SeatWaitlistBridgeModal.jsx',
   'table-directive-modal': 'src/components/commander/tablets/TableDirectiveModal.jsx',
+  'tablet-qr-seat': 'src/components/commander/tablets/TabletQrSeatModal.jsx',
   'stream-configure': 'src/components/commander/streaming/StreamConfigureModal.jsx',
   'churn-winback-offer': 'src/components/commander/churn/WinBackOfferDialog.jsx',
   'add-member-modal': 'src/components/commander/members/AddMemberModal.jsx',
@@ -137,6 +139,10 @@ export const SATIN_DIALOG_IDS = {
   'schedule-broadcast': 'pages/commander/schedule.js',
   'cashier-seat-and-tournament': 'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx',
   'tablet-seat-scan-modal': 'src/components/commander/tablets/TabletSeatScanModal.jsx',
+  'print-queue-alert-drawer': 'src/components/commander/shared/PrintQueueAlertDrawer.jsx',
+  'comps-pin-authorize': 'src/components/commander/comps/tabs/CompsModals.jsx',
+  'comps-rate-editor': 'src/components/commander/comps/tabs/CompsModals.jsx',
+  'high-hands-record-modal': 'src/components/commander/high-hands/HighHandsPayoutModal.jsx',
 };
 
 /**
@@ -150,7 +156,7 @@ export const LEGACY_POPUPS = [
   { id: 'page-displays-announcements', file: 'pages/commander/displays/announcements.js', count: 1 },
   { id: 'page-floor-calls', file: 'pages/commander/floor-calls.js', count: 2 },
   { id: 'page-index', file: 'pages/commander/index.js', count: 1 },
-  { id: 'page-kiosk', file: 'pages/commander/kiosk.js', count: 2 },
+  { id: 'page-kiosk', file: 'pages/commander/kiosk.js', count: 1 },
   { id: 'page-notifications', file: 'pages/commander/notifications.js', count: 2 },
   { id: 'page-player-table-number', file: 'pages/commander/player/[tableNumber].js', count: 3 },
   { id: 'page-poker-room', file: 'pages/commander/poker-room.js', count: 1 },
