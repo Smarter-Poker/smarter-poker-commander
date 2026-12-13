@@ -256,7 +256,7 @@ export async function processInbound({ supabase, venueId, fromPhone, bodyText })
           (m) => normalizeSmsPhone(m.phone) === fromPhone
         );
         if (matchedMember) {
-          
+
           const fullName = `${matchedMember.first_name || ''} ${matchedMember.last_name || ''}`.trim();
           resolvedPlayerName = resolvedPlayerName || fullName;
         }

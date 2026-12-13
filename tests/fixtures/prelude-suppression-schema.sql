@@ -141,4 +141,3 @@ BEGIN
 END $function$
 ;
 CREATE TRIGGER canonical_sms_refusal BEFORE INSERT OR UPDATE ON public.sms_delivery_receipts FOR EACH ROW EXECUTE FUNCTION public.fn_sms_receipt_suppresses_refused_number();
-
