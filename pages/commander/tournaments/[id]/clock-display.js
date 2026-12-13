@@ -1871,7 +1871,7 @@ const S = {
   loading: { minHeight: 'var(--commander-public-viewport, 100vh)', background: '#0D192E', display: 'flex', alignItems: 'center', justifyContent: 'center' },
   container: {
     width: '100%', maxWidth: '100%', boxSizing: 'border-box',
-    height: 'var(--commander-public-viewport, 100vh)', maxHeight: 'var(--commander-public-viewport, 100vh)', fontFamily: "'CommanderTvTabular', 'Inter', -apple-system, 'Segoe UI', sans-serif", color: '#FFFFFF',
+    height: 'var(--commander-public-viewport, 100vh)', maxHeight: 'var(--commander-public-viewport, 100vh)', fontFamily: "var(--font-inter), 'Segoe UI', sans-serif", color: '#FFFFFF',
     display: 'flex', flexDirection: 'column', userSelect: 'none', position: 'relative',
     overflow: 'hidden', transition: 'transform 0.5s ease', fontFeatureSettings: "'zero' 0",
     overscrollBehavior: 'none',

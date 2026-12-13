@@ -411,7 +411,7 @@ test('Connect / Cast QR on an existing TV survives parent fetchData refreshes wi
 
   const page = await staffContext.newPage();
   await page.goto(`${origin}/commander/displays`);
-  await expect(page.getByText('Lobby Main TV', { exact: true })).toBeVisible({ timeout: 30000 });
+  await expect(page.getByText('Lobby Main TV', { exact: true }).first()).toBeVisible({ timeout: 30000 });
 
   // Open Connect / Cast panel for the existing TV and generate a 1-time QR (triggers parent fetchData!)
   await page.getByRole('button', { name: /Connect Or Cast Lobby Main TV/i }).click();
