@@ -1,3 +1,4 @@
+-- @live-proof: EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'commander_freerolls' AND column_name = 'settings')
 -- Club Commander Free Rolls Full Suite (2026-12-13)
 -- Purely additive schema upgrade per explicit owner direction (2026-12-13):
 --   1. Adds template tracking, explicit qualification window dates, and full
@@ -13,6 +14,9 @@
 --      seat_priority columns on public.commander_freeroll_qualifications.
 --   4. Updates public.commander_freeroll_mark_attendance so points-qualified
 --      freerolls support full staff registration and check-in workflow.
+
+BEGIN;
+SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE public.commander_freerolls
   ADD COLUMN IF NOT EXISTS template_id text,
@@ -89,3 +93,5 @@ END
 $$;
 REVOKE ALL ON FUNCTION public.commander_freeroll_mark_attendance(integer,uuid,uuid,text) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.commander_freeroll_mark_attendance(integer,uuid,uuid,text) TO service_role;
+
+COMMIT;
