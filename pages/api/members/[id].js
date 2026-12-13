@@ -25,7 +25,7 @@ import {
 
 const { guardStaff } = commanderAuth;
 const PROTECTED_STATUSES = new Set(['banned', 'self_excluded']);
-const COMPLIANCE_NOTE_TAG_RE = /\[(?:SELF_EXCLUSION|LAWFUL-ERASURE-TOMBSTONE):[^\]]+\]/gi;
+const COMPLIANCE_NOTE_TAG_RE = /\[(?:SELF_EXCLUSION|LAWFUL-ERASURE-TOMBSTONE|REVOKED_QR):[^\]]+\]/gi;
 
 function isLawfullyErasedMember(member) {
   if (!member || typeof member !== 'object') return false;

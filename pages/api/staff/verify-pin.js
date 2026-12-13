@@ -33,6 +33,11 @@ import {
 } from '../../../src/lib/commander/auth';
 import { OVERRIDE_TTL_MS } from '../../../src/lib/commander/staffOverride';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
+import {
+  assertCardMatchesVenue,
+  escapeIlikeExact,
+  parseScanPayload,
+} from '../../../src/lib/commander/memberQrLookup';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { redactErrorForLog } from '../../../src/lib/commander/logRedaction';
@@ -178,22 +183,34 @@ export default async function handler(req, res) {
 
     try {
       const body = req.body && typeof req.body === 'object' ? req.body : {};
-      const { venue_id, pin_code } = body;
-      // 'override': a manager PIN typed at a lower-role terminal to open one
-      // page. The session it returns is signed to expire OVERRIDE_TTL_MS from
-      // now (session_ts is inside the HMAC, so it cannot be extended).
+      const { venue_id, pin_code, qr_code } = body;
+      // 'override': a manager PIN (or supervisor badge QR from an active staff session)
+      // used at a lower-role terminal to authorize one action/page. The session it
+      // returns is signed to expire OVERRIDE_TTL_MS from now.
       const isOverride = body.purpose === 'override';
-      if (!venue_id || !pin_code) {
+      const hasBadgeQr = Boolean(qr_code && typeof qr_code === 'string' && qr_code.trim());
+      if (!venue_id || (!pin_code && !hasBadgeQr)) {
         return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Venue ID And PIN Code Are Required' } });
       }
 
       // A venue id is a short token. Anything else cannot name a room and
       // gets the same answer as a wrong PIN, without creating counter rows.
-      if (!VENUE_ID_RE.test(String(venue_id)) || String(pin_code).length > 32) {
+      if (!VENUE_ID_RE.test(String(venue_id)) || (!hasBadgeQr && String(pin_code).length > 32)) {
         return res.status(200).json(INVALID_ANSWER);
       }
 
       const caller = await classifyCaller(req, String(venue_id));
+      // Fail-closed: Supervisor Badge QR override is ONLY allowed from an already
+      // authenticated staff terminal requesting a short-lived override session.
+      if (hasBadgeQr && (!isOverride || caller.kind !== 'staff')) {
+        return res.status(403).json({
+          success: false,
+          error: {
+            code: 'STAFF_SESSION_REQUIRED',
+            message: 'Supervisor Badge QR Override Requires An Active Staff Terminal Session',
+          },
+        });
+      }
       const budget = budgetFor(caller, String(venue_id));
 
       const key = getKey(req, venue_id);
@@ -223,26 +240,45 @@ export default async function handler(req, res) {
         });
       }
 
-      // 2026-08-07 security fix: this compared the PLAINTEXT `pin_code` column.
-      // PINs are now bcrypt-hashed into commander_staff.pin_hash (a BEFORE
-      // INSERT/UPDATE trigger keeps future writes hashed). fn_verify_staff_pin
-      // matches the hash and falls back to the legacy plaintext column for any
-      // row not yet hashed, so no staff member can be locked out mid-migration.
-      const { data: staffId, error: rpcError } = await getSupabase()
-        .rpc('fn_verify_staff_pin', { p_venue_id: String(venue_id), p_pin: String(pin_code) });
-
       let staff = null;
-      let error = rpcError;
+      let error = null;
 
-      if (!rpcError && staffId) {
-        const { data: staffRow, error: rowError } = await getSupabase()
+      if (hasBadgeQr) {
+        const cleanBadge = parseScanPayload(qr_code);
+        if (!cleanBadge || assertCardMatchesVenue(cleanBadge, venue_id)) {
+          return res.status(200).json(INVALID_ANSWER);
+        }
+        const badgePattern = escapeIlikeExact(cleanBadge);
+        const { data: badgeStaff, error: badgeErr } = await getSupabase()
           .from('commander_staff')
           .select('id, venue_id, role, is_active, display_name, permissions, profiles ( id, display_name, avatar_url )')
-          .eq('id', staffId)
+          .eq('venue_id', String(venue_id))
+          .ilike('qr_code', badgePattern)
           .eq('is_active', true)
           .maybeSingle();
-        staff = staffRow || null;
-        error = rowError;
+        staff = badgeStaff || null;
+        error = badgeErr;
+      } else {
+        // 2026-08-07 security fix: this compared the PLAINTEXT `pin_code` column.
+        // PINs are now bcrypt-hashed into commander_staff.pin_hash (a BEFORE
+        // INSERT/UPDATE trigger keeps future writes hashed). fn_verify_staff_pin
+        // matches the hash and falls back to the legacy plaintext column for any
+        // row not yet hashed, so no staff member can be locked out mid-migration.
+        const { data: staffId, error: rpcError } = await getSupabase()
+          .rpc('fn_verify_staff_pin', { p_venue_id: String(venue_id), p_pin: String(pin_code) });
+
+        error = rpcError;
+
+        if (!rpcError && staffId) {
+          const { data: staffRow, error: rowError } = await getSupabase()
+            .from('commander_staff')
+            .select('id, venue_id, role, is_active, display_name, permissions, profiles ( id, display_name, avatar_url )')
+            .eq('id', staffId)
+            .eq('is_active', true)
+            .maybeSingle();
+          staff = staffRow || null;
+          error = rowError;
+        }
       }
 
       if (error || !staff) {

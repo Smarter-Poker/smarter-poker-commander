@@ -16,7 +16,7 @@ import { getVenueId } from '../../../lib/commander/clientAuth';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
-import { SatinButton } from '../shared/Satin';
+import { SatinButton, SatinChip } from '../shared/Satin';
 
 function makeIdemKey(prefix, id) {
   return `${prefix}_${id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -34,6 +34,8 @@ export default function TdQrActionBar({
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [rapidReg, setRapidReg] = useState(false);
+  const [rapidRegCount, setRapidRegCount] = useState(0);
 
   useEffect(() => {
     if (!tournamentId) return undefined;
@@ -98,7 +100,7 @@ export default function TdQrActionBar({
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
   }, [tournamentId, venueId]);
 
-  if (!scannedMember && !errorMsg && !busy) return null;
+  if (!scannedMember && !errorMsg && !busy && !rapidReg) return null;
 
   const fullName = scannedMember
     ? `${scannedMember.first_name || ''} ${scannedMember.last_name || ''}`.trim() || 'Member'
@@ -161,6 +163,13 @@ export default function TdQrActionBar({
         eliminate: `Eliminated ${fullName}`,
       };
       setStatusMsg(labels[kind] || 'Updated');
+      if (kind === 'register' || kind === 'reentry') {
+        if (rapidReg) {
+          setRapidRegCount((c) => c + 1);
+          setScannedMember(null);
+          setEntry(null);
+        }
+      }
       onRefresh?.();
     } catch {
       playScanTone('error');
@@ -205,9 +214,22 @@ export default function TdQrActionBar({
             )}
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-bold text-[#F2F7FF] truncate">
-              {busy && !scannedMember ? 'Looking Up Tournament Player...' : (fullName || 'Scanner Notice')}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm font-bold text-[#F2F7FF] truncate">
+                {busy && !scannedMember
+                  ? 'Looking Up Tournament Player...'
+                  : (fullName || (rapidReg ? 'Rapid Reg Ready - Scan Next Card' : 'Scanner Notice'))}
+              </p>
+              <SatinChip
+                selected={rapidReg}
+                onClick={() => setRapidReg((prev) => !prev)}
+                data-testid="td-rapid-reg-toggle"
+              >
+                {rapidReg
+                  ? `Rapid Reg: On${rapidRegCount > 0 ? ` (${rapidRegCount})` : ''}`
+                  : 'Rapid Reg'}
+              </SatinChip>
+            </div>
             <p className="text-xs text-[#BDD0E2] mt-0.5">
               {isActive
                 ? `Active Entry · ${entry.table_number ? `Table ${entry.table_number} Seat ${entry.seat_number || '-'}` : 'Unassigned Seat'}`

@@ -284,6 +284,14 @@ export async function seatOrVerifyTournamentMember(
   if (existing && existing.table_number != null && Number(existing.table_number) !== tableNum) {
     return res.status(409).json({
       success: false,
+      mode: 'tournament',
+      member_name: playerName,
+      photo_url: member.photo_url || null,
+      entry_id: existing.id,
+      tournament_id: tournament.id,
+      tournament_name: tournament.name || 'Tournament',
+      current_table_number: existing.table_number,
+      current_seat_number: existing.seat_number,
       error: {
         code: 'ALREADY_SEATED_OTHER_TABLE',
         message: `${playerName} Is Already Seated At Table ${existing.table_number}, Seat ${existing.seat_number}. Use Move Player To Relocate Them.`,

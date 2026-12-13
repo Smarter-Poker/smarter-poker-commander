@@ -26,8 +26,14 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
+import dynamic from 'next/dynamic';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../../lib/commander/apiShape';
+
+const ScannerHardwarePanel = dynamic(
+  () => import('../settings/ScannerHardwarePanel'),
+  { ssr: false }
+);
 
 function formatBytes(bytes) {
   const n = Number(bytes) || 0;
@@ -426,6 +432,8 @@ export default function SystemHealthOpsPanel({ venueId }) {
           </div>
         </div>
       )}
+
+      <ScannerHardwarePanel />
     </section>
   );
 }
