@@ -79,7 +79,7 @@ export function buildToolbarReceiptLines(latestTx, selectedPlayer, printedAt = n
       ];
 }
 
-export async function runThermalToolbarPrint({ transactions, selectedPlayer, venueName, formatCurrency, setThermalConnected, setMessage }) {
+export async function runThermalToolbarPrint({ transactions, selectedPlayer, venueName, venueLogoUrl, formatCurrency, setThermalConnected, setMessage }) {
   try {
     const {
       isThermalPrinterConnected,
@@ -106,6 +106,7 @@ export async function runThermalToolbarPrint({ transactions, selectedPlayer, ven
     const latestTx = (transactions || [])[0] || null;
     const escpos = buildEscPosReceipt({
       venueName: venueName || 'Club Commander',
+      venueLogoUrl,
       title: latestTx ? 'CASHIER RECEIPT COPY' : 'THERMAL PRINTER TEST SLIP',
       lines: buildToolbarReceiptLines(latestTx, selectedPlayer),
       total: latestTx ? formatCurrency(latestTx.amount || 0) : '',
