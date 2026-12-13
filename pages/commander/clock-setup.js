@@ -544,7 +544,7 @@ export default function ClockSetup() {
                                 </div>
                             </div>
                             <div style={{ marginBottom: 12 }}>
-                                <label htmlFor="clock-setup-announcer-voice" style={labelStyle}>Announcer Voice</label>
+                                <label htmlFor="clock-setup-announcer-voice" style={labelStyle}>Voice</label>
                                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                                     <select
                                         id="clock-setup-announcer-voice"
@@ -569,7 +569,7 @@ export default function ClockSetup() {
                                         }}
                                         style={{ whiteSpace: 'nowrap' }}
                                     >
-                                        <Volume2 size={15} /> Preview Voice
+                                        <Volume2 size={15} /> Preview
                                     </SatinButton>
                                 </div>
                             </div>

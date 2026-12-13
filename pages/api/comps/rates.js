@@ -424,7 +424,16 @@ async function updateRate(req, res, staff) {
 
     if (error) throw error;
     if (!updated) {
-      if (expectedUpdatedAt) return sendConcurrentModification(res, null);
+      if (expectedUpdatedAt) {
+        const { data: freshRow, error: freshErr } = await getSupabase()
+          .from('commander_comp_rates')
+          .select('updated_at')
+          .eq('id', rateId)
+          .eq('venue_id', venueId)
+          .maybeSingle();
+        if (freshErr) console.warn('[comps/rates] CAS readback failed:', freshErr.message || freshErr);
+        return sendConcurrentModification(res, freshRow?.updated_at || null);
+      }
       return res.status(404).json({ success: false, error: 'Comp Rate Not Found' });
     }
 

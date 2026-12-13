@@ -151,8 +151,8 @@ describe('Pre-Recorded Human Announcer Voices (Gideon, Helena, Fraser)', () => {
     expect(clockApi).toContain("'announcer_voice'");
 
     const clockSetup = readFileSync(join(ROOT, 'pages/commander/clock-setup.js'), 'utf8');
-    expect(clockSetup).toContain('Announcer Voice');
-    expect(clockSetup).toContain('Preview Voice');
+    expect(clockSetup).toContain('clock-setup-announcer-voice');
+    expect(clockSetup).toContain('previewAnnouncerVoice');
     expect(clockSetup).toContain('announcer_voice');
 
     const tdClock = readFileSync(join(ROOT, 'pages/commander/td/[tournamentId]/clock.js'), 'utf8');

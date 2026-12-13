@@ -279,13 +279,34 @@ export function computeDrawerReconciliation(transactions = [], serverSummary = n
   };
 }
 
+function readCashierPosSettingsSafe() {
+  if (typeof window === 'undefined') return { paperWidth: '80mm', dualCopyCashier: false };
+  try {
+    const raw = window.localStorage?.getItem('commander_pos_print_settings');
+    if (!raw) return { paperWidth: '80mm', dualCopyCashier: false };
+    const parsed = JSON.parse(raw);
+    return {
+      paperWidth: parsed?.paperWidth === '58mm' ? '58mm' : '80mm',
+      dualCopyCashier: Boolean(parsed?.dualCopyCashier),
+    };
+  } catch {
+    return { paperWidth: '80mm', dualCopyCashier: false };
+  }
+}
+
 /**
- * Build 80mm thermal receipt HTML for ANY transaction type.
+ * Build 80mm or 58mm thermal receipt HTML for ANY transaction type.
  * Every dynamic value is HTML-escaped to prevent injection.
  */
 export function buildThermalReceiptHtml(tx, options = {}) {
   const type = resolveTxType(tx);
   const meta = getTxDisplayMeta(tx);
+  const pos = readCashierPosSettingsSafe();
+  const paperWidth = options.paperWidth === '58mm' || options.paperWidth === '80mm'
+    ? options.paperWidth
+    : pos.paperWidth;
+  const isNarrow = paperWidth === '58mm';
+  const isReprint = Boolean(options.isReprint);
   const venueName = escapeHtml(options.venueName || tx?.venue_name || 'SMARTER.POKER');
   const playerName = escapeHtml(tx?.player_name || 'Walk-Up');
   const staffName = tx?.staff_name ? escapeHtml(tx.staff_name) : '';
@@ -327,20 +348,12 @@ export function buildThermalReceiptHtml(tx, options = {}) {
     extraRows.push(`<div class="row sm"><span>Void Reason:</span><span class="bold">${escapeHtml(tx.void_reason)}</span></div>`);
   }
 
-  return `<!DOCTYPE html><html><head><title>${escapeHtml(meta.title)}</title>
-<style>
-  @page { margin: 0; size: 80mm auto; }
-  body { font-family: 'Courier New', monospace; margin: 0; padding: 0; color: #000; }
-  .receipt { width: 72mm; padding: 4mm; margin: 0 auto; }
-  .center { text-align: center; }
-  .bold { font-weight: bold; }
-  .big { font-size: 24px; }
-  .med { font-size: 14px; }
-  .sm { font-size: 11px; }
-  .divider { border-top: 1px dashed #000; margin: 3mm 0; }
-  .row { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 1mm; }
-</style></head><body>
-<div class="receipt">
+  const copyList = Array.isArray(options.copies) && options.copies.length > 0
+    ? options.copies
+    : [options.copyLabel || ''];
+
+  const renderCopy = (copyLabel) => `<div class="receipt">
+  ${isReprint ? '<div class="reprint-banner">*** REPRINT ***</div>' : ''}
   ${receiptLogoHtml(options.venueLogoUrl || tx?.venue_logo_url)}
   <div class="center bold med">${venueName}</div>
   <div class="center sm">${escapeHtml(meta.title)}</div>
@@ -356,8 +369,28 @@ export function buildThermalReceiptHtml(tx, options = {}) {
   <div class="center sm">${paymentLabel}</div>
   <div class="divider"></div>
   <div class="sm center" style="opacity:0.65">${timestamp}</div>
+  ${copyLabel ? `<div class="sm center bold copy-label">${escapeHtml(copyLabel)}</div>` : ''}
   <div class="sm center" style="opacity:0.45;margin-top:1mm">Smarter.Poker</div>
-</div></body></html>`;
+</div>`;
+
+  return `<!DOCTYPE html><html><head><title>${escapeHtml(meta.title)}</title>
+<style>
+  @page { margin: 0; size: ${isNarrow ? '58mm' : '80mm'} auto; }
+  body { font-family: 'Courier New', monospace; margin: 0; padding: 0; color: #000; background: #fff; }
+  .receipt { width: ${isNarrow ? '52mm' : '72mm'}; padding: ${isNarrow ? '2.5mm' : '4mm'}; margin: 0 auto; page-break-after: always; }
+  .receipt:last-child { page-break-after: avoid; }
+  .reprint-banner { text-align: center; font-size: ${isNarrow ? '11px' : '12px'}; font-weight: bold; letter-spacing: 1.5px; border: 2px double #000; background: #F3F4F6; color: #000; padding: 1.5mm; margin-bottom: 2.5mm; }
+  .center { text-align: center; }
+  .bold { font-weight: bold; }
+  .big { font-size: ${isNarrow ? '20px' : '24px'}; }
+  .med { font-size: ${isNarrow ? '13px' : '14px'}; }
+  .sm { font-size: ${isNarrow ? '10px' : '11px'}; }
+  .divider { border-top: 1px dashed #000; margin: 3mm 0; }
+  .row { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 1mm; }
+  .copy-label { margin-top: 2mm; letter-spacing: 1.5px; text-transform: uppercase; }
+</style></head><body>
+${copyList.map(renderCopy).join('\n')}
+</body></html>`;
 }
 
 /**
@@ -413,6 +446,9 @@ export function buildCashierThermalPayload(tx, options = {}) {
     title: meta.heading || meta.title,
     lines,
     total: formatCurrency(amountNum),
+    ...(options.paperWidth ? { paperWidth: options.paperWidth } : {}),
+    ...(options.copyLabel ? { copyLabel: options.copyLabel } : {}),
+    ...(options.isReprint ? { isReprint: true } : {}),
     footer: ['Smarter.Poker Club Commander'],
   };
 }
@@ -424,9 +460,28 @@ export function buildCashierThermalPayload(tx, options = {}) {
  */
 export async function autoPrintThermalReceipt(tx, options = {}) {
   const meta = getTxDisplayMeta(tx);
-  const html = buildThermalReceiptHtml(tx, options);
+  const pos = readCashierPosSettingsSafe();
+  const isReprint = Boolean(options.isReprint);
+  const disableDualCopy = Boolean(options.disableDualCopy);
+  const htmlOptions = (pos.dualCopyCashier && !isReprint && !disableDualCopy && !options.copies && !options.copyLabel)
+    ? { ...options, copies: ['CUSTOMER COPY', 'HOUSE COPY'] }
+    : options;
+  const html = buildThermalReceiptHtml(tx, htmlOptions);
   const thermalReceipts = [buildCashierThermalPayload(tx, options)];
-  const res = await autoPrintReceipt({ html, thermalReceipts, title: meta.title });
+  const amountNum = parseFloat(tx?.amount) || 0;
+  const res = await autoPrintReceipt({
+    html,
+    thermalReceipts,
+    title: meta.title,
+    role: options.role || 'cage',
+    receiptKind: options.receiptKind || 'cashier',
+    dedupeKey: options.dedupeKey !== undefined ? options.dedupeKey : (tx?.id ? `cashier:${tx.id}` : ''),
+    isReprint,
+    openDrawer: options.openDrawer,
+    disableDualCopy,
+    playerName: tx?.player_name || 'Walk-Up',
+    amount: formatCurrency(amountNum),
+  });
   return Boolean(res?.printed);
 }
 

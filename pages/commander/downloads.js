@@ -89,8 +89,16 @@ export default function DownloadsPage() {
     const found = platformFromUserAgent(ua);
     setPlatform(found);
     if (!mobile) setDetected(found);
+    const bridgeVer = typeof window !== 'undefined'
+      ? String(
+          window.clubCommanderDesktop?.appVersion ||
+          (typeof window.electronAPI?.getVersion === 'function' ? window.electronAPI.getVersion() : '') ||
+          ''
+        ).trim()
+      : '';
     const appMatch = ua.match(/ClubCommander\/([\d.]+)/i);
-    if (appMatch) setDesktopRuntime({ version: appMatch[1] });
+    if (bridgeVer) setDesktopRuntime({ version: bridgeVer });
+    else if (appMatch) setDesktopRuntime({ version: appMatch[1] });
     else if (/Electron\//i.test(ua)) setDesktopRuntime({ version: '' });
 
     let cancelled = false;
@@ -99,6 +107,9 @@ export default function DownloadsPage() {
       .then((info) => {
         if (!cancelled && info?.available) {
           setLocalBridge(info);
+          if (info.version) {
+            setDesktopRuntime((prev) => (prev && !prev.version ? { version: info.version } : prev));
+          }
         }
       })
       .catch(() => {});

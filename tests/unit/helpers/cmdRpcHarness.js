@@ -9,6 +9,30 @@
 
 import crypto from 'node:crypto';
 import { summarizeCompLiabilityAging } from '../../../src/lib/commander/compExpiry';
+import { NO_TIN_NOTE } from '../../../src/lib/commander/taxEvents';
+
+const ALLOWED_TAX_EVENT_TYPES = new Set([
+  'high_hand',
+  'bad_beat_jackpot',
+  'cash_jackpot',
+  'promotion',
+  'tournament_win',
+  'other',
+]);
+
+function priorPlayerTinStatus(db, venueId, playerId) {
+  if (!playerId) return null;
+  const rows = (db.tables.commander_tax_events || [])
+    .filter((te) => String(te.venue_id) === String(venueId)
+      && String(te.player_id) === String(playerId)
+      && (te.tin_status === 'on_file' || te.tin_status === 'refused'))
+    .sort((a, b) => {
+      const ta = new Date(a.tin_status_at || a.created_at || 0).getTime();
+      const tb = new Date(b.tin_status_at || b.created_at || 0).getTime();
+      return tb - ta;
+    });
+  return rows[0]?.tin_status || null;
+}
 
 const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 
@@ -159,6 +183,11 @@ export function compLiabilityAging(db, a = {}) {
   }
   const rawLimit = a.p_member_limit === null || a.p_member_limit === undefined ? 100 : Number(a.p_member_limit);
   const limit = Math.min(Math.max(Number.isFinite(rawLimit) ? Math.trunc(rawLimit) : 100, 0), 500);
+  const rawOffset = a.p_member_offset === null || a.p_member_offset === undefined ? 0 : Number(a.p_member_offset);
+  if (!Number.isFinite(rawOffset) || Math.trunc(rawOffset) < 0) {
+    return pgError('22023', 'fn_commander_comp_liability_aging: p_member_offset must be >= 0');
+  }
+  const offset = Math.trunc(rawOffset);
   const now = a.p_now ? new Date(a.p_now) : new Date();
 
   const members = (db.tables.commander_members || []).filter(
@@ -184,15 +213,32 @@ export function compLiabilityAging(db, a = {}) {
     now,
   });
 
+  const expiringSlice = limit > 0
+    ? summary.expiring_soon_members.slice(offset, offset + limit)
+    : [];
+  const eligibleSlice = limit > 0
+    ? summary.eligible_members.slice(offset, offset + limit)
+    : [];
+  const truncatedExpiring = limit > 0
+    ? summary.expiring_soon_members.length > offset + limit
+    : summary.expiring_soon_members.length > 0;
+  const truncatedEligible = limit > 0
+    ? summary.eligible_members.length > offset + limit
+    : summary.eligible_members.length > 0;
+  const truncatedAny = truncatedExpiring || truncatedEligible;
+
   return {
     data: {
       ...summary,
-      expiring_soon_members: summary.expiring_soon_members.slice(0, limit),
-      eligible_members: summary.eligible_members.slice(0, limit),
-      truncated: false,
-      truncated_members: false,
+      expiring_soon_members: expiringSlice,
+      eligible_members: eligibleSlice,
+      truncated: truncatedAny,
+      truncated_members: truncatedAny,
+      truncated_expiring_roster: truncatedExpiring,
+      truncated_eligible_roster: truncatedEligible,
       truncated_logs: false,
       member_limit: limit,
+      member_offset: offset,
       source: 'rpc',
     },
     error: null,
@@ -224,22 +270,29 @@ export function jackpotLedgerMutate(db, a = {}) {
     return pgError('22023', 'fn_commander_jackpot_ledger_mutate: p_pool_key is required');
   }
   const entryType = String(a.p_entry_type || '').trim().toLowerCase();
-  if (!['drop', 'payout', 'seed_in', 'adjustment'].includes(entryType)) {
+  if (!['drop', 'payout', 'seed_in', 'adjustment', 'transfer'].includes(entryType)) {
     return pgError('22023', `fn_commander_jackpot_ledger_mutate: invalid p_entry_type ${a.p_entry_type ?? '<null>'}`);
   }
   if (a.p_amount_cents === null || a.p_amount_cents === undefined || !Number.isFinite(Number(a.p_amount_cents))) {
     return pgError('22023', 'fn_commander_jackpot_ledger_mutate: p_amount_cents is required');
   }
   const amountCents = Math.trunc(Number(a.p_amount_cents));
-  if (['drop', 'payout', 'seed_in'].includes(entryType) && amountCents <= 0) {
+  if (['drop', 'payout', 'seed_in', 'transfer'].includes(entryType) && amountCents <= 0) {
     return pgError('22023', `fn_commander_jackpot_ledger_mutate: p_amount_cents must be positive for ${entryType}`);
   }
   if (entryType === 'adjustment' && amountCents === 0) {
     return pgError('22023', 'fn_commander_jackpot_ledger_mutate: p_amount_cents must be non-zero for adjustment');
   }
-  const seedCents = a.p_seed_amount_cents === null || a.p_seed_amount_cents === undefined ? 0 : Math.trunc(Number(a.p_seed_amount_cents));
+  const hasExplicitSeed = a.p_seed_amount_cents !== null && a.p_seed_amount_cents !== undefined;
+  const seedCents = hasExplicitSeed ? Math.trunc(Number(a.p_seed_amount_cents)) : 0;
   if (!Number.isFinite(seedCents) || seedCents < 0) {
     return pgError('22023', 'fn_commander_jackpot_ledger_mutate: p_seed_amount_cents must be >= 0');
+  }
+  const autoDrainBackup = Boolean(a.p_auto_drain_backup);
+  const targetPoolKey = String(a.p_target_pool_key || '').trim() || null;
+  const taxEventType = String(a.p_tax_event_type || 'bad_beat_jackpot').trim().toLowerCase();
+  if (!ALLOWED_TAX_EVENT_TYPES.has(taxEventType)) {
+    return pgError('22023', `fn_commander_jackpot_ledger_mutate: invalid p_tax_event_type ${a.p_tax_event_type ?? '<null>'}`);
   }
   const taxThreshold = a.p_tax_threshold === null || a.p_tax_threshold === undefined ? 600 : Number(a.p_tax_threshold);
   if (!Number.isFinite(taxThreshold) || taxThreshold < 0) {
@@ -249,13 +302,29 @@ export function jackpotLedgerMutate(db, a = {}) {
   const createdBy = String(a.p_created_by || '').trim() || null;
   const backupPoolKey = String(a.p_backup_pool_key || '').trim() || null;
   const cageIdem = String(a.p_cage_idempotency_key || '').trim() || null;
+  const transferIdem = String(a.p_idempotency_key || '').trim() || cageIdem;
   const taxNotes = String(a.p_tax_notes || '').trim() || null;
   const baseDate = a.p_now ? new Date(a.p_now) : new Date();
   const baseMs = Number.isNaN(baseDate.getTime()) ? Date.now() : baseDate.getTime();
   const nowIso = new Date(baseMs).toISOString();
 
-  if (entryType === 'payout' && seedCents > 0 && backupPoolKey && backupPoolKey === poolKey) {
-    return pgError('22023', 'fn_commander_jackpot_ledger_mutate: p_backup_pool_key must differ from p_pool_key');
+  if (entryType === 'transfer') {
+    if (!targetPoolKey) {
+      return pgError('22023', 'fn_commander_jackpot_ledger_mutate: p_target_pool_key is required for transfer');
+    }
+    if (targetPoolKey === poolKey) {
+      return pgError('22023', 'fn_commander_jackpot_ledger_mutate: p_target_pool_key must differ from p_pool_key');
+    }
+  }
+
+  let effectiveBackupKey = backupPoolKey;
+  if (entryType === 'payout') {
+    if (!effectiveBackupKey && autoDrainBackup && poolKey === 'primary_bbj') {
+      effectiveBackupKey = 'backup_bbj';
+    }
+    if ((seedCents > 0 || autoDrainBackup) && effectiveBackupKey && effectiveBackupKey === poolKey) {
+      return pgError('22023', 'fn_commander_jackpot_ledger_mutate: p_backup_pool_key must differ from p_pool_key');
+    }
   }
 
   const ledgerRows = (db.tables.commander_jackpot_ledger = db.tables.commander_jackpot_ledger || []);
@@ -263,10 +332,112 @@ export function jackpotLedgerMutate(db, a = {}) {
   const currentBalanceCents = latestPool ? (Number(latestPool.balance_after_cents) || 0) : 0;
   const poolLastMs = latestPool?.created_at ? new Date(latestPool.created_at).getTime() : NaN;
 
+  if (entryType === 'transfer') {
+    if (transferIdem) {
+      const existingOut = ledgerRows.find((r) => r.idempotency_key === transferIdem);
+      if (existingOut) {
+        const existingIn = ledgerRows.find(
+          (r) => r.idempotency_key === `${transferIdem}:in` && String(r.venue_id) === String(a.p_venue_id)
+        );
+        if (
+          String(existingOut.venue_id) !== String(a.p_venue_id)
+          || existingOut.pool_key !== poolKey
+          || existingOut.entry_type !== 'adjustment'
+          || Number(existingOut.amount_cents) !== -amountCents
+          || !existingIn
+          || existingIn.pool_key !== targetPoolKey
+          || Number(existingIn.amount_cents) !== amountCents
+        ) {
+          return pgError('23505', 'fn_commander_jackpot_ledger_mutate: idempotency_key conflict');
+        }
+        return {
+          data: {
+            entry: clone(existingOut),
+            target_entry: clone(existingIn),
+            balance_after_cents: existingOut.balance_after_cents,
+            target_balance_after_cents: existingIn.balance_after_cents,
+            pool_balance_cents: existingOut.balance_after_cents,
+            target_pool_balance_cents: existingIn.balance_after_cents,
+            replayed: true,
+            backup_auto_seed: null,
+            cage_recorded: false,
+            cage_tx_id: null,
+            tax_event_id: null,
+            backup_balance_cents: null,
+          },
+          error: null,
+        };
+      }
+      if (ledgerRows.some((r) => r.idempotency_key === `${transferIdem}:in`)) {
+        return pgError('23505', 'fn_commander_jackpot_ledger_mutate: idempotency_key conflict');
+      }
+    }
+
+    const latestTarget = latestJackpotRow(ledgerRows, a.p_venue_id, targetPoolKey);
+    const targetBalanceBefore = latestTarget ? (Number(latestTarget.balance_after_cents) || 0) : 0;
+    const targetLastMs = latestTarget?.created_at ? new Date(latestTarget.created_at).getTime() : NaN;
+    const afterSourceCents = currentBalanceCents - amountCents;
+    if (afterSourceCents < 0) {
+      return pgError('P0001', 'Insufficient Pool Balance');
+    }
+    const afterTargetCents = targetBalanceBefore + amountCents;
+    const writeMs = Math.max(
+      baseMs,
+      Number.isFinite(poolLastMs) ? poolLastMs + 1 : baseMs,
+      Number.isFinite(targetLastMs) ? targetLastMs + 1 : baseMs
+    );
+    const writeNowIso = new Date(writeMs).toISOString();
+    const sourceEntry = {
+      id: crypto.randomUUID(),
+      venue_id: Number(a.p_venue_id),
+      pool_key: poolKey,
+      entry_type: 'adjustment',
+      amount_cents: -amountCents,
+      balance_after_cents: afterSourceCents,
+      notes: `[TRANSFER_TO:${targetPoolKey}] ${notes || 'Transfer'}`,
+      created_by: createdBy,
+      created_at: writeNowIso,
+      idempotency_key: transferIdem || null,
+    };
+    const targetEntry = {
+      id: crypto.randomUUID(),
+      venue_id: Number(a.p_venue_id),
+      pool_key: targetPoolKey,
+      entry_type: 'seed_in',
+      amount_cents: amountCents,
+      balance_after_cents: afterTargetCents,
+      notes: `[TRANSFER_FROM:${poolKey}] ${notes || 'Transfer'}`,
+      created_by: createdBy,
+      created_at: writeNowIso,
+      idempotency_key: transferIdem ? `${transferIdem}:in` : null,
+    };
+    ledgerRows.push(sourceEntry, targetEntry);
+    if (Array.isArray(db.writes)) {
+      db.writes.push({ table: 'commander_jackpot_ledger', op: 'rpc:fn_commander_jackpot_ledger_mutate', payload: a });
+    }
+    return {
+      data: {
+        entry: clone(sourceEntry),
+        target_entry: clone(targetEntry),
+        balance_after_cents: afterSourceCents,
+        target_balance_after_cents: afterTargetCents,
+        pool_balance_cents: afterSourceCents,
+        target_pool_balance_cents: afterTargetCents,
+        replayed: false,
+        backup_auto_seed: null,
+        cage_recorded: false,
+        cage_tx_id: null,
+        tax_event_id: null,
+        backup_balance_cents: null,
+      },
+      error: null,
+    };
+  }
+
   let backupBalanceCents = null;
   let backupLastMs = NaN;
-  if (backupPoolKey) {
-    const latestBackup = latestJackpotRow(ledgerRows, a.p_venue_id, backupPoolKey);
+  if (effectiveBackupKey) {
+    const latestBackup = latestJackpotRow(ledgerRows, a.p_venue_id, effectiveBackupKey);
     backupBalanceCents = Math.max(0, latestBackup ? (Number(latestBackup.balance_after_cents) || 0) : 0);
     backupLastMs = latestBackup?.created_at ? new Date(latestBackup.created_at).getTime() : NaN;
   }
@@ -325,8 +496,15 @@ export function jackpotLedgerMutate(db, a = {}) {
   let taxEventId = null;
 
   if (entryType === 'payout') {
-    if (seedCents > 0) {
-      const backupTransferCents = backupPoolKey ? Math.min(seedCents, backupBalanceCents || 0) : 0;
+    const shouldAutoDrain = seedCents === 0 && autoDrainBackup && effectiveBackupKey && afterPrimaryCents === 0;
+    const effectiveRequestedSeedCents = shouldAutoDrain
+      ? (backupBalanceCents || 0)
+      : seedCents;
+
+    if (effectiveRequestedSeedCents > 0 || shouldAutoDrain) {
+      const backupTransferCents = effectiveBackupKey
+        ? Math.min(effectiveRequestedSeedCents, backupBalanceCents || 0)
+        : 0;
       let transferOutId = null;
       let seedInId = null;
       let houseTopupId = null;
@@ -340,7 +518,7 @@ export function jackpotLedgerMutate(db, a = {}) {
         ledgerRows.push({
           id: transferOutId,
           venue_id: Number(a.p_venue_id),
-          pool_key: backupPoolKey,
+          pool_key: effectiveBackupKey,
           entry_type: 'transfer_out',
           amount_cents: backupTransferCents,
           balance_after_cents: backupBalanceCents,
@@ -355,13 +533,13 @@ export function jackpotLedgerMutate(db, a = {}) {
           entry_type: 'seed_in',
           amount_cents: backupTransferCents,
           balance_after_cents: poolBalanceCents,
-          notes: `Auto-Seeded From ${backupPoolKey}`,
+          notes: `Auto-Seeded From ${effectiveBackupKey}`,
           created_by: createdBy,
           created_at: plus1,
         });
       }
 
-      const houseTopupCents = seedCents - backupTransferCents;
+      const houseTopupCents = shouldAutoDrain ? 0 : Math.max(0, effectiveRequestedSeedCents - backupTransferCents);
       if (houseTopupCents > 0) {
         poolBalanceCents += houseTopupCents;
         const plus2 = new Date(writeMs + 2).toISOString();
@@ -373,7 +551,7 @@ export function jackpotLedgerMutate(db, a = {}) {
           entry_type: 'seed_in',
           amount_cents: houseTopupCents,
           balance_after_cents: poolBalanceCents,
-          notes: backupPoolKey ? `House Top-Up Seed After Backup (${backupPoolKey})` : 'House Seed In',
+          notes: effectiveBackupKey ? `House Top-Up Seed After Backup (${effectiveBackupKey})` : 'House Seed In',
           created_by: createdBy,
           created_at: plus2,
         });
@@ -381,16 +559,19 @@ export function jackpotLedgerMutate(db, a = {}) {
 
       backupAutoSeed = {
         seeded: backupTransferCents > 0 || houseTopupCents > 0,
-        requested_seed_cents: seedCents,
-        backup_pool_key: backupPoolKey,
+        requested_seed_cents: effectiveRequestedSeedCents,
+        backup_pool_key: effectiveBackupKey,
         main_pool_key: poolKey,
         backup_transfer_cents: backupTransferCents,
         house_topup_cents: houseTopupCents,
         transfer_amount: round2(backupTransferCents / 100),
         house_topup_amount: round2(houseTopupCents / 100),
         backup_balance_cents: backupBalanceCents,
+        backup_seed_balance_after_cents: backupBalanceCents,
         main_balance_cents: poolBalanceCents,
+        main_balance_after_cents: poolBalanceCents,
         backup_balance_after: backupBalanceCents !== null ? round2(backupBalanceCents / 100) : null,
+        backup_seed_balance_after: backupBalanceCents !== null ? round2(backupBalanceCents / 100) : null,
         main_balance_after: round2(poolBalanceCents / 100),
         transfer_out_entry_id: transferOutId,
         seed_in_entry_id: seedInId,
@@ -425,12 +606,25 @@ export function jackpotLedgerMutate(db, a = {}) {
     if (a.p_tax_player_id && amountCents / 100 >= taxThreshold) {
       const taxRows = (db.tables.commander_tax_events = db.tables.commander_tax_events || []);
       const taxEventDate = a.p_tax_event_date || nowIso.slice(0, 10);
+      const recordTag = `[RECORD_ID:${entry.id}]`;
+      const priorTin = priorPlayerTinStatus(db, a.p_venue_id, a.p_tax_player_id);
+      const withholdingRequired = priorTin === 'refused';
+      const withholdingRate = withholdingRequired ? 0.24 : null;
+      const withholdingAmount = withholdingRequired ? round2(amountDollars * 0.24) : null;
+      const fullTaxNotes = [
+        taxNotes || '',
+        recordTag,
+        priorTin === null ? NO_TIN_NOTE : '',
+      ].filter(Boolean).join(' ').trim();
+
       const existingTax = taxRows.find((te) => {
         if (String(te.venue_id) !== String(a.p_venue_id)) return false;
         if (String(te.player_id) !== String(a.p_tax_player_id)) return false;
-        if (te.event_type !== 'jackpot' || te.event_date !== taxEventDate) return false;
-        if (taxNotes) return te.notes === taxNotes;
-        return Number(te.gross_amount) === amountDollars && te.notes == null && te.created_at === nowIso;
+        if (te.event_date !== taxEventDate) return false;
+        const n = String(te.notes || '');
+        if (n.includes(recordTag)) return true;
+        if (taxNotes && n.includes(taxNotes)) return true;
+        return false;
       });
       if (existingTax) {
         taxEventId = existingTax.id;
@@ -439,15 +633,17 @@ export function jackpotLedgerMutate(db, a = {}) {
           id: crypto.randomUUID(),
           venue_id: Number(a.p_venue_id),
           player_id: a.p_tax_player_id,
-          event_type: 'jackpot',
+          event_type: taxEventType,
           event_date: taxEventDate,
           gross_amount: amountDollars,
           buy_in: 0,
           net_amount: amountDollars,
-          withholding_required: false,
-          withholding_amount: 0,
+          withholding_required: withholdingRequired,
+          withholding_rate: withholdingRate,
+          withholding_amount: withholdingAmount,
+          tin_status: priorTin,
           w2g_generated: false,
-          notes: taxNotes,
+          notes: fullTaxNotes,
           created_at: nowIso,
         };
         taxRows.push(taxRow);
@@ -468,7 +664,9 @@ export function jackpotLedgerMutate(db, a = {}) {
       cage_tx_id: cageTxId,
       tax_event_id: taxEventId,
       pool_balance_cents: poolBalanceCents,
+      balance_after_cents: poolBalanceCents,
       backup_balance_cents: backupBalanceCents,
+      replayed: false,
     },
     error: null,
   };
@@ -516,6 +714,10 @@ export function promoPayoutAtomic(db, a = {}) {
   let tableNumber = null;
   let cageLabel = 'Promotion Payout';
   let record = null;
+  let linkedAwardId = null;
+  let linkedAward = null;
+  let linkedHighHandId = null;
+  let linkedHighHandVoided = false;
 
   if (sourceKind === 'high_hand') {
     const rows = (db.tables.commander_high_hands = db.tables.commander_high_hands || []);
@@ -560,6 +762,44 @@ export function promoPayoutAtomic(db, a = {}) {
       row.updated_at = nowIso;
       resolvedPlayerId = row.player_id || null;
       record = clone(row);
+
+      if (a.p_linked_promotion_id) {
+        const awardRows = (db.tables.commander_promotion_awards = db.tables.commander_promotion_awards || []);
+        const awardNoteKey = `High Hand ID ${recordIdStr}`;
+        let existingLinked = awardRows.find((aw) => (
+          String(aw.venue_id) === String(a.p_venue_id)
+          && String(aw.promotion_id) === String(a.p_linked_promotion_id)
+          && (aw.notes === awardNoteKey || String(aw.metadata?.high_hand_id || '') === recordIdStr)
+        ));
+        if (!existingLinked) {
+          const cleanDesc = String(row.notes || '').replace(/\s*\[PAID[^\]]*\]/gi, '').replace(/\s*\[PROOF_PHOTO:[^\]]+\]/gi, '').trim();
+          const proofUrl = a.p_metadata?.proof_photo_url || null;
+          existingLinked = {
+            id: crypto.randomUUID(),
+            promotion_id: a.p_linked_promotion_id,
+            venue_id: Number(a.p_venue_id),
+            player_id: resolvedPlayerId,
+            player_name: playerName || 'Walk-In Player',
+            award_type: 'high_hand',
+            prize_value: amount,
+            prize_description: cleanDesc || 'High Hand Winner',
+            game_details: proofUrl ? { proof_photo_url: proofUrl } : null,
+            metadata: {
+              ...(a.p_metadata && typeof a.p_metadata === 'object' ? clone(a.p_metadata) : {}),
+              high_hand_id: recordIdStr,
+            },
+            status: 'paid',
+            approved_by: a.p_staff_id || null,
+            approved_at: nowIso,
+            paid_at: nowIso,
+            notes: awardNoteKey,
+            created_at: nowIso,
+          };
+          awardRows.push(existingLinked);
+        }
+        linkedAwardId = existingLinked.id;
+        linkedAward = clone(existingLinked);
+      }
     } else {
       if (row.status === 'rejected') {
         return pgError('P0001', `fn_commander_promo_payout_atomic: high hand ${recordIdStr} is already rejected`);
@@ -594,9 +834,9 @@ export function promoPayoutAtomic(db, a = {}) {
         return pgError('P0001', `fn_commander_promo_payout_atomic: void promotion award ${recordIdStr} cannot be paid`);
       }
       const nextPrizeValue = a.p_prize_amount !== null && a.p_prize_amount !== undefined
-        ? Math.round(Number(a.p_prize_amount))
-        : row.prize_value;
-      amount = round2(nextPrizeValue ?? 0);
+        ? round2(a.p_prize_amount)
+        : round2(row.prize_value ?? 0);
+      amount = round2(nextPrizeValue);
       if (amount > 0 && cageIdem) {
         const cashRows = (db.tables.commander_cash_transactions = db.tables.commander_cash_transactions || []);
         const existingCash = cashRows.find((c) => c.idempotency_key === cageIdem);
@@ -627,10 +867,28 @@ export function promoPayoutAtomic(db, a = {}) {
       if (row.status === 'void') {
         return pgError('P0001', `fn_commander_promo_payout_atomic: promotion award ${recordIdStr} is already void`);
       }
+      if (row.award_type === 'high_hand') {
+        const metaHh = row.metadata?.high_hand_id ? String(row.metadata.high_hand_id).trim() : '';
+        const notesMatch = String(row.notes || '').match(/High Hand ID\s+([A-Za-z0-9-]+)/i);
+        linkedHighHandId = metaHh || (notesMatch ? notesMatch[1].trim() : null);
+      }
       row.status = 'void';
       if (a.p_notes !== null && a.p_notes !== undefined) row.notes = a.p_notes;
       row.metadata = { ...(row.metadata && typeof row.metadata === 'object' ? row.metadata : {}), ...metaPatch };
       record = clone(row);
+
+      if (linkedHighHandId) {
+        const hhRows = (db.tables.commander_high_hands = db.tables.commander_high_hands || []);
+        const hhRow = hhRows.find((h) => String(h.id) === String(linkedHighHandId) && String(h.venue_id) === String(a.p_venue_id));
+        if (hhRow) {
+          hhRow.status = 'rejected';
+          hhRow.verified = false;
+          hhRow.verified_at = null;
+          hhRow.verified_by = null;
+          hhRow.updated_at = nowIso;
+          linkedHighHandVoided = true;
+        }
+      }
     }
   }
 
@@ -677,11 +935,16 @@ export function promoPayoutAtomic(db, a = {}) {
       if (existingTax) {
         taxEventId = existingTax.id;
       } else {
+        const priorTin = priorPlayerTinStatus(db, a.p_venue_id, resolvedPlayerId);
+        const withholdingRequired = priorTin === 'refused';
+        const withholdingRate = withholdingRequired ? 0.24 : null;
+        const withholdingAmount = withholdingRequired ? round2(amount * 0.24) : null;
         const noteParts = [
           playerName ? `[Player: ${playerName}]` : '',
           sourceTag,
           recordTag,
           String(a.p_notes || '').trim(),
+          priorTin === null ? NO_TIN_NOTE : '',
         ].filter(Boolean);
         const taxRow = {
           id: crypto.randomUUID(),
@@ -692,8 +955,10 @@ export function promoPayoutAtomic(db, a = {}) {
           gross_amount: amount,
           buy_in: 0,
           net_amount: amount,
-          withholding_required: false,
-          withholding_amount: 0,
+          withholding_required: withholdingRequired,
+          withholding_rate: withholdingRate,
+          withholding_amount: withholdingAmount,
+          tin_status: priorTin,
           w2g_generated: false,
           notes: noteParts.join(' '),
           created_at: nowIso,
@@ -727,9 +992,13 @@ export function promoPayoutAtomic(db, a = {}) {
   } else {
     const effectiveCageIdem = cageIdem
       || (sourceKind === 'high_hand' ? `promo-payout:high-hand:${recordIdStr}` : `promo-payout:award:${recordIdStr}`);
+    const cageKeysToVoid = new Set([effectiveCageIdem]);
+    if (linkedHighHandId) {
+      cageKeysToVoid.add(`promo-payout:high-hand:${linkedHighHandId}`);
+    }
     const cashRows = (db.tables.commander_cash_transactions = db.tables.commander_cash_transactions || []);
     for (const ct of cashRows) {
-      if (String(ct.venue_id) === String(a.p_venue_id) && ct.idempotency_key === effectiveCageIdem && !ct.voided_at) {
+      if (String(ct.venue_id) === String(a.p_venue_id) && cageKeysToVoid.has(ct.idempotency_key) && !ct.voided_at) {
         ct.voided_at = nowIso;
         ct.voided_by = a.p_staff_id || null;
         ct.void_reason = String(a.p_notes || '').trim()
@@ -738,17 +1007,22 @@ export function promoPayoutAtomic(db, a = {}) {
       }
     }
 
+    const matchTags = [recordTag, sourceTag];
+    if (linkedHighHandId) {
+      matchTags.push(`[RECORD_ID:${linkedHighHandId}]`, `[Source: high-hand:${linkedHighHandId}]`);
+    }
     const taxRows = (db.tables.commander_tax_events = db.tables.commander_tax_events || []);
     const remaining = [];
     for (const te of taxRows) {
+      const n = String(te.notes || '');
       const matches = String(te.venue_id) === String(a.p_venue_id)
-        && (String(te.notes || '').includes(recordTag) || String(te.notes || '').includes(sourceTag));
+        && matchTags.some((tag) => n.includes(tag));
       if (matches && !te.w2g_generated) {
         taxVoidedCount += 1;
         continue;
       }
-      if (matches && te.w2g_generated && !String(te.notes || '').includes('[VOIDED]')) {
-        te.notes = `${String(te.notes || '').trim()} [VOIDED]`.trim();
+      if (matches && te.w2g_generated && !n.includes('[VOIDED]')) {
+        te.notes = `${n.trim()} [VOIDED]`.trim();
         taxVoidedCount += 1;
       }
       remaining.push(te);
@@ -771,6 +1045,91 @@ export function promoPayoutAtomic(db, a = {}) {
       tax_event_id: taxEventId,
       tax_voided_count: taxVoidedCount,
       print_job_id: printJobId,
+      linked_award_id: linkedAwardId,
+      linked_award: linkedAward,
+      linked_high_hand_id: linkedHighHandId,
+      linked_high_hand_voided: linkedHighHandVoided,
+    },
+    error: null,
+  };
+}
+
+/**
+ * Stand-in for public.fn_commander_display_heartbeat_telemetry.
+ * Atomically merges config.telemetry via jsonb_set semantics without
+ * clobbering sibling staff config keys and without bumping updated_at.
+ */
+export function displayHeartbeatTelemetry(db, a = {}) {
+  if (a.p_venue_id === null || a.p_venue_id === undefined) {
+    return pgError('22023', 'fn_commander_display_heartbeat_telemetry: p_venue_id is required');
+  }
+  const deviceId = String(a.p_device_id || '').trim();
+  if (!deviceId) {
+    return pgError('22023', 'fn_commander_display_heartbeat_telemetry: p_device_id is required');
+  }
+  if (a.p_telemetry !== null && a.p_telemetry !== undefined && (typeof a.p_telemetry !== 'object' || Array.isArray(a.p_telemetry))) {
+    return pgError('22023', 'fn_commander_display_heartbeat_telemetry: p_telemetry must be a JSON object');
+  }
+  const baseDate = a.p_now ? new Date(a.p_now) : new Date();
+  const nowIso = (Number.isNaN(baseDate.getTime()) ? new Date() : baseDate).toISOString();
+
+  const rows = (db.tables.commander_table_displays = db.tables.commander_table_displays || []);
+  const row = rows.find((d) => String(d.venue_id) === String(a.p_venue_id) && String(d.device_id) === deviceId);
+  if (!row) {
+    return { data: { found: false }, error: null };
+  }
+
+  const baseCfg = row.config && typeof row.config === 'object' && !Array.isArray(row.config)
+    ? clone(row.config)
+    : {};
+  const telemetryObj = a.p_telemetry && typeof a.p_telemetry === 'object' && Object.keys(a.p_telemetry).length > 0
+    ? clone(a.p_telemetry)
+    : null;
+  if (telemetryObj) {
+    const candidate = { ...baseCfg, telemetry: telemetryObj };
+    if (JSON.stringify(candidate).length <= 4000) {
+      row.config = candidate;
+    }
+  }
+  row.is_online = true;
+  row.last_heartbeat = nowIso;
+  if (a.p_reported_screen !== null && a.p_reported_screen !== undefined && String(a.p_reported_screen).trim() !== '') {
+    row.reported_screen = String(a.p_reported_screen).trim();
+    row.reported_tournament_id = a.p_reported_tournament_id || null;
+    row.reported_at = nowIso;
+  }
+  // Intentionally do NOT modify row.updated_at (mirrors trg_commander_table_displays_touch).
+
+  const cfgNow = row.config && typeof row.config === 'object' && !Array.isArray(row.config) ? row.config : {};
+  const reloadRequestedAt = typeof cfgNow.reload_requested_at === 'string' && cfgNow.reload_requested_at.trim()
+    ? cfgNow.reload_requested_at.trim()
+    : (Number.isFinite(Number(cfgNow.force_reload_nonce)) && Number(cfgNow.force_reload_nonce) > 0
+      ? new Date(Number(cfgNow.force_reload_nonce)).toISOString()
+      : null);
+
+  if (Array.isArray(db.writes)) {
+    db.writes.push({
+      table: 'commander_table_displays',
+      op: 'rpc:fn_commander_display_heartbeat_telemetry',
+      payload: a,
+    });
+  }
+
+  return {
+    data: {
+      found: true,
+      id: row.id,
+      device_id: row.device_id,
+      venue_id: row.venue_id,
+      display_mode: row.display_mode ?? null,
+      is_online: true,
+      last_heartbeat: row.last_heartbeat,
+      updated_at: row.updated_at ?? null,
+      reported_screen: row.reported_screen ?? null,
+      reported_tournament_id: row.reported_tournament_id ?? null,
+      reported_at: row.reported_at ?? null,
+      reload_requested_at: reloadRequestedAt,
+      config: clone(cfgNow),
     },
     error: null,
   };
@@ -791,9 +1150,15 @@ export function installPromoPayoutAtomic(db) {
   return db;
 }
 
+export function installDisplayHeartbeatTelemetry(db) {
+  db.rpcHandlers.fn_commander_display_heartbeat_telemetry = (a) => displayHeartbeatTelemetry(db, a);
+  return db;
+}
+
 export function installPhase4AtomicRpcs(db) {
   installCompLiabilityAging(db);
   installJackpotLedgerMutate(db);
   installPromoPayoutAtomic(db);
+  installDisplayHeartbeatTelemetry(db);
   return db;
 }

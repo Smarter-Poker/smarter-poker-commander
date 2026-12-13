@@ -34,7 +34,6 @@ import {
   buildCashierReceiptHtml,
   buildThermalReceiptsForJob,
   autoPrintReceipt,
-  printHtml,
   escapeHtml,
 } from '../../src/lib/commander/receiptTemplates';
 import {
@@ -62,7 +61,7 @@ import {
   getConnectedPrinterInfo,
   subscribeThermalPrinter,
   printEscPosReceipt,
-  printReceiptsDirect,
+  recordPrintAudit,
 } from '../../src/lib/commander/escposPrinter';
 import { busEmit } from '../../src/engine/EventBus';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
@@ -748,16 +747,16 @@ export default function PrintStation() {
     return () => { current = false; };
   }, [venueId]);
 
-  const printJob = useCallback(async (jobArg, { silent = false } = {}) => {
+  const printJob = useCallback(async (jobArg, { silent = false, isReprint = false } = {}) => {
     const loaded = await withReceipts(jobArg);
-    const receipts = loaded?.payload?.receipts;
+    const loadedReceipts = loaded?.payload?.receipts;
     const stationLogo = receiptBrand?.venueId === venueId &&
       String(loaded?.venue_id) === String(venueId) ? receiptBrand.logoUrl : '';
-    const job = Array.isArray(receipts) ? {
+    const job = Array.isArray(loadedReceipts) ? {
       ...loaded,
       payload: {
         ...loaded.payload,
-        receipts: receipts.map((receipt) => ({
+        receipts: loadedReceipts.map((receipt) => ({
           ...receipt,
           venue_name: receipt.venue_name || receipt.venueName || venueName,
           venue_logo_url: receipt.venue_logo_url || receipt.venueLogoUrl || stationLogo,
@@ -781,30 +780,40 @@ export default function PrintStation() {
       status = 'printing';
     }
 
-    let printed = false;
-    if (silentAutoPrintRef.current) {
-      const thermalReceipts = buildThermalReceiptsForJob(job, {
-        venueName: venueName || 'Club Commander Poker Room',
-      });
-      if (thermalReceipts.length > 0) {
-        const directResult = await printReceiptsDirect(thermalReceipts);
-        if (directResult?.printed) {
-          printed = true;
-          setThermalConnected(true);
-          if (directResult.printer) setPrinterInfo({ ...directResult.printer, connected: true });
-        } else if (directResult?.error) {
-          setThermalConnected(false);
-        }
-      }
-    }
+    const receipts = asArray(job?.payload?.receipts);
+    const firstReceipt = receipts[0] || {};
+    const firstKind = firstReceipt?.receipt_kind || job?.job_type || 'receipt';
+    const role = job?.job_type === 'buyin'
+      ? 'tournament'
+      : (firstKind === 'cashier_receipt' || firstKind === 'w2g'
+        ? 'cage'
+        : (job?.job_type === 'seat_change' || job?.job_type === 'table_break' || firstKind === 'cash_seat' ? 'floor' : ''));
+    const receiptKind = firstKind === 'cashier_receipt'
+      ? 'cashier'
+      : (job?.job_type === 'buyin' ? 'buyin' : firstKind);
+    const thermalReceipts = silentAutoPrintRef.current
+      ? buildThermalReceiptsForJob(job, {
+          venueName: venueName || 'Club Commander Poker Room',
+          isReprint,
+        })
+      : [];
 
-    if (!printed) {
-      const fallbackRes = await autoPrintReceipt({
-        html,
-        thermalReceipts: [],
-        title: titleFor(job),
-      });
-      printed = Boolean(fallbackRes?.printed);
+    const printRes = await autoPrintReceipt({
+      html,
+      thermalReceipts,
+      title: titleFor(job),
+      role,
+      receiptKind,
+      playerName: firstReceipt.player_name || firstReceipt.playerName || firstReceipt.member_name || '',
+      isReprint,
+      openDrawer: firstKind === 'w2g' ? false : undefined,
+      dedupeKey: !isReprint && job?.id ? `job:${job.id}` : '',
+    });
+
+    const printed = Boolean(printRes?.printed);
+    if (printed && printRes.method === 'direct') {
+      setThermalConnected(true);
+      if (printRes.printer) setPrinterInfo({ ...printRes.printer, connected: true });
     }
     if (!printed) {
       setPopupBlocked(true);
@@ -880,7 +889,7 @@ export default function PrintStation() {
       if (result.ok) {
         // When autoPrint is OFF and staff clicks Reprint, print immediately so paper comes out on tap!
         if (action === 'reprint' && !autoPrintRef.current && result.job) {
-          const ok = await printJob(result.job);
+          const ok = await printJob(result.job, { isReprint: true });
           if (ok) {
             setToast({ type: 'success', text: 'Reprint Sent To Printer.' });
           } else {
@@ -1131,8 +1140,19 @@ export default function PrintStation() {
       const escBytes = buildEscPosReceipt(receiptConfig);
       const result = await printEscPosReceipt(escBytes);
       if (result.printed) {
+        setThermalConnected(true);
+        if (result.printer) setPrinterInfo({ ...result.printer, connected: true });
         const pName = result.printer?.name || printerInfo?.name || 'Thermal Printer';
         const modeLabel = result.protocol === 'star-graphic' ? 'Star Graphic' : 'ESC/POS';
+        recordPrintAudit({
+          kind: 'test_slip',
+          title: 'Thermal Printer Test Receipt',
+          printerName: pName,
+          host: result.printer?.host || '',
+          transport: result.transport || 'lan',
+          ok: true,
+          receiptPayload: receiptConfig,
+        });
         setToast({ type: 'success', text: `${pName} Test Printed (${modeLabel}, ${result.bytesWritten || escBytes.length} Bytes).` });
       } else {
         setThermalConnected(false);
@@ -1186,7 +1206,14 @@ export default function PrintStation() {
       { job_type: 'custom', payload: { receipts: [{ receipt_kind: 'cash_seat', ...data }] } },
       { venueName: data.venue_name }
     );
-    const res = await autoPrintReceipt({ html, thermalReceipts, title: 'Cash Seat Receipt' });
+    const res = await autoPrintReceipt({
+      html,
+      thermalReceipts,
+      title: 'Cash Seat Receipt',
+      role: 'floor',
+      receiptKind: 'cash_seat',
+      playerName: cashForm.player_name.trim(),
+    });
     if (!res.printed) {
       setPopupBlocked(true);
       setToast({ type: 'error', text: 'Print Blocked. Check Browser Permissions And Try Again.' });
@@ -1271,7 +1298,15 @@ export default function PrintStation() {
       { job_type: 'custom', payload: { receipts: [{ receipt_kind: 'w2g', ...data }] } },
       { venueName: data.payer_name }
     );
-    const res = await autoPrintReceipt({ html, thermalReceipts, title: 'IRS Form W-2G Receipt' });
+    const res = await autoPrintReceipt({
+      html,
+      thermalReceipts,
+      title: 'IRS Form W-2G Receipt',
+      role: 'cage',
+      receiptKind: 'w2g',
+      openDrawer: false,
+      playerName: ev.player_name || 'Player',
+    });
     if (!res.printed) {
       setPopupBlocked(true);
       setToast({ type: 'error', text: 'Print Blocked. Check Browser Permissions And Try Again.' });

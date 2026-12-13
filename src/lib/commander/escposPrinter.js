@@ -36,7 +36,43 @@ export const DEFAULT_TOURNAMENT_TEMPLATE = 'classic-casino';
 const PRINT_DEDUPE_WINDOW_MS = 5000;
 const MAX_PRINT_HISTORY = 50;
 const MAX_FAILED_PRINT_QUEUE = 20;
-const PRIVATE_LAN_IPV4_RE = /^(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/;
+
+function getSafeLocalStorage() {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage || null;
+  } catch {
+    return null;
+  }
+}
+
+export function isValidPrivateLanIpv4(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return false;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(raw);
+  if (!m) return false;
+  const octets = [];
+  for (let i = 1; i <= 4; i++) {
+    const part = m[i];
+    if (part.length > 1 && part.startsWith('0')) return false;
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < 0 || n > 255) return false;
+    octets.push(n);
+  }
+  const [a, b, c, d] = octets;
+  if (a === 192 && b === 168) return d >= 1 && d <= 254;
+  if (a === 10) {
+    if (b === 0 && c === 0 && d === 0) return false;
+    if (b === 255 && c === 255 && d === 255) return false;
+    return true;
+  }
+  if (a === 172 && b >= 16 && b <= 31) {
+    if (b === 16 && c === 0 && d === 0) return false;
+    if (b === 31 && c === 255 && d === 255) return false;
+    return true;
+  }
+  return false;
+}
 
 export const DEFAULT_POS_PRINT_SETTINGS = Object.freeze({
   paperWidth: '80mm',
@@ -216,6 +252,20 @@ function createLocalHttpPrintBridge(baseUrl = LOCAL_PRINT_BRIDGE_URL) {
   });
 }
 
+function getElectronAppVersion() {
+  if (typeof window !== 'undefined') {
+    const direct = String(window.clubCommanderDesktop?.appVersion || '').trim();
+    if (direct) return direct;
+    try {
+      const legacy = typeof window.electronAPI?.getVersion === 'function'
+        ? String(window.electronAPI.getVersion() || '').trim()
+        : '';
+      if (legacy) return legacy;
+    } catch { /* ignore */ }
+  }
+  return (typeof navigator !== 'undefined' && (navigator.userAgent || '').match(/ClubCommander\/([\d.]+)/i)?.[1]) || '';
+}
+
 function getElectronPreloadLanBridge() {
   if (typeof window === 'undefined') return null;
   const bridge = window.clubCommanderLanPrinter || window.clubCommanderDesktop?.lanPrinter || null;
@@ -243,7 +293,7 @@ function getDesktopLanBridge() {
 export async function probeLocalPrintBridge(options = {}) {
   const force = Boolean(options?.force);
   if (getElectronPreloadLanBridge()) {
-    const version = (typeof navigator !== 'undefined' && (navigator.userAgent || '').match(/ClubCommander\/([\d.]+)/i)?.[1]) || '';
+    const version = getElectronAppVersion();
     _localBridgeMeta = {
       available: true,
       mode: 'electron',
@@ -328,7 +378,7 @@ export async function probeLocalPrintBridge(options = {}) {
  */
 export function getLocalPrintBridgeInfo() {
   if (getElectronPreloadLanBridge() && !_localBridgeMeta.available) {
-    const version = (typeof navigator !== 'undefined' && (navigator.userAgent || '').match(/ClubCommander\/([\d.]+)/i)?.[1]) || '';
+    const version = getElectronAppVersion();
     return {
       available: true,
       mode: 'electron',
@@ -438,9 +488,10 @@ export function subscribePosPrintSettings(listener) {
 }
 
 export function getTournamentReceiptTemplate() {
-  if (typeof window === 'undefined' || !window.localStorage) return DEFAULT_TOURNAMENT_TEMPLATE;
+  const ls = getSafeLocalStorage();
+  if (!ls) return DEFAULT_TOURNAMENT_TEMPLATE;
   try {
-    const val = String(window.localStorage.getItem(RECEIPT_TEMPLATE_STORAGE_KEY) || '').trim();
+    const val = String(ls.getItem(RECEIPT_TEMPLATE_STORAGE_KEY) || '').trim();
     return VALID_TOURNAMENT_TEMPLATES.includes(val) ? val : DEFAULT_TOURNAMENT_TEMPLATE;
   } catch {
     return DEFAULT_TOURNAMENT_TEMPLATE;
@@ -451,9 +502,10 @@ export function setTournamentReceiptTemplate(templateId) {
   const next = VALID_TOURNAMENT_TEMPLATES.includes(templateId)
     ? templateId
     : DEFAULT_TOURNAMENT_TEMPLATE;
-  if (typeof window !== 'undefined' && window.localStorage) {
+  const ls = getSafeLocalStorage();
+  if (ls) {
     try {
-      window.localStorage.setItem(RECEIPT_TEMPLATE_STORAGE_KEY, next);
+      ls.setItem(RECEIPT_TEMPLATE_STORAGE_KEY, next);
     } catch { /* ignore */ }
   }
   broadcastPrinterSync('template');
@@ -464,7 +516,7 @@ export function setTournamentReceiptTemplate(templateId) {
 function sanitizeRoleHost(value) {
   const raw = String(value || '').trim();
   if (!raw) return '';
-  return PRIVATE_LAN_IPV4_RE.test(raw) ? raw : '';
+  return isValidPrivateLanIpv4(raw) ? raw : '';
 }
 
 export function getPosPrintSettings() {
@@ -472,9 +524,10 @@ export function getPosPrintSettings() {
     ...DEFAULT_POS_PRINT_SETTINGS,
     rolePrinters: { ...DEFAULT_POS_PRINT_SETTINGS.rolePrinters },
   };
-  if (typeof window === 'undefined' || !window.localStorage) return fallback;
+  const ls = getSafeLocalStorage();
+  if (!ls) return fallback;
   try {
-    const raw = window.localStorage.getItem(POS_PRINT_SETTINGS_KEY);
+    const raw = ls.getItem(POS_PRINT_SETTINGS_KEY);
     if (!raw) return fallback;
     const p = JSON.parse(raw);
     if (!p || typeof p !== 'object') return fallback;
@@ -522,9 +575,10 @@ export function setPosPrintSettings(patch = {}) {
     cashDrawerKickCashier: typeof patch.cashDrawerKickCashier === 'boolean' ? patch.cashDrawerKickCashier : prev.cashDrawerKickCashier,
     rolePrinters: nextRoles,
   };
-  if (typeof window !== 'undefined' && window.localStorage) {
+  const ls = getSafeLocalStorage();
+  if (ls) {
     try {
-      window.localStorage.setItem(POS_PRINT_SETTINGS_KEY, JSON.stringify(next));
+      ls.setItem(POS_PRINT_SETTINGS_KEY, JSON.stringify(next));
     } catch { /* ignore */ }
   }
   broadcastPrinterSync('settings');
@@ -536,9 +590,10 @@ export function resolveEffectiveReceiptLang(explicitLang) {
   if (explicitLang === 'es' || explicitLang === 'en') return explicitLang;
   const pref = getPosPrintSettings().receiptLang;
   if (pref === 'es' || pref === 'en') return pref;
-  if (typeof window !== 'undefined' && window.localStorage) {
+  const ls = getSafeLocalStorage();
+  if (ls) {
     try {
-      const staffLang = String(window.localStorage.getItem('commander_staff_lang') || '').toLowerCase();
+      const staffLang = String(ls.getItem('commander_staff_lang') || '').toLowerCase();
       if (staffLang === 'es') return 'es';
     } catch { /* ignore */ }
   }
@@ -546,9 +601,10 @@ export function resolveEffectiveReceiptLang(explicitLang) {
 }
 
 export function getPrintHistory() {
-  if (typeof window === 'undefined' || !window.localStorage) return [];
+  const ls = getSafeLocalStorage();
+  if (!ls) return [];
   try {
-    const raw = window.localStorage.getItem(PRINT_HISTORY_STORAGE_KEY);
+    const raw = ls.getItem(PRINT_HISTORY_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -574,10 +630,11 @@ export function recordPrintAudit(entry = {}) {
     error: entry.error ? String(entry.error).slice(0, 160) : '',
     receiptPayload: entry.receiptPayload && typeof entry.receiptPayload === 'object' ? entry.receiptPayload : null,
   };
-  if (typeof window !== 'undefined' && window.localStorage) {
+  const ls = getSafeLocalStorage();
+  if (ls) {
     try {
       const next = [item, ...getPrintHistory()].slice(0, MAX_PRINT_HISTORY);
-      window.localStorage.setItem(PRINT_HISTORY_STORAGE_KEY, JSON.stringify(next));
+      ls.setItem(PRINT_HISTORY_STORAGE_KEY, JSON.stringify(next));
     } catch { /* ignore */ }
   }
   notifySettingsListeners();
@@ -585,17 +642,19 @@ export function recordPrintAudit(entry = {}) {
 }
 
 export function clearPrintHistory() {
-  if (typeof window !== 'undefined' && window.localStorage) {
-    try { window.localStorage.removeItem(PRINT_HISTORY_STORAGE_KEY); } catch { /* ignore */ }
+  const ls = getSafeLocalStorage();
+  if (ls) {
+    try { ls.removeItem(PRINT_HISTORY_STORAGE_KEY); } catch { /* ignore */ }
   }
   broadcastPrinterSync('history');
   notifySettingsListeners();
 }
 
 export function getFailedPrintQueue() {
-  if (typeof window === 'undefined' || !window.localStorage) return [];
+  const ls = getSafeLocalStorage();
+  if (!ls) return [];
   try {
-    const raw = window.localStorage.getItem(FAILED_PRINT_QUEUE_KEY);
+    const raw = ls.getItem(FAILED_PRINT_QUEUE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -615,10 +674,11 @@ export function enqueueFailedPrint(entry = {}) {
     receiptPayload: entry.receiptPayload || null,
     html: typeof entry.html === 'string' ? entry.html.slice(0, 48000) : '',
   };
-  if (typeof window !== 'undefined' && window.localStorage) {
+  const ls = getSafeLocalStorage();
+  if (ls) {
     try {
       const next = [item, ...getFailedPrintQueue().filter((x) => x.id !== item.id)].slice(0, MAX_FAILED_PRINT_QUEUE);
-      window.localStorage.setItem(FAILED_PRINT_QUEUE_KEY, JSON.stringify(next));
+      ls.setItem(FAILED_PRINT_QUEUE_KEY, JSON.stringify(next));
     } catch { /* ignore */ }
   }
   broadcastPrinterSync('failed-queue');
@@ -627,14 +687,20 @@ export function enqueueFailedPrint(entry = {}) {
 }
 
 export function dismissFailedPrint(id) {
-  if (typeof window !== 'undefined' && window.localStorage) {
+  const ls = getSafeLocalStorage();
+  if (ls) {
     try {
       const next = getFailedPrintQueue().filter((x) => x.id !== id);
-      window.localStorage.setItem(FAILED_PRINT_QUEUE_KEY, JSON.stringify(next));
+      ls.setItem(FAILED_PRINT_QUEUE_KEY, JSON.stringify(next));
     } catch { /* ignore */ }
   }
   broadcastPrinterSync('failed-queue');
   notifySettingsListeners();
+}
+
+export function clearPrintDedupeKey(dedupeKey) {
+  const key = String(dedupeKey || '').trim();
+  if (key) _recentPrintDedupe.delete(key);
 }
 
 export function shouldSuppressDuplicatePrint(dedupeKey, { isReprint = false, nowMs = Date.now() } = {}) {
@@ -785,9 +851,10 @@ export function isDesktopSilentPrintAvailable() {
  * inside Club Commander Desktop (empty string = auto-pick Star or OS default).
  */
 export function getSavedSystemPrinter() {
-  if (typeof window === 'undefined' || !window.localStorage) return '';
+  const ls = getSafeLocalStorage();
+  if (!ls) return '';
   try {
-    return String(window.localStorage.getItem(SYSTEM_PRINTER_STORAGE_KEY) || '').trim();
+    return String(ls.getItem(SYSTEM_PRINTER_STORAGE_KEY) || '').trim();
   } catch {
     return '';
   }
@@ -798,10 +865,11 @@ export function getSavedSystemPrinter() {
  */
 export function setSavedSystemPrinter(deviceName) {
   const next = typeof deviceName === 'string' ? deviceName.trim().slice(0, 200) : '';
-  if (typeof window !== 'undefined' && window.localStorage) {
+  const ls = getSafeLocalStorage();
+  if (ls) {
     try {
-      if (next) window.localStorage.setItem(SYSTEM_PRINTER_STORAGE_KEY, next);
-      else window.localStorage.removeItem(SYSTEM_PRINTER_STORAGE_KEY);
+      if (next) ls.setItem(SYSTEM_PRINTER_STORAGE_KEY, next);
+      else ls.removeItem(SYSTEM_PRINTER_STORAGE_KEY);
     } catch { /* ignore storage errors */ }
   }
   return next;
@@ -1026,9 +1094,10 @@ export async function printHtmlSilentlyViaDesktop(html, options = {}) {
  * Read the saved router/LAN thermal printer configuration from localStorage.
  */
 export function getSavedLanPrinter() {
-  if (typeof window === 'undefined' || !window.localStorage) return null;
+  const ls = getSafeLocalStorage();
+  if (!ls) return null;
   try {
-    const raw = window.localStorage.getItem(LAN_PRINTER_STORAGE_KEY);
+    const raw = ls.getItem(LAN_PRINTER_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed.host !== 'string' || !parsed.host.trim()) return null;
@@ -1048,10 +1117,11 @@ export function getSavedLanPrinter() {
 }
 
 function saveLanPrinterConfig(info) {
-  if (typeof window === 'undefined' || !window.localStorage) return;
+  const ls = getSafeLocalStorage();
+  if (!ls) return;
   try {
     if (info && info.host) {
-      window.localStorage.setItem(LAN_PRINTER_STORAGE_KEY, JSON.stringify({
+      ls.setItem(LAN_PRINTER_STORAGE_KEY, JSON.stringify({
         host: info.host,
         port: info.port || 9100,
         name: info.name,
@@ -1061,7 +1131,7 @@ function saveLanPrinterConfig(info) {
         isStarTsp100: Boolean(info.isStarTsp100),
       }));
     } else {
-      window.localStorage.removeItem(LAN_PRINTER_STORAGE_KEY);
+      ls.removeItem(LAN_PRINTER_STORAGE_KEY);
     }
   } catch { /* ignore storage errors */ }
 }
@@ -1155,6 +1225,15 @@ function sanitizeCanvasText(text) {
 
 function normalizeReceipt(receipt) {
   const r = receipt && typeof receipt === 'object' ? receipt : {};
+  const copyLabel = String(r.copyLabel ?? r.copy_label ?? '').trim();
+  const copyNorm = copyLabel.toLowerCase();
+  const rawFooter = Array.isArray(r.footer)
+    ? r.footer.filter(Boolean).map((s) => String(s).trim())
+    : (r.footer ? String(r.footer).split('\n').map((s) => s.trim()).filter(Boolean) : []);
+  // Deduplicate any footer line that repeats copyLabel so CUSTOMER COPY never prints twice
+  const footer = copyNorm
+    ? rawFooter.filter((fl) => fl.toLowerCase() !== copyNorm)
+    : rawFooter;
   return {
     venueLogoUrl: String(r.venueLogoUrl ?? r.venue_logo_url ?? '').trim(),
     venueName: String(r.venueName ?? r.venue_name ?? '').trim(),
@@ -1175,14 +1254,14 @@ function normalizeReceipt(receipt) {
     mediaRelease: String(r.mediaRelease ?? '').trim(),
     disclaimer: String(r.disclaimer ?? '').trim(),
     signatureLine: Boolean(r.signatureLine),
-    copyLabel: String(r.copyLabel ?? r.copy_label ?? '').trim(),
+    signatureCaption: String(r.signatureCaption ?? r.signature_caption ?? '').trim() || 'FLOOR / PLAYER INITIALS',
+    reprintBanner: String(r.reprintBanner ?? r.reprint_banner ?? '').trim() || '*** REPRINT ***',
+    copyLabel,
     isReprint: Boolean(r.isReprint ?? r.is_reprint),
     templateId: VALID_TOURNAMENT_TEMPLATES.includes(r.templateId) ? r.templateId : '',
     paperWidth: r.paperWidth === '58mm' || r.paperWidth === '80mm' ? r.paperWidth : '',
     density: r.density === 'normal' || r.density === 'dark' || r.density === 'extra-dark' ? r.density : '',
-    footer: Array.isArray(r.footer)
-      ? r.footer.filter(Boolean).map((s) => String(s).trim())
-      : (r.footer ? String(r.footer).split('\n').map((s) => s.trim()).filter(Boolean) : []),
+    footer,
   };
 }
 
@@ -1232,10 +1311,11 @@ function notifyListeners() {
 }
 
 function savePrinterInfo(info) {
-  if (typeof window === 'undefined' || !window.localStorage) return;
+  const ls = getSafeLocalStorage();
+  if (!ls) return;
   try {
     if (info) {
-      window.localStorage.setItem(PRINTER_INFO_KEY, JSON.stringify({
+      ls.setItem(PRINTER_INFO_KEY, JSON.stringify({
         name: info.name,
         manufacturer: info.manufacturer,
         productName: info.productName,
@@ -1248,19 +1328,20 @@ function savePrinterInfo(info) {
         protocol: info.protocol,
       }));
     } else {
-      window.localStorage.removeItem(PRINTER_INFO_KEY);
+      ls.removeItem(PRINTER_INFO_KEY);
     }
   } catch { /* ignore storage errors */ }
 }
 
 function loadSavedPrinterInfo() {
-  if (typeof window === 'undefined' || !window.localStorage) return null;
+  const ls = getSafeLocalStorage();
+  if (!ls) return null;
   try {
-    const raw = window.localStorage.getItem(PRINTER_INFO_KEY);
+    const raw = ls.getItem(PRINTER_INFO_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (isExcludedNonPrinterUsbDevice(parsed)) {
-      try { window.localStorage.removeItem(PRINTER_INFO_KEY); } catch { /* ignore */ }
+      try { ls.removeItem(PRINTER_INFO_KEY); } catch { /* ignore */ }
       return null;
     }
     return parsed;
@@ -1377,9 +1458,10 @@ export function identifyThermalPrinter(descriptor = {}, transport = 'usb') {
  * Get optional protocol override ('auto' | 'star-graphic' | 'escpos').
  */
 export function getPrinterProtocolOverride() {
-  if (typeof window === 'undefined' || !window.localStorage) return 'auto';
+  const ls = getSafeLocalStorage();
+  if (!ls) return 'auto';
   try {
-    const v = window.localStorage.getItem(PRINTER_PROTOCOL_KEY);
+    const v = ls.getItem(PRINTER_PROTOCOL_KEY);
     if (v === 'star-graphic' || v === 'escpos') return v;
     return 'auto';
   } catch {
@@ -1392,9 +1474,10 @@ export function getPrinterProtocolOverride() {
  */
 export function setPrinterProtocolOverride(mode) {
   const next = mode === 'star-graphic' || mode === 'escpos' ? mode : 'auto';
-  if (typeof window !== 'undefined' && window.localStorage) {
+  const ls = getSafeLocalStorage();
+  if (ls) {
     try {
-      window.localStorage.setItem(PRINTER_PROTOCOL_KEY, next);
+      ls.setItem(PRINTER_PROTOCOL_KEY, next);
     } catch { /* ignore */ }
   }
   if (_connectedInfo) {
@@ -1430,11 +1513,41 @@ export function setPrinterProtocolOverride(mode) {
  * @param {object} receipt
  * @returns {Uint8Array}
  */
+function wrapAsciiLines(text, maxWidth) {
+  const clean = sanitizeAscii(text).trim();
+  if (!clean) return [];
+  const words = clean.split(/\s+/);
+  const out = [];
+  let line = '';
+  for (const w of words) {
+    if (!line) {
+      if (w.length <= maxWidth) {
+        line = w;
+      } else {
+        for (let i = 0; i < w.length; i += maxWidth) {
+          const slice = w.slice(i, i + maxWidth);
+          if (i + maxWidth < w.length) out.push(slice);
+          else line = slice;
+        }
+      }
+    } else if (line.length + 1 + w.length <= maxWidth) {
+      line = `${line} ${w}`;
+    } else {
+      out.push(line);
+      line = w.length <= maxWidth ? w : w.slice(0, maxWidth);
+    }
+  }
+  if (line) out.push(line);
+  return out;
+}
+
 export function buildEscPosReceipt(receipt = {}, logoRows = []) {
   const r = normalizeReceipt(receipt);
+  const paperWidth = r.paperWidth || getPosPrintSettings().paperWidth || '80mm';
+  const lineWidth = paperWidth === '58mm' ? 32 : LINE_WIDTH;
   const bytes = [];
-  const divider = '-'.repeat(LINE_WIDTH);
-  const doubleDivider = '='.repeat(LINE_WIDTH);
+  const divider = '-'.repeat(lineWidth);
+  const doubleDivider = '='.repeat(lineWidth);
 
   // ESC @ — Initialize printer
   bytes.push(ESC, 0x40);
@@ -1447,7 +1560,7 @@ export function buildEscPosReceipt(receipt = {}, logoRows = []) {
   if (r.isReprint) {
     bytes.push(ESC, 0x61, 0x01);
     bytes.push(ESC, 0x45, 0x01);
-    pushLine(bytes, '*** REPRINT ***');
+    pushLine(bytes, r.reprintBanner);
     bytes.push(ESC, 0x45, 0x00);
   }
 
@@ -1468,7 +1581,15 @@ export function buildEscPosReceipt(receipt = {}, logoRows = []) {
   }
 
   if (r.title) {
-    pushLine(bytes, r.title);
+    for (const ln of wrapAsciiLines(r.title, lineWidth)) pushLine(bytes, ln);
+  }
+
+  if (r.eventName) {
+    for (const ln of wrapAsciiLines(r.eventName, lineWidth)) pushLine(bytes, ln);
+  }
+  if (r.eventSubtitle) {
+    bytes.push(ESC, 0x45, 0x00);
+    for (const ln of wrapAsciiLines(r.eventSubtitle, lineWidth)) pushLine(bytes, ln);
   }
 
   bytes.push(ESC, 0x45, 0x00); // Bold OFF
@@ -1476,8 +1597,19 @@ export function buildEscPosReceipt(receipt = {}, logoRows = []) {
     pushLine(bytes, doubleDivider);
   }
 
-  // Highlight boxes (e.g., TABLE / SEAT for tournament tickets)
-  if (r.highlightBoxes.length > 0) {
+  // Alternate callout or Highlight boxes (e.g., TABLE / SEAT for tournament tickets)
+  if (r.alternateCallout) {
+    bytes.push(ESC, 0x61, 0x01);
+    bytes.push(ESC, 0x45, 0x01);
+    bytes.push(GS, 0x21, 0x11);
+    pushLine(
+      bytes,
+      `${sanitizeAscii(r.alternateCallout.label || 'ALTERNATE').toUpperCase()} ${sanitizeAscii(r.alternateCallout.value ?? '--')}`.trim()
+    );
+    bytes.push(GS, 0x21, 0x00);
+    bytes.push(ESC, 0x45, 0x00);
+    pushLine(bytes, divider);
+  } else if (r.highlightBoxes.length > 0) {
     bytes.push(ESC, 0x61, 0x01); // Center
     bytes.push(ESC, 0x45, 0x01); // Bold ON
     bytes.push(GS, 0x21, 0x11);  // Double width & height
@@ -1501,7 +1633,7 @@ export function buildEscPosReceipt(receipt = {}, logoRows = []) {
     bytes.push(LF);
   }
   if (r.qrCode) {
-    pushEscPosQrCode(bytes, r.qrCode, 8);
+    pushEscPosQrCode(bytes, r.qrCode, paperWidth === '58mm' ? 6 : 8);
     if (r.qrCaption) {
       bytes.push(ESC, 0x61, 0x01);
       bytes.push(ESC, 0x45, 0x01);
@@ -1515,11 +1647,18 @@ export function buildEscPosReceipt(receipt = {}, logoRows = []) {
   bytes.push(ESC, 0x61, 0x00); // Align left
   for (const item of r.lines) {
     if (typeof item === 'object') {
-      const label = item.label ?? item.key ?? '';
-      const value = item.value ?? '';
-      pushLine(bytes, formatKeyValueLine(label, value));
+      const label = sanitizeAscii(item.label ?? item.key ?? '').trim();
+      const value = sanitizeAscii(item.value ?? '').trim();
+      if (label && value && label.length + value.length + 1 > lineWidth) {
+        pushLine(bytes, label);
+        for (const vLine of wrapAsciiLines(value, lineWidth)) {
+          pushLine(bytes, vLine.padStart(lineWidth, ' '));
+        }
+      } else {
+        pushLine(bytes, formatKeyValueLine(label, value, lineWidth));
+      }
     } else {
-      pushLine(bytes, String(item));
+      for (const ln of wrapAsciiLines(String(item), lineWidth)) pushLine(bytes, ln);
     }
   }
 
@@ -1527,8 +1666,57 @@ export function buildEscPosReceipt(receipt = {}, logoRows = []) {
   if (r.total) {
     pushLine(bytes, divider);
     bytes.push(ESC, 0x45, 0x01); // Bold ON
-    pushLine(bytes, formatKeyValueLine('TOTAL', r.total));
+    const totalLbl = sanitizeAscii(r.totalLabel || 'TOTAL').trim();
+    const totalVal = sanitizeAscii(r.total).trim();
+    if (totalLbl.length + totalVal.length + 1 > lineWidth) {
+      pushLine(bytes, totalLbl);
+      pushLine(bytes, totalVal.padStart(lineWidth, ' '));
+    } else {
+      pushLine(bytes, formatKeyValueLine(totalLbl, totalVal, lineWidth));
+    }
     bytes.push(ESC, 0x45, 0x00); // Bold OFF
+  }
+
+  if (r.receivedLines.length > 0) {
+    pushLine(bytes, divider);
+    bytes.push(ESC, 0x61, 0x00);
+    for (const rl of r.receivedLines) {
+      for (const ln of wrapAsciiLines(rl, lineWidth)) pushLine(bytes, ln);
+    }
+  }
+
+  if (r.ticketNumber) {
+    pushLine(bytes, divider);
+    bytes.push(ESC, 0x61, 0x01);
+    bytes.push(ESC, 0x45, 0x01);
+    pushLine(bytes, r.ticketNumber);
+    bytes.push(ESC, 0x45, 0x00);
+  }
+
+  if (r.mediaRelease) {
+    pushLine(bytes, divider);
+    bytes.push(ESC, 0x61, 0x01);
+    for (const ln of wrapAsciiLines(r.mediaRelease, lineWidth)) pushLine(bytes, ln);
+  }
+
+  if (r.disclaimer) {
+    if (!r.mediaRelease) pushLine(bytes, divider);
+    bytes.push(ESC, 0x61, 0x01);
+    for (const ln of wrapAsciiLines(r.disclaimer, lineWidth)) pushLine(bytes, ln);
+  }
+
+  if (r.signatureLine) {
+    bytes.push(LF);
+    bytes.push(ESC, 0x61, 0x01);
+    pushLine(bytes, '_'.repeat(Math.min(lineWidth - 4, 28)));
+    pushLine(bytes, r.signatureCaption.toUpperCase());
+  }
+
+  if (r.copyLabel) {
+    bytes.push(ESC, 0x61, 0x01);
+    bytes.push(ESC, 0x45, 0x01);
+    pushLine(bytes, r.copyLabel.toUpperCase());
+    bytes.push(ESC, 0x45, 0x00);
   }
 
   // Optional centered footer
@@ -1536,8 +1724,15 @@ export function buildEscPosReceipt(receipt = {}, logoRows = []) {
     pushLine(bytes, divider);
     bytes.push(ESC, 0x61, 0x01); // Align center
     for (const fl of r.footer) {
-      pushLine(bytes, fl);
+      for (const ln of wrapAsciiLines(fl, lineWidth)) pushLine(bytes, ln);
     }
+  }
+
+  if (r.isReprint) {
+    bytes.push(ESC, 0x61, 0x01);
+    bytes.push(ESC, 0x45, 0x01);
+    pushLine(bytes, r.reprintBanner);
+    bytes.push(ESC, 0x45, 0x00);
   }
 
   // Feed 4 lines before partial cut
@@ -1644,20 +1839,24 @@ function rasterizeReceiptWithCanvas(r) {
   const FONT_SANS = ['Arial', 'Helvetica', 'sans-serif'].join(', ');
   const bodyFamily = (isClassic || isMspt) ? FONT_SERIF : FONT_SANS;
   const scaleFactor = isNarrow ? 0.74 : 1;
-  const sz = (px) => Math.max(12, Math.round(px * scaleFactor));
+  // Separate font size clamping (min 12px) from layout geometry scaling so small
+  // offsets/paddings are NEVER clamped upward to 12px and clip box headers.
+  const fontSz = (px) => Math.max(12, Math.round(px * scaleFactor));
+  const dim = (px) => Math.max(2, Math.round(px * scaleFactor));
+  const sz = fontSz;
 
   const ops = [];
   let y = 18;
 
-  const pushWrapped = (text, font, lineH, align = 'center') => {
+  const pushWrapped = (text, font, lineH, align = 'center', maxW = INNER_W) => {
     ctx.font = font;
     const words = sanitizeCanvasText(text).trim().split(/\s+/).filter(Boolean);
     if (words.length === 0) return;
     let line = '';
     for (const w of words) {
       const test = line ? `${line} ${w}` : w;
-      if (ctx.measureText(test).width > INNER_W && line) {
-        ops.push({ type: 'text', text: line, font, y, align });
+      if (ctx.measureText(test).width > maxW && line) {
+        ops.push({ type: 'text', text: line, font, y, align, maxWidth: maxW });
         y += lineH;
         line = w;
       } else {
@@ -1665,26 +1864,26 @@ function rasterizeReceiptWithCanvas(r) {
       }
     }
     if (line) {
-      ops.push({ type: 'text', text: line, font, y, align });
+      ops.push({ type: 'text', text: line, font, y, align, maxWidth: maxW });
       y += lineH;
     }
   };
 
   if (r.isReprint) {
-    ops.push({ type: 'banner', text: '*** REPRINT ***', y, height: sz(34), font: `900 ${sz(22)}px ${FONT_SANS}` });
-    y += sz(42);
+    ops.push({ type: 'banner', text: sanitizeCanvasText(r.reprintBanner), y, height: dim(36), font: `900 ${fontSz(22)}px ${FONT_SANS}` });
+    y += dim(44);
   }
 
   if (r.venueName) {
     pushWrapped(
       r.venueName.toUpperCase(),
       `900 ${sz(isClassic || isMspt ? 32 : 34)}px ${bodyFamily}`,
-      sz(38),
+      dim(38),
       'center'
     );
   }
   if (r.subtitle) {
-    pushWrapped(r.subtitle.toUpperCase(), `600 ${sz(19)}px ${bodyFamily}`, sz(24), 'center');
+    pushWrapped(r.subtitle.toUpperCase(), `600 ${sz(19)}px ${bodyFamily}`, dim(24), 'center');
   }
   if (isMspt && (r.venueName || r.title)) {
     y += 4;
@@ -1698,19 +1897,19 @@ function rasterizeReceiptWithCanvas(r) {
         type: 'banner',
         text: sanitizeCanvasText(r.title).toUpperCase(),
         y,
-        height: sz(40),
-        font: `900 ${sz(23)}px ${FONT_SANS}`,
+        height: dim(42),
+        font: `900 ${fontSz(23)}px ${FONT_SANS}`,
       });
-      y += sz(48);
+      y += dim(50);
     } else {
-      pushWrapped(r.title.toUpperCase(), `800 ${sz(24)}px ${bodyFamily}`, sz(30), 'center');
+      pushWrapped(r.title.toUpperCase(), `800 ${sz(24)}px ${bodyFamily}`, dim(30), 'center');
     }
   }
   if (r.eventName) {
-    pushWrapped(r.eventName, `700 ${sz(23)}px ${bodyFamily}`, sz(28), 'center');
+    pushWrapped(r.eventName, `700 ${sz(23)}px ${bodyFamily}`, dim(28), 'center');
   }
   if (r.eventSubtitle) {
-    pushWrapped(r.eventSubtitle, `600 ${sz(20)}px ${bodyFamily}`, sz(25), 'center');
+    pushWrapped(r.eventSubtitle, `600 ${sz(20)}px ${bodyFamily}`, dim(25), 'center');
   }
   if (!isPro && !isMspt && (r.venueName || r.title)) {
     y += 6;
@@ -1725,15 +1924,17 @@ function rasterizeReceiptWithCanvas(r) {
   const emitSeatBoxes = () => {
     if (r.alternateCallout) {
       y += 6;
+      const altH = dim(56);
       ops.push({
         type: 'alternate',
         label: sanitizeCanvasText(r.alternateCallout.label || 'ALTERNATE'),
         value: sanitizeCanvasText(r.alternateCallout.value ?? '--'),
         y,
+        height: altH,
         inverted: isPro,
         fontFamily: bodyFamily,
       });
-      y += sz(64);
+      y += altH + dim(12);
       return;
     }
     if (r.highlightBoxes.length > 0) {
@@ -1742,6 +1943,8 @@ function rasterizeReceiptWithCanvas(r) {
       const boxW = Math.min(isNarrow ? 156 : 208, Math.floor((INNER_W - (count - 1) * gap) / count));
       const totalW = count * boxW + (count - 1) * gap;
       const startX = Math.floor((widthDots - totalW) / 2);
+      const headerH = isPro ? dim(32) : dim(28);
+      const bodyH = dim(76);
       ops.push({
         type: 'boxes',
         y,
@@ -1749,10 +1952,12 @@ function rasterizeReceiptWithCanvas(r) {
         boxW,
         gap,
         startX,
+        headerH,
+        bodyH,
         invertedHeader: isPro,
         fontFamily: bodyFamily,
       });
-      y += sz(114);
+      y += headerH + bodyH + dim(14);
       if (!shouldShowBoxesAfterLines) {
         ops.push({ type: 'rule', y, solid: false });
         y += 14;
@@ -1766,7 +1971,7 @@ function rasterizeReceiptWithCanvas(r) {
 
   if (r.centeredName) {
     y += 4;
-    pushWrapped(r.centeredName.toUpperCase(), `900 ${sz(30)}px ${bodyFamily}`, sz(36), 'center');
+    pushWrapped(r.centeredName.toUpperCase(), `900 ${sz(30)}px ${bodyFamily}`, dim(36), 'center');
     y += 6;
   }
 
@@ -1791,7 +1996,7 @@ function rasterizeReceiptWithCanvas(r) {
       y += framePx + 10;
     }
     if (r.qrCaption) {
-      pushWrapped(r.qrCaption, `800 ${sz(22)}px monospace`, sz(28), 'center');
+      pushWrapped(r.qrCaption, `800 ${sz(22)}px monospace`, dim(28), 'center');
       y += 6;
     }
     if (r.lines.length > 0) {
@@ -1804,15 +2009,28 @@ function rasterizeReceiptWithCanvas(r) {
     if (typeof item === 'object') {
       const label = sanitizeCanvasText(item.label ?? item.key ?? '').trim();
       const value = sanitizeCanvasText(item.value ?? '').trim();
-      ops.push({ type: 'kv', label, value, y, bold: Boolean(item.bold), fontFamily: bodyFamily });
-      y += sz(30);
+      const labelFont = `${item.bold ? 800 : 600} ${fontSz(22)}px ${bodyFamily}`;
+      const valueFont = `800 ${fontSz(22)}px ${bodyFamily}`;
+      ctx.font = labelFont;
+      const labelW = label ? ctx.measureText(label).width : 0;
+      ctx.font = valueFont;
+      const valueW = value ? ctx.measureText(value).width : 0;
+      if (label && value && labelW + valueW + 16 > INNER_W) {
+        // Wrap long value cleanly onto the next line(s) right-aligned so text NEVER collides
+        ops.push({ type: 'text', text: label, font: labelFont, y, align: 'left', maxWidth: INNER_W });
+        y += dim(26);
+        pushWrapped(value, valueFont, dim(28), 'right', INNER_W);
+      } else {
+        ops.push({ type: 'kv', label, value, y, bold: Boolean(item.bold), fontFamily: bodyFamily });
+        y += dim(30);
+      }
     } else {
       const txt = sanitizeCanvasText(item).trim();
       if (/^[-=]{6,}$/.test(txt)) {
         ops.push({ type: 'rule', y: y + 6, solid: txt.startsWith('=') });
         y += 16;
       } else {
-        pushWrapped(txt, `600 ${sz(22)}px ${bodyFamily}`, sz(28), 'left');
+        pushWrapped(txt, `600 ${sz(22)}px ${bodyFamily}`, dim(28), 'left');
       }
     }
   }
@@ -1821,29 +2039,61 @@ function rasterizeReceiptWithCanvas(r) {
     y += 4;
     ops.push({ type: 'rule', y, solid: true });
     y += 14;
-    ops.push({
-      type: 'total',
-      label: sanitizeCanvasText(r.totalLabel || 'TOTAL'),
-      value: sanitizeCanvasText(r.total),
-      y,
-      fontFamily: bodyFamily,
-    });
-    y += sz(40);
+    const totalLabel = sanitizeCanvasText(r.totalLabel || 'TOTAL');
+    const totalValue = sanitizeCanvasText(r.total);
+    const totalFont = `900 ${fontSz(26)}px ${bodyFamily}`;
+    ctx.font = totalFont;
+    const totalLabelW = ctx.measureText(totalLabel).width;
+    const totalValueW = ctx.measureText(totalValue).width;
+    if (totalLabelW + totalValueW + 16 > INNER_W) {
+      const compactTotalFont = `900 ${fontSz(21)}px ${bodyFamily}`;
+      ctx.font = compactTotalFont;
+      if (ctx.measureText(totalLabel).width + ctx.measureText(totalValue).width + 12 <= INNER_W) {
+        ops.push({
+          type: 'total',
+          label: totalLabel,
+          value: totalValue,
+          y,
+          font: compactTotalFont,
+          fontFamily: bodyFamily,
+        });
+        y += dim(34);
+      } else {
+        ops.push({ type: 'text', text: totalLabel, font: compactTotalFont, y, align: 'left', maxWidth: INNER_W });
+        y += dim(28);
+        ops.push({ type: 'text', text: totalValue, font: totalFont, y, align: 'right', maxWidth: INNER_W });
+        y += dim(36);
+      }
+    } else {
+      ops.push({
+        type: 'total',
+        label: totalLabel,
+        value: totalValue,
+        y,
+        font: totalFont,
+        fontFamily: bodyFamily,
+      });
+      y += dim(40);
+    }
   }
 
   if (shouldShowBoxesAfterLines) {
-    y += 4;
-    ops.push({ type: 'rule', y, solid: true });
-    y += 14;
+    if (!r.alternateCallout) {
+      y += 4;
+      ops.push({ type: 'rule', y, solid: true });
+      y += 14;
+    }
     emitSeatBoxes();
   }
 
   if (r.receivedLines.length > 0) {
-    y += 4;
-    ops.push({ type: 'rule', y, solid: true });
-    y += 12;
+    if (!r.alternateCallout) {
+      y += 4;
+      ops.push({ type: 'rule', y, solid: true });
+      y += 12;
+    }
     for (const rl of r.receivedLines) {
-      pushWrapped(rl, `600 ${sz(20)}px ${bodyFamily}`, sz(26), 'left');
+      pushWrapped(rl, `600 ${sz(20)}px ${bodyFamily}`, dim(26), 'left');
     }
   }
 
@@ -1851,7 +2101,7 @@ function rasterizeReceiptWithCanvas(r) {
     y += 4;
     ops.push({ type: 'rule', y, solid: true });
     y += 10;
-    pushWrapped(r.ticketNumber, `900 ${sz(28)}px ${bodyFamily}`, sz(34), 'center');
+    pushWrapped(r.ticketNumber, `900 ${sz(28)}px ${bodyFamily}`, dim(34), 'center');
   }
 
   if (r.qrCode && (shouldShowBoxesAfterLines || isPro)) {
@@ -1869,7 +2119,7 @@ function rasterizeReceiptWithCanvas(r) {
       y += framePx + 6;
     }
     if (r.qrCaption) {
-      pushWrapped(r.qrCaption, `700 ${sz(16)}px monospace`, sz(20), 'center');
+      pushWrapped(r.qrCaption, `700 ${sz(16)}px monospace`, dim(20), 'center');
     }
   }
 
@@ -1877,24 +2127,24 @@ function rasterizeReceiptWithCanvas(r) {
     y += 6;
     ops.push({ type: 'rule', y, solid: true });
     y += 10;
-    pushWrapped(r.mediaRelease, `400 ${sz(16)}px ${bodyFamily}`, sz(20), 'center');
+    pushWrapped(r.mediaRelease, `400 ${sz(16)}px ${bodyFamily}`, dim(20), 'center');
   }
 
   if (r.disclaimer) {
     y += 4;
-    pushWrapped(r.disclaimer, `400 ${sz(16)}px ${bodyFamily}`, sz(20), 'center');
+    pushWrapped(r.disclaimer, `400 ${sz(16)}px ${bodyFamily}`, dim(20), 'center');
   }
 
   if (r.signatureLine) {
     y += 28;
     ops.push({ type: 'rule', y, solid: true });
     y += 8;
-    pushWrapped('FLOOR / PLAYER INITIALS', `600 ${sz(15)}px ${bodyFamily}`, sz(20), 'center');
+    pushWrapped(r.signatureCaption.toUpperCase(), `600 ${sz(15)}px ${bodyFamily}`, dim(20), 'center');
   }
 
   if (r.copyLabel) {
     y += 6;
-    pushWrapped(r.copyLabel.toUpperCase(), `800 ${sz(20)}px ${bodyFamily}`, sz(26), 'center');
+    pushWrapped(r.copyLabel.toUpperCase(), `800 ${sz(20)}px ${bodyFamily}`, dim(26), 'center');
   }
 
   if (r.footer.length > 0) {
@@ -1902,13 +2152,13 @@ function rasterizeReceiptWithCanvas(r) {
     ops.push({ type: 'rule', y, solid: false });
     y += 12;
     for (const fl of r.footer) {
-      pushWrapped(fl, `600 ${sz(18)}px ${bodyFamily}`, sz(24), 'center');
+      pushWrapped(fl, `600 ${sz(18)}px ${bodyFamily}`, dim(24), 'center');
     }
   }
 
   if (r.isReprint) {
     y += 6;
-    pushWrapped('*** REPRINT ***', `900 ${sz(22)}px ${FONT_SANS}`, sz(28), 'center');
+    pushWrapped(r.reprintBanner, `900 ${sz(22)}px ${FONT_SANS}`, dim(28), 'center');
   }
 
   y += 40;
@@ -1925,15 +2175,19 @@ function rasterizeReceiptWithCanvas(r) {
     if (op.type === 'text') {
       ctx.fillStyle = '#000000';
       ctx.font = op.font;
-      ctx.textAlign = op.align === 'center' ? 'center' : 'left';
-      ctx.fillText(op.text, op.align === 'center' ? widthDots / 2 : PAD_X, op.y);
+      ctx.textBaseline = 'top';
+      ctx.textAlign = op.align === 'center' ? 'center' : (op.align === 'right' ? 'right' : 'left');
+      const xPos = op.align === 'center' ? widthDots / 2 : (op.align === 'right' ? widthDots - PAD_X : PAD_X);
+      ctx.fillText(op.text, xPos, op.y, op.maxWidth || INNER_W);
     } else if (op.type === 'banner') {
       ctx.fillStyle = '#000000';
       ctx.fillRect(PAD_X, op.y, INNER_W, op.height);
       ctx.fillStyle = '#FFFFFF';
       ctx.font = op.font;
       ctx.textAlign = 'center';
-      ctx.fillText(op.text, widthDots / 2, op.y + Math.floor((op.height - sz(22)) / 2));
+      ctx.textBaseline = 'middle';
+      ctx.fillText(op.text, widthDots / 2, op.y + Math.round(op.height / 2) + 1, INNER_W - 12);
+      ctx.textBaseline = 'top';
       ctx.fillStyle = '#000000';
     } else if (op.type === 'double-rule') {
       ctx.lineWidth = 2;
@@ -1952,46 +2206,73 @@ function rasterizeReceiptWithCanvas(r) {
       ctx.stroke();
       ctx.setLineDash([]);
     } else if (op.type === 'alternate') {
+      const altH = op.height || dim(56);
+      const midY = op.y + Math.round(altH / 2) + 1;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
       if (op.inverted) {
         ctx.fillStyle = '#000000';
-        ctx.fillRect(PAD_X, op.y, INNER_W, sz(54));
+        ctx.fillRect(PAD_X, op.y, INNER_W, altH);
         ctx.fillStyle = '#FFFFFF';
-        ctx.font = `900 ${sz(30)}px ${op.fontFamily}`;
-        ctx.textAlign = 'center';
-        ctx.fillText(`${op.label.toUpperCase()}   ${op.value}`, widthDots / 2, op.y + sz(12));
+        ctx.font = `900 ${fontSz(30)}px ${op.fontFamily}`;
+        ctx.fillText(`${op.label.toUpperCase()}   ${op.value}`, widthDots / 2, midY, INNER_W - 16);
         ctx.fillStyle = '#000000';
       } else {
         ctx.lineWidth = 3;
-        ctx.strokeRect(PAD_X, op.y, INNER_W, sz(54));
-        ctx.font = `900 ${sz(30)}px ${op.fontFamily}`;
-        ctx.textAlign = 'center';
-        ctx.fillText(`${op.label}   ${op.value}`, widthDots / 2, op.y + sz(12));
+        ctx.strokeRect(PAD_X, op.y, INNER_W, altH);
+        ctx.font = `900 ${fontSz(30)}px ${op.fontFamily}`;
+        ctx.fillText(`${op.label}   ${op.value}`, widthDots / 2, midY, INNER_W - 16);
       }
+      ctx.textBaseline = 'top';
     } else if (op.type === 'boxes') {
+      const headerH = op.headerH || dim(30);
+      const bodyH = op.bodyH || dim(76);
       op.boxes.forEach((box, idx) => {
         const bx = op.startX + idx * (op.boxW + op.gap);
+        const cx = bx + op.boxW / 2;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
         if (op.invertedHeader) {
           ctx.fillStyle = '#000000';
-          ctx.fillRect(bx, op.y, op.boxW, sz(28));
+          ctx.fillRect(bx, op.y, op.boxW, headerH);
           ctx.fillStyle = '#FFFFFF';
-          ctx.font = `800 ${sz(18)}px ${FONT_SANS}`;
-          ctx.textAlign = 'center';
-          ctx.fillText(sanitizeCanvasText(box.label || '').toUpperCase(), bx + op.boxW / 2, op.y + sz(5));
+          ctx.font = `800 ${fontSz(18)}px ${FONT_SANS}`;
+          ctx.fillText(
+            sanitizeCanvasText(box.label || '').toUpperCase(),
+            cx,
+            op.y + Math.round(headerH / 2) + 1,
+            op.boxW - 10
+          );
           ctx.fillStyle = '#000000';
           ctx.lineWidth = 4;
-          ctx.strokeRect(bx, op.y + sz(28), op.boxW, sz(76));
-          ctx.font = `900 ${sz(52)}px ${FONT_SANS}`;
-          ctx.fillText(sanitizeCanvasText(box.value ?? '--'), bx + op.boxW / 2, op.y + sz(40));
+          ctx.strokeRect(bx, op.y + headerH, op.boxW, bodyH);
+          ctx.font = `900 ${fontSz(52)}px ${FONT_SANS}`;
+          ctx.fillText(
+            sanitizeCanvasText(box.value ?? '--'),
+            cx,
+            op.y + headerH + Math.round(bodyH / 2) + 2,
+            op.boxW - 12
+          );
         } else {
           ctx.fillStyle = '#000000';
-          ctx.font = `800 ${sz(20)}px ${op.fontFamily}`;
-          ctx.textAlign = 'center';
-          ctx.fillText(sanitizeCanvasText(box.label || ''), bx + op.boxW / 2, op.y);
+          ctx.font = `800 ${fontSz(20)}px ${op.fontFamily}`;
+          ctx.fillText(
+            sanitizeCanvasText(box.label || ''),
+            cx,
+            op.y + Math.round(headerH / 2),
+            op.boxW - 8
+          );
           ctx.lineWidth = 4;
-          ctx.strokeRect(bx, op.y + sz(26), op.boxW, sz(74));
-          ctx.font = `900 ${sz(50)}px ${op.fontFamily}`;
-          ctx.fillText(sanitizeCanvasText(box.value ?? '--'), bx + op.boxW / 2, op.y + sz(38));
+          ctx.strokeRect(bx, op.y + headerH, op.boxW, bodyH);
+          ctx.font = `900 ${fontSz(50)}px ${op.fontFamily}`;
+          ctx.fillText(
+            sanitizeCanvasText(box.value ?? '--'),
+            cx,
+            op.y + headerH + Math.round(bodyH / 2) + 2,
+            op.boxW - 12
+          );
         }
+        ctx.textBaseline = 'top';
       });
     } else if (op.type === 'qr') {
       const { matrix, modPx, x, y: qy } = op;
@@ -2005,19 +2286,21 @@ function rasterizeReceiptWithCanvas(r) {
       }
     } else if (op.type === 'kv') {
       ctx.fillStyle = '#000000';
-      ctx.font = `${op.bold ? 800 : 600} ${sz(22)}px ${op.fontFamily}`;
+      ctx.textBaseline = 'top';
+      ctx.font = `${op.bold ? 800 : 600} ${fontSz(22)}px ${op.fontFamily}`;
       ctx.textAlign = 'left';
-      ctx.fillText(op.label, PAD_X, op.y);
-      ctx.font = `800 ${sz(22)}px ${op.fontFamily}`;
+      ctx.fillText(op.label, PAD_X, op.y, INNER_W);
+      ctx.font = `800 ${fontSz(22)}px ${op.fontFamily}`;
       ctx.textAlign = 'right';
-      ctx.fillText(op.value, widthDots - PAD_X, op.y);
+      ctx.fillText(op.value, widthDots - PAD_X, op.y, INNER_W);
     } else if (op.type === 'total') {
       ctx.fillStyle = '#000000';
-      ctx.font = `900 ${sz(26)}px ${op.fontFamily}`;
+      ctx.textBaseline = 'top';
+      ctx.font = op.font || `900 ${fontSz(26)}px ${op.fontFamily}`;
       ctx.textAlign = 'left';
-      ctx.fillText(op.label, PAD_X, op.y);
+      ctx.fillText(op.label, PAD_X, op.y, INNER_W);
       ctx.textAlign = 'right';
-      ctx.fillText(op.value, widthDots - PAD_X, op.y);
+      ctx.fillText(op.value, widthDots - PAD_X, op.y, INNER_W);
     }
   }
 
@@ -2042,12 +2325,16 @@ function rasterizeReceiptPureJs(r) {
   const { widthDots, rowBytes, paperWidth } = resolveRasterMetrics(r);
   const maxCols = paperWidth === '58mm' ? 24 : 36;
   const textLines = [];
-  if (r.isReprint) textLines.push({ text: '*** REPRINT ***', scale: 2, center: true, inverted: true });
+  if (r.isReprint) textLines.push({ text: r.reprintBanner, scale: 2, center: true, inverted: true });
   if (r.venueName) textLines.push({ text: r.venueName.toUpperCase(), scale: paperWidth === '58mm' ? 2 : 3, center: true });
   if (r.subtitle) textLines.push({ text: r.subtitle.toUpperCase(), scale: 2, center: true });
   if (r.title) textLines.push({ text: r.title.toUpperCase(), scale: 2, center: true, inverted: r.templateId === 'modern-high-contrast' });
-  if (r.eventName) textLines.push({ text: r.eventName, scale: 2, center: true });
-  if (r.eventSubtitle) textLines.push({ text: r.eventSubtitle, scale: 2, center: true });
+  if (r.eventName) {
+    for (const ln of wrapAsciiLines(r.eventName, maxCols)) textLines.push({ text: ln, scale: 2, center: true });
+  }
+  if (r.eventSubtitle) {
+    for (const ln of wrapAsciiLines(r.eventSubtitle, maxCols)) textLines.push({ text: ln, scale: 2, center: true });
+  }
   if (r.venueName || r.title) textLines.push({ rule: true });
   if (r.alternateCallout) {
     textLines.push({
@@ -2079,9 +2366,18 @@ function rasterizeReceiptPureJs(r) {
   }
   for (const item of r.lines) {
     if (typeof item === 'object') {
-      textLines.push({ text: formatKeyValueLine(item.label ?? item.key ?? '', item.value ?? '', maxCols), scale: 2, center: false });
+      const lbl = sanitizeAscii(item.label ?? item.key ?? '').trim();
+      const val = sanitizeAscii(item.value ?? '').trim();
+      if (lbl && val && lbl.length + val.length + 1 > maxCols) {
+        textLines.push({ text: lbl, scale: 2, center: false });
+        for (const vLine of wrapAsciiLines(val, maxCols)) {
+          textLines.push({ text: vLine, scale: 2, center: false });
+        }
+      } else {
+        textLines.push({ text: formatKeyValueLine(lbl, val, maxCols), scale: 2, center: false });
+      }
     } else {
-      textLines.push({ text: sanitizeAscii(item), scale: 2, center: false });
+      for (const ln of wrapAsciiLines(String(item), maxCols)) textLines.push({ text: ln, scale: 2, center: false });
     }
   }
   if (r.total) {
@@ -2090,11 +2386,24 @@ function rasterizeReceiptPureJs(r) {
   }
   if (r.receivedLines.length > 0) {
     textLines.push({ rule: true });
-    for (const rl of r.receivedLines) textLines.push({ text: rl, scale: 2, center: false });
+    for (const rl of r.receivedLines) {
+      for (const ln of wrapAsciiLines(rl, maxCols)) textLines.push({ text: ln, scale: 2, center: false });
+    }
   }
   if (r.ticketNumber) {
     textLines.push({ rule: true });
     textLines.push({ text: r.ticketNumber, scale: 2, center: true });
+  }
+  if (r.mediaRelease) {
+    textLines.push({ rule: true });
+    for (const ln of wrapAsciiLines(r.mediaRelease, maxCols)) textLines.push({ text: ln, scale: 1, center: true });
+  }
+  if (r.disclaimer) {
+    for (const ln of wrapAsciiLines(r.disclaimer, maxCols)) textLines.push({ text: ln, scale: 1, center: true });
+  }
+  if (r.signatureLine) {
+    textLines.push({ rule: true });
+    textLines.push({ text: r.signatureCaption.toUpperCase(), scale: 1, center: true });
   }
   if (r.copyLabel) {
     textLines.push({ text: r.copyLabel.toUpperCase(), scale: 2, center: true });
@@ -2102,8 +2411,11 @@ function rasterizeReceiptPureJs(r) {
   if (r.footer.length > 0) {
     textLines.push({ rule: true });
     for (const fl of r.footer) {
-      textLines.push({ text: fl, scale: 2, center: true });
+      for (const ln of wrapAsciiLines(fl, maxCols)) textLines.push({ text: ln, scale: 2, center: true });
     }
+  }
+  if (r.isReprint) {
+    textLines.push({ text: r.reprintBanner, scale: 2, center: true });
   }
 
   const rows = [];
@@ -2294,9 +2606,10 @@ export function isDirectPrintSupported() {
  * Standard policy: Auto-Print is ON by default unless explicitly turned off.
  */
 export function isSilentAutoPrintEnabled() {
-  if (typeof window === 'undefined' || !window.localStorage) return true;
+  const ls = getSafeLocalStorage();
+  if (!ls) return true;
   try {
-    const val = window.localStorage.getItem(SILENT_AUTOPRINT_KEY);
+    const val = ls.getItem(SILENT_AUTOPRINT_KEY);
     if (val === null || val === undefined || val === '') return true;
     if (val === '0' || val === 'false' || val === 'off') return false;
     return val === '1' || val === 'true' || val === 'on';
@@ -2312,9 +2625,10 @@ export function isSilentAutoPrintEnabled() {
  */
 export function setSilentAutoPrintEnabled(enabled) {
   const next = Boolean(enabled);
-  if (typeof window !== 'undefined' && window.localStorage) {
+  const ls = getSafeLocalStorage();
+  if (ls) {
     try {
-      window.localStorage.setItem(SILENT_AUTOPRINT_KEY, next ? 'true' : 'false');
+      ls.setItem(SILENT_AUTOPRINT_KEY, next ? 'true' : 'false');
     } catch {
       /* ignore storage quota/privacy errors */
     }
@@ -3078,10 +3392,14 @@ export async function printEscPosReceipt(receipt, options = {}) {
   }
 
   const roleHost = options?.role ? sanitizeRoleHost(getPosPrintSettings().rolePrinters?.[options.role]) : '';
+  if (roleHost && !getDesktopLanBridge()) {
+    await probeLocalPrintBridge();
+  }
   if (!roleHost && !isThermalPrinterConnected()) {
     await tryReconnectThermalPrinter();
   }
-  if (!roleHost && !isThermalPrinterConnected()) {
+  if ((roleHost && !getDesktopLanBridge()) || (!roleHost && !isThermalPrinterConnected())) {
+    if (dedupeKey) clearPrintDedupeKey(dedupeKey);
     return { printed: false, fallback: true };
   }
 
@@ -3128,6 +3446,7 @@ export async function printEscPosReceipt(receipt, options = {}) {
       dhcpAutoHealed: Boolean(written.dhcpAutoHealed),
     };
   } catch (err) {
+    if (dedupeKey) clearPrintDedupeKey(dedupeKey);
     if (!roleHost) {
       _connectedLan = null;
       _connectedUsb = null;
@@ -3166,10 +3485,14 @@ export async function printReceiptsDirect(receipts, options = {}) {
   }
 
   const roleHost = options?.role ? sanitizeRoleHost(getPosPrintSettings().rolePrinters?.[options.role]) : '';
+  if (roleHost && !getDesktopLanBridge()) {
+    await probeLocalPrintBridge();
+  }
   if (!roleHost && !isThermalPrinterConnected()) {
     await tryReconnectThermalPrinter();
   }
-  if (!roleHost && !isThermalPrinterConnected()) {
+  if ((roleHost && !getDesktopLanBridge()) || (!roleHost && !isThermalPrinterConnected())) {
+    if (options?.dedupeKey) clearPrintDedupeKey(options.dedupeKey);
     return { printed: false, fallback: true };
   }
 
@@ -3185,6 +3508,7 @@ export async function printReceiptsDirect(receipts, options = {}) {
       openDrawer: Boolean(options?.openDrawer && isLast),
     });
     if (!res.printed) {
+      if (options?.dedupeKey) clearPrintDedupeKey(options.dedupeKey);
       return res;
     }
     totalBytes += Number(res.bytesWritten) || 0;
