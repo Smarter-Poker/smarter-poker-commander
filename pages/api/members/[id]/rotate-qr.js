@@ -23,6 +23,8 @@ import {
   resolveEffectiveMemberPhoto,
 } from '../../../../src/lib/commander/clubAccountLink';
 import { UUID_RE, checkMemberScanEligibility } from '../../../../src/lib/commander/memberQrLookup';
+import { logAudit } from '../../../../src/lib/commander/audit';
+import { normalizeAuditCategory } from '../../../../src/lib/commander/auditCategory';
 
 async function resolveVerifiedActor(req, terminalStaff) {
   const rawOverride = req.headers?.['x-staff-override'] || req.body?.override_staff_session;
@@ -75,6 +77,17 @@ function appendRevokedQrTag(existingNotes, oldQr) {
     trimmedBase = trimmedBase.replace(oldest, '').replace(/\s{2,}/g, ' ').trim();
   }
   return trimmedBase ? `${trimmedBase} ${tag}` : tag;
+}
+
+function appendPreviousQrCode(existingPrev, oldQr) {
+  const list = Array.isArray(existingPrev)
+    ? existingPrev.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)
+    : [];
+  const norm = String(oldQr || '').trim().toUpperCase();
+  if (norm && !list.includes(norm)) {
+    list.push(norm);
+  }
+  return list.slice(-25);
 }
 
 export default async function handler(req, res) {
@@ -147,10 +160,7 @@ export default async function handler(req, res) {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const reason = String(body.reason || 'Lost Or Damaged Card Replacement').trim().slice(0, 160);
     const oldQr = existing.qr_code ? String(existing.qr_code).trim() : null;
-    const existingPrev = Array.isArray(existing.previous_qr_codes) ? existing.previous_qr_codes : [];
-    const nextPrev = oldQr && !existingPrev.some((code) => String(code || '').toLowerCase() === oldQr.toLowerCase())
-      ? [...existingPrev, oldQr].slice(-25)
-      : existingPrev;
+    const nextPrev = appendPreviousQrCode(existing.previous_qr_codes, oldQr);
     const nextVersion = Math.max(1, Number(existing.card_version) || 1) + 1;
     const actorStaffId = staff.id && UUID_RE.test(String(staff.id)) ? String(staff.id) : null;
 
@@ -265,6 +275,32 @@ export default async function handler(req, res) {
       ...memberRowFor(staff, updated),
       effective_photo_url: effectivePhotoUrl,
     };
+
+    try {
+      const validStaffUuid = UUID_RE.test(String(staff?.id || '').trim()) ? String(staff.id).trim() : null;
+      const validUserUuid = UUID_RE.test(String(staff?.user_id || '').trim()) ? String(staff.user_id).trim() : null;
+      await logAudit({
+        venueId: existing.venue_id,
+        staffId: validStaffUuid,
+        userId: validUserUuid,
+        actorType: 'staff',
+        action: 'member_card_rotated',
+        actionCategory: normalizeAuditCategory('member'),
+        targetType: 'member',
+        targetId: updated.id,
+        targetName: fullName,
+        changes: {
+          previous_qr_code: oldQr,
+          new_qr_code: newQr,
+          card_version: nextVersion,
+          reason,
+        },
+        metadata: { category_detail: 'member', actor_name: staff.display_name || staff.email || 'Staff' },
+        req,
+      });
+    } catch (auditErr) {
+      console.warn('[members/rotate-qr] audit log warning:', auditErr?.message || auditErr);
+    }
 
     return res.status(200).json({
       success: true,

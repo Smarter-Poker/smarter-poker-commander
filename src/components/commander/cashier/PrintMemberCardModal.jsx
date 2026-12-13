@@ -14,10 +14,10 @@ import { Printer, Search, Loader2, Users, AlertTriangle, CheckCircle2, Smartphon
 import useDebounce from '../../../hooks/useDebounce';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getStaffData } from '../../../lib/commander/clientAuth';
-import { hasRole, PRINT_QUEUE_ROLES } from '../../../lib/commander/roleGuard';
+import { hasRole, PRINT_QUEUE_ROLES, MANAGER_ROLES } from '../../../lib/commander/roleGuard';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 import { qrImageUrl } from '../../../lib/commander/qrSymbol';
-import { resolveEffectiveCardTheme } from '../../../lib/commander/memberCardPrint';
+import { resolveEffectiveCardTheme, hydrateMemberCardPrefsFromSettings } from '../../../lib/commander/memberCardPrint';
 import {
   getMemberCardQrPayload,
   autoPrintMemberCard,
@@ -69,6 +69,15 @@ export default function PrintMemberCardModal({
     }
   }, [staffRole]);
 
+  const canSaveVenueCardSettings = useMemo(() => {
+    try {
+      const staffObj = staffRole ? { role: staffRole } : getStaffData();
+      return hasRole(staffObj, MANAGER_ROLES);
+    } catch {
+      return false;
+    }
+  }, [staffRole]);
+
   // Check once-paired direct thermal printer & hydrate venue's saved card sticker theme on mount
   useEffect(() => {
     let active = true;
@@ -77,19 +86,7 @@ export default function PrintMemberCardModal({
       .then((json) => {
         const d = json?.data;
         if (active && d) {
-          const patch = {};
-          if (d.member_card_theme === 'dark' || d.member_card_theme === 'light' || d.member_card_theme === 'by_tier') {
-            patch.theme = d.member_card_theme;
-          }
-          if (d.member_card_density === 'normal' || d.member_card_density === 'crisp' || d.member_card_density === 'bold') {
-            patch.density = d.member_card_density;
-          }
-          if (Number(d.member_card_default_copies) === 1 || Number(d.member_card_default_copies) === 2) {
-            patch.copies = Number(d.member_card_default_copies);
-          }
-          if (Object.keys(patch).length > 0) {
-            setPrintPrefs(setMemberCardPrintPrefs(patch));
-          }
+          setPrintPrefs(hydrateMemberCardPrefsFromSettings(d));
         }
       })
       .catch(() => {});
@@ -199,10 +196,14 @@ export default function PrintMemberCardModal({
   }, [debouncedQuery, venueId]);
 
   const qrPayload = getMemberCardQrPayload(selectedMember);
+  const resolvedPreviewTheme = useMemo(
+    () => resolveEffectiveCardTheme(selectedMember, printPrefs.theme),
+    [selectedMember, printPrefs.theme]
+  );
   const previewQrUrl = useMemo(() => {
     if (!qrPayload) return '';
-    try { return qrImageUrl(qrPayload); } catch { return ''; }
-  }, [qrPayload]);
+    try { return qrImageUrl(qrPayload, { quietZone: resolvedPreviewTheme === 'dark' ? 2 : 1 }); } catch { return ''; }
+  }, [qrPayload, resolvedPreviewTheme]);
 
   const updateFormat = (format) => {
     const next = setMemberCardPrintPrefs({ format });
@@ -212,15 +213,25 @@ export default function PrintMemberCardModal({
   const updateTheme = (theme) => {
     const next = setMemberCardPrintPrefs({ theme });
     setPrintPrefs(next);
-    commanderFetch('/api/commander/settings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ member_card_theme: theme }),
-    }).catch(() => {});
+    if (canSaveVenueCardSettings) {
+      commanderFetch('/api/commander/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ member_card_theme: theme }),
+      }).catch(() => {});
+    }
   };
 
   const updateCopies = (copies) => {
-    setPrintPrefs(setMemberCardPrintPrefs({ copies }));
+    const next = setMemberCardPrintPrefs({ copies });
+    setPrintPrefs(next);
+    if (canSaveVenueCardSettings && (copies === 1 || copies === 2)) {
+      commanderFetch('/api/commander/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ member_card_default_copies: copies }),
+      }).catch(() => {});
+    }
   };
 
   const toggleCr80Photo = () => {
@@ -335,10 +346,11 @@ export default function PrintMemberCardModal({
             }),
           }).catch(() => {});
         }
+        const printedCopies = printPrefs.copies || 1;
         onNotify?.({
           type: 'success',
           text: res.method === 'direct' || res.method === 'brother-ql-raster'
-            ? `Member Card Auto-Printed (${printPrefs.copies || 1} Copy)`
+            ? `Member Card Auto-Printed (${printedCopies} ${printedCopies === 1 ? 'Copy' : 'Copies'})`
             : res.method === 'print_station'
               ? 'Member Card Sent To Print Station'
               : 'Member Card Sent To Printer',
@@ -354,7 +366,7 @@ export default function PrintMemberCardModal({
   };
 
   const displayName = selectedMember
-    ? (selectedMember.player_name || selectedMember.name || `${selectedMember.first_name || ''} ${selectedMember.last_name || ''}`.trim() || 'Member')
+    ? (selectedMember.member_name || selectedMember.player_name || selectedMember.display_name || selectedMember.name || `${selectedMember.first_name || ''} ${selectedMember.last_name || ''}`.trim() || 'Member')
     : '';
 
   return (
@@ -568,7 +580,7 @@ export default function PrintMemberCardModal({
                 <div
                   data-testid="cashier-wysiwyg-sticker"
                   data-card-theme={effectiveTheme}
-                  className="w-full aspect-[62/48] rounded-xl overflow-hidden shadow-2xl border-2 border-[#445E77] px-3 py-3 flex flex-col justify-between text-center"
+                  className={`w-full ${printPrefs.format === 'cr80' ? 'aspect-[86/54]' : 'aspect-[62/48]'} rounded-xl overflow-hidden shadow-2xl border-2 border-[#445E77] px-3 py-3 flex flex-col justify-between text-center`}
                   style={{ background: stickerBg, color: stickerFg, fontFamily: 'Arial, Helvetica, sans-serif' }}
                 >
                   <div

@@ -8,6 +8,7 @@
  * Auth: signed staff session (`x-staff-session`) OR table-locked paired
  * table tablet credential (`x-device-credential`).
  */
+import { tableProfileAvatars } from '../../../../src/lib/commander/tableProfileAvatars';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -88,7 +89,7 @@ export default async function handler(req, res) {
       if (memberIds.length > 0) {
         const { data: members, error: membersErr } = await supabase
           .from('commander_members')
-          .select('id, time_balance_minutes, membership_tier, membership_status, membership_expires')
+          .select('id, user_id, time_balance_minutes, membership_tier, membership_status, membership_expires')
           .eq('venue_id', resolvedVenueId)
           .in('id', memberIds);
         if (membersErr) throw membersErr;
@@ -96,6 +97,8 @@ export default async function handler(req, res) {
           memberMap = Object.fromEntries(members.map(m => [m.id, m]));
         }
       }
+
+      const avatars = await tableProfileAvatars(supabase, Object.values(memberMap).map(m => m.user_id));
 
       const withTimeRemaining = (sessions || []).map(s => {
         const totalAllocatedSeconds = ((s.time_allocated_minutes || 0) + (s.time_added_minutes || 0)) * 60;
@@ -109,6 +112,7 @@ export default async function handler(req, res) {
           session_id: s.id,
           member_id: s.member_id,
           player_name: s.player_name,
+          avatar_url: avatars.get(member?.user_id),
           table_number: s.table_number,
           seat_number: s.seat_number,
           status: s.status || 'active',

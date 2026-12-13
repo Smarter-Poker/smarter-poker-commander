@@ -13,6 +13,9 @@
  * 
  * Designed for tablet mounted at dealer position
  */
+import SeatPortrait from '../../../src/components/commander/tablets/SeatPortrait';
+import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
+import ClubArenaTableFelt, { clubArenaRoomStyle } from '../../../src/components/commander/shared/ClubArenaTable';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
@@ -141,15 +144,6 @@ function apiMessage(json, fallback) {
 function isTournamentSeatPending(player) {
   if (!player) return false;
   return Boolean(player.pending_verification === true || player.verified === false);
-}
-
-function getSeatPositions(count) {
-  const positions = [];
-  for (let i = 0; i < count; i++) {
-    const angle = (i / count) * 2 * Math.PI - Math.PI / 2;
-    positions.push({ x: 50 + Math.cos(angle) * 42, y: 50 + Math.sin(angle) * 35, seat: i + 1 });
-  }
-  return positions;
 }
 
 export default function DealerTablet() {
@@ -2916,7 +2910,7 @@ export default function DealerTablet() {
   if (loading) return <div className="min-h-screen bg-[#040D18] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" /></div>;
 
   const maxSeats = table?.max_seats || 9;
-  const seatPositions = getSeatPositions(maxSeats);
+  const { dealerPos, seatPositions } = computeSeatPositions(maxSeats);
   const visibleDirectives = activeDirectives.filter((d) => d && d.id && !ackedDirectiveIds[d.id]);
   const unverifiedCount = tournamentMode
     ? displayPlayers.filter((p) => isTournamentSeatPending(p)).length
@@ -3362,6 +3356,7 @@ export default function DealerTablet() {
           </div>
         )}
 
+        <div className={!isDealerH4hActive ? 'tt-dealer-game' : ''}>
         {/* TOURNAMENT HEADER - level, blinds, level clock, field size */}
         {tournamentMode && (() => {
           const cb = tournamentMode.clock?.current_blinds || {};
@@ -3378,7 +3373,7 @@ export default function DealerTablet() {
             ? `Next ${Number(nb.small_blind || 0).toLocaleString()} / ${Number(nb.big_blind || 0).toLocaleString()}${nb.ante ? `, Ante ${Number(nb.ante).toLocaleString()}` : ''}`
             : null;
           return (
-            <div className="cmd-device-band bg-[#0A1829] border-b border-[#445E77] px-4 py-2.5 flex-shrink-0">
+            <div className="tt-dealer-level cmd-device-band bg-[#0A1829] border-b border-[#445E77] px-4 py-2.5 flex-shrink-0">
               <div className="flex items-center gap-2 mb-2 flex-wrap">
                 <Trophy className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
                 <p className="text-sm font-bold text-[#F2F7FF] truncate flex-1">{tournamentMode.name}</p>
@@ -3508,9 +3503,13 @@ export default function DealerTablet() {
         })()}
 
         {/* SEAT MAP */}
-        <div className="flex-1 relative p-4 overflow-hidden">
-          <div className="relative w-full max-w-lg mx-auto" style={{ aspectRatio: '4/3' }}>
-            <div className="absolute inset-[12%] rounded-[50%] bg-[#1054AE]/8 border-2 border-[#1054AE]/20" />
+        <div className="tt-dealer-map" style={clubArenaRoomStyle()}>
+          <div className="tt-dealer-board">
+            <ClubArenaTableFelt />
+            <div className="tt-dealer-person" style={{ left: dealerPos.left }}>
+              <SeatPortrait player={{ avatar_url: currentDealer?.photo_url }} />
+              <b>{currentDealer?.name || 'Dealer'}</b>
+            </div>
             {/* Dealer Position - center of table */}
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center flex flex-col items-center gap-2">
               <p className="text-[9px] text-[#BDD0E2] uppercase tracking-wider">T{tableNumber}</p>
@@ -3574,7 +3573,7 @@ export default function DealerTablet() {
                   onClick={() => setDealerPushMenu(false)}
                   aria-hidden="true"
                 />
-                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-[120%] z-30 bg-[#0A1829] border border-[#445E77] rounded-xl shadow-2xl p-3 w-52 space-y-1.5">
+                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 bg-[#0A1829] border border-[#445E77] rounded-xl shadow-2xl p-3 w-52 space-y-1.5">
                   <p className="text-xs text-[#BDD0E2] mb-1 text-center font-semibold">Dealer Actions</p>
                   <SatinButton variant="primary" onClick={() => {
                     setDealerPushMenu(false);
@@ -3608,7 +3607,8 @@ export default function DealerTablet() {
                 </div>
               </>
             )}
-            {seatPositions.map(pos => {
+            {seatPositions.map(({ left, top }, index) => {
+              const pos = { seat: index + 1 };
               const player = displayPlayers.find(p => p.seat_number === pos.seat);
               const isEmpty = !player;
               const t = player?.time_remaining;
@@ -3642,8 +3642,9 @@ export default function DealerTablet() {
                 : null;
               const seatTimerExpired = Boolean(activeSeatTimer && timerNowMs !== null && seatTimerRem <= 0);
               return (
-                <div key={pos.seat} className="absolute flex flex-col items-center"
-                  style={{ left: `${pos.x}%`, top: `${pos.y}%`, transform: 'translate(-50%, -50%)' }}>
+                <div key={pos.seat} className="tt-dealer-seat absolute flex flex-col items-center" data-seat={pos.seat}
+                  data-rail={top === '41%' ? 'upper' : top === '59%' ? 'lower' : undefined}
+                  style={{ left, top: ((parseFloat(top) - 18) / 64 * 100) + '%', transform: 'translate(-50%, -50%)' }}>
                   {isEmpty ? (
                     <SatinButton variant="secondary" onClick={() => tournamentMode ? setEmptySeatAction(pos.seat) : openScanner(pos.seat)}
                       aria-label={tournamentMode ? `Seat ${pos.seat} Open - Seat Actions` : `Seat ${pos.seat} Open - Scan A Player In`}
@@ -3692,7 +3693,7 @@ export default function DealerTablet() {
                                 : isLow ? 'border-[#FCA5A5]/70'
                                   : 'border-[#1054AE]/60'
                         }`}>
-                      <span className="text-sm font-bold text-white">{pos.seat}</span>
+                      <SeatPortrait player={player} seat={pos.seat} />
                       {!tournamentMode && missedBlinds > 0 && (
                         <span className="absolute -top-1 -right-1 px-1.5 py-0.5 rounded-full bg-[#EF4444] text-white text-[10px] font-black border border-[#040D18]">
                           {missedBlinds}
@@ -3700,7 +3701,7 @@ export default function DealerTablet() {
                       )}
                     </SatinButton>
                   )}
-                  {player && <span className="text-xs text-[#BDD0E2] mt-0.5 max-w-[74px] truncate text-center font-medium">{player.player_name?.split(' ')[0]}</span>}
+                  {player && <span className="tt-dealer-name" title={player.player_name}>{player.player_name || 'Player'}</span>}
                   {incomingHold && (
                     <div className="flex flex-col items-center gap-1 mt-1 bg-[#0A1829]/95 border border-[#1054AE] rounded-lg px-2 py-1 z-10">
                       <span className="text-[9px] font-extrabold text-[#F2F7FF] uppercase whitespace-nowrap">
@@ -3745,7 +3746,7 @@ export default function DealerTablet() {
                     </div>
                   )}
                   {(isPendingVerify || isIncomingMove || isAbsentBlinded) && (
-                    <div className="flex flex-col items-center gap-0.5 mt-0.5">
+                    <div className="tt-dealer-verify flex flex-col items-center gap-0.5 mt-0.5">
                       {isIncomingMove && (
                         <span className="text-[9px] font-extrabold uppercase tracking-wide text-[#F2F7FF] bg-[#1054AE]/25 border border-[#1054AE] px-1.5 py-0.5 rounded-full">
                           {copy.incomingMove}
@@ -3817,6 +3818,8 @@ export default function DealerTablet() {
               );
             })}
           </div>
+        </div>
+
         </div>
 
         {/* Seated Players List */}

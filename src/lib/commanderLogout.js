@@ -13,6 +13,7 @@
  */
 
 import { clearCachedVerifiedStaffPin } from './commander/staffPinCache';
+import { clearAllOfflineQrCaches } from './commander/offlineQrCache';
 
 /** localStorage keys that must not survive a sign-out. */
 export const LOGOUT_LOCAL_KEYS = [
@@ -241,6 +242,7 @@ export function purgeSensitiveOperatorStorageSync({
     console.warn('[commanderLogout] switch sessionStorage purge:', e?.message || e);
   }
   clearCachedVerifiedStaffPin();
+  clearAllOfflineQrCaches();
 }
 
 /**
@@ -274,6 +276,7 @@ export function clearCommanderSessionStorage() {
     sessionStorage.setItem(EXPLICIT_LOGOUT_KEY, '1');
   } catch (e) { console.warn('[commanderLogout] sessionStorage:', e?.message || e); }
   clearCachedVerifiedStaffPin();
+  clearAllOfflineQrCaches();
 }
 
 /** Kill the HttpOnly PIN cookie. Best effort — the local clear still runs. */
