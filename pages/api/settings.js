@@ -1067,13 +1067,14 @@ export default async function handler(req, res) {
             filtered.desk_customization && typeof filtered.desk_customization === 'object'
               ? normalizeSdDeep(normalizeSdColors(filtered.desk_customization, DESK_COLOR_KEYS))
               : {};
-          // Preserve nested tc_config, tax_payer, floor_alerts, report_presets, and
+          // Preserve nested tc_config, tax_payer, floor_alerts, report_presets, staff_theme_prefs, and
           // CAS-managed operational keys so general PUT /api/settings can never blind-overwrite them.
           const {
             tc_config: _omitTc,
             tax_payer: _omitTax,
             floor_alerts: _omitFa,
             report_presets: _omitRp,
+            staff_theme_prefs: _omitStp,
             floor_directives: _omitFloorDirectives,
             table_change_queue: _omitTableChangeQueue,
             open_game_presets: _omitOpenGamePresets,
