@@ -612,6 +612,24 @@ SQL
 
 printf '%s\n' 'Passed cashier settlement, paid enrollment, profile email lookup, invite DELETE/RLS/constraints, and R7 @live-proof checks.'
 
+# The release guard must detect the missing visit function before any API can use it.
+"${psql[@]}" -f supabase/migrations/20261213183500_commander_release_rpc_ready.sql
+contracts='{"commander_member_cashier_history":["p_venue","p_member","p_limit"],"commander_record_member_visit":["p_venue_id","p_member_id","p_visited_at","p_self_checkin"]}'
+ready() {
+  "${psql[@]}" -q -c "set role service_role; select public.commander_release_rpc_ready('$contracts')"
+}
+[[ $(ready) == f ]]
+"${psql[@]}" -f supabase/migrations/20261213093001_commander_record_member_visit.sql
+[[ $(ready) == t ]]
+# Same input names but different types make the JSON request ambiguous.
+"${psql[@]}" -c 'create function public.commander_record_member_visit(p_venue_id text,p_member_id uuid,p_visited_at timestamptz,p_self_checkin boolean) returns boolean language sql as $$ select false $$; grant execute on function public.commander_record_member_visit(text,uuid,timestamptz,boolean) to service_role'
+[[ $(ready) == f ]]
+"${psql[@]}" -c 'drop function public.commander_record_member_visit(text,uuid,timestamptz,boolean)'
+[[ $(ready) == t ]]
+"${psql[@]}" -c 'revoke execute on function public.commander_record_member_visit(bigint,uuid,timestamptz,boolean) from service_role'
+[[ $(ready) == f ]]
+[[ $("${psql[@]}" -c "select $(sed -n '1s/^-- @live-proof: //p' supabase/migrations/20261213183500_commander_release_rpc_ready.sql)") == t ]]
+
 # Chain private member-ID storage & card-lifecycle PG17 proofs so CI executes
 # them on every PR via the existing postgres job without overlapping ci.yml.
 if [[ "${SKIP_MEMBER_STORAGE_CHAIN:-0}" != "1" ]]; then
