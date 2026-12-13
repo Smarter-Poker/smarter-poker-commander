@@ -668,7 +668,7 @@ test('cash Waiting List excludes tournament columns and names while keeping the 
   await context.route(`${origin}/api/commander/settings`,route=>route.fulfill({json:{success:true,data:{venue_profile:{id:TV_VENUE_ID,name:'Cash Room',logo_url:official},show_player_names_on_display:true,desk_customization:{gameTypes:['NLH 1/2','NLH 5000/10000(10000a)']}}}}));
   await page.setViewportSize({width:960,height:540});
   await page.goto(`/commander/displays/waitlist?venue_id=${TV_VENUE_ID}`);
-  await expect(page.getByText('Cash P.',{exact:true})).toBeVisible();
+  await expect(page.getByText('Cash Player',{exact:true})).toBeVisible();
   await expect(page.getByText(/Tournament Only|5000\/10000/)).toHaveCount(0);
   const logo=page.getByRole('img',{name:'Cash Room Logo',exact:true});
   await expect(logo).toHaveAttribute('src',official);
