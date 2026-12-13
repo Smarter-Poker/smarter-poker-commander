@@ -173,8 +173,24 @@ describe('High hand interval countdown', () => {
 });
 
 describe('Page wiring (source)', () => {
-  const compsSrc = read('pages/commander/comps.js');
-  const hhSrc = read('pages/commander/high-hands.js');
+  const compsSrc = [
+    'pages/commander/comps.js',
+    'src/components/commander/comps/tabs/compsShared.js',
+    'src/components/commander/comps/tabs/CompsSharedWidgets.jsx',
+    'src/components/commander/comps/tabs/CompsDashboardTab.jsx',
+    'src/components/commander/comps/tabs/CompsIssueTab.jsx',
+    'src/components/commander/comps/tabs/CompsRedeemTab.jsx',
+    'src/components/commander/comps/tabs/CompsLogTab.jsx',
+    'src/components/commander/comps/tabs/CompsRatesTab.jsx',
+    'src/components/commander/comps/tabs/CompsModals.jsx',
+  ].map(read).join('\n');
+  const hhSrc = [
+    'pages/commander/high-hands.js',
+    'src/components/commander/high-hands/highHandsShared.js',
+    'src/components/commander/high-hands/HighHandsLiveBoard.jsx',
+    'src/components/commander/high-hands/HighHandsHistoryPanel.jsx',
+    'src/components/commander/high-hands/HighHandsPayoutModal.jsx',
+  ].map(read).join('\n');
   const ledgerSrc = read('src/components/commander/promotions/JackpotPoolLedgerPanel.jsx');
   const redeemSrc = read('pages/api/comps/redeem.js');
   const balancesSrc = read('pages/api/comps/balances.js');

@@ -187,7 +187,10 @@ describe('O-9 Close Period after a row payout pays nobody else', () => {
   });
   it('the API refuses a Close Period payout when the interval is already paid, and the screen closes without paying', () => {
     expect(src('pages/api/high-hands/[id].js')).toContain("code: 'PERIOD_ALREADY_PAID'");
-    const page = src('pages/commander/high-hands.js');
+    const page = [
+      'pages/commander/high-hands.js',
+      'src/components/commander/high-hands/HighHandsLiveBoard.jsx',
+    ].map(src).join('\n');
     expect(page).toContain('close_period: true');
     expect(page).toContain("'Close Period (Winner Already Paid)'");
   });
