@@ -796,6 +796,10 @@ describe('Item #18: Player Milestones, Birthday Comps & Front-Desk Win-Back Auto
 
     expect(isBirthdayToday('1990-12-13', new Date('2026-12-13T18:00:00.000Z'), 'America/Chicago')).toBe(true);
     expect(isBirthdayToday('1990-12-14', new Date('2026-12-13T18:00:00.000Z'), 'America/Chicago')).toBe(false);
+    // Non-Central timezone check: at 2026-12-13T05:30:00Z it is Dec 13 in New York, Dec 12 in Chicago and Los Angeles
+    expect(isBirthdayToday('1990-12-13', new Date('2026-12-13T05:30:00.000Z'), 'America/New_York')).toBe(true);
+    expect(isBirthdayToday('1990-12-13', new Date('2026-12-13T05:30:00.000Z'), 'America/Chicago')).toBe(false);
+    expect(isBirthdayToday('1990-12-13', new Date('2026-12-13T05:30:00.000Z'), 'America/Los_Angeles')).toBe(false);
 
     const hours = computeMonthlyHoursFromSessions(
       [

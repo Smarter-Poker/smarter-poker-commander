@@ -73,15 +73,9 @@ export function getVenueLocalDateParts(now = new Date(), timeZone = 'America/Chi
   const safeDate = Number.isFinite(d.getTime()) ? d : new Date();
   let formatted = '';
   try {
-    formatted = businessDateKey(safeDate, {
-      timeZone: timeZone || 'America/Chicago',
-      rolloverHour: 0,
-    });
+    formatted = businessDateKey(safeDate, timeZone || 'America/Chicago', 0);
   } catch {
-    formatted = businessDateKey(safeDate, {
-      timeZone: 'America/Chicago',
-      rolloverHour: 0,
-    });
+    formatted = businessDateKey(safeDate, 'America/Chicago', 0);
   }
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(formatted);
   if (!match) {
