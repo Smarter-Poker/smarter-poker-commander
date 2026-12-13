@@ -1169,7 +1169,7 @@ export default function FloorMap() {
     );
 
     const knownOccupied = new Set([...occupiedSeatsFallback, ...tableSessions.map(session => Number(session.seat_number))]);
-    const seatsUnconfirmed = knownOccupied.size < (table.current_players || 0) || missingFeeds.includes('seat sessions');
+    const seatsUnconfirmed = knownOccupied.size < (table.current_players || 0) || missingFeeds.some((f) => String(f).toLowerCase() === 'seat sessions');
     const dots = [];
     for (let s = 1; s <= maxSeats; s++) {
       const sess = tableSessions.find((item) => Number(item.seat_number) === s);
@@ -2185,7 +2185,7 @@ export default function FloorMap() {
             table={selectedTable}
             venueId={venueId}
             dealerName={dealerMap[selectedTable.table_number ?? selectedTable.number] || ''}
-            dealerFeedAvailable={!missingFeeds.includes('dealers')}
+            dealerFeedAvailable={!missingFeeds.some((f) => String(f).toLowerCase() === 'dealers')}
             dealers={dealersList}
             heldSeats={Object.keys(selectedTable.features?.held_seats || {}).filter(seat => selectedTable.features.held_seats[seat])}
             activeCalls={floorCallsMap[selectedTable.table_number ?? selectedTable.number] || []}

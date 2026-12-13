@@ -170,7 +170,7 @@ export default function PlayerAiInsightsCard({
       setRecommendations([]);
       setUnavailableReason('No AI Play History Recorded Yet At This Venue');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [playerId, venueId]);
 

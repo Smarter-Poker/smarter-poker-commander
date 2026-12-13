@@ -108,7 +108,7 @@ export default function LoyaltyWalletPassCard({
       if (err?.name === 'AbortError') return;
       setError(err?.message || 'Failed To Load Unified Loyalty Status');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [memberId]);
 

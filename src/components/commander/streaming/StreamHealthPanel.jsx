@@ -20,7 +20,7 @@ const MODE_LABELS = {
 };
 
 export default function StreamHealthPanel({ venueId, streamsVersion = 0 }) {
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(Boolean(venueId));
   const [health, setHealth] = useState(null);
   const [error, setError] = useState('');
 
@@ -61,7 +61,7 @@ export default function StreamHealthPanel({ venueId, streamsVersion = 0 }) {
 
   const items = asArray(health?.streams);
   const modeKey = health?.telemetry_mode || 'manual';
-  const modeLabel = MODE_LABELS[modeKey] || MODE_LABELS.manual;
+  const modeLabel = loading && !health ? 'Checking...' : (MODE_LABELS[modeKey] || MODE_LABELS.manual);
 
   return (
     <SatinPanel as="section" depth="raised" id="stream-health" className="scroll-mt-24 p-5 space-y-4">
