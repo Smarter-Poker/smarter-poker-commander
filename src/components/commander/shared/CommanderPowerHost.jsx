@@ -16,7 +16,8 @@
  *  4. Live Offline / Reconnect Status Pill with automatic offline mutation
  *     queue replay when connectivity returns.
  */
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
 import {
@@ -317,8 +318,8 @@ export default function CommanderPowerHost() {
   }, [effectiveTheme]);
   const [sandboxActive, setSandboxActive] = useState(false);
 
-  // Restore Bright-Room High-Contrast Floor/TV preference on mount.
-  useEffect(() => {
+  // Restore Bright-Room High-Contrast Floor/TV preference pre-paint (backed by public/commander-boot.js on hard loads).
+  useIsomorphicLayoutEffect(() => {
     try {
       const saved = localStorage.getItem('cmd_high_contrast') === '1';
       setHighContrast(saved);
