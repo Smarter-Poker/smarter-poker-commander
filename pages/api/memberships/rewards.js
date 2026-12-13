@@ -52,14 +52,17 @@ export default async function handler(req, res) {
       const { data, error } = await db.from(RULES_TABLE).select('*').eq('venue_id', venue_id).maybeSingle();
       if (error) throw error;
       return sendSuccess(res, {
-        rules: data || { ...DEFAULT_REWARD_RULES, revision: null },
+        configured: Boolean(data),
+        rules: data
+          ? { ...DEFAULT_REWARD_RULES, ...data }
+          : { ...DEFAULT_REWARD_RULES, enabled: false, revision: null },
         can_edit: hasRole(staff, MANAGER_ROLES),
       });
     }
     const rules = parseRewardRules(req.body);
     const revision = req.body?.expected_revision;
     if (!rules || (revision !== null && (typeof revision !== 'string' || !UUID.test(revision)))) {
-      return res.status(400).json({ success: false, error: 'Enter A Valid Hourly Rate And Increasing Tier Thresholds' });
+      return res.status(400).json({ success: false, error: 'Enter A Valid Hourly Rate, Tier Names, And Increasing Tier Thresholds' });
     }
     const changes = { ...rules, revision: randomUUID() };
     const write = revision === null
@@ -68,7 +71,7 @@ export default async function handler(req, res) {
     const { data, error } = await write.select('*').maybeSingle();
     if (error?.code !== '23505' && error) throw error;
     if (!data) return res.status(409).json({ success: false, error: 'Rewards Rules Changed. Reload Before Saving.' });
-    return sendSuccess(res, { rules: data, can_edit: true });
+    return sendSuccess(res, { configured: true, rules: { ...DEFAULT_REWARD_RULES, ...data }, can_edit: true });
   } catch (error) {
     reportApiError(error, req);
     return res.status(500).json({ success: false, error: 'Could Not Verify Venue Rewards' });

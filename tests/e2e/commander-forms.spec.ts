@@ -250,6 +250,63 @@ test('registration restores the next heading below the header and keeps the veri
   })).toBe(true);
 });
 
+test('registration asks about Earned Venue Rewards, offers 5 templates, and submits custom modifications', async ({ page, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  expect(origin).toMatch(/^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.context().routeWebSocket('**/*', socket => socket.close());
+  let submittedBody: Record<string, unknown> | null = null;
+  await page.route('**/*', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname.endsWith('/verify-sms')) {
+      const { action } = req.postDataJSON();
+      return route.fulfill({ json: action === 'send' ? { hash: 'local-challenge' } : { valid: true, phone_proof: 'local-proof' } });
+    }
+    if (url.pathname.endsWith('/create-subscription')) {
+      submittedBody = req.postDataJSON();
+      return route.fulfill({ json: { success: true, venueId: 'fixture-rewards', rewardsConfigured: true } });
+    }
+    if (url.pathname.startsWith('/api/')) return route.fulfill({ json: { success: true, data: {} } });
+    return route.continue();
+  });
+  await page.goto('/commander/register?tier=charity');
+  await page.getByPlaceholder('Owner Or Manager Name').fill('Rewards Owner');
+  await page.getByPlaceholder('This Will Be Your Login Email').fill('rewards@example.invalid');
+  await page.getByPlaceholder('(555) 555-5555', { exact: true }).fill('2025550136');
+  await page.getByPlaceholder('Min 8 Characters').fill('fixture-only-pass');
+  await page.getByPlaceholder('Re-Enter Password').fill('fixture-only-pass');
+  await page.getByRole('button', { name: 'Continue To Venue Details' }).click();
+  const modal = page.getByRole('dialog', { name: 'Verify Phone Number' });
+  await modal.getByPlaceholder('000000').fill('123456');
+  await modal.getByRole('button', { name: 'Verify', exact: true }).click();
+  await page.getByPlaceholder('Enter Your Venue Name').fill('Custom Rewards Club');
+  // Opt-in defaults to No (hidden)
+  await expect(page.locator('[data-register-rewards-choice="no"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('[data-reward-template]')).toHaveCount(0);
+  // Opt into Earned Venue Rewards and inspect all 5 templates
+  await page.locator('[data-register-rewards-choice="yes"]').click();
+  await expect(page.locator('[data-reward-template]')).toHaveCount(5);
+  await page.locator('[data-reward-template="fast_track"]').click();
+  await page.getByLabel('Program Name', { exact: true }).fill('Weekend Club Rewards');
+  await page.getByLabel('VIP Tier Name', { exact: true }).fill('Diamond');
+  await page.getByRole('spinbutton', { name: 'Points Per Hour' }).fill('20');
+  await page.locator('#terms-inline').check();
+  await page.getByRole('button', { name: 'Create Account', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Welcome To Club Commander!' })).toBeVisible();
+  expect(submittedBody?.rewardsSetup).toMatchObject({
+    wantRewards: true,
+    rules: {
+      enabled: true,
+      template_key: 'fast_track',
+      program_name: 'Weekend Club Rewards',
+      vip_label: 'Diamond',
+      points_per_hour: 20,
+    },
+  });
+});
+
 for (const width of [390, 1440]) {
   test(`table session headings, jackpot save and PIN hints fit with satin relief at ${width}px`, async ({ page, baseURL }) => {
     await startDesk(page, baseURL);
