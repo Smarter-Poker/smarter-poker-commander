@@ -16,19 +16,23 @@
  *     invokes document.documentElement.requestFullscreen({ navigationUI: 'hide' })
  *     and clears the prompt once fullscreen activates.
  */
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { installTvRoom, screenUrl, TV_VENUE_ID } from './tvFixtures';
 
 const FIRE_TV_SILK_UA =
   'Mozilla/5.0 (Linux; Android 9; AFTMM) AppleWebKit/537.36 (KHTML, like Gecko) Silk/120.1.0 like Chrome/120.0.0.0 Safari/537.36';
 const TOURNAMENT_ID = 'tourn-firetv-1';
+const qrWasm = resolve(__dirname, '../../node_modules/zxing-wasm/dist/reader/zxing_reader.wasm');
+prepareZXingModule({ overrides: { locateFile: () => qrWasm, wasmBinary: readFileSync(qrWasm) } });
 
 test.use({ serviceWorkers: 'block', video: 'off' });
 test.describe.configure({ timeout: 120_000 });
 
-async function installTournamentClockRoom(context: BrowserContext, baseURL: string | undefined, options: { payouts?: number; leaders?: number; defaultTheme?: boolean } = {}) {
+async function installTournamentClockRoom(context: BrowserContext, baseURL: string | undefined, options: { payouts?: number; leaders?: number; defaultTheme?: boolean; tournamentId?: string; remainingSeconds?: number } = {}) {
+  const tournamentId = options.tournamentId || TOURNAMENT_ID;
   await installTvRoom(context, baseURL);
   const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
 
@@ -55,7 +59,7 @@ async function installTournamentClockRoom(context: BrowserContext, baseURL: stri
   const payload = {
     server_now_ms: Date.now(),
     tournament: {
-      id: TOURNAMENT_ID,
+      id: tournamentId,
       venue_id: TV_VENUE_ID,
       name: '4PM BOUNTY HUNT NLH',
       status: 'running',
@@ -82,7 +86,7 @@ async function installTournamentClockRoom(context: BrowserContext, baseURL: stri
       next_blinds: { small_blind: 400, big_blind: 800, ante: 800 },
       clock_state: {
         status: 'running',
-        remaining_seconds: 640,
+        remaining_seconds: options.remainingSeconds ?? 640,
         next_break_seconds: 1540,
       },
     },
@@ -103,7 +107,7 @@ async function installTournamentClockRoom(context: BrowserContext, baseURL: stri
   };
 
   if (options.payouts !== undefined) payload.tournament.payout_structure = Array.from({ length: options.payouts }, (_, i) => ({ place:i + 1, pct:100 / Math.max(1, options.payouts || 1) }));
-  await context.route(`${origin}/api/commander/tournaments/${TOURNAMENT_ID}/**`, async (route) => {
+  await context.route(`${origin}/api/commander/tournaments/${tournamentId}/**`, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/floor-view') || url.pathname.endsWith('/clock')) {
       return route.fulfill({ status: 200, json: { success: true, data: payload } });
@@ -114,7 +118,7 @@ async function installTournamentClockRoom(context: BrowserContext, baseURL: stri
     return route.fulfill({ status: 200, json: { success: true, data: payload } });
   });
 
-  await context.route(`${origin}/api/commander/tournaments/${TOURNAMENT_ID}`, async (route) => {
+  await context.route(`${origin}/api/commander/tournaments/${tournamentId}`, async (route) => {
     return route.fulfill({ status: 200, json: { success: true, data: { tournament: payload.tournament } } });
   });
   return payload;
@@ -703,3 +707,80 @@ test('cash Waiting List excludes tournament columns and names while keeping the 
   await expect(logo).toHaveAttribute('src',official);
   expect(await logo.evaluate(el=>el.nextElementSibling?.textContent)).toBe('Cash Room');
 });
+
+for (const dpr of [1, 2]) {
+  test(`clock public QR decodes at physical module boundaries across fit changes DPR ${dpr}`, async ({ browser, baseURL }) => {
+    const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
+    const id = 'a0000000-0000-4000-8000-000000000001';
+    const context = await browser.newContext({ viewport: { width: 960, height: 540 }, deviceScaleFactor: dpr, serviceWorkers: 'block' });
+    await installTournamentClockRoom(context, origin, { tournamentId: id, remainingSeconds: 386, defaultTheme: true });
+    const page = await context.newPage();
+    await page.goto(`${origin}/commander/tournaments/${id}/clock-display?venue_id=${TV_VENUE_ID}`);
+    const qr = page.getByRole('img', { name: 'Live Tournament Public Page QR Code', exact: true });
+    await expect(qr).toBeVisible();
+    await expect.poll(() => qr.evaluate(el => el instanceof HTMLImageElement ? el.complete && el.naturalWidth > 0 : el.getAttribute('data-qr-grid-ready') === 'true')).toBe(true);
+    const target = `${origin}/commander/tournaments/${id}/public`;
+    for (const viewport of [{ width: 960, height: 540 }, { width: 959, height: 539 }, { width: 960, height: 484 }, { width: 1280, height: 720 }]) {
+      await page.setViewportSize(viewport);
+      const svg = page.locator('svg[aria-label="Live Tournament Public Page QR Code"]');
+      await expect.poll(() => svg.evaluate(el => {
+        const r = el.getBoundingClientRect(), modules = (el as SVGSVGElement).viewBox.baseVal.width;
+        const canvas = document.querySelector('[data-tv-stage-canvas]')!.getBoundingClientRect();
+        const fitReady = canvas.height >= innerHeight - 8.1 && canvas.bottom <= innerHeight + .1 && canvas.width >= innerWidth - 8.1;
+        const originReady = Math.abs(r.left * devicePixelRatio - Math.round(r.left * devicePixelRatio)) < .02 && Math.abs(r.top * devicePixelRatio - Math.round(r.top * devicePixelRatio)) < .02;
+        const physicalModule = r.width * devicePixelRatio / modules;
+        return fitReady && originReady && physicalModule >= 2.99 && Math.abs(physicalModule - Math.round(physicalModule)) < .02 && Math.abs(r.width - r.height) < .1;
+      })).toBe(true);
+      await expect(svg.locator('rect')).toHaveAttribute('x', '-4');
+      await expect(svg.locator('rect')).toHaveAttribute('y', '-4');
+      const grid = await svg.evaluate(el => { const r=el.getBoundingClientRect();return { x:r.x,y:r.y,w:r.width,h:r.height,dpr:devicePixelRatio,viewBox:(el as SVGSVGElement).viewBox.baseVal.width }; });
+      // A repeated identical fit must retain the same physical origin.
+      const sameFitDrift = await svg.evaluate(async el => {
+        const stage=document.querySelector('[data-tv-stage-canvas]')!;
+        const sameFit=stage.getAttribute('style') || '', before=el.getBoundingClientRect();
+        const drift=[];
+        for(let i=0;i<3;i++) {
+          stage.setAttribute('style', sameFit);
+          await Promise.resolve();
+          const after=el.getBoundingClientRect();
+          drift.push(Math.max(Math.abs(after.x-before.x),Math.abs(after.y-before.y)));
+        }
+        return Math.max(...drift);
+      });
+      expect(sameFitDrift, 'Identical affine fit callbacks never accumulate or toggle translation').toBeLessThan(.02);
+      await expect.poll(() => svg.evaluate(el => { const r=el.getBoundingClientRect(); return Math.abs(r.left*devicePixelRatio-Math.round(r.left*devicePixelRatio)) < .02 && Math.abs(r.top*devicePixelRatio-Math.round(r.top*devicePixelRatio)) < .02; })).toBe(true);
+      if (process.env.FIRETV_SHOTS) mkdirSync(process.env.FIRETV_SHOTS, { recursive: true });
+      const wholePng = await page.screenshot(process.env.FIRETV_SHOTS ? { path: join(process.env.FIRETV_SHOTS, `clock-qr-${test.info().project.name}-dpr${dpr}-${viewport.width}x${viewport.height}.png`) } : {});
+      const codes = await readBarcodes(wholePng, { formats: ['QRCode'] });
+      expect(codes.map(code => code.text), `Unmodified whole PNG ${JSON.stringify({ viewport, grid })}`).toContain(target);
+      expect((await readBarcodes(await svg.screenshot(), { formats: ['QRCode'] })).map(code => code.text)).toContain(target);
+      const bounds = await svg.evaluate(el => {
+        const r = el.getBoundingClientRect(), box = el.parentElement!.getBoundingClientRect();
+        const frame = document.querySelector('[data-clock-section="timer"]')!;
+        const f = frame.getBoundingClientRect();
+        return { timerBox: { top:f.top,bottom:f.bottom }, timerChildren: Array.from(frame.children).map(child => {const b=child.getBoundingClientRect();return {text:child.textContent?.slice(0,30),top:b.top,bottom:b.bottom};}), qr: { x: r.x, y: r.y, right: r.right, bottom: r.bottom }, box: { x: box.x, y: box.y, right: box.right, bottom: box.bottom }, childrenInsideTimer: [...Array.from(frame.children), frame.querySelector('[role="timer"]')!].every(child => { const c = child.getBoundingClientRect(); return c.top >= f.top - .5 && c.bottom <= f.bottom + .5; }) };
+      });
+      expect(bounds.qr.x).toBeGreaterThanOrEqual(bounds.box.x - .5);
+      expect(bounds.qr.y).toBeGreaterThanOrEqual(bounds.box.y - .5);
+      expect(bounds.qr.right).toBeLessThanOrEqual(bounds.box.right + .5);
+      expect(bounds.qr.bottom).toBeLessThanOrEqual(bounds.box.bottom + .5);
+      expect(bounds.qr.right).toBeLessThanOrEqual(viewport.width);
+      expect(bounds.qr.bottom).toBeLessThanOrEqual(viewport.height);
+      const blindContents = await page.locator('[data-clock-section="blinds"]').evaluate(frame => { const f=frame.getBoundingClientRect(); return Array.from(frame.children).map(el=>{const r=el.getBoundingClientRect();return {text:el.textContent, inside:r.top>=f.top-.5&&r.bottom<=f.bottom+.5};}); });
+      expect(blindContents.filter(child=>!child.inside), 'All current/next blinds text remains inside its34%frame').toEqual([]);
+      expect(bounds.childrenInsideTimer, 'Larger physical QR must not clip timer contents: '+JSON.stringify({frame:bounds.timerBox,children:bounds.timerChildren})).toBe(true);
+      await assertZeroDocumentScroll(page, `clock QR ${viewport.width}x${viewport.height} DPR${dpr}`);
+    }
+    for (const rotation of [90, 270]) {
+      await page.goto(`${origin}/commander/tournaments/${id}/clock-display?venue_id=${TV_VENUE_ID}&rotation=${rotation}&orientation=portrait`);
+      const svg = page.locator('svg[aria-label="Live Tournament Public Page QR Code"]');
+      await expect.poll(() => svg.evaluate((el, expectedRotation) => {
+        const r=el.getBoundingClientRect(), modules=(el as SVGSVGElement).viewBox.baseVal.width;
+        return document.querySelector('[data-tv-stage-canvas]')?.getAttribute('data-tv-stage-rotation') === String(expectedRotation) && r.width*devicePixelRatio/modules >= 2.99 && Math.abs(r.left*devicePixelRatio-Math.round(r.left*devicePixelRatio)) < .02 && Math.abs(r.top*devicePixelRatio-Math.round(r.top*devicePixelRatio)) < .02;
+      }, rotation)).toBe(true);
+      expect((await readBarcodes(await page.screenshot(), {formats:['QRCode']})).map(code=>code.text)).toContain(target);
+      expect((await readBarcodes(await svg.screenshot(), {formats:['QRCode']})).map(code=>code.text)).toContain(target);
+    }
+    await context.close();
+  });
+}

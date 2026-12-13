@@ -49,12 +49,14 @@ export default function TournamentClockBoard({ countdown, level, status, totalEn
         <div className={styles.timeFrame} data-clock-section="timer">
           <div className={styles.level}>{tr(`Level ${level}`)}</div>
           {status && <div className={styles.status}>{status}</div>}
-          <div role="timer" aria-label="Tournament Countdown" className={styles.timer} style={String(countdown).length >= 5 ? { fontSize: `${87.5 / String(countdown).length}cqw` } : undefined} onClick={onTimerClick}>{countdown}</div>
+          <div className={styles.timerWindow} style={String(countdown).length >= 5 ? { fontSize: `${87.5 / String(countdown).length}cqw` } : undefined}>
+            <div role="timer" aria-label="Tournament Countdown" className={styles.timer} onClick={onTimerClick}>{countdown}</div>
+          </div>
           {registration && <div className={styles.registration}>{registration}</div>}
           <div className={styles.progress} aria-label="Level Progress"><span style={{ width: `${Math.max(0, Math.min(100, progress))}%` }} /></div>
         </div>
         <div className={styles.blindsFrame} data-clock-section="blinds">
-          <h2>{tr('Current Blinds')}</h2><strong className={styles.blinds} style={String(blinds).length > 11 ? { fontSize: `${68 / String(blinds).length}cqw` } : undefined}>{blinds}</strong>
+          <h2>{tr('Current Blinds')}</h2><strong className={styles.blinds} style={String(blinds).length > 11 ? { fontSize: `min(${68 / String(blinds).length}em, 38cqh)` } : undefined}>{blinds}</strong>
           {anteLabel && <div className={styles.ante}>{anteLabel}</div>}
           {nextRound && <div className={styles.nextRound}>{nextRound}</div>}
           {denominations}
