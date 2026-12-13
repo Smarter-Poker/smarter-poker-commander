@@ -672,7 +672,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         screenPreset = {
           id: data.id,
           theme: pick(data.theme, ['background','text','accent','blinds','headerBg']),
-          display_options: pick(data.display_options, ['show_prize_pool','show_payouts','show_icm','show_chip_chop','show_chip_colors','show_next_round','show_schedule_preview','show_seating','screen_cycle_enabled','screen_cycle_interval','sound_level_change','sound_break','sound_final_table','voice_announcements','burn_in_prevention','sound_pack','logo_url','background_image_url']),
+          display_options: pick(data.display_options, ['show_prize_pool','show_payouts','show_icm','show_chip_chop','show_chip_colors','show_next_round','show_schedule_preview','show_seating','screen_cycle_enabled','screen_cycle_interval','sound_level_change','sound_break','sound_final_table','voice_announcements','announcer_voice','burn_in_prevention','sound_pack','logo_url','background_image_url']),
         };
         if (Array.isArray(data.display_options?.chip_denominations)) {
           screenPreset.display_options.chip_denominations = data.display_options.chip_denominations.map(chip => pick(chip, ['value','color','label']));

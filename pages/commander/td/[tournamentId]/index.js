@@ -31,6 +31,7 @@ import PageHelp from '../../../../src/components/commander/shared/PageHelp';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, apiError, apiFailed, asArray, asObject, isPlainObject, readJson } from '../../../../src/lib/commander/apiShape';
 import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
+import { getSelectedAnnouncerVoice } from '../../../../src/lib/commander/announcementVoices';
 import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 const TdQrActionBar = dynamic(() => import('../../../../src/components/commander/td/TdQrActionBar'), { ssr: false });
@@ -939,7 +940,11 @@ export default function TDControlCenter() {
 
   const handleAnnounceBlinds = () => {
     const msg = buildBlindsAnnouncement(currentBlindRow, displayLevel);
-    const spoken = announceCustom(msg, { force: true });
+    const spoken = announceCustom(msg, {
+      force: true,
+      clipKey: currentBlindRow?.is_break ? 'break_started' : 'level_up',
+      voiceId: getSelectedAnnouncerVoice(),
+    });
     setToast({
       type: spoken ? 'success' : 'error',
       text: spoken ? 'Current Blinds Announced Over Room PA.' : 'Voice PA Is Unavailable On This Browser.'
