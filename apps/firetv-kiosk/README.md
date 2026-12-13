@@ -53,3 +53,21 @@ bash apps/firetv-kiosk/build-apk.sh
 ```
 
 Installing the published APK does not require rebuilding it. Do not replace a deployed signing identity or uninstall an existing paired app as an installation shortcut.
+
+Release builds require `COMMANDER_APK_KEYSTORE`, `COMMANDER_APK_KEYSTORE_PASS` and
+`COMMANDER_APK_KEY_ALIAS` from the authorized signing store. The build refuses
+missing configuration before compilation and compares the candidate signing
+certificate with the existing public APK before atomic replacement. This
+continuity check prevents another accidental rotation; it does not certify
+that the current public certificate matches every previously installed cohort.
+Resolve an existing signer mismatch separately without uninstalling paired TVs.
+
+For explicitly disposable development signing, supply a non-public output:
+
+```bash
+bash apps/firetv-kiosk/build-apk.sh --developer /owned/external/work/development.apk
+```
+
+Development output cannot resolve into `public/`, including through symlinks.
+The signing regressions run with `node --test tests/integrity/firetv-apk-signing.test.mjs`
+and through the existing unit suite.
