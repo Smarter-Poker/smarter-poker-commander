@@ -871,7 +871,6 @@ export default function MembersPage() {
 
   const handleMemberUpdated = (updatedMember) => {
     if (!updatedMember?.id) return;
-    setMembers((prev) => prev.map((m) => (m.id === updatedMember.id ? { ...m, ...updatedMember } : m)));
     setSelectedMember((prev) => (prev && prev.id === updatedMember.id ? { ...prev, ...updatedMember } : updatedMember));
     handleMemberSynced(updatedMember);
   };
