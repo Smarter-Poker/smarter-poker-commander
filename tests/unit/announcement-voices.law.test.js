@@ -691,6 +691,12 @@ describe('Pre-Recorded Human Announcer Voices (Gideon, Helena, Fraser)', () => {
       expect(readFileSync(join(ROOT, 'pages/api/displays/templates.js'), 'utf8')).toContain('hasPrimarySlot');
       expect(readFileSync(join(ROOT, 'pages/api/displays/[deviceId]/config.js'), 'utf8')).toContain('isUnpairStick && wasPrimaryAudio');
       expect(readFileSync(join(ROOT, 'pages/api/displays/index.js'), 'utf8')).toContain('primary_audio_only = true');
+
+      // 13. TD Clock MUST keep every React hook above its early `if (loading)` return (no React #310)
+      const tdLoadingIdx = tdClock.indexOf('if (loading) {');
+      expect(tdLoadingIdx).toBeGreaterThan(0);
+      const tdAfterLoading = tdClock.slice(tdLoadingIdx);
+      expect(tdAfterLoading).not.toMatch(/\buse(Effect|State|Ref|Memo|Callback)\s*\(/);
     });
   });
 });

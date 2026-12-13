@@ -1163,6 +1163,37 @@ export default function TDClock() {
     return () => document.removeEventListener('fullscreenchange', handler);
   }, []);
 
+  // Compute manual-break countdown before early returns so the 1-minute warning
+  // hook always runs in the same order on every render (Rules of Hooks).
+  const earlyManualBreak = !!floor?.alerts?.on_break;
+  const earlyBreakEndsAt = floor?.alerts?.break_ends_at || null;
+  const earlySyncedNowMs = nowMs ? nowMs + serverOffsetRef.current : 0;
+  const earlyManualBreakEndsMs = earlyManualBreak && earlyBreakEndsAt
+    ? new Date(earlyBreakEndsAt).getTime()
+    : NaN;
+  const earlyManualBreakSecondsLeft = Number.isFinite(earlyManualBreakEndsMs) && earlySyncedNowMs
+    ? Math.max(0, Math.floor((earlyManualBreakEndsMs - earlySyncedNowMs) / 1000))
+    : null;
+
+  // Fire 1-minute break warning once for manual breaks
+  useEffect(() => {
+    if (!earlyManualBreak || !earlyBreakEndsAt || earlyManualBreakSecondsLeft == null) return;
+    if (earlyManualBreakSecondsLeft > 0 && earlyManualBreakSecondsLeft <= 60 && warnedManualBreakRef.current !== earlyBreakEndsAt) {
+      warnedManualBreakRef.current = earlyBreakEndsAt;
+      playClockWarning();
+      if (paEnabledRef.current) {
+        announceCustom('One Minute Remaining In Break. Players Please Take Your Seats.', {
+          force: true,
+          playChime: false,
+          delayMs: 350,
+          clipKey: 'break_one_minute',
+          voiceId: announcerVoiceRef.current,
+          dedupeKey: `td:${tournamentId}:manual-break-1min:${earlyBreakEndsAt}`,
+        });
+      }
+    }
+  }, [earlyManualBreak, earlyBreakEndsAt, earlyManualBreakSecondsLeft, tournamentId]);
+
   const navigateTo = (path) => router.push(`/commander/td/${tournamentId}${path}`);
 
   if (loading) {
@@ -1215,30 +1246,8 @@ export default function TDClock() {
   const onBreak = manualBreak || rowIsBreak;
   // B-30 (2026-12-07): a manual break runs its own countdown (alerts.break_ends_at)
   // and the server resumes play when it reaches zero. Apply server clock offset to eliminate drift.
-  const syncedNowMs = nowMs ? nowMs + serverOffsetRef.current : 0;
-  const manualBreakEndsMs = manualBreak && alerts.break_ends_at ? new Date(alerts.break_ends_at).getTime() : NaN;
-  const manualBreakSecondsLeft = Number.isFinite(manualBreakEndsMs) && syncedNowMs
-    ? Math.max(0, Math.floor((manualBreakEndsMs - syncedNowMs) / 1000))
-    : null;
-
-  // Fire 1-minute break warning once for manual breaks
-  useEffect(() => {
-    if (!manualBreak || !alerts.break_ends_at || manualBreakSecondsLeft == null) return;
-    if (manualBreakSecondsLeft > 0 && manualBreakSecondsLeft <= 60 && warnedManualBreakRef.current !== alerts.break_ends_at) {
-      warnedManualBreakRef.current = alerts.break_ends_at;
-      playClockWarning();
-      if (paEnabledRef.current) {
-        announceCustom('One Minute Remaining In Break. Players Please Take Your Seats.', {
-          force: true,
-          playChime: false,
-          delayMs: 350,
-          clipKey: 'break_one_minute',
-          voiceId: announcerVoiceRef.current,
-          dedupeKey: `td:${tournamentId}:manual-break-1min:${alerts.break_ends_at}`,
-        });
-      }
-    }
-  }, [manualBreak, alerts.break_ends_at, manualBreakSecondsLeft, tournamentId]);
+  const syncedNowMs = earlySyncedNowMs;
+  const manualBreakSecondsLeft = earlyManualBreakSecondsLeft;
   const breakSecondsLeft = clockSeconds ?? clockState.remaining_seconds ?? null;
   const isBba = Boolean(
     clockMeta?.is_bba ||
