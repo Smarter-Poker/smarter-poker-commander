@@ -12,6 +12,7 @@ import { denyUnlessAnyPermission, WAITLIST_FLOOR_KEYS } from '../../../src/lib/c
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { resolveEffectiveMemberPerks } from '../../../src/lib/commander/rewardTierEvents';
 import { withCalledTables } from '../../../src/lib/commander/waitlistCalledTables';
 import { activeDeskWaitlist } from '../../../src/lib/commander/activeDeskWaitlist';
 import { withCallDelivery } from '../../../src/lib/commander/waitlistCallDelivery';
@@ -370,12 +371,64 @@ export default async function handler(req, res) {
         });
       }
 
+      // Check whether this member qualifies for Priority Waitlist (Earned Rewards tier or active unexpired paid plan).
+      // resolveMemberUserId returns member: null when player_id is supplied directly, so resolve commander_members here too.
+      let priorityWaitlist = false;
+      let prioritySource = null;
+      let memberForPerks = resolvedMember?.member || null;
+      const memberUuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (!memberForPerks?.id && (member_id || effectivePlayerId)) {
+        try {
+          if (typeof member_id === 'string' && memberUuidRe.test(member_id.trim())) {
+            const { data: mRow, error: mByIdErr } = await getSupabase()
+              .from('commander_members')
+              .select('id, venue_id, membership_tier, membership_status, membership_active, membership_expires, notes')
+              .eq('id', member_id.trim())
+              .eq('venue_id', venue_id)
+              .maybeSingle();
+            if (mByIdErr) {
+              console.warn('[waitlist] member_id perks lookup warning:', mByIdErr.message || mByIdErr);
+            } else if (mRow?.id) {
+              memberForPerks = mRow;
+            }
+          }
+          if (!memberForPerks?.id && typeof effectivePlayerId === 'string' && memberUuidRe.test(effectivePlayerId.trim())) {
+            const { data: mRow, error: mByUserErr } = await getSupabase()
+              .from('commander_members')
+              .select('id, venue_id, membership_tier, membership_status, membership_active, membership_expires, notes')
+              .eq('venue_id', venue_id)
+              .eq('user_id', effectivePlayerId.trim())
+              .limit(1)
+              .maybeSingle();
+            if (mByUserErr) {
+              console.warn('[waitlist] user_id perks lookup warning:', mByUserErr.message || mByUserErr);
+            } else if (mRow?.id) {
+              memberForPerks = mRow;
+            }
+          }
+        } catch { /* non-fatal: fall back to standard FIFO */ }
+      }
+      if (memberForPerks?.id) {
+        try {
+          const perks = await resolveEffectiveMemberPerks(getSupabase(), {
+            venueId: venue_id,
+            memberId: memberForPerks.id,
+            member: memberForPerks,
+          });
+          if (perks.priority_waitlist === true) {
+            priorityWaitlist = true;
+            prioritySource = perks.sources.priority_waitlist;
+          }
+        } catch { /* non-fatal: fall back to standard FIFO */ }
+      }
+
       // Compute next position using normalized stakes so "$1/$3" and "1/3" never collide
       let position = 1;
+      let rowsToShiftDown = [];
       try {
         const { data: existingList, error: listErr } = await getSupabase()
           .from('commander_waitlist')
-          .select('position, stakes')
+          .select('id, position, stakes, status, notes')
           .eq('venue_id', venue_id)
           .ilike('game_type', game_type)
           .in('status', ['waiting', 'called']);
@@ -383,9 +436,22 @@ export default async function handler(req, res) {
         if (listErr) {
           console.warn('Waitlist position scan warning:', listErr?.message || listErr);
         } else {
-          const sameGame = (existingList || []).filter(r => normalizeStakes(r.stakes) === normTargetStakes);
+          const sameGame = (existingList || [])
+            .filter((r) => normalizeStakes(r.stakes) === normTargetStakes)
+            .sort((a, b) => (Number(a.position) || 0) - (Number(b.position) || 0));
           if (sameGame.length > 0) {
-            normNextPos = Math.max(...sameGame.map(r => Number(r.position) || 0)) + 1;
+            normNextPos = Math.max(...sameGame.map((r) => Number(r.position) || 0)) + 1;
+            if (priorityWaitlist) {
+              const firstRegular = sameGame.find(
+                (r) => r.status === 'waiting' && !String(r.notes || '').includes('[PRIORITY]')
+              );
+              if (firstRegular && Number.isFinite(Number(firstRegular.position))) {
+                normNextPos = Number(firstRegular.position);
+                rowsToShiftDown = sameGame
+                  .filter((r) => r.status === 'waiting' && Number(r.position) >= normNextPos && r.id)
+                  .sort((a, b) => Number(b.position) - Number(a.position));
+              }
+            }
           }
         }
         position = normNextPos;
@@ -397,7 +463,14 @@ export default async function handler(req, res) {
       );
 
       // Reuse the verified cash game, never the first same-stakes tournament.
+      // Strip any caller-supplied [PRIORITY] token so non-priority entries cannot spoof queue priority.
       const activeGame = admission.activeGame;
+      const sanitizedNotes = typeof notes === 'string'
+        ? notes.replace(/\[PRIORITY\]/gi, '').replace(/\s{2,}/g, ' ').trim()
+        : notes;
+      const finalNotes = priorityWaitlist
+        ? (sanitizedNotes ? `[PRIORITY] ${sanitizedNotes}` : '[PRIORITY]')
+        : (sanitizedNotes || null);
 
       const insertPayload = {
         ...(clientId ? { id: clientId } : {}),
@@ -413,7 +486,7 @@ export default async function handler(req, res) {
         status: 'waiting',
         estimated_wait_minutes
       };
-      if (notes) insertPayload.notes = notes;
+      if (finalNotes) insertPayload.notes = finalNotes;
 
       let { data: entry, error: insertError } = await getSupabase()
         .from('commander_waitlist')
@@ -423,8 +496,8 @@ export default async function handler(req, res) {
 
       // Defensive fallback if DB has a CHECK constraint on signup_method (Postgres 23514)
       if (insertError && insertError.code === '23514' && signup_method !== 'staff') {
-        const taggedNote = notes
-          ? `[SOURCE:${signup_method}] ${notes}`
+        const taggedNote = finalNotes
+          ? `[SOURCE:${signup_method}] ${finalNotes}`
           : `[SOURCE:${signup_method}]`;
         const fallbackResult = await getSupabase()
           .from('commander_waitlist')
@@ -447,6 +520,23 @@ export default async function handler(req, res) {
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Join Waitlist' }
         });
+      }
+
+      // Shift displaced waiting rows ONLY after insert succeeds so failed/rejected
+      // inserts never leave orphaned gaps and 'called' players are never moved.
+      if (rowsToShiftDown.length > 0) {
+        for (const row of rowsToShiftDown) {
+          if (String(row.id) === String(entry.id)) continue;
+          const { error: shiftErr } = await getSupabase()
+            .from('commander_waitlist')
+            .update({ position: (Number(row.position) || 0) + 1 })
+            .eq('id', row.id)
+            .eq('venue_id', venue_id)
+            .eq('status', 'waiting');
+          if (shiftErr) {
+            console.warn('[waitlist] priority shift warning:', shiftErr.message || shiftErr);
+          }
+        }
       }
 
       // Award XP for joining waitlist (5 XP) - non-blocking
@@ -516,7 +606,8 @@ export default async function handler(req, res) {
           // players and a usable phone is on file (QA wave 2 A20: the kiosk
           // promised SMS alerts in a room with texting off).
           sms_alerts: venue.auto_text_enabled !== false
-            && String(effectivePlayerPhone || '').replace(/\D/g, '').length >= 10
+            && String(effectivePlayerPhone || '').replace(/\D/g, '').length >= 10,
+          ...(priorityWaitlist ? { priority_waitlist: true, priority_source: prioritySource } : {}),
         }
       });
     } catch (error) {

@@ -32,6 +32,7 @@ import {
   computeSessionBillableDuration,
   hasLegacySessionAutoComp,
 } from '../../src/lib/commander/compRateEarning';
+import { resolveEffectiveMemberPerks } from '../../src/lib/commander/rewardTierEvents';
 import { readRoomBlockers, describeRoomBlockers, ROOM_NOT_CLEAR, ROOM_STATE_UNAVAILABLE } from '../../src/lib/commander/roomClear';
 import {
   DEFAULT_VARIANCE_THRESHOLD_USD,
@@ -529,10 +530,25 @@ async function forceCloseRoom(req, res, staff) {
         return 0;
       }
 
-      // Post-paid session: compute billable duration & mark completed
+      // Post-paid session: compute billable duration & mark completed.
+      // Preserve an intentional $0/hr rate when the member holds a 100% seat-fee discount perk.
       const rawRate = session.rate_per_hour;
       const parsedRate = (rawRate !== null && rawRate !== undefined && rawRate !== '') ? Number(rawRate) : NaN;
-      const ratePerHour = (Number.isFinite(parsedRate) && parsedRate > 0) ? parsedRate : defaultHourlyRate;
+      let intentionalZeroRate = false;
+      if (Number.isFinite(parsedRate) && parsedRate === 0 && session.member_id) {
+        try {
+          const perks = await resolveEffectiveMemberPerks(supabase, {
+            venueId: venueId,
+            memberId: session.member_id,
+          });
+          if (perks.seat_fee_discount_pct >= 100) {
+            intentionalZeroRate = true;
+          }
+        } catch { /* fail safe to defaultHourlyRate */ }
+      }
+      const ratePerHour = (Number.isFinite(parsedRate) && (parsedRate > 0 || intentionalZeroRate))
+        ? parsedRate
+        : defaultHourlyRate;
       const billableMs = duration.billableMs;
       const halfHours = billableMs > 0 ? Math.ceil((billableMs / 3600000) * 2) : 0;
       const totalCharge = roundMoney((halfHours / 2) * ratePerHour);

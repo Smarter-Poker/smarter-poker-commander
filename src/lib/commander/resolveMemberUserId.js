@@ -11,7 +11,7 @@
  * - Only match by name/phone when the venue lookup returns an unambiguous single member.
  */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const MEMBER_SELECT = 'id, venue_id, user_id, first_name, last_name, phone, membership_status';
+const MEMBER_SELECT = 'id, venue_id, user_id, first_name, last_name, phone, membership_tier, membership_status, membership_active, membership_expires, notes';
 
 function escapeIlike(val) {
   return String(val || '').replace(/[\\%_]/g, '\\$&');

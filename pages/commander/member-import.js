@@ -47,6 +47,7 @@ const FIELD_OPTIONS = [
   { key: 'date_of_birth', label: 'Date Of Birth (DOB)' },
   { key: 'time_balance_minutes', label: 'Time Balance (Minutes)' },
   { key: 'comp_balance', label: 'Comp Balance ($)' },
+  { key: 'starting_reward_points', label: 'Starting Reward Points' },
   { key: 'notes', label: 'Notes' },
   { key: 'address', label: 'Street Address' },
   { key: 'city', label: 'City' },
@@ -126,6 +127,7 @@ export function guessMapping(header) {
   if (h.includes('dob') || h.includes('birth')) return 'date_of_birth';
   if (h.includes('time') || h.includes('minute')) return 'time_balance_minutes';
   if (h.includes('comp')) return 'comp_balance';
+  if (h.includes('rewardpoint') || h.includes('loyaltypoint') || h.includes('startingpoint') || h === 'points' || h === 'rewardpts') return 'starting_reward_points';
   if (h.includes('note') || h.includes('comment')) return 'notes';
   if (h.includes('addr') || h.includes('street')) return 'address';
   if (h.includes('city')) return 'city';
@@ -167,7 +169,7 @@ export default function MemberImport() {
   // Import progress & results
   const [importing, setImporting] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [results, setResults] = useState({ imported: 0, updated: 0, skipped: 0, errors: [] });
+  const [results, setResults] = useState({ imported: 0, updated: 0, skipped: 0, reward_points_imported: 0, errors: [] });
 
   // Auth guard
   useEffect(() => {
@@ -247,17 +249,17 @@ export default function MemberImport() {
   const downloadSampleCSV = () => {
     const headers = [
       'First Name', 'Last Name', 'Phone', 'Email', 'Member Number',
-      'Membership Tier', 'Membership Expires', 'Account Status', 'DOB', 'Time Balance', 'Comp Balance',
+      'Membership Tier', 'Membership Expires', 'Account Status', 'DOB', 'Time Balance', 'Comp Balance', 'Starting Reward Points',
       'Address', 'City', 'State', 'ZIP', 'Notes',
     ];
     const sample1 = [
       'Jordan', 'Taylor', '555-234-5678', 'jordan.taylor@example.com', 'CLUB-10001',
-      'monthly', '2027-01-31', 'active', '1988-05-14', '120', '25.00',
+      'monthly', '2027-01-31', 'active', '1988-05-14', '120', '25.00', '150',
       '100 Main St', 'Austin', 'TX', '78701', 'VIP Regular',
     ];
     const sample2 = [
       'Morgan', 'Reed', '555-987-6543', 'morgan.reed@example.com', 'CLUB-10002',
-      'yearly', '2027-12-31', 'active', '1991-11-02', '60', '10.50',
+      'yearly', '2027-12-31', 'active', '1991-11-02', '60', '10.50', '500',
       '200 Oak Ave', 'Dallas', 'TX', '75201', 'Prefers 2/5 NLH',
     ];
     const csv = [headers, sample1, sample2].map((r) => r.map(escapeCsvCell).join(',')).join('\r\n');
@@ -353,6 +355,7 @@ export default function MemberImport() {
     let imported = 0;
     let updated = 0;
     let skipped = invalidRows.length;
+    let rewardPointsImported = 0;
     const allErrors = [...invalidRows];
 
     const totalChunks = Math.ceil(validRows.length / BATCH_SIZE);
@@ -391,6 +394,7 @@ export default function MemberImport() {
           imported += Number(payload.imported || 0);
           updated += Number(payload.updated || 0);
           skipped += Number(payload.skipped || 0);
+          rewardPointsImported += Number(payload.reward_points_imported || 0);
           const chunkErrs = asArray(payload.errors);
           for (const e of chunkErrs) {
             allErrors.push({ ...e, row: sourceRows[e.row - 1] });
@@ -414,7 +418,7 @@ export default function MemberImport() {
       setProgress(Math.round(((c + 1) / totalChunks) * 100));
     }
 
-    setResults({ imported, updated, skipped, errors: allErrors });
+    setResults({ imported, updated, skipped, reward_points_imported: rewardPointsImported, errors: allErrors });
     setImporting(false);
     setStep(5);
     if (imported > 0 || updated > 0) broadcastChange('members');
@@ -462,7 +466,7 @@ export default function MemberImport() {
     setDryRunData(null);
     setDryRunError('');
     setProgress(0);
-    setResults({ imported: 0, updated: 0, skipped: 0, errors: [] });
+    setResults({ imported: 0, updated: 0, skipped: 0, reward_points_imported: 0, errors: [] });
   };
 
   const previewRows = validRows.slice(0, 5);
@@ -597,7 +601,7 @@ export default function MemberImport() {
                     </div>
                     <p className="text-sm text-white">CSV With Headers. Required: First Name, Last Name</p>
                     <p className="text-xs text-[#BDD0E2]">
-                      Optional: Phone, Email, Member Number, Tier, Status, DOB, Time Balance, Comp Balance, Address, Notes
+                      Optional: Phone, Email, Member Number, Tier, Status, DOB, Time Balance, Comp Balance, Starting Reward Points, Address, Notes
                     </p>
                   </div>
                 </>
@@ -803,6 +807,13 @@ export default function MemberImport() {
                           {row.membership_tier && <span className="text-[11px] text-[#BDD0E2] bg-[#132A42] px-2 py-0.5 rounded">{row.membership_tier}</span>}
                           {row.membership_status && <span className="text-[11px] text-[#BDD0E2] bg-[#132A42] px-2 py-0.5 rounded">Account Status: {row.membership_status}</span>}
                           {row.date_of_birth && <span className="text-[11px] text-[#BDD0E2] bg-[#132A42] px-2 py-0.5 rounded">DOB: {row.date_of_birth}</span>}
+                          {row.starting_reward_points != null && String(row.starting_reward_points).trim() !== '' && (
+                            <span className="text-[11px] font-semibold text-[#F2F7FF] bg-[#1054AE]/25 border border-[#1054AE]/40 px-2 py-0.5 rounded">
+                              {Number.isFinite(Number(row.starting_reward_points))
+                                ? `+${Number(row.starting_reward_points).toLocaleString()} Reward Pts`
+                                : `Reward Pts: ${row.starting_reward_points}`}
+                            </span>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -866,6 +877,12 @@ export default function MemberImport() {
                       <p className="text-[11px] text-[#BDD0E2]">Errors</p>
                     </div>
                   </div>
+
+                  {results.reward_points_imported > 0 && (
+                    <p className="text-xs font-semibold text-[#F2F7FF] bg-[#1054AE]/15 border border-[#1054AE]/40 rounded-xl px-3 py-2">
+                      {results.reward_points_imported.toLocaleString()} Starting Reward Point {results.reward_points_imported === 1 ? 'Balance' : 'Balances'} Imported
+                    </p>
+                  )}
 
                   {results.errors.length > 0 && (
                     <div className="space-y-2 text-left">
