@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 123,
+  "tableCount": 124,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -955,6 +955,30 @@
       "type": "string",
       "venue_id": "number"
     },
+    "commander_member_invites": {
+      "id": "string",
+      "venue_id": "number",
+      "member_id": "string",
+      "email": "string",
+      "token_hash": "string",
+      "invited_by_staff_id": "string | null",
+      "created_at": "string",
+      "expires_at": "string",
+      "claimed_at": "string | null",
+      "claimed_by_user_id": "string | null"
+    },
+    "commander_member_prefills": {
+      "code": "string",
+      "consumed_at": "string | null",
+      "created_at": "string",
+      "email": "string",
+      "expires_at": "string",
+      "first_name": "string | null",
+      "id": "string",
+      "last_name": "string | null",
+      "phone": "string",
+      "venue_id": "number"
+    },
     "commander_members": {
       "cashier_membership_revision": "string | null",
       "test_batch": "string | null",
@@ -1000,7 +1024,13 @@
       "card_print_count": "number",
       "card_printed_at": "string | null",
       "card_version": "number",
-      "previous_qr_codes": "string[]"
+      "previous_qr_codes": "string[]",
+      "waiver_signed_at": "string | null",
+      "waiver_version": "string | null",
+      "waiver_signer_name": "string | null",
+      "waiver_signature_storage_path": "string | null",
+      "id_exception_reason": "string | null",
+      "id_exception_approved_by": "string | null"
     },
     "commander_membership_plans": {
       "color": "string | null",
@@ -1307,6 +1337,15 @@
       "updated_at": "string | null",
       "user_id": "string | null",
       "venue_id": "number | null"
+    },
+    "commander_reward_seat_intervals": {
+      "ended_at": "string | null",
+      "id": "number",
+      "member_id": "string",
+      "seat_number": "number",
+      "started_at": "string",
+      "table_number": "number",
+      "venue_id": "number"
     },
     "commander_room_presets": {
       "auto_apply_schedule": "Json | null",
@@ -1873,15 +1912,6 @@
       "venue_response": "string | null",
       "visit_date": "string | null"
     },
-    "commander_reward_seat_intervals": {
-      "ended_at": "string | null",
-      "id": "number",
-      "member_id": "string",
-      "seat_number": "number",
-      "started_at": "string",
-      "table_number": "number",
-      "venue_id": "number"
-    },
     "commander_venue_reward_rules": {
       "enabled": "boolean",
       "gold_label": "string",
@@ -1960,6 +1990,11 @@
       "status": "string | null",
       "venue_id": "number | null"
     },
+    "commander_waitlist_closed_games": {
+      "closed_at": "string",
+      "game_key": "string[]",
+      "venue_id": "number"
+    },
     "commander_waitlist_group_members": {
       "group_id": "string | null",
       "id": "string",
@@ -1983,11 +2018,6 @@
       "stakes": "string | null",
       "submitted_at": "string | null",
       "venue_id": "number | null"
-    },
-    "commander_waitlist_closed_games": {
-      "closed_at": "string",
-      "game_key": "string[]",
-      "venue_id": "number"
     },
     "commander_waitlist_history": {
       "created_at": "string | null",
@@ -2026,6 +2056,21 @@
       "type": "string",
       "updated_at": "string | null",
       "user_id": "string"
+    },
+    "page_followers": {
+      "id": "number",
+      "user_id": "string | null",
+      "page_type": "string",
+      "page_id": "string",
+      "followed_at": "string | null"
+    },
+    "poker_near_me_favorites": {
+      "id": "string",
+      "user_id": "string",
+      "venue_id": "string",
+      "venue_name": "string | null",
+      "venue_type": "string | null",
+      "created_at": "string | null"
     },
     "poker_venues": {
       "about": "string | null",
@@ -2249,6 +2294,16 @@
       "scanned_by": "string | null",
       "user_agent": "string | null",
       "venue_id": "number"
+    },
+    "social_page_followers": {
+      "id": "string",
+      "page_id": "string | null",
+      "user_id": "string | null",
+      "role": "string | null",
+      "notifications_enabled": "boolean | null",
+      "created_at": "string | null",
+      "status": "string",
+      "updated_at": "string | null"
     },
     "social_page_posts": {
       "author_id": "string | null",
@@ -2501,43 +2556,6 @@
       "updated_at": "string | null",
       "voluntary_straddle": "boolean | null",
       "wait_for_big_blind": "boolean"
-    },
-    "commander_member_invites": {
-      "id": "string",
-      "venue_id": "number",
-      "member_id": "string",
-      "email": "string",
-      "token_hash": "string",
-      "invited_by_staff_id": "string | null",
-      "created_at": "string",
-      "expires_at": "string",
-      "claimed_at": "string | null",
-      "claimed_by_user_id": "string | null"
-    },
-    "page_followers": {
-      "id": "number",
-      "user_id": "string | null",
-      "page_type": "string",
-      "page_id": "string",
-      "followed_at": "string | null"
-    },
-    "social_page_followers": {
-      "id": "string",
-      "page_id": "string | null",
-      "user_id": "string | null",
-      "role": "string | null",
-      "notifications_enabled": "boolean | null",
-      "created_at": "string | null",
-      "status": "string",
-      "updated_at": "string | null"
-    },
-    "poker_near_me_favorites": {
-      "id": "string",
-      "user_id": "string",
-      "venue_id": "string",
-      "venue_name": "string | null",
-      "venue_type": "string | null",
-      "created_at": "string | null"
     }
   },
   "rpcs": {

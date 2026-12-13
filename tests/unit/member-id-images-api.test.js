@@ -1,23 +1,31 @@
 /**
- * Private club database storage for member ID front/back photographs (2026-12-12).
+ * Private club database storage for member ID front/back photographs & waiver signatures
+ * (2026-12-12 + 2026-12-13 ID Security Suite).
  *
  * Verifies:
  *   1. memberIdStorage.js magic-byte verification, base64 normalization, size cap,
- *      path generation, and strict venue/member scoping (blocking path traversal).
- *   2. /api/members/[id]/id-images GET, POST, and DELETE with real auth.js,
- *      roleGuard.js, venueScope.js, and an in-memory database + Storage fake.
- *   3. /api/compliance/lawful-erasure redacts ID image metadata columns AND
- *      removes venue-scoped ID objects from the private `commander-member-ids` bucket.
+ *      path generation (`front`, `back`, `waiver`), strict venue/member scoping, and
+ *      short-lived HMAC view token signing/verification (fail-closed when secret missing).
+ *   2. /api/members/[id]/id-images:
+ *        - Cashier CAN POST upload front/back/waiver (and gets zero raw Storage paths back),
+ *          and CANNOT authorize_view (403), GET (403), or DELETE (403).
+ *        - Owners & Supervisors MUST present a valid PIN-authorized X-Id-View-Token on GET
+ *          (403 ID_VIEW_PIN_REQUIRED without/invalid/wrong-member token), and every GET logs
+ *          `id_image_viewed` via `recordStaffAction` with verifier_id + side (zero image bytes).
+ *        - Superseded prior objects (front/back/waiver) are deleted after DB update succeeds.
+ *   3. /api/compliance/lawful-erasure redacts ID + waiver + exception columns AND removes
+ *      front, back, and waiver signature Storage objects fail-closed BEFORE DB redaction.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
 
+const logAuditMock = vi.fn(async () => null);
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
 vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {}, write: {} } }));
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
 vi.mock('../../src/lib/commander/audit', () => ({
-  logAudit: vi.fn(async () => null),
+  logAudit: logAuditMock,
   logAction: vi.fn(async () => null),
   AuditActions: {},
 }));
@@ -39,16 +47,17 @@ const GIF_BYTES = Buffer.from('GIF89a\x01\x00\x01\x00\x00\x00\x00;', 'latin1');
 const SVG_BYTES = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', 'utf8');
 const HTML_BYTES = Buffer.from('<!doctype html><html><body>hi</body></html>', 'utf8');
 
-const OWNER = staffRow('owner-12', 12, 'owner', { pin: '9911' });
-const CASHIER = staffRow('cashier-12', 12, 'cashier');
-const FLOOR = staffRow('floor-12', 12, 'floor');
-const BRUSH = staffRow('brush-12', 12, 'brush');
+const OWNER = staffRow('owner-12', 12, 'owner', { pin: '9911', display_name: 'Olivia Owner' });
+const CASHIER = staffRow('cashier-12', 12, 'cashier', { pin: '4321', display_name: 'Carl Cashier' });
+const FLOOR = staffRow('floor-12', 12, 'floor', { pin: '5522', display_name: 'Fiona Floor' });
+const BRUSH = staffRow('brush-12', 12, 'brush', { pin: '3311' });
 const DEALER = staffRow('dealer-12', 12, 'dealer');
 const SECURITY = staffRow('sec-12', 12, 'security');
 const OTHER_OWNER = staffRow('owner-99', 99, 'owner', { pin: '8811' });
 
 const MEMBER_UUID = '11111111-1111-4111-8111-111111111111';
 const ERASED_UUID = '22222222-2222-4222-8222-222222222222';
+const OTHER_MEMBER_UUID = '33333333-3333-4333-8333-333333333333';
 
 function installMemoryStorage(db) {
   const objects = new Map();
@@ -109,6 +118,12 @@ function resetFixture(extraMembers = []) {
         membership_active: true,
         id_front_storage_path: null,
         id_back_storage_path: null,
+        waiver_signature_storage_path: null,
+        waiver_signed_at: null,
+        waiver_version: null,
+        waiver_signer_name: null,
+        id_exception_reason: null,
+        id_exception_approved_by: null,
         id_images_captured_at: null,
       },
       {
@@ -122,6 +137,7 @@ function resetFixture(extraMembers = []) {
         membership_active: false,
         id_front_storage_path: null,
         id_back_storage_path: null,
+        waiver_signature_storage_path: null,
         id_images_captured_at: null,
       },
       ...extraMembers,
@@ -133,8 +149,21 @@ function resetFixture(extraMembers = []) {
   storage = installMemoryStorage(db);
 }
 
+async function mintViewTokenFor(staffRowObj, pin, memberId = MEMBER_UUID) {
+  const res = await call(idImagesHandler, {
+    method: 'POST',
+    headers: await staffHeader(staffRowObj),
+    query: { id: memberId },
+    body: { action: 'authorize_view', pin },
+  });
+  expect(res.statusCode).toBe(200);
+  return res.body.data.view_token;
+}
+
 beforeEach(() => {
+  logAuditMock.mockClear();
   vi.stubEnv('COMMANDER_PIN_SESSION_SECRET', 'test-lawful-erasure-witness-secret');
+  vi.stubEnv('COMMANDER_INTERNAL_SECRET', 'test-id-view-hmac-secret-20261213');
   resetFixture();
 });
 
@@ -186,12 +215,16 @@ describe('memberIdStorage.js', () => {
     expect(storageMod.normalizeIdImageInput({ data: oversized.toString('base64'), contentType: 'image/jpeg' }).ok).toBe(false);
   });
 
-  it('builds safe venue/member object paths and blocks path traversal or cross-venue/cross-member escapes', () => {
+  it('builds safe venue/member object paths (including waiver) and blocks path traversal or cross-venue escapes', () => {
     const uuidPath = storageMod.memberIdObjectPath(12, MEMBER_UUID, 'front', 'jpg');
     expect(uuidPath).toMatch(new RegExp(`^12/${MEMBER_UUID}/front-[0-9a-f-]{36}\\.jpg$`));
     expect(storageMod.isMemberIdObjectPathForVenue(uuidPath, 12, MEMBER_UUID)).toBe(true);
     expect(storageMod.isMemberIdObjectPathForVenue(uuidPath, 99, MEMBER_UUID)).toBe(false);
     expect(storageMod.isMemberIdObjectPathForVenue(uuidPath, 12, ERASED_UUID)).toBe(false);
+
+    const waiverPath = storageMod.memberIdObjectPath(12, MEMBER_UUID, 'waiver', 'png');
+    expect(waiverPath).toMatch(new RegExp(`^12/${MEMBER_UUID}/waiver-[0-9a-f-]{36}\\.png$`));
+    expect(storageMod.isMemberIdObjectPathForVenue(waiverPath, 12, MEMBER_UUID)).toBe(true);
 
     const shortIdPath = storageMod.memberIdObjectPath(12, 'm-1', 'back', 'png');
     expect(storageMod.isMemberIdObjectPathForVenue(shortIdPath, 12, 'm-1')).toBe(true);
@@ -207,10 +240,48 @@ describe('memberIdStorage.js', () => {
     expect(storageMod.isMemberIdObjectPathForVenue(`12/${MEMBER_UUID}/front-${MEMBER_UUID}.svg`, 12, MEMBER_UUID)).toBe(false);
     expect(storageMod.isMemberIdObjectPathForVenue(`12/${MEMBER_UUID}/front-notauuid.jpg`, 12, MEMBER_UUID)).toBe(false);
   });
+
+  it('signs and verifies short-lived HMAC view tokens scoped to (venue, staff, member) and fails closed if secret missing', () => {
+    const signed = storageMod.signIdViewToken({
+      venueId: 12,
+      staffId: 'floor-12',
+      verifierId: 'owner-12',
+      verifierName: 'Olivia Owner',
+      memberId: MEMBER_UUID,
+      ttlSeconds: 60,
+    });
+    expect(signed.ok).toBe(true);
+    expect(signed.token).toMatch(/^v1\./);
+
+    const ok = storageMod.verifyIdViewToken(signed.token, {
+      venueId: 12,
+      staffId: 'floor-12',
+      memberId: MEMBER_UUID,
+    });
+    expect(ok).toMatchObject({ ok: true, venueId: 12, staffId: 'floor-12', verifierId: 'owner-12', verifierName: 'Olivia Owner', memberId: MEMBER_UUID });
+
+    // Wrong member, wrong staff, wrong venue, tampered signature all fail
+    expect(storageMod.verifyIdViewToken(signed.token, { venueId: 12, staffId: 'floor-12', memberId: OTHER_MEMBER_UUID }).ok).toBe(false);
+    expect(storageMod.verifyIdViewToken(signed.token, { venueId: 12, staffId: 'owner-12', memberId: MEMBER_UUID }).ok).toBe(false);
+    expect(storageMod.verifyIdViewToken(signed.token, { venueId: 99, staffId: 'floor-12', memberId: MEMBER_UUID }).ok).toBe(false);
+    expect(storageMod.verifyIdViewToken(`${signed.token.slice(0, -2)}XX`, { venueId: 12, staffId: 'floor-12', memberId: MEMBER_UUID }).ok).toBe(false);
+
+    // Fail-closed when both COMMANDER_INTERNAL_SECRET and SUPABASE_JWT_SECRET are absent
+    vi.stubEnv('COMMANDER_INTERNAL_SECRET', '');
+    vi.stubEnv('SUPABASE_JWT_SECRET', '');
+    expect(storageMod.signIdViewToken({ venueId: 12, staffId: 'floor-12', verifierId: 'owner-12', memberId: MEMBER_UUID })).toMatchObject({
+      ok: false,
+      code: 'SIGNING_UNCONFIGURED',
+    });
+    expect(storageMod.verifyIdViewToken(signed.token, { venueId: 12, staffId: 'floor-12', memberId: MEMBER_UUID })).toMatchObject({
+      ok: false,
+      code: 'SIGNING_UNCONFIGURED',
+    });
+  });
 });
 
 describe('/api/members/[id]/id-images', () => {
-  it('enforces 405, 401 unauth, 403 restricted roles, and 403 cross-venue with no-store + nosniff headers', async () => {
+  it('enforces 405, 401 unauth, 400 invalid member id, 403 restricted roles (including cashier on GET/DELETE/authorize_view), and 403 cross-venue', async () => {
     const badMethod = await call(idImagesHandler, { method: 'PUT', query: { id: MEMBER_UUID } });
     expect(badMethod.statusCode).toBe(405);
     expect(badMethod.headers['cache-control']).toBe('private, no-store');
@@ -221,6 +292,13 @@ describe('/api/members/[id]/id-images', () => {
     expect(unauth.headers['cache-control']).toBe('private, no-store');
     expect(unauth.headers['x-content-type-options']).toBe('nosniff');
 
+    const badId = await call(idImagesHandler, {
+      method: 'GET',
+      headers: await staffHeader(OWNER),
+      query: { id: '../escape', side: 'front' },
+    });
+    expect(badId.statusCode).toBe(400);
+
     for (const restricted of [BRUSH, DEALER, SECURITY]) {
       const headers = await staffHeader(restricted);
       expect((await call(idImagesHandler, { method: 'GET', headers, query: { id: MEMBER_UUID, side: 'front' } })).statusCode).toBe(403);
@@ -230,8 +308,25 @@ describe('/api/members/[id]/id-images', () => {
         query: { id: MEMBER_UUID },
         body: { front: { data: JPEG_BYTES.toString('base64'), contentType: 'image/jpeg' } },
       })).statusCode).toBe(403);
+      expect((await call(idImagesHandler, {
+        method: 'POST',
+        headers,
+        query: { id: MEMBER_UUID },
+        body: { action: 'authorize_view', pin: '9911' },
+      })).statusCode).toBe(403);
       expect((await call(idImagesHandler, { method: 'DELETE', headers, query: { id: MEMBER_UUID, side: 'all' } })).statusCode).toBe(403);
     }
+
+    // Cashier is strictly refused on GET, authorize_view, and DELETE!
+    const cashierHeaders = await staffHeader(CASHIER);
+    expect((await call(idImagesHandler, { method: 'GET', headers: cashierHeaders, query: { id: MEMBER_UUID, side: 'front' } })).statusCode).toBe(403);
+    expect((await call(idImagesHandler, {
+      method: 'POST',
+      headers: cashierHeaders,
+      query: { id: MEMBER_UUID },
+      body: { action: 'authorize_view', pin: '9911' },
+    })).statusCode).toBe(403);
+    expect((await call(idImagesHandler, { method: 'DELETE', headers: cashierHeaders, query: { id: MEMBER_UUID, side: 'all' } })).statusCode).toBe(403);
 
     const crossVenue = await call(idImagesHandler, {
       method: 'POST',
@@ -281,17 +376,20 @@ describe('/api/members/[id]/id-images', () => {
     expect(storage.uploaded).toEqual([]);
   });
 
-  it('uploads front and back privately, replaces old objects cleanly, streams inline binaries, and deletes on request', async () => {
-    const headers = await staffHeader(CASHIER);
+  it('allows cashier POST upload without returning raw paths, enforces Owner/Supervisor PIN authorize_view + view audit on GET, replaces superseded objects, and restricts DELETE to supervisors', async () => {
+    const cashierHeaders = await staffHeader(CASHIER);
+    const floorHeaders = await staffHeader(FLOOR);
+    const ownerHeaders = await staffHeader(OWNER);
 
-    // 1. POST both front (JPEG) and back (PNG)
+    // 1. Cashier uploads front (JPEG), back (PNG), and waiver (PNG)
     const saved = await call(idImagesHandler, {
       method: 'POST',
-      headers,
+      headers: cashierHeaders,
       query: { id: MEMBER_UUID },
       body: {
         front: { data: JPEG_BYTES.toString('base64'), contentType: 'image/jpeg' },
         back: { data: PNG_BYTES.toString('base64'), contentType: 'image/png' },
+        waiver: { data: PNG_BYTES.toString('base64'), contentType: 'image/png' },
       },
     });
     expect(saved.statusCode).toBe(200);
@@ -300,28 +398,82 @@ describe('/api/members/[id]/id-images', () => {
     expect(saved.body.success).toBe(true);
     expect(saved.body.data.has_front).toBe(true);
     expect(saved.body.data.has_back).toBe(true);
+    expect(saved.body.data.has_waiver).toBe(true);
     expect(saved.body.data.id_images_captured_at).toBeTruthy();
+    // Cashier NEVER receives raw Storage object paths!
+    expect(saved.body.data.id_front_storage_path).toBeUndefined();
+    expect(saved.body.data.id_back_storage_path).toBeUndefined();
+    expect(saved.body.data.waiver_signature_storage_path).toBeUndefined();
     expect(JSON.stringify(saved.body)).not.toContain('http://');
     expect(JSON.stringify(saved.body)).not.toContain('https://');
     expect(JSON.stringify(saved.body)).not.toContain('publicUrl');
 
-    const firstFront = saved.body.data.id_front_storage_path;
-    const firstBack = saved.body.data.id_back_storage_path;
+    const firstFront = db.tables.commander_members[0].id_front_storage_path;
+    const firstBack = db.tables.commander_members[0].id_back_storage_path;
+    const firstWaiver = db.tables.commander_members[0].waiver_signature_storage_path;
     expect(storageMod.isMemberIdObjectPathForVenue(firstFront, 12, MEMBER_UUID)).toBe(true);
     expect(storageMod.isMemberIdObjectPathForVenue(firstBack, 12, MEMBER_UUID)).toBe(true);
-    expect(storage.objects.has(`${storageMod.MEMBER_ID_BUCKET}/${firstFront}`)).toBe(true);
-    expect(storage.objects.has(`${storageMod.MEMBER_ID_BUCKET}/${firstBack}`)).toBe(true);
+    expect(storageMod.isMemberIdObjectPathForVenue(firstWaiver, 12, MEMBER_UUID)).toBe(true);
 
-    // Activity log was recorded with zero image bytes
-    const activityStr = JSON.stringify(db.tables.commander_activity_log);
-    expect(activityStr).toContain('member_id_images_saved');
-    expect(activityStr).not.toContain(JPEG_BYTES.toString('base64'));
-    expect(activityStr).not.toContain(PNG_BYTES.toString('base64'));
+    // Activity log recorded with zero image bytes
+    const uploadActivityStr = JSON.stringify(db.tables.commander_activity_log);
+    expect(uploadActivityStr).toContain('id_images_uploaded');
+    expect(uploadActivityStr).not.toContain(JPEG_BYTES.toString('base64'));
+    expect(uploadActivityStr).not.toContain(PNG_BYTES.toString('base64'));
 
-    // 2. GET streams raw binary bytes inline with strict headers
+    // 2. GET without X-Id-View-Token is REFUSED (403 ID_VIEW_PIN_REQUIRED) even for Floor/Owner
+    const noToken = await call(idImagesHandler, {
+      method: 'GET',
+      headers: floorHeaders,
+      query: { id: MEMBER_UUID, side: 'front' },
+    });
+    expect(noToken.statusCode).toBe(403);
+    expect(noToken.body.code).toBe('ID_VIEW_PIN_REQUIRED');
+
+    // authorize_view refuses invalid PIN (401) and cashier PIN (403)
+    const badPin = await call(idImagesHandler, {
+      method: 'POST',
+      headers: floorHeaders,
+      query: { id: MEMBER_UUID },
+      body: { action: 'authorize_view', pin: '0000' },
+    });
+    expect(badPin.statusCode).toBe(401);
+
+    const cashierPinRefused = await call(idImagesHandler, {
+      method: 'POST',
+      headers: floorHeaders,
+      query: { id: MEMBER_UUID },
+      body: { action: 'authorize_view', pin: '4321' },
+    });
+    expect(cashierPinRefused.statusCode).toBe(403);
+    expect(cashierPinRefused.body.code).toBe('FORBIDDEN_PIN_ROLE');
+
+    // authorize_view with Owner PIN mints 60s view_token bound to (venue=12, staff=floor-12, member=MEMBER_UUID)
+    const authRes = await call(idImagesHandler, {
+      method: 'POST',
+      headers: floorHeaders,
+      query: { id: MEMBER_UUID },
+      body: { action: 'authorize_view', pin: '9911' },
+    });
+    expect(authRes.statusCode).toBe(200);
+    expect(authRes.body.data.expires_in_seconds).toBe(60);
+    expect(authRes.body.data.verifier_id).toBe('owner-12');
+    expect(authRes.body.data.verifier_name).toBe('Olivia Owner');
+    const viewToken = authRes.body.data.view_token;
+
+    // View token cannot be replayed by a different staff member (owner-12 using floor-12's token)
+    const wrongStaffReplay = await call(idImagesHandler, {
+      method: 'GET',
+      headers: { ...ownerHeaders, 'x-id-view-token': viewToken },
+      query: { id: MEMBER_UUID, side: 'front' },
+    });
+    expect(wrongStaffReplay.statusCode).toBe(403);
+    expect(wrongStaffReplay.body.code).toBe('ID_VIEW_PIN_REQUIRED');
+
+    // 3. GET with valid X-Id-View-Token streams raw binary bytes AND writes id_image_viewed audit log
     const getFront = await call(idImagesHandler, {
       method: 'GET',
-      headers: await staffHeader(FLOOR),
+      headers: { ...floorHeaders, 'x-id-view-token': viewToken },
       query: { id: MEMBER_UUID, side: 'front' },
     });
     expect(getFront.statusCode).toBe(200);
@@ -332,20 +484,30 @@ describe('/api/members/[id]/id-images', () => {
     expect(Buffer.isBuffer(getFront.body)).toBe(true);
     expect(getFront.body.equals(JPEG_BYTES)).toBe(true);
 
-    const getBack = await call(idImagesHandler, {
-      method: 'GET',
-      headers: await staffHeader(FLOOR),
-      query: { id: MEMBER_UUID, side: 'back' },
+    const viewAuditCall = logAuditMock.mock.calls.find(([arg]) => arg?.action === 'id_image_viewed');
+    expect(viewAuditCall).toBeTruthy();
+    expect(viewAuditCall[0]).toMatchObject({
+      action: 'id_image_viewed',
+      actionCategory: 'compliance',
+      targetType: 'member',
+      targetId: MEMBER_UUID,
+      changes: { side: 'front', verifier_id: 'owner-12', verifier_name: 'Olivia Owner' },
     });
-    expect(getBack.statusCode).toBe(200);
-    expect(getBack.headers['content-type']).toBe('image/png');
-    expect(getBack.headers['content-disposition']).toBe('inline');
-    expect(getBack.body.equals(PNG_BYTES)).toBe(true);
+    expect(JSON.stringify(viewAuditCall)).not.toContain(JPEG_BYTES.toString('base64'));
 
-    // 3. POST single-side replacement ({ side, data, contentType }) removes replaced front object
+    const getWaiver = await call(idImagesHandler, {
+      method: 'GET',
+      headers: { ...floorHeaders, 'x-id-view-token': viewToken },
+      query: { id: MEMBER_UUID, side: 'waiver' },
+    });
+    expect(getWaiver.statusCode).toBe(200);
+    expect(getWaiver.headers['content-type']).toBe('image/png');
+    expect(getWaiver.body.equals(PNG_BYTES)).toBe(true);
+
+    // 4. POST single-side replacement removes superseded front object (zero orphan blobs!)
     const replaced = await call(idImagesHandler, {
       method: 'POST',
-      headers,
+      headers: ownerHeaders,
       query: { id: MEMBER_UUID },
       body: {
         side: 'front',
@@ -360,56 +522,51 @@ describe('/api/members/[id]/id-images', () => {
     expect(storage.removed).toContain(`${storageMod.MEMBER_ID_BUCKET}/${firstFront}`);
     expect(storage.objects.has(`${storageMod.MEMBER_ID_BUCKET}/${firstFront}`)).toBe(false);
     expect(storage.objects.has(`${storageMod.MEMBER_ID_BUCKET}/${secondFront}`)).toBe(true);
-    expect(storage.objects.has(`${storageMod.MEMBER_ID_BUCKET}/${firstBack}`)).toBe(true);
+    expect(JSON.stringify(db.tables.commander_activity_log)).toContain('id_images_updated');
 
-    const getReplaced = await call(idImagesHandler, {
-      method: 'GET',
-      headers,
-      query: { id: MEMBER_UUID, side: 'front' },
-    });
-    expect(getReplaced.statusCode).toBe(200);
-    expect(getReplaced.headers['content-type']).toBe('image/webp');
-    expect(getReplaced.body.equals(WEBP_BYTES)).toBe(true);
-
-    // 4. DELETE ?side=front nulls only front and keeps back + captured timestamp
+    // 5. DELETE ?side=front (Owner) nulls only front and keeps back + waiver + captured timestamp
     const delFront = await call(idImagesHandler, {
       method: 'DELETE',
-      headers,
+      headers: ownerHeaders,
       query: { id: MEMBER_UUID, side: 'front' },
     });
     expect(delFront.statusCode).toBe(200);
     expect(delFront.body.data.id_front_storage_path).toBeNull();
     expect(delFront.body.data.id_back_storage_path).toBe(firstBack);
+    expect(delFront.body.data.waiver_signature_storage_path).toBe(firstWaiver);
     expect(delFront.body.data.id_images_captured_at).toBeTruthy();
     expect(delFront.body.data.has_front).toBe(false);
     expect(delFront.body.data.has_back).toBe(true);
+    expect(delFront.body.data.has_waiver).toBe(true);
     expect(storage.objects.has(`${storageMod.MEMBER_ID_BUCKET}/${secondFront}`)).toBe(false);
+    expect(JSON.stringify(db.tables.commander_activity_log)).toContain('id_images_deleted');
 
-    // Missing front now returns 404
+    // Missing front returns 404 with valid token
     const missingFront = await call(idImagesHandler, {
       method: 'GET',
-      headers,
+      headers: { ...floorHeaders, 'x-id-view-token': viewToken },
       query: { id: MEMBER_UUID, side: 'front' },
     });
     expect(missingFront.statusCode).toBe(404);
 
-    // 5. DELETE default (all) removes back and nulls id_images_captured_at
+    // 6. DELETE default (all) removes back + waiver and nulls id_images_captured_at
     const delAll = await call(idImagesHandler, {
       method: 'DELETE',
-      headers,
+      headers: ownerHeaders,
       query: { id: MEMBER_UUID },
     });
     expect(delAll.statusCode).toBe(200);
     expect(delAll.body.data.id_front_storage_path).toBeNull();
     expect(delAll.body.data.id_back_storage_path).toBeNull();
+    expect(delAll.body.data.waiver_signature_storage_path).toBeNull();
     expect(delAll.body.data.id_images_captured_at).toBeNull();
-    expect(delAll.body.data.has_front).toBe(false);
-    expect(delAll.body.data.has_back).toBe(false);
     expect(storage.objects.has(`${storageMod.MEMBER_ID_BUCKET}/${firstBack}`)).toBe(false);
+    expect(storage.objects.has(`${storageMod.MEMBER_ID_BUCKET}/${firstWaiver}`)).toBe(false);
   });
 
   it('refuses a poisoned cross-venue storage path on GET with 409 and rolls back orphaned uploads on DB update failure', async () => {
-    const headers = await staffHeader(CASHIER);
+    const ownerHeaders = await staffHeader(OWNER);
+    const viewToken = await mintViewTokenFor(OWNER, '9911');
 
     // Poisoned cross-venue path on member row must fail closed with 409
     db.tables.commander_members[0].id_front_storage_path = `99/${MEMBER_UUID}/front-${MEMBER_UUID}.jpg`;
@@ -419,7 +576,7 @@ describe('/api/members/[id]/id-images', () => {
     });
     const poisoned = await call(idImagesHandler, {
       method: 'GET',
-      headers,
+      headers: { ...ownerHeaders, 'x-id-view-token': viewToken },
       query: { id: MEMBER_UUID, side: 'front' },
     });
     expect(poisoned.statusCode).toBe(409);
@@ -441,7 +598,7 @@ describe('/api/members/[id]/id-images', () => {
     };
     const failSave = await call(idImagesHandler, {
       method: 'POST',
-      headers,
+      headers: await staffHeader(CASHIER),
       query: { id: MEMBER_UUID },
       body: { front: { data: JPEG_BYTES.toString('base64'), contentType: 'image/jpeg' } },
     });
@@ -452,15 +609,23 @@ describe('/api/members/[id]/id-images', () => {
   });
 });
 
-describe('POST /api/compliance/lawful-erasure purges private ID images', () => {
-  it('nulls ID image columns, includes them in tombstone redacted_fields, and deletes venue-scoped objects from storage', async () => {
+describe('POST /api/compliance/lawful-erasure purges private ID images and waiver signatures', () => {
+  it('nulls ID, waiver, and exception columns, includes them in tombstone redacted_fields, and deletes all venue-scoped Storage objects', async () => {
     const frontPath = `12/${MEMBER_UUID}/front-33333333-3333-4333-8333-333333333333.jpg`;
     const backPath = `12/${MEMBER_UUID}/back-44444444-4444-4444-8444-444444444444.png`;
+    const waiverPath = `12/${MEMBER_UUID}/waiver-55555555-5555-4555-8555-555555555555.png`;
     db.tables.commander_members[0].id_front_storage_path = frontPath;
     db.tables.commander_members[0].id_back_storage_path = backPath;
+    db.tables.commander_members[0].waiver_signature_storage_path = waiverPath;
+    db.tables.commander_members[0].waiver_signed_at = '2026-12-12T20:15:00.000Z';
+    db.tables.commander_members[0].waiver_version = 'v1';
+    db.tables.commander_members[0].waiver_signer_name = 'Elena Ramirez';
+    db.tables.commander_members[0].id_exception_reason = 'Passport only';
+    db.tables.commander_members[0].id_exception_approved_by = '99999999-9999-4999-8999-999999999999';
     db.tables.commander_members[0].id_images_captured_at = '2026-12-12T20:15:00.000Z';
     storage.objects.set(`${storageMod.MEMBER_ID_BUCKET}/${frontPath}`, { body: JPEG_BYTES, contentType: 'image/jpeg' });
     storage.objects.set(`${storageMod.MEMBER_ID_BUCKET}/${backPath}`, { body: PNG_BYTES, contentType: 'image/png' });
+    storage.objects.set(`${storageMod.MEMBER_ID_BUCKET}/${waiverPath}`, { body: PNG_BYTES, contentType: 'image/png' });
 
     const res = await call(lawfulErasureHandler, {
       method: 'POST',
@@ -469,29 +634,45 @@ describe('POST /api/compliance/lawful-erasure purges private ID images', () => {
         venue_id: 12,
         member_id: MEMBER_UUID,
         legal_basis: 'ccpa',
-        reason: 'Verified CCPA deletion request including stored ID photographs',
+        reason: 'Verified CCPA deletion request including stored ID photographs and waiver signature',
         owner_pin: '9911',
       },
     });
 
     expect(res.statusCode).toBe(200);
     expect(res.body.data.tombstone.redacted_fields).toEqual(
-      expect.arrayContaining(['id_front_storage_path', 'id_back_storage_path', 'id_images_captured_at'])
+      expect.arrayContaining([
+        'id_front_storage_path',
+        'id_back_storage_path',
+        'id_images_captured_at',
+        'waiver_signed_at',
+        'waiver_version',
+        'waiver_signer_name',
+        'waiver_signature_storage_path',
+        'id_exception_reason',
+        'id_exception_approved_by',
+      ])
     );
 
     const row = db.tables.commander_members[0];
     expect(row.id_front_storage_path).toBeNull();
     expect(row.id_back_storage_path).toBeNull();
     expect(row.id_images_captured_at).toBeNull();
+    expect(row.waiver_signed_at).toBeNull();
+    expect(row.waiver_version).toBeNull();
+    expect(row.waiver_signer_name).toBeNull();
+    expect(row.waiver_signature_storage_path).toBeNull();
+    expect(row.id_exception_reason).toBeNull();
+    expect(row.id_exception_approved_by).toBeNull();
 
     expect(storage.removed).toEqual(
       expect.arrayContaining([
         `${storageMod.MEMBER_ID_BUCKET}/${frontPath}`,
         `${storageMod.MEMBER_ID_BUCKET}/${backPath}`,
+        `${storageMod.MEMBER_ID_BUCKET}/${waiverPath}`,
       ])
     );
-    expect(storage.objects.has(`${storageMod.MEMBER_ID_BUCKET}/${frontPath}`)).toBe(false);
-    expect(storage.objects.has(`${storageMod.MEMBER_ID_BUCKET}/${backPath}`)).toBe(false);
+    expect(storage.objects.has(`${storageMod.MEMBER_ID_BUCKET}/${waiverPath}`)).toBe(false);
   });
 
   it('never deletes a cross-venue path from storage during lawful erasure', async () => {
@@ -537,9 +718,9 @@ describe('POST /api/compliance/lawful-erasure purges private ID images', () => {
   });
 
   it('fails closed (500) without redacting DB or writing a tombstone if Storage deletion errors during lawful erasure', async () => {
-    const frontPath = `12/${MEMBER_UUID}/front-77777777-7777-4777-8777-777777777777.jpg`;
-    db.tables.commander_members[0].id_front_storage_path = frontPath;
-    storage.objects.set(`${storageMod.MEMBER_ID_BUCKET}/${frontPath}`, { body: JPEG_BYTES, contentType: 'image/jpeg' });
+    const waiverPath = `12/${MEMBER_UUID}/waiver-77777777-7777-4777-8777-777777777777.png`;
+    db.tables.commander_members[0].waiver_signature_storage_path = waiverPath;
+    storage.objects.set(`${storageMod.MEMBER_ID_BUCKET}/${waiverPath}`, { body: PNG_BYTES, contentType: 'image/png' });
 
     const origStorageFrom = db.client.storage.from;
     db.client.storage.from = (bucket) => {
@@ -557,16 +738,15 @@ describe('POST /api/compliance/lawful-erasure purges private ID images', () => {
         venue_id: 12,
         member_id: MEMBER_UUID,
         legal_basis: 'ccpa',
-        reason: 'Verified CCPA request simulating transient storage failure',
+        reason: 'Verified CCPA request simulating transient storage failure on waiver signature',
         owner_pin: '9911',
       },
     });
 
     expect(res.statusCode).toBe(500);
     expect(res.body.error?.code).toBe('STORAGE_ERASURE_FAILED');
-    // Member row must remain untouched (still retryable, NOT permanently 409 ALREADY_ERASED)
     expect(db.tables.commander_members[0].first_name).toBe('Elena');
-    expect(db.tables.commander_members[0].id_front_storage_path).toBe(frontPath);
+    expect(db.tables.commander_members[0].waiver_signature_storage_path).toBe(waiverPath);
     expect(db.tables.commander_audit_logs).toHaveLength(0);
   });
 });

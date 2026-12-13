@@ -51,6 +51,12 @@ export const REDACTED_MEMBER_FIELDS = Object.freeze([
   'id_front_storage_path',
   'id_back_storage_path',
   'id_images_captured_at',
+  'waiver_signed_at',
+  'waiver_version',
+  'waiver_signer_name',
+  'waiver_signature_storage_path',
+  'id_exception_reason',
+  'id_exception_approved_by',
   'photo_url',
   'qr_code',
   'notes',
@@ -180,7 +186,7 @@ export default async function handler(req, res) {
 
     const { data: member, error: memberErr } = await supabase
       .from('commander_members')
-      .select('id, venue_id, member_number, first_name, last_name, email, phone, address, date_of_birth, id_type, id_number, id_state, id_expiry, id_front_storage_path, id_back_storage_path, id_images_captured_at, photo_url, qr_code, notes, membership_status, membership_active')
+      .select('id, venue_id, member_number, first_name, last_name, email, phone, address, date_of_birth, id_type, id_number, id_state, id_expiry, id_front_storage_path, id_back_storage_path, id_images_captured_at, waiver_signed_at, waiver_version, waiver_signer_name, waiver_signature_storage_path, id_exception_reason, id_exception_approved_by, photo_url, qr_code, notes, membership_status, membership_active')
       .eq('id', memberId)
       .maybeSingle();
 
@@ -229,13 +235,15 @@ export default async function handler(req, res) {
     };
     const { tombstoneSha256, tombstoneSignature } = signTombstonePayload(tombstoneCore, signingSecret);
 
-    // Delete private ID images from Storage BEFORE redacting the DB row and
-    // signing the tombstone. Storage deletion is idempotent on retry; failing
-    // closed here guarantees we never attest erasure while raw ID images remain
-    // orphaned behind a 409 ALREADY_ERASED tombstone.
-    const idImagePaths = [member.id_front_storage_path, member.id_back_storage_path].filter(
-      (p) => isMemberIdObjectPathForVenue(p, venueId, member.id)
-    );
+    // Delete private ID images & waiver signature from Storage BEFORE redacting
+    // the DB row and signing the tombstone. Storage deletion is idempotent on
+    // retry; failing closed here guarantees we never attest erasure while raw
+    // ID images or signatures remain orphaned behind a 409 ALREADY_ERASED tombstone.
+    const idImagePaths = [
+      member.id_front_storage_path,
+      member.id_back_storage_path,
+      member.waiver_signature_storage_path,
+    ].filter((p) => isMemberIdObjectPathForVenue(p, venueId, member.id));
     if (idImagePaths.length > 0 && supabase?.storage && typeof supabase.storage.from === 'function') {
       const rmRes = await removeMemberIdImages(supabase, idImagePaths);
       if (rmRes.error) {
@@ -270,6 +278,12 @@ export default async function handler(req, res) {
         id_front_storage_path: null,
         id_back_storage_path: null,
         id_images_captured_at: null,
+        waiver_signed_at: null,
+        waiver_version: null,
+        waiver_signer_name: null,
+        waiver_signature_storage_path: null,
+        id_exception_reason: null,
+        id_exception_approved_by: null,
         photo_url: null,
         qr_code: null,
         notes: `[LAWFUL-ERASURE-TOMBSTONE: basis=${normalizedBasis}; sha256=${tombstoneSha256.slice(0, 16)}; at=${nowIso}]`,

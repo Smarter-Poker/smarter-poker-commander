@@ -1,12 +1,10 @@
 /**
- * Route audit 2026-12-10 (CMD-D), GET /api/members/card: the print station's
- * card route returned the whole member row to any staff session of the room:
- * date of birth, ID type, number, state and expiry, home address. The member
- * list, detail and scan routes stopped sending those to brush, dealer and
- * security sessions earlier the same day (memberPrivacy.js); this route was
- * missed. The card prints none of them.
+ * Route audit 2026-12-10 (CMD-D) + 2026-12-13 ID Security Suite, GET /api/members/card:
+ *   - Brush, dealer, and security sessions receive NO identity documents or home address.
+ *   - Cashier sessions receive safe masked status (`id_number_masked`, `has_id_on_file`)
+ *     and intake metadata, NEVER raw `id_number` or Storage object paths.
+ *   - Owners & Supervisors (floor, manager, owner) receive the full record.
  * Real handler, real auth.js, in-memory database.
- * Pre-fix run: CMDD_CARD=<path to the copy of the route before this change>
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
@@ -24,7 +22,14 @@ import { resetWithExtras } from './helpers/cmdbHarness';
 
 const { default: card } = await import(process.env.CMDD_CARD || '../../pages/api/members/card.js');
 
-const ID_FIELDS = { date_of_birth: '1980-02-03', id_type: 'drivers_license', id_number: 'D123-4567-8901', id_state: 'IL', id_expiry: '2030-01-01', address: '10 Private Lane' };
+const ID_FIELDS = {
+  date_of_birth: '1980-02-03',
+  id_type: 'drivers_license',
+  id_number: 'D123-4567-8901',
+  id_state: 'IL',
+  id_expiry: '2030-01-01',
+  address: '10 Private Lane',
+};
 const BRUSH = staffRow('brush-a', 12, 'brush');
 const DEALER = staffRow('dealer-a', 12, 'dealer');
 const SECURITY = staffRow('sec-a', 12, 'security');
@@ -38,7 +43,18 @@ const MEMBER_ID = '11111111-1111-4111-8111-111111111111';
 beforeEach(() => {
   resetWithExtras({
     commander_staff: [BRUSH, DEALER, SECURITY, CASHIER, FLOOR, MANAGER, OTHER_ROOM],
-    commander_members: [{ id: MEMBER_ID, venue_id: 12, first_name: 'Pat', last_name: 'Player', member_number: 'TEST-00001', qr_code: 'CMD-12-abc', membership_tier: 'gold', photo_url: null, ...ID_FIELDS }],
+    commander_members: [{
+      id: MEMBER_ID,
+      venue_id: 12,
+      first_name: 'Pat',
+      last_name: 'Player',
+      member_number: 'TEST-00001',
+      qr_code: 'CMD-12-abc',
+      membership_tier: 'gold',
+      photo_url: null,
+      id_front_storage_path: `12/${MEMBER_ID}/front-11111111-1111-4111-8111-111111111111.jpg`,
+      ...ID_FIELDS,
+    }],
   });
 });
 
@@ -50,6 +66,7 @@ describe('GET /api/members/card', () => {
       const res = await read(row);
       expect(res.statusCode).toBe(200);
       for (const field of Object.keys(ID_FIELDS)) expect(res.body.data.member[field]).toBeUndefined();
+      expect(res.body.data.member.id_front_storage_path).toBeUndefined();
       const text = JSON.stringify(res.body);
       expect(text).not.toContain('D123-4567-8901');
       expect(text).not.toContain('10 Private Lane');
@@ -63,11 +80,30 @@ describe('GET /api/members/card', () => {
     });
   }
 
-  for (const [label, row] of [['cashier', CASHIER], ['floor', FLOOR], ['manager', MANAGER]]) {
+  it('restricted (cashier): receives card data + masked ID status without raw id_number or storage paths', async () => {
+    const res = await read(CASHIER);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.member.id_number).toBeUndefined();
+    expect(res.body.data.member.id_front_storage_path).toBeUndefined();
+    expect(JSON.stringify(res.body)).not.toContain('D123-4567-8901');
+    expect(res.body.data.member.id_number_masked).toBe('••••8901');
+    expect(res.body.data.member.has_id_on_file).toBe(true);
+    expect(res.body.data.member.has_id_front).toBe(true);
+    expect(res.body.data.member.id_state).toBe('IL');
+    expect(res.body.data.member.id_expiry).toBe('2030-01-01');
+    expect(res.body.data.qrCodeUrl).toMatch(/^data:image\/svg\+xml/);
+  });
+
+  for (const [label, row] of [['floor', FLOOR], ['manager', MANAGER]]) {
     it(`allowed: a ${label} session still receives the whole record`, async () => {
       const res = await read(row);
       expect(res.statusCode).toBe(200);
-      expect(res.body.data.member).toMatchObject(ID_FIELDS);
+      expect(res.body.data.member).toMatchObject({
+        ...ID_FIELDS,
+        id_number_masked: '••••8901',
+        has_id_on_file: true,
+        has_id_front: true,
+      });
     });
   }
 

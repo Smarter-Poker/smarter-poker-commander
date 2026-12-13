@@ -13,7 +13,11 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { getMemberCardQrPayload } from '../../../src/lib/commander/memberCardQr';
-import { createMemberPassToken, buildMemberPassUrl } from '../../../src/lib/commander/memberPassToken';
+import {
+  createMemberPassToken,
+  buildMemberPassUrl,
+  buildMemberDigitalPassUrl,
+} from '../../../src/lib/commander/memberPassToken';
 import { resolveEffectiveCardTheme } from '@smarter-poker/commander-shared/components/commander/members/MemberCard';
 
 let _supabase = null;
@@ -103,7 +107,8 @@ export default async function handler(req, res) {
 
     const origin = process.env.NEXT_PUBLIC_COMMANDER_URL || 'https://commander.smarter.poker';
     const passPath = buildMemberPassUrl(token);
-    const passUrl = buildMemberPassUrl(token, origin);
+    const passUrl = buildMemberDigitalPassUrl({ id: member.id, venue_id: member.venue_id, card_version: cardVersion }, origin)
+      || buildMemberPassUrl(token, origin);
     const venueName = member.venue?.name || 'Club Commander';
     const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';
     const tierLabel = String(member.membership_tier || 'Member').replace(/_/g, ' ').toUpperCase();

@@ -1,19 +1,23 @@
 /**
- * Private club storage for member ID front/back photographs (2026-12-12,
- * migration 20261212214652_commander_member_id_images).
+ * Private club storage for member ID front/back photographs & signed waivers
+ * (2026-12-12 migration 20261212214652_commander_member_id_images;
+ *  2026-12-13 migration 20261213162825_commander_member_id_security_waiver_and_prefill).
  *
- * ID photographs are written exclusively to the private `commander-member-ids`
- * bucket at `<venue_id>/<member_id>/<front|back>-<uuid>.<jpg|png|webp>` using
+ * ID photographs and waiver signatures are written exclusively to the private
+ * `commander-member-ids` bucket at
+ * `<venue_id>/<member_id>/<front|back|waiver>-<uuid>.<jpg|png|webp>` using
  * the service role after staff authentication, role gating, and venue scoping.
  * A restrictive storage policy blocks anon and authenticated unconditionally,
  * and every read streams binary bytes through `/api/members/[id]/id-images`
- * with `Cache-Control: private, no-store` and `Content-Disposition: inline`.
+ * ONLY to Owners & Supervisors holding a short-lived PIN-verified HMAC view
+ * token (`X-Id-View-Token`), with `Cache-Control: private, no-store`,
+ * `Content-Disposition: inline`, and `X-Content-Type-Options: nosniff`.
  */
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 
 export const MEMBER_ID_BUCKET = 'commander-member-ids';
 export const MAX_ID_IMAGE_BYTES = 5 * 1024 * 1024;
-export const VALID_ID_SIDES = Object.freeze(['front', 'back']);
+export const VALID_ID_SIDES = Object.freeze(['front', 'back', 'waiver']);
 export const ALLOWED_ID_IMAGE_MIMES = Object.freeze({
   'image/jpeg': 'jpg',
   'image/png': 'png',
@@ -27,9 +31,169 @@ const EXT_TO_MIME = Object.freeze({
 });
 
 const SAFE_MEMBER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-const OBJECT_FILENAME_RE = /^(front|back)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$/i;
+const OBJECT_FILENAME_RE = /^(front|back|waiver)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$/i;
 const DATA_URL_RE = /^data:([^;,]+);base64,([\s\S]*)$/i;
 const BASE64_BODY_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+const B64URL_RE = /^[A-Za-z0-9_-]+$/;
+
+const ID_VIEW_TOKEN_VERSION = 'v1';
+const ID_VIEW_TOKEN_DOMAIN = 'commander-id-view-token-v1:';
+const MAX_ID_VIEW_TOKEN_LENGTH = 1024;
+
+/** True when `memberId` is a safe single-segment identifier (UUID or safe slug, no traversal). */
+export function isSafeMemberId(memberId) {
+  if (typeof memberId !== 'string' && typeof memberId !== 'number') return false;
+  return SAFE_MEMBER_ID_RE.test(String(memberId).trim());
+}
+
+function resolveIdViewSigningSecret() {
+  const internal = typeof process.env.COMMANDER_INTERNAL_SECRET === 'string'
+    ? process.env.COMMANDER_INTERNAL_SECRET.trim()
+    : '';
+  if (internal) return internal;
+  const jwtSecret = typeof process.env.SUPABASE_JWT_SECRET === 'string'
+    ? process.env.SUPABASE_JWT_SECRET.trim()
+    : '';
+  if (jwtSecret) return jwtSecret;
+  return null;
+}
+
+/**
+ * Mint a short-lived HMAC-SHA256 view token bound strictly to
+ * `(venueId, staffId, memberId)` plus verifier attribution.
+ * Fails closed (`SIGNING_UNCONFIGURED`) if neither COMMANDER_INTERNAL_SECRET
+ * nor SUPABASE_JWT_SECRET is configured.
+ */
+export function signIdViewToken({
+  venueId,
+  staffId,
+  verifierId,
+  verifierName = '',
+  memberId,
+  ttlSeconds = 60,
+} = {}) {
+  const secret = resolveIdViewSigningSecret();
+  if (!secret) {
+    return { ok: false, code: 'SIGNING_UNCONFIGURED', error: 'ID View Token Signing Secret Is Not Configured' };
+  }
+
+  const venue = Number(venueId);
+  const safeStaffId = String(staffId ?? '').trim();
+  const safeVerifierId = String(verifierId ?? '').trim();
+  const safeMemberId = String(memberId ?? '').trim();
+  if (!Number.isInteger(venue) || venue <= 0 || !safeStaffId || !safeVerifierId || !isSafeMemberId(safeMemberId)) {
+    return { ok: false, code: 'INVALID_INPUT', error: 'Valid Venue, Staff, Verifier, And Member IDs Are Required' };
+  }
+
+  const ttl = Math.max(10, Math.min(300, Math.round(Number(ttlSeconds) || 60)));
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expSec = nowSec + ttl;
+
+  const payload = {
+    v: venue,
+    s: safeStaffId,
+    vf: safeVerifierId,
+    vn: String(verifierName || '').trim().slice(0, 120),
+    m: safeMemberId,
+    iat: nowSec,
+    exp: expSec,
+  };
+
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sigB64 = createHmac('sha256', secret)
+    .update(`${ID_VIEW_TOKEN_DOMAIN}${payloadB64}`)
+    .digest('base64url');
+
+  return {
+    ok: true,
+    token: `${ID_VIEW_TOKEN_VERSION}.${payloadB64}.${sigB64}`,
+    expiresInSeconds: ttl,
+    expiresAt: new Date(expSec * 1000).toISOString(),
+  };
+}
+
+/**
+ * Verify a short-lived HMAC-SHA256 ID view token against expected
+ * `(venueId, staffId, memberId)` using constant-time comparison.
+ * Fails closed (`SIGNING_UNCONFIGURED`) if no signing secret is configured.
+ */
+export function verifyIdViewToken(token, { venueId, staffId, memberId } = {}) {
+  const secret = resolveIdViewSigningSecret();
+  if (!secret) {
+    return { ok: false, code: 'SIGNING_UNCONFIGURED', error: 'ID View Token Signing Secret Is Not Configured' };
+  }
+
+  if (typeof token !== 'string') {
+    return { ok: false, code: 'INVALID_TOKEN', error: 'Missing Or Invalid ID View Token' };
+  }
+  const trimmed = token.trim();
+  if (!trimmed || trimmed.length > MAX_ID_VIEW_TOKEN_LENGTH) {
+    return { ok: false, code: 'INVALID_TOKEN', error: 'Missing Or Invalid ID View Token' };
+  }
+
+  const parts = trimmed.split('.');
+  if (parts.length !== 3 || parts[0] !== ID_VIEW_TOKEN_VERSION) {
+    return { ok: false, code: 'INVALID_TOKEN', error: 'Invalid ID View Token Format' };
+  }
+  const [, payloadB64, sigB64] = parts;
+  if (!B64URL_RE.test(payloadB64) || !B64URL_RE.test(sigB64)) {
+    return { ok: false, code: 'INVALID_TOKEN', error: 'Invalid ID View Token Encoding' };
+  }
+
+  const expectedSig = createHmac('sha256', secret)
+    .update(`${ID_VIEW_TOKEN_DOMAIN}${payloadB64}`)
+    .digest();
+
+  let suppliedSig;
+  try {
+    suppliedSig = Buffer.from(sigB64, 'base64url');
+  } catch {
+    return { ok: false, code: 'INVALID_SIGNATURE', error: 'Invalid ID View Token Signature' };
+  }
+  if (suppliedSig.length !== expectedSig.length || !timingSafeEqual(suppliedSig, expectedSig)) {
+    return { ok: false, code: 'INVALID_SIGNATURE', error: 'Invalid ID View Token Signature' };
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+  } catch {
+    return { ok: false, code: 'INVALID_TOKEN', error: 'Malformed ID View Token Payload' };
+  }
+
+  const expectedVenue = Number(venueId);
+  const expectedStaff = String(staffId ?? '').trim();
+  const expectedMember = String(memberId ?? '').trim();
+
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    !Number.isInteger(expectedVenue) ||
+    Number(parsed.v) !== expectedVenue ||
+    !expectedStaff ||
+    String(parsed.s || '') !== expectedStaff ||
+    !expectedMember ||
+    String(parsed.m || '') !== expectedMember ||
+    !String(parsed.vf || '').trim()
+  ) {
+    return { ok: false, code: 'SCOPE_MISMATCH', error: 'ID View Token Does Not Match This Request' };
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(Number(parsed.exp)) || Number(parsed.exp) <= nowSec) {
+    return { ok: false, code: 'EXPIRED', error: 'ID View Token Has Expired' };
+  }
+
+  return {
+    ok: true,
+    venueId: Number(parsed.v),
+    staffId: String(parsed.s),
+    verifierId: String(parsed.vf),
+    verifierName: String(parsed.vn || ''),
+    memberId: String(parsed.m),
+    exp: Number(parsed.exp),
+  };
+}
 
 /** True when the buffer starts with the magic signature of the declared raster MIME type. */
 export function idImageBytesMatchType(buffer, mime) {
@@ -117,7 +281,7 @@ export function memberIdObjectPath(venueId, memberId, side, ext) {
   }
   const normalizedSide = String(side ?? '').trim().toLowerCase();
   if (!VALID_ID_SIDES.includes(normalizedSide)) {
-    throw new Error('Member ID Storage Path Requires Side Front Or Back');
+    throw new Error('Member ID Storage Path Requires Side Front, Back, Or Waiver');
   }
   const normalizedExt = String(ext ?? '').trim().toLowerCase();
   if (!Object.prototype.hasOwnProperty.call(EXT_TO_MIME, normalizedExt)) {
@@ -126,7 +290,7 @@ export function memberIdObjectPath(venueId, memberId, side, ext) {
   return `${venue}/${safeMemberId}/${normalizedSide}-${randomUUID().toLowerCase()}.${normalizedExt}`;
 }
 
-/** True when `storagePath` sits strictly inside `<venueId>/<memberId>/(front|back)-<uuid>.<ext>`. */
+/** True when `storagePath` sits strictly inside `<venueId>/<memberId>/(front|back|waiver)-<uuid>.<ext>`. */
 export function isMemberIdObjectPathForVenue(storagePath, venueId, memberId) {
   if (typeof storagePath !== 'string' || !storagePath) return false;
   const venue = Number(venueId);

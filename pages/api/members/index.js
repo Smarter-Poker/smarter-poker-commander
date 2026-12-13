@@ -12,7 +12,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isDateKey } from '../../../src/lib/commander/businessDate';
-import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
+import { denyUnlessRole, CASHIER_VIEW_ROLES, ID_DOCUMENT_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { memberRowFor } from '../../../src/lib/commander/memberPrivacy';
 import {
@@ -115,6 +115,7 @@ async function handleList(req, res, staff) {
     needs_card,
     vip,
     linked,
+    filter,
     sort = 'created_at',
     dir = 'desc',
     page = 1,
@@ -195,6 +196,19 @@ async function handleList(req, res, staff) {
   if (linkedFilter === 'linked') {
     query = query.not('user_id', 'is', null);
   } else if (linkedFilter === 'unlinked') {
+    query = query.is('user_id', null);
+  }
+
+  const quickFilter = String(filter || '').trim().toLowerCase();
+  if (quickFilter === 'missing_id') {
+    if (staff !== true && denyUnlessRole(res, staff, ID_DOCUMENT_VIEW_ROLES, 'Missing ID Filter')) {
+      return;
+    }
+    const todayDateKey = nowIso.slice(0, 10);
+    query = query.or(
+      `id_number.is.null,id_front_storage_path.is.null,id_back_storage_path.is.null,id_expiry.lt.${todayDateKey}`
+    );
+  } else if (quickFilter === 'unlinked') {
     query = query.is('user_id', null);
   }
 
@@ -563,12 +577,13 @@ async function handleCreate(req, res, staff) {
 
     if (!member) return res.status(500).json({ success: false, error: 'Failed To Create Member' });
 
+    const safeCreated = memberRowFor(staff, member);
     return res.status(201).json({
       success: true,
       data: {
         member: {
-          ...member,
-          effective_photo_url: resolveEffectiveMemberPhoto(linkedProfile?.avatar_url, member.photo_url),
+          ...safeCreated,
+          effective_photo_url: resolveEffectiveMemberPhoto(linkedProfile?.avatar_url, safeCreated?.photo_url),
         },
         ...(linkedProfile ? { linked_profile: linkedProfile } : {}),
       },

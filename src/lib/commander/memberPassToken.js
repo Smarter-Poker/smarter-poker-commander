@@ -21,7 +21,11 @@ const MAX_TOKEN_LENGTH = 512;
 const B64URL_RE = /^[A-Za-z0-9_-]+$/;
 
 function signingKey() {
-  return deriveSessionSubkey(MEMBER_PASS_SUBKEY_LABEL);
+  try {
+    return deriveSessionSubkey(MEMBER_PASS_SUBKEY_LABEL);
+  } catch {
+    return null;
+  }
 }
 
 function normalizeVenueId(venueId) {
@@ -110,4 +114,25 @@ export function buildMemberPassUrl(token, origin = '') {
   const path = `${MEMBER_PASS_ROUTE}/${encodeURIComponent(token)}`;
   const cleanOrigin = String(origin || '').trim().replace(/\/+$/, '');
   return cleanOrigin ? `${cleanOrigin}${path}` : path;
+}
+
+/**
+ * Shared helper that mints a card_version-bound signed Digital Member Pass URL
+ * matching `/api/members/wallet-pass`. Returns null if signing is unavailable
+ * or required member fields are missing.
+ */
+export function buildMemberDigitalPassUrl(member, origin) {
+  if (!member || typeof member !== 'object') return null;
+  const cardVersion = Math.max(1, Number(member.card_version) || 1);
+  const token = createMemberPassToken({
+    memberId: member.id,
+    venueId: member.venue_id,
+    cardVersion,
+  });
+  if (!token) return null;
+  const resolvedOrigin = origin !== undefined
+    ? origin
+    : (process.env.NEXT_PUBLIC_COMMANDER_URL || 'https://commander.smarter.poker');
+  const url = buildMemberPassUrl(token, resolvedOrigin);
+  return url || null;
 }
