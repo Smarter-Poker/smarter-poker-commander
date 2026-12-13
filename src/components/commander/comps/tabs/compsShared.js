@@ -12,7 +12,7 @@ import {
   FileText,
 } from 'lucide-react';
 
-export const COMP_ROLES = ['owner', 'manager', 'dualrate'];
+export const COMP_ROLES = ['owner', 'manager', 'admin', 'dualrate'];
 
 export const COMP_CATEGORIES = [
   { key: 'free_time', label: 'Free Time', icon: Timer, color: '#F2F7FF', desc: 'Comp Table Time' },

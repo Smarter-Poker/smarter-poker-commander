@@ -25,6 +25,7 @@ import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/c
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import { MANAGER_ROLES, hasRole } from '../../../src/lib/commander/roleGuard';
 import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
 import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
@@ -649,14 +650,13 @@ export default function TablesDisplay() {
         setPinError(extractError(json, `Invalid PIN (${res.status})`));
       } else {
         const staffObj = apiData(json).staff;
-        const role = staffObj?.role;
-        if (role === 'owner' || role === 'manager') {
+        if (hasRole(staffObj, MANAGER_ROLES)) {
           setLockedTableNum(null);
           setShowPinModal(false);
           setPinValue('');
           try { localStorage.removeItem('display_locked_table'); } catch { /* ignore */ }
         } else {
-          setPinError('Owner Or Manager PIN Required');
+          setPinError('Owner, Manager, Or Admin PIN Required');
         }
       }
     } catch {
