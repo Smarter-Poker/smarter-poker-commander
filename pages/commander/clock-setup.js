@@ -26,6 +26,14 @@ import SdSwatchPicker from '../../src/components/commander/shared/SdSwatchPicker
 import { normalizeClockPreset } from '../../src/lib/commander/sdPalette';
 import { asArray, apiData, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 import { playSoundPack } from '../../src/lib/commander/soundEngine';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
+import {
+    ANNOUNCER_VOICES,
+    DEFAULT_ANNOUNCER_VOICE,
+    normalizeAnnouncerVoice,
+    setSelectedAnnouncerVoice,
+    previewAnnouncerVoice,
+} from '../../src/lib/commander/announcementVoices';
 
 const DEFAULT_THEME = DEFAULT_CLOCK_THEME;
 
@@ -54,6 +62,7 @@ const DEFAULT_DISPLAY_OPTIONS = {
     sound_break: true,
     sound_final_table: true,
     voice_announcements: false,
+    announcer_voice: DEFAULT_ANNOUNCER_VOICE,
     burn_in_prevention: false,
     logo_url: '',
     background_image_url: ''
@@ -532,6 +541,36 @@ export default function ClockSetup() {
                                     >
                                         <Volume2 size={15} /> Test Sound
                                     </button>
+                                </div>
+                            </div>
+                            <div style={{ marginBottom: 12 }}>
+                                <label htmlFor="clock-setup-announcer-voice" style={labelStyle}>Voice</label>
+                                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                                    <select
+                                        id="clock-setup-announcer-voice"
+                                        value={normalizeAnnouncerVoice(formDisplay.announcer_voice)}
+                                        onChange={e => {
+                                            const nextVoice = normalizeAnnouncerVoice(e.target.value);
+                                            setFormDisplay({ ...formDisplay, announcer_voice: nextVoice });
+                                            setSelectedAnnouncerVoice(nextVoice);
+                                        }}
+                                        style={{ ...inputStyle, cursor: 'pointer', flex: 1 }}
+                                    >
+                                        {ANNOUNCER_VOICES.map(v => (
+                                            <option key={v.id} value={v.id}>{v.label} - {v.tagline}</option>
+                                        ))}
+                                    </select>
+                                    <SatinButton
+                                        variant="secondary"
+                                        type="button"
+                                        onClick={() => {
+                                            const ok = previewAnnouncerVoice(formDisplay.announcer_voice);
+                                            if (!ok) setToast({ type: 'error', text: 'Audio Playback Unavailable In This Browser.' });
+                                        }}
+                                        style={{ whiteSpace: 'nowrap' }}
+                                    >
+                                        <Volume2 size={15} /> Preview
+                                    </SatinButton>
                                 </div>
                             </div>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

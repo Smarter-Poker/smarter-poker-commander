@@ -23,7 +23,7 @@ import {
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { getVenueId } from '../../../../src/lib/commander/clientAuth';
 import { HARDWARE_SCAN_EVENT, isBagTagScan, isMemberCardScan } from '../../../../src/lib/commander/hardwareWedge';
-import { playScanTone } from '../../../../src/lib/commander/scanFeedback';
+import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import ChipPlaybackChart from '../../../../src/components/commander/tournaments/ChipPlaybackChart';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
@@ -110,6 +110,12 @@ export default function TDChipCounts() {
   const [savingTable, setSavingTable] = useState(null);
   const [savingAll, setSavingAll] = useState(false);
   const [selectedTable, setSelectedTable] = useState('all');
+  const [chipScanMode, setChipScanMode] = useState('bag'); // 'bag' | 'unbag'
+  const [unbaggedIds, setUnbaggedIds] = useState(() => new Set());
+  const chipScanModeRef = useRef('bag');
+  chipScanModeRef.current = chipScanMode;
+  const unbaggedIdsRef = useRef(unbaggedIds);
+  unbaggedIdsRef.current = unbaggedIds;
   const [toast, setToast] = useState(null);
 
   useEffect(() => {
@@ -236,13 +242,20 @@ export default function TDChipCounts() {
     return n !== (Number(player.current_chips) || 0);
   }, [counts, parsedValue]);
 
-  // Focus & scroll to highlighted entry reliably even after switching table filter tab
+  // Focus & scroll to highlighted entry reliably even after switching table filter tab.
+  // In Day 2 Unbag mode, scroll into view WITHOUT focusing the chip <input> so TDs can
+  // rapid-fire scan consecutive bag-tag QRs without the hardware wedge typing into an input.
   useEffect(() => {
     if (!highlightedEntryId) return undefined;
     const raf = requestAnimationFrame(() => {
       const el = inputRefs.current[String(highlightedEntryId)];
-      if (el && typeof el.focus === 'function') {
-        el.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      if (!el) return;
+      el.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      if (chipScanModeRef.current === 'unbag') {
+        if (typeof document !== 'undefined' && document.activeElement && document.activeElement.tagName === 'INPUT') {
+          try { document.activeElement.blur(); } catch { /* ignore */ }
+        }
+      } else if (typeof el.focus === 'function') {
         el.focus();
         el.select?.();
       }
@@ -295,6 +308,34 @@ export default function TDChipCounts() {
         if (!match) {
           playScanTone('alert');
           setScanNotice('Bag Tag Entry Not Found In Active Chip Count Roster');
+          return;
+        }
+        if (chipScanModeRef.current === 'unbag') {
+          const entryKey = String(match.entry_id);
+          if (unbaggedIdsRef.current.has(entryKey)) {
+            playScanTone('error');
+            setScanNotice(`Duplicate Bag Scan Warning: ${match.player_name} Was Already Unbagged (${Number(match.current_chips || 0).toLocaleString()} Chips)`);
+            setHighlightedEntryId(entryKey);
+            return;
+          }
+          setUnbaggedIds((prev) => {
+            const next = new Set(prev);
+            next.add(entryKey);
+            return next;
+          });
+          focusMatchedPlayer(match);
+          const expectedBagChips = Number(match.current_chips || 0);
+          setScanNotice(`Day 2 Bag Verified: ${match.player_name} - Expected Stack ${expectedBagChips.toLocaleString()} Chips (Table ${match.table_number || 'Unassigned'} Seat ${match.seat_number || '-'})`);
+          const vid = getVenueId();
+          if (vid) {
+            recordScanTelemetry({
+              venueId: vid,
+              eventType: 'bag_unbag_verify',
+              message: `Day 2 Unbag Verified: ${match.player_name} (${expectedBagChips.toLocaleString()} Chips)`,
+              tableNumber: match.table_number || null,
+              metadata: { tournament_id: tournamentId, entry_id: entryKey, expected_chips: expectedBagChips },
+            });
+          }
           return;
         }
         focusMatchedPlayer(match);
@@ -797,8 +838,26 @@ ${unseatedBlock}
           </div>
         </div>
 
-        {/* ===== COLOR UP LINK ===== */}
-        <div className="px-4 pt-3">
+        {/* ===== DAY 1 BAG & TAG / DAY 2 UNBAG MODE + COLOR UP LINK ===== */}
+        <div className="px-4 pt-3 flex flex-wrap items-center justify-between gap-2">
+          <div data-testid="chips-bag-unbag-toggle" className="inline-flex items-center gap-1.5 bg-[#0A1829] border border-[#2A4560] rounded-xl p-1">
+            <SatinButton
+              variant={chipScanMode === 'bag' ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={() => setChipScanMode('bag')}
+              className="text-xs px-3 py-1"
+            >
+              Day 1 Bag &amp; Tag
+            </SatinButton>
+            <SatinButton
+              variant={chipScanMode === 'unbag' ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={() => setChipScanMode('unbag')}
+              className="text-xs px-3 py-1"
+            >
+              Day 2 Unbag Check-In ({unbaggedIds.size})
+            </SatinButton>
+          </div>
           <SatinButton variant="secondary" onClick={() => navigateTo('/color-up')}
             className="w-full border border-[#445E77] rounded-xl p-3 flex items-center justify-between active:bg-[#132A42] transition-colors">
             <div className="flex items-center gap-3">

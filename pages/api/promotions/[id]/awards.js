@@ -434,28 +434,58 @@ async function createAward(req, res, promotionId, staff) {
     // Counters come from the award rows (see promotionTotals.js).
     await recomputePromotionTotals(getSupabase(), promotionId, 'promotions/[id]/awards', promotion.venue_id);
 
+    let verification = null;
+    try {
+      if (award?.id && promotion?.venue_id) {
+        verification = await createSignedReceiptVerification({
+          kind: 'award',
+          id: award.id,
+          venueId: promotion.venue_id,
+          amount: award.prize_value ?? award.amount ?? 0,
+        });
+      }
+    } catch { /* non-fatal if signing secret unavailable in isolated test */ }
+    const verifiedAward = verification
+      ? {
+          ...award,
+          verification_token: verification.token,
+          verification_url: verification.url,
+          verification_qr_data_url: verification.verification_qr_data_url,
+        }
+      : award;
+    const verifiedReceipt = winnerReceipt && verification
+      ? {
+          ...winnerReceipt,
+          verification_token: verification.token,
+          verification_url: verification.url,
+          verification_qr_data_url: verification.verification_qr_data_url,
+        }
+      : winnerReceipt;
+
+    const resolvedVerificationToken = verificationToken || verification?.token || null;
+    const resolvedVerificationUrl = verificationUrl || verification?.url || null;
     const payload = {
       success: true,
-      award,
+      award: verifiedAward,
       dual_custody: dualCustodyApprover,
       cage_tx_id: cageTxId,
       w2g_event: w2gEvent,
       w2g_reportable: w2gReportable,
       print_job_id: printJobId,
-      verification_token: verificationToken,
-      verification_url: verificationUrl,
-      winner_receipt: winnerReceipt,
+      verification_token: resolvedVerificationToken,
+      verification_url: resolvedVerificationUrl,
+      winner_receipt: verifiedReceipt,
       room_alert: roomAlert,
       data: {
-        award,
+        award: verifiedAward,
         dual_custody: dualCustodyApprover,
         cage_tx_id: cageTxId,
         w2g_event: w2gEvent,
         w2g_reportable: w2gReportable,
         print_job_id: printJobId,
-        verification_token: verificationToken,
-        verification_url: verificationUrl,
-        winner_receipt: winnerReceipt,
+        verification_token: resolvedVerificationToken,
+        verification_url: resolvedVerificationUrl,
+        winner_receipt: verifiedReceipt,
         room_alert: roomAlert,
       },
       message: 'Promotion Award Recorded',

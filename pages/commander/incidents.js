@@ -326,6 +326,7 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, scannedPlaye
         action_taken: formData.action_taken || null,
         witnesses: formData.witnesses.trim() || null,
         follow_up_required: formData.follow_up_required,
+        suspend_member_card: Boolean(formData.suspend_member_card),
         description: formData.description.trim(),
       });
     } finally {
@@ -552,6 +553,24 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, scannedPlaye
             />
             <span>Flag For Management Follow-Up</span>
           </label>
+
+          {!isEdit && formData.player_id && (
+            <label
+              data-testid="incident-suspend-card-checkbox"
+              style={{
+                display: 'flex', alignItems: 'center', gap: 8, fontSize: 13,
+                color: '#FCA5A5', cursor: 'pointer', padding: '8px 10px',
+                borderRadius: 8, border: '1px solid rgba(239,68,68,0.45)', background: 'rgba(239,68,68,0.12)',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={Boolean(formData.suspend_member_card)}
+                onChange={(e) => setFormData((prev) => ({ ...prev, suspend_member_card: e.target.checked }))}
+              />
+              <span>Immediately Suspend Card, Revoke Live Mobile Passes &amp; Broadcast Floor Alert</span>
+            </label>
+          )}
 
           <div style={{ display: 'flex', gap: 10, paddingTop: 4 }}>
             <SatinButton
@@ -1122,19 +1141,53 @@ export default function IncidentsPage() {
   useCommanderSync(venueId || '', () => fetchIncidents(), { entities: ['incidents'] });
 
   async function handleCreateIncident(payload) {
+    const { suspend_member_card, ...incidentPayload } = payload || {};
     try {
       const res = await commanderFetch('/api/commander/incidents', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId, ...payload }),
+        body: JSON.stringify({ venue_id: venueId, ...incidentPayload }),
       });
       const result = await readJson(res);
       if (apiFailed(res, result)) {
         setToast({ type: 'error', text: extractErrorMessage(result, `Create Incident Failed (${res.status})`) });
         return;
       }
+      let suspendNotice = '';
+      if (suspend_member_card && incidentPayload.player_id) {
+        try {
+          await commanderFetch(`/api/commander/members/${encodeURIComponent(incidentPayload.player_id)}/rotate-qr`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ reason: 'Card Revoked On Security Incident Submission' }),
+          });
+          await commanderFetch(`/api/commander/members/${encodeURIComponent(incidentPayload.player_id)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ membership_status: 'suspended' }),
+          });
+          broadcastChange('members');
+          broadcastChange('floor_calls');
+          if (incidentPayload.table_number && Number(incidentPayload.table_number) > 0) {
+            await commanderFetch('/api/commander/floor-calls', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                venue_id: venueId,
+                table_number: Number(incidentPayload.table_number),
+                reason: 'security',
+                priority: 'urgent',
+                description: `Card Suspended On Incident: ${incidentPayload.players_involved?.[0] || 'Member'}`,
+              }),
+            });
+          }
+          suspendNotice = ' - Member Card Suspended & Alert Broadcast';
+        } catch {
+          suspendNotice = ' (Incident Saved; Verify Card Suspension Manually)';
+        }
+      }
       setShowCreateModal(false);
-      setToast({ type: 'success', text: 'Incident Reported Successfully' });
+      setToast({ type: 'success', text: `Incident Reported Successfully${suspendNotice}` });
       fetchIncidents();
       broadcastChange('incidents');
       busEmit.screenShake('medium');

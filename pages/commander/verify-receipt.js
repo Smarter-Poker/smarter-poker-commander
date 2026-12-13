@@ -30,6 +30,7 @@ import {
   isReceiptVerifyScan,
 } from '../../src/lib/commander/hardwareWedge';
 import { formatClientDateTime } from '../../src/hooks/useClientNow';
+import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
 
 const KIND_LABELS = {
   hh: 'High Hand Payout',
@@ -37,6 +38,15 @@ const KIND_LABELS = {
   comp: 'Comp Voucher',
   drawing: 'Promotional Drawing',
 };
+
+const KIND_LEDGER_ROUTES = {
+  hh: { href: '/commander/high-hands', label: 'Open High Hands Ledger' },
+  award: { href: '/commander/promotions', label: 'Open Promotions Ledger' },
+  drawing: { href: '/commander/promotions', label: 'Open Promotions Ledger' },
+  comp: { href: '/commander/comps', label: 'Open Comps Ledger' },
+};
+
+const SUPERVISOR_ROLES = new Set(['owner', 'manager', 'dualrate', 'floor', 'cashier']);
 
 function formatUsd(val) {
   const n = Number(val);
@@ -72,6 +82,58 @@ export default function VerifyReceiptPage() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [result, setResult] = useState(null);
+  const [supervisorStaff, setSupervisorStaff] = useState(null);
+  const [reprinting, setReprinting] = useState(false);
+
+  // Detect optional signed staff session on client only (public view remains 100% masked/read-only)
+  useEffect(() => {
+    try {
+      const sessionStr = getStaffSession();
+      const staff = getStaffData();
+      const role = String(staff?.role || '').toLowerCase();
+      if (sessionStr && staff?.venue_id && SUPERVISOR_ROLES.has(role)) {
+        setSupervisorStaff(staff);
+      } else {
+        setSupervisorStaff(null);
+      }
+    } catch {
+      setSupervisorStaff(null);
+    }
+  }, []);
+
+  const handleSupervisorReprint = async () => {
+    if (!result || reprinting) return;
+    setReprinting(true);
+    try {
+      const { buildActionReceiptsHtml, buildThermalReceiptsForJob, autoPrintReceipt } = await import(
+        '../../src/lib/commander/receiptTemplates'
+      );
+      const token = String(tokenInput || '').trim();
+      const receipt = {
+        action_type: result.kind || 'receipt',
+        venue_name: result.venue_name || 'Poker Room',
+        player_name: result.recipient_masked || 'Verified Recipient',
+        amount: Number(result.amount || 0),
+        receipt_label: result.receipt_label || KIND_LABELS[result.kind] || 'Verified Receipt',
+        verification_token: token,
+        verification_url: typeof window !== 'undefined' && token
+          ? `${window.location.origin}/commander/verify-receipt?t=${encodeURIComponent(token)}`
+          : '',
+        audit_hash_prefix: result.audit_hash_prefix || '',
+        reprint: true,
+        timestamp: result.issued_at || new Date().toISOString(),
+      };
+      const thermal = buildThermalReceiptsForJob({ job_type: 'custom', payload: { receipts: [receipt] } });
+      await autoPrintReceipt({
+        html: buildActionReceiptsHtml([receipt]),
+        thermalReceipts: thermal,
+        title: `Verified Receipt Reprint - ${receipt.receipt_label}`,
+      });
+    } catch { /* ignore */ }
+    finally {
+      setReprinting(false);
+    }
+  };
 
   const verifyToken = useCallback(async (rawToken, signal) => {
     const clean = extractReceiptVerifyToken(rawToken) || String(rawToken || '').trim();
@@ -401,6 +463,44 @@ export default function VerifyReceiptPage() {
                   : ''}
               </span>
             </div>
+
+            {supervisorStaff && (
+              <div
+                data-testid="verify-receipt-supervisor-actions"
+                className="pt-3 border-t border-[#445E77]/60 flex flex-wrap items-center justify-between gap-2"
+              >
+                <span className="text-xs font-bold text-[#BDD0E2]">
+                  Supervisor Actions ({supervisorStaff.display_name || supervisorStaff.role})
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  <SatinButton
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={reprinting}
+                    onClick={handleSupervisorReprint}
+                  >
+                    {reprinting ? 'Reprinting...' : 'Reprint Verified Slip'}
+                  </SatinButton>
+                  <SatinButton
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => router.push((KIND_LEDGER_ROUTES[result.kind] || { href: '/commander/cashier' }).href)}
+                  >
+                    {(KIND_LEDGER_ROUTES[result.kind] || { label: 'Open Cage Ledger' }).label}
+                  </SatinButton>
+                  <SatinButton
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={() => router.push('/commander/reports/staff-activity?tab=audit')}
+                  >
+                    Inspect Audit Chain
+                  </SatinButton>
+                </div>
+              </div>
+            )}
           </SatinPanel>
         )}
 
