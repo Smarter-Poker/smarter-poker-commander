@@ -19,7 +19,9 @@ import {
   Printer,
   Timer,
   Bell,
+  AlertTriangle,
 } from 'lucide-react';
+import { SatinButton } from '../shared/Satin';
 
 function handleBackdropKey(e, onClose) {
   if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') {
@@ -45,6 +47,8 @@ export default function TabletActionModals({
   pickupCallSeat,
   printingSlip,
   handlePrintSeatSlip,
+  verifyTournamentPlayer,
+  verifyingEntryId = '',
   serviceOpen,
   setServiceOpen,
   serviceType,
@@ -74,6 +78,13 @@ export default function TabletActionModals({
           ? Math.max(0, Math.ceil((modalTimer.expiresAt - now) / 1000))
           : null;
         const modalExpired = Boolean(modalTimer && modalRem !== null && modalRem <= 0);
+        const modalPlayer = activeSeatModal.player || activeSeatModal;
+        const isTournPendingVerify = Boolean(
+          modalPlayer?.is_tournament_player
+          && (modalPlayer.pending_verification || modalPlayer.verified === false)
+        );
+        const modalEntryId = modalPlayer?.entry_id || modalPlayer?.id || '';
+        const isVerifying = Boolean(modalEntryId && verifyingEntryId === modalEntryId);
         return (
           <div style={{ position: 'fixed', inset: 0, zIndex: 42, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
             <div
@@ -107,7 +118,36 @@ export default function TabletActionModals({
                 </button>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+              {isTournPendingVerify && typeof verifyTournamentPlayer === 'function' && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 12,
+                    background: 'rgba(239,68,68,0.14)',
+                    border: '1px solid #EF4444',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 800, color: '#FCA5A5', textTransform: 'uppercase' }}>
+                    <AlertTriangle size={15} color="#EF4444" aria-hidden="true" />
+                    Pending Verification - Confirm Player Seated
+                  </div>
+                  <SatinButton
+                    variant="primary"
+                    size="md"
+                    disabled={preview || isVerifying}
+                    onClick={() => verifyTournamentPlayer(modalPlayer)}
+                    style={{ width: '100%', minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, fontWeight: 800 }}
+                  >
+                    {isVerifying ? <Loader2 size={17} className="animate-spin" /> : <CheckCircle2 size={17} />}
+                    {isVerifying ? 'Verifying...' : 'Verify Player Active'}
+                  </SatinButton>
+                </div>
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 8 }}>
                 {seatTimerPresets.map((preset) => (
                   <button
                     key={preset.kind}
@@ -209,15 +249,15 @@ export default function TabletActionModals({
             {data?.access === 'device' && (
               <div aria-live="polite">
                 {data.pairing_label && <p>Paired Tablet {data.pairing_label}</p>}
-                {data.floor_call && <p>Last Floor Call · {data.floor_call.status.replace('_', ' ')}</p>}
+                {data.floor_call && <p>Last Floor Call · {(data.floor_call.status || '').replaceAll('_', ' ')}</p>}
                 {data.recent_service_requests === null
                   ? 'Service Status Unavailable'
                   : data.recent_service_requests?.map((r) => (
-                    <div key={r.id}>{r.request_type} · {r.status.replace('_', ' ')} · {new Date(r.created_at).toLocaleTimeString()}</div>
+                    <div key={r.id}>{r.request_type} · {(r.status || '').replaceAll('_', ' ')} · {new Date(r.created_at).toLocaleTimeString()}</div>
                   ))}
               </div>
             )}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 8 }}>
               {[
                 { key: 'food', label: 'Food', Icon: UtensilsCrossed },
                 { key: 'drink', label: 'Drink', Icon: Coffee },

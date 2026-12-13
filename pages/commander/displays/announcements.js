@@ -18,7 +18,7 @@ import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/us
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import { busEmit } from '../../../src/engine/EventBus';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { getVenueId } from '../../../src/lib/commander/clientAuth';
+import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
@@ -156,6 +156,7 @@ export default function AnnouncementsDisplay() {
     title: '', message: '', priority: 'normal', type: 'general', expires_at: '', starts_at: '',
   });
   const [venueId, setVenueId] = useState(null);
+  const [venueName, setVenueName] = useState('');
   const [toast, setToast] = useState(null);
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'announcements' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
@@ -175,8 +176,10 @@ export default function AnnouncementsDisplay() {
 
   useEffect(() => {
     try {
-      const vid = router.query.venue_id || router.query.venue || getVenueId();
+      const s = getStaffData();
+      const vid = router.query.venue_id || router.query.venue || s?.venue_id || getVenueId();
       if (vid) setVenueId(vid);
+      if (s?.venue_name) setVenueName(s.venue_name);
     } catch { /* ignore */ }
   }, [router.query.venue_id, router.query.venue]);
 
@@ -854,7 +857,7 @@ export default function AnnouncementsDisplay() {
       </div>
       </TvOrientationFrame>
       <TvStaleNote label={tr(staleLabel)} />
-      <TvDimOverlay config={deviceConfig} />
+      <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
       <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
       <TvEmergencyOverlay venueId={venueId} />
 

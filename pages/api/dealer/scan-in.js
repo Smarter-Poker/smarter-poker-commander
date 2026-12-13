@@ -18,13 +18,17 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { lookupVenueMemberByScan } from '../../../src/lib/commander/memberQrLookup';
+import {
+  resolveTableTabletCaller,
+  denyWrongDeviceTable,
+  broadcastTableSync,
+} from '../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -49,12 +53,9 @@ export default async function handler(req, res) {
           return res.status(405).json({ success: false, error: 'Method Not Allowed' });
       }
 
-      // 2026-07-29 (decision A): dealer scan-in assigns a dealer to a table from
-      // the tablet, which already ships a signed x-staff-session header. Require
-      // it so a commander_dealer_rotations row can no longer be created from an
-      // anonymous request. guardStaff verifies the HMAC and sends 401 on failure.
-      const staff = await guardStaff(req, res);
-      if (!staff) return;
+      // Accept signed staff session OR table-locked paired device credential.
+      const caller = await resolveTableTabletCaller(req, res, getSupabase());
+      if (!caller.ok) return;
 
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const { qr_code, table_number, venue_id } = body;
@@ -69,13 +70,14 @@ export default async function handler(req, res) {
       // Fail-closed venue isolation before any DB read/write
       const resolvedVenueId = venue_id !== undefined && venue_id !== null && venue_id !== ''
           ? venue_id
-          : staff.venue_id;
-      if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Dealer Scan-In')) return;
+          : caller.venueId;
+      if (denyCrossVenue(res, { venue_id: caller.venueId }, { venue_id: resolvedVenueId }, 'Dealer Scan-In')) return;
 
       const tableNum = parseInt(table_number, 10);
       if (!Number.isInteger(tableNum) || tableNum < 1) {
           return res.status(400).json({ success: false, error: 'Table Number Must Be A Positive Integer' });
       }
+      if (denyWrongDeviceTable(res, caller, tableNum)) return;
 
       try {
           // Verify table exists at this venue
@@ -107,7 +109,7 @@ export default async function handler(req, res) {
           }
           const member = lookup.member;
 
-          if (denyCrossVenue(res, staff, member, 'Employee')) return;
+          if (denyCrossVenue(res, { venue_id: caller.venueId }, member, 'Employee')) return;
 
           // Verify this is an employee (dealer/staff), not a player
           if (member.member_type !== 'employee' && member.member_type !== 'admin') {
@@ -219,6 +221,12 @@ export default async function handler(req, res) {
                   updated_at: new Date().toISOString()
               })
               .eq('id', member.id), 'dealer/scan-in:commander_members.update');
+
+          broadcastTableSync({
+              venueId,
+              tableNumber: tableNum,
+              reason: 'dealer_scan_in',
+          });
 
           return res.status(200).json({
               success: true,

@@ -47,8 +47,11 @@ export function parseCardWedgeInput(rawInput) {
     }
   }
 
-  // 3. Explicit member prefix (MEM-..., CMD-..., SP-...)
-  if (/^(MEM|CMD|SP)[-_][A-Z0-9-]+$/i.test(raw)) {
+  // 3. Explicit member/staff prefix: preserve original case for case-sensitive QR tokens (CMD-, STAFF-, MBR-, SP-)
+  if (/^(CMD|STAFF|MBR|SP)[-_][A-Za-z0-9-]+$/i.test(raw)) {
+    return { valid: true, kind: 'member_code', value: raw, raw };
+  }
+  if (/^MEM[-_][A-Za-z0-9-]+$/i.test(raw)) {
     return { valid: true, kind: 'member_code', value: raw.toUpperCase(), raw };
   }
 

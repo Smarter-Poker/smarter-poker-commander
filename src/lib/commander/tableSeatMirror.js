@@ -151,7 +151,7 @@ export async function releaseGameSeatForTableSeat(supabase, { venueId, tableNumb
     .select('id')
     .eq('venue_id', venueId)
     .eq('table_id', tableId)
-    .in('status', ['running', 'breaking'])
+    .in('status', ['waiting', 'running', 'breaking'])
     .limit(5);
   if (gamesErr) return { released: 0, error: gamesErr };
 
@@ -198,7 +198,7 @@ async function findRunningGameForTable(supabase, venueId, tableNumber) {
     .select('id')
     .eq('venue_id', venueId)
     .eq('table_id', tableId)
-    .in('status', ['running', 'breaking'])
+    .in('status', ['waiting', 'running', 'breaking'])
     .limit(1);
   if (gamesErr) return { game: null, error: gamesErr };
   return { game: games?.[0] || null, error: null };

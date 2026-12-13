@@ -8,6 +8,7 @@ import fs from 'node:fs';
 
 const read = (p) => fs.readFileSync(p, 'utf8');
 const settings = read('pages/commander/settings.js');
+const settingsBilling = read('src/components/commander/settings/SettingsBillingPanel.jsx');
 const css = read('src/components/commander/settings/SettingsPage.module.css');
 const closeDay = read('pages/commander/close-day.js');
 const systemInfo = read('pages/commander/system-info.js');
@@ -24,7 +25,7 @@ describe('Settings is tabbed and every old section link still lands', () => {
     expect(pairs.length).toBe(9);
     for (const [anchor, tab] of pairs) {
       expect(tabIds).toContain(tab);
-      expect(settings).toContain(`id="${anchor}"`);
+      expect(`${settings}\n${settingsBilling}`).toContain(`id="${anchor}"`);
     }
   });
   it('renders one panel per tab and leaves the plan panel to owners', () => {
