@@ -38,17 +38,17 @@ BEGIN
     OR EXISTS(SELECT FROM commander_table_sessions WHERE venue_id=p_venue AND table_number=p_table AND seat_number=p_seat AND status IN ('active','paused','meal_break')) THEN
     RETURN '{"released":false,"reason":"occupancy_changed"}'::jsonb;
   END IF;
-  PERFORM id FROM commander_games WHERE venue_id=p_venue AND table_id=t.id AND status IN ('running','breaking') ORDER BY id FOR UPDATE;
+  PERFORM id FROM commander_games WHERE venue_id=p_venue AND table_id=t.id AND status IN ('waiting','running','breaking') ORDER BY id FOR UPDATE;
   PERFORM s.id FROM commander_seats s JOIN commander_games game ON game.id=s.game_id
-    WHERE game.venue_id=p_venue AND game.table_id=t.id AND game.status IN ('running','breaking') AND s.seat_number=p_seat FOR UPDATE OF s;
+    WHERE game.venue_id=p_venue AND game.table_id=t.id AND game.status IN ('waiting','running','breaking') AND s.seat_number=p_seat FOR UPDATE OF s;
   IF EXISTS(SELECT FROM commander_seats s JOIN commander_games game ON game.id=s.game_id
-    WHERE game.venue_id=p_venue AND game.table_id=t.id AND game.status IN ('running','breaking') AND s.seat_number=p_seat
+    WHERE game.venue_id=p_venue AND game.table_id=t.id AND game.status IN ('waiting','running','breaking') AND s.seat_number=p_seat
       AND s.status IN ('occupied','away') AND s.player_name IS DISTINCT FROM occupied.player_name) THEN
     RETURN '{"released":false,"reason":"mirror_changed"}'::jsonb;
   END IF;
   UPDATE commander_table_seats SET status='empty',player_name=NULL,member_id=NULL,seated_at=NULL,away_status=NULL,away_since=NULL,missed_blinds=0,vacancy_key=p_vacancy
     WHERE venue_id=p_venue AND table_number=p_table AND seat_number=p_seat;
-  FOR g IN SELECT id FROM commander_games WHERE venue_id=p_venue AND table_id=t.id AND status IN ('running','breaking') ORDER BY id LOOP
+  FOR g IN SELECT id FROM commander_games WHERE venue_id=p_venue AND table_id=t.id AND status IN ('waiting','running','breaking') ORDER BY id LOOP
     UPDATE commander_seats SET status='empty',player_id=NULL,player_name=NULL,buyin_amount=NULL,seated_at=NULL,away_since=NULL
       WHERE game_id=g.id AND seat_number=p_seat AND status IN ('occupied','away');
     UPDATE commander_games SET current_players=(SELECT count(*) FROM commander_seats WHERE game_id=g.id AND status IN ('occupied','away')) WHERE id=g.id;
