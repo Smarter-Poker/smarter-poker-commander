@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Scan `pages/api/**` for swallowed Supabase query errors:
+ * Scan `pages/api/**` and `src/lib/**` for swallowed Supabase query errors:
  *   1. Single-await destructurings like `const { data } = await supabase.from(...)`
+ *      or pre-built query variable awaits like `const q = supabase.from(...); const { data } = await q.overlaps(...).limit(1)`
  *      that do NOT extract `error` (or `err`).
  *   2. `Promise.all([...])` destructurings like `const [{ data: a }, { data: b }] = await Promise.all([...])`
  *      where a destructured element for a Supabase query omits `error`.
@@ -11,9 +12,9 @@
  * Used by `tests/unit/noSwallowedSupabaseError.law.test.js` to enforce a strict
  * ratchet (`scripts/ci/swallowed-supabase-error-ratchet.json`): historical debt
  * may only shrink, NEVER grow, and zero swallowed errors are permitted in the
- * critical auth/settings/probe paths.
+ * critical auth/settings/probe paths and `src/lib/**`.
  */
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -133,10 +134,17 @@ export function scanSwallowedSupabaseErrorsInSource(src) {
     const line = rawLines[i];
     const codeLine = codeLines[i] || '';
 
-    // Pattern 1: single-await `const { data ... } = await ...from/rpc(...)` without `error`
+    // Pattern 1: single-await `const { data ... } = await ...from/rpc(...)` without `error`,
+    // including pre-built query variables declared up to 6 lines earlier (`const q = sb.from(...); const { data } = await q.limit(1)`).
     if (/(?:const|let)\s*\{\s*(?:data|count)(?:\s*:\s*\w+)?(?:\s*,\s*(?:data|count)(?:\s*:\s*\w+)?)?\s*\}\s*=\s*await\b/.test(codeLine)) {
       const ctx = codeLines.slice(i, i + 6).join(' ');
-      if ((/\.from\(|\.rpc\(/.test(ctx)) && !/\berror\b/.test(codeLine)) {
+      const backCtx = codeLines.slice(Math.max(0, i - 6), i + 1).join(' ');
+      const awaitTail = codeLines.slice(i, i + 3).join(' ');
+      const isDirectQuery = /\.from\(|\.rpc\(/.test(ctx);
+      const isPrebuiltQuery =
+        /\.from\(|\.rpc\(/.test(backCtx) &&
+        /\.(?:overlaps|limit|maybeSingle|single)\(/.test(awaitTail);
+      if ((isDirectQuery || isPrebuiltQuery) && !/\berror\b/.test(codeLine)) {
         hits.push({ line: i + 1, kind: 'single', snippet: line.trim().slice(0, 90) });
       }
     }
@@ -169,8 +177,11 @@ export function scanSwallowedSupabaseErrorsInSource(src) {
 }
 
 export function scanSwallowedSupabaseErrors(rootDir = ROOT) {
-  const apiDir = join(rootDir, 'pages', 'api');
-  const files = walkApiFiles(apiDir).sort();
+  const scanDirs = [join(rootDir, 'pages', 'api'), join(rootDir, 'src', 'lib')];
+  const files = scanDirs
+    .filter((d) => existsSync(d))
+    .flatMap((d) => walkApiFiles(d))
+    .sort();
   const byFile = {};
   let total = 0;
 

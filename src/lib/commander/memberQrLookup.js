@@ -37,6 +37,35 @@ import {
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMBEDDED_VENUE_RE = /^(?:CMD|STAFF)-(\d{1,10})-/i;
 const SAFE_TOKEN_RE = /^[A-Za-z0-9._@+\-\s()]+$/;
+const REVOKED_QR_NOTE_RE = /\[REVOKED_QR:([^\]]+)\]/gi;
+
+/**
+ * Unified list of retired/revoked QR codes for a member, combining BOTH
+ * `previous_qr_codes` (card-actions.js) and `[REVOKED_QR:<code...>]` tags in
+ * `notes` (rotate-qr.js), case-insensitively deduplicated and excluding the
+ * member's active `qr_code`.
+ */
+export function extractRevokedQrCodesFromMember(member) {
+  if (!member || typeof member !== 'object') return [];
+  const seen = new Set();
+  const out = [];
+  const activeLower = String(member.qr_code || '').trim().toLowerCase();
+  const addCode = (raw) => {
+    const clean = String(raw || '').trim();
+    if (!clean) return;
+    const lower = clean.toLowerCase();
+    if (lower === activeLower || seen.has(lower)) return;
+    seen.add(lower);
+    out.push(clean);
+  };
+  if (Array.isArray(member.previous_qr_codes)) {
+    for (const code of member.previous_qr_codes) addCode(code);
+  }
+  for (const match of String(member.notes || '').matchAll(REVOKED_QR_NOTE_RE)) {
+    addCode(match[1]);
+  }
+  return out;
+}
 
 /** Escape SQL LIKE wildcards so ILIKE acts as case-insensitive exact equality. */
 export function escapeIlikeExact(value) {
@@ -185,12 +214,13 @@ export async function lookupVenueMemberByScan(
           token,
         };
       }
-      // Check whether the pass was minted against a recently revoked/rotated card QR
-      const revokedMatches = [...String(mobileMember.notes || '').matchAll(/\[REVOKED_QR:([^\]]+)\]/gi)];
-      const matchedRevoked = revokedMatches.some((m) =>
+      // Check whether the pass was minted against ANY retired/revoked card QR
+      // (both `previous_qr_codes` from card-actions and `[REVOKED_QR:...]` notes from rotate-qr).
+      const revokedCodes = extractRevokedQrCodesFromMember(mobileMember);
+      const matchedRevoked = revokedCodes.some((code) =>
         verifyMobilePassToken(token, {
           expectedVenueId: venueId,
-          cardQrCode: m[1],
+          cardQrCode: code,
         }).ok
       );
       if (matchedRevoked) {
@@ -207,7 +237,7 @@ export async function lookupVenueMemberByScan(
       }
       // Backwards compatibility only when member has never rotated their card and a
       // pass was minted before cardQrCode binding rolled out
-      if (revokedMatches.length === 0 && mobileMember.qr_code) {
+      if (revokedCodes.length === 0 && Number(mobileMember.card_version || 1) <= 1 && mobileMember.qr_code) {
         const legacyVerify = verifyMobilePassToken(token, { expectedVenueId: venueId, cardQrCode: '' });
         if (legacyVerify.ok) {
           return { ok: true, member: mobileMember, token, auth_kind: 'mobile_pass_v2' };
@@ -332,14 +362,27 @@ export async function lookupVenueMemberByScan(
 
   // 4b. Retired / rotated lost-card detection within THIS club (zero cross-venue leak)
   if (!member && !token.includes('*') && token.length >= 4) {
-    try {
-      const variants = [...new Set([token, token.toUpperCase(), token.toLowerCase()])];
-      const q = supabase
-        .from('commander_members')
-        .select('id, venue_id, card_version, previous_qr_codes')
-        .eq('venue_id', venueId);
-      if (typeof q?.overlaps === 'function') {
-        const { data: retired } = await q.overlaps('previous_qr_codes', variants).limit(1);
+    const variants = [...new Set([token, token.toUpperCase(), token.toLowerCase()])];
+    const q = supabase
+      .from('commander_members')
+      .select('id, venue_id, card_version, previous_qr_codes')
+      .eq('venue_id', venueId);
+    if (typeof q?.overlaps === 'function') {
+      const { data: retired, error: retiredErr } = await q.overlaps('previous_qr_codes', variants).limit(1);
+      if (retiredErr) {
+        // Tolerate ONLY Postgres 42703 when pre-migration tables lack previous_qr_codes;
+        // fail closed on any genuine DB outage so retired cards are never treated as 404.
+        if (String(retiredErr.code || '') !== '42703') {
+          console.warn('[memberQrLookup] Retired-card lookup failed:', retiredErr.message || retiredErr);
+          return {
+            ok: false,
+            status: 503,
+            code: 'CARD_VERIFICATION_UNAVAILABLE',
+            error: 'Could Not Verify Card Status. Please Try Again.',
+            token,
+          };
+        }
+      } else {
         const replaced = retired?.[0];
         if (replaced && String(replaced.venue_id) === String(venueId)) {
           const ver = Number(replaced.card_version) || 2;
@@ -353,42 +396,59 @@ export async function lookupVenueMemberByScan(
           };
         }
       }
-    } catch { /* non-fatal on mocks or pre-migration tables: fall through */ }
+    }
   }
 
   // 4c. Legacy notes-tag Lost / Replaced Card Revocation Detection (within active club)
   if (!member && !token.includes('*') && token.length >= 6) {
-    try {
-      const { data: revokedRows } = await supabase
-        .from('commander_members')
-        .select('id, first_name, last_name')
-        .eq('venue_id', venueId)
-        .ilike('notes', `%[REVOKED_QR:${exactPattern}]%`)
-        .limit(1);
-      if (revokedRows?.length > 0) {
-        const revName = `${revokedRows[0].first_name || ''} ${revokedRows[0].last_name || ''}`.trim();
-        return {
-          ok: false,
-          status: 403,
-          code: 'CARD_REVOKED',
-          error: revName
-            ? `Revoked / Lost Card For ${revName}. Ask Member For Their Replacement Card.`
-            : 'This Card Was Replaced Or Revoked. Ask Member For Their Current Card.',
-          token,
-        };
-      }
-    } catch { /* non-fatal: fall through to cross-club / 404 */ }
+    const { data: revokedRows, error: revokedErr } = await supabase
+      .from('commander_members')
+      .select('id, first_name, last_name')
+      .eq('venue_id', venueId)
+      .ilike('notes', `%[REVOKED_QR:${exactPattern}]%`)
+      .limit(1);
+    if (revokedErr) {
+      console.warn('[memberQrLookup] Revoked-card notes lookup failed:', revokedErr.message || revokedErr);
+      return {
+        ok: false,
+        status: 503,
+        code: 'CARD_VERIFICATION_UNAVAILABLE',
+        error: 'Could Not Verify Card Status. Please Try Again.',
+        token,
+      };
+    }
+    if (revokedRows?.length > 0) {
+      const revName = `${revokedRows[0].first_name || ''} ${revokedRows[0].last_name || ''}`.trim();
+      return {
+        ok: false,
+        status: 403,
+        code: 'CARD_REVOKED',
+        error: revName
+          ? `Revoked / Lost Card For ${revName}. Ask Member For Their Replacement Card.`
+          : 'This Card Was Replaced Or Revoked. Ask Member For Their Current Card.',
+        token,
+      };
+    }
   }
 
   // 5. Cross-club card detection (zero PII leaked: reads only venue_id)
   if (!member && detectOtherClubQr && !token.includes('*') && token.length >= 4) {
-    try {
-      const { data: otherClub } = await supabase
-        .from('commander_members')
-        .select('venue_id')
-        .ilike('qr_code', exactPattern)
-        .neq('venue_id', venueId)
-        .limit(1);
+    const otherQuery = supabase
+      .from('commander_members')
+      .select('venue_id')
+      .ilike('qr_code', exactPattern);
+    if (typeof otherQuery?.neq === 'function') {
+      const { data: otherClub, error: otherClubErr } = await otherQuery.neq('venue_id', venueId).limit(1);
+      if (otherClubErr) {
+        console.warn('[memberQrLookup] Cross-club card lookup failed:', otherClubErr.message || otherClubErr);
+        return {
+          ok: false,
+          status: 503,
+          code: 'CARD_VERIFICATION_UNAVAILABLE',
+          error: 'Could Not Verify Card Status. Please Try Again.',
+          token,
+        };
+      }
       if (otherClub?.[0] && String(otherClub[0].venue_id) !== String(venueId)) {
         return {
           ok: false,
@@ -398,7 +458,7 @@ export async function lookupVenueMemberByScan(
           token,
         };
       }
-    } catch { /* non-fatal: fall through to 404 */ }
+    }
   }
 
   if (!member) {
@@ -419,7 +479,9 @@ export async function checkMemberScanEligibility(supabase, { member, venueId }) 
     return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Member Not Found' };
   }
 
-  if (isPendingKioskMembership(member)) return { ok: false, status: 403, code: 'MEMBERSHIP_PAYMENT_REQUIRED', error: 'Please Pay For Your Membership At The Desk Before Playing' };
+  // Evaluate regulatory & compliance refusals BEFORE payment status so banned,
+  // suspended, or self-excluded accounts (including pending-payment signups)
+  // always receive the authoritative compliance block and fail closed on DB outage.
   const status = String(member.membership_status || '').toLowerCase();
   if (status === 'banned') {
     return {
@@ -488,11 +550,10 @@ export async function checkMemberScanEligibility(supabase, { member, venueId }) 
       }
       const exclusions = results.flatMap((r) => (Array.isArray(r?.data) ? r.data : []));
       const nowMs = Date.now();
-      const activeExclusion = exclusions.find((row) => {
-        const scope = String(row?.scope || '').trim().toLowerCase();
-        const applies = scope === 'global' || scope === 'all' || exclusionAppliesToVenue(row, venueId);
-        return applies && evaluateMemberExclusionRecord({ exclusionRow: row, nowMs }).excluded;
-      });
+      const activeExclusion = exclusions.find((row) => (
+        exclusionAppliesToVenue(row, venueId)
+          && evaluateMemberExclusionRecord({ exclusionRow: row, nowMs }).excluded
+      ));
       if (activeExclusion) {
         return {
           ok: false,
@@ -510,6 +571,15 @@ export async function checkMemberScanEligibility(supabase, { member, venueId }) 
       status: 503,
       code: 'EXCLUSION_CHECK_UNAVAILABLE',
       error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+    };
+  }
+
+  if (isPendingKioskMembership(member)) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'MEMBERSHIP_PAYMENT_REQUIRED',
+      error: 'Please Pay For Your Membership At The Desk Before Playing',
     };
   }
 

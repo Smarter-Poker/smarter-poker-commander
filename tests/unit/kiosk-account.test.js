@@ -92,14 +92,20 @@ describe('card-scoped kiosk account', () => {
     expect(response.body.data.member).toMatchObject({ membership_active: true, membership_status: 'active', membership_payment_required: false });
     expect(harness.db.tables.commander_members[0].membership_active).toBe(false);
   });
-  it('distinguishes expired, pending-payment and banned membership displays', async () => {
+  it('distinguishes expired and pending-payment displays and blocks banned members with 403', async () => {
     const row = harness.db.tables.commander_members[0];
     Object.assign(row, { membership_active: false, membership_status: 'active', membership_expires: '2000-01-01T00:00:00Z' });
     expect((await post()).body.data.member).toMatchObject({ membership_active: false, membership_status: 'expired', membership_payment_required: false });
     Object.assign(row, { membership_status: 'expired', membership_expires: null });
     expect((await post()).body.data.member.membership_payment_required).toBe(true);
     Object.assign(row, { membership_status: 'banned' });
-    expect((await post()).body.data.member).toMatchObject({ membership_status: 'banned', membership_payment_required: false });
+    const bannedRead = await post();
+    expect(bannedRead.statusCode).toBe(403);
+    expect(bannedRead.body.code).toBe('MEMBER_BANNED');
+    expect(bannedRead.body.data).toBeUndefined();
+    const bannedUpdate = await post({ action: 'update', profile });
+    expect(bannedUpdate.statusCode).toBe(403);
+    expect(bannedUpdate.body.code).toBe('MEMBER_BANNED');
   });
   it('refuses balance, status and privilege injection', async () => {
     for (const key of ['comp_balance','time_balance_minutes','membership_active','membership_status','notes','venue_id','user_id']) expect((await post({ action: 'update', profile: { ...profile, [key]: 10000 } })).statusCode).toBe(400);

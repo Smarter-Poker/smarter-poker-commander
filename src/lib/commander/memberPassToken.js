@@ -21,7 +21,12 @@ const MAX_TOKEN_LENGTH = 512;
 const B64URL_RE = /^[A-Za-z0-9_-]+$/;
 
 function signingKey() {
-  return deriveSessionSubkey(MEMBER_PASS_SUBKEY_LABEL);
+  try {
+    return deriveSessionSubkey(MEMBER_PASS_SUBKEY_LABEL) || null;
+  } catch (err) {
+    console.warn('[memberPassToken] signing key unavailable:', err?.message || err);
+    return null;
+  }
 }
 
 function normalizeVenueId(venueId) {
@@ -71,7 +76,7 @@ export function verifyMemberPassToken(rawToken) {
 
   const key = signingKey();
   if (!key) {
-    return { valid: false, error: 'Pass Verification Unavailable' };
+    return { valid: false, reason: 'signing_unavailable', error: 'Pass Verification Unavailable' };
   }
 
   const expectedSig = crypto
