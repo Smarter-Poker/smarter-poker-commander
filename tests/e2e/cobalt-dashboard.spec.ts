@@ -7,7 +7,7 @@
  * has the client shape only; its signature is deliberately invalid on a server.
  * No real account, credential, venue, or financial operation is used.
  *
- * The inventory checks the 62 launcher destinations. Tables owns the contextual Must-Move entry.
+ * The inventory checks the 61 launcher destinations. Tables owns the contextual Must-Move entry.
  * Destination tests exercise real rendered controls up to Next's push boundary;
  * category/query/history tests use the real local router. This proves dashboard
  * wiring and role presentation, not destination-page or backend authorization.
@@ -34,7 +34,6 @@ const EXPECTED_CARDS: readonly Card[] = [
       ['Tournament Templates', '/commander/tournament-settings'],
       ['Tournament Clocks', '/commander/displays?filter=clock'],
       ['Leagues', '/commander/leagues'],
-      ['Clock Setup', '/commander/clock-setup'],
       ['Free Rolls', '/commander/leagues?tab=freerolls'],
       ['Tournament Calendar', '/commander/tournament-maintenance'],
       ['Tournament Director', '/commander/tournament-controls'],
@@ -489,11 +488,11 @@ for (const viewport of [
   });
 }
 
-test('all 62 launcher tools are reachable through their category dialogs', async ({ page, dashboard }) => {
+test('all 61 launcher tools are reachable through their category dialogs', async ({ page, dashboard }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await dashboard.open();
   await recordNavigation(page);
-  expect(EXPECTED_CARDS.reduce((count, card) => count + card.features.length, 0)).toBe(62);
+  expect(EXPECTED_CARDS.reduce((count, card) => count + card.features.length, 0)).toBe(61);
   for (const card of EXPECTED_CARDS) {
     await test.step(`${card.title}: all ${card.features.length} destinations`, async () => {
       await roomTrigger(page, card.title).click();

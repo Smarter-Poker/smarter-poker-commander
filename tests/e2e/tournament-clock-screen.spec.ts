@@ -133,6 +133,7 @@ test('director controls share the right header column without moving the venue o
 test('a selected event and saved preset render the level and scheduled break without clock writes', async ({ page, context, baseURL }) => {
   const { writes } = await screens(context, baseURL);
   await page.goto('/commander/clock-setup');
+  await expect(page).toHaveURL(/\/commander\/displays\?filter=clock$/);
   const panel = page.getByRole('region', { name: 'Clock Preview' });
   await panel.getByRole('combobox', {name:'Event', exact:true}).selectOption(b);
   for (const scene of ['level','break']) {
@@ -500,6 +501,33 @@ test('reference clock shows the approved sample with ten readable payout places'
   await page.screenshot({path:(process.env.CLOCK_MATERIAL_SHOTS || 'test-results')+'/clock-reference-sample.png'});
 });
 
+test('clock gallery and editor preview both scenes without writing the event or preset', async ({page,context,baseURL}) => {
+  const {writes} = await screens(context,baseURL);
+  await page.setViewportSize({width:850,height:1100});
+  await page.goto('/commander/displays?filter=clock');
+  const gallery = page.getByRole('region', {name:'Preset Gallery'});
+  await expect(gallery.locator('img[src$="/displays-filter-clock.webp"]')).toHaveCount(6);
+  await expect(page.locator('[data-header-art="training-goals"]')).toBeVisible();
+  await gallery.getByRole('button',{name:'Royal Blue'}).click();
+  await gallery.getByRole('button',{name:'Preview Clock'}).click();
+  await expect(gallery.locator('[data-clock-board="premium"]')).toBeVisible();
+  await gallery.getByRole('button',{name:'Break',exact:true}).click();
+  await expect(gallery.getByText('BREAK',{exact:true})).toBeVisible();
+  await gallery.getByRole('button',{name:'Customize Preset'}).click();
+  const editor = page.getByRole('region',{name:'Preset Editor'});
+  await expect(editor.getByLabel('Preset Name')).toHaveValue('Royal Blue');
+  await editor.getByRole('button',{name:'Blind Level'}).click();
+  await expect(editor.getByRole('timer')).toHaveText('15:00');
+  await editor.getByLabel('Preset Name').fill('Draft Only');
+  await editor.getByRole('button',{name:'Reset',exact:true}).click();
+  await expect(editor.getByLabel('Preset Name')).toHaveValue('Royal Blue');
+  await editor.getByRole('button',{name:'Gallery',exact:true}).click();
+  await expect(gallery.getByRole('button',{name:'Royal Blue'})).toHaveAttribute('aria-pressed','true');
+  await expect(page.getByRole('region',{name:'Paired Clock Screens'})).toBeVisible();
+  expect(await page.locator('#display-clocks').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  expect(writes.filter(path => path === '/clock-presets' || path.endsWith('/clock'))).toEqual([]);
+});
+
 test('Displays colors persist through the existing preset API and are used by the clock', async ({page,context,baseURL}) => {
   const {state,writes}=await screens(context,baseURL);
   const openClocks = await Promise.all([context.newPage(), context.newPage()]);
@@ -511,12 +539,19 @@ test('Displays colors persist through the existing preset API and are used by th
     await clock.clock.pauseAt(new Date(Date.now()+1000));
   }
   await page.goto('/commander/displays?filter=clock');
-  const editor=page.getByRole('region',{name:'Clock Colors'});
-  await expect(editor.getByLabel('Saved Clock Theme')).toHaveValue('navy');
+  const editor=page.getByRole('region',{name:'Preset Editor'});
+  const editSaved = async () => {
+    const gallery=page.getByRole('region',{name:'Preset Gallery'});
+    await gallery.getByRole('button',{name:/My Presets/}).click();
+    await gallery.getByRole('button',{name:'Screen Theme',exact:true}).click();
+    await gallery.getByRole('button',{name:'Customize Preset'}).click();
+    await expect(editor.getByLabel('Preset Name')).toHaveValue('Screen Theme');
+  };
+  await editSaved();
   await editor.getByRole('button',{name:'Background: Deep Red',exact:true}).click();
   await editor.getByRole('button',{name:'Accent And Level Info: Red',exact:true}).click();
-  await editor.getByRole('button',{name:'Save Clock Colors',exact:true}).click();
-  await expect(editor.getByRole('status')).toHaveText('Clock Colors Saved.');
+  await editor.getByRole('button',{name:'Save Preset',exact:true}).click();
+  await expect(page.getByText('Preset Saved.',{exact:true})).toBeVisible();
   expect(state.presetTheme.background).toBe('#2A0A0A');
   expect(state.presetTheme.accent).toBe('#EF4444');
   expect(writes.filter(p=>p==='/clock-presets')).toHaveLength(1);
@@ -529,6 +564,7 @@ test('Displays colors persist through the existing preset API and are used by th
     await clock.close();
   }
   await page.reload();
+  await editSaved();
   await expect(editor.getByRole('button',{name:'Background: Deep Red',exact:true})).toHaveAttribute('aria-pressed','true');
   await page.goto('/commander/tournaments/'+a+'/clock-display');
   await expect(page.locator('[data-clock-board="premium"]')).toBeVisible();
