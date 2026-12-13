@@ -42,6 +42,26 @@ export const UNIFIED_ANOMALY_SIGNALS = Object.freeze([
   'rapid_high_value_adjustments',
 ]);
 
+export const PROMO_FRAUD_ANOMALY_SIGNALS = Object.freeze([
+  'promo_threshold_structuring',
+  'jackpot_manual_adjustment',
+  'rapid_repeat_high_hand',
+  'comp_print_then_void',
+]);
+
+export const ALL_ANOMALY_SIGNALS = Object.freeze([
+  ...UNIFIED_ANOMALY_SIGNALS,
+  ...PROMO_FRAUD_ANOMALY_SIGNALS,
+]);
+
+export const PROMO_STRUCTURING_CUTOFF_USD = 600;
+export const PROMO_STRUCTURING_MIN_ITEM_USD = 300;
+export const JACKPOT_MANUAL_ADJUSTMENT_MIN_CENTS = 10000;
+export const RAPID_HIGH_HAND_COUNT_HIGH = 3;
+export const RAPID_HIGH_HAND_WINDOW_MS = 6 * 60 * 60 * 1000;
+export const COMP_PRINT_THEN_VOID_COUNT_HIGH = 2;
+export const COMP_PRINT_THEN_VOID_WINDOW_MS = 15 * 60 * 1000;
+
 export const VOID_SPIKE_COUNT_HIGH = 3;
 export const VOID_SPIKE_COUNT_CRITICAL = 5;
 export const VOID_SPIKE_USD_HIGH = 1000;
@@ -143,12 +163,44 @@ function resolveActor(row) {
   return text || 'Unknown Staff';
 }
 
+const GENERIC_PLAYER_NAMES = new Set([
+  '',
+  'player',
+  'unknown',
+  'unknown player',
+  'walk-in',
+  'walk in',
+  'guest',
+  'anonymous',
+  'winner',
+]);
+
+function resolvePlayerIdentity(row) {
+  if (!row || typeof row !== 'object') return null;
+  const rawId = row.player_id ?? row.member_id ?? null;
+  const cleanId = rawId !== null && rawId !== undefined ? String(rawId).trim() : '';
+  const cleanName = String(row.player_name || '').trim();
+  if (cleanId) {
+    return {
+      key: `id:${cleanId}`,
+      label: cleanName || `Player ${cleanId.slice(0, 8)}`,
+    };
+  }
+  if (cleanName && !GENERIC_PLAYER_NAMES.has(cleanName.toLowerCase())) {
+    return {
+      key: `name:${cleanName.toLowerCase()}`,
+      label: cleanName,
+    };
+  }
+  return null;
+}
+
 function inWindow(ms, nowMs, windowMs) {
   return Number.isFinite(ms) && ms >= nowMs - windowMs && ms <= nowMs + 5 * 60 * 1000;
 }
 
 /**
- * Pure deterministic unified 8-signal floor & cage anomaly detector.
+ * Pure deterministic unified floor, cage, promo & jackpot anomaly detector.
  *
  * Returns `{ risk_score, risk_level, anomaly_count, anomalies, evaluated_counts }`.
  * Every anomaly carries both `category` and canonical `alert_key` so deep-links
@@ -163,6 +215,9 @@ export function detectUnifiedAnomalies({
   timeSessions = [],
   cageDrawerDiffs = [],
   timeClockEntries = [],
+  promotionAwards = [],
+  highHands = [],
+  jackpotLedger = [],
   timeZone = DEFAULT_TIME_ZONE,
   // Comp spikes are totalled per business day, the venue's rollover hour
   // included (r3 sweep 2026-12-11; was calendar midnight).
@@ -183,6 +238,9 @@ export function detectUnifiedAnomalies({
   const safeSessions = Array.isArray(timeSessions) ? timeSessions.filter(Boolean) : [];
   const safeDiffs = Array.isArray(cageDrawerDiffs) ? cageDrawerDiffs.filter(Boolean) : [];
   const safeClock = Array.isArray(timeClockEntries) ? timeClockEntries.filter(Boolean) : [];
+  const safeAwards = Array.isArray(promotionAwards) ? promotionAwards.filter(Boolean) : [];
+  const safeHighHands = Array.isArray(highHands) ? highHands.filter(Boolean) : [];
+  const safeJackpotLedger = Array.isArray(jackpotLedger) ? jackpotLedger.filter(Boolean) : [];
   const normThresholds = normalizeDualApprovalThresholds(thresholds);
   const effectiveTimeZone = timeZone || DEFAULT_TIME_ZONE;
 
@@ -860,6 +918,384 @@ export function detectUnifiedAnomalies({
     }
   }
 
+  // ── 9. Promo & High-Hand Threshold Structuring (2+ sub-$600 payouts to same player on same business day summing >= $600) ──
+  const linkedHighHandIds = new Set();
+  for (const award of safeAwards) {
+    if (String(award.status || '').trim().toLowerCase() !== 'paid') continue;
+    const metaHhId = award?.metadata && typeof award.metadata === 'object' ? award.metadata.high_hand_id : null;
+    if (metaHhId !== null && metaHhId !== undefined && String(metaHhId).trim()) {
+      linkedHighHandIds.add(String(metaHhId).trim());
+    }
+    const noteMatch = /High Hand ID (\S+)/i.exec(String(award?.notes || ''));
+    if (noteMatch && noteMatch[1]) {
+      linkedHighHandIds.add(noteMatch[1].replace(/[.,;)]+$/, ''));
+    }
+  }
+
+  const structuringBuckets = new Map();
+  const addStructuringEvent = (identity, amt, ts, ms) => {
+    if (!identity) return;
+    if (amt < PROMO_STRUCTURING_MIN_ITEM_USD || amt >= PROMO_STRUCTURING_CUTOFF_USD) return;
+    if (enforceRecentWindow && !inWindow(ms, nowMs, DAY_MS)) return;
+    const dayKey = businessDateKey(ts, effectiveTimeZone, rolloverHour) || 'current_day';
+    const bucketKey = `${identity.key}|${dayKey}`;
+    const existing = structuringBuckets.get(bucketKey) || {
+      playerKey: identity.key,
+      playerLabel: identity.label,
+      dayKey,
+      items: [],
+    };
+    existing.items.push({ amt, ts, ms });
+    structuringBuckets.set(bucketKey, existing);
+  };
+
+  for (const award of safeAwards) {
+    if (String(award.status || '').trim().toLowerCase() !== 'paid') continue;
+    const amt = roundMoney(Math.max(0, Number(award.prize_value ?? award.amount) || 0));
+    const ts = award.paid_at || award.updated_at || award.created_at || fallbackDetectedAt;
+    const ms = parseMs(ts, nowMs);
+    addStructuringEvent(resolvePlayerIdentity(award), amt, ts, ms);
+  }
+
+  for (const hand of safeHighHands) {
+    if (String(hand.status || '').trim().toLowerCase() !== 'paid') continue;
+    if (hand.id !== undefined && hand.id !== null && linkedHighHandIds.has(String(hand.id))) continue;
+    const amt = roundMoney(Math.max(0, Number(hand.prize_amount ?? hand.amount) || 0));
+    const ts = hand.paid_at || hand.updated_at || hand.created_at || fallbackDetectedAt;
+    const ms = parseMs(ts, nowMs);
+    addStructuringEvent(resolvePlayerIdentity(hand), amt, ts, ms);
+  }
+
+  for (const [bucketKey, bucket] of structuringBuckets.entries()) {
+    if (bucket.items.length < 2) continue;
+    const totalUsd = roundMoney(bucket.items.reduce((s, e) => s + e.amt, 0));
+    if (totalUsd < PROMO_STRUCTURING_CUTOFF_USD) continue;
+    const sortedItems = [...bucket.items].sort((a, b) => a.ms - b.ms);
+    const latestIso = sortedItems[sortedItems.length - 1]?.ts || fallbackDetectedAt;
+    const isCritical = totalUsd >= PROMO_STRUCTURING_CUTOFF_USD * 2 || bucket.items.length >= 3;
+    anomalies.push({
+      id: `promo_threshold_structuring:${bucketKey}`,
+      alert_key: 'promo_threshold_structuring',
+      severity: isCritical ? 'critical' : 'warning',
+      category: 'promo_threshold_structuring',
+      title: 'Promotional Payout Threshold Structuring',
+      detail: `${bucket.playerLabel} Received ${bucket.items.length} Sub-Threshold Payouts On ${bucket.dayKey} Totaling ${formatUsd(totalUsd)} (Each Below $600 Cutoff).`,
+      recommended_action: 'Audit Split Promotion Payouts For Dual-Custody Sign-Off And W-2G Compliance',
+      detected_at: latestIso,
+      metrics: {
+        player_name: bucket.playerLabel,
+        business_date: bucket.dayKey,
+        payout_count: bucket.items.length,
+        total_usd: totalUsd,
+        cutoff_usd: PROMO_STRUCTURING_CUTOFF_USD,
+      },
+    });
+  }
+
+  // ── 10. Manual Jackpot Pool Adjustments (abs(amount_cents) >= 10000 OR 2+ adjustments in 24h) ──
+  const jackpotAdjustments = [];
+  for (const row of safeJackpotLedger) {
+    const entryType = String(row.entry_type || '').trim().toLowerCase();
+    if (entryType !== 'adjustment' && entryType !== 'adjust') continue;
+    const rawCents = row.amount_cents !== undefined && row.amount_cents !== null
+      ? Math.round(Number(row.amount_cents))
+      : Math.round((Number(row.amount) || 0) * 100);
+    const absCents = Math.abs(Number.isFinite(rawCents) ? rawCents : 0);
+    if (absCents === 0) continue;
+    const ts = row.created_at || fallbackDetectedAt;
+    const ms = parseMs(ts, nowMs);
+    if (enforceRecentWindow && !inWindow(ms, nowMs, DAY_MS)) continue;
+    jackpotAdjustments.push({
+      ms: Number.isFinite(ms) ? ms : nowMs,
+      iso: ts,
+      absCents,
+      signedCents: rawCents,
+      poolKey: String(row.pool_key || 'jackpot_pool'),
+      actor: String(row.created_by || 'Manager').trim() || 'Manager',
+    });
+  }
+
+  if (jackpotAdjustments.length > 0) {
+    const sortedAdj = [...jackpotAdjustments].sort((a, b) => a.ms - b.ms);
+    let peak24hCount = 0;
+    for (let i = 0; i < sortedAdj.length; i += 1) {
+      let j = i;
+      while (j < sortedAdj.length && (sortedAdj[j].ms - sortedAdj[i].ms) <= DAY_MS) {
+        j += 1;
+      }
+      if (j - i > peak24hCount) peak24hCount = j - i;
+    }
+    const largeAdjustments = sortedAdj.filter((e) => e.absCents >= JACKPOT_MANUAL_ADJUSTMENT_MIN_CENTS);
+    if (largeAdjustments.length >= 1 || peak24hCount >= 2) {
+      const totalAbsCents = sortedAdj.reduce((s, e) => s + e.absCents, 0);
+      const maxAbsCents = sortedAdj.reduce((m, e) => Math.max(m, e.absCents), 0);
+      const totalAbsUsd = roundMoney(totalAbsCents / 100);
+      const maxAbsUsd = roundMoney(maxAbsCents / 100);
+      const latestIso = sortedAdj[sortedAdj.length - 1]?.iso || fallbackDetectedAt;
+      const isCritical = maxAbsCents >= 50000 || totalAbsCents >= 100000 || peak24hCount >= 3;
+      anomalies.push({
+        id: 'jackpot_manual_adjustment',
+        alert_key: 'jackpot_manual_adjustment',
+        severity: isCritical ? 'critical' : 'warning',
+        category: 'jackpot_manual_adjustment',
+        title: 'Manual Jackpot Pool Adjustment',
+        detail: `${sortedAdj.length} Manual Jackpot Ledger Adjustment${sortedAdj.length === 1 ? '' : 's'} Flagged Totaling ${formatUsd(totalAbsUsd)} (Peak Single Adjustment ${formatUsd(maxAbsUsd)}).`,
+        recommended_action: 'Require Owner Review Of Jackpot Ledger Adjustments And Dual-Custody Justification',
+        detected_at: latestIso,
+        metrics: {
+          adjustment_count: sortedAdj.length,
+          large_adjustment_count: largeAdjustments.length,
+          peak_24h_count: peak24hCount,
+          total_abs_cents: totalAbsCents,
+          max_abs_cents: maxAbsCents,
+          total_abs_usd: totalAbsUsd,
+          max_abs_usd: maxAbsUsd,
+        },
+      });
+    }
+  }
+
+  // ── 11. Rapid Repeat High-Hand Payout (same player OR same table winning 3+ paid high hands within 6h) ──
+  const paidHandsForRepeat = [];
+  for (let idx = 0; idx < safeHighHands.length; idx += 1) {
+    const hand = safeHighHands[idx];
+    if (String(hand.status || '').trim().toLowerCase() !== 'paid') continue;
+    const ts = hand.paid_at || hand.updated_at || hand.created_at || fallbackDetectedAt;
+    const ms = parseMs(ts, NaN);
+    if (!Number.isFinite(ms)) continue;
+    if (enforceRecentWindow && !inWindow(ms, nowMs, DAY_MS)) continue;
+    const identity = resolvePlayerIdentity(hand);
+    const rawTable = hand.table_number !== null && hand.table_number !== undefined && String(hand.table_number).trim() !== ''
+      ? String(hand.table_number).trim()
+      : (hand.table_id ? String(hand.table_id).trim() : '');
+    paidHandsForRepeat.push({
+      uid: hand.id !== undefined && hand.id !== null ? String(hand.id) : `hh-idx-${idx}`,
+      ms,
+      iso: ts,
+      amount: roundMoney(Math.max(0, Number(hand.prize_amount ?? hand.amount) || 0)),
+      playerKey: identity?.key || null,
+      playerLabel: identity?.label || null,
+      tableKey: rawTable ? `table:${rawTable}` : null,
+      tableLabel: rawTable ? `Table ${rawTable}` : null,
+    });
+  }
+
+  const findBest6hWindow = (list) => {
+    const sorted = [...list].sort((a, b) => a.ms - b.ms);
+    let best = [];
+    let bestSum = 0;
+    for (let i = 0; i < sorted.length; i += 1) {
+      const win = [];
+      let sum = 0;
+      for (let j = i; j < sorted.length && (sorted[j].ms - sorted[i].ms) <= RAPID_HIGH_HAND_WINDOW_MS; j += 1) {
+        win.push(sorted[j]);
+        sum += sorted[j].amount;
+      }
+      if (win.length > best.length || (win.length === best.length && sum > bestSum)) {
+        best = win;
+        bestSum = roundMoney(sum);
+      }
+    }
+    return { best, bestSum };
+  };
+
+  const handsByPlayer = new Map();
+  const handsByTable = new Map();
+  for (const h of paidHandsForRepeat) {
+    if (h.playerKey) {
+      if (!handsByPlayer.has(h.playerKey)) handsByPlayer.set(h.playerKey, []);
+      handsByPlayer.get(h.playerKey).push(h);
+    }
+    if (h.tableKey) {
+      if (!handsByTable.has(h.tableKey)) handsByTable.set(h.tableKey, []);
+      handsByTable.get(h.tableKey).push(h);
+    }
+  }
+
+  const emittedRepeatSignatures = new Set();
+  for (const [playerKey, list] of handsByPlayer.entries()) {
+    const { best, bestSum } = findBest6hWindow(list);
+    if (best.length < RAPID_HIGH_HAND_COUNT_HIGH) continue;
+    const sig = best.map((h) => h.uid).sort().join('|');
+    emittedRepeatSignatures.add(sig);
+    const sameTable = best.every((h) => h.tableLabel && h.tableLabel === best[0].tableLabel) ? best[0].tableLabel : null;
+    const playerLabel = best[0].playerLabel || 'Player';
+    const latestIso = best[best.length - 1]?.iso || fallbackDetectedAt;
+    const isCritical = best.length >= 4 || bestSum >= 1500;
+    anomalies.push({
+      id: `rapid_repeat_high_hand:player:${playerKey}`,
+      alert_key: 'rapid_repeat_high_hand',
+      severity: isCritical ? 'critical' : 'warning',
+      category: 'rapid_repeat_high_hand',
+      title: 'Rapid Repeat High-Hand Payouts',
+      detail: `${playerLabel}${sameTable ? ` At ${sameTable}` : ''} Won ${best.length} Paid High Hands Within 6 Hours Totaling ${formatUsd(bestSum)}.`,
+      recommended_action: 'Inspect Table Surveillance, Felt Proof Photos, And Dealer Rotation History',
+      detected_at: latestIso,
+      metrics: {
+        scope: sameTable ? 'player_and_table' : 'player',
+        player_name: playerLabel,
+        table_label: sameTable,
+        count_6h: best.length,
+        total_usd: bestSum,
+        window_hours: 6,
+      },
+    });
+  }
+
+  for (const [tableKey, list] of handsByTable.entries()) {
+    const { best, bestSum } = findBest6hWindow(list);
+    if (best.length < RAPID_HIGH_HAND_COUNT_HIGH) continue;
+    const sig = best.map((h) => h.uid).sort().join('|');
+    if (emittedRepeatSignatures.has(sig)) continue;
+    emittedRepeatSignatures.add(sig);
+    const tableLabel = best[0].tableLabel || tableKey;
+    const latestIso = best[best.length - 1]?.iso || fallbackDetectedAt;
+    const isCritical = best.length >= 4 || bestSum >= 1500;
+    anomalies.push({
+      id: `rapid_repeat_high_hand:table:${tableKey}`,
+      alert_key: 'rapid_repeat_high_hand',
+      severity: isCritical ? 'critical' : 'warning',
+      category: 'rapid_repeat_high_hand',
+      title: 'Rapid Repeat High-Hand Payouts',
+      detail: `${tableLabel} Recorded ${best.length} Paid High Hands Within 6 Hours Totaling ${formatUsd(bestSum)}.`,
+      recommended_action: 'Inspect Table Surveillance, Felt Proof Photos, And Dealer Rotation History',
+      detected_at: latestIso,
+      metrics: {
+        scope: 'table',
+        player_name: null,
+        table_label: tableLabel,
+        count_6h: best.length,
+        total_usd: bestSum,
+        window_hours: 6,
+      },
+    });
+  }
+
+  // ── 12. Comp Print-Then-Void Pattern (same staff issuing/redeeming & voiding 2+ comps within 15 min in 24h) ──
+  const compOriginals = [];
+  const compOriginalsById = new Map();
+  const compVoidRows = [];
+  for (let idx = 0; idx < safeComps.length; idx += 1) {
+    const row = safeComps[idx];
+    const typeText = String(row.type || '').trim().toLowerCase();
+    const ts = row.created_at || null;
+    const ms = parseMs(ts, NaN);
+    if (!Number.isFinite(ms)) continue;
+    const actor = resolveActor(row);
+    const amt = roundMoney(Math.abs(Number(row.amount) || 0));
+    const uid = row.id !== undefined && row.id !== null ? String(row.id) : `comp-idx-${idx}`;
+    if (typeText === 'void') {
+      compVoidRows.push({
+        uid,
+        ms,
+        iso: ts,
+        actor,
+        amount: amt,
+        memberId: row.member_id !== undefined && row.member_id !== null ? String(row.member_id) : null,
+        notes: String(row.notes || ''),
+      });
+    } else if (typeText !== 'expired') {
+      const orig = {
+        uid,
+        ms,
+        iso: ts,
+        actor,
+        amount: amt,
+        memberId: row.member_id !== undefined && row.member_id !== null ? String(row.member_id) : null,
+        type: typeText || 'award',
+      };
+      compOriginals.push(orig);
+      if (row.id !== undefined && row.id !== null) compOriginalsById.set(String(row.id), orig);
+    }
+  }
+
+  const sortedCompVoids = [...compVoidRows].sort((a, b) => a.ms - b.ms);
+  const consumedCompOriginalUids = new Set();
+  const printThenVoidByActor = new Map();
+
+  for (const v of sortedCompVoids) {
+    if (!v.actor || v.actor === 'Unknown Staff') continue;
+    if (enforceRecentWindow && !inWindow(v.ms, nowMs, DAY_MS)) continue;
+
+    let matchedOrig = null;
+    const refMatch = /VOID-REF:(\S+)/i.exec(v.notes);
+    if (refMatch && refMatch[1]) {
+      const candidate = compOriginalsById.get(refMatch[1]);
+      if (
+        candidate
+        && !consumedCompOriginalUids.has(candidate.uid)
+        && candidate.actor === v.actor
+        && v.ms >= candidate.ms
+        && (v.ms - candidate.ms) <= COMP_PRINT_THEN_VOID_WINDOW_MS
+      ) {
+        matchedOrig = candidate;
+      }
+    } else {
+      let bestDelta = Infinity;
+      for (const candidate of compOriginals) {
+        if (consumedCompOriginalUids.has(candidate.uid)) continue;
+        if (candidate.actor !== v.actor) continue;
+        if (v.memberId && candidate.memberId && candidate.memberId !== v.memberId) continue;
+        if (v.amount > 0 && candidate.amount > 0 && Math.abs(candidate.amount - v.amount) >= 0.01) continue;
+        const delta = v.ms - candidate.ms;
+        if (delta >= 0 && delta <= COMP_PRINT_THEN_VOID_WINDOW_MS && delta < bestDelta) {
+          bestDelta = delta;
+          matchedOrig = candidate;
+        }
+      }
+    }
+
+    if (!matchedOrig) continue;
+    consumedCompOriginalUids.add(matchedOrig.uid);
+    if (!printThenVoidByActor.has(v.actor)) printThenVoidByActor.set(v.actor, []);
+    printThenVoidByActor.get(v.actor).push({
+      ms: v.ms,
+      iso: v.iso,
+      amount: Math.max(matchedOrig.amount, v.amount),
+      origUid: matchedOrig.uid,
+    });
+  }
+
+  for (const [actor, pairs] of printThenVoidByActor.entries()) {
+    const sortedPairs = [...pairs].sort((a, b) => a.ms - b.ms);
+    let bestCount = 0;
+    let bestTotal = 0;
+    let bestLatestIso = fallbackDetectedAt;
+    for (let i = 0; i < sortedPairs.length; i += 1) {
+      let j = i;
+      let sum = 0;
+      while (j < sortedPairs.length && (sortedPairs[j].ms - sortedPairs[i].ms) <= DAY_MS) {
+        sum += sortedPairs[j].amount;
+        j += 1;
+      }
+      const winCount = j - i;
+      if (winCount > bestCount || (winCount === bestCount && sum > bestTotal)) {
+        bestCount = winCount;
+        bestTotal = roundMoney(sum);
+        bestLatestIso = sortedPairs[j - 1]?.iso || fallbackDetectedAt;
+      }
+    }
+    if (bestCount >= COMP_PRINT_THEN_VOID_COUNT_HIGH) {
+      const isCritical = bestCount >= 3 || bestTotal >= 200;
+      anomalies.push({
+        id: `comp_print_then_void:${actor}`,
+        alert_key: 'comp_print_then_void',
+        severity: isCritical ? 'critical' : 'warning',
+        category: 'comp_print_then_void',
+        title: 'Comp Print-Then-Void Pattern',
+        detail: `${actor} Issued Or Redeemed And Voided ${bestCount} Comps Within 15 Minutes In 24 Hours Totaling ${formatUsd(bestTotal)}.`,
+        recommended_action: 'Audit Voided Comp Vouchers, Point-Of-Sale Receipts, And Staff Comp Permissions',
+        detected_at: bestLatestIso,
+        metrics: {
+          actor,
+          count_24h: bestCount,
+          total_usd: bestTotal,
+          window_minutes: 15,
+        },
+      });
+    }
+  }
+
   // Sort critical first, then warning, then info
   const severityRank = { critical: 0, warning: 1, info: 2 };
   anomalies.sort((a, b) => (severityRank[a.severity] ?? 9) - (severityRank[b.severity] ?? 9));
@@ -888,6 +1324,9 @@ export function detectUnifiedAnomalies({
       time_sessions: safeSessions.length,
       cage_drawer_diffs: safeDiffs.length,
       time_clock_entries: safeClock.length,
+      promotion_awards: safeAwards.length,
+      high_hands: safeHighHands.length,
+      jackpot_ledger: safeJackpotLedger.length,
     },
   };
 }
@@ -903,6 +1342,9 @@ export function extractHighSeverityAnomalies({
   compLogs = [],
   timeSessions = [],
   cageDrawerDiffs = [],
+  promotionAwards = [],
+  highHands = [],
+  jackpotLedger = [],
   timeZone = null,
   rolloverHour = 0,
   thresholds = DEFAULT_DUAL_APPROVAL_THRESHOLDS,
@@ -915,6 +1357,9 @@ export function extractHighSeverityAnomalies({
     compLogs,
     timeSessions,
     cageDrawerDiffs,
+    promotionAwards,
+    highHands,
+    jackpotLedger,
     timeZone: timeZone || DEFAULT_TIME_ZONE,
     rolloverHour,
     thresholds,

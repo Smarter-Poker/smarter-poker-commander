@@ -45,6 +45,7 @@ export const EXCLUDED_ROUTES = {
   '/commander/admin/pin-entry': 'The Admin PIN Gate, Asserted As The Gate Of Every Admin Route',
   '/commander/check-in/[code]': 'Public Player Check-In By QR Code',
   '/commander/my-promos': 'Authenticated Player Promos, Comps & Rewards Portal, Not A Staff Page',
+  '/commander/verify-receipt': 'Public Player And Regulator Receipt Verification Page, Not A Staff Page',
   '/commander/waitlist/status/[id]': 'Public Player Waitlist Status On The Player Phone',
   '/commander/kiosk': 'Lobby Kiosk Device With Its Own Device Materials',
   '/commander/lobby': 'Full-Screen Lobby TV Display',
