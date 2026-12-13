@@ -503,7 +503,7 @@ export function CashierPlayerSearchModal({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={(e) => {
-              const trimmed = searchQuery.trim();
+              const trimmed = (e.currentTarget?.value ?? searchQuery).trim();
               const upper = trimmed.toUpperCase();
               const looksLikeCardScan =
                 upper.startsWith('CMD-') ||

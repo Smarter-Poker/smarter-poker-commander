@@ -1746,7 +1746,7 @@ export default function MembershipKiosk() {
                   type="text"
                   value={scanQR}
                   onChange={e => setScanQR(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') handleScanCheckIn(); }}
+                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleScanCheckIn(e.currentTarget.value); } }}
                   placeholder="Scan QR Or Enter Member Number..."
                   autoFocus
                   className="w-full bg-[#132A42] border-2 border-[#1054AE]/50 rounded-xl px-5 py-4 text-white text-lg text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE]"
@@ -2037,7 +2037,7 @@ export default function MembershipKiosk() {
                   type="text"
                   value={scanQR}
                   onChange={e => setScanQR(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') handleScanBuyTime(); }}
+                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleScanBuyTime(e.currentTarget.value); } }}
                   placeholder="Scan QR Or Enter Member Number..."
                   autoFocus
                   className="w-full bg-[#132A42] border-2 border-[#1054AE]/50 rounded-xl px-5 py-4 text-white text-lg text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE]"
@@ -2212,7 +2212,7 @@ export default function MembershipKiosk() {
                   type="text"
                   value={scanQR}
                   onChange={e => setScanQR(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') handleScanJoinWaitlist(); }}
+                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleScanJoinWaitlist(e.currentTarget.value); } }}
                   placeholder="Waiting For Scan..."
                   autoFocus
                   className="w-full bg-[#132A42] border-2 border-[#1054AE]/50 rounded-xl px-5 py-4 text-white text-lg text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE]"
