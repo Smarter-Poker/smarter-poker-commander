@@ -16,6 +16,7 @@ import {
   lookupVenueMemberByScan,
   checkMemberScanEligibility,
 } from '../../../src/lib/commander/memberQrLookup';
+import { emitBlockedScanSecurityAlert } from '../../../src/lib/commander/blockedScanAlert';
 import {
   evaluateAndAwardMemberMilestones,
   attributeFrontDeskWinBackReturn,
@@ -72,6 +73,14 @@ export default async function handler(req, res) {
       detectOtherClubQr: true,
     });
     if (!lookup.ok) {
+      if (lookup.code === 'CARD_REVOKED') {
+        await emitBlockedScanSecurityAlert(getSupabase(), {
+          venueId: effectiveVenueId,
+          code: lookup.code,
+          tableNumber: req.body?.table_number ?? null,
+          doorLabel: req.body?.source === 'kiosk' ? 'Player Kiosk' : 'Front Desk Scanner',
+        });
+      }
       return res.status(lookup.status).json({
         success: false,
         ...(lookup.code ? { code: lookup.code } : {}),
@@ -86,6 +95,17 @@ export default async function handler(req, res) {
       venueId: effectiveVenueId,
     });
     if (!elig.ok) {
+      if (elig.code === 'MEMBER_BANNED' || elig.code === 'SELF_EXCLUDED') {
+        const displayName = [member.first_name, member.last_name].filter(Boolean).join(' ').trim();
+        await emitBlockedScanSecurityAlert(getSupabase(), {
+          venueId: effectiveVenueId,
+          code: elig.code,
+          memberName: displayName,
+          memberId: member.id,
+          tableNumber: req.body?.table_number ?? null,
+          doorLabel: req.body?.source === 'kiosk' ? 'Player Kiosk' : 'Front Desk Scanner',
+        });
+      }
       return res.status(elig.status).json({
         success: false,
         code: elig.code,

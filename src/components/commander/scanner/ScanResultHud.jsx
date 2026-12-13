@@ -114,6 +114,11 @@ export default function ScanResultHud({ hud, onDismiss, onAction, onSecondaryAct
               {memberNumber}
             </p>
           )}
+          {hud.offlineSnapshot && (
+            <p data-testid="scan-hud-offline-snapshot" className="text-[11px] font-semibold text-[#BDD0E2] mt-0.5">
+              Offline Emergency Cache Active
+            </p>
+          )}
 
           {alerts.length > 0 && (
             <div className="flex flex-wrap gap-1.5 mt-2">
