@@ -102,6 +102,7 @@ export const TIERS = {
             reports: false,
             incidents: false,
             close_day: false,
+            hard_stop: false,         // Charity accounts only
             member_import: false,
             advanced_analytics: false,
             // Texas Revenue - club only
@@ -145,6 +146,7 @@ export const TIERS = {
             reports: true,
             incidents: true,
             close_day: true,
+            hard_stop: true,          // Charity accounts only
             member_import: true,
             advanced_analytics: true,
             // Texas Revenue - club only
@@ -188,6 +190,7 @@ export const TIERS = {
             reports: true,
             incidents: true,
             close_day: true,
+            hard_stop: false,         // Charity accounts only - clubs and casinos do not have hard stops
             member_import: true,
             advanced_analytics: true,
             // Texas Revenue - club only

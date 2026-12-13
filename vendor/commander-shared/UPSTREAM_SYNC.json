@@ -47,9 +47,8 @@
     "components/commander/shared/ConnectionPill.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/shared/DealerTicker.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/shared/PushNotificationProvider.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
-    "components/commander/shared/ThemeModeToggle.jsx": "df03bb0b2f8329a6729982f4b559b41ff8ee1187",
     "components/commander/shared/UpgradePlanDialog.jsx": "97ba413631b834a4a51021d0bf409d6e3987c4ed",
-    "components/commander/shared/UpgradePlanDialog.module.css": "df03bb0b2f8329a6729982f4b559b41ff8ee1187",
+    "components/commander/shared/UpgradePlanDialog.module.css": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/staff/ActivityFeed.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/staff/GameGrid.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/staff/QuickActions.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
@@ -71,8 +70,7 @@
     "lib/commander/routeGate.js": "8be3791d61e657b8badfdb3afcbead85489dffe9",
     "lib/commander/sdBlue.js": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "lib/commander/staffSession.js": "7844cdcc5ed1a95d56734f5d6737ca4e977e687b",
-    "lib/commander/themeMode.js": "df03bb0b2f8329a6729982f4b559b41ff8ee1187",
-    "lib/commander/tierConfig.js": "c303d080f514760dc4468885b6c666ea3457ea26",
+    "lib/commander/tierConfig.js": "15fc92e9398645567fb72e63e4fde2bebf0cad64",
     "lib/commander/tournamentAutoBreak.js": "37e6fde872a4ce7b66f7461cb741335c32b1f663",
     "lib/home-games/rpcBridge.js": "37e6fde872a4ce7b66f7461cb741335c32b1f663",
     "lib/idscan/aamva.mjs": "8ebf82914b555343d731660d0116ddd417addfa6",
@@ -81,5 +79,6 @@
     "lib/idscan/m280Flatbed.mjs": "3ad7219dfa5c42ed0d8e6fd38fd87f9ee9ae7c41",
     "lib/idscan/pdf417.mjs": "3ad7219dfa5c42ed0d8e6fd38fd87f9ee9ae7c41",
     "lib/idscan/serialScanner.mjs": "73760a12d40d215b329d5561759beae833edfa19"
-  }
+  },
+  "file_pins": {}
 }

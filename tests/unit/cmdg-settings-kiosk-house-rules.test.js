@@ -51,6 +51,7 @@ let db;
 beforeEach(() => {
   db = resetCmdg({
     commander_staff: Object.values(S),
+    commander_subscriptions: [{ venue_id: 12, tier: 'charity', status: 'active', created_at: '2026-12-01T00:00:00Z' }],
     commander_venue_settings: [{ venue_id: 12, club_logo_url: null, house_rules: 'Be Kind', bulk_time_packages: [{ id: 'p1', name: '10 Hours', hours: 10, price: 100, active: true }], desk_customization: {} }],
     commander_tournaments: [{ ...TOURNEY }],
     commander_tournament_entries: [{ id: 'e-1', tournament_id: 't-1', player_name: 'John Smith', status: 'registered' }],

@@ -11,6 +11,7 @@ import { publicVenueRow, publicGameRow } from '../../../src/lib/commander/public
 import { lookupOutcome, sendLookupFailure } from '../../../src/lib/commander/publicLookup';
 import { businessDayStartISO, venueTimeZone } from '../../../src/lib/commander/businessDate';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { canVenueUseHardStop, maskHardStopFields } from '../../../src/lib/commander/hardStopAccess';
 
 let _supabase = null;
 function getSupabase() {
@@ -148,7 +149,11 @@ async function handleGet(req, res, venueId) {
 
     const currentGames = gamesRead.data;
     const waitlists = waitlistRead.data;
-    const settings = settingsRead.data;
+    const rawSettings = settingsRead.data;
+    const hardStopAllowed = canVenueUseHardStop(venue?.commander_tier);
+    const settings = rawSettings
+      ? (hardStopAllowed ? rawSettings : maskHardStopFields(rawSettings))
+      : null;
     const venueDayStart = Date.parse(businessDayStartISO(new Date(), venueTimeZone(venue)));
     const todaysTournaments = (tournamentsRead.data || [])
       .filter(t => !t.scheduled_start || Date.parse(t.scheduled_start) >= venueDayStart);
