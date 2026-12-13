@@ -23,13 +23,10 @@ function Card({ template, venue, onLaunch, onEdit, onDelete, onPrint, onFavorite
     const min = Math.min(...durations);
     const max = Math.max(...durations);
     const stack = Number(template.starting_chips);
-    const format = template.tournament_type === 'bounty' && Number(template.bounty_amount) > 0
-        ? dollars.format(template.bounty_amount) + ' Knockout'
-        : cardFormat(template);
     const stats = [
         ['Buy-In + Fee', dollars.format(template.buyin_amount || 0) + ' + ' + dollars.format(template.buyin_fee || 0)],
         ['Stack', stack ? formatChips(stack) : 'N/A'],
-        ['Level Time', durations.length ? (min === max ? min : min + '–' + max) + ' min' : 'N/A'],
+        ['Level Time', durations.length ? (min === max ? min : min + '–' + max) + ' Min' : 'N/A'],
     ];
     return <article aria-label={title} className={styles.frame}>
         <SatinPanel className={styles.card}>
@@ -38,9 +35,9 @@ function Card({ template, venue, onLaunch, onEdit, onDelete, onPrint, onFavorite
                 <div className={styles.copy}>
                     <div className={styles.game}>{cardGame(template)}</div>
                     <h2 className={title.length > 23 ? styles.longTitle : undefined}>{title}</h2>
-                    <div className={styles.format}>
-                        {format}{levels.length > 0 && <> · {levels.length} Levels</>}
-                    </div>
+                    {/* The reference shows sample numbers. The approved revision keeps only the
+                        tournament format here, with prices below and level counts in the editor. */}
+                    <div className={styles.format}>{cardFormat(template)}</div>
                 </div>
                 <button type="button" className={styles.sceneLink} aria-label={'Set Up ' + title}
                     onClick={() => onLaunch(template)} />
