@@ -199,6 +199,9 @@ export default function useDisplayHeartbeat({
   const queryDeviceId = typeof rawQueryDeviceId === 'string' && rawQueryDeviceId.trim()
     ? rawQueryDeviceId.trim()
     : '';
+  const deviceId = queryDeviceId || storedTv?.device_id || '';
+  const effectiveVenueId = venueId || storedTv?.venue_id || null;
+  const isPreview = router?.query?.preview === '1';
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -213,15 +216,17 @@ export default function useDisplayHeartbeat({
       setCredentialRevoked(true);
       setDeviceConfig(null);
       refresh();
+      if (!isPreview && !disabled) {
+        const pairTarget = effectiveVenueId
+          ? `/commander/displays/pair?unpaired=1&venue=${encodeURIComponent(effectiveVenueId)}`
+          : '/commander/displays/pair?unpaired=1';
+        router.replace(pairTarget).catch(() => {});
+      }
     };
     refresh();
     window.addEventListener(TV_CREDENTIAL_REVOKED_EVENT, onRevoked);
     return () => window.removeEventListener(TV_CREDENTIAL_REVOKED_EVENT, onRevoked);
-  }, [queryDeviceId]);
-
-  const deviceId = queryDeviceId || storedTv?.device_id || '';
-  const effectiveVenueId = venueId || storedTv?.venue_id || null;
-  const isPreview = router?.query?.preview === '1';
+  }, [queryDeviceId, isPreview, disabled, effectiveVenueId, router]);
 
   const scheduleForceReload = useCallback((id, nonce) => {
     if (typeof window === 'undefined') return;

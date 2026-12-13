@@ -135,10 +135,10 @@ export default function TvPairReceiverPage() {
     }, 900);
   }, [router]);
 
-  const startWaitingSession = useCallback(async (venueParam) => {
+  const startWaitingSession = useCallback(async (venueParam, bannerMessage = '') => {
     if (!mountedRef.current) return;
     setPhase('starting');
-    setErrorMsg('');
+    setErrorMsg(bannerMessage || '');
     const currentMetrics = readScreenMetrics();
     setMetrics(currentMetrics);
 
@@ -189,6 +189,7 @@ export default function TvPairReceiverPage() {
   useEffect(() => {
     if (!router.isReady) return;
     const rawInvite = typeof router.query.invite === 'string' ? router.query.invite.trim() : '';
+    const wasUnpaired = router.query.unpaired === '1';
     const rawVenue = typeof router.query.venue === 'string'
       ? router.query.venue.trim()
       : (typeof router.query.venue_id === 'string' ? router.query.venue_id.trim() : '');
@@ -219,20 +220,21 @@ export default function TvPairReceiverPage() {
           const msg = typeof json?.error === 'string'
             ? json.error
             : (json?.error?.message || 'Pairing Link Expired. Use The Code Below To Pair This TV.');
-          setErrorMsg(msg);
-          startWaitingSession(rawVenue);
+          startWaitingSession(rawVenue, msg);
         })
         .catch(() => {
           if (cancelled || !mountedRef.current) return;
-          setErrorMsg('Could Not Verify Pairing Link. Use The Code Below To Pair This TV.');
-          startWaitingSession(rawVenue);
+          startWaitingSession(rawVenue, 'Could Not Verify Pairing Link. Use The Code Below To Pair This TV.');
         });
       return () => { cancelled = true; };
     }
 
-    startWaitingSession(rawVenue);
+    startWaitingSession(
+      rawVenue,
+      wasUnpaired ? 'This TV Was Unpaired By Staff. Use The Pairing Code Or QR Code Below To Reconnect.' : ''
+    );
     return undefined;
-  }, [router.isReady, router.query.invite, router.query.venue, router.query.venue_id, completePairingAndLaunch, startWaitingSession]);
+  }, [router.isReady, router.query.invite, router.query.unpaired, router.query.venue, router.query.venue_id, completePairingAndLaunch, startWaitingSession]);
 
   const pollOnce = useCallback(async () => {
     const active = sessionRef.current;

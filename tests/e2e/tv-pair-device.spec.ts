@@ -323,3 +323,43 @@ test('Wireless Cast & One-Time QR flow invokes native PresentationRequest with a
 
   await staffContext.close();
 });
+
+test('revoked TV credential clears itself and returns the wall TV to /commander/displays/pair ready to reconnect', async ({ browser, baseURL }) => {
+  const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
+  const backend = createPairBackend();
+
+  const tvContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  await tvContext.addInitScript(() => {
+    localStorage.setItem('commander_tv_credential_v1', JSON.stringify({
+      active: 'tv-101-revoked',
+      byId: {
+        'tv-101-revoked': {
+          token: 'revoked-tv-token-xyz',
+          device_id: 'tv-101-revoked',
+          venue_id: '101',
+          device_name: 'Old Bar TV',
+          expires_at: new Date(Date.now() + 86400_000).toISOString(),
+        },
+      },
+    }));
+  });
+  await backend.installOn(tvContext, origin);
+  // Override heartbeat/config to return 401 DEVICE_CREDENTIAL_REVOKED as production does after staff removes the TV
+  await tvContext.route('**/api/**/displays/heartbeat', (route) => route.fulfill({
+    status: 401,
+    contentType: 'application/json',
+    body: JSON.stringify({ success: false, error: { code: 'DEVICE_CREDENTIAL_REVOKED', message: 'This Device Was Unpaired By The Room' } }),
+  }));
+
+  const tvPage = await tvContext.newPage();
+  await tvPage.goto(`${origin}/commander/displays/waitlist?device_id=tv-101-revoked&venue_id=101`);
+
+  await expect(tvPage).toHaveURL(/\/commander\/displays\/pair\?unpaired=1&venue=101/, { timeout: 15000 });
+  await expect(tvPage.getByTestId('tv-pair-code')).toHaveText('K7M-4P2', { timeout: 15000 });
+  await expect(tvPage.getByRole('alert')).toContainText('This TV Was Unpaired By Staff');
+
+  const cleared = await tvPage.evaluate(() => JSON.parse(localStorage.getItem('commander_tv_credential_v1') || '{}'));
+  expect(cleared?.byId?.['tv-101-revoked']).toBeUndefined();
+
+  await tvContext.close();
+});
