@@ -48,7 +48,7 @@ const MODE_TO_PATH = {
   dealers: '/commander/displays/dealers',
   leaderboard: '/commander/displays/leaderboard',
   live_clock: '/commander/displays/live-clock',
-  clock: '/commander/displays/combined',
+  clock: '/commander/displays/live-clock',
   combined: '/commander/displays/combined',
   stream_overlay: '/commander/displays/stream-overlay',
 };
@@ -88,7 +88,6 @@ export function buildPairedTargetUrl(display) {
   if (display.device_id) params.set('device_id', String(display.device_id));
   if (display.venue_id) params.set('venue_id', String(display.venue_id));
   if (effectiveScreen === 'high_hand') params.set('screen', 'high_hand');
-  if (effectiveScreen === 'clock' && !display.clock_tournament_id) params.set('layout', 'clock');
   const qs = params.toString();
   return qs ? `${basePath}?${qs}` : basePath;
 }

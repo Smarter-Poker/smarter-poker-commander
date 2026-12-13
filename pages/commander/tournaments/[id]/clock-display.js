@@ -1,3 +1,4 @@
+import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../../../src/lib/commander/clockDisplayDefaults';
 import TournamentClockBoard, { ClockDisplayHeader, clockThemeStyle } from '../../../../src/components/commander/displays/TournamentClockBoard';
 import clockStyles from '../../../../styles/TournamentClockBoard.module.css';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
@@ -242,13 +243,7 @@ export function computeServerDrift(serverNowMs, reqStartMs, reqEndMs) {
   return { offsetMs, oneWaySec, serverNowMs: srv };
 }
 
-const DEFAULT_THEME = {
-  background: '#0D192E',
-  text: '#FFFFFF',
-  accent: '#1054AE',
-  blinds: '#FFFFFF',
-  headerBg: 'rgba(0,0,0,0.35)',
-};
+const DEFAULT_THEME = DEFAULT_CLOCK_THEME;
 
 const SCREENS = {
   CLOCK: 'clock',
@@ -1090,14 +1085,7 @@ export default function ClockDisplay() {
   };
 
   const displayOpts = {
-    show_prize_pool: true,
-    show_payouts: true,
-    show_icm: false,
-    show_chip_chop: false,
-    show_chip_colors: false,
-    show_next_round: true,
-    show_schedule_preview: false,
-    show_seating: false,
+    ...DEFAULT_CLOCK_DISPLAY_OPTIONS,
     ...(preset?.display_options || {}),
   };
 

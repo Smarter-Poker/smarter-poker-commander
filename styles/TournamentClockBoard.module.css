@@ -42,13 +42,13 @@
 .payoutList { display: flex; flex-direction: column; }
 .payoutRow { display: flex; align-items: center; justify-content: space-between; padding: .17em 0; border-bottom: 1px solid #7f97b060; font-size: 2cqw; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .payoutRow > span { color: #bdd0e2; }
-.payoutScroll { animation: payoutScroll var(--payout-duration, 30s) linear infinite; }
+.payoutScroll { transform: translate3d(0,0,0); will-change: transform; backface-visibility: hidden; }
 .bottom { display: flex; gap: .6%; height: 5cqw; min-height: 0; flex: none; padding: 0 .5%; }
 .leaders { flex: 1; min-width: 0; display: flex; align-items: stretch; }
 .leaders h2 { display: flex; flex-direction: column; justify-content: center; flex-shrink: 0; font-size: 1.5cqw; padding: .3em .8em; }
 .leaders h2 small { font-size: 1cqw; }
 .leaderViewport { display: flex; align-items: center; min-width: 0; overflow: auto; scrollbar-width: none; }
-.leaderScroll { display: flex; width: max-content; animation: leaderScroll 60s linear infinite; }
+.leaderScroll { display: flex; width: max-content; transform: translate3d(0,0,0); will-change: transform; backface-visibility: hidden; }
 .leaderGroup { display: flex; flex: none; align-items: center; }
 .leader { display: inline-flex; align-items: center; gap: .5em; white-space: nowrap; font-size: 1.5cqw; padding: 0 1em; border-right: 1px solid #7f97b0; }
 .leader > span { color: #bdd0e2; }
@@ -58,9 +58,11 @@
 .qr span { font-size: 1.1cqw; font-weight: 750; margin: 0 .5em; }
 .pending { font-size: 1.3cqw; padding: .5em; color: #bdd0e2; }
 .payoutViewport:focus-visible, .leaderViewport:focus-visible { outline: 2px solid #bdd0e2; outline-offset: -2px; }
-.payoutViewport:hover .payoutScroll, .payoutViewport:focus-within .payoutScroll, .leaderViewport:hover .leaderScroll, .leaderViewport:focus-within .leaderScroll { animation-play-state: paused; }
+/* Ambient TV motion keeps running through remote focus and stationary cursors.
+   Manual/reduced-motion views remain keyboard-scrollable. */
+.payoutViewport[data-scrolling="true"], .leaderViewport[data-scrolling="true"] { overflow: hidden; }
+.payoutViewport::-webkit-scrollbar, .leaderViewport::-webkit-scrollbar { display: none; }
+.payoutList[hidden], .leaderGroup[hidden] { display: none; }
 .preview { display: flex; flex-direction: column; width: 100%; aspect-ratio: 16 / 9; border-width: 3px; border-radius: 9px; font-family: var(--font-inter), 'Segoe UI', sans-serif; }
 .previewFooter { display: flex; justify-content: space-between; padding: .5% 1%; font-size: 1.25cqw; }
-@keyframes payoutScroll { from { transform: translateY(0); } to { transform: translateY(-50%); } }
-@keyframes leaderScroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-@media (prefers-reduced-motion: reduce) { .payoutScroll, .leaderScroll { animation: none; } .payoutScroll > [aria-hidden], .leaderScroll > [aria-hidden] { display: none; } }
+@media (prefers-reduced-motion: reduce) { .payoutScroll, .leaderScroll { will-change: auto; } }

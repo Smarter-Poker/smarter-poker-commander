@@ -1,3 +1,4 @@
+import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../src/lib/commander/clockDisplayDefaults';
 import { ClockThemePreview } from '../../src/components/commander/displays/TournamentClockBoard';
 /**
  * Tournament Clock Setup - Named Preset Manager
@@ -24,15 +25,10 @@ import { normalizeClockPreset } from '../../src/lib/commander/sdPalette';
 import { asArray, apiData, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 import { playSoundPack } from '../../src/lib/commander/soundEngine';
 
-const DEFAULT_THEME = {
-    background: '#0D192E',
-    text: '#FFFFFF',
-    accent: '#1054AE',
-    blinds: '#FFFFFF',
-    headerBg: 'rgba(0,0,0,0.3)'
-};
+const DEFAULT_THEME = DEFAULT_CLOCK_THEME;
 
 const DEFAULT_DISPLAY_OPTIONS = {
+    ...DEFAULT_CLOCK_DISPLAY_OPTIONS,
     chip_denominations: [
         { value: 25, color: '#F2F7FF', label: '25' },
         { value: 100, color: '#000000', label: '100' },
@@ -46,7 +42,7 @@ const DEFAULT_DISPLAY_OPTIONS = {
     show_payouts: true,
     show_icm: false,
     show_chip_chop: false,
-    show_chip_colors: true,
+    show_chip_colors: false,
     show_next_round: true,
     show_schedule_preview: false,
     show_seating: false,

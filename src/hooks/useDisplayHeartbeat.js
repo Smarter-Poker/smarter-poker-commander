@@ -43,7 +43,7 @@ const SCREEN_TO_PATH = {
   announcements: '/commander/displays/announcements',
   dealers: '/commander/displays/dealers',
   leaderboard: '/commander/displays/leaderboard',
-  clock: '/commander/displays/combined',
+  clock: '/commander/displays/live-clock',
   live_clock: '/commander/displays/live-clock',
   combined: '/commander/displays/combined',
   stream_overlay: '/commander/displays/stream-overlay',
@@ -129,7 +129,6 @@ export function buildScreenUrl(screen, deviceId, venueId, tournamentId, extra = 
   if (deviceId) params.set('device_id', String(deviceId));
   if (venueId) params.set('venue_id', String(venueId));
   if (slug === 'high_hand') params.set('screen', 'high_hand');
-  if (slug === 'clock' && !tournamentId) params.set('layout', 'clock');
   if (slug === 'stream_overlay') {
     const ov = extra && typeof extra === 'object' ? extra : {};
     if (tournamentId || ov.tournament_id) params.set('tournamentId', String(tournamentId || ov.tournament_id));
@@ -182,7 +181,9 @@ export function shouldNavigateToTargetScreen({
   if (cur && tgt) {
     // Auto-following live clock stays on the active tournament's clock-display
     // until that event completes or staff switches the TV's display_mode.
-    if (cleanMode === 'live_clock' && cur.pathname.endsWith('/clock-display') && cur.params.get('auto_follow') === '1') {
+    const followsRoomClock = cleanMode === 'live_clock'
+      || (cleanMode === 'clock' && tgt.pathname === '/commander/displays/live-clock');
+    if (followsRoomClock && cur.pathname.endsWith('/clock-display') && cur.params.get('auto_follow') === '1') {
       return false;
     }
     if (cur.pathname !== tgt.pathname) return true;
