@@ -14,7 +14,7 @@
   flex-direction: column;
   color: var(--ink);
   background: var(--board-bg);
-  font-family: 'CommanderTvTabular', 'Inter', -apple-system, 'Segoe UI', sans-serif;
+  font-family: 'Inter', -apple-system, 'Segoe UI', sans-serif;
 }
 .board * { box-sizing: border-box; }
 .header, .status, .footer { flex: none; position: relative; isolation: isolate; background: var(--reference-band, linear-gradient(180deg, #ffffff05, #0007)), var(--card-bg); box-shadow: inset 0 1px 1px #ffffff60, 0 2px 4px #000a; }
@@ -31,19 +31,19 @@
 .promos:empty { display: none; }
 .promos > div { border-inline-start: 2px solid var(--edge); padding-inline-start: 10px; font-size: clamp(14px, calc(var(--tv-stage-w, 100vw) * 0.011), 20px); font-weight: 700; line-height: 1.25; }
 .promos small, .player small { display: block; font-size: max(18px, .78em); font-weight: 650; color: var(--accent); }
-.status { justify-content: space-between; flex-wrap: wrap; padding: 4px 14px; font-size: calc(clamp(16px, calc(var(--tv-stage-w, 100vw) * 0.02), 34px) * var(--type-scale)); font-weight: 650; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.status { justify-content: space-between; flex-wrap: wrap; padding: 4px 14px; font-size: calc(clamp(16px, calc(var(--tv-stage-w, 100vw) * 0.02), 34px) * var(--type-scale)); font-weight: 650; line-height: 1.4; font-family: 'CommanderTvTabular', 'Inter', -apple-system, 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; }
 .call { flex-wrap: wrap; gap: 4px 12px; }
 .call strong { color: var(--accent); }
-.navigation { font-size: 18px; font-variant-numeric: tabular-nums; }
+.navigation { font-size: 18px; font-family: 'CommanderTvTabular', 'Inter', -apple-system, 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; }
 .board button { justify-content: center; padding: 5px; min-width: 34px; min-height: 34px; border: 1px solid var(--edge); background: var(--card-bg); box-shadow: var(--sd-key-depth); color: var(--ink); border-radius: 5px; cursor: pointer; }
 .board button:focus-visible, .join:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .error { padding: 8px 16px; flex-wrap: wrap; color: white; background: #692a30; }
 .grid { display: grid; flex: 1 1 0%; min-height: 0; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: 0; padding: 2px 0; }
 .card { container-type: inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; position: relative; isolation: isolate; border: 2px solid #b9c8d8; border-radius: 0; background: var(--reference-row-even, var(--card-bg)); box-shadow: inset 0 1px 1px #ffffffa0, inset 0 -1px 2px #000c, 0 2px 3px #000c; }
-.cardHeader { min-height: calc(var(--tv-stage-w, 100vw) * .054); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 7px 8px 3px; text-align: center; border-radius: 0; background: var(--reference-heading, linear-gradient(180deg, #00000008, #00000018 35%, #00000088)), var(--header-color); box-shadow: inset 0 1px 1px #ffffffa0, 0 2px 4px #000b; color: white; overflow-wrap: anywhere; flex-shrink: 0; }
+.cardHeader { min-height: calc(var(--tv-stage-w, 100vw) * .054); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 9px 8px 3px; text-align: center; border-radius: 0; background: var(--reference-heading, linear-gradient(180deg, #00000008, #00000018 35%, #00000088)), var(--header-color); box-shadow: inset 0 1px 1px #ffffffa0, 0 2px 4px #000b; color: white; overflow-wrap: anywhere; flex-shrink: 0; }
 .cardHeader h2 { font-family: inherit !important; margin: 0; font-weight: 850; font-size: calc(clamp(22px, calc(var(--tv-stage-w, 100vw) * 0.031), 56px) * var(--type-scale)); line-height: 1.05; color: inherit; }
-.cardHeader > span { font-size: clamp(17px, calc(var(--tv-stage-w, 100vw) * 0.017), 32px); line-height: 1.05; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.tableLine { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: center; gap: 3px 8px; padding: 4px 8px; line-height: 1.2; font-size: clamp(18px, calc(var(--tv-stage-w, 100vw) * 0.016), 30px); font-weight: 650; border-bottom: 1px solid var(--edge); font-variant-numeric: tabular-nums; }
+.cardHeader > span { font-size: clamp(17px, calc(var(--tv-stage-w, 100vw) * 0.017), 32px); line-height: 1.05; font-weight: 700; white-space: nowrap; font-family: 'CommanderTvTabular', 'Inter', -apple-system, 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; }
+.tableLine { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: center; gap: 3px 8px; padding: 4px 8px; line-height: 1.2; font-size: clamp(18px, calc(var(--tv-stage-w, 100vw) * 0.016), 30px); font-weight: 650; border-bottom: 1px solid var(--edge); font-family: 'CommanderTvTabular', 'Inter', -apple-system, 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; }
 .tableLine > :nth-child(2) { color: var(--ink); }
 .tableLine > :nth-child(2)::before { content: '· '; }
 .players { flex: 1; min-height: 0; padding: 0; margin: 0; list-style: none; background: var(--reference-row-even, var(--card-bg)); }
@@ -54,7 +54,7 @@
 .players li:nth-child(even) { background: var(--reference-row-even, var(--card-bg)); }
 .players li:first-child { background: var(--reference-first-row, color-mix(in srgb, var(--header-color) 50%, var(--card-bg))); }
 .players li:last-child { border-bottom: 0; }
-.number { min-width: 1.45em; color: var(--ink); font-weight: 750; font-size: var(--player-size); line-height: 1.1; font-variant-numeric: tabular-nums; }
+.number { min-width: 1.45em; color: var(--ink); font-weight: 750; font-size: var(--player-size); line-height: 1.1; font-family: 'CommanderTvTabular', 'Inter', -apple-system, 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; }
 .player { min-width: 0; }
 .player > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 800; line-height: 1.1; font-size: var(--player-size); }
 .player small { line-height: 1.1; font-size: 18px; }

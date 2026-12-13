@@ -553,5 +553,12 @@ describe('11. Self-Hosted Tabular TV Fonts', () => {
     ]) {
       expect(read(rel), `${rel} must not use bare var(--font-inter) next to CommanderTvTabular`).not.toMatch(/CommanderTvTabular[^;\n]*var\(--font-inter\)/);
     }
+
+    // Scope CommanderTvTabular to Waitlist numeric selectors (.number, .status, etc.)
+    // so .cardHeader h2 keeps #535 reference heading metrics and never touches the top silver bevel.
+    const wlCss = read('styles/WaitlistDisplay.module.css');
+    const boardBlock = wlCss.match(/\.board\s*\{[^}]*\}/)?.[0] || '';
+    expect(boardBlock).not.toContain('CommanderTvTabular');
+    expect(wlCss).toMatch(/\.number\s*\{[^}]*CommanderTvTabular/);
   });
 });
