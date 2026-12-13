@@ -7,7 +7,7 @@ import useVenueDisplayBrand from '../../../src/hooks/useVenueDisplayBrand';
  * /commander/displays/waitlist
  * Full-screen read-only waitlist board with Live High Hand banner,
  * seat calls, estimated wait times, large-type mode, burn-in prevention,
- * and a stationary mobile waitlist QR footer.
+ * a stationary mobile waitlist QR and a room announcement ticker.
  */
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
@@ -22,7 +22,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import useCommanderSync from '../../../src/lib/commander/useCommanderSync';
 import {
-  Spade, Loader2, Users, ArrowLeft, ArrowRight, AlertTriangle, Trophy, Maximize2, RefreshCw
+  Spade, Loader2, Users, ArrowLeft, ArrowRight, AlertTriangle, Maximize2, RefreshCw
 } from 'lucide-react';
 import styles from '../../../styles/WaitlistDisplay.module.css';
 import WaitlistQr from '../../../src/components/commander/displays/WaitlistQr';
@@ -32,10 +32,10 @@ import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import { titleCase } from '../../../src/lib/commander/formatters';
-import { lighten, darken } from '../../../src/lib/commander/colorUtils';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../src/lib/commander/sdPalette';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import FloorStatusStrip from '../../../src/components/commander/displays/FloorStatusStrip';
+import WaitlistAnnouncementTicker from '../../../src/components/commander/displays/WaitlistAnnouncementTicker';
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import {
@@ -77,22 +77,6 @@ import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 const ROTATE_INTERVAL = 10000;
 // Access loss clears the board for privacy and is always announced, even after a good load.
 const ACCESS_LOST = 'Waitlist Access Unavailable';
-// Long announcements appear as successive readable sentences on the same footer.
-function messageSlides(message) {
-  const words = String(message || '').trim().split(/\s+/);
-  const slides = [];
-  for (const word of words) {
-    if (!word) continue;
-    const previous = slides.length - 1;
-    if (previous >= 0 && slides[previous].length + word.length < 120) {
-      slides[previous] += ' ' + word;
-    } else {
-      for (let i = 0; i < word.length; i += 120) slides.push(word.slice(i, i + 120));
-    }
-  }
-  return slides;
-}
-
 function useSlideIndex(count) {
   const [index, setIndex] = useState(0);
   useEffect(() => {
@@ -815,9 +799,13 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       && !(highHand && p.promotion_type === 'high_hand')
       && !(badBeatJackpot && ['bad_beat', 'bad_beat_jackpot'].includes(p.promotion_type)))
       .map(p => [p.name || p.title, Number(p.prize_value) > 0 && '$' + Number(p.prize_value).toLocaleString()].filter(Boolean).join(' · ')),
+    highHand && [tr('Live High Hand'), stripPaidTag(highHand.hand_description || highHand.notes || '') || highHand.hand_rank,
+      Number(highHand.prize_amount) > 0 && '$' + Number(highHand.prize_amount).toLocaleString()].filter(Boolean).join(' · '),
+    badBeatJackpot && [badBeatJackpot.name ? tr(badBeatJackpot.name) : tr('Bad Beat Jackpot'),
+      Number(badBeatJackpot.prize_value) > 0 ? '$' + Number(badBeatJackpot.prize_value).toLocaleString()
+        : badBeatJackpot.prize_description || tr('Active')].join(' · '),
   ];
-  const slides = [...new Set(messages.map(value => String(value || '').trim()).filter(Boolean))].flatMap(messageSlides);
-  const slideIndex = useSlideIndex(slides.length);
+  const tickerMessages = [...new Set(messages.map(value => String(value || '').trim()).filter(Boolean))];
   const publicMode = usePublicWaitlistAccess(venueId, publicProfile);
   const smartQr = resolveSmartTvQr({
     venueId,
@@ -833,7 +821,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   if (loading) {
     return (
       <>
-        <SEOHead title="Poker Waiting List - TV Display" noindex={true} />
+        <SEOHead title="Waiting List - TV Display" noindex={true} />
         <TvDisplayShell
           screenName="Waitlist"
           venueId={venueId}
@@ -876,36 +864,32 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         style={{
           '--board-bg': c.bgColor, '--card-bg': c.cardBgColor, '--edge': c.borderColor,
           '--ink': c.textColor, '--accent': c.accentColor, '--header-color': c.headerColor,
-          '--header-fill': `linear-gradient(180deg, ${lighten(c.headerColor, 18)} 0%, ${c.headerColor} 12%, ${c.headerColor} 88%, ${darken(c.headerColor, 22)} 100%)`,
           '--type-scale': fontScale, '--player-size': playerFontPx + 'px', '--row-height': rowHeight + 'px',
           '--shift-x': pixelShift.x + 'px', '--shift-y': pixelShift.y + 'px',
         }}
       >
         <header className={styles.header}>
-          <div className={styles.identity}>
-            <VenueBrandMark logo={publicProfile?.logo_url || publicBrand.logo_url} fallbackLogo={c.logoUrl}
-              name={publicProfile?.name || publicBrand.name || staffRoomName || 'Club Commander'} className={styles.logo} />
-            <span>{publicProfile?.name || publicBrand.name || staffRoomName || 'Club Commander'}</span>
-          </div>
-          <h1>{tr('Waiting List')}</h1>
-          {isPreview && <button onClick={handleBack} aria-label="Back"><ArrowLeft size={18} /></button>}
-          <div className={styles.promos}>
+          <div className={styles.masthead}>
+            <div className={styles.identity}>
+              <VenueBrandMark logo={publicProfile?.logo_url || publicBrand.logo_url} fallbackLogo={c.logoUrl}
+                name={publicProfile?.name || publicBrand.name || staffRoomName || 'Club Commander'} className={styles.logo} />
+              <span>{publicProfile?.name || publicBrand.name || staffRoomName || 'Club Commander'}</span>
+            </div>
+            <h1>{tr('Waiting List')}</h1>
+            {isPreview && <button onClick={handleBack} aria-label="Back"><ArrowLeft size={18} /></button>}
             {bilingual.badgeLabel && (
-              <span data-tv-bilingual-badge={bilingual.mode} className="text-sm font-extrabold px-2.5 py-0.5 rounded-full bg-[#040D18]/60 border border-[#445E77] text-[#F2F7FF]">
+              <span data-tv-bilingual-badge={bilingual.mode} className="text-sm font-extrabold px-2.5 py-1 rounded-full bg-[#040D18]/60 border border-[#445E77] text-[#F2F7FF]">
                 {bilingual.badgeLabel}
               </span>
             )}
-            {highHand && <div><Trophy size={18} aria-hidden="true" /><span><small>{tr('Live High Hand')}</small>
-              {stripPaidTag(highHand.hand_description || highHand.notes || '') || highHand.hand_rank}
-              {Number(highHand.prize_amount) > 0 && ' · $' + Number(highHand.prize_amount).toLocaleString()}
-            </span></div>}
-            {badBeatJackpot && <div><span><small>{badBeatJackpot.name ? tr(badBeatJackpot.name) : tr('Bad Beat Jackpot')}</small>
-              {Number(badBeatJackpot.prize_value) > 0 ? '$' + Number(badBeatJackpot.prize_value).toLocaleString() : badBeatJackpot.prize_description || 'Active'}
-            </span></div>}
+          </div>
+          <div className={styles.joinActions} role="group" aria-label="Mobile Waiting List">
+            <span className={styles.poweredBy} data-tv-powered-by="1">Powered By Smarter.Poker</span>
+            {joinQrTarget ? <a href={joinQrTarget} className={styles.join} onClick={event => event.stopPropagation()}>
+              <span>{tr(joinQrLabel)}</span><WaitlistQr target={joinQrTarget} />
+            </a> : <span className={styles.join}>{tr('Join At The Desk')}</span>}
           </div>
         </header>
-        {venueId && <RoomBoardTickerStrip venueId={venueId} displayedHighHand={Boolean(highHand)} displayedJackpot={badBeatJackpot} />}
-
         <section className={styles.status}>
           <div role="status" aria-label="Seat Calls" className={call ? styles.call : undefined}>
             {call ? <>
@@ -978,13 +962,12 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
             <div key={index} className={`${styles.card} ${styles.vacantColumn}`} aria-hidden="true" />
           ))}
         </section>
-        <footer aria-label="Player Display Footer" className={styles.footer}>
-          <FloorStatusStrip venueId={venueId} deviceConfig={deviceConfig} showPoweredBy={true}
-            footerNote={slides.length > 0 ? <p aria-label="Room Announcement">{slides[slideIndex]}</p> : null}>
-          {joinQrTarget ? <a href={joinQrTarget} className={styles.join} onClick={event => event.stopPropagation()}>
-            <span>{tr(joinQrLabel)}</span><WaitlistQr target={joinQrTarget} />
-          </a> : <span className={styles.join}>{tr('Join At The Desk')}</span>}
-          </FloorStatusStrip>
+        <footer aria-label="Player Display Footer" className={styles.footer} data-tv-bottom-bar="1">
+          <FloorStatusStrip venueId={venueId} deviceConfig={deviceConfig} inline />
+          <WaitlistAnnouncementTicker messages={tickerMessages}>
+            {venueId && <RoomBoardTickerStrip venueId={venueId} displayedHighHand={Boolean(highHand)}
+              displayedJackpot={badBeatJackpot} className={styles.roomTicker} />}
+          </WaitlistAnnouncementTicker>
         </footer>
       </main>
       </TvDisplayShell>

@@ -14,7 +14,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useTvRealtime, matchesIdentifyTarget } from '../../../lib/commander/tvRealtime';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
-import { DEVICE_CREDENTIAL_HEADER, deviceCredentialHeaders } from '../../../lib/commander/deviceCredentialClient';
+import { DEVICE_CREDENTIAL_HEADER, tvCredentialHeaders } from '../../../lib/commander/deviceCredentialClient';
+import { getSyncedServerNowMs } from '../../../lib/commander/tvClockSync';
 import { collectClientLiveProof } from '../../../lib/commander/tvLiveProof';
 
 const DEFAULT_GRID_MS = 90000;
@@ -35,18 +36,18 @@ export default function TvCommissioningOverlay({
   const cfgUntil = Number(deviceConfig?.config?.commissioning_until) || 0;
 
   useEffect(() => {
-    if (cfgUntil > Date.now()) {
+    if (cfgUntil > getSyncedServerNowMs()) {
       setGridUntilMs(cfgUntil);
     } else if (cfgUntil === 0 && deviceConfig?.config && !('commissioning_until' in deviceConfig.config)) {
       setGridUntilMs(0);
     }
   }, [cfgUntil, deviceConfig]);
 
-  const showGrid = gridUntilMs > Date.now();
+  const showGrid = gridUntilMs > getSyncedServerNowMs();
 
   useEffect(() => {
     if (!showGrid) return undefined;
-    const msLeft = Math.max(250, gridUntilMs - Date.now());
+    const msLeft = Math.max(250, gridUntilMs - getSyncedServerNowMs());
     const t = setTimeout(() => {
       setGridUntilMs(0);
       setNowTick((n) => n + 1);
@@ -56,7 +57,7 @@ export default function TvCommissioningOverlay({
 
   const submitProofSnapshot = async () => {
     if (isPreview || !resolvedDeviceId || !venueId || proofBusyRef.current) return;
-    const credHeaders = deviceCredentialHeaders(venueId, null);
+    const credHeaders = tvCredentialHeaders(resolvedDeviceId, venueId);
     const hasDeviceCred = Boolean(credHeaders[DEVICE_CREDENTIAL_HEADER]);
     const hasStaff = Boolean(getStaffSession());
     if (!hasDeviceCred && !hasStaff) return;
@@ -90,10 +91,10 @@ export default function TvCommissioningOverlay({
   useEffect(() => {
     if (!cfgProofReqAt || !resolvedDeviceId || !venueId) return undefined;
     if (lastProofReqRef.current === '') {
-      // On first mount, only respond if requested within the last 20 seconds
-      const ageMs = Date.now() - Date.parse(cfgProofReqAt);
+      // On first mount, only respond if requested within the last 20 seconds (clock-skew immune)
+      const ageMs = getSyncedServerNowMs() - Date.parse(cfgProofReqAt);
       lastProofReqRef.current = cfgProofReqAt;
-      if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= 20000) {
+      if (Number.isFinite(ageMs) && ageMs >= -5000 && ageMs <= 20000) {
         submitProofSnapshot();
       }
       return undefined;
