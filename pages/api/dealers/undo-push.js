@@ -2,17 +2,20 @@
  * Undo Last Dealer Push String API
  * GET  /api/commander/dealers/undo-push?venue_id=X - Preview whether the most recent push
  *      within the last 5 minutes is eligible to undo and show the exact restored mapping.
- * POST /api/commander/dealers/undo-push - Revert the most recent push within 5 minutes
- *      (300,000 ms), failing closed (409) if any involved table or dealer was manually
- *      reassigned since the push.
+ * POST /api/commander/dealers/undo-push - Atomically revert the most recent push within 5
+ *      minutes (300,000 ms) via `commander_floor_undo_push`, failing closed (409) if any
+ *      involved table or dealer was manually reassigned since the push.
  *
  * Security & Invariants:
- *  - Authenticated staff (`guardStaff`) + supervisor role (`SUPERVISOR_ROLES`) + venue scope.
+ *  - Authenticated staff (`guardStaff`) + supervisor role (`SUPERVISOR_ROLES`) + venue scope
+ *    + granular floor permission (`enforceVenueFloorPermission(..., 'undo_push')`).
  *  - Rate-limited, `Cache-Control: private, no-store`.
  *  - Strictly bounded to pushes completed within the last 5 minutes (`300_000 ms`).
- *  - Optional `operation_key` / `request_id` idempotency via floor receipts.
+ *  - Optional `operation_key` / `request_id` idempotency passed as `p_key` into
+ *    `commander_floor_undo_push`.
  *  - Logs `action: 'dealer_push_undo'` in `commander_audit_logs`.
  */
+import { randomUUID } from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
@@ -22,15 +25,14 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import {
-  claimFloorReceipt,
-  settleFloorReceipt,
-  receiptConflict,
+  floorRejection,
   isFloorRequestId,
   invalidRequestId,
 } from '../../../src/lib/commander/floorOperationServer';
 
 export const UNDO_WINDOW_MS = 300_000; // 5 minutes strict bound
 const BATCH_CLUSTER_MS = 5_000;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 let _supabase = null;
 function getSupabase() {
@@ -318,21 +320,8 @@ export function analyzeRecentPushForUndo({
   };
 }
 
-async function failClaimIfHeld(supabase, receipt) {
-  if (!receipt) return;
-  try {
-    const settled = await settleFloorReceipt(supabase, receipt.venueId, receipt.key, { status: 'failed' });
-    if (settled?.error) {
-      console.warn('[dealers/undo-push] Receipt failure settle warning:', settled.error.message || settled.error);
-    }
-  } catch (err) {
-    console.warn('[dealers/undo-push] Receipt failure cleanup exception:', err?.message || err);
-  }
-}
-
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
-  let receipt = null;
 
   try {
     if (req.method !== 'GET' && req.method !== 'POST') {
@@ -370,6 +359,49 @@ export default async function handler(req, res) {
 
     const supabase = getSupabase();
     if (req.method === 'POST' && !(await enforceVenueFloorPermission(supabase, res, staff, 'undo_push', 'Undoing A Dealer Push'))) return;
+
+    const opKey = req.method === 'POST'
+      ? (typeof body.operation_key === 'string' && body.operation_key.trim()
+        ? body.operation_key.trim()
+        : (typeof body.request_id === 'string' && body.request_id.trim() ? body.request_id.trim() : null))
+      : null;
+
+    if (opKey && !isFloorRequestId(opKey)) {
+      return invalidRequestId(res);
+    }
+
+    // If a POST retry arrives with an already-settled operation key, replay cleanly
+    // before running drift analysis (since the completed undo itself wrote an audit log).
+    if (req.method === 'POST' && opKey) {
+      const { data: priorReceipt, error: receiptReadErr } = await supabase
+        .from('commander_floor_operation_receipts')
+        .select('operation, intent, result')
+        .eq('venue_id', venueId)
+        .eq('request_id', opKey)
+        .maybeSingle();
+
+      if (receiptReadErr) {
+        console.warn('[dealers/undo-push] Receipt pre-read warning:', receiptReadErr.message || receiptReadErr);
+      } else if (priorReceipt) {
+        if (priorReceipt.operation !== 'undo_push') {
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: 'REQUEST_CHANGED',
+              message: 'This Request ID Was Already Used For A Different Floor Operation',
+            },
+          });
+        }
+        if (priorReceipt.result && priorReceipt.result.status !== 'failed') {
+          res.setHeader('X-Idempotent-Replay', 'true');
+          return res.status(200).json({
+            success: true,
+            data: priorReceipt.result,
+          });
+        }
+      }
+    }
+
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     // Read slightly wider (10 min) so expired pushes produce an explicit window-expired reason
@@ -455,30 +487,8 @@ export default async function handler(req, res) {
       });
     }
 
-    // POST — execute bounded undo
-    const opKey = typeof body.operation_key === 'string' && body.operation_key.trim()
-      ? body.operation_key.trim()
-      : (typeof body.request_id === 'string' && body.request_id.trim() ? body.request_id.trim() : null);
-    if (opKey && !isFloorRequestId(opKey)) {
-      return invalidRequestId(res);
-    }
-
-    if (opKey) {
-      const intent = { action: 'dealer_push_undo', venue_id: venueId, pushed_at: analysis.pushed_at || null };
-      const claim = await claimFloorReceipt(supabase, venueId, opKey, 'dealer_push_undo', intent);
-      if (claim.state === 'replay') {
-        res.setHeader('X-Idempotent-Replay', 'true');
-        return res.status(200).json({ success: true, data: claim.result });
-      }
-      if (claim.state !== 'claimed') {
-        return receiptConflict(res, claim);
-      }
-      receipt = { venueId, key: opKey };
-    }
-
+    // POST - execute bounded atomic undo via commander_floor_undo_push
     if (!analysis.eligible) {
-      await failClaimIfHeld(supabase, receipt);
-      receipt = null;
       return res.status(409).json({
         success: false,
         error: {
@@ -493,142 +503,68 @@ export default async function handler(req, res) {
       });
     }
 
-    const pushActiveIds = analysis.push_active_rotations.map((r) => r.id).filter(Boolean);
+    const currentRotationIds = analysis.push_active_rotations
+      .map((r) => r.id)
+      .filter((id) => typeof id === 'string' && UUID_RE.test(id));
 
-    // Step 1: Close accidental push rows first (CAS on ended_at IS NULL)
-    if (pushActiveIds.length > 0) {
-      const { data: closedPushRows, error: closeErr } = await supabase
-        .from('commander_dealer_rotations')
-        .update({ ended_at: nowIso, duration_minutes: 0 })
-        .eq('venue_id', venueId)
-        .in('id', pushActiveIds)
-        .is('ended_at', null)
-        .select('id');
-
-      if (closeErr || !Array.isArray(closedPushRows) || closedPushRows.length !== pushActiveIds.length) {
-        const actuallyClosed = Array.isArray(closedPushRows) ? closedPushRows.map((r) => r.id).filter(Boolean) : [];
-        let rollbackFailed = false;
-        if (actuallyClosed.length > 0) {
-          const { error: rbErr } = await supabase
-            .from('commander_dealer_rotations')
-            .update({ ended_at: null, duration_minutes: null })
-            .eq('venue_id', venueId)
-            .in('id', actuallyClosed);
-          if (rbErr) {
-            rollbackFailed = true;
-            console.error('[dealers/undo-push] Rollback reopen failed:', rbErr.message || rbErr);
-          }
-        }
-        await failClaimIfHeld(supabase, receipt);
-        receipt = null;
-        if (closeErr || rollbackFailed) {
-          return res.status(500).json({
-            success: false,
-            error: {
-              code: rollbackFailed ? 'UNDO_PARTIAL_FAILURE' : 'DATABASE_ERROR',
-              message: rollbackFailed
-                ? 'Undo Push Failed With Partial State. Refresh Dealer Rotation Immediately.'
-                : 'Failed To End Push Rotations During Undo',
-            },
-          });
-        }
-        return res.status(409).json({
-          success: false,
-          error: {
-            code: 'ASSIGNMENTS_CHANGED_SINCE_PUSH',
-            message: 'Dealer Assignments Changed While Undoing Push. Refresh And Review.',
-          },
-        });
-      }
-    }
-
-    // Step 2: Restore prior dealer-to-table rotations preserving original started_at
-    let restoredRows = [];
-    if (analysis.prior_rotations.length > 0) {
-      const restorePayload = analysis.prior_rotations.map((r) => ({
-        venue_id: venueId,
+    const restoreAssignments = analysis.prior_rotations
+      .filter((r) => r.table_id && r.dealer_id)
+      .slice()
+      .sort((a, b) => Number(a.table_number || 0) - Number(b.table_number || 0) || String(a.table_id).localeCompare(String(b.table_id)))
+      .map((r) => ({
+        table_id: r.table_id,
         dealer_id: r.dealer_id,
-        dealer_name: r.dealer_name || 'Dealer',
-        table_id: r.table_id || null,
-        table_number: r.table_number,
-        started_at: r.started_at || nowIso,
-        rotation_date: r.rotation_date || null,
       }));
 
-      const { data: insRows, error: insErr } = await supabase
-        .from('commander_dealer_rotations')
-        .insert(restorePayload)
-        .select('id, venue_id, dealer_id, dealer_name, table_id, table_number, started_at, ended_at, rotation_date');
+    const activePushDealerIds = new Set(
+      analysis.push_active_rotations.map((r) => String(r.dealer_id || '')).filter(Boolean)
+    );
+    const breakDealerRow = analysis.prior_rotations.find(
+      (r) => r.dealer_id && !activePushDealerIds.has(String(r.dealer_id))
+    ) || null;
+    const enteredDealerRow = (analysis.returned_to_available || []).find((d) => d.dealer_id) || null;
+    const actorId = staff.id && UUID_RE.test(String(staff.id)) ? String(staff.id) : null;
+    const requestKey = opKey || randomUUID();
 
-      if (insErr || !Array.isArray(insRows) || insRows.length !== restorePayload.length) {
-        console.error('[dealers/undo-push] Restore insert failed:', insErr?.message || 'Incomplete restore');
-        let rollbackFailed = false;
-        const partialIds = Array.isArray(insRows) ? insRows.map((r) => r.id).filter(Boolean) : [];
-        if (partialIds.length > 0) {
-          const { error: delErr } = await supabase
-            .from('commander_dealer_rotations')
-            .delete()
-            .eq('venue_id', venueId)
-            .in('id', partialIds);
-          if (delErr) {
-            rollbackFailed = true;
-            console.error('[dealers/undo-push] Rollback delete partial restored rows failed:', delErr.message || delErr);
-          }
-        }
-        if (pushActiveIds.length > 0) {
-          const { error: reopenErr } = await supabase
-            .from('commander_dealer_rotations')
-            .update({ ended_at: null, duration_minutes: null })
-            .eq('venue_id', venueId)
-            .in('id', pushActiveIds);
-          if (reopenErr) {
-            rollbackFailed = true;
-            console.error('[dealers/undo-push] Rollback reopen push rows failed:', reopenErr.message || reopenErr);
-          }
-        }
-        await failClaimIfHeld(supabase, receipt);
-        receipt = null;
-        return res.status(500).json({
-          success: false,
-          error: {
-            code: rollbackFailed ? 'UNDO_PARTIAL_FAILURE' : 'UNDO_RESTORE_FAILED',
-            message: rollbackFailed
-              ? 'Undo Failed And Rollback Was Incomplete. Refresh Dealer Rotation Immediately.'
-              : 'Could Not Restore Prior Assignments. Current Push Assignments Remain Active.',
-          },
-          data: { partial_failure: rollbackFailed },
-        });
+    const pChange = {
+      push_timestamp: analysis.pushed_at,
+      current_rotation_ids: currentRotationIds,
+      restore_assignments: restoreAssignments,
+      ...(breakDealerRow?.dealer_id && UUID_RE.test(String(breakDealerRow.dealer_id))
+        ? { break_dealer_id: breakDealerRow.dealer_id }
+        : {}),
+      ...(enteredDealerRow?.dealer_id && UUID_RE.test(String(enteredDealerRow.dealer_id))
+        ? { entered_dealer_id: enteredDealerRow.dealer_id }
+        : {}),
+      ...(actorId ? { actor: actorId } : {}),
+      max_age_seconds: Math.floor(UNDO_WINDOW_MS / 1000),
+    };
+
+    const { data: rpcData, error: rpcErr } = await supabase.rpc('commander_floor_undo_push', {
+      p_venue: venueId,
+      p_key: requestKey,
+      p_change: pChange,
+    });
+
+    if (rpcErr) {
+      const rejected = floorRejection(rpcErr, 'UNDO_PUSH_CONFLICT');
+      if (rejected) {
+        return res.status(rejected.status).json({ success: false, error: rejected.error });
       }
-      restoredRows = insRows;
+      console.error('[dealers/undo-push] Atomic undo RPC failed:', rpcErr.message || rpcErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Undo Last Dealer Push' },
+      });
     }
 
-    // Step 3: Restore dealer statuses cleanly
-    const dealingDealerIds = [...new Set(analysis.prior_rotations.map((r) => r.dealer_id).filter(Boolean))];
-    const availableDealerIds = [...new Set((analysis.returned_to_available || []).map((d) => d.dealer_id).filter(Boolean))];
+    const undoneAt = rpcData?.undone_at || nowIso;
+    const restoredList = Array.isArray(rpcData?.restored) ? rpcData.restored : [];
+    const restoredCount = Number.isFinite(Number(rpcData?.restored_count))
+      ? Number(rpcData.restored_count)
+      : restoredList.length;
 
-    if (dealingDealerIds.length > 0) {
-      const { error: dDealErr } = await supabase
-        .from('commander_dealers')
-        .update({ current_status: 'dealing', break_started_at: null })
-        .eq('venue_id', venueId)
-        .in('id', dealingDealerIds);
-      if (dDealErr) {
-        console.warn('[dealers/undo-push] Restoring dealing status warning:', dDealErr.message || dDealErr);
-      }
-    }
-
-    if (availableDealerIds.length > 0) {
-      const { error: dAvailErr } = await supabase
-        .from('commander_dealers')
-        .update({ current_status: 'available', break_started_at: null })
-        .eq('venue_id', venueId)
-        .in('id', availableDealerIds);
-      if (dAvailErr) {
-        console.warn('[dealers/undo-push] Restoring available status warning:', dAvailErr.message || dAvailErr);
-      }
-    }
-
-    // Step 4: Write immutable audit entry
+    // Write immutable audit entry
     const { error: auditErr } = await supabase.from('commander_audit_logs').insert({
       venue_id: venueId,
       staff_id: staff.id || null,
@@ -639,17 +575,20 @@ export default async function handler(req, res) {
       action_category: 'staff',
       target_type: 'commander_dealer_rotations',
       target_id: String(venueId),
-      target_name: `Undo Push (${restoredRows.length} Tables Restored)`,
+      target_name: `Undo Push (${restoredCount} Tables Restored)`,
       status: 'success',
       metadata: {
         category_detail: 'dealer',
         pushed_at: analysis.pushed_at,
-        undone_at: nowIso,
-        undone_rotation_ids: pushActiveIds,
-        restored_rotation_ids: restoredRows.map((r) => r.id),
-        tables_restored: restoredRows.map((r) => r.table_number).sort((a, b) => Number(a) - Number(b)),
+        undone_at: undoneAt,
+        undone_rotation_ids: currentRotationIds,
+        restored_rotation_ids: restoredList.map((r) => r.rotation_id || r.id).filter(Boolean),
+        tables_restored: restoredList
+          .map((r) => r.table_number)
+          .filter((n) => n != null)
+          .sort((a, b) => Number(a) - Number(b)),
         returned_to_available: analysis.returned_to_available || [],
-        operation_key: opKey || null,
+        operation_key: requestKey,
       },
     });
     if (auditErr) {
@@ -657,31 +596,22 @@ export default async function handler(req, res) {
     }
 
     const answer = {
-      undone_at: nowIso,
+      undone_at: undoneAt,
       pushed_at: analysis.pushed_at,
-      undone_count: pushActiveIds.length,
-      restored_count: restoredRows.length,
-      restored_assignments: restoredRows,
+      undone_count: currentRotationIds.length,
+      restored_count: restoredCount,
+      restored: restoredList,
+      restored_assignments: restoredList,
       returned_to_available: analysis.returned_to_available || [],
-      message: `Last Push Undone. Restored ${restoredRows.length} Dealer Assignment${restoredRows.length === 1 ? '' : 's'}.`,
+      message: rpcData?.message
+        || `Last Push Undone. Restored ${restoredCount} Dealer Assignment${restoredCount === 1 ? '' : 's'}.`,
     };
-
-    if (receipt) {
-      const settled = await settleFloorReceipt(supabase, receipt.venueId, receipt.key, answer);
-      if (settled?.error) {
-        console.warn('[dealers/undo-push] Receipt settle warning:', settled.error.message || settled.error);
-      }
-      receipt = null;
-    }
 
     return res.status(200).json({
       success: true,
       data: answer,
     });
   } catch (err) {
-    if (receipt) {
-      await failClaimIfHeld(getSupabase(), receipt);
-    }
     try {
       reportApiError(err, req);
     } catch (_loggingErr) {
