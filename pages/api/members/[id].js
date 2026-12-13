@@ -464,18 +464,24 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
       return res.status(403).json({ success: false, error: 'Manager Role Required To Reverse Card Time' });
     }
     const delta = Number(body.time_balance_delta);
+    const hasNonStringReason = body.card_reason !== undefined && body.card_reason !== null && typeof body.card_reason !== 'string';
     const reason = typeof body.card_reason === 'string' ? body.card_reason.trim() : '';
     const op = body.card_operation_id;
     if ((reverse && (!uuid.test(body.reverse_receipt_id) || body.time_balance_delta !== undefined)) ||
         (!reverse && (!Number.isInteger(delta) || Math.abs(delta) > 100000)) ||
-        (manual && delta <= 0) || ((manual || reverse) && (!reason || !op || Object.keys(updates).length)) ||
-        (op !== undefined && !uuid.test(op)) || reason.length > 240 || updates.time_balance_minutes !== undefined) {
+        (manual && delta <= 0) || ((manual || reverse) && (!op || Object.keys(updates).length)) ||
+        (op !== undefined && !uuid.test(op)) || hasNonStringReason || reason.length > 240 || updates.time_balance_minutes !== undefined) {
       return res.status(400).json({ success: false, error: 'Invalid Time Balance Adjustment' });
     }
+    const defaultReason = reverse
+      ? 'Card adjustment reversal'
+      : manual
+        ? 'Manual time addition'
+        : 'Card time adjustment';
     const { data, error } = await getSupabase().rpc('commander_adjust_card_minutes', {
       p_member: id, p_venue: existingMember.venue_id, p_delta: reverse ? null : delta,
       p_actor: actorStaff?.id || null, p_actor_name: actorStaff?.display_name || 'Staff',
-      p_kind: reverse ? 'reversal' : manual ? 'manual' : 'adjustment', p_reason: reason || 'Card time adjustment',
+      p_kind: reverse ? 'reversal' : manual ? 'manual' : 'adjustment', p_reason: reason || defaultReason,
       p_operation: op || randomUUID(), p_reverses: reverse ? body.reverse_receipt_id : null, p_updates: updates,
     });
     if (error) {

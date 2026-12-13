@@ -274,12 +274,13 @@ export default async function handler(req, res) {
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle(),
+        // PostgrestFilterBuilder is a PromiseLike (only .then(), never .catch()).
         getSupabase()
           .from('commander_venue_settings')
           .select('security_gate_enabled')
           .eq('venue_id', staff.venue_id)
           .maybeSingle()
-          .catch(() => ({ data: null, error: null })),
+          .then((r) => r, () => ({ data: null, error: null })),
       ]);
       const venue = (!venueRes.error && venueRes.data)
         ? venueRes.data
