@@ -9,6 +9,7 @@ import { Printer, Receipt, Loader2, Copy, Check } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
 import { cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
+import { cashierReceiptReference, cashierTenderFields } from '../../../lib/commander/cashierReceiptDetails';
 import { FINANCIAL_RECEIPT_COPIES } from '../../../lib/commander/receiptCopyPolicy';
 import { resolveReceiptVerificationUrl } from '../../../lib/commander/receiptTemplates';
 import {
@@ -80,7 +81,7 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
   const amount = parseFloat(merged.amount) || 0;
   const paymentLabel = cashTxPaymentMethodLabel(merged.payment_method || 'cash');
   const timestamp = new Date(merged.created_at || merged.timestamp || Date.now()).toLocaleString();
-  const receiptRef = merged.id ? String(merged.id).slice(0, 8).toUpperCase() : null;
+  const receiptRef = cashierReceiptReference(merged);
   const verifyUrl = resolveReceiptVerificationUrl(merged);
 
   const handleCopyDigitalReceipt = async () => {
@@ -193,9 +194,15 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
                 {receiptRef && (
                   <div className="flex justify-between gap-2">
                     <span>Receipt #:</span>
-                    <span className="font-bold">{receiptRef}</span>
+                    <span className="max-w-[72%] break-all text-right font-bold">{receiptRef}</span>
                   </div>
                 )}
+                {cashierTenderFields(merged).map(({ label, amount: tenderAmount }) => (
+                  <div className="flex justify-between gap-2" key={label}>
+                    <span>{label}</span>
+                    <span className="font-bold">{formatCurrency(tenderAmount)}</span>
+                  </div>
+                ))}
                 {merged.voided_at && (
                   <div className="flex justify-between gap-2 text-[#EF4444]">
                     <span>Void Reason:</span>

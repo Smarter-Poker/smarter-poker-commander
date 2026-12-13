@@ -15,6 +15,7 @@ import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/comm
 import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
 import { denyUnlessRole, CASHIER_ROLES, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 import { readSnapshotRows } from '../../src/lib/commander/cageReport';
+import { readCashierTenderDetails } from '../../src/lib/commander/cashierReceiptDetails.server';
 import { PROMO_PAYOUT_PREFIX } from '../../src/lib/commander/cageTags';
 import { refuseIfDayClosed, transactionDayIsClosed, CLOSED_DAY_VOID_MESSAGE } from '../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
@@ -323,7 +324,11 @@ async function handleGet(req, res, staff) {
     const summary = buildDailySummary(allTransactions);
     // The shift report filters and exports the complete date window in the browser.
     const reportRead = req.query?.report === 'daily' && Boolean(day);
-    const transactions = reportRead ? allTransactions : allTransactions.slice(0, limit);
+    let transactions = reportRead ? allTransactions : allTransactions.slice(0, limit);
+    if (reportRead) {
+      const tenderById = await readCashierTenderDetails(getSupabase(), venue_id, transactions);
+      transactions = transactions.map((tx) => ({ ...tx, ...tenderById.get(tx.id) }));
+    }
 
     // The opening bank recorded at Open Day for the day being reconciled, so the
     // drawer bar starts from it instead of $0 (QA 2026-12-07).

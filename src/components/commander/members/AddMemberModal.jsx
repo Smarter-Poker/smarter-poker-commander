@@ -1296,11 +1296,9 @@ export default function AddMemberModal({
         staff_name: payload.cashier_name || 'Staff',
         tier: payload.plan_name || selectedPlan.label,
         expires: expiresDateStr,
-        notes: [
-          `Collected: ${formatMoney(payload.amount_collected ?? parsedCollected)}`,
-          payload.change_due > 0 ? `Change: ${formatMoney(payload.change_due)}` : '',
-          `Member #${createdMember.member_number || ''}`,
-        ].filter(Boolean).join(' | '),
+        amount_collected: payload.amount_collected,
+        change_due: payload.change_due,
+        notes: `Member #${createdMember.member_number || ''}`,
       };
 
       const receiptHtml = buildThermalReceiptHtml(receiptTx, { venueName: resolvedVenue });
@@ -1349,8 +1347,8 @@ export default function AddMemberModal({
         planName: payload.plan_name || selectedPlan.label,
         expiresAt: expiresDateStr,
         amountDue: payload.amount_due ?? selectedPlan.price,
-        amountCollected: payload.amount_collected ?? parsedCollected,
-        changeDue: payload.change_due ?? changeDue,
+        amountCollected: payload.amount_collected,
+        changeDue: payload.change_due,
         paymentMethod: payload.payment_method || paymentMethod,
         cashierName: payload.cashier_name || 'Staff',
         accountLink: payload.account_link || null,

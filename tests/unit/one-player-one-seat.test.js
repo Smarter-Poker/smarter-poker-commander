@@ -1,3 +1,4 @@
+import { cleanDisplayNotes } from '../../src/lib/commander/waitlistDisplayNotes.js';
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { isSamePlayer, findSeatedElsewhere } from '../../src/lib/commander/playerIdentity.js';
@@ -61,7 +62,7 @@ describe('waitlist/seat wiring', () => {
 describe('desk notes hide machine tags', () => {
   it('strips [TC:], [SOURCE:] and hold markers', () => {
     const src = fs.readFileSync('pages/commander/waitlist/desk.js', 'utf8');
-    expect(src).toMatch(/\\\[\(SOURCE\|TC\):/);
-    expect(src).toMatch(/Arrival Hold Expired\|Player Self-Pass/);
+    expect(src).toContain('cleanDisplayNotes(entry.notes)');
+    expect(cleanDisplayNotes('[SOURCE:walk_in] [TC:T2 S3] [Arrival Hold Expired] [Player Self-Pass] Call Alex')).toBe('Call Alex');
   });
 });

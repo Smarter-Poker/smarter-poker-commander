@@ -23,6 +23,7 @@ import { enqueueSeatChangeReceipts } from '../../../../src/lib/commander/printQu
 import { rowConflict, countCollisions } from '../../../../src/lib/commander/dbErrors';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
+import { createSeatSlipReference } from '../../../../src/lib/commander/seatSlipReference';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
@@ -480,6 +481,7 @@ async function handleExecute(req, res, tournament, staff) {
     }
 
     const existingMetadata = currentEntry?.metadata || {};
+    const movedAt = new Date().toISOString();
 
     const { error } = await getSupabase()
       .from('commander_tournament_entries')
@@ -488,7 +490,7 @@ async function handleExecute(req, res, tournament, staff) {
         seat_number: a.to_seat,
         metadata: {
           ...existingMetadata,
-          last_moved_at: new Date().toISOString(),
+          last_moved_at: movedAt,
           last_moved_from: { table: live.table_number, seat: live.seat_number },
           move_reason: 'table_break'
         }
@@ -520,7 +522,8 @@ async function handleExecute(req, res, tournament, staff) {
         player_name: live.player_name || a.player_name,
         from_table: live.table_number,
         from_seat: live.seat_number,
-        chips: live.current_chips ?? a.chips ?? null
+        chips: live.current_chips ?? a.chips ?? null,
+        moved_at: movedAt,
       }
     };
   });
@@ -593,7 +596,15 @@ async function handleExecute(req, res, tournament, staff) {
     to_table: a.to_table,
     to_seat: a.to_seat,
     chips: a.chips,
-    timestamp: new Date().toISOString()
+    timestamp: a.moved_at,
+    seat_slip_reference: createSeatSlipReference({
+      venueId: tournament.venue_id,
+      tournamentId: tournament.id,
+      entryId: a.entry_id,
+      toTable: a.to_table,
+      toSeat: a.to_seat,
+      movedAt: a.moved_at,
+    }),
   }));
 
   // Queue the seat-change cards server-side. The caller may be a table tablet
