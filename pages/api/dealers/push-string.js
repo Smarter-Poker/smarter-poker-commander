@@ -13,6 +13,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { dealerRestScore, pickIncomingDealer } from '../../../src/lib/commander/dealerString';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
 
 const DEFAULT_PUSH_INTERVAL_MINUTES = 30;
 const MIN_PUSH_INTERVAL_MINUTES = 10;
@@ -184,13 +185,15 @@ async function handleGet(req, res, staff) {
       };
     });
 
+    const isTv = staff?.isTvDevice === true;
+
     const onDeck = dealers
       .filter((d) => !dealingIds.has(String(d.id)) && d.current_status !== 'off_duty' && d.current_status !== 'on_break')
       .sort((a, b) => buildRestScore(a, lastEndedByDealer) - buildRestScore(b, lastEndedByDealer))
       .map((d) => ({
         id: d.id,
         name: d.name,
-        employee_id: d.employee_id || null,
+        ...(isTv ? {} : { employee_id: d.employee_id || null }),
         current_status: d.current_status || 'available',
         certified_games: Array.isArray(d.certified_games) ? d.certified_games : [],
       }));
@@ -201,7 +204,7 @@ async function handleGet(req, res, staff) {
       .map((d) => ({
         id: d.id,
         name: d.name,
-        employee_id: d.employee_id || null,
+        ...(isTv ? {} : { employee_id: d.employee_id || null }),
         current_status: 'on_break',
         break_started_at: d.break_started_at || null,
         certified_games: Array.isArray(d.certified_games) ? d.certified_games : [],
@@ -300,7 +303,26 @@ export async function advanceDealerString(req, res, venueId, staff) {
     plan = { slots: slotsNow, incoming_id: incoming_dealer_id || incoming?.id || null, all_tables: !table_ids };
   }
   plan.actor = staff.id || null;
-  return await floorTransaction(res, request_id, p_key => getSupabase().rpc('commander_floor_push', { p_key, p_venue: venueId, p_plan: plan }), table_ids ? 201 : 200);
+  let committed = false;
+  const result = await floorTransaction(
+    res,
+    request_id,
+    async (p_key) => {
+      const rpcRes = await getSupabase().rpc('commander_floor_push', { p_key, p_venue: venueId, p_plan: plan });
+      if (!rpcRes?.error) committed = true;
+      return rpcRes;
+    },
+    table_ids ? 201 : 200
+  );
+  if (committed) {
+    broadcastTableSync({
+      venueId,
+      tableNumber: null,
+      reason: 'dealer_push_string',
+      event_type: 'dealer_push_string',
+    });
+  }
+  return result;
 }
 
 // The combined Needs Attention read (pages/api/floor/attention.js) reuses this

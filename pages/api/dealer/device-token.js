@@ -64,6 +64,86 @@ const ONLINE_HEARTBEAT_TTL_MS = 2 * 60 * 1000;
 const VALID_CAMERA_PERMISSIONS = new Set(['granted', 'denied', 'prompt', 'unknown']);
 const VALID_SYNC_MODES = new Set(['live', 'polling', 'offline']);
 const VALID_POWER_MODES = new Set(['dim', 'wake']);
+const REASSIGN_BROADCAST_TIMEOUT_MS = 2000;
+
+/**
+ * Fire-and-forget Realtime broadcast for tablet reassignment revocation that
+ * explicitly includes `reassigned_to_table` (alongside `to_table`) so the old
+ * tablet's instant revocation banner immediately displays the destination table.
+ */
+function broadcastReassignedDeviceRevoke({
+  venueId,
+  fromTable = null,
+  toTable,
+  deviceId = null,
+} = {}) {
+  try {
+    if (venueId === undefined || venueId === null || venueId === '') return;
+    const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || '').replace(/\/+$/, '');
+    const serviceToken = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+    if (!supabaseUrl || !serviceToken || typeof fetch !== 'function') return;
+
+    const isPlaceholderHost = /^https?:\/\/[^/]*\.invalid(?:\/|$)/i.test(supabaseUrl);
+    if (isPlaceholderHost && !fetch.mock && typeof fetch.mockClear !== 'function') return;
+
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller
+      ? setTimeout(() => {
+          try { controller.abort(); } catch { /* ignore */ }
+        }, REASSIGN_BROADCAST_TIMEOUT_MS)
+      : null;
+    if (timer && typeof timer.unref === 'function') timer.unref();
+
+    const parsedVenueId = /^\d+$/.test(String(venueId).trim()) ? Number(venueId) : venueId;
+    const parsedFromTable = fromTable != null && fromTable !== '' ? Number(fromTable) : null;
+    const parsedToTable = toTable != null && toTable !== '' ? Number(toTable) : null;
+    const safeDeviceId = deviceId != null && String(deviceId).trim() ? String(deviceId).trim().slice(0, 64) : null;
+
+    const payload = {
+      venue_id: parsedVenueId,
+      tournament_id: null,
+      table_number: Number.isFinite(parsedFromTable) ? parsedFromTable : null,
+      reason: 'device_revoked',
+      event_type: 'device_revoked',
+      ts: Date.now(),
+      scope: safeDeviceId ? 'device' : 'table',
+    };
+    if (safeDeviceId) payload.device_id = safeDeviceId;
+    if (Number.isFinite(parsedToTable)) {
+      payload.to_table = parsedToTable;
+      payload.reassigned_to_table = parsedToTable;
+    }
+
+    const body = JSON.stringify({
+      messages: [
+        {
+          topic: `commander-table-sync-${venueId}`,
+          event: 'table_sync',
+          payload,
+        },
+      ],
+    });
+
+    Promise.resolve(
+      fetch(`${supabaseUrl}/realtime/v1/api/broadcast`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: serviceToken,
+          Authorization: `Bearer ${serviceToken}`,
+        },
+        body,
+        ...(controller ? { signal: controller.signal } : {}),
+      })
+    )
+      .catch(() => {})
+      .finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+  } catch {
+    // Non-fatal fire-and-forget realtime broadcast
+  }
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -952,6 +1032,15 @@ async function handleRedeemPairingCode(req, res) {
     nonce: codeNonce,
   } = verified.payload;
 
+  // Fail closed: every redeemable pairing code MUST be bound to a pre-seeded
+  // commander_table_displays row (zero unlimited 15-minute replay possible).
+  if (typeof tokenDeviceId !== 'string' || !tokenDeviceId.trim()) {
+    return res.status(401).json({
+      success: false,
+      error: { code: 'INVALID_PAIRING_CODE', message: 'Invalid Pairing Code' },
+    });
+  }
+
   const venueId = /^\d+$/.test(String(rawVenueId)) ? Number(rawVenueId) : rawVenueId;
 
   if (body.venue_id !== undefined && body.venue_id !== null && String(body.venue_id).trim() !== '') {
@@ -1001,10 +1090,10 @@ async function handleRedeemPairingCode(req, res) {
     });
   }
 
-  const tokenPairingId = (tokenDeviceId && extractPairingId(tokenDeviceId)) || codeNonce;
+  const tokenPairingId = extractPairingId(tokenDeviceId) || codeNonce;
   if (
     current.revoked_device_ids
-    && (current.revoked_device_ids[tokenPairingId] || (tokenDeviceId && current.revoked_device_ids[tokenDeviceId]))
+    && (current.revoked_device_ids[tokenPairingId] || current.revoked_device_ids[tokenDeviceId])
   ) {
     return res.status(401).json({
       success: false,
@@ -1014,153 +1103,110 @@ async function handleRedeemPairingCode(req, res) {
 
   let effectiveIssuedAt = Math.max(nowMs, tableCutoff + 1);
   let effectivePairingId = codeNonce;
-  let resolvedDeviceId = tokenDeviceId || null;
+  const resolvedDeviceId = tokenDeviceId.trim();
 
-  if (tokenDeviceId) {
-    const { data: displayRow, error: dispErr } = await sb
-      .from('commander_table_displays')
-      .select('device_id, venue_id, device_name, device_type, config')
-      .eq('device_id', tokenDeviceId)
-      .eq('venue_id', venueId)
-      .maybeSingle();
+  const { data: displayRow, error: dispErr } = await sb
+    .from('commander_table_displays')
+    .select('device_id, venue_id, device_name, device_type, config')
+    .eq('device_id', resolvedDeviceId)
+    .eq('venue_id', venueId)
+    .maybeSingle();
 
-    if (dispErr) {
-      console.warn('[dealer/device-token] redeem display read error:', dispErr.message || dispErr);
-      return res.status(503).json({
-        success: false,
-        error: { code: 'DEVICE_CHECK_UNAVAILABLE', message: 'Could Not Verify Pairing Display - Try Again' },
-      });
-    }
+  if (dispErr) {
+    console.warn('[dealer/device-token] redeem display read error:', dispErr.message || dispErr);
+    return res.status(503).json({
+      success: false,
+      error: { code: 'DEVICE_CHECK_UNAVAILABLE', message: 'Could Not Verify Pairing Display - Try Again' },
+    });
+  }
 
-    if (!displayRow) {
-      return res.status(401).json({
-        success: false,
-        error: { code: 'PAIRING_CODE_REVOKED', message: 'Pairing Code Is No Longer Active' },
-      });
-    }
+  if (!displayRow) {
+    return res.status(401).json({
+      success: false,
+      error: { code: 'PAIRING_CODE_REVOKED', message: 'Pairing Code Is No Longer Active' },
+    });
+  }
 
-    const baseCfg = displayRow.config && typeof displayRow.config === 'object' && !Array.isArray(displayRow.config)
-      ? displayRow.config
-      : {};
+  const baseCfg = displayRow.config && typeof displayRow.config === 'object' && !Array.isArray(displayRow.config)
+    ? displayRow.config
+    : {};
 
-    if (baseCfg.pairing_revoked === true || baseCfg.revoked === true) {
-      return res.status(401).json({
-        success: false,
-        error: { code: 'PAIRING_CODE_REVOKED', message: 'Pairing Code Was Revoked' },
-      });
-    }
+  if (baseCfg.pairing_revoked === true || baseCfg.revoked === true) {
+    return res.status(401).json({
+      success: false,
+      error: { code: 'PAIRING_CODE_REVOKED', message: 'Pairing Code Was Revoked' },
+    });
+  }
 
-    const priorRedeemed = Array.isArray(baseCfg.redeemed_pairing_nonces) ? baseCfg.redeemed_pairing_nonces : [];
-    if (baseCfg.redeemed_pairing_nonce === codeNonce || priorRedeemed.includes(codeNonce)) {
-      return res.status(401).json({
-        success: false,
-        error: { code: 'PAIRING_CODE_ALREADY_USED', message: 'Pairing Code Has Already Been Redeemed' },
-      });
-    }
+  const priorRedeemed = Array.isArray(baseCfg.redeemed_pairing_nonces) ? baseCfg.redeemed_pairing_nonces : [];
+  if (baseCfg.redeemed_pairing_nonce === codeNonce || priorRedeemed.includes(codeNonce)) {
+    return res.status(401).json({
+      success: false,
+      error: { code: 'PAIRING_CODE_ALREADY_USED', message: 'Pairing Code Has Already Been Redeemed' },
+    });
+  }
 
-    if (baseCfg.pairing_pending === true && baseCfg.pairing_nonce !== codeNonce) {
-      return res.status(401).json({
-        success: false,
-        error: { code: 'PAIRING_CODE_REVOKED', message: 'Pairing Code Does Not Match Pending Device' },
-      });
-    }
+  if (baseCfg.pairing_pending !== true) {
+    return res.status(401).json({
+      success: false,
+      error: { code: 'INVALID_PAIRING_CODE', message: 'Pairing Code Is Not Pending Redemption' },
+    });
+  }
 
-    const nextCfg = {
-      ...baseCfg,
-      pairing_pending: false,
-      redeemed_pairing_nonce: codeNonce,
-      redeemed_pairing_nonces: [codeNonce, ...priorRedeemed.filter((n) => n !== codeNonce)].slice(0, 20),
-      paired_at: nowIso,
-      table_number: codeTableNumber,
-    };
-    delete nextCfg.pairing_nonce;
+  if (baseCfg.pairing_nonce !== codeNonce) {
+    return res.status(401).json({
+      success: false,
+      error: { code: 'PAIRING_CODE_REVOKED', message: 'Pairing Code Does Not Match Pending Device' },
+    });
+  }
 
-    let burnQuery = sb
-      .from('commander_table_displays')
-      .update({
-        is_online: true,
-        last_heartbeat: nowIso,
-        config: nextCfg,
-      })
-      .eq('device_id', tokenDeviceId)
-      .eq('venue_id', venueId);
+  const nextCfg = {
+    ...baseCfg,
+    pairing_pending: false,
+    redeemed_pairing_nonce: codeNonce,
+    redeemed_pairing_nonces: [codeNonce, ...priorRedeemed.filter((n) => n !== codeNonce)].slice(0, 20),
+    paired_at: nowIso,
+    table_number: codeTableNumber,
+  };
+  delete nextCfg.pairing_nonce;
 
-    if (baseCfg.pairing_nonce !== undefined) {
-      burnQuery = burnQuery.eq('config->>pairing_nonce', codeNonce);
-    }
+  const { data: burnedRow, error: burnErr } = await sb
+    .from('commander_table_displays')
+    .update({
+      is_online: true,
+      last_heartbeat: nowIso,
+      config: nextCfg,
+    })
+    .eq('device_id', resolvedDeviceId)
+    .eq('venue_id', venueId)
+    .eq('config->>pairing_pending', 'true')
+    .eq('config->>pairing_nonce', codeNonce)
+    .select('device_id')
+    .maybeSingle();
 
-    const { data: burnedRow, error: burnErr } = await burnQuery
-      .select('device_id')
-      .maybeSingle();
+  if (burnErr) {
+    console.warn('[dealer/device-token] redeem display burn error:', burnErr.message || burnErr);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'DB_ERROR', message: 'Could Not Complete Device Pairing' },
+    });
+  }
 
-    if (burnErr) {
-      console.warn('[dealer/device-token] redeem display burn error:', burnErr.message || burnErr);
-      return res.status(500).json({
-        success: false,
-        error: { code: 'DB_ERROR', message: 'Could Not Complete Device Pairing' },
-      });
-    }
+  if (!burnedRow) {
+    return res.status(401).json({
+      success: false,
+      error: { code: 'PAIRING_CODE_ALREADY_USED', message: 'Pairing Code Has Already Been Redeemed' },
+    });
+  }
 
-    if (!burnedRow) {
-      return res.status(401).json({
-        success: false,
-        error: { code: 'PAIRING_CODE_ALREADY_USED', message: 'Pairing Code Has Already Been Redeemed' },
-      });
-    }
-
-    const hb = parseHeartbeatDeviceId(tokenDeviceId);
-    if (hb && Number(hb.table_number) === Number(codeTableNumber) && Number(hb.version) === Number(current.version)) {
-      effectivePairingId = hb.pairing_id;
-      if (hb.issued_at > tableCutoff && nowMs - hb.issued_at <= PAIRING_CODE_TTL_MS + 60_000) {
-        effectiveIssuedAt = hb.issued_at;
-      }
-    } else {
-      effectivePairingId = extractPairingId(tokenDeviceId) || codeNonce;
+  const hb = parseHeartbeatDeviceId(resolvedDeviceId);
+  if (hb && Number(hb.table_number) === Number(codeTableNumber) && Number(hb.version) === Number(current.version)) {
+    effectivePairingId = hb.pairing_id;
+    if (hb.issued_at > tableCutoff && nowMs - hb.issued_at <= PAIRING_CODE_TTL_MS + 60_000) {
+      effectiveIssuedAt = hb.issued_at;
     }
   } else {
-    const { data: tableRow, error: tableErr } = await sb
-      .from('commander_tables')
-      .select('id, table_number, table_name')
-      .eq('venue_id', venueId)
-      .eq('table_number', codeTableNumber)
-      .maybeSingle();
-    if (tableErr) {
-      console.warn('[dealer/device-token] redeem table lookup error:', tableErr.message || tableErr);
-      return res.status(500).json({
-        success: false,
-        error: { code: 'DB_ERROR', message: 'Could Not Verify Venue Table' },
-      });
-    }
-    if (!tableRow) {
-      return res.status(401).json({
-        success: false,
-        error: { code: 'PAIRING_CODE_REVOKED', message: 'Table Not Found In This Venue' },
-      });
-    }
-    resolvedDeviceId = `paired-${venueId}-table-${codeTableNumber}-v${current.version}-${effectivePairingId}-${effectiveIssuedAt}`;
-    const { error: upsertErr } = await sb
-      .from('commander_table_displays')
-      .upsert({
-        device_id: resolvedDeviceId,
-        venue_id: venueId,
-        device_name: tableRow.table_name ? `${tableRow.table_name} Tablet` : `Table ${codeTableNumber} Tablet`,
-        device_type: 'tablet',
-        is_online: true,
-        last_heartbeat: nowIso,
-        config: {
-          pairing_pending: false,
-          redeemed_pairing_nonce: codeNonce,
-          paired_at: nowIso,
-          table_number: codeTableNumber,
-        },
-      }, { onConflict: 'device_id', ignoreDuplicates: false });
-    if (upsertErr) {
-      console.warn('[dealer/device-token] redeem display upsert error:', upsertErr.message || upsertErr);
-      return res.status(500).json({
-        success: false,
-        error: { code: 'DB_ERROR', message: 'Could Not Register Paired Tablet' },
-      });
-    }
+    effectivePairingId = extractPairingId(resolvedDeviceId) || codeNonce;
   }
 
   let token;
@@ -1276,6 +1322,69 @@ async function handleFleetPowerMode(req, res) {
 
   const nowIso = new Date().toISOString();
   const updatedBy = staff.linked_user_id || staff.user_id || null;
+
+  let count = tableNumbers ? tableNumbers.length : 0;
+  let shouldBroadcast = true;
+
+  if (!tableNumbers) {
+    if (mode === 'dim') {
+      // Global dim MUST target ONLY idle tables (never status='in_use' and no active game)
+      // so dimming the fleet never blacks out live occupied poker tables.
+      const [tablesResp, gamesResp] = await Promise.all([
+        sb
+          .from('commander_tables')
+          .select('id, table_number, status')
+          .eq('venue_id', staff.venue_id)
+          .limit(200),
+        sb
+          .from('commander_games')
+          .select('table_id, status')
+          .eq('venue_id', staff.venue_id)
+          .in('status', ['waiting', 'running', 'breaking'])
+          .limit(200),
+      ]);
+      if (tablesResp.error || gamesResp.error) {
+        console.warn('[dealer/device-token] fleet_power_mode idle lookup error:', {
+          tablesErr: tablesResp.error?.message || null,
+          gamesErr: gamesResp.error?.message || null,
+        });
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DB_ERROR', message: 'Could Not Determine Idle Tables For Dim Mode' },
+        });
+      }
+      const activeGameTableIds = new Set(
+        (Array.isArray(gamesResp.data) ? gamesResp.data : [])
+          .map((g) => (g?.table_id != null ? String(g.table_id) : null))
+          .filter(Boolean)
+      );
+      const idleTableNumbers = (Array.isArray(tablesResp.data) ? tablesResp.data : [])
+        .filter((t) => {
+          const st = String(t?.status || '').trim().toLowerCase();
+          if (st === 'in_use') return false;
+          if (t?.id != null && activeGameTableIds.has(String(t.id))) return false;
+          const num = Number(t?.table_number);
+          return Number.isInteger(num) && num > 0;
+        })
+        .map((t) => Number(t.table_number))
+        .sort((a, b) => a - b);
+
+      tableNumbers = idleTableNumbers;
+      count = idleTableNumbers.length;
+      shouldBroadcast = idleTableNumbers.length > 0;
+    } else {
+      const { data: venueTables, error: venueTablesErr } = await sb
+        .from('commander_tables')
+        .select('table_number')
+        .eq('venue_id', staff.venue_id)
+        .limit(200);
+      if (venueTablesErr) {
+        console.warn('[dealer/device-token] fleet_power_mode table count warning:', venueTablesErr.message || venueTablesErr);
+      }
+      count = Array.isArray(venueTables) ? venueTables.length : 0;
+    }
+  }
+
   const powerState = {
     mode,
     table_numbers: tableNumbers,
@@ -1293,27 +1402,16 @@ async function handleFleetPowerMode(req, res) {
     console.warn('[dealer/device-token] fleet_power_mode save warning:', saved.error?.message || saved.error);
   }
 
-  let count = tableNumbers ? tableNumbers.length : 0;
-  if (!tableNumbers) {
-    const { data: venueTables, error: venueTablesErr } = await sb
-      .from('commander_tables')
-      .select('table_number')
-      .eq('venue_id', staff.venue_id)
-      .limit(200);
-    if (venueTablesErr) {
-      console.warn('[dealer/device-token] fleet_power_mode table count warning:', venueTablesErr.message || venueTablesErr);
-    }
-    count = Array.isArray(venueTables) ? venueTables.length : 0;
+  if (shouldBroadcast) {
+    broadcastTableSync({
+      venueId: staff.venue_id,
+      tableNumber: tableNumbers && tableNumbers.length === 1 ? tableNumbers[0] : null,
+      reason: `fleet_power_mode:${mode}`,
+      event_type: 'fleet_power_mode',
+      mode,
+      table_numbers: tableNumbers,
+    });
   }
-
-  broadcastTableSync({
-    venueId: staff.venue_id,
-    tableNumber: tableNumbers && tableNumbers.length === 1 ? tableNumbers[0] : null,
-    reason: `fleet_power_mode:${mode}`,
-    event_type: 'fleet_power_mode',
-    mode,
-    table_numbers: tableNumbers,
-  });
 
   await audit('fleet_power_mode', staff, {
     mode,
@@ -1551,6 +1649,14 @@ async function handlePatch(req, res) {
       ping_requested_at: nowIso,
     }, req);
 
+    broadcastTableSync({
+      venueId: staff.venue_id,
+      tableNumber: tableNum,
+      reason: 'tablet_ping',
+      event_type: 'tablet_ping',
+      device_id: pairingId || null,
+    });
+
     return res.status(200).json({
       success: true,
       data: {
@@ -1592,20 +1698,20 @@ async function handlePatch(req, res) {
         error: { code: 'VALIDATION_ERROR', message: 'Device ID Or Source Table Number Is Required To Reassign' },
       });
     }
-    if (!pairingId && fromTable === toTable) {
+    if (fromTable !== null && fromTable === toTable) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'Source And Destination Tables Must Differ' },
       });
     }
 
-    // Reassigning revokes the prior tablet/table pairing and mints a replacement credential,
+    // Reassigning revokes the prior tablet/table pairing and mints a replacement single-use pairing code,
     // so enforce the venue's `revoke_tablets` floor permission and verify the destination table exists.
     if (!(await enforceVenueFloorPermission(sb, res, staff, 'revoke_tablets', 'Reassigning Table Tablets'))) return;
 
     const { data: destTableRow, error: destTableErr } = await sb
       .from('commander_tables')
-      .select('id, table_number')
+      .select('id, table_number, table_name')
       .eq('venue_id', staff.venue_id)
       .eq('table_number', toTable)
       .maybeSingle();
@@ -1622,7 +1728,8 @@ async function handlePatch(req, res) {
       });
     }
 
-    // 1. Resolve prior table before revoking/deleting display rows so broadcastTableSync carries table_number
+    // 1. Resolve prior table before revoking/deleting display rows so broadcast carries table_number
+    //    and same-table reassignment is rejected even when only device_id was supplied.
     const parsedOldHb = rawDeviceId ? parseHeartbeatDeviceId(rawDeviceId) : null;
     let revokeTargetTable = fromTable !== null ? fromTable : (parsedOldHb?.table_number ?? null);
     if (revokeTargetTable === null && pairingId) {
@@ -1631,8 +1738,14 @@ async function handlePatch(req, res) {
         rawDeviceId,
       });
     }
+    if (revokeTargetTable !== null && revokeTargetTable === toTable) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Source And Destination Tables Must Differ' },
+      });
+    }
 
-    // 2. Revoke the old pairing first (fail closed before minting replacement)
+    // 2. Revoke the old pairing first (fail closed before minting replacement pairing code)
     let revokedDeviceId = null;
     if (pairingId) {
       const revoked = await revokeSingleDeviceCredential(sb, staff.venue_id, pairingId, { updatedBy });
@@ -1659,62 +1772,82 @@ async function handlePatch(req, res) {
       await cleanupDisplayRows(sb, staff.venue_id, { tableNumber: fromTable });
     }
 
-    // 2. Read fresh revocation state & mint clean token for to_table strictly after any cutoff
+    // 3. Read fresh revocation state & mint a 15-minute single-use pairing_code + pairing_url for to_table
+    //    (pre-seeding commander_table_displays with pairing_pending: true, never an unredeemed paired_devices entry).
     const current = await readDeviceRevocationState(sb, staff.venue_id);
     if (current.error) {
       return res.status(503).json({
         success: false,
-        error: { code: 'DEVICE_CHECK_UNAVAILABLE', message: 'Could Not Issue Replacement Tablet Token - Try Again' },
+        error: { code: 'DEVICE_CHECK_UNAVAILABLE', message: 'Could Not Issue Replacement Pairing Code - Try Again' },
       });
     }
     const destCutoff = Number(current.revoked_table_versions[String(toTable)]) || 0;
     const issuedAt = Math.max(Date.now(), destCutoff + 1);
-    let token;
+    const newNonce = crypto.randomBytes(8).toString('hex');
+    const newDeviceId = `paired-${staff.venue_id}-table-${toTable}-v${current.version}-${newNonce}-${issuedAt}`;
+    const expiresAtIso = new Date(issuedAt + PAIRING_CODE_TTL_MS).toISOString();
+
+    let pairingCode;
     try {
-      token = signDeviceCredential({
-        kind: 'tablet',
-        venue_id: staff.venue_id,
-        table_number: toTable,
+      pairingCode = signPairingCode({
+        deviceId: newDeviceId,
+        venueId: staff.venue_id,
+        tableNumber: toTable,
         version: current.version,
-        issued_at: issuedAt,
+        ttlSeconds: PAIRING_CODE_TTL_SECONDS,
+        nonce: newNonce,
+        now: issuedAt,
       });
     } catch (signErr) {
-      console.warn('[dealer/device-token] reassign signing failed:', signErr?.message || signErr);
+      console.warn('[dealer/device-token] reassign pairing code signing failed:', signErr?.message || signErr);
       return res.status(500).json({
         success: false,
         error: { code: 'SIGNING_UNAVAILABLE', message: 'Could Not Pair Replacement Tablet' },
       });
     }
-    const parsedNew = parseDeviceCredential(token, issuedAt);
-    const newPairingId = parsedNew.credential?.pairing_id || null;
-    const expiresAtIso = new Date(issuedAt + DEVICE_CREDENTIAL_TTL_MS).toISOString();
 
-    if (newPairingId) {
-      await recordPairedDeviceBestEffort(sb, staff.venue_id, {
-        pairing_id: newPairingId,
-        device_id: `paired-${staff.venue_id}-table-${toTable}-v${current.version}-${newPairingId}-${issuedAt}`,
-        table_number: toTable,
-        kind: 'tablet',
-        issued_at: new Date(issuedAt).toISOString(),
-        expires_at: expiresAtIso,
-        status: 'active',
-      }, updatedBy);
+    const pairingUrl = `/commander/tablet/${toTable}?venue=${encodeURIComponent(String(staff.venue_id))}&pair=${encodeURIComponent(pairingCode)}`;
+    const { error: seedErr } = await sb
+      .from('commander_table_displays')
+      .upsert({
+        device_id: newDeviceId,
+        venue_id: staff.venue_id,
+        device_name: destTableRow.table_name ? `${destTableRow.table_name} Tablet` : `Table ${toTable} Tablet`,
+        device_type: 'tablet',
+        is_online: false,
+        last_heartbeat: null,
+        config: {
+          pairing_pending: true,
+          pairing_nonce: newNonce,
+          pairing_expires_at: expiresAtIso,
+          table_number: toTable,
+          reassigned_from_table: revokeTargetTable,
+        },
+      }, { onConflict: 'device_id', ignoreDuplicates: false });
+
+    if (seedErr) {
+      console.warn('[dealer/device-token] reassign pending display seed error:', seedErr.message || seedErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DB_ERROR', message: 'Could Not Register Replacement Tablet Pairing' },
+      });
     }
 
-    broadcastTableSync({
+    broadcastReassignedDeviceRevoke({
       venueId: staff.venue_id,
-      tableNumber: revokeTargetTable,
-      reason: 'device_revoked',
-      event_type: 'device_revoked',
-      device_id: revokedDeviceId || null,
+      fromTable: revokeTargetTable,
+      toTable,
+      deviceId: revokedDeviceId || null,
     });
 
     await audit('reassign_table_tablet', staff, {
-      device_id: revokedDeviceId || newPairingId,
+      device_id: revokedDeviceId || newNonce,
       revoked_device_id: revokedDeviceId,
-      new_pairing_id: newPairingId,
-      from_table: fromTable,
+      new_pairing_id: newNonce,
+      new_device_id: newDeviceId,
+      from_table: fromTable ?? revokeTargetTable,
       to_table: toTable,
+      reassigned_to_table: toTable,
       table_number: toTable,
     }, req);
 
@@ -1723,13 +1856,18 @@ async function handlePatch(req, res) {
       data: {
         action: 'reassign',
         revoked_device_id: revokedDeviceId,
-        from_table: fromTable,
+        from_table: fromTable ?? revokeTargetTable,
         to_table: toTable,
+        reassigned_to_table: toTable,
         table_number: toTable,
         venue_id: staff.venue_id,
-        token,
-        pairing_id: newPairingId,
+        device_id: newDeviceId,
+        pairing_id: newNonce,
+        pairing_code: pairingCode,
+        pairing_url: pairingUrl,
+        qr_url: pairingUrl,
         expires_at: expiresAtIso,
+        expires_in_seconds: PAIRING_CODE_TTL_SECONDS,
       },
     });
   }

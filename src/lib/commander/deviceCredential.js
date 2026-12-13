@@ -56,6 +56,15 @@ const MAX_REVOKED_DEVICE_IDS = 2000;
 const PAIRING_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 const TV_DEVICE_ID_RE = /^[a-zA-Z0-9._:-]{2,128}$/;
 const HEARTBEAT_DEVICE_ID_RE = /^paired-[^-]+-table-(\d+)-v(\d+)-([a-zA-Z0-9_-]{4,64})-(\d+)$/;
+const UNSAFE_REVOKED_KEYS = new Set(['.', '..', '__proto__', 'constructor', 'prototype']);
+
+function isSafeRevocableDeviceId(value) {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed || UNSAFE_REVOKED_KEYS.has(trimmed)) return false;
+  if (!PAIRING_ID_RE.test(trimmed) && !TV_DEVICE_ID_RE.test(trimmed)) return false;
+  return /[a-zA-Z0-9]/.test(trimmed);
+}
 
 function sign(payloadPart) {
   return crypto.createHmac('sha256', deriveSessionSubkey(SUBKEY_LABEL))
@@ -76,9 +85,10 @@ function normalizeTable(value) {
 }
 
 /**
- * Extract the canonical pairing id (`d`) from either a raw pairing id or a
+ * Extract the canonical pairing/device id (`d` or TV `device_id`) from either a
+ * raw pairing id, a TV device_id (which may contain `.` or `:`), or a
  * commander_table_displays heartbeat device_id (`paired-<v>-table-<n>-v<r>-<d>-<i>`).
- * Returns null if the input is not a safe pairing identifier.
+ * Returns null if the input is not a safe revocable identifier.
  */
 export function extractPairingId(rawDeviceId) {
   if (typeof rawDeviceId !== 'string') return null;
@@ -86,7 +96,7 @@ export function extractPairingId(rawDeviceId) {
   if (!trimmed || trimmed.length > 160) return null;
   const hb = HEARTBEAT_DEVICE_ID_RE.exec(trimmed);
   if (hb) return hb[3];
-  return PAIRING_ID_RE.test(trimmed) ? trimmed : null;
+  return isSafeRevocableDeviceId(trimmed) ? trimmed : null;
 }
 
 /**
@@ -107,12 +117,13 @@ export function parseHeartbeatDeviceId(rawDeviceId) {
 /**
  * Prune `revoked_device_ids` to entries within the active 180-day token TTL
  * window (expired tokens are already rejected by parseDeviceCredential).
+ * Preserves both tablet pairing IDs and TV device IDs containing `.` or `:`.
  */
 export function pruneRevokedDeviceIds(rawMap, now = Date.now()) {
   if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return {};
   const kept = [];
   for (const [key, value] of Object.entries(rawMap)) {
-    const cleanKey = extractPairingId(key) || (PAIRING_ID_RE.test(key) ? key : null);
+    const cleanKey = extractPairingId(key) || (isSafeRevocableDeviceId(key) ? key.trim() : null);
     if (!cleanKey) continue;
     const ts = typeof value === 'number' ? value : Date.parse(String(value || ''));
     if (!Number.isFinite(ts)) continue;
@@ -122,7 +133,7 @@ export function pruneRevokedDeviceIds(rawMap, now = Date.now()) {
   kept.sort((a, b) => b[1] - a[1]);
   const out = {};
   for (const [k, , iso] of kept.slice(0, MAX_REVOKED_DEVICE_IDS)) {
-    if (!(k in out)) out[k] = iso;
+    if (!Object.prototype.hasOwnProperty.call(out, k)) out[k] = iso;
   }
   return out;
 }
@@ -210,11 +221,9 @@ export function signPairingCode({
     throw new Error('[device-credential] valid table required');
   }
   const rawDeviceId = deviceId !== undefined && deviceId !== null ? deviceId : device_id;
-  let resolvedDeviceId = null;
-  if (rawDeviceId !== undefined && rawDeviceId !== null && String(rawDeviceId).trim() !== '') {
-    const trimmed = String(rawDeviceId).trim();
-    if (trimmed.length > 160) throw new Error('[device-credential] invalid device_id');
-    resolvedDeviceId = trimmed;
+  const resolvedDeviceId = typeof rawDeviceId === 'string' ? rawDeviceId.trim() : '';
+  if (!resolvedDeviceId || resolvedDeviceId.length > 160) {
+    throw new Error('[device-credential] device_id required');
   }
   const parsedVersion = Number(version);
   const resolvedVersion = Number.isInteger(parsedVersion) && parsedVersion >= 0 ? parsedVersion : 0;
@@ -246,7 +255,7 @@ export function signPairingCode({
     venue_id: String(resolvedVenueId),
     table_number: table,
     version: resolvedVersion,
-    ...(resolvedDeviceId ? { device_id: resolvedDeviceId } : {}),
+    device_id: resolvedDeviceId,
     iat,
     exp,
     nonce: resolvedNonce,
@@ -320,9 +329,9 @@ export function verifyPairingCode(rawCode, now = Date.now()) {
     return { ok: false, code: 'INVALID_PAIRING_CODE' };
   }
   if (
-    payload.device_id !== undefined &&
-    payload.device_id !== null &&
-    (typeof payload.device_id !== 'string' || !payload.device_id.trim() || payload.device_id.length > 160)
+    typeof payload.device_id !== 'string' ||
+    !payload.device_id.trim() ||
+    payload.device_id.length > 160
   ) {
     return { ok: false, code: 'INVALID_PAIRING_CODE' };
   }
@@ -335,7 +344,7 @@ export function verifyPairingCode(rawCode, now = Date.now()) {
     payload: {
       typ: payload.typ,
       purpose: payload.purpose,
-      device_id: payload.device_id ? payload.device_id.trim() : null,
+      device_id: payload.device_id.trim(),
       venue_id: payload.venue_id.trim(),
       table_number: table,
       version: payload.version,
