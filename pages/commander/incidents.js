@@ -23,6 +23,12 @@ import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { apiData, asArray, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
+import {
+  HARDWARE_SCAN_EVENT,
+  isDriverLicenseScan,
+  isMemberCardScan,
+} from '../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
 
 const RulebookLookupModal = dynamic(
   () => import('../../src/components/commander/ops/RulebookLookupModal'),
@@ -946,10 +952,72 @@ export default function IncidentsPage() {
 
   // Modals
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [scannedIncidentSeed, setScannedIncidentSeed] = useState(null);
   const [showRulebookModal, setShowRulebookModal] = useState(false);
   const [editingIncident, setEditingIncident] = useState(null);
   const [selectedIncident, setSelectedIncident] = useState(null);
   const [toast, setToast] = useState(null);
+
+  // Hardware QR & Driver License PDF417 scan -> pre-fills a new Incident with verified member record
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed) && !isDriverLicenseScan(parsed)) return;
+      event.preventDefault();
+      try {
+        let member = null;
+        let fallbackName = '';
+        if (isDriverLicenseScan(parsed)) {
+          const { parseAamva } = await import('../../vendor/commander-shared/src/lib/idscan/aamva.mjs');
+          const rec = parseAamva(parsed.raw);
+          fallbackName = `${rec?.fields?.first_name || ''} ${rec?.fields?.last_name || ''}`.trim();
+          const term = String(rec?.fields?.id_number || fallbackName).trim();
+          if (term) {
+            const res = await commanderFetch(`/api/commander/members?venue_id=${encodeURIComponent(venueId)}&search=${encodeURIComponent(term)}&limit=10`);
+            const json = await readJson(res);
+            member = asArray(apiData(json).members)[0] || null;
+          }
+        } else {
+          const code = parsed.code || parsed.raw;
+          const res = await commanderFetch('/api/commander/members/scan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ qr_code: code, venue_id: venueId, record_visit: false }),
+          });
+          const json = await readJson(res);
+          member = apiData(json).member || null;
+        }
+        const playerName = member
+          ? `${member.first_name || ''} ${member.last_name || ''}`.trim()
+          : fallbackName;
+        if (!member?.id && !playerName) {
+          playScanTone('error');
+          setToast({ type: 'error', text: 'Member Not Found For Incident Report' });
+          return;
+        }
+        playScanTone('success');
+        recordScanTelemetry({
+          venueId,
+          eventType: 'incident_qr_scan',
+          message: `Incident Form QR Attached: ${playerName || 'Member'}`,
+          memberId: member?.id || null,
+        });
+        setScannedIncidentSeed({
+          player_id: member?.id || '',
+          players_involved: playerName ? [playerName] : [],
+        });
+        setShowCreateModal(true);
+        setToast({ type: 'success', text: `Attached ${playerName || 'Member'} To Incident Report` });
+      } catch {
+        playScanTone('error');
+        setToast({ type: 'error', text: 'Could Not Verify Member Card For Incident' });
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [venueId]);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -1346,11 +1414,18 @@ export default function IncidentsPage() {
       {/* Create Modal */}
       {showCreateModal && (
         <IncidentFormModal
+          key={scannedIncidentSeed ? `scan-${scannedIncidentSeed.player_id || scannedIncidentSeed.players_involved?.[0] || 'new'}` : 'new'}
           venueId={venueId}
           venueTables={venueTables}
-          initialIncident={null}
-          onSubmit={handleCreateIncident}
-          onClose={() => setShowCreateModal(false)}
+          initialIncident={scannedIncidentSeed}
+          onSubmit={async (payload) => {
+            await handleCreateIncident(payload);
+            setScannedIncidentSeed(null);
+          }}
+          onClose={() => {
+            setShowCreateModal(false);
+            setScannedIncidentSeed(null);
+          }}
         />
       )}
 
