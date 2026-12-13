@@ -27,6 +27,7 @@ import {
   assertCardMatchesVenue,
   escapeIlikeExact,
   parseScanPayload,
+  lookupVenueMemberByScan,
 } from '../../src/lib/commander/memberQrLookup';
 
 let _supabase = null;
@@ -515,20 +516,32 @@ async function resolveStaffForPunch(req, res, venue_id, qr_code, pin_code, authS
 
   if (staffList?.[0]) return staffList[0];
 
-  const { data: memberList, error: memberListErr } = await sb
-    .from('commander_members')
-    .select('id, qr_code')
-    .ilike('qr_code', qrPattern)
-    .eq('venue_id', venue_id)
-    .limit(1);
-
-  if (memberListErr) {
-    console.error('[time-clock] QR member lookup error:', memberListErr.message || memberListErr);
+  // Fallback: authoritative member lookup (supports CMD-, rotating CMDV2., member_number,
+  // CARD_REVOKED, and CARD_OTHER_VENUE cleanly)
+  let memberLookup;
+  try {
+    memberLookup = await lookupVenueMemberByScan(sb, {
+      venueId: venue_id,
+      rawInput: qr_code,
+      detectOtherClubQr: true,
+    });
+  } catch (memberListErr) {
+    console.error('[time-clock] QR member lookup error:', memberListErr?.message || memberListErr);
     res.status(500).json({ success: false, error: 'Database Error' });
     return null;
   }
 
-  if (memberList?.[0]) {
+  if (!memberLookup.ok && (memberLookup.status === 403 || memberLookup.status === 503)) {
+    res.status(memberLookup.status).json({
+      success: false,
+      ...(memberLookup.code ? { code: memberLookup.code } : {}),
+      error: memberLookup.error,
+    });
+    return null;
+  }
+
+  if (memberLookup.ok && memberLookup.member) {
+    const memberList = [memberLookup.member];
     // TC-P0-6: strictly scope member_id lookup to this venue_id
     const { data: linkedStaff, error: linkedStaffErr } = await sb
       .from('commander_staff')

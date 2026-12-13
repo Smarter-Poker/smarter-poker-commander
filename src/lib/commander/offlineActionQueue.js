@@ -28,6 +28,8 @@ export const SENSITIVE_HEADER_KEYS = Object.freeze([
   'authorization',
   'x-staff-session',
   'x-staff-override',
+  'x-approver-pin',
+  'x-approver-qr',
   'cookie',
   'x-csrf-token',
 ]);
@@ -35,6 +37,9 @@ export const SENSITIVE_HEADER_KEYS = Object.freeze([
 export const SENSITIVE_BODY_KEYS = Object.freeze([
   'override_staff_session',
   'approver_pin',
+  'approver_qr',
+  'second_staff_pin',
+  'dual_custody_pin',
   'owner_pin',
   'pin_code',
 ]);

@@ -97,6 +97,14 @@ export const FLOOR_ERROR_TEXT = {
   'The destination seat is no longer open.': 'The Destination Seat Is No Longer Open.',
   'The physical destination seat is no longer open.': 'The Physical Destination Seat Is No Longer Open.',
   'The destination seat already has a live session.': 'The Destination Seat Already Has A Live Session.',
+  'End the running game on the dealer tablet before closing this waitlist.': 'End The Running Game On The Dealer Tablet Before Closing This Waitlist.',
+  'This waitlist is already closed or unavailable.': 'This Waitlist Is Already Closed Or Unavailable.',
+  'An active staff signer is required.': 'An Active Staff Signer Is Required.',
+  'Game is being changed. Retry this operation.': 'Game Is Being Changed. Retry This Operation.',
+  'The Interest List Supports Up To 60 Games': 'The Interest List Supports Up To 60 Games.',
+  'This Room Has Reached Its Table Limit': 'This Room Has Reached Its Table Limit.',
+  'Staff Access Required': 'Staff Access Required.',
+  'Choose a waitlist game.': 'Choose A Waitlist Game.',
   // Raised by the API layer itself.
   'Invalid Operation ID.': 'Invalid Operation ID.',
 };

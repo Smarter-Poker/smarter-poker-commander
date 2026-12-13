@@ -234,7 +234,14 @@ export default function HighHands() {
           setShowForm(true); playScanTone('success');
           recordScanTelemetry({ venueId, eventType: 'high_hand_qr_scan', message: `High Hand Winner QR Pre-Fill: ${fullName}`, memberId: member.id });
           setMessage({ type: 'success', text: `Loaded ${fullName} For High Hand Entry` });
-        } else { playScanTone('error'); setMessage({ type: 'error', text: 'Member Card Not Found' }); }
+        } else {
+          playScanTone('error');
+          const errMsg =
+            (typeof json?.error === 'string' && json.error.trim()) ||
+            (json?.error && typeof json.error.message === 'string' && json.error.message.trim()) ||
+            'Member Card Not Found';
+          setMessage({ type: 'error', text: errMsg });
+        }
       } catch { playScanTone('error'); setMessage({ type: 'error', text: 'Could Not Verify Member Card' }); }
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);

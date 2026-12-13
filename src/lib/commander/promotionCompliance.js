@@ -658,11 +658,22 @@ export async function enforcePromoDualCustody(supabase, req, res, {
 
   let approver = null;
   const parsedBadge = parseScanPayload(pin);
-  if (/^STAFF-[A-Za-z0-9-]{2,}$/i.test(parsedBadge)) {
-    if (!assertCardMatchesVenue(parsedBadge, venueId) && supabase && typeof supabase.from === 'function') {
+  const isBadgeScan = /^STAFF-[A-Za-z0-9-]{2,}$/i.test(parsedBadge);
+  if (isBadgeScan) {
+    const otherClub = assertCardMatchesVenue(parsedBadge, venueId);
+    if (otherClub) {
+      res.status(403).json({
+        success: false,
+        code: 'DUAL_CUSTODY_WRONG_VENUE',
+        threshold,
+        error: otherClub.error,
+      });
+      return { ok: false, responded: true };
+    }
+    if (supabase && typeof supabase.from === 'function') {
       const { data: badgeStaff, error: badgeErr } = await supabase
         .from('commander_staff')
-        .select('id, venue_id, role, is_active, display_name')
+        .select('id, venue_id, user_id, linked_user_id, role, is_active, display_name')
         .eq('venue_id', venueId)
         .ilike('qr_code', escapeIlikeExact(parsedBadge))
         .eq('is_active', true)
@@ -682,7 +693,7 @@ export async function enforcePromoDualCustody(supabase, req, res, {
       success: false,
       code: 'INVALID_APPROVER_PIN',
       threshold,
-      error: 'Invalid Second Staff PIN',
+      error: isBadgeScan ? 'Invalid Second Staff PIN Or Badge QR' : 'Invalid Second Staff PIN',
     });
     return { ok: false, responded: true };
   }

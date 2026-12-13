@@ -28,8 +28,13 @@ const KpiDrillDownDialog = dynamic(
   () => import('../../../src/components/commander/reports/KpiDrillDownDialog'),
   { ssr: false }
 );
+const CardTimeAdjustmentsSection = dynamic(
+  () => import('../../../src/components/commander/reports/CardTimeAdjustmentsSection'),
+  { ssr: false }
+);
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth';
+import { hasRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
@@ -97,6 +102,7 @@ export default function DailySummaryReport() {
   const [today, setToday] = useState('');
   const date = requestedDate === 'today' ? resolvedDate : requestedDate;
   const [shift, setShift] = useState('all');
+  const [staff, setStaff] = useState(null);
   const [venueId, setVenueId] = useState('');
   const [venueName, setVenueName] = useState('');
   const [rawTransactions, setRawTransactions] = useState([]);
@@ -115,6 +121,7 @@ export default function DailySummaryReport() {
   useEffect(() => {
     try {
       const s = getStaffData();
+      if (s) setStaff(s);
       if (s?.venue_name) setVenueName(s.venue_name);
       const vid = s?.venue_id || getVenueId() || '';
       if (vid) setVenueId(vid);
@@ -687,6 +694,15 @@ export default function DailySummaryReport() {
 
             {/* Title 31 currency reports for this business day (manager read). */}
             {venueId && <CurrencyReportsPanel venueId={venueId} date={requestedDate} variant="section" refreshKey={currencyRefresh} />}
+
+            {/* Manual card time adjustments & reversals audit (manager read). */}
+            {venueId && hasRole(staff, MANAGER_ROLES) && (
+              <CardTimeAdjustmentsSection
+                venueId={venueId}
+                date={requestedDate}
+                refreshKey={currencyRefresh}
+              />
+            )}
 
             {/* Full Transaction Ledger */}
             <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
