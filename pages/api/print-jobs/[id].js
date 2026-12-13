@@ -13,6 +13,7 @@
 import { createHash } from 'node:crypto';
 import { buildThermalReceiptsForJob } from '../../../src/lib/commander/receiptTemplates';
 import { getPrintJobRole, getRecoverablePrintCopy, isExpiredPrintClaim, makePrintDeliveryReview } from '../../../src/lib/commander/printDeliveryReview';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, PRINT_STATION_ROLES } from '../../../src/lib/commander/roleGuard';
@@ -83,11 +84,10 @@ export default async function handler(req, res) {
         });
       }
       if (one.payload?.print_delivery_review) {
-        const { data: children, error: recoveryError } = await getSupabase().from('commander_print_jobs')
+        const { rows: children } = await readAllPages(() => getSupabase().from('commander_print_jobs')
           .select('id,status,error,payload').eq('reprint_of', one.id).eq('venue_id', one.venue_id)
-          .eq('source', 'print_recovery').limit(1500);
-        if (recoveryError) throw recoveryError;
-        one.recovery_jobs = (children || []).map((child) => ({
+          .eq('source', 'print_recovery'), { maxRows: one.payload.print_delivery_review.copies.length });
+        one.recovery_jobs = children.map((child) => ({
           index: child.payload?.recovery_copy_index,
           id: child.id,
           status: child.status,
@@ -221,11 +221,10 @@ export default async function handler(req, res) {
     }
 
     if (review && action === 'printed') {
-      const { data: children, error: childError } = await getSupabase().from('commander_print_jobs')
-        .select('payload').eq('reprint_of', job.id).eq('venue_id', job.venue_id)
-        .eq('source', 'print_recovery').eq('status', 'printed');
-      if (childError) throw childError;
-      const resolved = new Set((children || []).map((child) => child.payload?.recovery_copy_index));
+      const { rows: children } = await readAllPages(() => getSupabase().from('commander_print_jobs')
+        .select('id,payload').eq('reprint_of', job.id).eq('venue_id', job.venue_id)
+        .eq('source', 'print_recovery').eq('status', 'printed'), { maxRows: review.copies.length });
+      const resolved = new Set(children.map((child) => child.payload?.recovery_copy_index));
       if (review.copies.some((copy, index) => copy.state !== 'sent' && !resolved.has(index))) {
         return res.status(409).json({ success: false, error: 'Resolve Each Missing Copy Before Closing This Review.' });
       }
