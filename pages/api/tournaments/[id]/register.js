@@ -31,6 +31,7 @@ import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEnt
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { awardTournamentEntryComp, voidTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
 import { lookupVenueMemberByScan } from '../../../../src/lib/commander/memberQrLookup';
+import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 
 
 
@@ -486,6 +487,36 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       venueMemberId = memberRow.id;
     }
 
+    // Walk-in / club-card duplicate guard: when player_id is absent (or missed an
+    // earlier walk-in registration), check existing live entries by metadata.member_id.
+    if (!player_id && venueMemberId) {
+      const { data: existingByMember, error: existingByMemberErr } = await getSupabase()
+        .from('commander_tournament_entries')
+        .select('id, status')
+        .eq('tournament_id', tournamentId)
+        .eq('metadata->>member_id', String(venueMemberId))
+        .in('status', LIVE_ENTRY_STATUSES)
+        .limit(1);
+      if (existingByMemberErr) {
+        console.error('[tournaments/register] walk-in member_id duplicate check failed', {
+          tournamentId, venueMemberId, code: existingByMemberErr.code, message: existingByMemberErr.message,
+        });
+        return _result(503, {
+          success: false,
+          error: {
+            code: 'GATE_CHECK_FAILED',
+            message: 'Registration Checks Could Not Be Completed. Please Try Again.',
+          },
+        });
+      }
+      if (existingByMember?.length > 0) {
+        return _result(400, {
+          success: false,
+          error: { code: 'ALREADY_REGISTERED', message: 'Already Registered' },
+        });
+      }
+    }
+
     // Secondary member/phone-level self-exclusion guardrail (catches walk-ins & member-status exclusions)
     if (trimmedPhone || venueMemberId) {
       const memberExclusion = await checkPlayerSelfExclusion(getSupabase(), {
@@ -581,17 +612,18 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         // 2026-12-07 QA sweep: the venue member card the cage picked is kept
         // on the entry (only when it is this venue's member), so a member with
         // no platform account is still one identifiable person across entries.
-        ...((priorEntry || venueMemberId) ? {
-          metadata: {
-            ...(venueMemberId ? { member_id: venueMemberId } : {}),
-            ...(priorEntry ? {
-              is_reentry: true,
-              reentry_of: priorEntry.id,
-              reentry_at: new Date().toISOString(),
-              reentry_from_finish_position: priorEntry.finish_position ?? null
-            } : {})
-          }
-        } : {})
+        // Stamp cage_registered_at (never verified_at) so dealers must still tap
+        // Verify or scan the player's QR at the table to mark them 'active'.
+        metadata: {
+          cage_registered_at: new Date().toISOString(),
+          ...(venueMemberId ? { member_id: venueMemberId } : {}),
+          ...(priorEntry ? {
+            is_reentry: true,
+            reentry_of: priorEntry.id,
+            reentry_at: new Date().toISOString(),
+            reentry_from_finish_position: priorEntry.finish_position ?? null
+          } : {})
+        }
       })
       .select()
       .maybeSingle();
@@ -697,35 +729,79 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
 
     // Note: current_entries is auto-updated by the update_tournament_stats trigger
 
-    // --- Random Seat Draw For Late Registrations ---
-    // While the tournament is running, a new registrant is seated immediately
-    // at a random open seat on the least-occupied table (TableCaptain behavior).
-    // Pre-start registrations stay 'registered' until the seat draw runs.
+    // --- Auto-Seat At Cage Whenever Tournament Has Assigned Tables (Or Is Running) ---
+    // While running OR whenever non-maintenance tables are already assigned to the
+    // tournament (unless caller passes auto_seat: false), claim a balanced open seat
+    // immediately with status='seated' and starting_chips (leaving verified_at unset
+    // so the dealer verifies the seated player at the table).
     let seatAssignment = null;
-    if (!registerAsAlternate && tournament.status === 'running' && entry) {
-      try {
-        // Atomic claim: picking and taking the seat in one locked statement
-        // stops a late registration and an alternate promotion landing in the
-        // same chair.
-        const seat = await claimOpenSeat(getSupabase(), tournamentId, entry.id, 'registered');
-        if (seat) {
-          seatAssignment = seat;
-          const { data: seatedEntry, error: seatedEntryErr } = await getSupabase()
-            .from('commander_tournament_entries')
-            .select()
-            .eq('id', entry.id)
-            .maybeSingle();
-          if (seatedEntryErr) {
-            console.error('[register.js] Seated entry lookup error:', seatedEntryErr.message || seatedEntryErr);
-          } else if (seatedEntry) {
-            entry.status = seatedEntry.status;
-            entry.table_number = seatedEntry.table_number;
-            entry.seat_number = seatedEntry.seat_number;
-            entry.current_chips = seatedEntry.current_chips;
+    if (
+      !registerAsAlternate &&
+      ['scheduled', 'registration', 'registering', 'running'].includes(tournament.status) &&
+      body?.auto_seat !== false &&
+      entry
+    ) {
+      let shouldAutoSeat = tournament.status === 'running';
+      if (!shouldAutoSeat) {
+        try {
+          const { data: assignedTables, error: assignedTablesErr } = await getSupabase()
+            .from('commander_tables')
+            .select('id, status')
+            .eq('venue_id', tournament.venue_id)
+            .eq('tournament_id', tournamentId)
+            .limit(50);
+          if (
+            !assignedTablesErr &&
+            Array.isArray(assignedTables) &&
+            assignedTables.some((t) => t && t.status !== 'maintenance')
+          ) {
+            shouldAutoSeat = true;
           }
+        } catch (tblErr) {
+          console.warn('[register.js] Assigned table check skipped:', tblErr?.message || tblErr);
         }
-      } catch (seatErr) {
-        console.warn('[register.js] Auto-seat failed (entry stays registered):', seatErr.message);
+      }
+
+      if (shouldAutoSeat) {
+        try {
+          // Atomic claim: picking and taking the seat in one locked statement
+          // stops a registration and an alternate promotion landing in the
+          // same chair.
+          const seat = await claimOpenSeat(getSupabase(), tournamentId, entry.id, 'registered');
+          if (seat) {
+            seatAssignment = seat;
+            const { data: seatedEntry, error: seatedEntryErr } = await getSupabase()
+              .from('commander_tournament_entries')
+              .select()
+              .eq('id', entry.id)
+              .maybeSingle();
+            if (seatedEntryErr) {
+              console.error('[register.js] Seated entry lookup error:', seatedEntryErr.message || seatedEntryErr);
+            } else if (seatedEntry) {
+              // Ensure current_chips is populated with starting_chips on auto-seat
+              if (!(Number(seatedEntry.current_chips) > 0) && Number(tournament.starting_chips) > 0) {
+                const { data: chippedEntry, error: chipErr } = await getSupabase()
+                  .from('commander_tournament_entries')
+                  .update({ current_chips: Number(tournament.starting_chips) })
+                  .eq('id', entry.id)
+                  .eq('tournament_id', tournamentId)
+                  .select()
+                  .maybeSingle();
+                if (chipErr) {
+                  console.error('[register.js] Starting chips backfill failed:', chipErr.message || chipErr);
+                } else if (chippedEntry) {
+                  Object.assign(seatedEntry, chippedEntry);
+                }
+              }
+              entry.status = seatedEntry.status;
+              entry.table_number = seatedEntry.table_number;
+              entry.seat_number = seatedEntry.seat_number;
+              entry.current_chips = seatedEntry.current_chips;
+            }
+          }
+        } catch (seatErr) {
+          console.warn('[register.js] Auto-seat failed (entry stays registered):', seatErr.message);
+        }
       }
     }
 
@@ -812,6 +888,13 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     );
 
     const registeredWord = priorEntry ? 'Re-Entered' : 'Registered';
+
+    broadcastTableSync({
+      venueId: tournament.venue_id,
+      tournamentId,
+      tableNumber: seatAssignment?.table_number ?? null,
+      reason: 'cage_register',
+    });
 
     return _result(201, {
       success: true,

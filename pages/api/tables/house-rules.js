@@ -18,6 +18,11 @@ import { denyUnlessRole, TABLE_HOUSE_RULE_ROLES } from '../../../src/lib/command
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
+import {
+  resolveTableTabletCaller,
+  denyWrongDeviceTable,
+  broadcastTableSync,
+} from '../../../src/lib/commander/tableTabletAuth';
 
 export const TABLE_HOUSE_RULE_OPTIONS = {
   // The dealer and table tablet chips (QA wave 2, 2026-12-07: every chip
@@ -79,7 +84,7 @@ function extractTableHouseRules(deskCustomization) {
   return normalizeTableHouseRules(tcConfig.table_house_rules);
 }
 
-async function writeHouseRulesAudit(supabase, { venueId, staff, tableNumber, activeRules, toggledRule }) {
+async function writeHouseRulesAudit(supabase, { venueId, staff, caller, tableNumber, activeRules, toggledRule }) {
   try {
     let staffId = null;
     let userId = staff?.user_id || staff?.linked_user_id || null;
@@ -103,7 +108,7 @@ async function writeHouseRulesAudit(supabase, { venueId, staff, tableNumber, act
       venue_id: venueId,
       staff_id: staffId,
       user_id: userId,
-      actor_type: 'staff',
+      actor_type: caller?.access === 'device' ? 'device' : 'staff',
       action: 'table_house_rules_updated',
       action_category: 'table',
       target_type: 'table_house_rules',
@@ -112,7 +117,7 @@ async function writeHouseRulesAudit(supabase, { venueId, staff, tableNumber, act
         table_number: tableNumber,
         active_rules: activeRules,
         ...(toggledRule ? { toggled_rule: toggledRule } : {}),
-        staff_role: staff?.role || 'staff',
+        staff_role: caller?.role || staff?.role || 'staff',
       },
     });
     if (auditErr) {
@@ -123,7 +128,7 @@ async function writeHouseRulesAudit(supabase, { venueId, staff, tableNumber, act
   }
 }
 
-// Auth: STAFF (GET via guardStaff, POST via guardWriteStaff + denyCrossVenue)
+// Auth: STAFF (GET via guardStaff / POST via guardWriteStaff) OR table-locked paired device credential (resolveTableTabletCaller + denyCrossVenue)
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
@@ -137,29 +142,37 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const staff = req.method === 'GET'
-      ? await guardStaff(req, res)
-      : await guardWriteStaff(req, res);
-    if (!staff) return;
+    const supabase = getSupabase();
+    const caller = await resolveTableTabletCaller(req, res, supabase);
+    if (!caller.ok) return;
+
     // Route audit 2026-12-10 (CMD-G): a table's live rules (straddle, bomb
     // pots, run it twice) are set from the dealer and table tablets and the
-    // floor. A cashier or security session could change them. Reading stays
-    // open: the room TVs show them.
-    if (req.method === 'POST' && denyUnlessRole(res, staff, TABLE_HOUSE_RULE_ROLES, 'Changing Table House Rules')) return;
+    // floor. A cashier or security session cannot change them. Paired table
+    // tablets are bound to their own table below.
+    if (req.method === 'POST' && caller.access === 'staff') {
+      if (denyUnlessRole(res, caller.staff, TABLE_HOUSE_RULE_ROLES, 'Changing Table House Rules')) return;
+    }
 
     const rawVenueId = req.method === 'GET'
       ? req.query?.venue_id
       : (req.body?.venue_id ?? req.query?.venue_id);
-    const venueId = rawVenueId || staff.venue_id;
+    const venueId = rawVenueId || caller.venueId;
     if (!venueId) {
       return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
     }
 
-    if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Table House Rules')) return;
-
-    const supabase = getSupabase();
+    if (denyCrossVenue(res, { venue_id: caller.venueId }, { venue_id: venueId }, 'Table House Rules')) return;
 
     if (req.method === 'GET') {
+      const rawTableNum = req.query?.table_number;
+      const requestedTableNum = rawTableNum != null && rawTableNum !== ''
+        ? Number(rawTableNum)
+        : (caller.access === 'device' ? caller.tableNumber : null);
+      if (caller.access === 'device' && requestedTableNum != null) {
+        if (denyWrongDeviceTable(res, caller, requestedTableNum)) return;
+      }
+
       const { data: settingsRow, error: settingsErr } = await supabase
         .from('commander_venue_settings')
         .select(DESK_VERSION_COLUMNS)
@@ -172,8 +185,6 @@ export default async function handler(req, res) {
       }
 
       const rulesByTable = extractTableHouseRules(settingsRow?.desk_customization);
-      const rawTableNum = req.query?.table_number;
-      const requestedTableNum = rawTableNum != null && rawTableNum !== '' ? Number(rawTableNum) : null;
 
       return res.status(200).json({
         success: true,
@@ -193,10 +204,11 @@ export default async function handler(req, res) {
 
     // POST: Toggle or set active house rule keys for a table_number
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const tableNumber = Number(body.table_number);
+    const tableNumber = Number(body.table_number ?? (caller.access === 'device' ? caller.tableNumber : null));
     if (!Number.isInteger(tableNumber) || tableNumber < 1 || tableNumber > 500) {
       return res.status(400).json({ success: false, error: 'Valid Table Number Is Required' });
     }
+    if (denyWrongDeviceTable(res, caller, tableNumber)) return;
 
     const { data: settingsRow, error: settingsErr } = await supabase
       .from('commander_venue_settings')
@@ -267,7 +279,7 @@ export default async function handler(req, res) {
       readRow: settingsRow || null,
       path: ['tc_config', 'table_house_rules'],
       value: nextRulesByTable,
-      updatedBy: staff.id || null,
+      updatedBy: caller.staffId || null,
     });
     if (deskSave.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
     const upsertErr = deskSave.error || null;
@@ -279,10 +291,17 @@ export default async function handler(req, res) {
 
     await writeHouseRulesAudit(supabase, {
       venueId,
-      staff,
+      staff: caller.staff,
+      caller,
       tableNumber,
       activeRules: nextRules,
       toggledRule,
+    });
+
+    broadcastTableSync({
+      venueId,
+      tableNumber,
+      reason: 'house_rules_updated',
     });
 
     return res.status(200).json({

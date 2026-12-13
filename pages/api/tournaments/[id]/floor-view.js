@@ -20,8 +20,13 @@ import { entryBountyValue, entryBountyWinnings } from '../../../../src/lib/comma
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { advanceOverdueLevel, endOverdueBreak } from './clock';
 import { isLiveEntry } from '../../../../src/lib/commander/tournamentEntryStatus';
+import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readTournamentRows } from '../../../../src/lib/commander/readTournamentRows';
+import {
+  resolveTableTabletCaller,
+  extractEntryVerificationFields,
+} from '../../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -217,14 +222,13 @@ function claimClockBackfill(tournamentId) {
   return true;
 }
 
-// Auth: STAFF READ. guardWriteStaff left this GET fully public, which exposed
-// player names, phones, chip counts and entry metadata to anyone with the URL.
-// guardStaff requires a valid signed staff session on every method.
+// Auth: STAFF session OR paired venue table tablet credential (venue-scoped).
 export default async function handler(req, res) {
   try {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
-    const _g = await guardStaff(req, res); if (!_g) return;
+    const caller = await resolveTableTabletCaller(req, res, getSupabase());
+    if (!caller.ok) return;
     res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method !== 'GET') {
@@ -272,7 +276,7 @@ export default async function handler(req, res) {
 
       // Venue scope: this payload is the whole floor - every player name,
       // chip count, seat and the alternate queue.
-      if (denyCrossVenue(res, _g, tournament)) return;
+      if (denyCrossVenue(res, { venue_id: caller.venueId }, tournament)) return;
 
       // A level nobody ended (no clock screen open) is ended here, so the
       // director working on Players or Payouts never sits at 0:00.
@@ -308,20 +312,33 @@ export default async function handler(req, res) {
         (left.seat_number ?? Infinity) - (right.seat_number ?? Infinity));
       // TWO different questions, two different lists. Conflating them is what
       // made a bagged player vanish from the field.
-      //   activeEntries  = "who is physically holding a chair right now"
-      //                    -> table map, occupancy, imbalance, seat conflicts.
+      //   seatedEntries    = "who is physically holding a chair right now"
+      //                      (LIVE_SEAT_STATUSES: 'registered' with table_number,
+      //                      plus 'seated' and 'active') -> table map, occupancy,
+      //                      imbalance, seat conflicts.
       //   remainingEntries = "who is still alive in this tournament"
-      //                    -> players remaining, total chips, average stack.
+      //                      -> players remaining, total chips, average stack.
       // A 'bagged' player (multi-day, chips in a bag overnight) is in the
       // second list and NOT the first: they are still in the event but they
       // are not sitting anywhere.
-      const activeEntries = entries.filter(e => ['active', 'seated'].includes(e.status));
+      const seatedEntries = entries.filter(
+        e =>
+          LIVE_SEAT_STATUSES.includes(e.status) &&
+          (e.status !== 'registered' || e.table_number != null)
+      );
+      const activeEntries = seatedEntries;
       const baggedEntries = entries.filter(e => e.status === 'bagged');
       // 'registered' counts too (2026-12-08): one definition for the whole app,
       // src/lib/commander/tournamentEntryStatus.js.
       const remainingEntries = entries.filter(isLiveEntry);
       const eliminatedEntries = entries.filter(e => e.status === 'eliminated');
       const registeredEntries = entries.filter(e => e.status === 'registered');
+      const verifiedEntriesCount = seatedEntries.filter(
+        e => extractEntryVerificationFields(e).verified
+      ).length;
+      const pendingVerificationCount = seatedEntries.filter(
+        e => extractEntryVerificationFields(e).pending_verification
+      ).length;
 
       // Build table map - get real max_seats from commander_tables.
       // Seat occupancy: bagged players hold no seat, so activeEntries.
@@ -388,21 +405,30 @@ export default async function handler(req, res) {
       // still computed either way: the imbalance alerts need them.
       const tables = !want('tables') ? [] : tableNumbers.map(tn => {
         const maxSeats = tableConfigs[tn] || 9;
-        const players = activeEntries
+        const players = seatedEntries
           .filter(e => e.table_number === tn)
-          .map(e => ({
-            entry_id: e.id,
-            player_name: e.metadata?.ticket_name || avatarMap[e.player_id]?.display_name || e.player_name,
-            seat_number: e.seat_number,
-            current_chips: e.current_chips,
-            rebuy_count: e.rebuy_count || 0,
-            addon_taken: e.addon_taken || false,
-            locked: e.metadata?.locked_seat || false,
-            // Omitted rather than null when there is no linked profile: every
-            // consumer tests truthiness, and a null per seat is dead weight on
-            // a 500 seat field polled by the whole room.
-            avatar_url: avatarMap[e.player_id]?.avatar_url || undefined
-          }));
+          .map(e => {
+            const ver = extractEntryVerificationFields(e);
+            return {
+              entry_id: e.id,
+              player_name: e.metadata?.ticket_name || avatarMap[e.player_id]?.display_name || e.player_name,
+              seat_number: e.seat_number,
+              current_chips: e.current_chips,
+              rebuy_count: e.rebuy_count || 0,
+              addon_taken: e.addon_taken || false,
+              locked: e.metadata?.locked_seat || false,
+              status: ver.status,
+              tournament_status: ver.tournament_status,
+              verified: ver.verified,
+              verified_at: ver.verified_at,
+              verified_by: ver.verified_by,
+              pending_verification: ver.pending_verification,
+              // Omitted rather than null when there is no linked profile: every
+              // consumer tests truthiness, and a null per seat is dead weight on
+              // a 500 seat field polled by the whole room.
+              avatar_url: avatarMap[e.player_id]?.avatar_url || undefined
+            };
+          });
 
         const count = tableCounts[tn];
         let color = 'green';
@@ -606,12 +632,19 @@ export default async function handler(req, res) {
       // row (consumers read tournament.starting_chips).
       // Takes the rows to serialise so a paginated caller only pays to map
       // the page it asked for.
-      const buildEntryRows = (rows) => rows.map(e => ({
+      const isDeviceCaller = caller.access === 'device';
+      const buildEntryRows = (rows) => rows.map(e => {
+        const ver = extractEntryVerificationFields(e);
+        return {
             entry_id: e.id,
             player_name: e.metadata?.ticket_name || avatarMap[e.player_id]?.display_name || e.player_name,
-            ...(e.metadata?.member_id ? { member_id: e.metadata.member_id } : {}),
-            user_id: e.player_id,
+            ...(!isDeviceCaller && e.metadata?.member_id ? { member_id: e.metadata.member_id } : {}),
+            ...(!isDeviceCaller ? { user_id: e.player_id } : {}),
             status: e.status,
+            verified: ver.verified,
+            verified_at: ver.verified_at,
+            verified_by: ver.verified_by,
+            pending_verification: ver.pending_verification,
             table_number: e.table_number,
             seat_number: e.seat_number,
             current_chips: e.current_chips,
@@ -642,7 +675,8 @@ export default async function handler(req, res) {
             last_chip_correction: lastChipCorrection(e),
             ...(e.metadata?.last_ticket_correction ? { previous_ticket_name: e.metadata.last_ticket_correction.from } : {}),
             ...(e.metadata?.last_moved_from ? { last_moved_from: e.metadata.last_moved_from } : {}),
-      }));
+        };
+      });
 
       // ── Response assembly ─────────────────────────────────────
       // Each section is attached only when the caller asked for it. A caller
@@ -733,9 +767,11 @@ export default async function handler(req, res) {
             players_bagged: baggedEntries.length,
             // Physically seated right now. Separate from players_remaining so
             // a screen that needs seat occupancy does not have to guess.
-            players_seated: activeEntries.length,
+            players_seated: seatedEntries.length,
             players_eliminated: eliminatedEntries.length,
             players_registered: registeredEntries.length,
+            players_verified: verifiedEntriesCount,
+            players_pending_verification: pendingVerificationCount,
             players_alternate: entries.filter(e => e.status === 'alternate').length,
             total_rebuys: totalRebuys,
             total_addons: totalAddons,

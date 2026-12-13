@@ -17,8 +17,11 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { guardStaff } from '../../../src/lib/commander/auth';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import {
+  resolveTableTabletCaller,
+  denyWrongDeviceTable,
+} from '../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -41,27 +44,30 @@ export default async function handler(req, res) {
       }
 
       try {
-          // 2026-08-06: dealer tablets authenticate with the signed x-staff-session
-          // header (PIN sessions), NOT a Supabase JWT. Accept it via guardStaff like
-          // the sibling dealer routes (session-action.js) so PIN-only tablets are no
-          // longer 401'd into the /commander/login redirect. Venue scoping comes from
-          // the HMAC-verified staff row.
-          const staff = await guardStaff(req, res);
-          if (!staff) return;
+          res.setHeader('Cache-Control', 'private, no-store');
+          const supabase = getSupabase();
+          const caller = await resolveTableTabletCaller(req, res, supabase);
+          if (!caller.ok) return;
 
           const { table_number, action } = req.body || {};
-          if (!table_number) return res.status(400).json({ success: false, error: 'table_number required' });
+          if (table_number === undefined || table_number === null || table_number === '') {
+              return res.status(400).json({ success: false, error: 'table_number required' });
+          }
           if (!['increment', 'reset'].includes(action)) {
               return res.status(400).json({ success: false, error: 'action must be increment or reset' });
           }
 
-          const tableNum = parseInt(table_number);
+          const tableNum = parseInt(table_number, 10);
+          if (!Number.isInteger(tableNum) || tableNum <= 0) {
+              return res.status(400).json({ success: false, error: 'table_number must be a positive integer' });
+          }
+          if (denyWrongDeviceTable(res, caller, tableNum)) return;
 
           // ── Locate table (needed for id + venue scoping) ──
-          const { data: table, error: tblErr } = await getSupabase()
+          const { data: table, error: tblErr } = await supabase
               .from('commander_tables')
               .select('id')
-              .eq('venue_id', staff.venue_id)
+              .eq('venue_id', caller.venueId)
               .eq('table_number', tableNum)
               .maybeSingle();
 
@@ -73,16 +79,12 @@ export default async function handler(req, res) {
 
           if (action === 'increment') {
               // ── ATOMIC INCREMENT ──
-              // Uses rpc('increment_hands_dealt') if available, otherwise falls back to
-              // read-then-write with optimistic locking.
-              // First try: use Supabase's built-in column arithmetic
-              const { data: updated, error: upErr } = await getSupabase().rpc('increment_table_hands', {
+              const { data: updated, error: upErr } = await supabase.rpc('increment_table_hands', {
                   p_table_id: table.id,
               });
 
-              if (upErr) {
-                  // Fallback: read-then-write (acceptable for low-concurrency dealer tablet)
-                  const { data: current, error: curErr } = await getSupabase()
+              if (upErr || updated === null || updated === undefined) {
+                  const { data: current, error: curErr } = await supabase
                       .from('commander_tables')
                       .select('hands_dealt')
                       .eq('id', table.id)
@@ -93,7 +95,7 @@ export default async function handler(req, res) {
                   }
 
                   newCount = (current?.hands_dealt || 0) + 1;
-                  const { error: fallbackErr } = await getSupabase()
+                  const { error: fallbackErr } = await supabase
                       .from('commander_tables')
                       .update({ hands_dealt: newCount })
                       .eq('id', table.id);
@@ -104,10 +106,10 @@ export default async function handler(req, res) {
 
               // Also increment the active dealer rotation (non-blocking, no query-builder .catch())
               try {
-                  const { data: rotation, error: rotErr } = await getSupabase()
+                  const { data: rotation, error: rotErr } = await supabase
                       .from('commander_dealer_rotations')
                       .select('id, hands_dealt')
-                      .eq('venue_id', staff.venue_id)
+                      .eq('venue_id', caller.venueId)
                       .eq('table_number', tableNum)
                       .is('ended_at', null)
                       .order('started_at', { ascending: false })
@@ -115,7 +117,7 @@ export default async function handler(req, res) {
                       .maybeSingle();
                   if (rotErr) console.error('[dealer/hand-count] rotation lookup failed:', rotErr.message || rotErr);
                   if (rotation) {
-                      const { error: rotUpErr } = await getSupabase()
+                      const { error: rotUpErr } = await supabase
                           .from('commander_dealer_rotations')
                           .update({ hands_dealt: (rotation.hands_dealt || 0) + 1 })
                           .eq('id', rotation.id);
@@ -127,7 +129,7 @@ export default async function handler(req, res) {
           } else {
               // ── RESET ──
               newCount = 0;
-              const { error: upErr } = await getSupabase()
+              const { error: upErr } = await supabase
                   .from('commander_tables')
                   .update({ hands_dealt: 0 })
                   .eq('id', table.id);

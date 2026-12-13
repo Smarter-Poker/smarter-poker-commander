@@ -10,7 +10,6 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { releaseGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
@@ -22,6 +21,15 @@ import {
   computeSessionBillableDuration,
   hasLegacySessionAutoComp,
 } from '../../../src/lib/commander/compRateEarning';
+import {
+  resolveTableTabletCaller,
+  denyWrongDeviceTable,
+  isTournamentTableRow,
+  broadcastTableSync,
+} from '../../../src/lib/commander/tableTabletAuth';
+
+const SYNTHETIC_SEAT_ID_RE = /^seat-(\d+)-(\d+)$/i;
+const SYNTHETIC_TOURNAMENT_ID_RE = /^tournament-/i;
 
 let _supabase = null;
 function getSupabase() {
@@ -44,17 +52,13 @@ export default async function handler(req, res) {
           return res.status(405).json({ success: false, error: 'Method Not Allowed' });
       }
 
-      // 2026-07-29 (decision A): dealer tablets (Commander "Table Tablets" and the
-      // social-media pages) already ship a signed x-staff-session header, so this
-      // route now requires staff auth. It matters most here: player-unseat credits
-      // unused minutes back to the member balance and writes comp rows, so an
-      // anonymous caller could seat/unseat-cycle it as a comp-farming primitive.
-      // guardStaff verifies the HMAC and sends 401 itself on failure.
-      const staff = await guardStaff(req, res);
-      if (!staff) return;
+      // Accept signed staff session OR table-locked paired device credential.
+      const caller = await resolveTableTabletCaller(req, res, getSupabase());
+      if (!caller.ok) return;
 
       const body = req.body && typeof req.body === 'object' ? req.body : {};
-      const { session_id, table_number, seat_number, venue_id } = body;
+      const { session_id, venue_id } = body;
+      let { table_number, seat_number } = body;
 
       if (!session_id && (!table_number || !seat_number)) {
           return res.status(400).json({
@@ -66,40 +70,67 @@ export default async function handler(req, res) {
       // Fail-closed venue isolation before ANY DB read or fallback seat clear
       const resolvedVenueId = venue_id !== undefined && venue_id !== null && venue_id !== ''
           ? venue_id
-          : staff.venue_id;
-      if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Player Unseat')) return;
+          : caller.venueId;
+      if (denyCrossVenue(res, { venue_id: caller.venueId }, { venue_id: resolvedVenueId }, 'Player Unseat')) return;
+
+      // Guard synthetic tablet session IDs ('seat-N-S' / 'tournament-*') before querying
+      // UUID column commander_table_sessions.id so Postgres never crashes 500 (22P02).
+      const sessionIdStr = session_id != null ? String(session_id).trim() : '';
+      const syntheticSeatMatch = SYNTHETIC_SEAT_ID_RE.exec(sessionIdStr);
+      const isSyntheticSessionId = Boolean(syntheticSeatMatch || SYNTHETIC_TOURNAMENT_ID_RE.test(sessionIdStr));
+      if (syntheticSeatMatch && (!table_number || !seat_number)) {
+          table_number = Number(syntheticSeatMatch[1]);
+          seat_number = Number(syntheticSeatMatch[2]);
+      }
+
+      if (table_number !== undefined && table_number !== null && table_number !== '') {
+          const parsedReqTable = parseInt(table_number, 10);
+          if (Number.isInteger(parsedReqTable) && parsedReqTable >= 1 && denyWrongDeviceTable(res, caller, parsedReqTable)) return;
+      }
 
       try {
-          // Find the active session strictly scoped to staff.venue_id
-          let sessionQuery = getSupabase()
-              .from('commander_table_sessions')
-              .select('*')
-              .eq('venue_id', resolvedVenueId)
-              .in('status', ['active', 'paused', 'meal_break']);
-
-          if (session_id) {
-              sessionQuery = sessionQuery.eq('id', session_id);
-          } else {
+          // Find the active session strictly scoped to caller venue
+          let session = null;
+          if (sessionIdStr && !isSyntheticSessionId) {
+              const { data: sessions, error: fetchError } = await getSupabase()
+                  .from('commander_table_sessions')
+                  .select('*')
+                  .eq('venue_id', resolvedVenueId)
+                  .in('status', ['active', 'paused', 'meal_break'])
+                  .eq('id', sessionIdStr)
+                  .limit(1);
+              if (fetchError) {
+                  // Invalid UUID syntax on a non-UUID id cleanly falls through to seat fallback / 404.
+                  if (fetchError.code !== '22P02') throw fetchError;
+              } else {
+                  session = sessions?.[0] || null;
+              }
+          } else if (table_number && seat_number) {
               const tNum = parseInt(table_number, 10);
               const sNum = parseInt(seat_number, 10);
               if (!Number.isInteger(tNum) || tNum < 1 || !Number.isInteger(sNum) || sNum < 1) {
                   return res.status(400).json({ success: false, error: 'Valid Table Number And Seat Number Are Required' });
               }
-              sessionQuery = sessionQuery
+              if (denyWrongDeviceTable(res, caller, tNum)) return;
+              const { data: sessions, error: fetchError } = await getSupabase()
+                  .from('commander_table_sessions')
+                  .select('*')
+                  .eq('venue_id', resolvedVenueId)
+                  .in('status', ['active', 'paused', 'meal_break'])
                   .eq('table_number', tNum)
-                  .eq('seat_number', sNum);
+                  .eq('seat_number', sNum)
+                  .limit(1);
+              if (fetchError) throw fetchError;
+              session = sessions?.[0] || null;
           }
 
-          const { data: sessions, error: fetchError } = await sessionQuery.limit(1);
-          if (fetchError) throw fetchError;
-
-          const session = sessions?.[0];
           if (!session) {
               // Fallback: no session record, but seat might still be occupied at THIS venue only
               if (table_number && seat_number) {
                   const tNum = parseInt(table_number, 10);
                   const sNum = parseInt(seat_number, 10);
                   if (Number.isInteger(tNum) && tNum >= 1 && Number.isInteger(sNum) && sNum >= 1) {
+                      if (denyWrongDeviceTable(res, caller, tNum)) return;
                       const { data: seatRows, error: seatErr } = await getSupabase()
                           .from('commander_table_seats')
                           .select('*')
@@ -112,7 +143,7 @@ export default async function handler(req, res) {
 
                       if (seatRows?.[0]) {
                           const seatRow = seatRows[0];
-                          if (denyCrossVenue(res, staff, seatRow, 'Table Seat')) return;
+                          if (denyCrossVenue(res, { venue_id: caller.venueId }, seatRow, 'Table Seat')) return;
 
                           const { error: clearErr } = await getSupabase()
                               .from('commander_table_seats')
@@ -127,6 +158,12 @@ export default async function handler(req, res) {
                               tableNumber: seatRow.table_number,
                               seatNumber: seatRow.seat_number,
                           }), 'dealer/player-unseat:commander_seats.update', { venueId: resolvedVenueId });
+
+                          broadcastTableSync({
+                              venueId: resolvedVenueId,
+                              tableNumber: seatRow.table_number,
+                              reason: 'player_unseat',
+                          });
 
                           return res.status(200).json({
                               success: true,
@@ -144,7 +181,8 @@ export default async function handler(req, res) {
               return res.status(404).json({ success: false, error: 'No Active Session Found' });
           }
 
-          if (denyCrossVenue(res, staff, session, 'Table Session')) return;
+          if (denyCrossVenue(res, { venue_id: caller.venueId }, session, 'Table Session')) return;
+          if (denyWrongDeviceTable(res, caller, session.table_number)) return;
 
           const now = new Date();
           const totalAllocatedSeconds = ((session.time_allocated_minutes || 0) + (session.time_added_minutes || 0)) * 60;
@@ -203,16 +241,14 @@ export default async function handler(req, res) {
                   console.error('[dealer/player-unseat] table lookup failed (failing closed on cash payouts):', tableErr.message || tableErr);
                   tableModeVerified = false;
               } else if (tableRow) {
-                  isTournamentSession =
-                      tableRow.mode === 'tournament'
-                      || tableRow.table_purpose === 'tournament'
-                      || Boolean(tableRow.tournament_id);
+                  isTournamentSession = isTournamentTableRow(tableRow);
               }
           }
           const cashSessionEligible = !isTournamentSession && tableModeVerified;
 
           let unusedMinutesReturned = 0;
-          if (cashSessionEligible && session.member_id && unusedMinutes > 0 && session.time_allocated_minutes > 0) {
+          const totalFundedMinutes = (session.time_allocated_minutes || 0) + (session.time_added_minutes || 0);
+          if (cashSessionEligible && session.member_id && unusedMinutes > 0 && totalFundedMinutes > 0) {
               try {
                   // 2026-07-28 audit fix: was select time_balance_minutes -> add
                   // in JS -> write the sum back, so a concurrent write between
@@ -320,6 +356,12 @@ export default async function handler(req, res) {
           } catch (e) {
               console.warn('Seat clear failed (non-fatal):', e.message);
           }
+
+          broadcastTableSync({
+              venueId: session.venue_id,
+              tableNumber: session.table_number,
+              reason: 'player_unseat',
+          });
 
           return res.status(200).json({
               success: true,

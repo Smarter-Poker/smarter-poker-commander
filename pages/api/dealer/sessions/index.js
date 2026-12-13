@@ -1,20 +1,24 @@
 /**
  * Dealer Table Sessions API
  * GET /api/commander/dealer/sessions?table=X
- * 
+ *
  * Returns active sessions for a table with calculated time_remaining.
  * time_remaining = (time_allocated + time_added) * 60 - elapsed_seconds
- * 
- * Both dealer tablet and player display poll this endpoint.
- * No auth guard - tablet is unauthenticated (same as other tablet endpoints).
+ *
+ * Auth: signed staff session (`x-staff-session`) OR table-locked paired
+ * table tablet credential (`x-device-credential`).
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { fetchSeatOnlyPlayers } from '../../../../src/lib/commander/tableSeatMirror';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import {
+  resolveTableTabletCaller,
+  denyWrongDeviceTable,
+  isTournamentTableRow,
+} from '../../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -26,7 +30,7 @@ function getSupabase() {
     return _supabase;
 }
 
-// Auth: STAFF - requires valid staff session scoped to venue
+// Auth: STAFF session OR table-locked paired device credential
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -36,41 +40,53 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const staff = await guardStaff(req, res);
-    if (!staff) return;
+    const supabase = getSupabase();
+    const caller = await resolveTableTabletCaller(req, res, supabase);
+    if (!caller.ok) return;
 
     const { table, venue_id } = req.query;
-    const resolvedVenueId = venue_id || (staff && staff !== true ? staff.venue_id : null);
+    const resolvedVenueId = venue_id || caller.venueId;
 
     if (!table || !resolvedVenueId) {
       return res.status(400).json({ success: false, error: 'Table And Venue ID Parameters Are Required' });
     }
 
-    if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Table Sessions')) return;
+    if (denyCrossVenue(res, { venue_id: caller.venueId }, { venue_id: resolvedVenueId }, 'Table Sessions')) return;
 
     const tableNum = parseInt(table, 10);
     if (!Number.isInteger(tableNum) || tableNum < 1) {
       return res.status(400).json({ success: false, error: 'Table Must Be A Positive Integer' });
     }
+    if (denyWrongDeviceTable(res, caller, tableNum)) return;
 
     try {
-      const { data: sessions, error } = await getSupabase()
-        .from('commander_table_sessions')
-        .select('*')
-        .eq('venue_id', resolvedVenueId)
-        .eq('table_number', tableNum)
-        .in('status', ['active', 'paused', 'meal_break'])
-        .order('seat_number', { ascending: true });
+      const [{ data: sessions, error }, { data: tableRow, error: tableRowErr }] = await Promise.all([
+        supabase
+          .from('commander_table_sessions')
+          .select('*')
+          .eq('venue_id', resolvedVenueId)
+          .eq('table_number', tableNum)
+          .in('status', ['active', 'paused', 'meal_break'])
+          .order('seat_number', { ascending: true }),
+        supabase
+          .from('commander_tables')
+          .select('table_number, mode, table_purpose, tournament_id')
+          .eq('venue_id', resolvedVenueId)
+          .eq('table_number', tableNum)
+          .maybeSingle(),
+      ]);
 
       if (error) throw error;
+      if (tableRowErr) throw tableRowErr;
 
+      const isTournament = isTournamentTableRow(tableRow);
       const now = new Date();
 
       // Batch-fetch member balances for sessions with member IDs
       const memberIds = [...new Set((sessions || []).filter(s => s.member_id).map(s => s.member_id))];
       let memberMap = {};
       if (memberIds.length > 0) {
-        const { data: members, error: membersErr } = await getSupabase()
+        const { data: members, error: membersErr } = await supabase
           .from('commander_members')
           .select('id, time_balance_minutes, membership_tier, membership_status, membership_expires')
           .eq('venue_id', resolvedVenueId)
@@ -81,25 +97,7 @@ export default async function handler(req, res) {
         }
       }
 
-      // Batch-fetch table modes to identify tournament tables (no timer for tournaments)
-      const tableNums = [...new Set((sessions || []).map(s => s.table_number))];
-      let tournamentTableNums = new Set();
-      if (tableNums.length > 0) {
-        const { data: tables, error: tablesErr } = await getSupabase()
-          .from('commander_tables')
-          .select('table_number, mode, table_purpose')
-          .in('table_number', tableNums)
-          .eq('venue_id', resolvedVenueId);
-        if (tablesErr) throw tablesErr;
-        (tables || []).forEach(t => {
-          if (t.mode === 'tournament' || t.table_purpose === 'tournament') {
-            tournamentTableNums.add(t.table_number);
-          }
-        });
-      }
-
       const withTimeRemaining = (sessions || []).map(s => {
-        const isTournament = tournamentTableNums.has(s.table_number);
         const totalAllocatedSeconds = ((s.time_allocated_minutes || 0) + (s.time_added_minutes || 0)) * 60;
         const pausedSeconds = (s.total_paused_minutes || 0) * 60
           + (s.paused_at ? Math.max(0, Math.floor((now - new Date(s.paused_at)) / 1000)) : 0);
@@ -137,15 +135,8 @@ export default async function handler(req, res) {
       // Players seated from the waitlist or floor map hold a seat with no
       // time-billing session; list them too or the dealer sees an empty table.
       let untimed = [];
-      const { data: tableRow, error: tableRowErr } = await getSupabase()
-        .from('commander_tables')
-        .select('mode, tournament_id')
-        .eq('venue_id', resolvedVenueId)
-        .eq('table_number', tableNum)
-        .maybeSingle();
-      if (tableRowErr) throw tableRowErr;
-      if (!(tableRow?.mode === 'tournament' && tableRow?.tournament_id)) {
-        const held = await fetchSeatOnlyPlayers(getSupabase(), {
+      if (!isTournament) {
+        const held = await fetchSeatOnlyPlayers(supabase, {
           venueId: resolvedVenueId,
           tableNumber: tableNum,
           sessionPlayers: withTimeRemaining,

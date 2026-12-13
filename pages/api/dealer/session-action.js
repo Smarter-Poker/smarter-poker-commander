@@ -8,11 +8,16 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { releaseGameSeatForTableSeat, occupyGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import {
+  resolveTableTabletCaller,
+  denyWrongDeviceTable,
+  isTournamentTableRow,
+  broadcastTableSync,
+} from '../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -35,14 +40,9 @@ export default async function handler(req, res) {
           return res.status(405).json({ success: false, error: 'Method Not Allowed' });
       }
 
-      // 2026-07-29 (decision A): dealer tablets (Commander "Table Tablets" and the
-      // social-media pages) already ship a signed x-staff-session header, so this
-      // route can require staff auth with no UI change. guardStaff verifies the
-      // HMAC and resolves the staff row, sending 401 itself on failure. Anonymous
-      // callers can no longer pause billing timers, move players between seats, or
-      // read player names back off this endpoint.
-      const staff = await guardStaff(req, res);
-      if (!staff) return;
+      // Accept signed staff session OR table-locked paired device credential.
+      const caller = await resolveTableTabletCaller(req, res, getSupabase());
+      if (!caller.ok) return;
 
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const { table_number, seat_number, action: rawAction, target_seat, target_table, venue_id } = body;
@@ -55,14 +55,14 @@ export default async function handler(req, res) {
           return res.status(400).json({ success: false, error: 'Action Is Required' });
       }
 
-      // Fail-closed tenant isolation: if caller passed venue_id it MUST match staff.venue_id;
-      // otherwise always scope every lookup/mutation strictly to staff.venue_id.
+      // Fail-closed tenant isolation: if caller passed venue_id it MUST match caller.venueId;
+      // otherwise always scope every lookup/mutation strictly to caller.venueId.
       const resolvedVenueId = venue_id !== undefined && venue_id !== null && venue_id !== ''
           ? venue_id
-          : staff.venue_id;
-      if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Session Action')) return;
+          : caller.venueId;
+      if (denyCrossVenue(res, { venue_id: caller.venueId }, { venue_id: resolvedVenueId }, 'Session Action')) return;
 
-      // ── Tournament chip update - unconditionally verifies tournament venue ownership ──
+      // ── Tournament chip update - unconditionally verifies tournament venue ownership & device table lock ──
       if (action === 'tournament_chip_update') {
           const { tournament_id, entry_id, chip_count } = body;
           const parsedChips = Number(chip_count);
@@ -80,19 +80,39 @@ export default async function handler(req, res) {
               if (!tourney) {
                   return res.status(404).json({ success: false, error: 'Tournament Not Found' });
               }
-              if (denyCrossVenue(res, staff, tourney, 'Tournament')) return;
+              if (denyCrossVenue(res, { venue_id: caller.venueId }, tourney, 'Tournament')) return;
+
+              if (caller.access === 'device') {
+                  const { data: targetEntry, error: targetEntryErr } = await getSupabase()
+                      .from('commander_tournament_entries')
+                      .select('id, table_number')
+                      .eq('id', entry_id)
+                      .eq('tournament_id', tournament_id)
+                      .maybeSingle();
+                  if (targetEntryErr) throw targetEntryErr;
+                  if (!targetEntry) {
+                      return res.status(404).json({ success: false, error: 'Tournament Entry Not Found' });
+                  }
+                  if (denyWrongDeviceTable(res, caller, targetEntry.table_number)) return;
+              }
 
               const { data: entry, error: eErr } = await getSupabase()
                   .from('commander_tournament_entries')
                   .update({ current_chips: parsedChips })
                   .eq('id', entry_id)
                   .eq('tournament_id', tournament_id)
-                  .select('id, player_name, current_chips')
+                  .select('id, player_name, current_chips, table_number')
                   .maybeSingle();
               if (eErr) throw eErr;
               if (!entry) {
                   return res.status(404).json({ success: false, error: 'Tournament Entry Not Found' });
               }
+              broadcastTableSync({
+                  venueId: tourney.venue_id,
+                  tournamentId: tournament_id,
+                  tableNumber: entry.table_number ?? null,
+                  reason: 'tournament_chip_update',
+              });
               return res.status(200).json({
                   success: true,
                   data: {
@@ -117,6 +137,7 @@ export default async function handler(req, res) {
       if (!Number.isInteger(tableNum) || tableNum < 1 || !Number.isInteger(seatNum) || seatNum < 1) {
           return res.status(400).json({ success: false, error: 'Valid Table Number And Seat Number Are Required' });
       }
+      if (denyWrongDeviceTable(res, caller, tableNum)) return;
 
       try {
           // Find the active session strictly scoped to staff.venue_id
@@ -153,12 +174,12 @@ export default async function handler(req, res) {
               // A6: Pause / Meal Break / Missed Blind answered 404 for them).
               const { data: tableRow, error: tableErr } = await getSupabase()
                   .from('commander_tables')
-                  .select('mode, table_purpose')
+                  .select('mode, table_purpose, tournament_id')
                   .eq('table_number', tableNum)
                   .eq('venue_id', resolvedVenueId)
                   .maybeSingle();
               if (tableErr) throw tableErr;
-              if (tableRow?.mode === 'tournament' || tableRow?.table_purpose === 'tournament') {
+              if (isTournamentTableRow(tableRow)) {
                   return res.status(400).json({ success: false, error: 'Timer Actions Are Not Available For Tournament Sessions' });
               }
               return seatOnlyAwayAction(res, getSupabase(), {
@@ -177,21 +198,21 @@ export default async function handler(req, res) {
               return res.status(404).json({ success: false, error: 'No Active Session At This Seat' });
           }
 
-          if (denyCrossVenue(res, staff, session, 'Table Session')) return;
+          if (denyCrossVenue(res, { venue_id: caller.venueId }, session, 'Table Session')) return;
 
           // TOURNAMENT GUARD: Block timer-based actions for tournament sessions
           // Move is still allowed - dealers need to move tournament players between tables
           if (['pause', 'resume', 'meal_break', 'missed_blinds', 'add_time'].includes(action)) {
               const { data: tableRow, error: tableErr } = await getSupabase()
                   .from('commander_tables')
-                  .select('mode, table_purpose')
+                  .select('mode, table_purpose, tournament_id')
                   .eq('table_number', tableNum)
                   .eq('venue_id', session.venue_id)
                   .maybeSingle();
 
               if (tableErr) throw tableErr;
 
-              if (tableRow?.mode === 'tournament' || tableRow?.table_purpose === 'tournament') {
+              if (isTournamentTableRow(tableRow)) {
                   return res.status(400).json({
                       success: false,
                       error: 'Timer Actions Are Not Available For Tournament Sessions'
@@ -215,6 +236,7 @@ export default async function handler(req, res) {
                       .update({ status: 'paused', paused_at: session.paused_at || new Date().toISOString(), updated_at: new Date().toISOString() })
                       .eq('id', session.id);
                   if (error) throw error;
+                  broadcastTableSync({ venueId: session.venue_id, tableNumber: tableNum, reason: 'session_pause' });
                   return res.status(200).json({
                       success: true,
                       data: { action: 'pause', player_name: session.player_name, session_id: session.id }
@@ -238,6 +260,7 @@ export default async function handler(req, res) {
                       .update({ status: 'active', paused_at: null, total_paused_minutes: newTotalPaused, updated_at: new Date().toISOString() })
                       .eq('id', session.id);
                   if (error) throw error;
+                  broadcastTableSync({ venueId: session.venue_id, tableNumber: tableNum, reason: 'session_resume' });
                   return res.status(200).json({
                       success: true,
                       data: { action: 'resume', player_name: session.player_name, session_id: session.id }
@@ -256,6 +279,7 @@ export default async function handler(req, res) {
                       .update({ status: 'meal_break', paused_at: session.paused_at || new Date().toISOString(), updated_at: new Date().toISOString() })
                       .eq('id', session.id);
                   if (error) throw error;
+                  broadcastTableSync({ venueId: session.venue_id, tableNumber: tableNum, reason: 'session_meal_break' });
                   return res.status(200).json({
                       success: true,
                       data: {
@@ -280,6 +304,7 @@ export default async function handler(req, res) {
                       .eq('id', session.id);
 
                   if (error) throw error;
+                  broadcastTableSync({ venueId: session.venue_id, tableNumber: tableNum, reason: 'session_missed_blinds' });
 
                   return res.status(200).json({
                       success: true,
@@ -292,7 +317,7 @@ export default async function handler(req, res) {
                   });
               }
 
-              /* --- ADD TIME (atomic RPC + member prepaid deduction + ledger log) --- */
+              /* --- ADD TIME (atomic RPC + member prepaid deduction + rollback on failure + ledger log) --- */
               case 'add_time': {
                   const rawMinutes = Number(body.minutes);
                   if (!Number.isInteger(rawMinutes) || rawMinutes < 1 || rawMinutes > 720) {
@@ -308,22 +333,52 @@ export default async function handler(req, res) {
                       });
                   if (rpcErr) throw rpcErr;
 
-                  // Deduct from member's prepaid balance if available; otherwise record cash_at_table
+                  // Deduct from member's prepaid balance if available; roll back session minutes on any real balance RPC error
                   let paymentMethod = 'cash_at_table';
                   if (session.member_id) {
-                      const { error: deductError } = await getSupabase()
-                          .rpc('commander_adjust_member_balances', {
-                              p_member_id: session.member_id,
-                              p_comp_delta: 0,
-                              p_time_delta: -addMinutes,
-                              p_earned_delta: 0,
-                              p_redeemed_delta: 0
-                          });
+                      let deductError = null;
+                      try {
+                          const deductRes = await getSupabase()
+                              .rpc('commander_adjust_member_balances', {
+                                  p_member_id: session.member_id,
+                                  p_comp_delta: 0,
+                                  p_time_delta: -addMinutes,
+                                  p_earned_delta: 0,
+                                  p_redeemed_delta: 0
+                              });
+                          deductError = deductRes?.error || null;
+                      } catch (thrownDeductErr) {
+                          deductError = thrownDeductErr;
+                      }
 
                       if (!deductError) {
                           paymentMethod = 'from_balance';
                       } else if (deductError.code !== 'P0001' && deductError.code !== 'P0002') {
-                          throw deductError;
+                          let rollbackFailed = false;
+                          try {
+                              const { error: rollbackErr } = await getSupabase()
+                                  .rpc('commander_adjust_session_added_minutes', {
+                                      p_session_id: session.id,
+                                      p_delta: -addMinutes,
+                                  });
+                              if (rollbackErr) {
+                                  rollbackFailed = true;
+                                  console.error('[CRITICAL][dealer/session-action] balance deduction failed AND session minutes rollback failed:', {
+                                      session_id: session.id,
+                                      member_id: session.member_id,
+                                      minutes: addMinutes,
+                                      rollback_error: rollbackErr.message || rollbackErr,
+                                  });
+                              }
+                          } catch (rbThrown) {
+                              rollbackFailed = true;
+                              console.error('[CRITICAL][dealer/session-action] session minutes rollback threw:', rbThrown?.message || rbThrown);
+                          }
+                          return res.status(500).json({
+                              success: false,
+                              error: 'Failed To Charge Member Balance For Added Time',
+                              ...(rollbackFailed ? { rollback_failed: true } : {}),
+                          });
                       }
 
                       const { error: purchaseLogError } = await getSupabase()
@@ -333,7 +388,7 @@ export default async function handler(req, res) {
                               member_id: session.member_id,
                               minutes_purchased: addMinutes,
                               payment_method: paymentMethod,
-                              purchased_by: 'dealer'
+                              purchased_by: caller.access === 'device' ? 'tablet' : 'dealer'
                           });
                       if (purchaseLogError) {
                           console.error('[dealer/session-action] FAILED to record time purchase ledger row:', {
@@ -344,6 +399,8 @@ export default async function handler(req, res) {
                           });
                       }
                   }
+
+                  broadcastTableSync({ venueId: session.venue_id, tableNumber: tableNum, reason: 'session_add_time' });
 
                   return res.status(200).json({
                       success: true,
@@ -390,21 +447,33 @@ export default async function handler(req, res) {
                       return res.status(400).json({ success: false, error: `Seat Must Be Between 1 And ${destTable.max_seats}` });
                   }
 
-                  // Check target seat is empty at targetTableNum scoped to session.venue_id.
-                  const { data: occupied, error: occErr } = await getSupabase()
-                      .from('commander_table_sessions')
-                      .select('id, player_name')
-                      .eq('venue_id', session.venue_id)
-                      .eq('table_number', targetTableNum)
-                      .eq('seat_number', targetSeatNum)
-                      .in('status', ['active', 'paused', 'meal_break'])
-                      .limit(1);
+                  // Check target seat is empty across BOTH commander_table_sessions AND commander_table_seats.
+                  const [{ data: occupied, error: occErr }, { data: seatOccupied, error: seatOccErr }] = await Promise.all([
+                      getSupabase()
+                          .from('commander_table_sessions')
+                          .select('id, player_name')
+                          .eq('venue_id', session.venue_id)
+                          .eq('table_number', targetTableNum)
+                          .eq('seat_number', targetSeatNum)
+                          .in('status', ['active', 'paused', 'meal_break'])
+                          .limit(1),
+                      getSupabase()
+                          .from('commander_table_seats')
+                          .select('player_name')
+                          .eq('venue_id', session.venue_id)
+                          .eq('table_number', targetTableNum)
+                          .eq('seat_number', targetSeatNum)
+                          .eq('status', 'occupied')
+                          .limit(1),
+                  ]);
                   if (occErr) throw occErr;
+                  if (seatOccErr) throw seatOccErr;
 
-                  if (occupied?.length > 0) {
+                  const occupant = occupied?.[0] || seatOccupied?.[0] || null;
+                  if (occupant) {
                       return res.status(400).json({
                           success: false,
-                          error: `Table ${targetTableNum} Seat ${targetSeatNum} Is Occupied By ${occupied[0].player_name}`
+                          error: `Table ${targetTableNum} Seat ${targetSeatNum} Is Occupied By ${occupant.player_name || 'Another Player'}`
                       });
                   }
 
@@ -455,6 +524,11 @@ export default async function handler(req, res) {
                           member_id: session.member_id,
                           seated_at: new Date().toISOString()
                       }, { onConflict: 'venue_id,table_number,seat_number' }), 'dealer/session-action:commander_table_seats.upsert');
+
+                  broadcastTableSync({ venueId: venueIdVal, tableNumber: targetTableNum, reason: 'session_move' });
+                  if (fromTableNum !== targetTableNum) {
+                      broadcastTableSync({ venueId: venueIdVal, tableNumber: fromTableNum, reason: 'session_move' });
+                  }
 
                   return res.status(200).json({
                       success: true,
@@ -594,6 +668,11 @@ export async function moveSeatOnlyPlayer(res, supabase, { venueId, fromTable, fr
       missed_blinds: mover.missed_blinds,
     }, { onConflict: 'venue_id,table_number,seat_number' }), 'dealer/session-action:seat-only:commander_table_seats.occupy');
 
+  broadcastTableSync({ venueId, tableNumber: targetTableNum, reason: 'seat_move' });
+  if (fromTable !== targetTableNum) {
+    broadcastTableSync({ venueId, tableNumber: fromTable, reason: 'seat_move' });
+  }
+
   return res.status(200).json({
     success: true,
     data: {
@@ -669,6 +748,7 @@ export async function seatOnlyAwayAction(res, supabase, { venueId, tableNumber, 
     }
     after = saved[0];
   }
+  broadcastTableSync({ venueId, tableNumber, reason: `seat_${action}` });
   return res.status(200).json({
     success: true,
     data: {

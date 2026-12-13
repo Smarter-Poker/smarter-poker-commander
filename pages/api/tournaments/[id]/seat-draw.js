@@ -26,6 +26,7 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { runInBatches } from '../../../../src/lib/commander/batchAsync';
+import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -370,6 +371,13 @@ export default async function handler(req, res) {
         seat_collisions: collided
       },
       req
+    });
+
+    broadcastTableSync({
+      venueId: tournament.venue_id,
+      tournamentId,
+      tableNumber: null,
+      reason: 'seat_draw',
     });
 
     return res.status(200).json({

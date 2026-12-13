@@ -6,7 +6,6 @@
  * Updates seat status to empty.
  */
 import { createClient } from '../../../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
@@ -19,6 +18,14 @@ import {
   computeSessionBillableDuration,
   hasLegacySessionAutoComp,
 } from '../../../../../src/lib/commander/compRateEarning';
+import {
+  resolveTableTabletCaller,
+  denyWrongDeviceTable,
+  isTournamentTableRow,
+  broadcastTableSync,
+} from '../../../../../src/lib/commander/tableTabletAuth';
+
+const SYNTHETIC_SESSION_ID_RE = /^(?:seat-\d+-\d+|tournament-.+)$/i;
 
 let _supabase = null;
 function getSupabase() {
@@ -30,7 +37,7 @@ function getSupabase() {
     return _supabase;
 }
 
-// Auth: STAFF - requires valid staff session
+// Auth: STAFF session OR table-locked paired device credential
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -38,32 +45,43 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    // Auth guard: require staff auth
-    const _staff = await guardStaff(req, res);
-    if (!_staff) return;
-
     if (req.method !== 'POST') {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
+    const supabase = getSupabase();
+    const caller = await resolveTableTabletCaller(req, res, supabase);
+    if (!caller.ok) return;
+
     const { id } = req.query;
+    if (!id || SYNTHETIC_SESSION_ID_RE.test(String(id))) {
+      return res.status(400).json({ success: false, error: 'Valid Session ID Is Required' });
+    }
 
     try {
       // Get session (include paused and meal_break sessions so dealers can end them cleanly!)
-      const { data: session, error: fetchError } = await getSupabase()
+      const { data: session, error: fetchError } = await supabase
         .from('commander_table_sessions')
         .select('*')
         .eq('id', id)
         .in('status', ['active', 'paused', 'meal_break'])
         .maybeSingle();
 
-      if (fetchError || !session) {
+      if (fetchError) {
+        if (fetchError.code === '22P02') {
+          return res.status(400).json({ success: false, error: 'Valid Session ID Is Required' });
+        }
+        console.error('[dealer/sessions/end] session lookup failed:', fetchError.message || fetchError);
+        return res.status(500).json({ success: false, error: 'Failed To Load Active Session' });
+      }
+      if (!session) {
         return res.status(404).json({ success: false, error: 'Active Session Not Found' });
       }
 
       // 2026-12-08 (F3.10): this compared only when BOTH sides had a venue, so
       // a session row with no venue was open to every room's staff.
-      if (denyCrossVenue(res, _staff, session, 'Table Session')) return;
+      if (denyCrossVenue(res, { venue_id: caller.venueId }, session, 'Table Session')) return;
+      if (denyWrongDeviceTable(res, caller, session.table_number)) return;
 
       const now = new Date();
       const totalAllocatedSeconds = ((session.time_allocated_minutes || 0) + (session.time_added_minutes || 0)) * 60;
@@ -110,10 +128,7 @@ export default async function handler(req, res) {
           console.error('[dealer/sessions/end] table lookup failed (failing closed on cash payouts):', tableErr.message || tableErr);
           tableModeVerified = false;
         } else if (tableRow) {
-          isTournamentSession =
-            tableRow.mode === 'tournament'
-            || tableRow.table_purpose === 'tournament'
-            || Boolean(tableRow.tournament_id);
+          isTournamentSession = isTournamentTableRow(tableRow);
         }
       }
       const cashSessionEligible = !isTournamentSession && tableModeVerified;
@@ -230,6 +245,12 @@ export default async function handler(req, res) {
       if (gameSeat.error) {
         console.error('[dealer/sessions/end] game seat clear warning:', gameSeat.error.message || gameSeat.error);
       }
+
+      broadcastTableSync({
+        venueId: session.venue_id,
+        tableNumber: session.table_number,
+        reason: 'session_ended',
+      });
 
       return res.status(200).json({
         success: true,

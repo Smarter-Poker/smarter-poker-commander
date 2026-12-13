@@ -28,6 +28,11 @@ import {
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
+import {
+  resolveTableTabletCaller,
+  denyWrongDeviceTable,
+  broadcastTableSync,
+} from '../../../src/lib/commander/tableTabletAuth';
 
 const MAX_QUEUE_ENTRIES = 100;
 const DEDUPE_WINDOW_MS = 60 * 1000;
@@ -110,7 +115,7 @@ function isRapidDuplicate(existing, normalized, nowMs) {
   return nowMs - createdMs >= 0 && nowMs - createdMs < DEDUPE_WINDOW_MS;
 }
 
-async function writeConciergeAudit(supabase, { venueId, staff, action, requestId, metadata }) {
+async function writeConciergeAudit(supabase, { venueId, staff, caller, action, requestId, metadata }) {
   try {
     let staffId = null;
     let userId = staff?.user_id || staff?.linked_user_id || null;
@@ -134,7 +139,7 @@ async function writeConciergeAudit(supabase, { venueId, staff, action, requestId
       venue_id: venueId,
       staff_id: staffId,
       user_id: userId,
-      actor_type: 'staff',
+      actor_type: caller?.access === 'device' ? 'device' : 'staff',
       action,
       action_category: normalizeAuditCategory('floor'),
       target_type: 'table_concierge_request',
@@ -142,7 +147,7 @@ async function writeConciergeAudit(supabase, { venueId, staff, action, requestId
       metadata: {
         category_detail: 'floor',
         ...metadata,
-        staff_role: staff?.role || 'staff',
+        staff_role: caller?.role || staff?.role || 'staff',
       },
     });
     if (auditErr) {
@@ -413,17 +418,17 @@ export default async function handler(req, res) {
       });
     }
 
-    // ── PATCH: Staff status transition ('acknowledged' | 'completed' | 'cancelled') ──
-    const staff = await guardStaff(req, res);
-    if (!staff) return;
+    // ── PATCH: Staff (guardStaff) OR table-locked paired device status transition ('acknowledged' | 'completed' | 'cancelled') ──
+    const caller = await resolveTableTabletCaller(req, res, supabase);
+    if (!caller.ok) return;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const requestedVenueId = parsePositiveInt(body.venue_id ?? req.query?.venue_id ?? staff.venue_id);
+    const requestedVenueId = parsePositiveInt(body.venue_id ?? req.query?.venue_id ?? caller.venueId);
     if (!requestedVenueId) {
       return res.status(400).json({ success: false, error: 'Valid Venue ID Is Required' });
     }
 
-    if (denyCrossVenue(res, staff, { venue_id: requestedVenueId }, 'Table Concierge')) return;
+    if (denyCrossVenue(res, { venue_id: caller.venueId }, { venue_id: requestedVenueId }, 'Table Concierge')) return;
 
     const requestId = String(body.request_id || body.id || '').trim();
     if (!requestId) {
@@ -450,10 +455,6 @@ export default async function handler(req, res) {
       settingsRow?.desk_customization && typeof settingsRow.desk_customization === 'object'
         ? { ...settingsRow.desk_customization }
         : {};
-    const currentTcConfig =
-      currentDesk.tc_config && typeof currentDesk.tc_config === 'object'
-        ? { ...currentDesk.tc_config }
-        : {};
     const existingQueue = extractConciergeQueue(currentDesk);
     const idx = existingQueue.findIndex((item) => String(item?.id) === requestId);
 
@@ -463,11 +464,15 @@ export default async function handler(req, res) {
 
     const nowIso = new Date().toISOString();
     const existingItem = existingQueue[idx];
+
+    // Paired table devices can ONLY update concierge requests belonging to their own table.
+    if (denyWrongDeviceTable(res, caller, existingItem.table_number)) return;
+
     const updatedItem = {
       ...existingItem,
       status: nextStatus,
       updated_at: nowIso,
-      handled_by_staff_id: staff.id || null,
+      handled_by_staff_id: caller.staffId || null,
       ...(nextStatus === 'acknowledged' ? { acknowledged_at: nowIso } : {}),
       ...(nextStatus === 'completed' ? { completed_at: nowIso } : {}),
       ...(nextStatus === 'cancelled' ? { cancelled_at: nowIso } : {}),
@@ -485,7 +490,7 @@ export default async function handler(req, res) {
       readRow: settingsRow || null,
       path: ['tc_config', 'concierge_queue'],
       value: boundedQueue,
-      updatedBy: staff.id || null,
+      updatedBy: caller.staffId || null,
     });
     if (deskSave.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
     const upsertErr = deskSave.error || null;
@@ -497,7 +502,8 @@ export default async function handler(req, res) {
 
     await writeConciergeAudit(supabase, {
       venueId: requestedVenueId,
-      staff,
+      staff: caller.staff,
+      caller,
       action: `table_concierge_${nextStatus}`,
       requestId: updatedItem.id,
       metadata: {
@@ -507,6 +513,12 @@ export default async function handler(req, res) {
         status: nextStatus,
         amount_usd: updatedItem.amount_usd ?? 0,
       },
+    });
+
+    broadcastTableSync({
+      venueId: requestedVenueId,
+      tableNumber: updatedItem.table_number,
+      reason: `concierge_${nextStatus}`,
     });
 
     const activeAfter = prioritizeConciergeQueue(boundedQueue);

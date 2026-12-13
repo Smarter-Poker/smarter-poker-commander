@@ -10,7 +10,6 @@
  * Used by dealer tablet when scanning player into a seat
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -18,6 +17,10 @@ import {
   lookupVenueMemberByScan,
   checkMemberScanEligibility,
 } from '../../../src/lib/commander/memberQrLookup';
+import {
+  resolveTableTabletCaller,
+  denyWrongDeviceTable,
+} from '../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -29,7 +32,7 @@ function getSupabase() {
     return _supabase;
 }
 
-// Auth: STAFF - requires valid staff session
+// Auth: STAFF session OR table-locked paired device credential
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -37,26 +40,32 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    // Auth guard: require staff auth
-    const _staff = await guardStaff(req, res);
-    if (!_staff) return;
-
     if (req.method !== 'POST') {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
+    const supabase = getSupabase();
+    const caller = await resolveTableTabletCaller(req, res, supabase);
+    if (!caller.ok) return;
+
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const { qr_code } = body;
+    const { qr_code, table_number } = body;
+
+    if (table_number !== undefined && table_number !== null && table_number !== '') {
+      const tNum = parseInt(table_number, 10);
+      if (Number.isInteger(tNum) && tNum >= 1 && denyWrongDeviceTable(res, caller, tNum)) return;
+    }
 
     if (!qr_code || typeof qr_code !== 'string') {
       return res.status(400).json({ success: false, error: 'QR Code Is Required' });
     }
 
     try {
-      // Authoritative case-insensitive, venue-scoped QR / member_number / phone lookup + cross-club guard
-      const lookup = await lookupVenueMemberByScan(getSupabase(), {
-        venueId: _staff.venue_id,
+      // Authoritative case-insensitive, venue-scoped QR / member_number / UUID / phone lookup + cross-club guard
+      const lookup = await lookupVenueMemberByScan(supabase, {
+        venueId: caller.venueId,
         rawInput: qr_code,
+        allowUuid: true,
         allowPhone: true,
         detectOtherClubQr: true,
       });
@@ -70,9 +79,9 @@ export default async function handler(req, res) {
       const member = lookup.member;
 
       // Fail-closed compliance gate: banned, suspended, note-tag & DB self-exclusion
-      const elig = await checkMemberScanEligibility(getSupabase(), {
+      const elig = await checkMemberScanEligibility(supabase, {
         member,
-        venueId: _staff.venue_id,
+        venueId: caller.venueId,
       });
       if (!elig.ok) {
         return res.status(elig.status).json({
@@ -93,10 +102,11 @@ export default async function handler(req, res) {
       const isExpiredByDate = member.membership_expires &&
         new Date(member.membership_expires) < new Date();
 
-      // Check if already seated at another table (include paused & meal_break)
-      const { data: existingSessions, error: sessErr } = await getSupabase()
+      // Check if already seated at another table (include paused & meal_break, venue-scoped)
+      const { data: existingSessions, error: sessErr } = await supabase
         .from('commander_table_sessions')
         .select('table_number, seat_number, status')
+        .eq('venue_id', caller.venueId)
         .eq('member_id', member.id)
         .in('status', ['active', 'paused', 'meal_break'])
         .limit(1);

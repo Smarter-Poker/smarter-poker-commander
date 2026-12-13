@@ -30,6 +30,11 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
+import {
+  resolveTableTabletCaller,
+  denyWrongDeviceTable,
+  broadcastTableSync,
+} from '../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -101,7 +106,7 @@ export function buildDealerSeatChangeEntry({
   };
 }
 
-// Auth: STAFF - table tablets present signed staff session scoped to venue
+// Auth: STAFF (guardStaff) OR table-locked paired tablet (resolveTableTabletCaller + denyCrossVenue)
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
@@ -112,21 +117,23 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const staff = await guardStaff(req, res);
-    if (!staff) return;
+    const supabase = getSupabase();
+    const caller = await resolveTableTabletCaller(req, res, supabase);
+    if (!caller.ok) return;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const venueId = body.venue_id || (staff && staff !== true ? staff.venue_id : null);
+    const venueId = body.venue_id || caller.venueId;
     if (!venueId) {
       return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
     }
-    if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Dealer Seat Change')) return;
+    if (denyCrossVenue(res, { venue_id: caller.venueId }, { venue_id: venueId }, 'Dealer Seat Change')) return;
 
-    const fromTable = Number(body.from_table);
+    const fromTable = Number(body.from_table ?? (caller.access === 'device' ? caller.tableNumber : null));
     const playerName = typeof body.player_name === 'string' ? body.player_name.trim() : '';
     if (!Number.isInteger(fromTable) || fromTable <= 0) {
       return res.status(400).json({ success: false, error: 'Valid Table Number Is Required' });
     }
+    if (denyWrongDeviceTable(res, caller, fromTable)) return;
     if (!playerName) {
       return res.status(400).json({ success: false, error: 'Player Name Is Required' });
     }
@@ -135,10 +142,8 @@ export default async function handler(req, res) {
       ...body,
       from_table: fromTable,
       player_name: playerName,
-      staffName: (staff && staff !== true && staff.display_name) || 'Table Dealer',
+      staffName: caller.label || 'Table Dealer',
     });
-
-    const supabase = getSupabase();
 
     const { data: settingsRow, error: fetchErr } = await supabase
       .from('commander_venue_settings')
@@ -189,7 +194,7 @@ export default async function handler(req, res) {
     try {
       noteWrite(await supabase.from('commander_audit_logs').insert({
         venue_id: venueId,
-        actor_type: 'staff',
+        actor_type: caller.access === 'device' ? 'device' : 'staff',
         actor_name: entry.requested_by,
         action: entry.request_kind === 'seat_change' ? 'dealer_seat_change_requested' : 'dealer_table_change_requested',
         action_category: 'waitlist',
@@ -204,6 +209,12 @@ export default async function handler(req, res) {
         },
       }), 'dealer/seat-change:commander_audit_logs.insert');
     } catch { /* audit log non-fatal */ }
+
+    broadcastTableSync({
+      venueId,
+      tableNumber: fromTable,
+      reason: 'seat_change_requested',
+    });
 
     return res.status(201).json({
       success: true,
