@@ -425,7 +425,7 @@ export function FireTvSetupAndQuickStartPanel({ onCopy }) {
                 <span>Commander Fire TV Kiosk App (APK)</span>
               </div>
               <p className="text-xs text-[#BDD0E2] leading-relaxed">
-                Zero Browser Address Bar, Hardware Wake Lock, Automatic Boot Launch After Power Outages, And Instant Pairing At <span className="font-mono text-[#F2F7FF]">/tv</span>. Install With Amazon Downloader Or ADB.
+                Zero Browser Address Bar, Hardware Wake Lock, And Instant Pairing At <span className="font-mono text-[#F2F7FF]">/tv</span>. Install With Amazon Downloader Or ADB. Open Commander TV After Restarting The Fire Stick.
               </p>
             </div>
             <div className="flex flex-wrap gap-2 pt-1">

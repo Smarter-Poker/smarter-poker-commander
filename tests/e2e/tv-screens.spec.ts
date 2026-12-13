@@ -34,7 +34,7 @@ test('the waitlist TV shows dealer rotations and table breaks at room size and h
   await expect(strip.getByText(/Table Break/)).toHaveCount(0);
 });
 
-test('a TV keeps its last good board through an outage, says how old it is, and clears the note on recovery', async ({ page, context, baseURL }) => {
+test('the waitlist keeps its last good board through an outage without a freshness popup and recovers', async ({ page, context, baseURL }) => {
   const state = await installTvRoom(context, baseURL);
   await page.clock.install();
   await page.goto(screenUrl('/commander/displays/waitlist'), { timeout: 90_000 });
@@ -48,10 +48,10 @@ test('a TV keeps its last good board through an outage, says how old it is, and 
   await page.clock.fastForward(60_000);
   await expect(note).toHaveCount(0);
   await page.clock.fastForward(45_000);
-  await expect(note).toHaveText('Updated 1 Min Ago');
+  await expect(note).toHaveCount(0);
   await page.clock.fastForward(120_000);
-  await expect(note).toHaveText('Updated 3 Min Ago');
-  expect(parseFloat(await note.evaluate(el => getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(18);
+  await expect(note).toHaveCount(0);
+  await expect(page.getByText(/^Updated \d+ (Min|Hours?) Ago$/)).toHaveCount(0);
   // The board, the high hand and the floor strip stay; no error goes over them.
   await expect(player).toBeVisible();
   await expect(page.getByText('Quad Nines · $300')).toBeVisible();
@@ -90,7 +90,7 @@ test('a TV reloads once, at a quiet moment, after a new release', async ({ page,
   let loads = 0;
   page.on('load', () => { loads++; });
   await page.goto(screenUrl('/commander/displays/waitlist'), { timeout: 90_000 });
-  await expect(page.getByText('Poker Waiting List')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('heading', { name: 'Waiting List', exact: true })).toBeVisible({ timeout: 30_000 });
   await page.clock.fastForward(5 * 60_000);
   expect(loads).toBe(1);
   // A takeover is on screen when the release lands: the reload waits for it.
@@ -106,7 +106,7 @@ test('a TV reloads once, at a quiet moment, after a new release', async ({ page,
   await page.evaluate(() => document.getElementById('fixture-takeover')?.remove());
   await page.clock.fastForward(20_000);
   await expect.poll(() => loads).toBe(2);
-  await expect(page.getByText('Poker Waiting List')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('heading', { name: 'Waiting List', exact: true })).toBeVisible({ timeout: 30_000 });
   expect(await page.evaluate(() => sessionStorage.getItem('commander_tv_reloaded_for_version'))).toBe('build-b');
   // The new page treats build-b as its own version and never reloads for it again.
   await page.clock.fastForward(15 * 60_000);
@@ -132,7 +132,7 @@ test('a scheduled dim veils the board, a takeover still shows over it, and the n
   const state = await installTvRoom(context, baseURL, { dimmed: true });
   await page.clock.install();
   await page.goto(screenUrl('/commander/displays/waitlist') + '&device_id=room-tv', { timeout: 90_000 });
-  await expect(page.getByText('Poker Waiting List')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('heading', { name: 'Waiting List', exact: true })).toBeVisible({ timeout: 30_000 });
   const veil = page.locator('[data-tv-dimmed]');
   await expect(veil).toBeVisible();
   const style = await veil.evaluate(el => { const cs = getComputedStyle(el); return { position: cs.position, bg: cs.backgroundColor, events: cs.pointerEvents, inset: [cs.top, cs.left, cs.right, cs.bottom].join(' ') }; });
@@ -151,4 +151,28 @@ test('a scheduled dim veils the board, a takeover still shows over it, and the n
   await page.clock.fastForward(46_000);
   await expect(veil).toHaveCount(0);
   await expect(page.getByText('Ava Stone', { exact: true })).toBeVisible();
+});
+
+test('Silk keeps its document and fullscreen permission when a new release appears', async ({browser,baseURL})=>{
+  const context=await browser.newContext({userAgent:'Mozilla/5.0 (Linux; Android 9; AFTMA08C15) AppleWebKit/537.36 Silk/112.1',viewport:{width:960,height:540},serviceWorkers:'block'});
+  try {
+    const state=await installTvRoom(context,baseURL,{version:'build-a'});
+    await context.addInitScript(()=>Object.defineProperty(navigator,'webdriver',{configurable:true,get:()=>false}));
+    const page=await context.newPage();
+    await page.clock.install();
+    let loads=0;page.on('load',()=>loads++);
+    await page.goto(screenUrl('/commander/displays/waitlist'));
+    await expect(page.getByRole('heading',{name:'Waiting List',exact:true})).toBeVisible();
+    await page.clock.fastForward(5*60_000);
+    state.version='build-b';
+    await page.clock.fastForward(5*60_000);
+    await expect.poll(()=>page.evaluate(()=>(window as unknown as {__commanderTvTelemetry?:Record<string,unknown>}).__commanderTvTelemetry?.update_pending)).toBe(true);
+    await page.clock.fastForward(30*60_000);
+    expect(loads).toBe(1);
+    expect(await page.evaluate(()=>sessionStorage.getItem('commander_tv_reloaded_for_version'))).toBeNull();
+    await page.evaluate(()=>window.dispatchEvent(new CustomEvent('commander-tv-config',{detail:{dimmed:true,config:{tv_schedule:{}}}})));
+    await page.clock.fastForward(1_000);
+    expect(loads).toBe(1);
+    expect(await page.evaluate(()=>localStorage.getItem('commander_tv_overnight_refresh_date'))).toBeNull();
+  } finally {await context.close();}
 });

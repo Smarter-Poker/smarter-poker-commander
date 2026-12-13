@@ -12,6 +12,7 @@
  *    animation running), at most once per version per browser tab.
  */
 import { useCallback, useEffect, useState } from 'react';
+import { shouldPreserveTvDocument, markTvUpdatePending } from './tvFullscreenPolicy';
 import {
   COMMANDER_HEALTH_PATH,
   extractVerifiedHealthVersion,
@@ -275,10 +276,10 @@ export function useTvAutoReload({ pollMs = TV_VERSION_POLL_MS, healthPath = COMM
     const tryReload = () => {
       retry = null;
       if (!pending) return;
-      // Never kick an Amazon Silk / browser Fullscreen wall TV back to the URL bar
-      // for a routine background release poll; wait until fullscreen exits naturally.
-      // Native Fire TV Kiosk APKs and windowed displays reload immediately as usual.
-      if (shouldDeferBrowserFullscreenReload(document, window)) {
+      // Preserve Silk's document even after fullscreen loss. Native and
+      // standalone kiosks remain eligible for automatic release refresh.
+      if (shouldDeferBrowserFullscreenReload(document, window) || shouldPreserveTvDocument(document, window)) {
+        markTvUpdatePending(window);
         return;
       }
       // Never interrupt an active emergency alert, even past the max defer cap.

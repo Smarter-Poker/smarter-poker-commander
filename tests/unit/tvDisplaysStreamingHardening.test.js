@@ -625,7 +625,8 @@ describe('Fix 11 & Fix 12: TvTakeoverOverlay audio alignment, no double chime & 
     expect(lbSrc).not.toContain('bg-[#0C55C0] text-[#040D18]');
 
     const clockSrc = read('pages/commander/tournaments/[id]/clock-display.js');
-    expect(clockSrc).toContain("...S.blindsAnte, color: '#F2F7FF'");
+    expect(clockSrc).toContain("ante={formatAnteLabel(blinds)}");
+    expect(read('styles/TournamentClockBoard.module.css')).toContain('color: var(--clock-text)');
     expect(clockSrc).toContain("const rowColor = isCurrent ? '#F2F7FF' : theme.text;");
     expect(clockSrc).not.toContain('color: isCurrent ? theme.accent : theme.text');
   });

@@ -12,7 +12,14 @@ import { useRouter } from 'next/router';
 import Image from 'next/image';
 import Head from 'next/head';
 import Link from 'next/link';
-import { Check, Eye, EyeOff, Loader2, ShieldCheck } from 'lucide-react';
+import { Check, Eye, EyeOff, Loader2, Moon, ShieldCheck, Sun } from 'lucide-react';
+import {
+  normalizeThemeChoice,
+  readStoredThemeMode,
+  writeStoredThemeMode,
+  writeCachedVenueTheme,
+  syncCurrentDocumentTheme,
+} from '@smarter-poker/commander-shared/lib/commander/themeMode';
 import PhotonAutocomplete from '../../src/components/ui/PhotonAutocomplete';
 import PasswordStrength from '../../src/components/ui/PasswordStrength';
 import { AsYouType, isValidPhoneNumber } from 'libphonenumber-js';
@@ -137,7 +144,24 @@ export default function RegisterPage() {
     website: '',
     tables: '',
     gamesOffered: [],
+    defaultTheme: 'dark',
   });
+
+  // Sync sign-up appearance choice with any active theme preference on mount.
+  useEffect(() => {
+    const saved = readStoredThemeMode();
+    if (saved === 'light' || saved === 'dark') {
+      setClubInfo((prev) => ({ ...prev, defaultTheme: saved }));
+    }
+  }, []);
+
+  const handleSelectRegistrationTheme = (themeChoice) => {
+    const normalized = normalizeThemeChoice(themeChoice);
+    setClubInfo((prev) => ({ ...prev, defaultTheme: normalized }));
+    writeStoredThemeMode(normalized);
+    writeCachedVenueTheme({ default_theme: normalized });
+    syncCurrentDocumentTheme({ pathname: '/commander/register' });
+  };
 
   // Step 3: Plan & Terms
   const [selectedTier, setSelectedTier] = useState(lockedTier || 'home_game');
@@ -660,6 +684,32 @@ export default function RegisterPage() {
       `} />
 
       <div className="container mx-auto px-4 py-8 max-w-3xl">
+        {/* Top-right instant Light / Dark preview switch */}
+        <div className="flex justify-end mb-3">
+          <div className="cmd-theme-toggle" role="group" aria-label="Appearance Mode" style={{ margin: 0, width: '188px', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+            <button
+              type="button"
+              onClick={() => handleSelectRegistrationTheme('dark')}
+              aria-pressed={clubInfo.defaultTheme !== 'light'}
+              className={`cmd-theme-toggle__btn${clubInfo.defaultTheme !== 'light' ? ' is-active' : ''}`}
+              data-register-theme-quick="dark"
+            >
+              <Moon size={14} aria-hidden="true" />
+              <span>Dark</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectRegistrationTheme('light')}
+              aria-pressed={clubInfo.defaultTheme === 'light'}
+              className={`cmd-theme-toggle__btn${clubInfo.defaultTheme === 'light' ? ' is-active' : ''}`}
+              data-register-theme-quick="light"
+            >
+              <Sun size={14} aria-hidden="true" />
+              <span>Light</span>
+            </button>
+          </div>
+        </div>
+
         {/* Logo & Header */}
         <div className="text-center mb-6">
           <Image
@@ -1070,6 +1120,92 @@ export default function RegisterPage() {
                       {game}
                     </SatinButton>
                   ))}
+                </div>
+              </div>
+
+              {/* Room Default Appearance Preference (Live Preview) */}
+              <div className="pt-2">
+                <label className="block text-sm text-[#BDD0E2] mb-1">Default Room Appearance</label>
+                <p className="text-xs text-[#9FB3C8] mb-3">
+                  Choose Your Room&apos;s Starting Theme. Staff Can Switch Anytime From The Menu Or Settings.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" role="radiogroup" aria-label="Default Room Appearance">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={clubInfo.defaultTheme !== 'light'}
+                    data-register-theme-card="dark"
+                    onClick={() => handleSelectRegistrationTheme('dark')}
+                    className={`p-3.5 rounded-xl border-2 text-left transition-all ${
+                      clubInfo.defaultTheme !== 'light'
+                        ? 'border-[#1054AE] ring-2 ring-[#1054AE]/30'
+                        : 'border-[#445E77] hover:border-[#5A7590]'
+                    }`}
+                  >
+                    <div
+                      data-dark-surface=""
+                      className="rounded-lg p-2.5 mb-2.5 border border-[#46627D]"
+                      style={{ background: '#040D18' }}
+                    >
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="inline-block h-2 w-14 rounded-full" style={{ background: '#1054AE' }} />
+                        <span className="inline-block h-2 w-6 rounded-full" style={{ background: '#46627D' }} />
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <span className="h-5 rounded border border-[#35506B]" style={{ background: '#0A1829' }} />
+                        <span className="h-5 rounded border border-[#35506B]" style={{ background: '#0A1829' }} />
+                        <span className="h-5 rounded border border-[#1054AE]" style={{ background: '#1054AE' }} />
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#F2F7FF]">
+                        <Moon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        Dark Mode (Default)
+                      </span>
+                      {clubInfo.defaultTheme !== 'light' && (
+                        <Check className="w-4 h-4 text-[#1054AE] shrink-0" aria-hidden="true" />
+                      )}
+                    </div>
+                    <p className="text-xs text-[#9FB3C8] mt-1">Low-Glare Navy Satin For Dim Card Rooms &amp; Night Shifts.</p>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={clubInfo.defaultTheme === 'light'}
+                    data-register-theme-card="light"
+                    onClick={() => handleSelectRegistrationTheme('light')}
+                    className={`p-3.5 rounded-xl border-2 text-left transition-all ${
+                      clubInfo.defaultTheme === 'light'
+                        ? 'border-[#1054AE] ring-2 ring-[#1054AE]/30'
+                        : 'border-[#445E77] hover:border-[#5A7590]'
+                    }`}
+                  >
+                    <div
+                      className="rounded-lg p-2.5 mb-2.5 border"
+                      style={{ background: '#E4ECF5', borderColor: '#B4C7DA' }}
+                    >
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="inline-block h-2 w-14 rounded-full" style={{ background: '#1054AE' }} />
+                        <span className="inline-block h-2 w-6 rounded-full" style={{ background: '#8EA7C0' }} />
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <span className="h-5 rounded border" style={{ background: '#F7FAFD', borderColor: '#B4C7DA' }} />
+                        <span className="h-5 rounded border" style={{ background: '#F7FAFD', borderColor: '#B4C7DA' }} />
+                        <span className="h-5 rounded border" style={{ background: '#1054AE', borderColor: '#1054AE' }} />
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#F2F7FF]">
+                        <Sun className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        Light Mode
+                      </span>
+                      {clubInfo.defaultTheme === 'light' && (
+                        <Check className="w-4 h-4 text-[#1054AE] shrink-0" aria-hidden="true" />
+                      )}
+                    </div>
+                    <p className="text-xs text-[#9FB3C8] mt-1">Crisp Brushed Silver For Bright Lobbies &amp; Daytime Desks.</p>
+                  </button>
                 </div>
               </div>
 

@@ -1,3 +1,6 @@
+import { isFullscreenActive, isNativeTvKiosk, hasBrowserFullscreenElement } from './tvFullscreenPolicy';
+export { isFullscreenActive, isNativeTvKiosk, hasBrowserFullscreenElement } from './tvFullscreenPolicy';
+
 /**
  * Always-Desktop Real-Time TV Display Viewport Fitter, Rotation, Overscan,
  * Audio Unlock, Burn-In Orbit, Remote Key Map & Fullscreen Utilities
@@ -224,6 +227,7 @@ export function computeOverflowSafeScale({
   viewportWidth = 0,
   viewportHeight = 0,
   overscanPct = 0,
+  safeInsetPx = 0,
 } = {}) {
   const scale = Number(baseScale) || 1;
   const sw = Number(stageWidth) || 0;
@@ -239,8 +243,9 @@ export function computeOverflowSafeScale({
   if (!overW && !overH) return null;
 
   const overscan = normalizeOverscanPct(overscanPct);
-  const insetX = overscan > 0 ? Number(((vw * overscan) / 100).toFixed(2)) : 0;
-  const insetY = overscan > 0 ? Number(((vh * overscan) / 100).toFixed(2)) : 0;
+  const safeInset = Math.max(0, Number(safeInsetPx) || 0);
+  const insetX = Math.max(safeInset, overscan > 0 ? Number(((vw * overscan) / 100).toFixed(2)) : 0);
+  const insetY = Math.max(safeInset, overscan > 0 ? Number(((vh * overscan) / 100).toFixed(2)) : 0);
   const effW = Math.max(1, vw - insetX * 2);
   const effH = Math.max(1, vh - insetY * 2);
 
@@ -265,6 +270,7 @@ export function computeTvViewportFit({
   orientation = 'landscape',
   rotationDeg = 0,
   overscanPct = 0,
+  safeInsetPx = 0,
   enabled = true,
   forceDesktop = false,
 } = {}) {
@@ -294,8 +300,10 @@ export function computeTvViewportFit({
   }
 
   // Apply symmetric overscan bezel safe-area inset when calibrated (> 0%).
-  const insetX = overscan > 0 ? Number(((vw * overscan) / 100).toFixed(2)) : 0;
-  const insetY = overscan > 0 ? Number(((vh * overscan) / 100).toFixed(2)) : 0;
+  // Reserve actual room for the 4px burn-in orbit instead of moving edges outside the screen.
+  const safeInset = Math.min(Math.max(0, Number(safeInsetPx) || 0), Math.max(0, Math.min(vw, vh) / 2 - 1));
+  const insetX = Math.max(safeInset, Number(((vw * overscan) / 100).toFixed(2)));
+  const insetY = Math.max(safeInset, Number(((vh * overscan) / 100).toFixed(2)));
   const effW = Math.max(1, vw - insetX * 2);
   const effH = Math.max(1, vh - insetY * 2);
 
@@ -325,7 +333,7 @@ export function computeTvViewportFit({
   }
 
   const explicitPortrait = normalizedOrientation === 'portrait';
-  if (!explicitPortrait && !forceDesktop && vh > vw && overscan === 0) {
+  if (!explicitPortrait && !forceDesktop && vh > vw && overscan === 0 && safeInset === 0) {
     // Portrait phone/tablet preview (e.g. 390x844 or 768x1024): keep native responsive layout.
     return {
       mode: 'native',
@@ -362,7 +370,7 @@ export function computeTvViewportFit({
 
   // Exact 1:1 native viewport with 0% overscan (e.g. 1920x1080 landscape or
   // 1080x1920 portrait): avoid CSS transform so browser compositing stays native.
-  if (overscan === 0 && Math.abs(rawScale - 1) < 0.005) {
+  if (overscan === 0 && safeInset === 0 && Math.abs(rawScale - 1) < 0.005) {
     return {
       mode: 'native',
       scale: 1,
@@ -381,7 +389,7 @@ export function computeTvViewportFit({
   const scale = Number(rawScale.toFixed(6));
   const stageWidth = Number((effW / rawScale).toFixed(2));
   const stageHeight = Number((effH / rawScale).toFixed(2));
-  const transform = overscan > 0
+  const transform = insetX > 0 || insetY > 0
     ? `translate(${insetX}px, ${insetY}px) scale(${scale})`
     : `scale(${scale})`;
 
@@ -397,6 +405,23 @@ export function computeTvViewportFit({
     offsetX: insetX,
     offsetY: insetY,
     transform,
+  };
+}
+
+/** Intersect the stage with the visible browser area, including Silk toolbar transitions. */
+export function measureTvVisibleViewport(rect, viewport = {}) {
+  const valid = (value, fallback) => Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : fallback;
+  const left = Number(rect?.left) || 0;
+  const top = Number(rect?.top) || 0;
+  const visibleLeft = Math.max(left, Number(viewport.offsetLeft) || 0);
+  const visibleTop = Math.max(top, Number(viewport.offsetTop) || 0);
+  const right = Math.min(left + valid(rect?.width, Infinity), (Number(viewport.offsetLeft) || 0) + valid(viewport.width, Infinity));
+  const bottom = Math.min(top + valid(rect?.height, Infinity), (Number(viewport.offsetTop) || 0) + valid(viewport.height, Infinity));
+  return {
+    width: Number.isFinite(right) ? Math.max(0, Math.floor(right - visibleLeft)) : 0,
+    height: Number.isFinite(bottom) ? Math.max(0, Math.floor(bottom - visibleTop)) : 0,
+    offsetX: Math.max(0, visibleLeft - left),
+    offsetY: Math.max(0, visibleTop - top),
   };
 }
 
@@ -609,36 +634,6 @@ export function shouldRunQuietOvernightRefresh({
 }
 
 /**
- * True when running inside the first-party native Fire TV Kiosk APK where
- * fullscreen is owned by the Android window (zero browser address bar).
- */
-export function isNativeTvKiosk(win) {
-  if (!win) return false;
-  try {
-    if (win.__COMMANDER_NATIVE_TV_KIOSK__ === true) return true;
-    if (/CommanderTvKiosk\//i.test(String(win.navigator?.userAgent || ''))) return true;
-  } catch {
-    // ignore restricted navigator access
-  }
-  return false;
-}
-
-/**
- * True ONLY when a web browser tab currently holds an active HTML5 Fullscreen
- * element (e.g. Amazon Silk or Chromium Fullscreen Mode). Reloading the page
- * in this state unconditionally exits fullscreen and restores the URL bar.
- */
-export function hasBrowserFullscreenElement(doc) {
-  if (!doc) return false;
-  return Boolean(
-    doc.fullscreenElement ||
-    doc.webkitFullscreenElement ||
-    doc.mozFullScreenElement ||
-    doc.msFullscreenElement
-  );
-}
-
-/**
  * True when routine background version-skew / overnight reloads must be
  * deferred so a live wall TV locked in browser Fullscreen Mode (Amazon Silk)
  * is never kicked out of fullscreen back to the web address bar.
@@ -650,24 +645,8 @@ export function shouldDeferBrowserFullscreenReload(doc, win) {
 }
 
 /**
- * True when the browser is currently running fullscreen or standalone kiosk PWA.
+ * True when the browser exposes any fullscreen request API.
  */
-export function isFullscreenActive(doc, win) {
-  if (hasBrowserFullscreenElement(doc)) return true;
-  if (isNativeTvKiosk(win)) return true;
-  if (win) {
-    try {
-      if (win.matchMedia?.('(display-mode: fullscreen)')?.matches) return true;
-      if (win.matchMedia?.('(display-mode: standalone)')?.matches) return true;
-      if (win.navigator?.standalone) return true;
-    } catch {
-      // ignore matchMedia errors on restricted environments
-    }
-  }
-  return false;
-}
-
-/** True when the browser exposes any fullscreen request API. */
 export function supportsFullscreenApi(el) {
   if (!el) return false;
   return Boolean(
@@ -747,30 +726,34 @@ export function shouldSkipGestureFullscreenTarget(target) {
   return Boolean(target.closest(INTERACTIVE_SELECTOR));
 }
 
-/** Read live visible dimensions of the TV stage viewport container (tightest positive viewport metric). */
+/** Read live visible dimensions + offset of the TV stage viewport container (tightest positive viewport metric intersected with visualViewport). */
 export function readLiveTvViewportSize(viewportEl, win = typeof window !== 'undefined' ? window : null, doc = typeof document !== 'undefined' ? document : null) {
-  if (!win) return { width: 0, height: 0 };
+  if (!win) return { width: 0, height: 0, offsetX: 0, offsetY: 0 };
   const rect = viewportEl?.getBoundingClientRect?.();
   const vv = win.visualViewport;
-  return resolveVisibleViewportSize({
-    rectWidth: rect?.width || 0,
-    rectHeight: rect?.height || 0,
+  const visible = resolveVisibleViewportSize({
     visualWidth: vv?.width || 0,
     visualHeight: vv?.height || 0,
     innerWidth: win.innerWidth || 0,
     innerHeight: win.innerHeight || 0,
     clientWidth: doc?.documentElement?.clientWidth || 0,
     clientHeight: doc?.documentElement?.clientHeight || 0,
-    isBelowHeader: viewportEl?.dataset?.tvStageViewport === 'below-header',
+  });
+  return measureTvVisibleViewport(rect, {
+    width: visible.width,
+    height: visible.height,
+    offsetLeft: vv?.offsetLeft || 0,
+    offsetTop: vv?.offsetTop || 0,
   });
 }
 
 /**
  * Synchronously apply Always-Desktop TV stage dimensions, rotation, overscan,
- * and scale transform to the `_app.js` `[data-tv-stage-viewport]` /
- * `[data-tv-stage-canvas]` nodes. Shared by `TvDisplayShell` (synchronous
- * pre-paint `useLayoutEffect` so Frame 1 is already scaled before `waitlist.js`
- * measures rows/columns) and `TvViewportFitController` (live observer updates).
+ * burn-in orbit safe inset, and scale transform to the `_app.js`
+ * `[data-tv-stage-viewport]` / `[data-tv-stage-canvas]` nodes. Shared by
+ * `TvDisplayShell` (synchronous pre-paint `useLayoutEffect` so Frame 1 is
+ * already scaled before `waitlist.js` measures rows/columns) and
+ * `TvViewportFitController` (live observer updates).
  */
 export function applyTvStageFitToElements({
   viewportEl,
@@ -803,15 +786,17 @@ export function applyTvStageFitToElements({
     return null;
   }
 
-  const { width, height } = readLiveTvViewportSize(viewportEl, win, doc);
+  const { width, height, offsetX = 0, offsetY = 0 } = readLiveTvViewportSize(viewportEl, win, doc);
   if (width <= 0 || height <= 0) return null;
 
   const rotDeg = normalizeTvRotation(rotationDeg);
   const overPct = normalizeOverscanPct(overscanPct);
   const isTvUa = isTvBrowserUserAgent(userAgent || win?.navigator?.userAgent || '');
   const isBelowHeader = viewportEl.dataset?.tvStageViewport === 'below-header';
+  const responsivePortrait = height > width && rotDeg === 0 && orientation !== 'portrait';
+  const safeInsetPx = isPreview || responsivePortrait ? 0 : 4 * Math.max(1, width / 1920, height / 1080);
 
-  const fit = isBelowHeader && width >= TV_LANDSCAPE_REF.width && rotDeg === 0 && overPct === 0
+  const fit = isBelowHeader && safeInsetPx === 0 && width >= TV_LANDSCAPE_REF.width && rotDeg === 0 && overPct === 0
     ? {
         mode: 'native',
         scale: 1,
@@ -831,6 +816,7 @@ export function applyTvStageFitToElements({
         orientation,
         rotationDeg: rotDeg,
         overscanPct: overPct,
+        safeInsetPx,
         enabled: true,
         forceDesktop: !isPreview && isTvUa,
       });
@@ -860,7 +846,10 @@ export function applyTvStageFitToElements({
     canvasEl.style.setProperty('--commander-public-viewport', `${fit.stageHeight}px`);
     canvasEl.style.width = `${fit.stageWidth}px`;
     canvasEl.style.height = `${fit.stageHeight}px`;
-    canvasEl.style.transform = fit.transform || `scale(${fit.scale})`;
+    const baseTransform = fit.transform || `scale(${fit.scale})`;
+    canvasEl.style.transform = (offsetX || offsetY)
+      ? `translate(${offsetX}px, ${offsetY}px) ${baseTransform}`
+      : baseTransform;
     canvasEl.style.transformOrigin = '0 0';
   } else {
     canvasEl.style.removeProperty('--commander-public-viewport');
@@ -870,7 +859,7 @@ export function applyTvStageFitToElements({
     canvasEl.style.transformOrigin = '';
   }
 
-  return { fit, width, height };
+  return { fit, width, height, offsetX, offsetY, safeInsetPx };
 }
 
 export default {

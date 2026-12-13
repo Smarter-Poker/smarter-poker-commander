@@ -1,3 +1,4 @@
+import ClockDisplayThemes from '../../../src/components/commander/displays/ClockDisplayThemes';
 /**
  * Display Management Hub
  * /commander/displays
@@ -143,7 +144,7 @@ const DISPLAY_STEPS = [
   },
   {
     title: 'If The Internet Drops',
-    body: 'A TV Keeps Its Last Good Board On Screen. After About 90 Seconds Without A Fresh Update It Shows Updated N Min Ago In The Corner, And The Note Clears As Soon As The Connection Is Back.',
+    body: 'The Waiting List Keeps Its Last Good Board Without A Freshness Popup. Other TV Boards Show Updated N Min Ago After About 90 Seconds Without Fresh Data, Then Clear The Note On Recovery. Access Errors Remain Visible.',
   },
   {
     title: 'Room TV Extras',
@@ -2127,6 +2128,7 @@ export default function DisplayManagement() {
             })}
           </section>
         )}
+        {clockOnly && <div className="px-4"><ClockDisplayThemes venueId={venueId} canEdit={['owner', 'manager', 'admin', 'dualrate', 'floor'].includes(staffRole)} /></div>}
         {/* Tournament Clock Displays */}
         <div id="display-clocks" className="scroll-mt-24 px-4 pb-3">
           <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">

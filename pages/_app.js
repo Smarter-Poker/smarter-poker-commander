@@ -12,6 +12,7 @@ import '../styles/commander-staff-relief.css';
 import '../styles/commander-device-materials.css';
 import '../styles/commander-satin-primitives.css';
 import '../styles/commander-player-kiosk.css';
+import '../styles/commander-light-mode.css';
 import '../styles/commander-print.css';
 import { installSingleFieldFocus } from '../src/lib/singleFieldFocus.mjs';
 import { useEffect } from 'react';
@@ -22,7 +23,6 @@ import GlobalHeader from '../src/components/commander/shared/GlobalHeader';
 import { PageHelpHost } from '../src/components/commander/shared/PageHelpHost';
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
 import { installAuthFlowMonitor } from '../src/lib/authFlowMonitor';
-import { installVersionSkewRecovery } from '../src/lib/commander/versionSkew';
 
 // Code-split the 85-route image header registry + PageHelp out of _app's
 // synchronous First-Load JS chunk (SSR stays enabled so zero layout shift).
@@ -75,6 +75,11 @@ const StaffLanguageBridge = dynamic(
 // staff routes pay zero First-Load JS cost.
 const TvViewportFitController = dynamic(
   () => import('../src/components/commander/displays/TvViewportFitController'),
+  { ssr: false }
+);
+
+const ThemeSyncBridge = dynamic(
+  () => import('../src/components/commander/shared/ThemeSyncBridge'),
   { ssr: false }
 );
 
@@ -215,24 +220,13 @@ export default function CommanderApp({ Component, pageProps }) {
   // to the local browser console with stable event names.
   useEffect(() => installAuthFlowMonitor(), []);
 
-  // Recover floor tablets, kiosks, and TVs cleanly after production deploys
-  // when a stale Next.js chunk fails to load or `/api/health` serves a newer SHA.
-  // On TV display routes, keep chunk-error recovery active while letting
-  // useTvScreen() own quiet deploy reloads (avoiding redundant 5-min polling).
-  useEffect(
-    () =>
-      installVersionSkewRecovery({
-        currentVersion: process.env.NEXT_PUBLIC_COMMANDER_VERSION || 'local',
-        disablePolling: isDisplayRoute,
-      }),
-    [isDisplayRoute]
-  );
-
   // #SMARTERDESIGN everywhere, including portals (dialogs mount on <body>).
   useEffect(() => {
     document.body.classList.add('smarterdesign', 'cmd-sd', rajdhani.variable);
   }, []);
 
+  // Keep Dark / Light / Auto theme synchronized across route changes, tabs,
+  // OS prefers-color-scheme changes, and optional venue daytime/nighttime schedules.
   // Register Commander PWA Service Worker ONLY on Commander's own origin.
   // When accessed through World Hub (`smarter.poker/commander/*`), `/sw.js`
   // belongs to World Hub's Workbox worker — registering it here would collide
@@ -271,6 +265,7 @@ export default function CommanderApp({ Component, pageProps }) {
             <Component {...pageProps} />
           )}
           {shouldMountPowerHost(router.pathname) && <CommanderPowerHost />}
+          <ThemeSyncBridge pathname={router.pathname} asPath={router.asPath} isOutputOnly={isOutputOnlyScreen(router.pathname, router.query)} isDisplayRoute={isDisplayRoute} />
           {shouldMountVenuePush(router.pathname) && <VenuePushBridge />}
           {shouldMountStaffLanguage(router.pathname) && <StaffLanguageBridge />}
         </div>

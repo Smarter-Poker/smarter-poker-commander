@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Coffee, Repeat2 } from 'lucide-react';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { deviceCredentialHeaders } from '../../../lib/commander/deviceCredentialClient';
 import { useCommanderSync } from '../../../lib/commander/useCommanderSync';
 import { useTvRealtime } from '../../../lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../lib/commander/tvAudio';
@@ -12,7 +13,7 @@ import { triggerTvAudioAlert } from '../../../lib/commander/tvAudio';
 // and Tournament Clock TVs), the strip renders as a single locked bottom frame
 // with Dealer Rotation / Table Breaks on the left and "Powered By Smarter.Poker"
 // aligned all the way to the right on the exact same row, with nothing beneath it.
-export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = null, showPoweredBy = false }) {
+export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = null, showPoweredBy = false, children = null, footerNote = null }) {
   const [status, setStatus] = useState(null);
   const refresh = useRef(null);
   const seenBreaksRef = useRef(null);
@@ -31,7 +32,7 @@ export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = 
       const request = new AbortController();
       controller = request;
       try {
-        const res = await commanderFetch(`/api/commander/displays/room-board?venue_id=${encodeURIComponent(venueId)}&section=floor`, { signal: request.signal });
+        const res = await commanderFetch(`/api/commander/displays/room-board?venue_id=${encodeURIComponent(venueId)}&section=floor`, { signal: request.signal, headers: deviceCredentialHeaders(venueId, null) });
         const json = await res.json();
         if (!request.signal.aborted) {
           if (res.ok && json?.success) {
@@ -47,7 +48,8 @@ export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = 
                 triggerTvAudioAlert('table_break', { tableNumber: newlyBreaking }, deviceConfigRef.current);
               }
             }
-          } else keepLastGood();
+          } else if ([401, 403].includes(res.status)) setStatus({ venueId, data: null });
+          else keepLastGood();
         }
       } catch {
         if (!request.signal.aborted) keepLastGood();
@@ -93,15 +95,16 @@ export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = 
   return (
     <div
       data-tv-bottom-bar="1"
-      className="cmd-tv-bottom-bar shrink-0 border-t border-[#445E77] bg-[#0A1829] flex flex-nowrap items-center justify-between gap-x-6 text-[#F2F7FF] overflow-hidden"
+      className={`cmd-tv-bottom-bar ${children ? 'cmd-tv-bottom-bar--with-qr' : ''} shrink-0 border-t border-[#445E77] bg-[#0A1829] flex flex-nowrap items-center justify-between gap-x-6 text-[#F2F7FF] overflow-hidden`}
     >
-      {floorItems}
+      <div className="cmd-tv-bottom-copy">{footerNote}{floorItems}</div>
       <span
         data-tv-powered-by="1"
         className="cmd-tv-powered-by ml-auto shrink-0 text-right font-semibold tracking-wider text-[#BDD0E2] whitespace-nowrap"
       >
         Powered By Smarter.Poker
       </span>
+      {children}
     </div>
   );
 }

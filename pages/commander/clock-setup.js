@@ -1,3 +1,4 @@
+import { ClockThemePreview } from '../../src/components/commander/displays/TournamentClockBoard';
 /**
  * Tournament Clock Setup - Named Preset Manager
  * Full CRUD for clock display presets saved to Supabase with live preview,
@@ -418,49 +419,8 @@ export default function ClockSetup() {
                         {/* Live Preview (reflects every display toggle live) */}
                         <div style={{ ...panelStyle, overflow: 'hidden' }} data-tour="cs-preview">
                             <p style={{ fontSize: 12, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 }}>Sample Theme</p>
-                            <div style={{
-                                background: formDisplay.background_image_url ? `url(${formDisplay.background_image_url}) center/cover` : formTheme.background,
-                                borderRadius: 12, padding: 24, textAlign: 'center', border: '1px solid rgba(255,255,255,0.12)'
-                            }}>
-                                {formDisplay.logo_url && (
-                                    <img src={formDisplay.logo_url} alt="Venue Logo" style={{ height: 32, margin: '0 auto 8px', opacity: 0.9 }} loading="lazy" decoding="async" />
-                                )}
-                                <p style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 3, marginBottom: 4, color: formTheme.accent }}>
-                                    Level 8
-                                </p>
-                                <p style={{ fontSize: 56, fontWeight: 800, fontFamily: "var(--font-inter), 'Segoe UI', sans-serif", fontFeatureSettings: "'zero' 0", margin: 0, lineHeight: 1, color: formTheme.text }}>
-                                    12:00
-                                </p>
-                                <div style={{ background: 'rgba(0,0,0,0.28)', borderRadius: 8, padding: '10px 16px', margin: '10px 0', border: '1px solid rgba(255,255,255,0.12)' }}>
-                                    <p style={{ fontSize: 12, opacity: 0.75, margin: 0, color: formTheme.text }}>No Limit Texas Hold &apos;Em</p>
-                                    <p style={{ fontSize: 14, fontWeight: 600, opacity: 0.6, margin: '2px 0', color: formTheme.text }}>Blinds</p>
-                                    <p style={{ fontSize: 32, fontWeight: 800, margin: 0, color: formTheme.blinds }}>400 / 800</p>
-                                    <p style={{ fontSize: 12, opacity: 0.85, margin: '4px 0 0', color: formTheme.accent }}>
-                                        BBA 800{formDisplay.show_next_round ? ' · Next: 500/1,000' : ''}
-                                    </p>
-                                </div>
-                                <div style={{ display: 'flex', justifyContent: 'center', gap: 14, flexWrap: 'wrap', marginTop: 8 }}>
-                                    {formDisplay.show_prize_pool && (
-                                        <span style={{ fontSize: 12, fontWeight: 600, color: formTheme.text, opacity: 0.85 }}>Prize Pool: $5,000</span>
-                                    )}
-                                    {formDisplay.show_payouts && (
-                                        <span style={{ fontSize: 12, fontWeight: 600, color: formTheme.accent }}>1st $2,500 · 2nd $1,500 · 3rd $1,000</span>
-                                    )}
-                                    {formDisplay.show_seating && (
-                                        <span style={{ fontSize: 12, fontWeight: 600, color: formTheme.text, opacity: 0.8 }}>Seating Active</span>
-                                    )}
-                                </div>
-                                {formDisplay.show_chip_colors && Array.isArray(formDisplay.chip_denominations) && formDisplay.chip_denominations.length > 0 && (
-                                    <div style={{ display: 'flex', justifyContent: 'center', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
-                                        {formDisplay.chip_denominations.map((chip, idx) => (
-                                            <span key={idx} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: formTheme.text, background: 'rgba(0,0,0,0.35)', padding: '3px 8px', borderRadius: 999 }}>
-                                                <span style={{ width: 12, height: 12, borderRadius: '50%', background: chip.color || '#445E77', border: '1px solid rgba(255,255,255,0.4)' }} />
-                                                {chip.label || chip.value}
-                                            </span>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
+                            <ClockThemePreview theme={formTheme} displayOptions={formDisplay} venueName={staff?.venue_name} />
+                            <p style={{ fontSize: 12, color: '#BDD0E2', marginTop: 8 }}>Sample Data. Chip Leaders Scroll Through The Top 10 Stacks; Payouts Scroll When They Exceed The Panel.</p>
                         </div>
 
                         {/* Theme Colors */}

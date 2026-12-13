@@ -19,25 +19,24 @@ import {
   extractVerifiedHealthVersion,
 } from '@smarter-poker/commander-shared/lib/commander/versionSkew';
 
-/**
- * Tiny zero-dependency check kept out of tvViewportFit.js so _app.js pays
- * zero extra First-Load JS on staff routes. Returns true ONLY when a web
- * browser tab (Amazon Silk / Chromium) holds an active HTML5 fullscreen
- * element — never in the native Fire TV Kiosk APK or windowed tabs.
+/** Keep common staff bundles independent of the full TV geometry module.
+ * Browser fullscreen and windowed Silk TV stages retain their document:
+ * reloading discards the gesture needed to restore browser fullscreen.
+ * Native and installed standalone kiosks own their window and may refresh.
  */
 function shouldDeferBrowserFullscreenReload(doc, win) {
   if (!doc || !win) return false;
+  const ua = win.navigator?.userAgent;
+  if (win.__COMMANDER_NATIVE_TV_KIOSK__ === true || /CommanderTvKiosk\//i.test(ua)) return false;
+  const browserFullscreen = doc.fullscreenElement || doc.webkitFullscreenElement || doc.mozFullScreenElement || doc.msFullscreenElement;
   try {
-    if (win.__COMMANDER_NATIVE_TV_KIOSK__ === true) return false;
-    if (/CommanderTvKiosk\//i.test(String(win.navigator?.userAgent || ''))) return false;
-  } catch { /* ignore */ }
-  return Boolean(
-    doc.fullscreenElement ||
-    doc.webkitFullscreenElement ||
-    doc.mozFullScreenElement ||
-    doc.msFullscreenElement
-  );
+    const installedMode = '(display-mode: standalone)' + (browserFullscreen ? '' : ', (display-mode: fullscreen)');
+    if (win.navigator?.standalone || win.matchMedia?.(installedMode)?.matches) return false;
+  } catch { /* Restricted display-mode API: retain browser checks. */ }
+  return Boolean(browserFullscreen || doc.querySelector?.('[data-tv-stage-viewport]') && /Silk\/|\bAFT[A-Z0-9]+\b|Fire ?TV/i.test(ua));
 }
+
+export { shouldDeferBrowserFullscreenReload as shouldPreserveTvDocument };
 
 export {
   VERSION_HEADER,
@@ -64,8 +63,10 @@ export function installVersionSkewRecovery({
 } = {}) {
   if (typeof window === 'undefined') return () => {};
 
-  const attemptReload = () =>
-    triggerSafeReload(window.sessionStorage, () => window.location.reload());
+  const attemptReload = () => {
+    if (shouldDeferBrowserFullscreenReload(document, window)) return false;
+    return triggerSafeReload(window.sessionStorage, () => window.location.reload());
+  };
 
   const onError = (event) => {
     if (isChunkLoadError(event?.error || event?.message)) {

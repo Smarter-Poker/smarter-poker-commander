@@ -18,7 +18,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import useCommanderSync from '../../../src/lib/commander/useCommanderSync';
 import {
-  Loader2, Users, ArrowLeft, ArrowRight, AlertTriangle, Trophy, Maximize2, RefreshCw
+  Spade, Loader2, Users, ArrowLeft, ArrowRight, AlertTriangle, Trophy, Maximize2, RefreshCw
 } from 'lucide-react';
 import styles from '../../../styles/WaitlistDisplay.module.css';
 import WaitlistQr from '../../../src/components/commander/displays/WaitlistQr';
@@ -39,6 +39,7 @@ import {
   resolveWaitlistColumnCount,
   resolveWaitlistCrowdDensity,
 } from '../../../src/lib/commander/tvViewportFit';
+import { deviceCredentialHeaders, getDeviceCredential } from '../../../src/lib/commander/deviceCredentialClient';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import useClientNow from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
@@ -132,6 +133,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const router = useRouter();
   const isPreview = router.query.preview === '1';
   const isLargeScale = router.query.scale === 'large';
+  const pairedRead = Boolean(router.query.device_id && getDeviceCredential(venueId, null));
 
   const prefetchedInit = useMemo(
     () => (venueId && !isPreview ? getPrefetchedScreenData('waitlist', venueId) : null),
@@ -178,7 +180,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const [now] = useClientNow({ intervalMs: 30000 });
   useWakeLock();
   const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'waitlist' });
-  const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
+  const { loaded: boardLoaded, markGood } = useTvScreen();
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
   const isPortrait = orientation === 'portrait';
   const lastHighHandIdRef = useRef(undefined);
@@ -212,8 +214,10 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     if (!venueId) return;
     const request = ++latestSettingsRequest.current;
     try {
-      const opts = signal ? { signal } : {};
-      const json = await commanderFetchJSON('/api/commander/settings', opts);
+      const opts = { ...(signal ? { signal } : {}), ...(pairedRead ? { headers: deviceCredentialHeaders(venueId, null) } : {}) };
+      const json = await commanderFetchJSON(pairedRead
+        ? `/api/commander/displays/room-board?venue_id=${encodeURIComponent(venueId)}&section=waitlist-settings`
+        : '/api/commander/settings', opts);
       if (signal?.aborted || request !== latestSettingsRequest.current) return;
       const settings = apiData(json);
       const profile = settings.venue_profile;
@@ -232,7 +236,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         setShowNames(false);
       }
     }
-  }, [venueId]);
+  }, [venueId, pairedRead]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -256,6 +260,29 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     const isCurrent = () => !signal?.aborted && request === latestBoardRequest.current;
     const opts = signal ? { signal } : {};
     try {
+      if (pairedRead) {
+        const response = await commanderFetch(`/api/commander/displays/room-board?venue_id=${encodeURIComponent(vid)}&section=waitlist`, {
+          ...opts, headers: deviceCredentialHeaders(vid, null),
+        });
+        const json = await response.json().catch(() => null);
+        if (!isCurrent()) return;
+        if ([401, 403].includes(response.status)) {
+          setWaitlists([]); setTables([]); setShowNames(false); setPublicProfile(null);
+          setAnnouncements([]); setPromotions([]); setHighHand(null); setBadBeatJackpot(null);
+          setLastSuccessAt(null); setFetchError(ACCESS_LOST);
+          return;
+        }
+        const payload = apiData(json);
+        if (!response.ok || !json?.success || !Array.isArray(payload.waitlist) || !Array.isArray(payload.tables)) {
+          throw new Error('Paired TV Waitlist Read Failed');
+        }
+        if (String(payload.settings?.venue_profile?.id) !== String(vid)) throw new Error('Paired TV Venue Mismatch');
+        if (payload.settings?.show_player_names_on_display !== true) setShowNames(false);
+        setWaitlists(payload.waitlist); setTables(payload.tables);
+        setAnnouncements(asArray(payload.announcements)); setPromotions(asArray(payload.promotions));
+        setLastSuccessAt(new Date()); setFetchError(''); markGood();
+        return;
+      }
       const [tabRes, wlRes, hhRes, promoRes, bbjRes, announcementRes] = await Promise.all([
         commanderFetch(`/api/commander/tables?venue_id=${vid}`, opts).catch(() => null),
         commanderFetch(`/api/commander/waitlist?venue_id=${vid}&include_call_tables=1&include_all_active=1`, opts).catch(() => null),
@@ -425,7 +452,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [venueId, markGood]);
+  }, [venueId, markGood, pairedRead]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -499,7 +526,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const gameEntries = Object.entries(waitlistByGame);
 
   const boardRef = useRef(null);
-  const [capacity, setCapacity] = useState({ columns: 4, rows: 5 });
+  const [capacity, setCapacity] = useState({ columns: 4, rows: 10 });
   const c = custom;
   const maxEntriesInGame = gameEntries.reduce((max, [, list]) => Math.max(max, list.length), 0);
   const crowdDensity = resolveWaitlistCrowdDensity({
@@ -510,12 +537,17 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     isPreview,
   });
   const fontScale = crowdDensity.fontScale;
-  const playerFontPx = crowdDensity.playerFontPx;
-  const rowHeight = crowdDensity.rowHeight;
+  const [rowHeight, setRowHeight] = useState(48);
+  const [boardWidth, setBoardWidth] = useState(1280);
+  const preferredPlayerFont = Math.round((Number(c.playerFontSize) || 28) * fontScale * Math.max(1, boardWidth / 1280));
+  const playerFontPx = crowdDensity.crowdMode
+    ? crowdDensity.playerFontPx
+    : Math.min(preferredPlayerFont, Math.max(18, Math.floor((rowHeight - 10) / 1.3)));
   useIsomorphicLayoutEffect(() => {
     const board = boardRef.current;
     if (!board) return;
     function measure() {
+      setBoardWidth(board.clientWidth);
       const stageEl = board.closest('[data-tv-stage-canvas]');
       const isDesktopStage = stageEl?.dataset?.tvDesktop === '1'
         || (stageEl?.dataset?.tvStageCanvas === 'scaled' && stageEl?.dataset?.tvStageOrientation !== 'portrait');
@@ -527,14 +559,42 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         isPreview,
         isDesktopStage,
       });
-      const rows = Math.max(1, Math.floor((board.clientHeight - 136) / rowHeight));
-      setCapacity(previous => previous.columns === columns && previous.rows === rows ? previous : { columns, rows });
+      // offsetHeight stays in CSS layout units when the TV stage is scaled or
+      // rotated. Bounding rectangles would mix screen pixels with clientHeight.
+      const headerSpace = Math.max(108, ...Array.from(board.querySelectorAll('ol')).map(list => {
+        let height = 0;
+        for (let header = list.previousElementSibling; header; header = header.previousElementSibling) {
+          height += header.offsetHeight;
+        }
+        return height;
+      }));
+      const available = Math.max(36, board.clientHeight - headerSpace - 10);
+      if (crowdDensity.crowdMode) {
+        const rows = Math.max(1, Math.floor(available / crowdDensity.rowHeight));
+        setRowHeight(crowdDensity.rowHeight);
+        setCapacity(previous => previous.columns === columns && previous.rows === rows ? previous : { columns, rows });
+      } else {
+        // Standard TV boards prioritize ten names; large-type and small screens
+        // keep readable rows and rotate remaining players through existing pages.
+        const desiredRow = isLargeScale ? Math.max(56, preferredPlayerFont * 1.4 + 14) : Math.max(36, Math.min(72, available / 10));
+        const rows = Math.max(1, Math.min(10, Math.floor(available / desiredRow)));
+        setRowHeight(Math.floor(available / rows));
+        setCapacity(previous => previous.columns === columns && previous.rows === rows ? previous : { columns, rows });
+      }
     }
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(board);
+    // Observe the fixed header blocks, not player rows whose height we set.
+    // Font loading and wrapped live labels can change them without resizing
+    // the grid; page/data changes attach observation to the current cards.
+    board.querySelectorAll('ol').forEach(list => {
+      for (let header = list.previousElementSibling; header; header = header.previousElementSibling) {
+        observer.observe(header);
+      }
+    });
     return () => observer.disconnect();
-  }, [loading, rowHeight, isPortrait, isPreview]);
+  }, [loading, preferredPlayerFont, isLargeScale, isPortrait, isPreview, crowdDensity.crowdMode, crowdDensity.rowHeight, currentPage, capacity.columns, waitlistByGame]);
 
   const pages = [];
   for (let i = 0; i < gameEntries.length; i += capacity.columns) {
@@ -630,7 +690,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
 
   return (
     <>
-      <SEOHead title="Poker Waiting List - TV Display" noindex={true} />
+      <SEOHead title="Waiting List - TV Display" noindex={true} />
       <TvDisplayShell
         screenName="Waitlist"
         venueId={venueId}
@@ -639,7 +699,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         deviceConfig={deviceConfig}
         queryOrientation={router.query.orientation}
         queryAmbient={router.query.ambient}
-        staleLabel={fetchError === ACCESS_LOST ? '' : (staleLabel || offlineSnapLabel)}
+        staleLabel={fetchError === ACCESS_LOST ? '' : offlineSnapLabel}
         isPreview={isPreview}
       >
       <main
@@ -649,7 +709,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         onClick={goFullscreen}
         style={{
           '--board-bg': c.bgColor, '--card-bg': c.cardBgColor, '--edge': c.borderColor,
-          '--ink': c.textColor, '--accent': c.accentColor,
+          '--ink': c.textColor, '--accent': c.accentColor, '--header-color': c.headerColor,
           '--header-fill': `linear-gradient(180deg, ${lighten(c.headerColor, 18)} 0%, ${c.headerColor} 12%, ${c.headerColor} 88%, ${darken(c.headerColor, 22)} 100%)`,
           '--type-scale': fontScale, '--player-size': playerFontPx + 'px', '--row-height': rowHeight + 'px',
           '--shift-x': pixelShift.x + 'px', '--shift-y': pixelShift.y + 'px',
@@ -658,10 +718,10 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         <header className={styles.header}>
           <div className={styles.identity}>
             {isPreview && <button onClick={handleBack} aria-label="Back"><ArrowLeft size={18} /></button>}
-            {c.logoUrl && <img src={c.logoUrl} alt="" className={styles.logo} />}
+            {c.logoUrl ? <img src={c.logoUrl} alt="" className={styles.logo} /> : <Spade className={styles.spade} aria-hidden="true" />}
             <span>{publicProfile?.name || staffRoomName || 'Poker Room'}</span>
           </div>
-          <h1>Poker Waiting List</h1>
+          <h1>Waiting List</h1>
           <div className={styles.promos}>
             {highHand && <div><Trophy size={18} aria-hidden="true" /><span><small>Live High Hand</small>
               {stripPaidTag(highHand.hand_description || highHand.notes || '') || highHand.hand_rank}
@@ -692,7 +752,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
             {isPreview && <button onClick={e => { e.stopPropagation(); goFullscreen(); }} aria-label="Fullscreen"><Maximize2 size={17} /></button>}
           </div>
         </section>
-        {/* After the first good board a failed refresh keeps the board and shows the freshness note instead. */}
+        {/* Keep the last good queue during a refresh failure; access errors stay visible. */}
         {fetchError && (!boardLoaded || fetchError === ACCESS_LOST) && <div role="alert" className={styles.error}><AlertTriangle size={18} />
           {fetchError} {lastSuccessAt && <span>Last Updated <time dateTime={lastSuccessAt.toISOString()}>{lastSuccessAt.toLocaleTimeString()}</time></span>}
           {router.query.device_id && !isPreview && <span>· Reconnecting Automatically</span>}
@@ -712,8 +772,9 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
               <div className={styles.cardHeader}><h2>{label}</h2><span>{waiting.length} Waiting</span></div>
               <div className={styles.tableLine}>
                 <span>{tableNums.length ? tableNums.map(n => 'T' + n).join(' · ') : 'Interest List'}</span>
-                {estWaitMin > 0 && <span>~{estWaitMin} Min</span>}
+                {estWaitMin > 0 && <span>Est. {estWaitMin} Min</span>}
               </div>
+              <div className={styles.columnLabels}><span>#</span><span>Player</span></div>
               <ol className={styles.players}>
                 {visible.map((entry, rowIndex) => {
                   const isCalled = entry.status === 'called';
@@ -743,12 +804,13 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
           })}
         </section>
         <footer aria-label="Player Display Footer" className={styles.footer}>
-          {slides.length > 0 && <p aria-label="Room Announcement">{slides[slideIndex]}</p>}
+          <FloorStatusStrip venueId={venueId} deviceConfig={deviceConfig} showPoweredBy={true}
+            footerNote={slides.length > 0 ? <p aria-label="Room Announcement">{slides[slideIndex]}</p> : null}>
           {joinQrTarget ? <a href={joinQrTarget} className={styles.join} onClick={event => event.stopPropagation()}>
             <span>{joinQrLabel}</span><WaitlistQr target={joinQrTarget} />
           </a> : <span className={styles.join}>Join At The Desk</span>}
+          </FloorStatusStrip>
         </footer>
-        <FloorStatusStrip venueId={venueId} deviceConfig={deviceConfig} showPoweredBy={true} />
       </main>
       </TvDisplayShell>
     </>

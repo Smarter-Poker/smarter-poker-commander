@@ -1,12 +1,15 @@
+import TournamentClockBoard, { ClockDisplayHeader, clockThemeStyle } from '../../../../src/components/commander/displays/TournamentClockBoard';
+import clockStyles from '../../../../styles/TournamentClockBoard.module.css';
+import { getStaffData } from '../../../../src/lib/commander/clientAuth';
 import FloorStatusStrip from '../../../../src/components/commander/displays/FloorStatusStrip';
 /**
  * Tournament Clock Display - Full Tournament Director & Table Captain TV Board
  * /commander/tournaments/[id]/clock-display
  *
  * Features:
- * - LEFT: Round, Entries, Players In, Rebuys, Chip Count, Avg Stack, Total Pot
- * - CENTER: Big countdown timer, blinds, ante, late reg indicator, next round, top 3 leaders
- * - RIGHT: Next Break, Remaining Payouts ticker, optional Corner QR to Live Public Page
+ * - LEFT: Total Entries, Players Remaining, Average Stack, Chips In Play
+ * - CENTER: 66% countdown, 34% current blinds, ante and next level
+ * - RIGHT: Compact prize pool and next break around scrolling payouts; top-ten stack ticker
  * - TOP: Full-width high-contrast Custom Announcement Ticker (from staff message.js)
  * - MULTI-SCREEN AUTO-ROTATION: Clock <-> Payouts <-> Chip Leaders <-> Seating <-> Schedule (+ ICM)
  * - Shared soundEngine singleton (zero leaks) honoring sound_pack & edge-detected break/final-table alerts
@@ -325,12 +328,9 @@ export default function ClockDisplay() {
   // Editable ICM/Chop state
   const [editableStacks, setEditableStacks] = useState([]);
   const [chopMode, setChopMode] = useState('icm');
-  const [needsPayoutScroll, setNeedsPayoutScroll] = useState(false);
   const [payoutPage, setPayoutPage] = useState(0);
   const [nowMs] = useClientNow({ asNumber: true, intervalMs: 1000 });
 
-  const payoutViewportRef = useRef(null);
-  const payoutContentRef = useRef(null);
   const timerRef = useRef(null);
   const handTimerRef = useRef(null);
   useWakeLock();
@@ -393,32 +393,6 @@ export default function ClockDisplay() {
     const event = type === 'break' ? 'break' : type === 'final' ? 'final' : 'level_end';
     playSoundPack(soundPack || 'classic', event, { force: true });
   }, []);
-
-  // Auto-scroll logic for payouts ticker
-  useEffect(() => {
-    if (!router.isReady) return;
-    if (!payoutViewportRef.current || !payoutContentRef.current) return;
-    const checkScroll = () => {
-      if (payoutViewportRef.current && payoutContentRef.current) {
-        const scrollH = payoutContentRef.current.scrollHeight;
-        const clientH = payoutViewportRef.current.clientHeight;
-        const singleListHeight = payoutContentRef.current.classList.contains('payout-ticker') ? (scrollH / 2) : scrollH;
-        const needsScroll = singleListHeight > clientH + 5;
-        setNeedsPayoutScroll(prev => (prev !== needsScroll ? needsScroll : prev));
-      }
-    };
-    checkScroll();
-    const timeoutMsg = setTimeout(checkScroll, 100);
-    let observer;
-    if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(checkScroll);
-      if (payoutViewportRef.current) observer.observe(payoutViewportRef.current);
-    }
-    return () => {
-      clearTimeout(timeoutMsg);
-      if (observer) observer.disconnect();
-    };
-  }, [router.isReady, activeScreen, data?.stats?.players_remaining, data?.tournament?.payout_structure, data?.stats?.payouts]);
 
   // Burn-in prevention (honors both local OLED Safe toggle and preset setting)
   useEffect(() => {
@@ -846,7 +820,12 @@ export default function ClockDisplay() {
     };
   }, [router.isReady, id, rehearsalScene, venueId, loadError, fetchData]);
 
-  useCommanderSync(rehearsalScene ? null : venueId, () => { if (!rehearsalScene) fetchData(); }, {
+  useCommanderSync(rehearsalScene ? null : venueId, (entity) => {
+    if (rehearsalScene) return;
+    fetchData();
+    // An explicit preview preset keeps its identity, but still receives saved colors.
+    if (entity === 'tournaments' && presetQueryParam) fetchPreset(presetQueryParam);
+  }, {
     entities: ['tournaments'],
     poll: { fastMs: CLOCK_SYNC_FAST_MS, slowMs: 15000 }
   });
@@ -880,8 +859,8 @@ export default function ClockDisplay() {
     };
   }, [data?.clock?.clock_state?.status, loadError]);
 
-  // Smart large-field payout auto-paging (> 6 paid places pages crisply every 6s)
-  // plus Fire TV remote Left/Right navigation across screens/payout pages.
+  // Keep Fire TV remote navigation. The approved board scrolls payouts by
+  // default; a remote page selection lets the viewer inspect a six-place group.
   const totalPayoutCount = useMemo(() => {
     const tObj = asObject(data?.tournament);
     const sObj = asObject(data?.stats);
@@ -896,14 +875,6 @@ export default function ClockDisplay() {
   useEffect(() => {
     setPayoutPage((prev) => (prev >= payoutPageCount ? 0 : prev));
   }, [payoutPageCount]);
-
-  useEffect(() => {
-    if (previewParam || payoutPageCount <= 1) return undefined;
-    const t = setInterval(() => {
-      setPayoutPage((prev) => (prev + 1) % payoutPageCount);
-    }, 6000);
-    return () => clearInterval(t);
-  }, [previewParam, payoutPageCount]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -1190,15 +1161,10 @@ export default function ClockDisplay() {
   };
 
   // Chip leaders - copy before sort so state is never mutated in place
-  const uniqueLeaders = [];
-  const seenNames = new Set();
-  for (const p of [...asArray(stats.player_stacks)].sort((a, b) => (b.chips || 0) - (a.chips || 0))) {
-    if (p.chips > 0 && !seenNames.has(p.name)) {
-      seenNames.add(p.name);
-      uniqueLeaders.push(p);
-    }
-  }
-  const chipLeaders = uniqueLeaders.slice(0, 20);
+  const chipLeaders = [...asArray(stats.player_stacks)]
+    .filter(p => p.chips > 0)
+    .sort((a, b) => (b.chips || 0) - (a.chips || 0))
+    .slice(0, 20);
 
   const blinds = asObject(clock.current_blinds);
   const nextBlinds = asObject(clock.next_blinds);
@@ -1235,14 +1201,12 @@ export default function ClockDisplay() {
   const blindStructure = parseBlinds(t.blind_structure);
   const currentLevelIdx = clock.current_level || 0;
   const currentRow = blindStructure[currentLevelIdx] || null;
-  const rowIsBreak = Boolean(currentRow?.is_break);
   const currentLevel = clock.display_level ?? (blindStructure.length
     ? blindStructure.slice(0, currentLevelIdx + 1).filter(l => !l.is_break).length
     : currentLevelIdx + 1);
 
   const totalEntries = stats.total_entries || 0;
   const playersIn = stats.players_remaining ?? 0;
-  const totalRebuys = stats.total_rebuys || 0;
   const totalChips = stats.total_chips || totalEntries * (t.starting_chips || 1500);
   const avgStack = playersIn > 0 ? Math.round(totalChips / playersIn) : 0;
   const prizePool = stats.prize_pool || 0;
@@ -1276,8 +1240,6 @@ export default function ClockDisplay() {
     ? { backgroundImage: `url(${displayOpts.background_image_url})`, backgroundSize: 'cover', backgroundPosition: 'center' }
     : { background: `linear-gradient(180deg, ${theme.background} 0%, ${adjustColor(theme.background, -20)} 100%)` };
 
-  const top3Leaders = chipLeaders.slice(0, 3);
-  const top20Leaders = chipLeaders.slice(0, 20);
   const chipDenoms = asArray(displayOpts.chip_denominations);
 
 
@@ -1295,20 +1257,6 @@ export default function ClockDisplay() {
 
       <InlineStyle css={`
         html, body { overflow: hidden !important; overscroll-behavior: none !important; }
-        @keyframes payoutTickerScroll {
-          0% { transform: translateY(-50%); }
-          100% { transform: translateY(0); }
-        }
-        .payout-ticker {
-          animation: payoutTickerScroll 15s linear infinite;
-        }
-        @keyframes sportsTickerScroll {
-          0% { transform: translateX(0); }
-          100% { transform: translateX(-50%); }
-        }
-        .sports-ticker {
-          animation: sportsTickerScroll 75s linear infinite;
-        }
         @keyframes announceTickerScroll {
           0% { transform: translateX(0); }
           100% { transform: translateX(-50%); }
@@ -1331,8 +1279,10 @@ export default function ClockDisplay() {
         skipOverlays={previewParam || Boolean(rehearsalScene)}
       >
       <div
+        className={clockStyles.frame}
         style={{
           ...S.container,
+          ...clockThemeStyle(theme),
           ...bgStyle,
           ...buildDisplayContainerStyle(displayPrefs, 0),
           color: theme.text,
@@ -1512,32 +1462,17 @@ export default function ClockDisplay() {
           </div>
         )}
 
-        {/* ===== HEADER ===== */}
-        <div style={{ ...S.header, background: theme.headerBg, borderBottomColor: theme.accent, position: 'relative' }}>
+        <div style={{ position: 'relative' }}>
           {previewParam && (
             <div style={{ position: 'absolute', left: 16, top: '50%', transform: 'translateY(-50%)', zIndex: 2 }}>
               <DisplayPreviewBackButton fallbackHref={id ? `/commander/tournaments/${id}/clock` : '/commander/displays'} />
             </div>
           )}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 14 }}>
-            {displayOpts.logo_url && <img src={displayOpts.logo_url} alt="Venue Logo" style={{ height: 36 }} loading="lazy" />}
-            <div style={{ ...S.headerTitle, fontSize: 38, textTransform: 'uppercase', color: theme.text }}>
-              {t.name || 'Tournament'}{rehearsalScene ? ' · Preview' : ''}
-            </div>
-            {rotationEnabled && (
-              <span style={{
-                padding: '4px 12px',
-                borderRadius: 999,
-                fontSize: 13,
-                fontWeight: 700,
-                background: 'rgba(16, 84, 174, 0.25)',
-                border: '1px solid #1054AE',
-                color: '#F2F7FF',
-              }}>
-                {ROTATABLE_SCREENS.find(s => s.key === activeScreen)?.label || 'Clock'}
-              </span>
-            )}
-          </div>
+          <ClockDisplayHeader
+            venueName={data.venue?.name || t.venue_name || (String(getStaffData()?.venue_id) === String(resolvedVenueId) ? getStaffData()?.venue_name : '')}
+            title={(t.name || 'Tournament') + (rehearsalScene ? ' · Preview' : '')}
+            logo={displayOpts.logo_url}
+          />
         </div>
 
         {/* ===== FULL-WIDTH CUSTOM ANNOUNCEMENT TICKER ===== */}
@@ -1574,208 +1509,26 @@ export default function ClockDisplay() {
 
         {/* ===== MAIN CONTENT - SCREEN SWITCHER ===== */}
         {activeScreen === SCREENS.CLOCK && (
-          <>
-            <div style={S.main}>
-              {/* LEFT - Stats */}
-              <div style={S.leftPanel}>
-                <StatCell label="Round" value={(isBreak || rowIsBreak) ? (currentRow?.label || 'Break') : currentLevel} accent={theme.accent} text={theme.text} />
-                <StatCell label="Entries" value={totalEntries} accent={theme.accent} text={theme.text} />
-                <StatCell label="Players In" value={playersIn} accent={theme.accent} text={theme.text} />
-                {t.allows_rebuys && <StatCell label="Rebuys" value={totalRebuys} accent={theme.accent} text={theme.text} />}
-                <StatCell label="Chip Count" value={formatChipCount(totalChips)} accent={theme.accent} text={theme.text} />
-                <StatCell label="Avg Stack" value={formatChipCount(avgStack)} accent={theme.accent} text={theme.text} />
-                {displayOpts.show_prize_pool !== false && (
-                  <StatCell label="Total Pot" value={formatMoney(prizePool)} accent={theme.accent} text={theme.text} />
-                )}
-                {(stats.overlay_amount || 0) > 0 && (
-                  <StatCell label="Overlay" value={formatMoney(stats.overlay_amount)} accent={theme.accent} text={theme.text} />
-                )}
-              </div>
+          <TournamentClockBoard
+            countdown={formatClock(displaySeconds)} level={currentLevel}
+            status={isH4H ? 'HAND FOR HAND' : isBreak ? (manualBreakSeconds != null ? 'BREAK - PLAY RESUMES IN' : 'BREAK') : clockState.status === 'paused' && !['scheduled', 'registration', 'registering'].includes(t.status) ? 'PAUSED' : null}
+            registration={['scheduled', 'registration', 'registering'].includes(t.status) && clockState.status !== 'running'
+              ? 'Registration Open' : t.late_registration_levels > 0 ? (stats.late_reg_open ? 'Late Reg Open' : 'Late Reg Closed') : null}
+            totalEntries={totalEntries} playersRemaining={playersIn} averageStack={avgStack} totalChips={totalChips}
+            blinds={`${(blinds.small_blind || 0).toLocaleString()} / ${(blinds.big_blind || 0).toLocaleString()}`}
+            ante={formatAnteLabel(blinds)} onTimerClick={toggleControls}
+            progress={(currentRow?.duration || currentRow?.duration_minutes) > 0 ? 100 * (1 - displaySeconds / ((currentRow.duration || currentRow.duration_minutes) * 60)) : 0}
+            nextRound={displayOpts.show_next_round !== false && Object.keys(nextBlinds).length > 0 ? (nextBlinds.is_break
+              ? <><strong>Next Round</strong> - Break ({nextBlinds.duration ?? nextBlinds.duration_minutes ?? 0} Min){afterBreakBlinds && <div>After Break: {(afterBreakBlinds.small_blind || 0).toLocaleString()} / {(afterBreakBlinds.big_blind || 0).toLocaleString()} · {formatAnteLabel(afterBreakBlinds)}</div>}</>
+              : <>Next Level {(nextBlinds.small_blind || 0).toLocaleString()} / {(nextBlinds.big_blind || 0).toLocaleString()} · {formatAnteLabel(nextBlinds)}</>) : null}
+            prizePool={prizePool} showPrizePool={displayOpts.show_prize_pool !== false} showPayouts={displayOpts.show_payouts !== false}
+            payouts={remainingPayouts.map((p, i) => ({ place: p.place || i + 1, amount: resolvePayoutAmount(p, prizePool) }))}
+            nextBreak={nextBreakSec ? formatClock(nextBreakSec) : '--:--'} colorUp={nextColorUpLabel}
+            leaders={chipLeaders} payoutPage={payoutPage}
+            denominations={displayOpts.show_chip_colors && chipDenoms.length > 0 ? <div style={{ display: 'flex', gap: 8, fontSize: '1cqw' }}>{chipDenoms.map((ch, i) => <span key={i}><i style={{ display: 'inline-block', width: '.7em', height: '.7em', borderRadius: '50%', marginRight: 4, background: normalizeSdColor(ch.color, '#1054AE') }} />{ch.label || formatChipCount(ch.value)}</span>)}</div> : null}
+            qr={showQr && !previewParam && qrImageUrl ? <><img src={qrImageUrl} alt="Live Tournament Public Page QR Code" /><span>Live Updates</span></> : null}
+          />
 
-              {/* CENTER - Clock + Blinds + Next Round + Top 3 Leaders */}
-              <div style={S.centerPanel}>
-                <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', width: '100%' }}>
-                  {isH4H && <div style={S.h4hBanner}>HAND FOR HAND</div>}
-                  {isBreak && !isH4H && <div style={S.breakBanner}>{manualBreakSeconds != null ? 'BREAK - PLAY RESUMES IN' : 'BREAK'}</div>}
-
-                  <div role="timer" aria-label="Tournament Countdown" style={{ ...S.timer, color: theme.text, cursor: 'pointer' }} onClick={toggleControls}>
-                    {formatClock(displaySeconds)}
-                  </div>
-
-                  {clockState.status === 'paused' && manualBreakSeconds == null && !['scheduled', 'registration', 'registering'].includes(t.status) && (
-                    <div style={S.pausedBanner}>PAUSED</div>
-                  )}
-                  {['scheduled', 'registration', 'registering'].includes(t.status) && clockState.status !== 'running' && (
-                    <div style={S.pausedBanner}>REGISTRATION OPEN</div>
-                  )}
-                </div>
-
-                <div style={S.blindsBlock}>
-                  <div style={{ ...S.blindsLabel, color: theme.blinds }}>Blinds</div>
-                  <div style={{ ...S.blindsValue, color: theme.blinds }}>
-                    {(blinds.small_blind || 0).toLocaleString()} / {(blinds.big_blind || 0).toLocaleString()}
-                  </div>
-                  {(blinds.ante || 0) > 0 && (
-                    <div style={{ ...S.blindsAnte, color: '#F2F7FF' }}>
-                      {formatAnteLabel(blinds)}
-                    </div>
-                  )}
-                </div>
-
-                {/* Late Reg indicator */}
-                {t.late_registration_levels > 0 && (
-                  <div style={{ width: '100%', textAlign: 'center', padding: '5px 8px', fontSize: 19, fontWeight: 700, flexShrink: 0 }}>
-                    {stats.late_reg_open ? (() => {
-                      const closeAt = lateRegCloseDate(blindStructure, currentLevelIdx, displaySeconds, t.late_registration_levels, effectiveNowMs);
-                      return (
-                        <>
-                          <span style={{ color: '#F2F7FF' }}>Late Reg Open</span>
-                          {closeAt && (
-                            <span style={{ opacity: 0.75, marginLeft: 10 }}>
-                              Closes ~{closeAt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
-                            </span>
-                          )}
-                        </>
-                      );
-                    })() : (
-                      <span style={{ color: '#BDD0E2', opacity: 0.75 }}>Late Reg Closed</span>
-                    )}
-                  </div>
-                )}
-
-                {displayOpts.show_next_round !== false && Object.keys(nextBlinds).length > 0 && (
-                  <div style={S.nextRound}>
-                    {nextBlinds.is_break ? (
-                      <>
-                        <div><strong>Next Round</strong> - Break ({nextBlinds.duration ?? nextBlinds.duration_minutes ?? 0} Min)</div>
-                        {afterBreakBlinds && (
-                          <div style={{ fontSize: '0.78em', opacity: 0.75, marginTop: 4 }}>
-                            After Break: {(afterBreakBlinds.small_blind || 0).toLocaleString()} / {(afterBreakBlinds.big_blind || 0).toLocaleString()}
-                            {(afterBreakBlinds.ante || 0) > 0 && <> - {formatAnteLabel(afterBreakBlinds)}</>}
-                          </div>
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <strong>Next Round</strong> - Blinds: {(nextBlinds.small_blind || 0).toLocaleString()} / {(nextBlinds.big_blind || 0).toLocaleString()}
-                        {(nextBlinds.ante || 0) > 0 && <> | {formatAnteLabel(nextBlinds)}</>}
-                      </>
-                    )}
-                  </div>
-                )}
-
-                {/* Optional Chip Denominations Strip */}
-                {displayOpts.show_chip_colors && chipDenoms.length > 0 && (
-                  <div style={{ display: 'flex', justifyContent: 'center', gap: 12, padding: '6px 12px', flexWrap: 'wrap', background: 'rgba(0,0,0,0.2)', borderTop: '1px solid rgba(255,255,255,0.1)' }}>
-                    {chipDenoms.map((ch, idx) => (
-                      <div key={idx} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 15, fontWeight: 700 }}>
-                        <span style={{ width: 16, height: 16, borderRadius: '50%', background: normalizeSdColor(ch.color, '#1054AE'), border: '2px solid rgba(255,255,255,0.6)', display: 'inline-block' }} />
-                        <span>{ch.label || Number(ch.value || 0).toLocaleString()}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {/* Top 3 Chip Leaders - fixed under Next Round */}
-                {top3Leaders.length > 0 && (
-                  <div style={S.top3Container}>
-                    <div style={S.top3Header}>CURRENT CHIP LEADERS</div>
-                    {top3Leaders.map((player, i) => (
-                      <div key={i} style={{ ...S.top3Row, borderBottom: i === top3Leaders.length - 1 ? 'none' : S.top3Row.borderBottom }}>
-                        <span style={{ fontSize: 26, fontWeight: 800, opacity: 0.55, minWidth: 28 }}>{i + 1}</span>
-                        <span style={{ flex: 1, fontSize: 26, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{player.name || 'Player'}</span>
-                        <span style={{ fontSize: 26, fontWeight: 800, color: theme.text }}>{formatChipCount(player.chips)}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* RIGHT - Next Break + Payouts Ticker + Corner QR Code */}
-              <div style={S.rightPanel}>
-                <div style={S.nextBreakCompact}>
-                  <div style={S.statLabel}>Next Break</div>
-                  <div style={{ ...S.statValue, color: theme.text }}>{nextBreakSec ? formatClock(nextBreakSec) : '--:--'}</div>
-                  {nextColorUpLabel && (
-                    <div style={S.colorUpBadge}>{nextColorUpLabel}</div>
-                  )}
-                </div>
-
-                {/* Payouts - crisp 6-row smart auto-paging for large fields (>6 paid places) */}
-                {displayOpts.show_payouts !== false && remainingPayouts.length > 0 && (() => {
-                  const usePagedPayouts = remainingPayouts.length > 6;
-                  const safePage = usePagedPayouts ? (payoutPage % payoutPageCount) : 0;
-                  const visiblePayouts = usePagedPayouts
-                    ? remainingPayouts.slice(safePage * 6, safePage * 6 + 6)
-                    : remainingPayouts;
-                  return (
-                    <div style={S.rightSection}>
-                      <div style={{ ...S.rightSectionHeader, display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 12, paddingRight: 12 }}>
-                        <span>Remaining Payouts</span>
-                        {usePagedPayouts && (
-                          <span data-tv-payout-page="1" style={{ fontSize: 13, fontWeight: 700, opacity: 0.8 }}>
-                            {safePage + 1}/{payoutPageCount}
-                          </span>
-                        )}
-                      </div>
-                      <div style={S.payoutTickerViewport} ref={payoutViewportRef}>
-                        <div className={!usePagedPayouts && needsPayoutScroll ? 'payout-ticker' : ''} ref={payoutContentRef}>
-                          {(!usePagedPayouts && needsPayoutScroll ? [...visiblePayouts, ...visiblePayouts] : visiblePayouts).map((p, i) => {
-                            const idx = usePagedPayouts ? (safePage * 6 + i) : (i % visiblePayouts.length);
-                            const amount = resolvePayoutAmount(p, prizePool);
-                            const place = formatOrdinal(p.place || idx + 1);
-                            return (
-                              <div key={idx} style={S.payoutRow}>
-                                <span style={{ opacity: 0.65, minWidth: 48, fontSize: 24, fontWeight: 600 }}>{place}</span>
-                                <span style={{ color: theme.text, fontWeight: 700, fontSize: 28 }}>{formatMoney(amount)}</span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {/* Corner QR Code to Live Public Page */}
-                {showQr && !previewParam && qrImageUrl && (
-                  <div
-                    style={S.qrCard}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <img
-                      src={qrImageUrl}
-                      alt="Live Tournament Public Page QR Code"
-                      style={{ width: 92, height: 92, borderRadius: 6, background: '#FFFFFF', padding: 4, flexShrink: 0 }}
-                    />
-                    <div style={{ textAlign: 'left', minWidth: 0 }}>
-                      <div style={{ fontSize: 13, fontWeight: 800, color: '#F2F7FF', letterSpacing: 0.5, textTransform: 'uppercase' }}>
-                        Live Updates
-                      </div>
-                      <div style={{ fontSize: 12, color: '#BDD0E2', lineHeight: 1.35, marginTop: 3 }}>
-                        Scan For Live Clock, Chip Counts &amp; Payouts
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* BOTTOM - Chip Leaders horizontal sports ticker (top 20) */}
-            {top20Leaders.length > 0 && (
-              <div style={S.sportsTickerBar}>
-                <div className="sports-ticker" style={S.sportsTickerTrack}>
-                  {[...top20Leaders, ...top20Leaders].map((player, i) => (
-                    <span key={i} style={S.sportsTickerItem}>
-                      <span style={{ opacity: 0.55, fontWeight: 800 }}>{(i % top20Leaders.length) + 1}.</span>{' '}
-                      <span style={{ fontWeight: 700 }}>{player.name || 'Player'}</span>{' '}
-                      <span style={{ color: '#F2F7FF', fontWeight: 800 }}>{formatChipCount(player.chips)}</span>
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-          </>
         )}
 
         {/* ===== PAYOUTS SCREEN ===== */}
@@ -2121,15 +1874,6 @@ function adjustColor(hex, amount) {
   }
 }
 
-function StatCell({ label, value, text = '#FFFFFF' }) {
-  return (
-    <div style={S.statCell}>
-      <div style={{ ...S.statLabel, color: text }}>{label}</div>
-      <div style={{ ...S.statValue, color: text }}>{value}</div>
-    </div>
-  );
-}
-
 const S = {
   loading: { minHeight: 'var(--commander-public-viewport, 100vh)', background: '#0D192E', display: 'flex', alignItems: 'center', justifyContent: 'center' },
   container: {
@@ -2139,127 +1883,11 @@ const S = {
     overflow: 'hidden', transition: 'transform 0.5s ease', fontFeatureSettings: "'zero' 0",
     overscrollBehavior: 'none',
   },
-  header: {
-    background: 'rgba(0,0,0,0.35)', textAlign: 'center', padding: '10px 16px 8px',
-    borderBottom: '2px solid #1054AE', flexShrink: 0, maxWidth: '100%', overflow: 'hidden',
-  },
-  headerTitle: { fontSize: 28, fontWeight: 700 },
-  main: {
-    flex: 1, display: 'grid', gridTemplateColumns: '175px minmax(0, 1fr) 270px', minHeight: 0, width: '100%', maxWidth: '100%',
-    overflow: 'hidden', borderBottom: '2px solid rgba(255,255,255,0.15)',
-  },
-  leftPanel: { display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0 },
-  rightPanel: { display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0, minWidth: 0 },
-  centerPanel: {
-    display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0,
-    position: 'relative', padding: '0', overflow: 'hidden',
-  },
-  statCell: {
-    flex: 1, minHeight: 0, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.06)', backgroundImage: 'var(--sd-grain)', boxShadow: 'inset 0 1px 0 #ffffff26', border: '2px solid rgba(255,255,255,0.15)',
-    display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-    padding: '3px 8px', textAlign: 'center',
-  },
-  statLabel: { fontSize: 17, color: '#FFFFFF', fontWeight: 600, lineHeight: 1.15 },
-  statValue: { fontSize: 26, color: '#FFFFFF', fontWeight: 800, lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' },
-  timer: {
-    fontSize: 'min(calc(var(--tv-stage-w, 100vw) * 0.14), calc(var(--tv-stage-h, 100vh) * 0.145), 156px)', fontWeight: 800, fontVariantNumeric: 'tabular-nums',
-    lineHeight: 1, textShadow: '0 4px 20px rgba(0,0,0,0.5)', letterSpacing: -2,
-    fontFamily: "'CommanderTvTabular', 'Inter', -apple-system, 'Segoe UI', sans-serif", padding: '4px 0', textAlign: 'center', width: '100%',
-    fontFeatureSettings: "'zero' 0, 'tnum' 1",
-  },
-  blindsBlock: {
-    background: 'rgba(0,0,0,0.25)', border: '2px solid rgba(255,255,255,0.15)',
-    width: '100%', textAlign: 'center', padding: '6px 16px', flexShrink: 0,
-  },
-  blindsLabel: { fontSize: 24, fontWeight: 600, opacity: 0.88 },
-  blindsValue: { fontSize: 46, fontWeight: 800, lineHeight: 1.12 },
-  blindsAnte: { fontSize: 30, fontWeight: 700 },
-  nextRound: {
-    background: 'rgba(0,0,0,0.15)', border: '2px solid rgba(255,255,255,0.12)',
-    width: '100%', textAlign: 'center', padding: '8px 12px', fontSize: 23, lineHeight: 1.3, flexShrink: 0,
-    overflow: 'hidden',
-  },
-  rightSection: {
-    flex: 1, display: 'flex', flexDirection: 'column',
-    background: 'rgba(255,255,255,0.04)',
-    border: '2px solid rgba(255,255,255,0.12)',
-    overflow: 'hidden', minHeight: 0,
-  },
-  top3Container: {
-    width: '100%', background: 'rgba(0,0,0,0.2)', border: '2px solid rgba(255,255,255,0.10)',
-    borderBottom: 'none', padding: '4px 16px', marginTop: 0, flexShrink: 0,
-  },
-  top3Row: {
-    display: 'flex', alignItems: 'center', gap: 8,
-    padding: '2px 0', borderBottom: '1px solid rgba(255,255,255,0.06)',
-  },
-  nextBreakCompact: {
-    background: 'rgba(255,255,255,0.06)', border: '2px solid rgba(255,255,255,0.15)',
-    display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-    padding: '8px', textAlign: 'center', flexShrink: 0,
-  },
-  colorUpBadge: {
-    marginTop: 6, padding: '3px 10px', borderRadius: 999,
-    background: 'rgba(16, 84, 174, 0.18)', border: '1px solid rgba(16, 84, 174, 0.55)',
-    color: '#F2F7FF', fontSize: 13, fontWeight: 800, letterSpacing: 0.4,
-  },
-  qrCard: {
-    display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px',
-    background: 'rgba(4, 13, 24, 0.88)', border: '2px solid rgba(16, 84, 174, 0.35)',
-    flexShrink: 0,
-  },
-  payoutTickerViewport: {
-    flex: 1, overflow: 'hidden', position: 'relative', minHeight: 0, padding: '0 10px',
-    WebkitMaskImage: 'linear-gradient(to bottom, transparent, black 2%, black 98%, transparent)',
-    maskImage: 'linear-gradient(to bottom, transparent, black 2%, black 98%, transparent)',
-  },
-  sportsTickerBar: {
-    flexShrink: 0, width: '100%', maxWidth: '100%', minWidth: 0, background: 'rgba(0,0,0,0.4)',
-    borderTop: '2px solid rgba(255,255,255,0.15)',
-    overflow: 'hidden', whiteSpace: 'nowrap', height: 58,
-    display: 'flex', alignItems: 'center',
-  },
-  sportsTickerTrack: {
-    display: 'inline-flex', gap: 32, whiteSpace: 'nowrap', fontSize: 30,
-  },
-  sportsTickerItem: {
-    display: 'inline-flex', gap: 6, alignItems: 'center',
-  },
-  rightSectionHeader: {
-    fontSize: 20, fontWeight: 700, letterSpacing: 2, textTransform: 'uppercase',
-    textAlign: 'center', padding: '6px 8px', color: '#FFFFFF',
-    borderBottom: '1px solid rgba(255,255,255,0.1)',
-    background: 'rgba(0,0,0,0.2)', flexShrink: 0,
-  },
-  top3Header: {
-    fontSize: 19, fontWeight: 700, letterSpacing: 2, textTransform: 'uppercase',
-    textAlign: 'center', padding: '5px 8px', color: '#FFFFFF',
-    borderBottom: '1px solid rgba(255,255,255,0.1)',
-    marginBottom: 4,
-  },
-  payoutRow: {
-    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-    padding: '4px 0', borderBottom: '1px solid rgba(255,255,255,0.06)',
-  },
-  breakBanner: {
-    position: 'absolute', top: 8, background: 'rgba(16, 84, 174, 0.2)',
-    border: '2px solid rgba(16, 84, 174, 0.5)', padding: '8px 32px', borderRadius: 8,
-    color: '#F2F7FF', fontSize: 28, fontWeight: 800, letterSpacing: 4, zIndex: 10,
-  },
-  h4hBanner: {
-    position: 'absolute', top: 8, background: 'rgba(239,68,68,0.2)',
-    border: '2px solid rgba(239,68,68,0.5)', padding: '8px 32px', borderRadius: 8,
-    color: '#EF4444', fontSize: 28, fontWeight: 800, letterSpacing: 4, zIndex: 10,
-  },
+
   messageBanner: {
     flexShrink: 0, textAlign: 'center', padding: '10px 24px',
     background: 'rgba(16, 84, 174, 0.25)', borderBottom: '2px solid #1054AE',
     color: '#FFFFFF', fontSize: 26, fontWeight: 800, letterSpacing: 1,
-  },
-  pausedBanner: {
-    background: 'rgba(16, 84, 174, 0.2)', border: '2px solid rgba(16, 84, 174, 0.5)',
-    padding: '6px 28px', borderRadius: 8, color: '#F2F7FF', fontSize: 22,
-    fontWeight: 800, letterSpacing: 4, marginTop: 4,
   },
   controlBar: {
     position: 'absolute', top: 0, left: 0, right: 0, zIndex: 50,

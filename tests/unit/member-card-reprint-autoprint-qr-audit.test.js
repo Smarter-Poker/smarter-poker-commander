@@ -282,7 +282,7 @@ describe('1. Member Card Thermal Printer QR Rendering & Print Templates', () => 
     expect(receipts[0].centeredName).toBe('Dan Bekavac');
   });
 
-  it('builds pure black-on-white centered-QR HTML for both 80mm thermal and CR80 formats and blocks UUID-only cards', () => {
+  it('builds pure black-on-white full-bleed landscape centered-QR HTML for both sticker/80mm and CR80 formats and blocks UUID-only cards', () => {
     expect(buildMemberCardPrintHtml({ id: '11111111-2222-3333-4444-555555555555', first_name: 'No', last_name: 'QR' })).toBeNull();
 
     const html80 = buildMemberCardPrintHtml(
@@ -295,10 +295,17 @@ describe('1. Member Card Thermal Printer QR Rendering & Print Templates', () => 
       },
       { venueName: 'Club JAQK', format: '80mm' }
     );
-    expect(html80).toContain('size: 80mm auto');
-    expect(html80).toContain('width: 52mm; height: 52mm; margin: 3mm auto');
-    expect(html80).toContain('Valid At Club JAQK Only');
+    expect(html80).toContain('size: 76mm 51mm');
+    expect(html80).toContain('width: 100vw; height: 100vh');
+    expect(html80).toContain('grid-template-columns: 1fr auto 1fr');
+    expect(html80).toContain('width: 57vh; height: 57vh');
+    expect(html80).toContain('font-size: 10.5vw');
+    expect(html80).toContain('font-size: 8.2vw');
     expect(html80).toContain('data:image/svg+xml');
+    expect(html80).not.toContain('Valid At Club JAQK Only');
+    expect(html80).not.toContain('Scan At Desk');
+    expect(html80).not.toContain('Member Since');
+    expect(html80).not.toContain('CLUB COMMANDER');
     expect(html80).not.toContain('linear-gradient');
 
     const htmlCr80 = buildMemberCardPrintHtml(
@@ -312,7 +319,8 @@ describe('1. Member Card Thermal Printer QR Rendering & Print Templates', () => 
       { venueName: 'Club JAQK', format: 'cr80' }
     );
     expect(htmlCr80).toContain('size: 86mm 54mm');
-    expect(htmlCr80).toContain('width: 29mm; height: 29mm');
+    expect(htmlCr80).toContain('width: 100vw; height: 100vh');
+    expect(htmlCr80).toContain('width: 57vh; height: 57vh');
     expect(htmlCr80).toContain('data:image/svg+xml');
   });
 
