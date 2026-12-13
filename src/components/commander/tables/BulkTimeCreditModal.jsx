@@ -254,7 +254,7 @@ export default function BulkTimeCreditModal({
         </div>
 
         {pendingBatch && !summary && (
-          <SatinPanel depth="inset" className="rounded-xl p-3 border border-[#F59E0B]/60 space-y-2">
+          <SatinPanel depth="inset" className="rounded-xl p-3 border border-[#1054AE]/60 space-y-2">
             <div className="flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-[#FDE68A] flex-shrink-0 mt-0.5" aria-hidden="true" />
               <div className="min-w-0">

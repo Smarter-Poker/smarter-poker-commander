@@ -1731,7 +1731,7 @@ function MemberProfileView({ id, staffSession }) {
                   <div
                     role="alert"
                     data-testid="card-time-recovery-banner"
-                    className="bg-[#0A1829] border border-[#F59E0B]/60 rounded-xl p-3.5 space-y-2.5"
+                    className="bg-[#0A1829] border border-[#1054AE]/60 rounded-xl p-3.5 space-y-2.5"
                   >
                     <div className="flex items-start gap-2.5">
                       <AlertTriangle className="w-4 h-4 text-[#FDE68A] flex-shrink-0 mt-0.5" aria-hidden="true" />
@@ -1785,7 +1785,7 @@ function MemberProfileView({ id, staffSession }) {
                           timeAdjustMode === 'deduct'
                             ? 'text-[#EF4444]'
                             : isHighValueAdd
-                              ? 'px-2 py-0.5 rounded-md bg-[#F59E0B]/15 border border-[#F59E0B]/60 text-[#FDE68A]'
+                              ? 'px-2 py-0.5 rounded-md bg-[#1054AE]/15 border border-[#1054AE]/60 text-[#FDE68A]'
                               : 'text-[#F2F7FF]'
                         }`}
                       >
@@ -1878,7 +1878,7 @@ function MemberProfileView({ id, staffSession }) {
                       <div
                         role="alert"
                         data-testid="card-time-recovery-banner"
-                        className="rounded-xl bg-[#040D18] border border-[#F59E0B]/60 p-3 space-y-2"
+                        className="rounded-xl bg-[#040D18] border border-[#1054AE]/60 p-3 space-y-2"
                       >
                         <div className="flex items-start gap-2">
                           <AlertTriangle className="w-4 h-4 text-[#FDE68A] flex-shrink-0 mt-0.5" aria-hidden="true" />
