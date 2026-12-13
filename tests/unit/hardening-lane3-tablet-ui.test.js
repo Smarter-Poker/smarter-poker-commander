@@ -557,7 +557,7 @@ describe('9. Cross-page hardening contracts across /tablet, /dealer, and /player
     for (const [name, src] of [['tablet', tablet], ['dealer', dealer], ['player', player]]) {
       expect(src, name).toContain('lastKnownVenueIdRef');
     }
-    expect(dealer).toContain('data-testid="dealer-pin-modal" style={{ zIndex: 70 }}');
+    expect(dealer).toContain('data-testid="dealer-pin-modal" style={{ zIndex: 100010 }}');
     expect(player).toContain('data-testid="player-pin-modal"');
     expect(player).toContain('zIndex: 70');
 

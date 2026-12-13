@@ -1200,7 +1200,7 @@ describe('Lane 1.7: resolveAuditActor, broadcastTableSync parity & push-string T
         to_table: 2,
         device_id: `paired-${VENUE_A}-table-2-v1-pairabc-${Date.now()}`,
       },
-      headers: await staffHeader(MANAGER_A),
+      headers: await staffHeader(MGR_A),
     });
     expect(badReassignSame.statusCode).toBe(400);
 
@@ -1213,7 +1213,7 @@ describe('Lane 1.7: resolveAuditActor, broadcastTableSync parity & push-string T
         to_table: 3,
         device_id: `paired-${VENUE_A}-table-2-v1-pairdef-${Date.now()}`,
       },
-      headers: await staffHeader(MANAGER_A),
+      headers: await staffHeader(MGR_A),
     });
     expect(badReassignMismatch.statusCode).toBe(400);
 
@@ -1245,7 +1245,7 @@ describe('Lane 1.7: resolveAuditActor, broadcastTableSync parity & push-string T
           },
         },
       },
-      headers: await staffHeader(MANAGER_A),
+      headers: await staffHeader(MGR_A),
     });
     expect(putExtra.statusCode).toBe(200);
     const savedOps = db.tables.commander_venue_settings[0].desk_customization.tablet_ops;
