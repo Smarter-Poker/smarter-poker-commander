@@ -4,7 +4,8 @@
  * Outgoing floor passes live room context, cage counts, active promos, and open issues to incoming shift
  * with verified 4-digit PIN counter-signature on Acknowledge.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback } from 'react';
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -23,6 +24,7 @@ import { apiData, apiError, apiFailed, asArray, asObject, asNumber, readJson } f
 import FloorAttention from '../../src/components/commander/floor/FloorAttention';
 import { currentClubOfflineActions, OFFLINE_QUEUE_EVENT } from '../../src/lib/commander/offlineQueue';
 import { useConfirmationClub, CLUB_CHANGED } from '../../src/lib/commander/clubConfirmation';
+import { SUBSCRIPTION_UPDATED_EVENT } from '../../src/lib/commander/routeGate';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 
@@ -75,7 +77,7 @@ export default function ShiftHandoff() {
     };
   }, []);
   const [staff, setStaff] = useState(null);
-  const [tier, setTier] = useState('home_game');
+  const [tier, setTier] = useState('club');
   const [mode, setMode] = useState('menu'); // menu | create | history
   const [handoffs, setHandoffs] = useState([]);
   const [livePreview, setLivePreview] = useState(null);
@@ -113,8 +115,16 @@ export default function ShiftHandoff() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Auth guard on mount (SH-P0-2: removed unused AbortController)
-  useEffect(() => {
+  const syncTier = useCallback((expectedVenueId) => {
+    try {
+      const subscription = JSON.parse(localStorage.getItem('commander_subscription') || '{}') || {};
+      const matches = !expectedVenueId || !subscription.venue_id || String(subscription.venue_id) === String(expectedVenueId);
+      setTier(matches && subscription.tier ? subscription.tier : 'club');
+    } catch { setTier('club'); }
+  }, []);
+
+  // Auth guard on mount (pre-paint tier hydration prevents home_game lock flash)
+  useIsomorphicLayoutEffect(() => {
     const stored = getStaffSession();
     if (!stored) {
       router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
@@ -126,16 +136,26 @@ export default function ShiftHandoff() {
         router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
         return undefined;
       }
+      syncTier(s.venue_id);
       setStaff(s);
-      try {
-        const subscription = JSON.parse(localStorage.getItem('commander_subscription') || '{}');
-        setTier(String(subscription.venue_id) === String(s.venue_id) ? subscription.tier || 'home_game' : 'home_game');
-      } catch { setTier('home_game'); }
     } catch {
       router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
     }
     return undefined;
-  }, [router]);
+  }, [router, syncTier]);
+
+  useEffect(() => {
+    const onSubChange = (e) => {
+      if (e?.type === 'storage' && e.key !== null && e.key !== 'commander_subscription') return;
+      syncTier(staff?.venue_id);
+    };
+    window.addEventListener('storage', onSubChange);
+    window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, onSubChange);
+    return () => {
+      window.removeEventListener('storage', onSubChange);
+      window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, onSubChange);
+    };
+  }, [staff?.venue_id, syncTier]);
 
   // SH-P0-2: Memoized fetchHandoffs guarded by staff?.venue_id, ignoring AbortError BEFORE setLoadError
   const fetchHandoffs = useCallback(async (signal) => {
