@@ -720,6 +720,21 @@ for (const dpr of [1, 2]) {
     await expect(qr).toBeVisible();
     await expect.poll(() => qr.evaluate(el => el instanceof HTMLImageElement ? el.complete && el.naturalWidth > 0 : el.getAttribute('data-qr-grid-ready') === 'true')).toBe(true);
     const target = `${origin}/commander/tournaments/${id}/public`;
+    const svgGrid = page.locator('svg[aria-label="Live Tournament Public Page QR Code"]');
+    await page.evaluate(async () => { await document.fonts.ready; window.dispatchEvent(new Event('resize')); });
+    await expect.poll(() => svgGrid.evaluate(el => {
+      const r=el.getBoundingClientRect();
+      return Math.abs(r.left*devicePixelRatio-Math.round(r.left*devicePixelRatio))<.02 && Math.abs(r.top*devicePixelRatio-Math.round(r.top*devicePixelRatio))<.02;
+    })).toBe(true);
+    const priorSize = await svgGrid.evaluate(el => ({width:el.getBoundingClientRect().width,height:el.getBoundingClientRect().height}));
+    await svgGrid.evaluate(el => { const parent=el.parentElement!; parent.style.minHeight=`${parent.offsetHeight+7.25}px`; });
+    await expect.poll(() => svgGrid.evaluate(el => {
+      const r=el.getBoundingClientRect();
+      return Math.abs(r.left*devicePixelRatio-Math.round(r.left*devicePixelRatio))<.02 && Math.abs(r.top*devicePixelRatio-Math.round(r.top*devicePixelRatio))<.02;
+    }), {message:'A position-affecting parent layout transition snaps the unchanged SVG grid again'}).toBe(true);
+    const shiftedSize=await svgGrid.evaluate(el=>({width:el.getBoundingClientRect().width,height:el.getBoundingClientRect().height}));
+    expect(Math.abs(shiftedSize.width-priorSize.width)).toBeLessThan(.1);
+    expect(Math.abs(shiftedSize.height-priorSize.height)).toBeLessThan(.1);
     for (const viewport of [{ width: 960, height: 540 }, { width: 959, height: 539 }, { width: 960, height: 484 }, { width: 1280, height: 720 }]) {
       await page.setViewportSize(viewport);
       const svg = page.locator('svg[aria-label="Live Tournament Public Page QR Code"]');
@@ -766,6 +781,11 @@ for (const dpr of [1, 2]) {
       expect(bounds.qr.bottom).toBeLessThanOrEqual(bounds.box.bottom + .5);
       expect(bounds.qr.right).toBeLessThanOrEqual(viewport.width);
       expect(bounds.qr.bottom).toBeLessThanOrEqual(viewport.height);
+      const clippedStats = await page.getByRole('complementary', { name: 'Tournament Statistics' }).evaluate(aside => Array.from(aside.children).flatMap(frame => {
+        const f=frame.getBoundingClientRect();
+        return Array.from(frame.children).filter(el=>{const r=el.getBoundingClientRect(); return r.top<f.top-.5||r.bottom>f.bottom+.5||r.left<f.left-.5||r.right>f.right+.5;}).map(el=>el.textContent);
+      }));
+      expect(clippedStats, 'Statistic labels and values fit after the physical QR footer reserves its height').toEqual([]);
       const blindContents = await page.locator('[data-clock-section="blinds"]').evaluate(frame => { const f=frame.getBoundingClientRect(); return Array.from(frame.children).map(el=>{const r=el.getBoundingClientRect();return {text:el.textContent, inside:r.top>=f.top-.5&&r.bottom<=f.bottom+.5};}); });
       expect(blindContents.filter(child=>!child.inside), 'All current/next blinds text remains inside its34%frame').toEqual([]);
       expect(bounds.childrenInsideTimer, 'Larger physical QR must not clip timer contents: '+JSON.stringify({frame:bounds.timerBox,children:bounds.timerChildren})).toBe(true);

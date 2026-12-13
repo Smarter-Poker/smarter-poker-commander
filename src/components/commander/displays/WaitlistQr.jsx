@@ -40,6 +40,8 @@ export default function WaitlistQr({ target, label, minModulePixels = 2 }) {
     alignModules();
     const resize = new ResizeObserver(alignModules);
     resize.observe(svg);
+    // Intrinsic footer layout can move a same-sized symbol after its last snap.
+    if (svg.parentElement) resize.observe(svg.parentElement);
     const fitChanges = new MutationObserver(alignModules);
     if (stage) fitChanges.observe(stage, { attributes: true, attributeFilter: ['style'] });
     window.addEventListener('resize', alignModules);

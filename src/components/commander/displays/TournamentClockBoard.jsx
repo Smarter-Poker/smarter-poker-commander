@@ -43,7 +43,7 @@ export default function TournamentClockBoard({ countdown, level, status, totalEn
     <div className={styles.main} data-clock-board="premium">
       <aside className={styles.stats} aria-label="Tournament Statistics">
         {[['Total Entries', chips(totalEntries)], ['Players Remaining', chips(playersRemaining)], ['Average Stack', chips(averageStack)], ['Chips In Play', chips(totalChips)]].map(([label, value]) =>
-          <div className={styles.stat} key={label}><span>{tr(label)}</span><strong style={value.length > 9 ? { fontSize: `${32 / value.length}cqw` } : undefined}>{value}</strong></div>)}
+          <div className={styles.stat} key={label}><span>{tr(label)}</span><strong style={value.length > 9 ? { fontSize: `min(${32 / value.length}em, calc((100cqh - 2.28em) / 1.15))` } : undefined}>{value}</strong></div>)}
       </aside>
       <section className={styles.center} aria-label="Clock And Current Blinds">
         <div className={styles.timeFrame} data-clock-section="timer">
