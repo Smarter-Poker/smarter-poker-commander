@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
-import { autoPrintThermalReceipt } from '../../src/components/commander/cashier/cashierUtils';
+import {
+  autoPrintThermalReceipt, buildCashierThermalPayload, buildThermalReceiptHtml,
+} from '../../src/components/commander/cashier/cashierUtils';
+import { buildEscPosReceipt } from '../../src/lib/commander/escposPrinter';
 
 vi.mock('../../src/lib/commander/receiptTemplates', async (importOriginal) => ({
   ...await importOriginal(),
@@ -50,8 +53,28 @@ describe('cashier receipt copies', () => {
     const { html, thermalReceipts, isReprint } = vi.mocked(autoPrintReceipt).mock.calls[0][0];
     expect(html).toContain('*** REPRINT ***');
     expect(thermalReceipts[0]).toMatchObject({ isReprint: true, total: '$243.50' });
-    expect(thermalReceipts[0].lines).toContainEqual({ label: 'Receipt #', value: 'F64DEADB' });
+    expect(thermalReceipts[0].lines).toContainEqual({ label: 'Receipt #', value: 'f64deadbeef' });
     expect(isReprint).toBe(true);
+  });
+
+  it('keeps the full reference and recorded zero change readable on narrow-roll receipts', () => {
+    const tx = {
+      id: 'ded98043-b882-4a36-9d06-910b46b1aa10',
+      type: 'membership',
+      amount: 25,
+      amount_collected: 25,
+      change_due: 0,
+    };
+    const html = buildThermalReceiptHtml(tx, { paperWidth: '58mm' });
+    expect(html).toContain(tx.id);
+    expect(html).toMatch(/Change Due:[^]*?\$0<\/span>/);
+    const thermal = buildCashierThermalPayload(tx, { paperWidth: '58mm' });
+    const encoded = Buffer.from(buildEscPosReceipt(thermal)).toString('ascii').replace(/\s/g, '');
+    expect(encoded).toContain(tx.id);
+    expect(encoded).toContain('AmountTendered$25');
+    expect(encoded).toContain('ChangeDue$0');
+    expect(buildCashierThermalPayload({ id: tx.id, type: 'buy_in', amount: 25 }).lines)
+      .not.toContainEqual(expect.objectContaining({ label: 'Amount Tendered' }));
   });
 
   it('preserves the legacy cashier dual-copy preference until the station saves a new count', async () => {
