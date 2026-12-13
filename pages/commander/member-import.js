@@ -520,7 +520,7 @@ export default function MemberImport() {
                       {VENDOR_PRESET_LIST.map((preset) => {
                         const active = vendorPreset === preset.id;
                         return (
-                          <SatinButton variant="primary"
+                          <SatinButton variant={active ? 'primary' : 'secondary'}
                             key={preset.id}
                             type="button"
                             onClick={() => handleSelectVendorPreset(preset.id)}
@@ -531,8 +531,8 @@ export default function MemberImport() {
                                 : 'border-[#445E77] text-[#BDD0E2] hover:border-[#1054AE]'
                             }`}
                           >
-                            <p className="text-xs font-bold text-[#F2F7FF]">{preset.label}</p>
-                            <p className="text-xs text-[#9FB3C8] mt-1">{preset.description}</p>
+                            <p className={`text-xs font-bold ${active ? 'text-[#FFFFFF]' : 'text-[#F2F7FF]'}`}>{preset.label}</p>
+                            <p className={`text-xs mt-1 ${active ? 'text-[#EAF3FF]' : 'text-[#9FB3C8]'}`}>{preset.description}</p>
                           </SatinButton>
                         );
                       })}
