@@ -390,6 +390,13 @@ test('Web Serial scanner connects in AddMemberModal, fills PDF417 fields, flags 
   await expect(dialog.locator('input[placeholder="Smith"]')).toHaveValue('Morgan');
   await expect(dialog.locator('input[placeholder="DL12345678"]')).toHaveValue('D9876543');
 
+  // Barcode-only slot scan fills fields; Step 1 still requires Front+Back ID images or Supervisor Exception
+  await expect(dialog.getByRole('button', { name: 'Next' })).toBeDisabled();
+  await dialog.getByTestId('supervisor-id-exception-toggle').click();
+  await dialog.getByTestId('id-exception-reason-input').fill('Barcode Slot Only Scan');
+  await dialog.getByTestId('id-exception-pin-input').fill('4321');
+  await expect(dialog.getByRole('button', { name: 'Next' })).toBeEnabled();
+
   // Verify Step 2 address fields were also populated
   await dialog.getByRole('button', { name: 'Next' }).click();
   await expect(dialog.locator('input[placeholder="123 Main St"]')).toHaveValue('777 Poker Blvd');
@@ -803,13 +810,24 @@ test('iPad Scan ID (no native BarcodeDetector): decodes PDF417 via zxing-wasm, p
   await dialog.locator('input[type="tel"]').fill('(708) 555-0199');
   await expect(nextBtn).toBeEnabled();
 
-  // Step 3: No "No Plan" option; displays real prices; must select a paid plan
+  // Step 3: No "No Plan" option; displays real prices; must select a paid plan AND sign Club Waiver
   await nextBtn.click();
   await expect(dialog.getByText('No Plan')).toHaveCount(0);
   await expect(dialog.getByText('$5.00')).toBeVisible();
   await expect(dialog.getByText('$25.00')).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Next' })).toBeDisabled();
   await dialog.getByTestId('membership-plan-option-monthly').click();
+  // Waiver checkbox + signature still required before Next enables
+  await expect(dialog.getByRole('button', { name: 'Next' })).toBeDisabled();
+  await dialog.getByTestId('waiver-agree-checkbox').check();
+  const waiverCanvas = dialog.getByTestId('waiver-signature-canvas');
+  await waiverCanvas.scrollIntoViewIfNeeded();
+  const wBox = await waiverCanvas.boundingBox();
+  if (!wBox) throw new Error('Waiver signature canvas missing bounding box');
+  await page.mouse.move(wBox.x + 24, wBox.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(wBox.x + 150, wBox.y + 64, { steps: 6 });
+  await page.mouse.up();
   await expect(dialog.getByRole('button', { name: 'Next' })).toBeEnabled();
   await dialog.getByRole('button', { name: 'Next' }).click();
 

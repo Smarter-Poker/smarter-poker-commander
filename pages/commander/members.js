@@ -160,6 +160,7 @@ function formatTierLabel(tier) {
 // Keep the last directory entry in tab memory only. Search terms may contain
 // member contact details, so they never go in a URL or persistent storage.
 let previousDirectoryView;
+let cachedHardwareStatus = null;
 
 export default function MembersPage() {
   const router = useRouter();
@@ -189,15 +190,17 @@ export default function MembersPage() {
   const [showTools, setShowTools] = useState(false);
   const [showPrefillQrModal, setShowPrefillQrModal] = useState(false);
   const [copiedPrefillUrl, setCopiedPrefillUrl] = useState(false);
-  const [hardwareStatus, setHardwareStatus] = useState({
-    receiptLabel: 'Checking...',
-    receiptReady: false,
-    stickerLabel: 'Standby',
-    stickerReady: false,
-    stickerWarning: '',
-    testing: false,
-    lastResult: '',
-  });
+  const [hardwareStatus, setHardwareStatus] = useState(() => (
+    cachedHardwareStatus || {
+      receiptLabel: 'Browser Print',
+      receiptReady: false,
+      stickerLabel: 'Standby',
+      stickerReady: false,
+      stickerWarning: '',
+      testing: false,
+      lastResult: '',
+    }
+  ));
   const filterCount = [
     quickFilter !== 'all',
     Boolean(complianceFilter),
@@ -1075,13 +1078,17 @@ export default function MembersPage() {
             : bridgeInfo?.available
               ? 'Desktop Bridge Ready'
               : 'Standby';
-        setHardwareStatus((prev) => ({
-          ...prev,
-          receiptReady,
-          receiptLabel,
-          stickerReady,
-          stickerLabel,
-        }));
+        setHardwareStatus((prev) => {
+          const next = {
+            ...prev,
+            receiptReady,
+            receiptLabel,
+            stickerReady,
+            stickerLabel,
+          };
+          cachedHardwareStatus = { ...next, testing: false };
+          return next;
+        });
       })
       .catch(() => {
         if (active) {
@@ -1153,7 +1160,7 @@ export default function MembersPage() {
       }
 
       const summary = parts.join(' - ');
-      setHardwareStatus({
+      const nextStatus = {
         receiptReady,
         receiptLabel,
         stickerReady,
@@ -1161,7 +1168,9 @@ export default function MembersPage() {
         stickerWarning,
         testing: false,
         lastResult: summary,
-      });
+      };
+      cachedHardwareStatus = nextStatus;
+      setHardwareStatus(nextStatus);
       setToast({
         type: stickerWarning ? 'error' : 'success',
         text: stickerWarning ? `${summary} (${stickerWarning})` : summary,

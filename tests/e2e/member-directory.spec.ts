@@ -65,7 +65,8 @@ test('a failed roster read shows Retry, recovers, and respects the staff role', 
   await expect(page.getByRole('button', { name: 'Add Member', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'More Tools' }).click();
   await expect(page.getByRole('button', { name: 'Import CSV' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Counter Pre-Fill QR' })).toBeVisible();
 });
 
 // A sticky toolbar can make Playwright scroll a control further before the
