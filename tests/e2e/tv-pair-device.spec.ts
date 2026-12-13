@@ -358,8 +358,8 @@ test('Wireless Cast & One-Time QR flow invokes native PresentationRequest with a
   await staffContext.close();
 });
 
-for (const source of ['tv_pair', 'tv_short']) {
-test(source === 'tv_pair' ? 'revoked TV credential clears itself and returns the wall TV to /commander/displays/pair ready to reconnect' : 'revoked renewed legacy TV credential returns to its zero-typing pairing flow', async ({ browser, baseURL }) => {
+for (const source of ['tv_pair', 'tv_short', 'old_migrated']) {
+test(source === 'tv_pair' ? 'revoked TV credential clears itself and returns the wall TV to /commander/displays/pair ready to reconnect' : source === 'tv_short' ? 'revoked renewed legacy TV credential returns to its zero-typing pairing flow' : 'revoked previously migrated legacy TV credential retains its zero-typing pairing flow', async ({ browser, baseURL }) => {
   const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
   const backend = createPairBackend();
 
@@ -378,6 +378,10 @@ test(source === 'tv_pair' ? 'revoked TV credential clears itself and returns the
         },
       },
     }));
+    if (source === 'old_migrated') {
+      localStorage.setItem('commander_paired_tv_v1', JSON.stringify({ device_id: 'tv-101-revoked', venue_id: 101 }));
+      localStorage.setItem('commander_device_credentials_v1', JSON.stringify({ '101:room': { token: 'revoked-tv-token-xyz', expires_at: new Date(Date.now() + 86400_000).toISOString() } }));
+    }
   }, source);
   await backend.installOn(tvContext, origin);
   // Override heartbeat/config to return 401 DEVICE_CREDENTIAL_REVOKED as production does after staff removes the TV

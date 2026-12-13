@@ -158,3 +158,47 @@ it.each(['canonical', 'legacy'])('compatibility renewal cannot overwrite a new a
   expect(getTvCredential(null)).toMatchObject({ token: 'fresh', device_id: 'tv-fresh' });
   expect(credentialClient.getDeviceCredential('12', null)).toBe('fresh');
 });
+
+function seedPreviouslyMigratedLegacy() {
+  localStorage.setItem('commander_tv_credential_v1', JSON.stringify({ active: 'tv-lobby', byId: { 'tv-lobby': { token: 'old', device_id: 'tv-lobby', venue_id: '12', expires_at: renewal('old').expires_at } } }));
+  localStorage.setItem('commander_paired_tv_v1', JSON.stringify({ device_id: 'tv-lobby', venue_id: 12 }));
+  storeDeviceCredential('12', 'old', renewal('old').expires_at);
+}
+it.each(['heartbeat', 'wrapper', 'renewal'])('recovers exact live #516 legacy provenance in the actual %s consumer', async consumer => {
+  seedPreviouslyMigratedLegacy();
+  if (consumer === 'renewal') {
+    expect(acceptTvCredentialRenewal('tv-lobby', '12', 'old', renewal('fresh'))).toBe(true);
+    const persisted = JSON.parse(localStorage.getItem('commander_tv_credential_v1'));
+    expect(persisted.byId['tv-lobby'].source).toBe('tv_short');
+  } else if (consumer === 'heartbeat') {
+    vi.stubGlobal('fetch', vi.fn(async url => String(url).includes('health') ? Response.json({ success: true }) : Response.json({ error: { code: 'DEVICE_CREDENTIAL_REVOKED' } }, { status: 401 })));
+    renderHook(() => useDisplayHeartbeat({ venueId: '12', currentScreen: 'waitlist' }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/tv?reset=1'));
+  } else {
+    window.history.replaceState({}, '', '/commander/displays/waitlist?device_id=tv-lobby&venue_id=12');
+    const revoked = vi.fn();
+    window.addEventListener(TV_CREDENTIAL_REVOKED_EVENT, revoked);
+    try {
+      await fetchWithTvCredential('/api/commander/displays/room-board', {}, async () => Response.json({ error: { code: 'DEVICE_CREDENTIAL_REVOKED' } }, { status: 401 }));
+      expect(revoked).toHaveBeenCalledOnce();
+      expect(revoked.mock.calls[0][0].detail.source).toBe('tv_short');
+    } finally { window.removeEventListener(TV_CREDENTIAL_REVOKED_EVENT, revoked); window.history.replaceState({}, '', '/'); }
+  }
+});
+it.each(['canonical-only', 'foreign-device', 'foreign-venue', 'different-token', 'explicit-pair', 'explicit-short'])('does not infer legacy origin from %s beyond exact missing-origin identity', variation => {
+  seedPreviouslyMigratedLegacy();
+  const store = JSON.parse(localStorage.getItem('commander_tv_credential_v1'));
+  const saved = JSON.parse(localStorage.getItem('commander_paired_tv_v1'));
+  if (variation === 'canonical-only') localStorage.removeItem('commander_paired_tv_v1');
+  if (variation === 'foreign-device') { saved.device_id = 'tv-other'; localStorage.setItem('commander_paired_tv_v1', JSON.stringify(saved)); }
+  if (variation === 'foreign-venue') { saved.venue_id = 34; localStorage.setItem('commander_paired_tv_v1', JSON.stringify(saved)); }
+  if (variation === 'different-token') storeDeviceCredential('12', 'other-token');
+  if (variation === 'explicit-pair' || variation === 'explicit-short') {
+    store.byId['tv-lobby'].source = variation === 'explicit-pair' ? 'tv_pair' : 'tv_short';
+    localStorage.setItem('commander_tv_credential_v1', JSON.stringify(store));
+    if (variation === 'explicit-short') localStorage.removeItem('commander_paired_tv_v1');
+  }
+  const before = localStorage.getItem('commander_tv_credential_v1');
+  expect(getTvCredential('tv-lobby').source).toBe(variation === 'explicit-short' ? 'tv_short' : 'tv_pair');
+  expect(localStorage.getItem('commander_tv_credential_v1')).toBe(before);
+});

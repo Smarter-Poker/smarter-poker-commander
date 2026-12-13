@@ -194,7 +194,19 @@ export function getTvCredential(deviceId = null) {
   const entry = store.byId[targetId];
   if (!entry || typeof entry.token !== 'string' || !entry.token) return null;
   if (entry.expires_at && new Date(entry.expires_at).getTime() <= Date.now()) return null;
-  return entry;
+  if (entry.source === 'tv_pair' || entry.source === 'tv_short') return entry;
+  let source = 'tv_pair';
+  // Phase A copied /tv tokens into the canonical store without their origin.
+  // Recover only an exact surviving legacy identity; never guess from TV type.
+  if (entry.source == null) {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem('commander_paired_tv_v1') || 'null');
+      const roomKey = slot(entry.venue_id, null);
+      if (roomKey && entry.device_id === targetId && saved?.device_id === targetId
+        && String(saved.venue_id) === String(entry.venue_id) && readAll()[roomKey]?.token === entry.token) source = 'tv_short';
+    } catch { /* malformed legacy storage does not change canonical origin */ }
+  }
+  return { ...entry, source };
 }
 
 
