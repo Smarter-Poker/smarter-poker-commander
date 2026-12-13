@@ -17,9 +17,10 @@ import {
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
-import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
+import { broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
+import { isManagerRole } from '../../src/lib/commander/roleGuard';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
@@ -41,6 +42,7 @@ const FIELD_OPTIONS = [
   { key: 'email', label: 'Email' },
   { key: 'member_number', label: 'Member Number' },
   { key: 'membership_tier', label: 'Membership Tier' },
+  { key: 'membership_expires', label: 'Membership Expires' },
   { key: 'membership_status', label: 'Membership Status' },
   { key: 'date_of_birth', label: 'Date Of Birth (DOB)' },
   { key: 'time_balance_minutes', label: 'Time Balance (Minutes)' },
@@ -118,6 +120,7 @@ export function guessMapping(header) {
   if (h.includes('phone') || h.includes('mobile') || h.includes('cell')) return 'phone';
   if (h.includes('email') || h.includes('mail')) return 'email';
   if ((h.includes('member') && (h.includes('num') || h.includes('id'))) || h === 'memberno' || h === 'cardnumber') return 'member_number';
+  if (/^(membership|member|plan)(expires|expiry|expiration)(date)?$/.test(h)) return 'membership_expires';
   if (h.includes('status')) return 'membership_status';
   if (h.includes('tier') || h.includes('level') || h.includes('plan')) return 'membership_tier';
   if (h.includes('dob') || h.includes('birth')) return 'date_of_birth';
@@ -176,14 +179,12 @@ export default function MemberImport() {
     try {
       const sd = JSON.parse(stored);
       if (!sd?.venue_id) { toLogin(); return; }
-      setVenueId(sd.venue_id);
+      if (isManagerRole(sd)) setVenueId(sd.venue_id);
       setAuthReady(true);
     } catch {
       toLogin();
     }
   }, [router]);
-
-  useCommanderSync(venueId, () => {}, { entities: ['members'] });
 
   const processFile = (file) => {
     if (!file) return;
@@ -246,17 +247,17 @@ export default function MemberImport() {
   const downloadSampleCSV = () => {
     const headers = [
       'First Name', 'Last Name', 'Phone', 'Email', 'Member Number',
-      'Membership Tier', 'Membership Status', 'DOB', 'Time Balance', 'Comp Balance',
+      'Membership Tier', 'Membership Expires', 'Membership Status', 'DOB', 'Time Balance', 'Comp Balance',
       'Address', 'City', 'State', 'ZIP', 'Notes',
     ];
     const sample1 = [
       'Jordan', 'Taylor', '555-234-5678', 'jordan.taylor@example.com', 'CLUB-10001',
-      'monthly', 'active', '1988-05-14', '120', '25.00',
+      'monthly', '2027-01-31', 'active', '1988-05-14', '120', '25.00',
       '100 Main St', 'Austin', 'TX', '78701', 'VIP Regular',
     ];
     const sample2 = [
       'Morgan', 'Reed', '555-987-6543', 'morgan.reed@example.com', 'CLUB-10002',
-      'yearly', 'active', '1991-11-02', '60', '10.50',
+      'yearly', '2027-12-31', 'active', '1991-11-02', '60', '10.50',
       '200 Oak Ave', 'Dallas', 'TX', '75201', 'Prefers 2/5 NLH',
     ];
     const csv = [headers, sample1, sample2].map((r) => r.map(escapeCsvCell).join(',')).join('\r\n');
@@ -274,7 +275,7 @@ export default function MemberImport() {
   const mappedFields = Object.values(mapping || {}).filter(Boolean);
   const hasRequired = REQUIRED_FIELDS.every((f) => mappedFields.includes(f));
 
-  const { validRows, invalidCount, invalidRows } = useMemo(() => {
+  const { validRows, sourceRows, invalidCount, invalidRows } = useMemo(() => {
     const mapped = csvData.rows.map((row) => {
       const obj = {};
       Object.entries(mapping || {}).forEach(([colIdx, field]) => {
@@ -285,12 +286,17 @@ export default function MemberImport() {
       });
       return obj;
     });
-    const valid = mapped.filter((r) => r.first_name && r.last_name);
+    const valid = [];
+    const sourceRows = [];
     // A row without a first or last name is not sent, but it is reported as
     // skipped with its reason; it used to vanish from the results (QA 2026-12-07).
     const invalid = [];
     mapped.forEach((r, idx) => {
-      if (r.first_name && r.last_name) return;
+      if (r.first_name && r.last_name) {
+        valid.push(r);
+        sourceRows.push(idx + 1);
+        return;
+      }
       invalid.push({
         row: idx + 1,
         name: `${r.first_name || ''} ${r.last_name || ''}`.trim() || `Row ${idx + 1}`,
@@ -298,7 +304,7 @@ export default function MemberImport() {
         raw: r,
       });
     });
-    return { validRows: valid, invalidCount: invalid.length, invalidRows: invalid };
+    return { validRows: valid, sourceRows, invalidCount: invalid.length, invalidRows: invalid };
   }, [csvData.rows, mapping]);
 
   // Run server-side dry-run preview whenever entering Step 3 or switching dedupMode
@@ -368,13 +374,14 @@ export default function MemberImport() {
           }),
         });
         const json = await readJson(res);
+        if (res.status >= 500 || (res.ok && !json?.success)) throw new Error('Unconfirmed Batch');
         if (!res.ok || !json?.success) {
           const reason = extractErrText(json, `Batch Failed (${res.status})`);
           for (let i = 0; i < chunk.length; i++) {
             const r = chunk[i];
             allErrors.push({
-              row: start + i + 1,
-              name: `${r.first_name || ''} ${r.last_name || ''}`.trim() || `Row ${start + i + 1}`,
+              row: sourceRows[start + i],
+              name: `${r.first_name || ''} ${r.last_name || ''}`.trim() || `Row ${sourceRows[start + i]}`,
               reason,
               raw: r,
             });
@@ -386,20 +393,22 @@ export default function MemberImport() {
           skipped += Number(payload.skipped || 0);
           const chunkErrs = asArray(payload.errors);
           for (const e of chunkErrs) {
-            allErrors.push(e);
+            allErrors.push({ ...e, row: sourceRows[e.row - 1] });
           }
         }
-      } catch (err) {
-        const reason = err?.message || 'Network Error';
-        for (let i = 0; i < chunk.length; i++) {
-          const r = chunk[i];
+      } catch {
+        for (let i = start; i < validRows.length; i++) {
+          const r = validRows[i];
           allErrors.push({
-            row: start + i + 1,
-            name: `${r.first_name || ''} ${r.last_name || ''}`.trim() || `Row ${start + i + 1}`,
-            reason,
+            row: sourceRows[i],
+            name: `${r.first_name} ${r.last_name}`,
+            reason: i < start + chunk.length
+              ? 'Import Outcome Unknown. Check The Roster Before Retrying.'
+              : 'Not Submitted After Interrupted Batch',
             raw: r,
           });
         }
+        break;
       }
 
       setProgress(Math.round(((c + 1) / totalChunks) * 100));
@@ -471,6 +480,8 @@ export default function MemberImport() {
           <div style={{ minHeight: '80vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#040D18' }}>
             <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
           </div>
+        ) : !venueId ? (
+          <h2 className="cmd-pin-gate-title">Access Restricted</h2>
         ) : (
           <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
             {/* Header */}
@@ -650,7 +661,7 @@ export default function MemberImport() {
                         >
                           <option value="">Skip</option>
                           {FIELD_OPTIONS.map((f) => (
-                            <option key={f.key} value={f.key}>{f.label}</option>
+                            <option key={f.key} value={f.key} disabled={mapping[idx] !== f.key && mappedFields.includes(f.key)}>{f.label}</option>
                           ))}
                         </select>
                       </div>
@@ -769,7 +780,7 @@ export default function MemberImport() {
                         <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg p-2.5 max-h-28 overflow-y-auto space-y-1">
                           {asArray(dryRunData.errors).slice(0, 10).map((e, i) => (
                             <p key={i} className="text-xs text-[#EF4444]">
-                              Row {e.row}: {e.name} - {e.reason}
+                              Row {sourceRows[e.row - 1]}: {e.name} - {e.reason}
                             </p>
                           ))}
                         </div>
@@ -833,9 +844,9 @@ export default function MemberImport() {
               {step === 5 && (
                 <div className="py-6 text-center space-y-4">
                   <div className="w-20 h-20 rounded-full bg-[#1054AE]/20 flex items-center justify-center mx-auto">
-                    <Check className="w-10 h-10 text-[#F2F7FF]" />
+                    {results.errors.length ? <AlertTriangle className="w-10 h-10" /> : <Check className="w-10 h-10 text-[#F2F7FF]" />}
                   </div>
-                  <h2 className="text-2xl font-bold text-white">Import Complete</h2>
+                  <h2 className="text-2xl font-bold text-white">{results.errors.length ? 'Import Results' : 'Import Complete'}</h2>
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl p-3 text-center">

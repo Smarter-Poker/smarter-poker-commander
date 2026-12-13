@@ -31,6 +31,7 @@ import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverla
 import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
 import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../src/lib/commander/tvOfflineCache';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
@@ -286,6 +287,21 @@ export default function TablesDisplay() {
     } catch { /* ignore */ }
   }, [router.query.venue_id, router.query.venue, router.query.vibes, isOverlay]);
 
+  // Hydrate immediately from reboot-resilient offline snapshot during temporary Wi-Fi outages.
+  useEffect(() => {
+    if (!venueId || isOverlay) return;
+    const cached = loadTvBoardSnapshot('tables', venueId);
+    if (cached?.payload) {
+      if (Array.isArray(cached.payload.tables) && cached.payload.tables.length > 0) {
+        setTables((prev) => (prev.length > 0 ? prev : cached.payload.tables));
+        setLoading(false);
+      }
+      if (Array.isArray(cached.payload.waitlists) && cached.payload.waitlists.length > 0) {
+        setWaitlists((prev) => (prev.length > 0 ? prev : cached.payload.waitlists));
+      }
+    }
+  }, [venueId, isOverlay]);
+
   // Read persisted room-wide display settings (including show_vibe_badges, club_logo_url & per-table house rules) from Postgres
   const fetchDisplaySettings = useCallback(async (signal) => {
     if (!venueId || isPublicOverlay) return;
@@ -414,6 +430,7 @@ export default function TablesDisplay() {
         commanderFetchJSON(`/api/commander/waitlist?venue_id=${venueId}`, opts).catch(() => null),
       ]);
 
+      let nextWaitlists = null;
       if (wlJson?.success) {
         const d = apiData(wlJson);
         const list = asArray(d.waitlist).length > 0
@@ -421,7 +438,8 @@ export default function TablesDisplay() {
           : asArray(d.entries).length > 0
             ? asArray(d.entries)
             : asArray(wlJson.data);
-        setWaitlists(list.filter(w => w.status === 'waiting' || w.status === 'called'));
+        nextWaitlists = list.filter(w => w.status === 'waiting' || w.status === 'called');
+        setWaitlists(nextWaitlists);
       }
 
       if (showVibes) {
@@ -544,7 +562,15 @@ export default function TablesDisplay() {
 
         setTables(tablesArr);
         lastFetchAt.current = Date.now();
-        if (wlJson?.success) markGood();
+        if (wlJson?.success) {
+          markGood();
+          if (!isOverlay) {
+            saveTvBoardSnapshot('tables', venueId, {
+              tables: tablesArr,
+              waitlists: nextWaitlists || [],
+            });
+          }
+        }
       }
     } catch (err) {
       if (err?.name !== 'AbortError') console.warn('[displays/tables]', err);

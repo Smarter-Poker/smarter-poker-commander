@@ -2,7 +2,7 @@ import { test, expect, type BrowserContext, type Locator } from '@playwright/tes
 
 test.use({ serviceWorkers: 'block', video: 'off' });
 
-async function directoryFixture(context: BrowserContext, baseURL: string | undefined) {
+async function directoryFixture(context: BrowserContext, baseURL: string | undefined, role = 'owner') {
   const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
   if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin)) throw Error('Members tests require a local application');
   const rows = Array.from({ length: 50 }, (_, index) => ({
@@ -12,16 +12,16 @@ async function directoryFixture(context: BrowserContext, baseURL: string | undef
   }));
   const queries: string[] = [];
   await context.routeWebSocket('**/*', socket => socket.close());
-  await context.addInitScript(() => {
+  await context.addInitScript((role) => {
     const now = Date.now();
     localStorage.setItem('commander_staff', JSON.stringify({
-      id: 'local-member-fixture', venue_id: 990001, role: 'owner', display_name: 'Fixture',
+      id: 'local-member-fixture', venue_id: 990001, role, display_name: 'Fixture',
       venue_name: 'Fixture Room', auth_type: 'pin', pin_verified: true, sig: 'invalid-local-only',
       session_ts: now, expires_at: new Date(now + 864e5).toISOString(),
     }));
     localStorage.setItem('commander_subscription', JSON.stringify({ venue_id: 990001, tier: 'enterprise', status: 'active', created_at: new Date(now).toISOString() }));
     localStorage.setItem('commander_venue', JSON.stringify({ id: 990001, name: 'Fixture Room', timezone: 'America/Chicago' }));
-  });
+  }, role);
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
     const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
@@ -43,6 +43,30 @@ async function directoryFixture(context: BrowserContext, baseURL: string | undef
   });
   return queries;
 }
+
+test('a failed roster read shows Retry, recovers, and respects the staff role', async ({ page, context, baseURL }) => {
+  await directoryFixture(context, baseURL, 'cashier');
+  let mode = 'offline';
+  await page.route('**/api/commander/members?**', route => {
+    if (mode === 'offline') return route.abort('internetdisconnected');
+    if (mode === 'malformed') return route.fulfill({ json: { success: true, data: {} } });
+    return route.fallback();
+  });
+  await page.goto('/commander/members');
+  const retry = page.getByRole('button', { name: 'Try Again' });
+  await expect(retry).toBeVisible();
+  await expect(page.getByText('No Members Yet')).toHaveCount(0);
+  mode = 'malformed';
+  await retry.click();
+  await expect(page.getByText('Invalid Member Directory Response')).toBeVisible();
+  mode = 'ok';
+  await retry.click();
+  await expect(page.getByText('100 Total Members')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add Member', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'More Tools' }).click();
+  await expect(page.getByRole('button', { name: 'Import CSV' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeVisible();
+});
 
 // A sticky toolbar can make Playwright scroll a control further before the
 // actual tap. Compare the returned list with the position at that tap.
@@ -76,6 +100,10 @@ for (const width of [320, 390, 1440]) {
       await expect(heading).toHaveAttribute('aria-sort', 'ascending');
       await sort.click();
       await expect(heading).toHaveAttribute('aria-sort', 'descending');
+    }
+    if (width < 768) {
+      await page.getByLabel('Sort Order').selectOption('time:desc');
+      await expect.poll(() => new URLSearchParams(queries.at(-1)).get('sort')).toBe('time');
     }
     await active.selectOption('active');
     await expect.poll(() => new URLSearchParams(queries.at(-1)).get('status')).toBe('active');
@@ -229,6 +257,92 @@ test.describe('Member Profile Smarter.Poker Player Account Link/Unlink', () => {
 
     return { putPayloads };
   }
+
+  test('a failed cashier history retries using the member ID and a roster refresh preserves unsaved notes', async ({ page, context, baseURL }) => {
+    await memberLinkFixture(context, baseURL);
+    const queries: URLSearchParams[] = [];
+    let unavailable = true;
+    await page.route('**/cashier?**', route => {
+      queries.push(new URL(route.request().url()).searchParams);
+      return unavailable
+        ? route.fulfill({ status: 503, json: { success: false, error: 'History unavailable' } })
+        : route.fulfill({ json: { success: true, data: [{ id: 'fixture-receipt', type: 'membership', amount: 35, notes: 'Verified Receipt' }] } });
+    });
+    await page.goto(`/commander/members/${MEMBER_ID}`);
+    await page.getByRole('button', { name: 'Transactions', exact: true }).click();
+    await expect(page.getByText('No Cashier Transactions Found')).toHaveCount(0);
+    const retry = page.getByRole('button', { name: 'Try Again' });
+    await expect(retry).toBeVisible();
+    unavailable = false;
+    await retry.click();
+    await expect(page.getByText(/Verified Receipt/)).toBeVisible();
+    expect(queries.length).toBeGreaterThanOrEqual(2);
+    for (const query of queries) {
+      expect(query.get('member_id')).toBe(MEMBER_ID);
+      expect(query.has('player_name')).toBe(false);
+    }
+
+    await page.getByRole('button', { name: 'Notes', exact: true }).click();
+    const notes = page.locator('#member-staff-notes');
+    await notes.fill('Unsaved shift note');
+    const refresh = page.waitForResponse(response => response.url().includes('/responsible-gaming/check/'));
+    await page.evaluate(() => {
+      const channel = new BroadcastChannel('commander-sync');
+      channel.postMessage({ type: 'data-changed', entity: 'members', tabId: 'another-desk', ts: Date.now() });
+      channel.close();
+    });
+    await refresh;
+    await expect(notes).toHaveValue('Unsaved shift note');
+  });
+
+  test('a delayed link response cannot put the previous member back on screen after navigation', async ({ page, context, baseURL }) => {
+    await memberLinkFixture(context, baseURL);
+    const nextMember = '22222222-2222-4222-8222-222222222222';
+    let finishPut!: () => void;
+    const permitPut = new Promise<void>(resolve => { finishPut = resolve; });
+    await page.route(`**/members/${MEMBER_ID}`, async route => {
+      if (route.request().method() === 'PUT') await permitPut;
+      return route.fallback();
+    });
+    await page.route(`**/members/${nextMember}?**`, route => route.fulfill({ json: {
+      success: true, data: { member: { id: nextMember, venue_id: 990001, first_name: 'Riley', last_name: 'Second', notes: 'Only Riley' } },
+    } }));
+    await page.goto(`/commander/members/${MEMBER_ID}`);
+    const card = page.getByTestId('linked-player-account-card');
+    await card.getByRole('button', { name: 'Link Player Account' }).click();
+    await card.getByLabel('Search Smarter.Poker Player Accounts').fill('lucky');
+    const pending = page.waitForRequest(req => req.method() === 'PUT' && req.url().endsWith(MEMBER_ID));
+    await card.getByRole('button', { name: 'Link Account' }).click();
+    await pending;
+    try {
+      await page.evaluate(async path => {
+        const nav = (window as unknown as { next: { router: { push: (path: string) => Promise<boolean> } } }).next.router;
+        await nav.push(path);
+      }, `/commander/members/${nextMember}`);
+      await page.getByRole('button', { name: 'Notes', exact: true }).click();
+      await expect(page.locator('#member-staff-notes')).toHaveValue('Only Riley');
+      await page.evaluate(() => {
+        const channel = new BroadcastChannel('commander-sync');
+        channel.onmessage = event => {
+          if (event.data?.entity === 'members' && event.data.type === 'data-changed') {
+            document.documentElement.dataset.linkCallbackFinished = 'true';
+            channel.close();
+          }
+        };
+      });
+      const oldReads: string[] = [];
+      page.on('request', req => {
+        if (req.method() === 'GET' && new URL(req.url()).pathname.endsWith('/members/' + MEMBER_ID)) oldReads.push(req.url());
+      });
+      finishPut();
+      await expect(page.locator('html')).toHaveAttribute('data-link-callback-finished', 'true');
+      expect(oldReads).toEqual([]);
+      await expect(page.locator('#member-staff-notes')).toHaveValue('Only Riley');
+      await expect(page.getByText('Pat Player', { exact: true })).toHaveCount(0);
+    } finally {
+      finishPut();
+    }
+  });
 
   test('manager searches, links, and unlinks a Smarter.Poker player account without horizontal overflow', async ({ page, context, baseURL }) => {
     const { putPayloads } = await memberLinkFixture(context, baseURL, 'manager');
