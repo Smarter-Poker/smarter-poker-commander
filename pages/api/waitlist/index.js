@@ -380,23 +380,31 @@ export default async function handler(req, res) {
       if (!memberForPerks?.id && (member_id || effectivePlayerId)) {
         try {
           if (typeof member_id === 'string' && memberUuidRe.test(member_id.trim())) {
-            const { data: mRow } = await getSupabase()
+            const { data: mRow, error: mByIdErr } = await getSupabase()
               .from('commander_members')
               .select('id, venue_id, membership_tier, membership_status, membership_active, membership_expires, notes')
               .eq('id', member_id.trim())
               .eq('venue_id', venue_id)
               .maybeSingle();
-            if (mRow?.id) memberForPerks = mRow;
+            if (mByIdErr) {
+              console.warn('[waitlist] member_id perks lookup warning:', mByIdErr.message || mByIdErr);
+            } else if (mRow?.id) {
+              memberForPerks = mRow;
+            }
           }
           if (!memberForPerks?.id && typeof effectivePlayerId === 'string' && memberUuidRe.test(effectivePlayerId.trim())) {
-            const { data: mRow } = await getSupabase()
+            const { data: mRow, error: mByUserErr } = await getSupabase()
               .from('commander_members')
               .select('id, venue_id, membership_tier, membership_status, membership_active, membership_expires, notes')
               .eq('venue_id', venue_id)
               .eq('user_id', effectivePlayerId.trim())
               .limit(1)
               .maybeSingle();
-            if (mRow?.id) memberForPerks = mRow;
+            if (mByUserErr) {
+              console.warn('[waitlist] user_id perks lookup warning:', mByUserErr.message || mByUserErr);
+            } else if (mRow?.id) {
+              memberForPerks = mRow;
+            }
           }
         } catch { /* non-fatal: fall back to standard FIFO */ }
       }

@@ -483,6 +483,7 @@ describe('Rewards & Membership Plans Enhancement Suite v2 — API Route Security
           limit: () => b,
           maybeSingle: async () => {
             if (table === 'commander_venue_settings') return { data: { automation_paused: false }, error: null };
+            if (table === 'commander_venue_reward_rules') return { data: { enabled: true }, error: null };
             return { data: null, error: null };
           },
           then: (resolve) => Promise.resolve({ data: [], error: null }).then(resolve),

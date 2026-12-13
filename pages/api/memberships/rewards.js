@@ -98,8 +98,10 @@ export default async function handler(req, res) {
           .select('standard_label, gold_label, platinum_label, vip_label, tier5_label')
           .eq('venue_id', Number(venue_id));
         if (typeof ruleQuery.maybeSingle === 'function') {
-          const { data: ruleRow } = await ruleQuery.maybeSingle();
-          if (ruleRow && typeof ruleRow === 'object') {
+          const { data: ruleRow, error: ruleErr } = await ruleQuery.maybeSingle();
+          if (ruleErr) {
+            console.warn('[memberships/rewards] tier labels lookup warning:', ruleErr.message || ruleErr);
+          } else if (ruleRow && typeof ruleRow === 'object') {
             tierLabels = {
               Standard: ruleRow.standard_label || 'Standard',
               Gold: ruleRow.gold_label || 'Gold',

@@ -11,7 +11,7 @@
 import { hourlyRateComp, sessionRateComp, tournamentRateComp } from './compRateRules';
 import { fetchVenueBusinessContext, fetchVenueTimeZone } from './venueTimeZone';
 import { isAutomationPaused } from './automationPause';
-import { resolveEffectiveMemberPerks } from './rewardTierEvents';
+import { isActivePaidMembership, resolveEffectiveMemberPerks } from './rewardTierEvents';
 
 const empty = Object.freeze({ error: null, hourly: null, session: null });
 
@@ -125,15 +125,35 @@ export async function seatRateComps(client, session, minutes, { tableMeta = null
   const rows = Array.isArray(rates) ? rates : [];
   if (rows.length === 0) {
     if (!session.member_id) return empty;
-    // Rooms that rely on Auto Rake-Back (auto_comp_rate) with zero custom
-    // commander_comp_rates rows still apply the member's earned/paid tier multiplier.
+    // Rooms using Auto Rake-Back (auto_comp_rate) with zero custom comp rates
+    // still apply the member's earned/paid tier comp multiplier when either
+    // Earned Venue Rewards is enabled for the venue or the member holds an
+    // active, unexpired paid membership plan.
     try {
-      const perks = await resolveEffectiveMemberPerks(client, {
-        venueId: session.venue_id,
-        memberId: session.member_id,
-      });
-      if (perks.comp_multiplier > 1) {
-        return { ...empty, tierCompMultiplier: perks.comp_multiplier };
+      const [{ data: rewardRules, error: rrErr }, { data: memberRow, error: mrErr }] = await Promise.all([
+        client
+          .from('commander_venue_reward_rules')
+          .select('enabled')
+          .eq('venue_id', session.venue_id)
+          .maybeSingle(),
+        client
+          .from('commander_members')
+          .select('id, venue_id, membership_tier, membership_status, membership_active, membership_expires, notes')
+          .eq('id', session.member_id)
+          .eq('venue_id', session.venue_id)
+          .maybeSingle(),
+      ]);
+      if (rrErr) console.warn('[compRateEarning] auto-comp reward rules check warning:', rrErr.message || rrErr);
+      if (mrErr) console.warn('[compRateEarning] auto-comp member lookup warning:', mrErr.message || mrErr);
+      if (rewardRules?.enabled === true || isActivePaidMembership(memberRow)) {
+        const perks = await resolveEffectiveMemberPerks(client, {
+          venueId: session.venue_id,
+          memberId: session.member_id,
+          member: memberRow || null,
+        });
+        if (perks.comp_multiplier > 1) {
+          return { ...empty, tierCompMultiplier: perks.comp_multiplier };
+        }
       }
     } catch { /* non-fatal: fall back to 1x auto rake-back */ }
     return empty;

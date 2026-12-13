@@ -1336,65 +1336,64 @@ export default function MembershipKiosk() {
     </div>
   );
 
-  if (staffMissing) {
-    if (renewQuery) {
-      const cleanRenewVenue = /^[1-9]\d{0,15}$/.test(String(renewQuery.venueId || '')) ? renewQuery.venueId : '';
-      const matchedPlan = Array.isArray(publicRenewInfo?.membership_plans)
-        ? publicRenewInfo.membership_plans.find(
-            (p) => String(p.id) === String(renewQuery.planId) || String(p.tier) === String(renewQuery.planId)
-          ) || publicRenewInfo.membership_plans[0] || null
-        : null;
-      return (
-        <div data-player-kiosk="" data-kiosk-mode="renew_guide" lang={lang}>
-          <SEOHead title="Membership Renewal | Club Commander" description="Renew Your Poker Room Membership At The Lobby Kiosk Or Front Desk." noindex={true} />
-          <div className="kiosk-stage">
-            <section className="kiosk-flow kiosk-setup">
-              <QrCode className="w-10 h-10 text-[#F2F7FF]" aria-hidden="true" />
-              <h2 style={{ fontSize: 22, fontWeight: 800, color: '#F2F7FF', margin: 0 }}>
-                {publicRenewInfo?.venue?.name ? `${publicRenewInfo.venue.name} Membership Renewal` : 'Membership Self-Renewal'}
-              </h2>
-              {matchedPlan && (
-                <p style={{ fontSize: 15, fontWeight: 700, color: '#DCE8F5', margin: 0 }}>
-                  Selected Plan: {matchedPlan.name}
-                </p>
-              )}
-              <p style={{ fontSize: 15, color: '#BDD0E2', maxWidth: 420, margin: 0 }}>
-                Scan Your Club Member Card At The Room Lobby Kiosk Or Front Desk To Renew Your Membership And Confirm Auto-Renew.
-              </p>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center', marginTop: 8 }}>
-                {cleanRenewVenue && (
-                  <SatinButton
-                    variant="primary"
-                    onClick={() => router.push(`/commander/rewards/${encodeURIComponent(cleanRenewVenue)}`)}
-                    style={{ padding: '10px 22px', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}
-                  >
-                    Check My Rewards &amp; Status
-                  </SatinButton>
-                )}
-                <SatinButton
-                  variant="secondary"
-                  onClick={() => router.push('/commander/login')}
-                  style={{ padding: '10px 20px', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}
-                >
-                  Staff Kiosk Sign-In
-                </SatinButton>
-              </div>
-            </section>
-          </div>
-        </div>
-      );
-    }
+  if (staffMissing && renewQuery) {
+    const cleanRenewVenue = /^[1-9]\d{0,15}$/.test(String(renewQuery.venueId || '')) ? renewQuery.venueId : '';
+    const matchedPlan = Array.isArray(publicRenewInfo?.membership_plans)
+      ? publicRenewInfo.membership_plans.find(
+          (p) => String(p.id) === String(renewQuery.planId) || String(p.tier) === String(renewQuery.planId)
+        ) || publicRenewInfo.membership_plans[0] || null
+      : null;
     return (
-      <div data-player-kiosk="" data-kiosk-mode="setup" lang={lang}>
-        <SEOHead title="Commander - Kiosk" description="Club Commander Poker Room Kiosk." noindex={true} />
-        <div className="kiosk-stage"><section className="kiosk-flow kiosk-setup">
-        <h2 className="reference-title setup-exception">Kiosk Setup</h2>
-        <span style={{ fontSize: 20, fontWeight: 700 }}>Staff Sign-In Required</span>
-        <span style={{ fontSize: 15, color: '#BDD0E2', maxWidth: 360 }}>This Kiosk Must Be Started From A Signed-In Staff Session Before Players Can Check In.</span>
-        <SatinButton variant="primary" onClick={() => router.push('/commander/login')} style={{ padding: '10px 24px', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}>Go To Staff Sign-In</SatinButton></section></div>
+      <div data-player-kiosk="" data-kiosk-mode="renew_guide" lang={lang}>
+        <SEOHead title="Membership Renewal | Club Commander" description="Renew Your Poker Room Membership At The Lobby Kiosk Or Front Desk." noindex={true} />
+        <div className="kiosk-stage">
+          <section className="kiosk-flow kiosk-setup">
+            <QrCode className="w-10 h-10 text-[#F2F7FF]" aria-hidden="true" />
+            <h2 style={{ fontSize: 22, fontWeight: 800, color: '#F2F7FF', margin: 0 }}>
+              {publicRenewInfo?.venue?.name ? `${publicRenewInfo.venue.name} Membership Renewal` : 'Membership Self-Renewal'}
+            </h2>
+            {matchedPlan && (
+              <p style={{ fontSize: 15, fontWeight: 700, color: '#DCE8F5', margin: 0 }}>
+                Selected Plan: {matchedPlan.name}
+              </p>
+            )}
+            <p style={{ fontSize: 15, color: '#BDD0E2', maxWidth: 420, margin: 0 }}>
+              Scan Your Club Member Card At The Room Lobby Kiosk Or Front Desk To Renew Your Membership And Confirm Auto-Renew.
+            </p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center', marginTop: 8 }}>
+              {cleanRenewVenue && (
+                <SatinButton
+                  variant="primary"
+                  onClick={() => router.push(`/commander/rewards/${encodeURIComponent(cleanRenewVenue)}`)}
+                  style={{ padding: '10px 22px', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}
+                >
+                  Check My Rewards &amp; Status
+                </SatinButton>
+              )}
+              <SatinButton
+                variant="secondary"
+                onClick={() => router.push('/commander/login')}
+                style={{ padding: '10px 20px', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}
+              >
+                Staff Kiosk Sign-In
+              </SatinButton>
+            </div>
+          </section>
+        </div>
       </div>
     );
   }
+
+  if (staffMissing) return (
+    <div data-player-kiosk="" data-kiosk-mode="setup" lang={lang}>
+      <SEOHead title="Commander - Kiosk" description="Club Commander Poker Room Kiosk." noindex={true} />
+      <div className="kiosk-stage"><section className="kiosk-flow kiosk-setup">
+      <h2 className="reference-title setup-exception">Kiosk Setup</h2>
+      <span style={{ fontSize: 20, fontWeight: 700 }}>Staff Sign-In Required</span>
+      <span style={{ fontSize: 15, color: '#BDD0E2', maxWidth: 360 }}>This Kiosk Must Be Started From A Signed-In Staff Session Before Players Can Check In.</span>
+      <SatinButton variant="primary" onClick={() => router.push('/commander/login')} style={{ padding: '10px 24px', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}>Go To Staff Sign-In</SatinButton></section></div>
+    </div>
+  );
 
   if (loadError) return (
     <div data-player-kiosk="" style={{ minHeight: 'var(--commander-public-viewport, 100vh)', background: '#040D18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, color: '#F2F7FF' }}>
