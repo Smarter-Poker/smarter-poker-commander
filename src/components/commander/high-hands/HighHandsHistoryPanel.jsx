@@ -160,6 +160,9 @@ export default function HighHandsHistoryPanel({ ctx }) {
                   tableNumber: h.table_number,
                   prizeDescription: h.hand_description || h.notes || formatRankBadge(h.hand_rank) || 'High Hand',
                   venueName,
+                  verificationToken: h.verification_token || h.metadata?.verification_token || '',
+                  verificationUrl: h.verification_url || h.metadata?.verification_url || '',
+                  verificationQrDataUrl: h.verification_qr_data_url || '',
                 })}
                 className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1"
               >

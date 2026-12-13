@@ -142,9 +142,31 @@ export default async function handler(req, res) {
         .select()
         .maybeSingle();
       if (copyErr) throw copyErr;
+
+      let originalVoided = false;
+      const shouldVoidOriginal = Boolean(req.body?.void_original);
+      if (shouldVoidOriginal && ['queued', 'printing'].includes(String(job.status || '').toLowerCase())) {
+        const { data: voidedOrig, error: voidErr } = await getSupabase()
+          .from('commander_print_jobs')
+          .update({ status: 'voided' })
+          .eq('id', job.id)
+          .in('status', ['queued', 'printing'])
+          .select('id, status')
+          .maybeSingle();
+        if (voidErr) {
+          console.warn('[print-jobs/[id]] void original after reprint warning:', voidErr.message || voidErr);
+        } else if (voidedOrig) {
+          originalVoided = true;
+        }
+      }
+
       return res.status(201).json({
         success: true,
-        data: { job: copy, message: `${receipts.length} Receipt(s) Queued For Reprint.` }
+        data: {
+          job: copy,
+          original_voided: originalVoided,
+          message: `${receipts.length} Receipt(s) Queued For Reprint.`,
+        }
       });
     }
 

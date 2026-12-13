@@ -31,6 +31,7 @@ import { apiData, asArray, readJson, apiFailed, apiError } from '../../src/lib/c
 import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
 import { canDo } from '../../src/lib/commander/promotionRoles';
+import { isConcurrentModificationResponse, concurrentModificationMessage } from '../../src/lib/commander/optimisticConcurrencyClient';
 import {
   extractDualCustodyThreshold,
   isDualCustodyRequired,
@@ -55,39 +56,17 @@ import {
 export { evaluatePokerHand };
 
 const PanelLoadingFallback = () => (
-  <div className="py-10 flex justify-center">
-    <Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin" aria-hidden="true" />
-  </div>
+  <div className="py-10 flex justify-center"><Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin" aria-hidden="true" /></div>
 );
 
-const HighHandsLiveBoard = dynamic(
-  () => import('../../src/components/commander/high-hands/HighHandsLiveBoard'),
-  { ssr: false, loading: PanelLoadingFallback }
-);
-const HighHandsHistoryPanel = dynamic(
-  () => import('../../src/components/commander/high-hands/HighHandsHistoryPanel'),
-  { ssr: false, loading: PanelLoadingFallback }
-);
-const HighHandsPayoutModal = dynamic(
-  () => import('../../src/components/commander/high-hands/HighHandsPayoutModal'),
-  { ssr: false }
-);
-const JackpotPoolLedgerPanel = dynamic(
-  () => import('../../src/components/commander/promotions/JackpotPoolLedgerPanel'),
-  { ssr: false }
-);
-const PromoDualCustodyModal = dynamic(
-  () => import('../../src/components/commander/promotions/PromoDualCustodyModal'),
-  { ssr: false }
-);
-const FeltPhotoLightboxModal = dynamic(
-  () => import('../../src/components/commander/promotions/FeltPhotoLightboxModal'),
-  { ssr: false }
-);
-const PendingSyncBanner = dynamic(
-  () => import('../../src/components/commander/shared/PendingSyncBanner'),
-  { ssr: false }
-);
+const HighHandsLiveBoard = dynamic(() => import('../../src/components/commander/high-hands/HighHandsLiveBoard'), { ssr: false, loading: PanelLoadingFallback });
+const HighHandsHistoryPanel = dynamic(() => import('../../src/components/commander/high-hands/HighHandsHistoryPanel'), { ssr: false, loading: PanelLoadingFallback });
+const HighHandsPayoutModal = dynamic(() => import('../../src/components/commander/high-hands/HighHandsPayoutModal'), { ssr: false });
+const JackpotPoolLedgerPanel = dynamic(() => import('../../src/components/commander/promotions/JackpotPoolLedgerPanel'), { ssr: false });
+const PromoDualCustodyModal = dynamic(() => import('../../src/components/commander/promotions/PromoDualCustodyModal'), { ssr: false });
+const FeltPhotoLightboxModal = dynamic(() => import('../../src/components/commander/promotions/FeltPhotoLightboxModal'), { ssr: false });
+const PendingSyncBanner = dynamic(() => import('../../src/components/commander/shared/PendingSyncBanner'), { ssr: false });
+const AutomationPauseBanner = dynamic(() => import('../../src/components/commander/shared/AutomationPauseBanner'), { ssr: false });
 
 function w2gThresholdFor(when) {
   return minimumReportingAmount(when || new Date()).amount;
@@ -249,7 +228,7 @@ export default function HighHands() {
         if (res.ok && json?.success && member?.id) {
           const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';
           setForm((prev) => ({
-            ...prev, player_name: fullName, member_id: member.id, player_id: member.user_id || prev.player_id || null,
+            ...prev, player_name: fullName, member_id: member.id, player_id: member.user_id || null,
             selected_seat_number: null, selected_excluded: false, selected_unlinked: false,
           }));
           setShowForm(true); playScanTone('success');
@@ -562,10 +541,11 @@ export default function HighHands() {
       const closedAt = new Date().toISOString();
       const promoRes = await commanderFetch(`/api/commander/promotions/${activePromo.id}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ settings: { ...promoSettings, current_rollover: 0, last_period_closed_at: closedAt, period_started_at: closedAt } }),
+        body: JSON.stringify({ ...(activePromo.updated_at ? { expected_updated_at: activePromo.updated_at } : {}), settings: { ...promoSettings, current_rollover: 0, last_period_closed_at: closedAt, period_started_at: closedAt } }),
       });
       if (!promoRes.ok) {
-        setMessage({ type: 'error', text: extractError(await readJson(promoRes), 'Winner Paid, But Failed To Reset Period Cutoff') });
+        const pj = await readJson(promoRes);
+        setMessage({ type: 'error', text: isConcurrentModificationResponse(promoRes, pj) ? concurrentModificationMessage('High Hand Period') : extractError(pj, 'Winner Paid, But Failed To Reset Period Cutoff') });
         broadcastChange('settings'); fetchData(); return;
       }
       setMessage({ type: 'success', text: `Period Closed! Awarded $${awardAmount.toLocaleString()} To ${currentHigh.player_name || 'Winner'}.` });
@@ -584,9 +564,14 @@ export default function HighHands() {
         const closedAt = new Date().toISOString();
         const promoRes = await commanderFetch(`/api/commander/promotions/${activePromo.id}`, {
           method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ settings: { ...promoSettings, current_rollover: 0, last_period_closed_at: closedAt, period_started_at: closedAt } }),
+          body: JSON.stringify({ ...(activePromo.updated_at ? { expected_updated_at: activePromo.updated_at } : {}), settings: { ...promoSettings, current_rollover: 0, last_period_closed_at: closedAt, period_started_at: closedAt } }),
         });
-        if (!promoRes.ok) { setMessage({ type: 'error', text: extractError(await readJson(promoRes), 'Failed To Close Period') }); return; }
+        if (!promoRes.ok) {
+          const pj = await readJson(promoRes);
+          setMessage({ type: 'error', text: isConcurrentModificationResponse(promoRes, pj) ? concurrentModificationMessage('High Hand Period') : extractError(pj, 'Failed To Close Period') });
+          if (isConcurrentModificationResponse(promoRes, pj)) fetchData();
+          return;
+        }
         setMessage({ type: 'success', text: 'Period Closed. No Second Payout Was Made.' });
         broadcastChange('settings'); fetchData();
       } catch (err) { setMessage({ type: 'error', text: err?.message || 'Failed To Close Period' }); }
@@ -609,10 +594,14 @@ export default function HighHands() {
     try {
       const res = await commanderFetch(`/api/commander/promotions/${activePromo.id}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ settings: { ...promoSettings, current_rollover: nextRollover, last_rollover_at: new Date().toISOString() } }),
+        body: JSON.stringify({ ...(activePromo.updated_at ? { expected_updated_at: activePromo.updated_at } : {}), settings: { ...promoSettings, current_rollover: nextRollover, last_rollover_at: new Date().toISOString() } }),
       });
       const json = await readJson(res);
-      if (!res.ok) { setMessage({ type: 'error', text: extractError(json, `Rollover Failed (${res.status})`) }); return; }
+      if (!res.ok) {
+        setMessage({ type: 'error', text: isConcurrentModificationResponse(res, json) ? concurrentModificationMessage('High Hand Period') : extractError(json, `Rollover Failed (${res.status})`) });
+        if (isConcurrentModificationResponse(res, json)) fetchData();
+        return;
+      }
       setMessage({ type: 'success', text: `Prize Rolled Over! New Pool: $${(basePrize + nextRollover).toLocaleString()}` });
       broadcastChange('settings'); fetchData();
     } catch (err) { setMessage({ type: 'error', text: err?.message || 'Failed To Rollover Prize' }); }
@@ -678,6 +667,7 @@ export default function HighHands() {
       <SEOHead title="Commander - High Hands" description="Club Commander Poker Room Management Tool." noindex={true} />
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar title="High Hands" summary="Record A Hand, Verify It, And Review The Current Period Before Paying A Winner." status={`${todayHands.length} Today`} className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5">
+          {venueId && <AutomationPauseBanner venueId={venueId} staff={staffRole} onNotify={setMessage} />}
           <a href="/commander/displays/promotions?preview=1&screen=high_hand" aria-label="Preview High Hand Display" target="_blank" rel="noopener noreferrer" className="px-3 min-h-[44px] rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-sm font-medium flex items-center gap-1.5 hover:text-white ml-auto">
             <Tv className="w-4 h-4 text-[#F2F7FF]" /><span className="hidden sm:inline">TV Display</span>
           </a>

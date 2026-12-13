@@ -11,6 +11,7 @@
  */
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
@@ -30,6 +31,12 @@ import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } f
 import { yearOfKey } from '../../../src/lib/commander/businessDate';
 import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
 import { stripW2gInternalTags } from '../../../src/lib/commander/irsEfileExport';
+import { canDo } from '../../../src/lib/commander/promotionRoles';
+
+const W2gFilingQueuePanel = dynamic(
+  () => import('../../../src/components/commander/promotions/W2gFilingQueuePanel'),
+  { ssr: false }
+);
 
 const EVENT_TYPE_OPTIONS = [
   { value: 'tournament_win', label: 'Tournament Win' },
@@ -1279,6 +1286,15 @@ export default function TaxCompliance() {
             <strong className="text-[#F2F7FF]">Review Before Filing.</strong> Commander Prepares Worksheets And Forms. Confirm The Applicable Tax-Year Reporting Threshold, Withholding, And Filing Requirements With Your Tax Adviser And The{' '}
             <a href="https://www.irs.gov/instructions/iw2g" target="_blank" rel="noopener noreferrer" className="text-[#F2F7FF] underline">IRS Form W-2G Instructions</a>.
           </div>
+
+          {staff?.venue_id && canDo(staff, 'report.tax') && (
+            <W2gFilingQueuePanel
+              venueId={staff.venue_id}
+              year={year || currentYear}
+              staff={staff}
+              title="IRS W-2G Batch Filing Queue"
+            />
+          )}
 
           {loading ? (
             <div className="text-center py-16"><Loader2 className="w-7 h-7 text-[#F2F7FF] animate-spin mx-auto" /></div>

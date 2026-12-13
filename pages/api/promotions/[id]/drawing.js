@@ -29,6 +29,7 @@ import {
   refuseIneligiblePromoPlayer,
   getIneligibleDrawingEntryKeys,
 } from '../../../../src/lib/commander/promotionCompliance';
+import { createSignedReceiptVerification } from '../../../../src/lib/commander/receiptVerification';
 
 let _supabase = null;
 function getSupabase() {
@@ -52,10 +53,24 @@ function view(promo, drawing) {
     // Each draw says whether its dispute record re-derives the same winner
     // and matches its receipt; a draw made before records has none.
     draws: drawing.draws.map((d) => {
-      if (!d?.record) return { ...d, record_check: { present: false } };
-      if (!Array.isArray(d.record.entrants)) return { ...d, record_check: { present: true, trimmed: true } };
+      const signed = (!d?.verification_token && (d?.award_id || promo?.id))
+        ? createSignedReceiptVerification({
+          k: 'drawing',
+          id: d.award_id || promo.id,
+          v: promo.venue_id,
+          amount: Math.max(0, Number(d.prize_value ?? promo.prize_value) || 0),
+        })
+        : null;
+      const verifyFields = d?.verification_token
+        ? {
+          verification_token: d.verification_token,
+          verification_url: d.verification_url || null,
+        }
+        : (signed ? { verification_token: signed.token, verification_url: signed.url } : {});
+      if (!d?.record) return { ...d, ...verifyFields, record_check: { present: false } };
+      if (!Array.isArray(d.record.entrants)) return { ...d, ...verifyFields, record_check: { present: true, trimmed: true } };
       const check = verifyDrawingRecord(d.record);
-      return { ...d, record_check: { present: true, ok: check.ok, receipt_ok: check.receiptOk, winner_matches: check.winnerKey === d?.winner?.key } };
+      return { ...d, ...verifyFields, record_check: { present: true, ok: check.ok, receipt_ok: check.receiptOk, winner_matches: check.winnerKey === d?.winner?.key } };
     }),
     hours_per_ticket: drawing.hours_per_ticket,
     exclude_previous_winners: drawing.exclude_previous_winners,
@@ -344,7 +359,20 @@ async function applyAction(promo, action, body, staff, res) {
       lastDraw: record,
       message: `Winner: ${pick.entry.player_name}`,
       after: async () => {
-        if (!(prize > 0)) return;
+        if (!(prize > 0)) {
+          const promoVerification = createSignedReceiptVerification({
+            k: 'drawing',
+            id: promo.id,
+            v: promo.venue_id,
+            amount: 0,
+          });
+          if (promoVerification) {
+            record.verification_token = promoVerification.token;
+            record.verification_url = promoVerification.url;
+            record.verification_qr_data_url = promoVerification.verification_qr_data_url;
+          }
+          return;
+        }
         let resolvedPlayerId = null;
         if (pick.entry.member_id) {
           const { data: winnerMember, error: memberErr } = await getSupabase()
@@ -385,11 +413,30 @@ async function applyAction(promo, action, body, staff, res) {
           return;
         }
         record.award_id = award?.id || null;
+        const drawVerification = record.award_id
+          ? createSignedReceiptVerification({
+            k: 'drawing',
+            id: record.award_id,
+            v: promo.venue_id,
+            amount: Math.round(prize),
+          })
+          : null;
+        if (drawVerification) {
+          record.verification_token = drawVerification.token;
+          record.verification_url = drawVerification.url;
+          record.verification_qr_data_url = drawVerification.verification_qr_data_url;
+        }
         for (let linkAttempt = 0; linkAttempt < 4; linkAttempt++) {
           const { data: fresh } = await loadPromo(promo.id);
           if (!fresh) break;
           const d = emptyDrawing(fresh.settings);
-          d.draws = d.draws.map((x) => (x.id === drawId ? { ...x, award_id: record.award_id } : x));
+          d.draws = d.draws.map((x) => (x.id === drawId
+            ? {
+              ...x,
+              award_id: record.award_id,
+              ...(drawVerification ? { verification_token: drawVerification.token, verification_url: drawVerification.url } : {}),
+            }
+            : x));
           if (await saveDrawing(fresh, d)) break;
         }
         await recomputePromotionTotals(getSupabase(), promo.id, 'promotions/[id]/drawing', promo.venue_id);

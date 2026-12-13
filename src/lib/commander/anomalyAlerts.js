@@ -997,6 +997,7 @@ export function detectUnifiedAnomalies({
   for (const row of safeJackpotLedger) {
     const entryType = String(row.entry_type || '').trim().toLowerCase();
     if (entryType !== 'adjustment' && entryType !== 'adjust') continue;
+    if (/^\[(TRANSFER_TO|TRANSFER_ROLLBACK):/i.test(String(row.notes || '').trim())) continue;
     const rawCents = row.amount_cents !== undefined && row.amount_cents !== null
       ? Math.round(Number(row.amount_cents))
       : Math.round((Number(row.amount) || 0) * 100);
@@ -1172,6 +1173,19 @@ export function detectUnifiedAnomalies({
   }
 
   // ── 12. Comp Print-Then-Void Pattern (same staff issuing/redeeming & voiding 2+ comps within 15 min in 24h) ──
+  const UUID_LIKE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const resolveCompActorKey = (row) => {
+    const raw = row.processed_by || row.authorized_by || row.staff_name || row.actor_name;
+    const text = String(raw || '').trim();
+    return text || 'Unknown Staff';
+  };
+  const resolveCompActorLabel = (row) => {
+    const candidates = [row.staff_name, row.actor_name, row.authorized_by, row.processed_by]
+      .map((v) => String(v || '').trim())
+      .filter(Boolean);
+    const nonUuid = candidates.find((c) => !UUID_LIKE_RE.test(c));
+    return nonUuid || candidates[0] || 'Unknown Staff';
+  };
   const compOriginals = [];
   const compOriginalsById = new Map();
   const compVoidRows = [];
@@ -1181,7 +1195,8 @@ export function detectUnifiedAnomalies({
     const ts = row.created_at || null;
     const ms = parseMs(ts, NaN);
     if (!Number.isFinite(ms)) continue;
-    const actor = resolveActor(row);
+    const actor = resolveCompActorKey(row);
+    const actorLabel = resolveCompActorLabel(row);
     const amt = roundMoney(Math.abs(Number(row.amount) || 0));
     const uid = row.id !== undefined && row.id !== null ? String(row.id) : `comp-idx-${idx}`;
     if (typeText === 'void') {
@@ -1190,6 +1205,7 @@ export function detectUnifiedAnomalies({
         ms,
         iso: ts,
         actor,
+        actorLabel,
         amount: amt,
         memberId: row.member_id !== undefined && row.member_id !== null ? String(row.member_id) : null,
         notes: String(row.notes || ''),
@@ -1200,6 +1216,7 @@ export function detectUnifiedAnomalies({
         ms,
         iso: ts,
         actor,
+        actorLabel,
         amount: amt,
         memberId: row.member_id !== undefined && row.member_id !== null ? String(row.member_id) : null,
         type: typeText || 'award',
@@ -1247,8 +1264,17 @@ export function detectUnifiedAnomalies({
 
     if (!matchedOrig) continue;
     consumedCompOriginalUids.add(matchedOrig.uid);
-    if (!printThenVoidByActor.has(v.actor)) printThenVoidByActor.set(v.actor, []);
-    printThenVoidByActor.get(v.actor).push({
+    const displayLabel = (!UUID_LIKE_RE.test(v.actorLabel) && v.actorLabel !== 'Unknown Staff')
+      ? v.actorLabel
+      : (!UUID_LIKE_RE.test(matchedOrig.actorLabel) && matchedOrig.actorLabel !== 'Unknown Staff'
+        ? matchedOrig.actorLabel
+        : v.actorLabel);
+    if (!printThenVoidByActor.has(v.actor)) {
+      printThenVoidByActor.set(v.actor, { label: displayLabel, pairs: [] });
+    } else if (UUID_LIKE_RE.test(printThenVoidByActor.get(v.actor).label) && !UUID_LIKE_RE.test(displayLabel)) {
+      printThenVoidByActor.get(v.actor).label = displayLabel;
+    }
+    printThenVoidByActor.get(v.actor).pairs.push({
       ms: v.ms,
       iso: v.iso,
       amount: Math.max(matchedOrig.amount, v.amount),
@@ -1256,8 +1282,9 @@ export function detectUnifiedAnomalies({
     });
   }
 
-  for (const [actor, pairs] of printThenVoidByActor.entries()) {
-    const sortedPairs = [...pairs].sort((a, b) => a.ms - b.ms);
+  for (const [actorKey, entry] of printThenVoidByActor.entries()) {
+    const actorDisplay = entry.label || actorKey;
+    const sortedPairs = [...entry.pairs].sort((a, b) => a.ms - b.ms);
     let bestCount = 0;
     let bestTotal = 0;
     let bestLatestIso = fallbackDetectedAt;
@@ -1278,16 +1305,17 @@ export function detectUnifiedAnomalies({
     if (bestCount >= COMP_PRINT_THEN_VOID_COUNT_HIGH) {
       const isCritical = bestCount >= 3 || bestTotal >= 200;
       anomalies.push({
-        id: `comp_print_then_void:${actor}`,
+        id: `comp_print_then_void:${actorKey}`,
         alert_key: 'comp_print_then_void',
         severity: isCritical ? 'critical' : 'warning',
         category: 'comp_print_then_void',
         title: 'Comp Print-Then-Void Pattern',
-        detail: `${actor} Issued Or Redeemed And Voided ${bestCount} Comps Within 15 Minutes In 24 Hours Totaling ${formatUsd(bestTotal)}.`,
+        detail: `${actorDisplay} Issued Or Redeemed And Voided ${bestCount} Comps Within 15 Minutes In 24 Hours Totaling ${formatUsd(bestTotal)}.`,
         recommended_action: 'Audit Voided Comp Vouchers, Point-Of-Sale Receipts, And Staff Comp Permissions',
         detected_at: bestLatestIso,
         metrics: {
-          actor,
+          actor: actorDisplay,
+          actor_id: actorKey,
           count_24h: bestCount,
           total_usd: bestTotal,
           window_minutes: 15,
