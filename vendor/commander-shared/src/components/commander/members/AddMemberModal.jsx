@@ -261,6 +261,8 @@ export default function AddMemberModal({
         setFlatbedSidesScanned({ front: false, back: false });
     }, []);
 
+    const mountedRef = useRef(true);
+
     useEffect(() => {
         return () => {
             pendingIdImagesRef.current = null;
@@ -272,12 +274,59 @@ export default function AddMemberModal({
         setError('');
     };
 
+    const stopCamera = useCallback(() => {
+        if (streamRef.current) {
+            streamRef.current.getTracks().forEach(t => t.stop());
+            streamRef.current = null;
+        }
+        if (videoRef.current) {
+            videoRef.current.srcObject = null;
+        }
+        setShowCamera(false);
+    }, []);
+
+    // Stop active camera tracks cleanly on unmount so hardware camera LED never stays active.
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            if (streamRef.current) {
+                streamRef.current.getTracks().forEach(t => t.stop());
+                streamRef.current = null;
+            }
+            if (videoRef.current) {
+                videoRef.current.srcObject = null;
+            }
+        };
+    }, []);
+
+    // Bind MediaStream to <video> after showCamera mounts the element (fixes mount race).
+    useEffect(() => {
+        if (!showCamera) return;
+        const video = videoRef.current;
+        const stream = streamRef.current;
+        if (video && stream && video.srcObject !== stream) {
+            video.srcObject = stream;
+            if (typeof video.play === 'function') {
+                video.play().catch(() => {});
+            }
+        }
+    }, [showCamera]);
+
     // Camera for ID scanning / photo capture
     const startCamera = useCallback(async () => {
         try {
+            if (streamRef.current) {
+                streamRef.current.getTracks().forEach(t => t.stop());
+                streamRef.current = null;
+            }
             const stream = await navigator.mediaDevices.getUserMedia({
                 video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
             });
+            if (!mountedRef.current) {
+                stream.getTracks().forEach(t => t.stop());
+                return;
+            }
             streamRef.current = stream;
             if (videoRef.current) {
                 videoRef.current.srcObject = stream;
@@ -285,28 +334,25 @@ export default function AddMemberModal({
             setShowCamera(true);
         } catch (err) {
             console.warn('Camera error:', err);
-            setError('Camera Access Denied. Please Enter Information Manually.');
+            if (mountedRef.current) {
+                setError('Camera Access Denied. Please Enter Information Manually.');
+            }
         }
     }, []);
 
     const capturePhoto = useCallback(() => {
-        if (!videoRef.current) return;
+        const video = videoRef.current;
+        if (!video || !video.videoWidth || !video.videoHeight) return;
         const canvas = document.createElement('canvas');
-        canvas.width = videoRef.current.videoWidth;
-        canvas.height = videoRef.current.videoHeight;
-        canvas.getContext('2d').drawImage(videoRef.current, 0, 0);
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        canvas.getContext('2d').drawImage(video, 0, 0);
         const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+        canvas.width = 0;
+        canvas.height = 0;
         updateForm('photo_url', dataUrl);
         stopCamera();
-    }, []);
-
-    const stopCamera = useCallback(() => {
-        if (streamRef.current) {
-            streamRef.current.getTracks().forEach(t => t.stop());
-            streamRef.current = null;
-        }
-        setShowCamera(false);
-    }, []);
+    }, [stopCamera]);
 
     // ── ID capture ──────────────────────────────────────────────────────────
     // Two paths, one parser. A tablet camera reads the PDF417 barcode on the
@@ -327,9 +373,20 @@ export default function AddMemberModal({
         return true;
     }, []);
 
-    const applyIdFields = useCallback((fields, meta, source, idImages = null, portraitPhotoUrl = null) => {
+    const applyIdFields = useCallback((fields, meta, source, idImages = null, optionsOrPortrait = null) => {
+        const options = isPlainObject(optionsOrPortrait)
+            ? optionsOrPortrait
+            : { portraitPhotoUrl: optionsOrPortrait };
         const attachedNow = attachPendingIdImages(idImages);
-        const validPortrait = typeof portraitPhotoUrl === 'string' && portraitPhotoUrl.trim() ? portraitPhotoUrl.trim() : '';
+        const rawPortrait = options.portraitPhotoUrl;
+        const validPortrait = typeof rawPortrait === 'string' && rawPortrait.trim() ? rawPortrait.trim() : '';
+        const authoritativeBarcode = Boolean(options.isBarcode);
+        const scannedSide = options.flatbedSide || null;
+
+        if (scannedSide === 'front' || scannedSide === 'back') {
+            setFlatbedSidesScanned((prev) => ({ ...prev, [scannedSide]: true }));
+        }
+
         const incomingEntries = fields && typeof fields === 'object'
             ? Object.entries(fields).filter(([key, val]) => (key in EMPTY_FORM) && val !== '' && val !== null && val !== undefined)
             : [];
@@ -353,7 +410,10 @@ export default function AddMemberModal({
                 if (!(key in next)) continue;
                 const current = String(next[key] || '').trim();
                 const untouched = !current || current === FIELD_DEFAULTS[key];
-                if (untouched) next[key] = value;
+                // Upgrade OCR fields with authoritative AAMVA barcode values (especially id_number)
+                if (untouched || (authoritativeBarcode && (key === 'id_number' || key === 'date_of_birth' || key === 'id_expiry' || key === 'id_state'))) {
+                    next[key] = value;
+                }
             }
             if (validPortrait && !String(next.photo_url || '').trim()) {
                 next.photo_url = validPortrait;
@@ -365,8 +425,11 @@ export default function AddMemberModal({
         for (const [key] of incomingEntries) {
             const current = String(currentForm[key] || '').trim();
             const untouched = !current || current === FIELD_DEFAULTS[key];
-            if (untouched) populatedCount += 1;
-            else keptCount += 1;
+            if (untouched || (authoritativeBarcode && (key === 'id_number' || key === 'date_of_birth' || key === 'id_expiry' || key === 'id_state'))) {
+                populatedCount += 1;
+            } else {
+                keptCount += 1;
+            }
         }
         setIdSource(source);
         setError('');
@@ -405,7 +468,7 @@ export default function AddMemberModal({
             setIdNotice({ tone: 'warn', text: 'That Scan Could Not Be Read As An ID.' });
             return false;
         }
-        applyIdFields(record.fields, record.meta, 'scanner');
+        applyIdFields(record.fields, record.meta, 'scanner', null, { isBarcode: true, flatbedSide: 'back' });
         return true;
     }, [applyIdFields]);
 
@@ -462,7 +525,11 @@ export default function AddMemberModal({
                 initialIdData.meta || {},
                 initialIdData.source || 'scanner',
                 initialIdData.idImages || null,
-                initialIdData.portraitPhotoUrl || null,
+                {
+                    portraitPhotoUrl: initialIdData.portraitPhotoUrl || null,
+                    flatbedSide: initialIdData.flatbedSide || null,
+                    isBarcode: initialIdData.flatbedSide === 'back' || Boolean(initialIdData.isBarcode),
+                },
             );
         }
     }, [isOpen, initialIdData, initialOpenScanner, applyIdFields, clearPendingIdImages]);
@@ -588,7 +655,8 @@ export default function AddMemberModal({
             }
             let flatbedImages = null;
             let flatbedPortraitUrl = null;
-            const sideKey = (decoded.via === 'face' || decoded.mode === 'face') ? 'front' : 'back';
+            const isFace = decoded.via === 'face' || decoded.mode === 'face';
+            const sideKey = isFace ? 'front' : 'back';
             if (rgbaSnapshot && frame.width > 0 && frame.height > 0) {
                 const rendered = renderM280FrameToCanvases(
                     rgbaSnapshot,
@@ -613,8 +681,11 @@ export default function AddMemberModal({
                     }
                 }
             }
-            setFlatbedSidesScanned((prev) => ({ ...prev, [sideKey]: true }));
-            applyIdFields(decoded.fields, decoded.meta || {}, 'scanner', flatbedImages, flatbedPortraitUrl);
+            applyIdFields(decoded.fields, decoded.meta || {}, 'scanner', flatbedImages, {
+                portraitPhotoUrl: flatbedPortraitUrl,
+                flatbedSide: sideKey,
+                isBarcode: !isFace,
+            });
         } finally {
             flatbedDecodingRef.current = false;
             setFlatbedDecoding(false);
@@ -1608,7 +1679,16 @@ export default function AddMemberModal({
             <IdCaptureModal
                 isOpen={showIdCapture}
                 onClose={() => setShowIdCapture(false)}
-                onComplete={({ fields, meta, source, idImages, portraitPhotoUrl }) => applyIdFields(fields, meta, source, idImages, portraitPhotoUrl)}
+                onComplete={({ fields, meta, source, idImages, portraitPhotoUrl }) => applyIdFields(
+                    fields,
+                    meta,
+                    source,
+                    idImages,
+                    {
+                        portraitPhotoUrl: portraitPhotoUrl || null,
+                        isBarcode: Boolean(fields && Object.keys(fields).length > 0 && meta?.source !== 'face'),
+                    },
+                )}
                 onUseHardwareScanner={() => setWedgeOpen(true)}
             />
         </div>

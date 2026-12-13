@@ -17,10 +17,14 @@ import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/r
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { formatBirthMonthYear, resolveProfileFullName } from '../../../src/lib/commander/clubAccountLink';
+import {
+  formatBirthMonthYear,
+  resolveProfileFullName,
+  normalizeHubAvatarUrl,
+} from '../../../src/lib/commander/clubAccountLink';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PROFILE_SELECT = 'id, username, display_name, full_name, first_name, last_name, avatar_url, birthday, birth_year';
+const PROFILE_SELECT = 'id, username, display_name, full_name, first_name, last_name, avatar_url, birthday, birth_year, is_horse';
 
 let _supabase = null;
 function getSupabase() {
@@ -37,7 +41,8 @@ function escapeIlike(val) {
 }
 
 function profileRank(profile, queryLower) {
-  const fields = [profile.full_name, profile.display_name, profile.username]
+  const firstLast = [profile.first_name, profile.last_name].filter(Boolean).join(' ');
+  const fields = [profile.full_name, firstLast, profile.display_name, profile.username]
     .filter(Boolean)
     .map((v) => String(v).toLowerCase());
   if (fields.some((f) => f === queryLower)) return 0;
@@ -91,31 +96,48 @@ export default async function handler(req, res) {
         .from('profiles')
         .select(PROFILE_SELECT)
         .eq('id', q)
+        .or('is_horse.is.null,is_horse.eq.false')
         .limit(1);
       if (error) {
         console.warn('[members/profiles-search] exact id lookup failed:', error.message || error);
         return res.status(500).json({ success: false, error: 'Player Account Search Failed' });
       }
       for (const row of data || []) {
-        if (row?.id) byId.set(String(row.id), row);
+        if (row?.id && row?.is_horse !== true) byId.set(String(row.id), row);
       }
     } else {
       const pattern = `%${escapeIlike(q)}%`;
-      const [byUsername, byDisplay, byFull] = await Promise.all([
-        sb.from('profiles').select(PROFILE_SELECT).ilike('username', pattern).limit(limitNum),
-        sb.from('profiles').select(PROFILE_SELECT).ilike('display_name', pattern).limit(limitNum),
-        sb.from('profiles').select(PROFILE_SELECT).ilike('full_name', pattern).limit(limitNum),
-      ]);
+      const tokens = q.split(/\s+/).filter(Boolean);
+      const queries = [
+        sb.from('profiles').select(PROFILE_SELECT).ilike('username', pattern).or('is_horse.is.null,is_horse.eq.false').limit(limitNum),
+        sb.from('profiles').select(PROFILE_SELECT).ilike('display_name', pattern).or('is_horse.is.null,is_horse.eq.false').limit(limitNum),
+        sb.from('profiles').select(PROFILE_SELECT).ilike('full_name', pattern).or('is_horse.is.null,is_horse.eq.false').limit(limitNum),
+        sb.from('profiles').select(PROFILE_SELECT).ilike('first_name', pattern).or('is_horse.is.null,is_horse.eq.false').limit(limitNum),
+        sb.from('profiles').select(PROFILE_SELECT).ilike('last_name', pattern).or('is_horse.is.null,is_horse.eq.false').limit(limitNum),
+      ];
+      if (tokens.length >= 2) {
+        const firstPattern = `%${escapeIlike(tokens[0])}%`;
+        const lastPattern = `%${escapeIlike(tokens.slice(1).join(' '))}%`;
+        queries.push(
+          sb.from('profiles')
+            .select(PROFILE_SELECT)
+            .ilike('first_name', firstPattern)
+            .ilike('last_name', lastPattern)
+            .or('is_horse.is.null,is_horse.eq.false')
+            .limit(limitNum),
+        );
+      }
 
-      const queryErr = byUsername.error || byDisplay.error || byFull.error;
+      const results = await Promise.all(queries);
+      const queryErr = results.find((r) => r?.error)?.error || null;
       if (queryErr) {
         console.warn('[members/profiles-search] profile search failed:', queryErr.message || queryErr);
         return res.status(500).json({ success: false, error: 'Player Account Search Failed' });
       }
 
-      for (const list of [byUsername.data, byDisplay.data, byFull.data]) {
-        for (const row of list || []) {
-          if (row?.id && !byId.has(String(row.id))) {
+      for (const resItem of results) {
+        for (const row of resItem?.data || []) {
+          if (row?.id && row?.is_horse !== true && !byId.has(String(row.id))) {
             byId.set(String(row.id), row);
           }
         }
@@ -195,7 +217,7 @@ export default async function handler(req, res) {
         display_name: p.display_name || null,
         full_name: p.full_name || null,
         display_full_name: resolveProfileFullName(p),
-        avatar_url: p.avatar_url || null,
+        avatar_url: normalizeHubAvatarUrl(p.avatar_url),
         birth_month_year: formatBirthMonthYear(dobSource, p.birth_year),
         linked_member: linkedByUserId.get(String(p.id)) || null,
       };
