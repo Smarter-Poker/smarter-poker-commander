@@ -295,10 +295,10 @@ describe('1. Member Card Thermal Printer QR Rendering & Print Templates', () => 
       },
       { venueName: 'Club JAQK', format: '80mm' }
     );
-    expect(html80).toContain('size: 76mm 51mm');
+    expect(html80).toContain('size: 62mm 48mm');
     expect(html80).toContain('width: 100vw; height: 100vh');
     expect(html80).toContain('grid-template-columns: 1fr auto 1fr');
-    expect(html80).toContain('width: 57vh; height: 57vh');
+    expect(html80).toContain('width: 52vh; height: 52vh');
     expect(html80).toContain('font-size: 10.5vw');
     expect(html80).toContain('font-size: 8.2vw');
     expect(html80).toContain('data:image/svg+xml');
@@ -320,7 +320,7 @@ describe('1. Member Card Thermal Printer QR Rendering & Print Templates', () => 
     );
     expect(htmlCr80).toContain('size: 86mm 54mm');
     expect(htmlCr80).toContain('width: 100vw; height: 100vh');
-    expect(htmlCr80).toContain('width: 57vh; height: 57vh');
+    expect(htmlCr80).toContain('width: 52vh; height: 52vh');
     expect(htmlCr80).toContain('data:image/svg+xml');
   });
 

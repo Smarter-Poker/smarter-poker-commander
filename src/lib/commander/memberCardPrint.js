@@ -93,9 +93,9 @@ function pickClubFontVw(lines) {
 
 function pickTierFontVw(tier) {
   const len = String(tier || '').trim().length;
-  if (len <= 6) return '5.0vw';
-  if (len <= 9) return '4.0vw';
-  return '3.3vw';
+  if (len <= 6) return '4.8vw';
+  if (len <= 9) return '3.8vw';
+  return '3.2vw';
 }
 
 function pickIdFontVw(id) {
@@ -130,9 +130,10 @@ function buildInlineQrBlock(qrPayload) {
  * Strictly encodes `getMemberCardQrPayload(member)` (`qr_code` or `member_number`)
  * and returns null if neither exists (NEVER encodes `member.id` UUID).
  *
- * Layout (Option 3 — Enlarged Centered-QR Hero):
- *   - 100vw x 100vh landscape page so adhesive sticker printers fill 100% of
- *     the label edge-to-edge with zero empty right-side margin.
+ * Layout (Option 3 — Enlarged Centered-QR Hero, 62mm x 48mm Brother QL-820NWB):
+ *   - 100vw x 100vh landscape page locked to `62mm 48mm` (matches Brother
+ *     QL-820NWB 62mm continuous DK-2205 tape width x 48mm auto-cut height with
+ *     3.2mm/2mm hardware-safe margins so zero ink clips at 100% scale).
  *   - Giant full-width member name across the top.
  *   - Middle row: bold stacked club name (left) | large centered QR with tight
  *     quietZone: 1 (center) | heavy bordered tier badge (right).
@@ -154,7 +155,7 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
   if (!qrPayload) return null;
 
   const format = options.format === 'cr80' ? 'cr80' : '80mm';
-  const pageSize = format === 'cr80' ? '86mm 54mm' : '76mm 51mm';
+  const pageSize = format === 'cr80' ? '86mm 54mm' : '62mm 48mm';
   const venueName = options.venueName || member.venue_name || member.venue?.name || 'Club Commander';
   const rawName =
     member.member_name ||
@@ -182,16 +183,16 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
   @page { margin: 0; size: ${pageSize}; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { width: 100%; height: 100%; margin: 0; padding: 0; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; overflow: hidden; }
-  .card { width: 100vw; height: 100vh; padding: 1.5mm 2.2mm; display: flex; flex-direction: column; justify-content: space-between; text-align: center; background: #fff; color: #000; overflow: hidden; }
-  .top-name { font-size: ${nameSize}; font-weight: 900; text-transform: uppercase; line-height: 0.96; letter-spacing: 0.2px; border-bottom: 2.5px solid #000; padding-bottom: 1.2mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .mid-row { flex: 1; min-height: 0; width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center; gap: 1.5mm; padding: 1mm 0; }
+  .card { width: 100vw; height: 100vh; padding: 3.2mm 2mm; display: flex; flex-direction: column; justify-content: space-between; text-align: center; background: #fff; color: #000; overflow: hidden; }
+  .top-name { font-size: ${nameSize}; font-weight: 900; text-transform: uppercase; line-height: 0.96; letter-spacing: 0.2px; border-bottom: 2px solid #000; padding-bottom: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mid-row { flex: 1; min-height: 0; width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center; gap: 1.2mm; padding: 0.8mm 0; }
   .flank-left { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
   .club-word { font-size: ${clubSize}; font-weight: 900; text-transform: uppercase; line-height: 0.98; letter-spacing: -0.2px; }
-  .qr { width: 57vh; height: 57vh; max-width: 48vw; max-height: 100%; background: #fff; display: flex; align-items: center; justify-content: center; }
+  .qr { width: 52vh; height: 52vh; max-width: 46vw; max-height: 100%; background: #fff; display: flex; align-items: center; justify-content: center; }
   .qr svg, .qr img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
   .flank-right { width: 100%; display: flex; align-items: center; justify-content: center; }
-  .tier { display: inline-block; width: 100%; font-size: ${tierSize}; font-weight: 900; text-transform: uppercase; letter-spacing: 0.3px; line-height: 1; padding: 1.8mm 1mm; border: 2.5px solid #000; border-radius: 3px; background: #fff; color: #000; text-align: center; }
-  .member-number { font-family: 'Courier New', Courier, monospace; font-size: ${idSize}; font-weight: 900; line-height: 1; letter-spacing: 0.5px; border-top: 2.5px solid #000; padding-top: 1.2mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tier { display: inline-block; width: 100%; font-size: ${tierSize}; font-weight: 900; text-transform: uppercase; letter-spacing: 0.2px; line-height: 1; padding: 1.5mm 0.8mm; border: 2px solid #000; border-radius: 2.5px; background: #fff; color: #000; text-align: center; }
+  .member-number { font-family: 'Courier New', Courier, monospace; font-size: ${idSize}; font-weight: 900; line-height: 1; letter-spacing: 0.4px; border-top: 2px solid #000; padding-top: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style></head><body>
 <div class="card">
   <div class="top-name">${safeName}</div>
