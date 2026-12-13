@@ -363,10 +363,19 @@ export default function CashierCustomerDisplay() {
               <p className="text-lg text-[#BDD0E2] max-w-xl mx-auto mb-8">
                 Your Live Buy-In, Chip Cash-Out, Time Purchase, And Comp Balance Summary Will Appear Here Automatically.
               </p>
-              <div className="inline-flex items-center gap-2.5 px-5 py-2.5 rounded-full bg-[#132A42] border border-[#2A4560] text-sm font-semibold text-[#F2F7FF]">
-                <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" />
-                Cashier Display Ready
-              </div>
+              {resolvedVenueId ? (
+                <div className="inline-flex items-center gap-2.5 px-5 py-2.5 rounded-full bg-[#132A42] border border-[#2A4560] text-sm font-semibold text-[#F2F7FF]">
+                  <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" />
+                  Cashier Display Ready
+                </div>
+              ) : (
+                <div
+                  role="alert"
+                  className="inline-flex items-center gap-2.5 px-5 py-2.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/45 text-sm font-semibold text-[#F2F7FF]"
+                >
+                  Open With ?venue_id=&lt;ID&gt; Or Sign In On This Cashier Terminal
+                </div>
+              )}
             </div>
           ) : (
             /* Live Itemized Cage Snapshot */

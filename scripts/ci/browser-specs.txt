@@ -56,3 +56,4 @@ tests/e2e/tablet-soak.spec.ts
 tests/e2e/table-tablets-wave4-workflows.spec.ts
 tests/e2e/tv-pair-device.spec.ts
 tests/e2e/phase4-money-roundtrip.spec.ts
+tests/e2e/member-card-time.spec.ts

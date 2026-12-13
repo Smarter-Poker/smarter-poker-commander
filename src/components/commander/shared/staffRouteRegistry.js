@@ -94,6 +94,7 @@ export function routeForPageFile(file) {
  */
 export const SATIN_DIALOG_IDS = {
   'confirm-action': 'src/components/commander/shared/ConfirmSheet.jsx',
+  'staff-pin-verify': 'src/components/commander/shared/StaffPinModal.jsx',
   'accounting-account-map': 'src/components/commander/exports/AccountingConnections.jsx',
   'report-kpi-drilldown': 'src/components/commander/reports/KpiDrillDownDialog.jsx',
   'dealer-end-cash-game': 'pages/commander/dealer/[tableNumber].js',

@@ -10,6 +10,7 @@
  * NO EMOJIS (per /no-emoji-commander)
  */
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { useRouter } from 'next/router';
 import { X, ScanLine, Camera, AlertCircle, CheckCircle2, User, Clock, Star, Loader2 } from 'lucide-react';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -78,6 +79,22 @@ export function normalizeScanCode(rawInput) {
     return val;
 }
 
+function navigateCommanderRoute(url, { router, onNavigate } = {}) {
+    if (typeof url !== 'string' || !url.startsWith('/commander/')) return false;
+    if (typeof onNavigate === 'function') {
+        onNavigate(url);
+        return true;
+    }
+    if (router && typeof router.push === 'function') {
+        const result = router.push(url);
+        if (result && typeof result.catch === 'function') {
+            result.catch(() => {});
+        }
+        return true;
+    }
+    return false;
+}
+
 export default function ScanMemberModal({
     isOpen,
     onClose,
@@ -90,7 +107,9 @@ export default function ScanMemberModal({
     onOpenCashier,
     onCashier,
     onAddComp,
+    onNavigate,
 }) {
+    const router = useRouter();
     const [scanning, setScanning] = useState(false);
     const [loading, setLoading] = useState(false);
     const [actionBusy, setActionBusy] = useState(false);
@@ -339,9 +358,10 @@ export default function ScanMemberModal({
             return;
         }
         const name = getMemberFullName(member);
-        if (typeof window !== 'undefined') {
-            window.location.assign(`/commander/waitlist/desk?member=${encodeURIComponent(name)}&member_id=${encodeURIComponent(member.id)}`);
-        }
+        navigateCommanderRoute(
+            `/commander/waitlist/desk?member=${encodeURIComponent(name)}&member_id=${encodeURIComponent(member.id)}`,
+            { router, onNavigate },
+        );
         handleClose();
     };
 
@@ -351,9 +371,10 @@ export default function ScanMemberModal({
             onViewProfile(member);
             return;
         }
-        if (typeof window !== 'undefined') {
-            window.location.assign(`/commander/members/${encodeURIComponent(member.id)}`);
-        }
+        navigateCommanderRoute(
+            `/commander/members/${encodeURIComponent(member.id)}`,
+            { router, onNavigate },
+        );
         handleClose();
     };
 
@@ -365,9 +386,10 @@ export default function ScanMemberModal({
             return;
         }
         const name = getMemberFullName(member);
-        if (typeof window !== 'undefined') {
-            window.location.assign(`/commander/cashier?action=addtime&member=${encodeURIComponent(name)}&member_id=${encodeURIComponent(member.id)}`);
-        }
+        navigateCommanderRoute(
+            `/commander/cashier?action=addtime&member=${encodeURIComponent(name)}&member_id=${encodeURIComponent(member.id)}`,
+            { router, onNavigate },
+        );
         handleClose();
     };
 

@@ -25,6 +25,7 @@ import {
   attachWindowHardwareWedge,
   classifyHardwareScan,
   isMemberCardScan,
+  isStaffBadgeScan,
 } from '../../../src/lib/commander/hardwareWedge';
 import {
   getPreferredTabletCameraFacing,
@@ -1029,8 +1030,19 @@ export default function DealerTablet() {
     );
   };
 
+  const dealerCameraSessionRef = useRef(0);
+  const dealerMountedRef = useRef(true);
+  useEffect(() => {
+    dealerMountedRef.current = true;
+    return () => {
+      dealerMountedRef.current = false;
+      dealerCameraSessionRef.current += 1;
+    };
+  }, []);
+
   const startCamera = async (preferredFacing) => {
     const targetFacing = preferredFacing || cameraFacingMode;
+    const sessionId = ++dealerCameraSessionRef.current;
     stopCamera();
     setScanError(''); setScannedMember(null);
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -1048,20 +1060,34 @@ export default function DealerTablet() {
           video: { width: { ideal: 640 }, height: { ideal: 480 } }
         });
       }
-      streamRef.current = stream;
+      if (!dealerMountedRef.current || dealerCameraSessionRef.current !== sessionId) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       const [{ ensureQrFallbackInstalled }, { decodeQrFromSource }] = await Promise.all([
         import('../../../src/lib/commander/registerQrFallback'),
         import('../../../src/lib/commander/qrDecode'),
       ]);
+      if (!dealerMountedRef.current || dealerCameraSessionRef.current !== sessionId) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       ensureQrFallbackInstalled();
       detectorRef.current = decodeQrFromSource;
+      streamRef.current = stream;
       setScanning(true);
-    } catch { setScanError('Camera Access Denied. Use Manual Entry Below.'); }
+    } catch {
+      if (dealerCameraSessionRef.current === sessionId) {
+        setScanError('Camera Access Denied. Use Manual Entry Below.');
+      }
+    }
   };
 
   const stopCamera = () => {
+    dealerCameraSessionRef.current += 1;
     if (animFrameRef.current) { clearTimeout(animFrameRef.current); animFrameRef.current = null; }
     if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
+    if (videoRef.current) { videoRef.current.srcObject = null; }
     setScanning(false);
   };
 
@@ -1071,7 +1097,9 @@ export default function DealerTablet() {
       animFrameRef.current = setTimeout(detectQR, 140);
       return;
     }
+    const activeSession = dealerCameraSessionRef.current;
     detectorRef.current(videoRef.current).then(decoded => {
+      if (!streamRef.current || !dealerMountedRef.current || dealerCameraSessionRef.current !== activeSession) return;
       const rawValue = decoded?.ok ? decoded.value : '';
       if (rawValue) {
         const normalized = parseCardPayload(rawValue) || String(rawValue).trim();
@@ -1082,9 +1110,13 @@ export default function DealerTablet() {
           return;
         }
       }
-      if (streamRef.current) animFrameRef.current = setTimeout(detectQR, 140);
+      if (streamRef.current && dealerCameraSessionRef.current === activeSession) {
+        animFrameRef.current = setTimeout(detectQR, 140);
+      }
     }).catch(() => {
-      if (streamRef.current) animFrameRef.current = setTimeout(detectQR, 180);
+      if (streamRef.current && dealerCameraSessionRef.current === activeSession) {
+        animFrameRef.current = setTimeout(detectQR, 180);
+      }
     });
   };
 
@@ -1100,11 +1132,23 @@ export default function DealerTablet() {
     return () => { cancelled = true; };
   }, [scanning]);
 
-  // Auto-start the tablet camera as soon as the Sit Player scanner opens
+  // Auto-start the tablet camera as soon as the Sit Player scanner opens + recover tracks after iPad sleep
   useEffect(() => {
     if (!scannerOpen || scannedMember || scanLoading) return undefined;
     startCamera();
-    return () => stopCamera();
+    const onVisibility = () => {
+      if (typeof document === 'undefined') return;
+      if (document.visibilityState === 'hidden') {
+        stopCamera();
+      } else if (document.visibilityState === 'visible') {
+        startCamera();
+      }
+    };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
+      stopCamera();
+    };
   }, [scannerOpen]);
 
   // Auto-submit structured QR codes typed into manualCode without Enter suffix
@@ -1118,7 +1162,7 @@ export default function DealerTablet() {
     }
     if (trimmed === lastAutoManualRef.current) return undefined;
     const parsed = classifyHardwareScan(trimmed);
-    if (parsed.kind !== 'member_card' || !parsed.code) return undefined;
+    if ((parsed.kind !== 'member_card' && parsed.kind !== 'staff_badge') || !parsed.code) return undefined;
     const t = setTimeout(() => {
       lastAutoManualRef.current = trimmed;
       stopCamera();
@@ -1133,7 +1177,7 @@ export default function DealerTablet() {
   useEffect(() => {
     if (!scannerOpen) return undefined;
     const handleParsed = (parsed) => {
-      if (!isMemberCardScan(parsed)) return false;
+      if (!isMemberCardScan(parsed) && !isStaffBadgeScan(parsed)) return false;
       const code = parsed.code || parsed.raw;
       if (!code) return false;
       stopCamera();
@@ -1145,9 +1189,17 @@ export default function DealerTablet() {
       if (handleParsed(event?.detail)) event.preventDefault();
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-    const detachWedge = attachWindowHardwareWedge({ onScan: handleParsed });
+    let detachWedge = window.__commanderPowerHostActive
+      ? () => {}
+      : attachWindowHardwareWedge({ onScan: handleParsed });
+    const onPowerHostReady = () => {
+      detachWedge();
+      detachWedge = () => {};
+    };
+    window.addEventListener('commander-power-host-ready', onPowerHostReady);
     return () => {
       window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+      window.removeEventListener('commander-power-host-ready', onPowerHostReady);
       detachWedge();
     };
   }, [scannerOpen]);
@@ -1204,6 +1256,18 @@ export default function DealerTablet() {
         }
       );
       if (!wr.ok) {
+        const errPayload = wr.data || {};
+        if (errPayload.code === 'ALREADY_SEATED_OTHER_TABLE' || errPayload?.error?.code === 'ALREADY_SEATED_OTHER_TABLE') {
+          const pName = errPayload.member_name || 'Player';
+          const tbl = errPayload.current_table_number;
+          const st = errPayload.current_seat_number;
+          setScanError(
+            tbl
+              ? `WRONG TABLE: ${pName} Is Assigned To Table ${tbl}${st ? `, Seat ${st}` : ''}. Direct Player To Table ${tbl}.`
+              : apiError(errPayload, wr.error || 'Player Assigned To Another Table')
+          );
+          return;
+        }
         setScanError(apiError(wr.data, wr.error || 'Tournament Scan-In Failed'));
         return;
       }
