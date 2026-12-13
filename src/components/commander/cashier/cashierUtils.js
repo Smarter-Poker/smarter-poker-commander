@@ -1,5 +1,5 @@
 import { qrImageUrl } from '../../../lib/commander/qrSymbol';
-import { isEarnedRewardPlan } from '../../../lib/commander/venueRewards';
+import { isEarnedRewardPlan } from '../../../lib/commander/earnedRewardBoundary';
 import { getMemberCardQrPayload } from '../../../lib/commander/memberCardQr';
 import {
   buildMemberCardPrintHtml,

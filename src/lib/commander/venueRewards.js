@@ -1,8 +1,17 @@
-import { normalizeSdColor } from './sdPalette';
+import { normalizeSdColor } from './sdPaletteRuntime';
+import {
+  REWARD_TIERS,
+  ALL_REWARD_TIERS,
+  STANDARD_MEMBERSHIP_PERIODS,
+  isEarnedRewardPlan,
+} from './earnedRewardBoundary';
 
-export const REWARD_TIERS = Object.freeze(['Standard', 'Gold', 'Platinum', 'VIP']);
-export const ALL_REWARD_TIERS = Object.freeze(['Standard', 'Gold', 'Platinum', 'VIP', 'Tier5']);
-export const STANDARD_MEMBERSHIP_PERIODS = Object.freeze(['daily', 'weekly', 'monthly', 'yearly']);
+export {
+  REWARD_TIERS,
+  ALL_REWARD_TIERS,
+  STANDARD_MEMBERSHIP_PERIODS,
+  isEarnedRewardPlan,
+};
 export const REWARD_RESET_CADENCES = Object.freeze(['lifetime', 'annual', 'quarterly', 'monthly']);
 export const PRICE_CHANGE_POLICIES = Object.freeze(['apply_at_next_renewal', 'grandfather_existing']);
 
@@ -528,14 +537,8 @@ export function validateMembershipPlansSetup(raw) {
   return null;
 }
 
-// Matches the database's active-plan boundary. Names and slugs can use separators.
-const REWARD_PLAN = /^(?:standard|gold|platinum|vip)(?:[\s_-]+(?:reward|rewards|member|membership|plan|pass|tier|status|perks|access|club|card|level))*$/i;
 const TEMPLATE_KEY_RE = /^[a-z0-9_-]{1,40}$/i;
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
-
-export function isEarnedRewardPlan({ tier, name } = {}) {
-  return [tier, name].some((value) => typeof value === 'string' && REWARD_PLAN.test(value.trim()));
-}
 
 export function parseRewardRules(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
