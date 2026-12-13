@@ -653,3 +653,24 @@ test('clock always places the official venue logo before its name and uses only 
   await expect(image).toHaveAttribute('src',roomLogo);
   await expect(image).not.toHaveAttribute('src',eventArt);
 });
+
+test('cash Waiting List excludes tournament columns and names while keeping the venue logo first', async ({ page, context, baseURL }) => {
+  await installTvRoom(context,baseURL);
+  const origin=new URL(baseURL || 'http://127.0.0.1:3001').origin;
+  const official=`${origin}/test-cash-room-logo.svg`;
+  await context.route(official,route=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#1054AE"/></svg>'}));
+  const tables=[{id:'cash-1',table_number:1,mode:'cash',status:'in_use',game_type:'NLH',stakes:'1/2',current_game_id:'cash-game',commander_games:[{id:'cash-game',table_id:'cash-1',game_type:'NLH',stakes:'1/2',status:'running'}]},
+    {id:'tour-4',table_number:4,mode:'tournament',tournament_id:'tour-1',status:'in_use',game_type:'NLH',stakes:'5000/10000(10000a)',current_game_id:'tour-game',commander_games:[{id:'tour-game',table_id:'tour-4',game_type:'NLH',stakes:'5000/10000(10000a)',status:'running'}]}];
+  const waitlist=[{id:'cash-row',player_name:'Cash Player',game_id:'cash-game',game_type:'NLH',stakes:'1/2',position:1,status:'waiting',created_at:new Date().toISOString()},
+    {id:'tour-row',player_name:'Tournament Only',game_id:'tour-game',game_type:'NLH',stakes:'5000/10000(10000a)',position:1,status:'waiting',created_at:new Date().toISOString()}];
+  await context.route(`${origin}/api/commander/tables?**`,route=>route.fulfill({json:{success:true,data:{tables}}}));
+  await context.route(`${origin}/api/commander/waitlist?**`,route=>route.fulfill({json:{success:true,data:{waitlist}}}));
+  await context.route(`${origin}/api/commander/settings`,route=>route.fulfill({json:{success:true,data:{venue_profile:{id:TV_VENUE_ID,name:'Cash Room',logo_url:official},show_player_names_on_display:true,desk_customization:{gameTypes:['NLH 1/2','NLH 5000/10000(10000a)']}}}}));
+  await page.setViewportSize({width:960,height:540});
+  await page.goto(`/commander/displays/waitlist?venue_id=${TV_VENUE_ID}`);
+  await expect(page.getByText('Cash P.',{exact:true})).toBeVisible();
+  await expect(page.getByText(/Tournament Only|5000\/10000/)).toHaveCount(0);
+  const logo=page.getByRole('img',{name:'Cash Room Logo',exact:true});
+  await expect(logo).toHaveAttribute('src',official);
+  expect(await logo.evaluate(el=>el.nextElementSibling?.textContent)).toBe('Cash Room');
+});

@@ -81,7 +81,7 @@ export default async function handler(req, res) {
       });
     }
 
-    const [{ data: tournaments, error: tErr }, { data: venue, error: venueErr }, { data: roomSettings }] = await Promise.all([
+    const [{ data: tournaments, error: tErr }, { data: venue, error: venueErr }, { data: roomSettings, error: settingsErr }] = await Promise.all([
       getSupabase()
         .from('commander_tournaments')
         .select('id, venue_id, name, status, tournament_type, buyin_amount, buyin_fee, starting_chips, guaranteed_pool, scheduled_start, current_level')
@@ -99,6 +99,7 @@ export default async function handler(req, res) {
 
     if (tErr) throw tErr;
     if (venueErr) console.warn('[displays/live-clock] Venue lookup warning:', venueErr.message || venueErr);
+    if (settingsErr) console.warn('[displays/live-clock] Venue branding fallback read warning:', settingsErr.message || settingsErr);
 
     const list = Array.isArray(tournaments) ? tournaments : [];
     const activeTournament = pickActiveLiveTournament(list);
