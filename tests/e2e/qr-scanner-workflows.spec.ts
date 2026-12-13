@@ -264,10 +264,12 @@ test('Cashier S740 QR scan displays Title 31 MTL alert and 1-Tap Tournament Regi
 
   await expect.poll(() => regPayloads.length).toBe(1);
   expect(regPayloads[0]).toMatchObject({
-    player_id: 'mem-cash-1',
+    member_id: 'mem-cash-1',
     player_name: 'Marcus Vance',
     qr_code: 'CMD-1996-MARCUS',
   });
+  // Unlinked walk-ins must NEVER send commander_members.id as Supabase auth player_id
+  expect(regPayloads[0].player_id).toBeUndefined();
 });
 
 test('Table Tablet handles ALREADY_SEATED with 1-Tap Table-to-Table Move preserving active session', async ({ page, context, baseURL }) => {
@@ -553,12 +555,16 @@ test('Table Tablet flags Wrong Tournament Table (409) and queues offline QR scan
   const manualInput = dialog.locator('input[placeholder*="CMD-1996"]');
   await expect(manualInput).toBeVisible();
 
-  // 1. Wrong tournament table -> loud alert showing assigned Table 8 Seat 3
+  // 1. Wrong tournament table -> loud alert showing assigned Table 8 Seat 3 (and hides scan form while active)
   await manualInput.fill('CMD-990001-DEVON1');
   await dialog.getByRole('button', { name: 'Sit', exact: true }).click();
   const wrongAlert = dialog.getByTestId('tablet-wrong-tournament-table-alert');
   await expect(wrongAlert).toBeVisible();
   await expect(wrongAlert).toContainText('Table 8 · Seat 3');
+  await expect(manualInput).toHaveCount(0);
+  await wrongAlert.getByRole('button', { name: /Scan Next Player/i }).click();
+  await expect(wrongAlert).toHaveCount(0);
+  await expect(manualInput).toBeVisible();
 
   // 2. Network drop -> queues offline scan cleanly, then explicit Retry succeeds
   scanMode = 'offline';
@@ -571,4 +577,59 @@ test('Table Tablet flags Wrong Tournament Table (409) and queues offline QR scan
   scanMode = 'ok';
   await queueBox.getByRole('button', { name: /Retry Queued Scans/i }).click();
   await expect(queueBox).toHaveCount(0);
+});
+
+test('Public /commander/verify-receipt verifies signed receipt QR via standalone hardware wedge without PowerHost', async ({ page, context, baseURL }) => {
+  const origin = new URL(baseURL || 'http://127.0.0.1:3000').origin;
+  const sampleToken = 'v1.eyJrIjoiY29tcCIsImlkIjoiYy0xIiwidiI6MTk5NiwiYSI6MjUwMH0.0123456789abcdefABCDEF0123456789';
+  let verifiedTokens: string[] = [];
+
+  await context.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    const headers = { 'access-control-allow-origin': origin };
+    if (url.pathname.startsWith('/api/')) {
+      const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+      if (path === '/public/verify-receipt') {
+        const tok = url.searchParams.get('t') || '';
+        verifiedTokens.push(tok);
+        return route.fulfill({
+          headers,
+          json: {
+            success: true,
+            data: {
+              authentic: true,
+              kind: 'comp',
+              status: 'authentic',
+              amount: 25,
+              amount_cents: 2500,
+              voided: false,
+              amount_mismatch: false,
+              recipient_masked: 'E. V.',
+              receipt_label: 'Comp Voucher',
+              venue_name: 'Fixture Poker Club',
+              issued_at: '2026-12-13T05:00:00Z',
+              audit_chain_seq: 42,
+              audit_chained: true,
+              audit_hash_prefix: 'a1b2c3d4',
+              verified_at: '2026-12-13T05:01:00Z',
+            },
+          },
+        });
+      }
+      return route.fulfill({ headers, json: { success: true, data: {} } });
+    }
+    if (url.origin !== origin) return route.abort('blockedbyclient');
+    return route.continue();
+  });
+
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.goto('/commander/verify-receipt');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText(/Receipt Verification/i);
+
+  // Scan signed receipt URL via standalone Socket S740 hardware wedge (no PowerHost mounted on public route)
+  await sendHardwareBurst(page, `https://commander.smarter.poker/commander/verify-receipt?t=${sampleToken}`);
+
+  await expect.poll(() => verifiedTokens.length).toBeGreaterThanOrEqual(1);
+  expect(verifiedTokens[0]).toBe(sampleToken);
+  await expect(page.getByText(/Authentic/i).first()).toBeVisible();
 });

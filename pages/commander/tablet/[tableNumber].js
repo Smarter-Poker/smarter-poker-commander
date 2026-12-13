@@ -477,12 +477,23 @@ export default function TabletDisplay() {
                 const keysToRemove = [];
                 for (let i = 0; i < window.localStorage.length; i += 1) {
                     const k = window.localStorage.key(i);
-                    if (k && (k.startsWith('commander_device_credential') || k.startsWith('commander_seat_timers_'))) {
+                    if (
+                        k &&
+                        (
+                            k.startsWith('commander_device_credential') ||
+                            k.startsWith('commander_seat_timers_') ||
+                            k.startsWith('commander_pending_actions_v1:') ||
+                            k === 'commander_offline_write_queue'
+                        )
+                    ) {
                         keysToRemove.push(k);
                     }
                 }
                 for (const k of keysToRemove) {
                     window.localStorage.removeItem(k);
+                }
+                if (typeof window.indexedDB !== 'undefined' && typeof window.indexedDB.deleteDatabase === 'function') {
+                    window.indexedDB.deleteDatabase('commander_offline_v1');
                 }
             } catch { /* ignore unavailable storage */ }
         }

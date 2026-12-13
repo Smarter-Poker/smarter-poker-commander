@@ -7,16 +7,50 @@
  */
 
 import { commanderFetch } from './commanderFetch';
+import { isAudioMuted } from './soundEngine';
 
 export const SCAN_SOUND_PREF_KEY = 'commander_scan_sound_enabled';
+export const SCAN_SOUND_CHANGE_EVENT = 'commander-scan-sound-change';
 export const TABLET_CAMERA_FACING_KEY = 'commander_tablet_camera_facing';
 export const PENDING_AAMVA_HANDOFF_KEY = 'commander_pending_aamva_member_v1';
 const PENDING_AAMVA_TTL_MS = 30_000;
+
+/**
+ * Single authoritative set of every hardware/camera QR & ID scan telemetry event_type
+ * emitted across Club Commander so ScannerHardwarePanel never drops active telemetry.
+ */
+export const SCAN_TELEMETRY_EVENT_TYPES = Object.freeze([
+  'qr_scan',
+  'qr_scan_blocked',
+  'qr_card_revoked',
+  'id_scan',
+  'id_scan_walkin',
+  'receipt_qr_verify',
+  'waitlist_qr_scan',
+  'waitlist_qr_join',
+  'waitlist_qr_call',
+  'waitlist_qr_seat',
+  'cashier_qr_seat',
+  'cashier_qr_register',
+  'cashier_qr_rebuy',
+  'cashier_qr_addon',
+  'td_qr_scan',
+  'td_qr_register',
+  'td_qr_rebuy',
+  'td_qr_addon',
+  'td_qr_eliminate',
+  'comp_quick_redeem',
+  'tablet_qr_seat',
+  'dealer_qr_seat',
+  'staff_badge_override',
+  'time_clock_qr_punch',
+]);
 
 let sharedAudioCtx = null;
 
 export function isScanSoundEnabled() {
   if (typeof window === 'undefined') return true;
+  if (isAudioMuted()) return false;
   try {
     return window.localStorage.getItem(SCAN_SOUND_PREF_KEY) !== 'false';
   } catch {
@@ -28,6 +62,7 @@ export function setScanSoundEnabled(enabled) {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(SCAN_SOUND_PREF_KEY, enabled ? 'true' : 'false');
+    window.dispatchEvent(new CustomEvent(SCAN_SOUND_CHANGE_EVENT, { detail: { enabled: Boolean(enabled) } }));
   } catch {
     // ignore storage errors
   }
@@ -223,6 +258,7 @@ export function recordScanTelemetry({
   memberId = null,
   tableNumber = null,
   metadata = {},
+  fetchImpl = null,
 } = {}) {
   if (!venueId || !message || typeof window === 'undefined') return;
   try {
@@ -238,7 +274,8 @@ export function recordScanTelemetry({
         recorded_at: new Date().toISOString(),
       },
     };
-    commanderFetch('/api/commander/activity', {
+    const doFetch = typeof fetchImpl === 'function' ? fetchImpl : commanderFetch;
+    doFetch('/api/commander/activity', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -250,6 +287,8 @@ export function recordScanTelemetry({
 
 export default {
   SCAN_SOUND_PREF_KEY,
+  SCAN_SOUND_CHANGE_EVENT,
+  SCAN_TELEMETRY_EVENT_TYPES,
   TABLET_CAMERA_FACING_KEY,
   PENDING_AAMVA_HANDOFF_KEY,
   isScanSoundEnabled,

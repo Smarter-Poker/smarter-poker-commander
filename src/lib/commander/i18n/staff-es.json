@@ -14724,5 +14724,10 @@
   "{{1}} Is Not In The Active Dealer Roster": "{{1}} No Está En La Lista Activa De Repartidores",
   "Dealer Badge QR Opened Rotation: {{1}}": "QR De Repartidor Abrió Rotación: {{1}}",
   "Loaded Dealer {{1}} For Push / Break": "Repartidor {{1}} Cargado Para Rotación / Descanso",
-  "Could Not Verify Dealer Badge QR": "No Se Pudo Verificar El QR De La Insignia Del Repartidor"
+  "Loaded Dealer {{1}} For Table Push": "Repartidor {{1}} Cargado Para Cambio De Mesa",
+  "Could Not Verify Dealer Badge QR": "No Se Pudo Verificar El QR De La Insignia Del Repartidor",
+  "ALERT: {{1}} Is Restricted / Excluded": "ALERTA: {{1}} Está Restringido / Excluido",
+  "ALERT: {{1}} Is Excluded Or Banned - Do Not Seat": "ALERTA: {{1}} Está Excluido O Vetado - No Sentar",
+  "Clear: {{1}} Passed Responsible Gaming Check": "Aprobado: {{1}} Pasó La Verificación De Juego Responsable",
+  "Second Staff PIN Or Badge QR Rejected": "PIN De Segundo Personal O QR De Insignia Rechazado"
 }
