@@ -96,7 +96,7 @@ test('premium clock keeps translated labels after the material and bilingual int
   await expect(page.getByRole('heading', { name: 'Ciegas Actuales', exact: true })).toBeVisible();
   await expect(page.getByText('Entradas Totales', { exact: true })).toBeVisible();
   await expect(page.getByText('Jugadores Restantes', { exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Lideres En Fichas · Top 10' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Top 10 Lideres En Fichas' })).toBeVisible();
   await expect(page.getByRole('timer')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
@@ -358,8 +358,17 @@ for (const size of [{width:1920,height:1080},{width:1280,height:720}]) {
     const payouts=page.getByRole('region',{name:'Remaining Payouts'});
     await expect(payouts.locator('[data-scrolling="true"]')).toHaveCount(1);
     const leaders=page.getByRole('region',{name:'Top 10 Chip Leaders'});
-    await expect(leaders.getByRole('heading')).toHaveCSS('clip-path', 'none');
-    await expect(leaders.getByRole('heading')).toHaveCSS('border-right-style', 'solid');
+    const heading=leaders.getByRole('heading',{name:'Top 10 Chip Leaders'});
+    await expect(heading).toHaveCSS('clip-path', 'none');
+    await expect(heading).toHaveCSS('border-right-style', 'solid');
+    const topTen=await heading.locator('small').boundingBox();
+    const chipLeaders=await heading.locator('span').boundingBox();
+    expect(topTen!.y + topTen!.height).toBeLessThanOrEqual(chipLeaders!.y);
+    expect(Math.abs(topTen!.x + topTen!.width / 2 - chipLeaders!.x - chipLeaders!.width / 2)).toBeLessThan(1);
+    for (const entry of ['Stack 1','100,000']) {
+      const typography=await leaders.getByText(entry,{exact:true}).first().evaluate(el=>parseFloat(getComputedStyle(el).fontSize));
+      expect(typography).toBeGreaterThanOrEqual(size.width * .019);
+    }
     const prize = page.getByText('Prize Pool', { exact: true });
     await expect(prize).toBeVisible();
     const centering = await prize.evaluate(label => {
