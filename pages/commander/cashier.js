@@ -142,6 +142,7 @@ export default function Cashier() {
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [receiptBrand, setReceiptBrand] = useState(null);
+  const receiptOptions = receiptBrand?.venueId === venueId ? receiptBrand : { venueName };
   const [businessDate, setBusinessDate] = useState('');
   const [message, setMessage] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
@@ -474,7 +475,7 @@ export default function Cashier() {
         const sJson = await readJson(sRes);
         if (!apiFailed(sRes, sJson)) {
           const sData = apiData(sJson);
-          setReceiptBrand({ venueId, logoUrl: sData.club_logo_url || '', name: sData.venue_profile?.name });
+          setReceiptBrand({ venueId, venueLogoUrl: sData.club_logo_url, venueName: sData.venue_profile?.name || venueName });
           const rate = Number(sData.time_billing_rate) || 0;
           const pkgs = asArray(sData.bulk_time_packages).filter(p => (Number(p?.hours) || 0) > 0 && (Number(p?.price) || 0) > 0);
           setTimeBillingRate(rate);
@@ -957,9 +958,7 @@ export default function Cashier() {
           payment_method: payMethod,
           created_at: saved.created_at || new Date().toISOString(),
           staff_name: staff?.display_name || 'Staff',
-        }, receiptBrand?.venueId === venueId
-          ? { venueName: receiptBrand.name || venueName, venueLogoUrl: receiptBrand.logoUrl }
-          : { venueName });
+        }, receiptOptions);
         if (!printed) {
           setMessage({ type: 'warning', text: 'Buy-In Recorded, Pop-Up Blocked For Receipt Print' });
         }
@@ -1032,9 +1031,7 @@ export default function Cashier() {
           notes: saved.notes || payload.notes || null,
           created_at: saved.created_at || new Date().toISOString(),
           staff_name: staff?.display_name || 'Staff',
-        }, receiptBrand?.venueId === venueId
-          ? { venueName: receiptBrand.name || venueName, venueLogoUrl: receiptBrand.logoUrl }
-          : { venueName });
+        }, receiptOptions);
         if (!printed) {
           setMessage({ type: 'warning', text: `${meta.label} Recorded, Pop-Up Blocked For Receipt Print` });
         }
@@ -1168,9 +1165,7 @@ export default function Cashier() {
         payment_method: timePayMethod,
         staff_name: staff?.display_name || 'Staff',
         created_at: new Date().toISOString(),
-      }, receiptBrand?.venueId === venueId
-          ? { venueName: receiptBrand.name || venueName, venueLogoUrl: receiptBrand.logoUrl }
-          : { venueName });
+      }, receiptOptions);
     } catch (err) {
       console.warn('Add time error:', err);
       setMessage({ type: 'error', text: 'Add Time Failed, Please Try Again' });
@@ -1268,9 +1263,7 @@ export default function Cashier() {
       const { autoPrintThermalReceipt } = await loadCashierUtils();
       await autoPrintThermalReceipt({
         ...transaction, tier: planName, expires, staff_name: staff?.display_name || 'Staff',
-      }, receiptBrand?.venueId === venueId
-          ? { venueName: receiptBrand.name || venueName, venueLogoUrl: receiptBrand.logoUrl }
-          : { venueName });
+      }, receiptOptions);
     } catch (err) {
       console.warn('Membership settlement error:', err);
       setMessage({ type: 'error', text: 'Check The Cashier Receipt. If Unconfirmed, Retry The Same Membership Request.' });
@@ -1938,7 +1931,7 @@ export default function Cashier() {
         {receiptPreviewTx && (
           <ThermalReceiptModal
             transaction={receiptPreviewTx}
-            venueLogoUrl={receiptBrand?.venueId === venueId ? receiptBrand.logoUrl : undefined}
+            venueLogoUrl={receiptOptions.venueLogoUrl}
             onClose={() => setReceiptPreviewTx(null)}
             onPrintBlocked={() => setMessage({ type: 'error', text: 'Pop-Up Blocked, Allow Pop-Ups To Print' })}
           />
