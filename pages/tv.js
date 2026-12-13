@@ -17,9 +17,10 @@ import SEOHead from '../src/components/seo/SEOHead';
 import { useQrImage } from '../src/lib/commander/useQrImage';
 import {
   clearAllTvCredentials,
-  deviceCredentialHeaders,
+  clearTvCredentialIfCurrent,
+  tvCredentialHeaders,
+  DEVICE_CREDENTIAL_HEADER,
   getTvCredential,
-  getTvCredentialHeaders,
   storeDeviceCredential,
 } from '../src/lib/commander/deviceCredentialClient';
 import { detectTvBrandFromUA } from '../src/lib/commander/tvPairing';
@@ -97,9 +98,7 @@ export default function TvPairingPage() {
         const tvCred = getTvCredential(null);
         const resumeDeviceId = saved?.device_id || tvCred?.device_id || '';
         const resumeVenueId = saved?.venue_id || tvCred?.venue_id || '';
-        const resumeHeaders = saved?.venue_id
-          ? deviceCredentialHeaders(saved.venue_id, null)
-          : (tvCred?.device_id ? getTvCredentialHeaders(tvCred.device_id) : {});
+        const resumeHeaders = tvCredentialHeaders(resumeDeviceId, resumeVenueId);
         if (resumeDeviceId && resumeVenueId) {
           setStatus('resuming');
           const res = await fetch(
@@ -130,7 +129,7 @@ export default function TvPairingPage() {
               return;
             }
           } else if (res.status === 401 || res.status === 404) {
-            clearAllTvCredentials(resumeDeviceId, resumeVenueId);
+            clearTvCredentialIfCurrent(resumeDeviceId, resumeVenueId, resumeHeaders[DEVICE_CREDENTIAL_HEADER]);
           }
         }
       } catch { /* fall through to pairing screen */ }

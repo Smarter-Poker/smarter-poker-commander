@@ -16,7 +16,9 @@ import { getStaffSession } from '../lib/commander/clientAuth';
 import {
   DEVICE_CREDENTIAL_HEADER,
   clearAllTvCredentials,
-  deviceCredentialHeaders,
+  clearTvCredentialIfCurrent,
+  acceptTvCredentialRenewal,
+  tvCredentialHeaders,
   getTvCredential,
   isDeviceCredentialRefusal,
   TV_CREDENTIAL_REVOKED_EVENT,
@@ -323,7 +325,7 @@ export default function useDisplayHeartbeat({
       if (cancelled) return;
 
       const resolvedVenue = effectiveVenueId || deviceConfigRef.current?.venue_id;
-      const credHeaders = deviceCredentialHeaders(resolvedVenue, null);
+      let credHeaders = tvCredentialHeaders(deviceId, resolvedVenue);
       const useDirectDeviceFetch = Boolean(credHeaders[DEVICE_CREDENTIAL_HEADER]) && !getStaffSession();
       const sendTvReq = (url, init) => (useDirectDeviceFetch ? fetch(url, init) : commanderFetch(url, init));
 
@@ -331,7 +333,7 @@ export default function useDisplayHeartbeat({
         if (!response || response.status !== 401 || !useDirectDeviceFetch) return false;
         const errJson = await response.clone().json().catch(() => null);
         if (!isDeviceCredentialRefusal(response.status, errJson)) return false;
-        clearAllTvCredentials(deviceId || null, resolvedVenue || null);
+        if (!clearTvCredentialIfCurrent(deviceId, resolvedVenue, credHeaders[DEVICE_CREDENTIAL_HEADER])) return false;
         if (typeof window !== 'undefined') {
           try {
             window.dispatchEvent(new CustomEvent(TV_CREDENTIAL_REVOKED_EVENT, {
@@ -386,6 +388,8 @@ export default function useDisplayHeartbeat({
           if (await clearIfCredentialRevoked(hbRes)) return;
           if (hbRes?.ok && !cancelled) {
             const hbJson = await hbRes.json().catch(() => null);
+            acceptTvCredentialRenewal(deviceId, resolvedVenue, credHeaders[DEVICE_CREDENTIAL_HEADER], hbJson?.credential_renewal);
+            credHeaders = tvCredentialHeaders(deviceId, resolvedVenue);
             const hbReloadToken = parseReloadRequestToken({ reloadRequestedAt: hbJson?.reload_requested_at });
             if (hbReloadToken) {
               let storage = null;

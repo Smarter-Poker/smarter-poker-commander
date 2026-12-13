@@ -195,6 +195,37 @@ export function getTvCredential(deviceId = null) {
   return entry;
 }
 
+
+/** TV reads use the canonical per-device entry before the legacy room slot. */
+export function tvCredentialHeaders(deviceId, venueId) {
+  const current = getTvCredential(deviceId);
+  const token = current && String(current.venue_id) === String(venueId) ? current.token : getDeviceCredential(venueId, null);
+  return token ? { [DEVICE_CREDENTIAL_HEADER]: token } : {};
+}
+
+/** Synchronous compare-and-swap: an old response cannot replace a newer pairing. */
+export function acceptTvCredentialRenewal(deviceId, venueId, expectedToken, renewal) {
+  if (!expectedToken || !renewal?.token || renewal.device_id !== deviceId || String(renewal.venue_id) !== String(venueId)) return false;
+  const expiry = Date.parse(renewal.expires_at);
+  if (!Number.isFinite(expiry) || expiry <= Date.now()) return false;
+  const current = getTvCredential(deviceId);
+  if (current ? current.token !== expectedToken || String(current.venue_id) !== String(venueId)
+    : getDeviceCredential(venueId, null) !== expectedToken) return false;
+  if (!setTvCredential({ ...current, ...renewal })) return false;
+  if (getDeviceCredential(venueId, null) === expectedToken) storeDeviceCredential(venueId, renewal.token, renewal.expires_at);
+  return true;
+}
+
+/** Refusals affect only the exact credential attached to the refused request. */
+export function clearTvCredentialIfCurrent(deviceId, venueId, expectedToken) {
+  if (!expectedToken) return false;
+  const current = getTvCredential(deviceId);
+  if (current ? current.token !== expectedToken || String(current.venue_id) !== String(venueId)
+    : getDeviceCredential(venueId, null) !== expectedToken) return false;
+  clearAllTvCredentials(deviceId, venueId);
+  return true;
+}
+
 /** Clear a stored TV credential (one device or all when `deviceId` is omitted). */
 export function clearTvCredential(deviceId = null) {
   const store = readTvStore();

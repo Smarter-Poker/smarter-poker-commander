@@ -682,6 +682,21 @@ export async function checkDeviceCredential(token, supabaseOrGetter, { knownVers
 /** Alias of checkDeviceCredential for callers using verifyDeviceCredential naming. */
 export const verifyDeviceCredential = checkDeviceCredential;
 
+// Only called after the heartbeat matched and updated the existing registered TV.
+// Revalidate the original token against current revocation state at issuance.
+export async function renewTvHeartbeatCredential(req, caller, deviceId, supabase, now = Date.now()) {
+  if (caller?.kind !== 'device') return null;
+  const device = caller.device;
+  const bound = device?.kind === 'tv' ? device.device_id
+    : device?.kind === 'kiosk' && device.pairing_id?.startsWith('tv-') ? device.pairing_id : null;
+  if (bound !== deviceId || device.table_number !== null || device.expires_at - now > 7 * 86400000) return null;
+  const checked = await checkDeviceCredential(headerValue(req, DEVICE_CREDENTIAL_HEADER), supabase, { now });
+  if (checked.error) return null;
+  const verified = checked.device;
+  const token = signDeviceCredential({ ...verified, issued_at: now });
+  return { token, device_id: deviceId, venue_id: verified.venue_id, expires_at: new Date(now + DEVICE_CREDENTIAL_TTL_MS).toISOString() };
+}
+
 function headerValue(req, name) {
   const headers = req?.headers;
   if (!headers || typeof headers !== 'object') return '';
