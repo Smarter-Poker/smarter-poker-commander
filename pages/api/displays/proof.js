@@ -88,6 +88,17 @@ export default async function handler(req, res) {
     }
     if (
       caller.kind === 'device'
+      && caller.device?.kind === 'tv'
+      && typeof caller.device.device_id === 'string'
+      && deviceId !== caller.device.device_id
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'WRONG_DEVICE', message: 'This Wall TV Can Only Report Itself' },
+      });
+    }
+    if (
+      caller.kind === 'device'
       && caller.device?.kind === 'kiosk'
       && typeof caller.device.pairing_id === 'string'
       && caller.device.pairing_id.startsWith('tv-')

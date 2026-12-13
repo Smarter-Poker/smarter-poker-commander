@@ -41,7 +41,7 @@ async function fixtures(page: Page, baseURL: string | undefined) {
     const body = request.method() === 'POST' ? request.postDataJSON() : null;
     if (body) writes.push({ path, body });
     if (path === '/settings') return route.fulfill({ json: { success: true, data: { venue_profile: { name: 'Club JAQK' }, club_logo_url: '/images/commander/kiosk/club-jaqk.webp', venue_type: 'poker_club' } } });
-    if (path === '/game-types') return route.fulfill({ json: { success: true, data: [{ id: 'nlh', name: 'No-Limit Holdem', short_code: 'NLH', stakes: '1/2', is_active: true }] } });
+    if (path === '/game-types') return route.fulfill({ json: { success: true, data: [{ id: 'nlh', name: 'No-Limit Holdem', short_code: 'NLH', stakes: '1/2', is_active: true }, { id: 'nlh25', name: 'No-Limit Holdem', short_code: 'NLH', stakes: '2/5', is_active: true }] } });
     if (path === '/members/scan') return route.fulfill({ json: { success: true, data: { member: MEMBER } } });
     if (path === '/members/checkin') return route.fulfill({ json: { success: true, data: { member_id: MEMBER.id, total_visits: 15 } } });
     if (path === '/kiosk/account') return route.fulfill({ json: { success: true, data: { member: body.action === 'update' ? { ...MEMBER, ...body.profile } : MEMBER, rewards: { points: 2450, hours: 128.5 }, visits: [{ id: 'visit-1', checked_in_at: '2026-12-11T18:00:00Z' }], sessions: [], points: [{ id: 'credit-1', transaction_type: 'earned', amount: 5, balance_after: 45, created_at: '2026-12-11T18:00:00Z' }], unavailable: [] } } });
@@ -57,7 +57,17 @@ async function verifySurface(page: Page, label: string) {
   await expect(page.locator('[data-public-commander-header]')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), label).toBe(true);
   await expect(page.getByText('Thermal Printer Ready', { exact: true })).toHaveCount(0);
-  if (process.env.KIOSK_SHOTS_DIR) { mkdirSync(process.env.KIOSK_SHOTS_DIR, { recursive: true }); await page.screenshot({ path: join(process.env.KIOSK_SHOTS_DIR, `${label}.png`), fullPage: true }); }
+  if (process.env.KIOSK_SHOTS_DIR) { mkdirSync(process.env.KIOSK_SHOTS_DIR, { recursive: true }); await page.locator('.kiosk-stage').screenshot({ path: join(process.env.KIOSK_SHOTS_DIR, `${label}.png`) }); }
+}
+// Coordinates are relative to the original 700px-wide panels in the approved flow board.
+async function expectReferencePosition(page: Page, selector: string, x: number, y: number) {
+  if (page.viewportSize()?.width !== 1440) return;
+  const stage = await page.locator('.kiosk-stage').boundingBox();
+  const item = await page.locator(selector).boundingBox();
+  expect(stage?.width).toBe(700);
+  expect(item).toBeTruthy();
+  expect(Math.abs(item!.x - stage!.x - x), selector + ' horizontal position').toBeLessThanOrEqual(4);
+  expect(Math.abs(item!.y - stage!.y - y), selector + ' vertical position').toBeLessThanOrEqual(4);
 }
 for (const width of [390, 768, 1440]) {
   test(`approved kiosk pages and return paths at ${width}px`, async ({ page, baseURL }) => {
@@ -68,9 +78,21 @@ for (const width of [390, 768, 1440]) {
     await page.goto('/commander/kiosk');
     await expect(page.getByRole('heading', { name: 'Welcome To Club JAQK' })).toBeVisible();
     await expect(page.locator('.kiosk-club-logo')).toHaveJSProperty('complete', true);
+    if (width >= 701) {
+      const faces = ['checkin', 'waiting', 'balances', 'member', 'points'];
+      for (const face of faces) {
+        const key = page.locator('button.kiosk-destination').filter({ has: page.locator(`[data-kiosk-icon="${face}"]`) });
+        await expect(key).toHaveCSS('background-image', new RegExp('home-' + face + '\\.webp'));
+        await expect(key).toHaveCSS('border-image-source', 'none');
+      }
+    }
     await verifySurface(page, `${width}-welcome`);
     await expect(page.getByRole('button', { name: /Tournament Self/ })).toHaveCount(0);
     await page.getByRole('button', { name: /^Check In/ }).click();
+    await expect(page.locator('.kiosk-stage')).toHaveCSS('border-image-source', /panel-material/);
+    await expect(page.getByRole('heading', { name: 'Check In', exact: true })).toHaveCSS('background-image', /checkin-title/);
+    await expect(page.getByRole('img', { name: /Example Of A Player Card/ })).toHaveJSProperty('naturalWidth', 528);
+    await expectReferencePosition(page, '.kiosk-camera-guide', 89, 185);
     await verifySurface(page, `${width}-checkin-options`);
     await page.getByRole('button', { name: 'Scan Player Card', exact: true }).click();
     await expect(page.locator('video')).toBeVisible();
@@ -78,11 +100,13 @@ for (const width of [390, 768, 1440]) {
     await verifySurface(page, `${width}-camera`);
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     expect(await page.evaluate(() => (window as any).__kioskCameraStops)).toBeGreaterThan(0);
+    await page.getByText('Enter Player Details', { exact: true }).click();
     await page.getByRole('button', { name: 'Search By Name', exact: true }).click();
     await verifySurface(page, `${width}-checkin-name`);
     await page.getByRole('button', { name: /Scan Driver/ }).click();
     await verifySurface(page, `${width}-id-quick-fill`);
     await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await page.getByText('Enter Player Details', { exact: true }).click();
     await page.getByRole('button', { name: 'Search By Phone', exact: true }).click();
     await verifySurface(page, `${width}-checkin-phone`);
     await page.getByRole('button', { name: 'Back', exact: true }).click();
@@ -103,16 +127,19 @@ for (const width of [390, 768, 1440]) {
     await page.getByPlaceholder('First And Last Name').fill('Alex Morgan');
     await page.getByPlaceholder('555-123-4567').fill('3125550100');
     await page.getByRole('button', { name: /Next/ }).click();
+    await page.getByRole('button', { name: /\$1\/\$2 No-Limit Holdem/ }).click();
+    await expectReferencePosition(page, '.kiosk-game-options', 69, 190);
     await verifySurface(page, `${width}-select-game`);
-    await page.getByRole('button', { name: /\$1\/\$2 NLH/ }).click();
-    await page.getByRole('button', { name: /Join 1 Waitlist/ }).click();
+    await page.getByRole('button', { name: 'Join Waiting List', exact: true }).click();
     await expect(page.getByText('#2', { exact: true })).toBeVisible();
     await verifySurface(page, `${width}-waitlist-confirmation`);
     await page.getByRole('button', { name: 'Done', exact: true }).click();
     await page.getByRole('button', { name: /^Check Balances/ }).click();
+    await verifySurface(page, `${width}-account-lookup`);
     await page.getByLabel('Player QR Card Code', { exact: true }).fill(MEMBER.qr_code);
     await page.getByRole('button', { name: 'Open My Account' }).click();
     await expect(page.getByText('2,450', { exact: true })).toBeVisible();
+    await expectReferencePosition(page, '.kiosk-stats', 43, 136);
     for (const tab of ['Overview','Visit History','Transactions','Personal Info']) {
       await page.getByRole('tab', { name: tab, exact: true }).click();
       await verifySurface(page, `${width}-account-${tab.replace(/ /g, '-').toLowerCase()}`);
@@ -124,11 +151,13 @@ for (const width of [390, 768, 1440]) {
     await page.getByRole('button', { name: 'Finish And Sign Out' }).click();
     await expect(page.getByText('Alex Morgan')).toHaveCount(0);
     await page.getByRole('button', { name: /^New Member/ }).click();
+    await expectReferencePosition(page, '.kiosk-signup-fields', 70, 107);
     await verifySurface(page, `${width}-signup`);
     await page.getByLabel('First Name', { exact: true }).fill('New');
     await page.getByLabel('Last Name', { exact: true }).fill('Player');
     await page.getByLabel('Mobile Phone', { exact: true }).fill('3125550199');
-    await page.getByRole('checkbox').check();
+    await expect(page.getByLabel('Send Me Optional Promotions')).not.toBeChecked();
+    await page.getByRole('checkbox', { name: /I Agree/ }).check();
     await page.getByRole('button', { name: 'Create Account' }).click();
     await expect(page.getByText('Membership Payment Required', { exact: true })).toBeVisible();
     await expect(page.getByAltText('Your Player Card QR Code')).toBeVisible();
@@ -148,7 +177,7 @@ test('account failure, denied camera and idle privacy recovery', async ({ page, 
   await page.getByRole('button', { name: /^Check Balances/ }).click();
   await page.evaluate(() => { (navigator.mediaDevices as any).getUserMedia = async () => { throw new Error('Denied'); }; });
   await page.getByRole('button', { name: 'Scan Player Card', exact: true }).click();
-  await expect(page.getByText(/Camera Access Denied/)).toBeVisible();
+  await expect(page.locator('[data-player-kiosk]').getByRole('alert')).toContainText('Camera Access Denied');
   await verifySurface(page, 'denied-camera');
   await page.route('**/api/commander/kiosk/account', route => route.fulfill({ status: 503, json: { success: false, error: 'Account Service Is Unavailable' } }));
   await page.getByLabel('Player QR Card Code', { exact: true }).fill(MEMBER.qr_code);
@@ -161,4 +190,23 @@ test('account failure, denied camera and idle privacy recovery', async ({ page, 
   await page.getByRole('button', { name: /^Redeem Points/ }).click();
   await page.getByRole('button', { name: 'Scan Player Card', exact: true }).click();
   await expect(page.locator('[data-player-kiosk]').getByRole('alert')).toContainText('Camera Access Denied');
+});
+
+test('kiosk exception pages retain the reference art and an accessible return path', async ({ page, baseURL }) => {
+  await fixtures(page, baseURL);
+  await page.goto('/commander/kiosk');
+  await page.getByRole('button', { name: /^Check In/ }).click();
+  await page.getByText('Enter Player Details', { exact: true }).click();
+  await page.getByRole('button', { name: 'Search By Name' }).click();
+  await page.getByPlaceholder('First And Last Name').fill('Absent Player');
+  await page.getByRole('button', { name: 'Check In', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'No Matching Player' })).toHaveCSS('background-image', /missing-exception/);
+  await verifySurface(page, 'no-matching-player');
+  await page.route('**/api/commander/game-types?*', route => route.fulfill({ json: { success: true, data: [] } }));
+  await page.getByRole('button', { name: 'Join Waitlist Instead' }).click();
+  await page.getByRole('button', { name: /Next.*Select Game/ }).click();
+  await expect(page.getByRole('heading', { name: 'No Games Currently Spread' })).toHaveCSS('background-image', /empty-exception/);
+  await verifySurface(page, 'no-games');
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page.getByPlaceholder('First And Last Name')).toBeVisible();
 });

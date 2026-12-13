@@ -44,6 +44,7 @@ tests/e2e/id-scanner-webserial.spec.ts
 tests/e2e/autoprint-star-tsp100iii.spec.ts
 tests/e2e/commander-visual-contract.spec.ts
 tests/e2e/tv-firestick-fullscreen-fit.spec.ts
+tests/e2e/qr-scanner-workflows.spec.ts
 tests/e2e/firetv-pro-wall.spec.ts
 tests/e2e/tv-always-desktop-and-shell.spec.ts
 tests/e2e/tv-fleet-cache-audio-previews.spec.ts
@@ -51,3 +52,4 @@ tests/e2e/tv-wave-a-runtime-engine.spec.ts
 tests/e2e/tv-wave-b-fleet-wall-ops.spec.ts
 tests/e2e/player-kiosk-approved.spec.ts
 tests/e2e/table-tablet-qr-and-verify.spec.ts
+tests/e2e/tv-pair-device.spec.ts

@@ -23,7 +23,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { resolveFloorCaller, DEVICE_CREDENTIAL_HEADER } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
-import { occupyGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
+import { occupyGameSeatForTableSeat, releaseGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { ensureActivePlayerSession } from '../../../src/lib/commander/resolveMemberUserId';
 import { LIVE_SEAT_STATUSES } from '../../../src/lib/commander/tournamentSeating';
@@ -766,6 +766,7 @@ export default async function handler(req, res) {
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const { qr_code, table_number, seat_number, venue_id } = body;
+    const moveExisting = body.move_existing === true;
 
     if (!qr_code || typeof qr_code !== 'string' || !table_number) {
       return res.status(400).json({ success: false, error: 'QR Code And Table Number Are Required' });
@@ -869,7 +870,10 @@ export default async function handler(req, res) {
 
       const isTimeBilled = venueType === 'texas';
 
-      // Check membership & time balance (Texas cash mode only)
+      // Check membership status first (Texas cash mode only); time balance is checked
+      // AFTER checking whether the member already has an active table session so an
+      // already-seated player (whose card time was already claimed onto their session)
+      // receives ALREADY_SEATED / 1-tap transfer instead of a false NO_TIME error.
       if (isTimeBilled) {
         const membershipActive =
           member.membership_status !== 'suspended' &&
@@ -887,17 +891,6 @@ export default async function handler(req, res) {
             member_name: playerName,
           });
         }
-
-        const timeBalance = member.time_balance_minutes || 0;
-        if (timeBalance <= 0) {
-          return res.status(400).json({
-            success: false,
-            error: 'No Time Remaining. Player Must Purchase Time First.',
-            error_code: 'NO_TIME',
-            member_name: playerName,
-            member_id: member.id,
-          });
-        }
       }
 
       // ── 4. Check if already seated (venue-scoped, fail-closed on DB errors) ──
@@ -913,13 +906,33 @@ export default async function handler(req, res) {
         return res.status(500).json({ success: false, error: 'Failed To Check Existing Session' });
       }
 
-      if (existing?.length > 0) {
+      const existingSession = existing?.length > 0 ? existing[0] : null;
+      if (existingSession && !moveExisting) {
         return res.status(400).json({
           success: false,
-          error: `Already Seated At Table ${existing[0].table_number} Seat ${existing[0].seat_number}`,
+          error: `Already Seated At Table ${existingSession.table_number} Seat ${existingSession.seat_number}`,
           error_code: 'ALREADY_SEATED',
           member_name: playerName,
+          photo_url: member.photo_url || null,
+          current_session_id: existingSession.id,
+          current_table_number: existingSession.table_number,
+          current_seat_number: existingSession.seat_number,
+          same_table: Number(existingSession.table_number) === tableNum,
         });
+      }
+
+      // Check time balance for brand-new Texas cash sessions (skip when moving an active session)
+      if (isTimeBilled && !(existingSession && moveExisting)) {
+        const timeBalance = member.time_balance_minutes || 0;
+        if (timeBalance <= 0) {
+          return res.status(400).json({
+            success: false,
+            error: 'No Time Remaining. Player Must Purchase Time First.',
+            error_code: 'NO_TIME',
+            member_name: playerName,
+            member_id: member.id,
+          });
+        }
       }
 
       // ── 5. Determine seat number checking ALL THREE seat stores (venue-scoped) ──
@@ -957,6 +970,101 @@ export default async function handler(req, res) {
           error: {
             code: 'SEAT_OCCUPIED',
             message: `Seat ${seatNum} Is Occupied By ${occupiedSeats.get(seatNum)}`,
+          },
+        });
+      }
+
+      // ── 5b. 1-Tap Table-to-Table Move / Seat Change (preserves active time session) ──
+      if (existingSession && moveExisting) {
+        const fromTable = existingSession.table_number;
+        const fromSeat = existingSession.seat_number;
+        const { data: movedSession, error: moveErr } = await supabase
+          .from('commander_table_sessions')
+          .update({
+            table_number: tableNum,
+            seat_number: seatNum,
+          })
+          .eq('id', existingSession.id)
+          .eq('venue_id', resolvedVenueId)
+          .select('id, player_name, member_id, table_number, seat_number, time_allocated_minutes, started_at')
+          .maybeSingle();
+        if (moveErr) throw moveErr;
+        if (!movedSession) {
+          return res.status(409).json({ success: false, error: 'Existing Session Could Not Be Moved' });
+        }
+
+        const movedPlayerName = movedSession.player_name || playerName;
+        const moveIso = new Date().toISOString();
+        try {
+          noteWrite(await releaseGameSeatForTableSeat(supabase, {
+            venueId: resolvedVenueId,
+            tableNumber: fromTable,
+            seatNumber: fromSeat,
+          }), 'dealer/player-scan-in:move:commander_seats.release', { venueId: resolvedVenueId });
+          noteWrite(await supabase
+            .from('commander_table_seats')
+            .update({ status: 'empty', player_name: null, member_id: null, seated_at: null })
+            .eq('venue_id', resolvedVenueId)
+            .eq('table_number', fromTable)
+            .eq('seat_number', fromSeat), 'dealer/player-scan-in:move:commander_table_seats.release');
+          noteWrite(await supabase
+            .from('commander_table_seats')
+            .upsert(
+              {
+                venue_id: resolvedVenueId,
+                table_number: tableNum,
+                seat_number: seatNum,
+                status: 'occupied',
+                player_name: movedPlayerName,
+                member_id: member.id,
+                seated_at: moveIso,
+              },
+              { onConflict: 'venue_id,table_number,seat_number' }
+            ), 'dealer/player-scan-in:move:commander_table_seats.occupy');
+          noteWrite(await occupyGameSeatForTableSeat(supabase, {
+            venueId: resolvedVenueId,
+            tableNumber: tableNum,
+            seatNumber: seatNum,
+            player: {
+              player_id: member.user_id || null,
+              player_name: movedPlayerName,
+            },
+          }), 'dealer/player-scan-in:move:commander_seats.occupy', { venueId: resolvedVenueId });
+        } catch (seatSyncErr) {
+          console.warn('[dealer/player-scan-in] move seat mirror sync error:', seatSyncErr?.message || seatSyncErr);
+        }
+
+        if (Number(fromTable) !== tableNum) {
+          broadcastTableSync({
+            venueId: resolvedVenueId,
+            tableNumber: fromTable,
+            reason: 'cash_player_moved_out',
+          });
+        }
+        broadcastTableSync({
+          venueId: resolvedVenueId,
+          tableNumber: tableNum,
+          reason: 'cash_player_moved_in',
+        });
+
+        return res.status(200).json({
+          success: true,
+          data: {
+            mode: 'cash',
+            moved: true,
+            from_table: fromTable,
+            from_seat: fromSeat,
+            session_id: movedSession.id,
+            player_name: movedPlayerName,
+            member_id: member.id,
+            table_number: movedSession.table_number,
+            seat_number: movedSession.seat_number,
+            time_allocated_minutes: movedSession.time_allocated_minutes || 0,
+            time_minutes: movedSession.time_allocated_minutes || 0,
+            venue_type: venueType,
+            membership_tier: member.membership_tier || null,
+            photo_url: member.photo_url || null,
+            started_at: movedSession.started_at || null,
           },
         });
       }

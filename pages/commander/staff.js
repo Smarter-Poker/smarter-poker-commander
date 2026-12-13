@@ -38,6 +38,8 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 import useDebounce from '../../src/hooks/useDebounce';
 import Pagination from '../../src/components/commander/shared/Pagination';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
+import { HARDWARE_SCAN_EVENT, isStaffBadgeScan } from '../../src/lib/commander/hardwareWedge';
+import { playScanTone } from '../../src/lib/commander/scanFeedback';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
@@ -161,6 +163,35 @@ export default function CommanderStaffPage() {
   }, [toast]);
 
   useEffect(() => { setPage(1); }, [debouncedSearchQuery, statusTab, roleFilter]);
+
+  // Staff Badge QR scan pulls up matching staff member cleanly
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const onHardwareScan = (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isStaffBadgeScan(parsed)) return;
+      const code = String(parsed.code || parsed.raw || '').trim();
+      if (!code) return;
+      event.preventDefault();
+      const norm = code.toLowerCase();
+      const match = staffList.find((s) =>
+        String(s.qr_code || '').toLowerCase() === norm ||
+        String(s.id || '').toLowerCase() === norm ||
+        norm.endsWith(String(s.id || '').slice(0, 8).toLowerCase())
+      );
+      if (match) {
+        playScanTone('success');
+        setSearchTerm(match.display_name || match.name || '');
+        setEditingStaff(match);
+      } else {
+        playScanTone('error');
+        setSearchTerm(code);
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [venueId, staffList]);
 
   // Check staff session
   useEffect(() => {

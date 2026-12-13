@@ -48,6 +48,7 @@ const TableDemandAdvisorPanel = dynamic(() => import('../../../src/components/co
 const WaitlistFairnessDrawer = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistFairnessDrawer'), { ssr: false });
 const WaitlistHistoryDrawer = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistHistoryDrawer'), { ssr: false });
 const TableRuleTagsDrawer = dynamic(() => import('../../../src/components/commander/tables/TableRuleTagsDrawer'), { ssr: false });
+const WaitlistQrActionBar = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistQrActionBar'), { ssr: false });
 
 const playSeatCall = () => {
   import('../../../src/lib/commander/soundEngine')
@@ -533,10 +534,12 @@ export default function WaitlistDesk() {
       }
       if (accessDenied || modalOpen || e.target?.closest?.('[role="dialog"], [aria-modal="true"]')) return;
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || (typeof window !== 'undefined' && Date.now() <= Number(window.__commanderWedgeBurstUntil || 0))) return;
       if (e.key === '/') {
         e.preventDefault();
         searchInputRef.current?.focus();
+      } else if (e.shiftKey || (e.key.length === 1 && e.key !== e.key.toLowerCase())) {
+        return;
       } else if (String(e.key || '').toLowerCase() === 'n') {
         e.preventDefault();
         setAddDefaultSource('walk_in');
@@ -1916,6 +1919,14 @@ export default function WaitlistDesk() {
             }}
           />
         )}
+        <WaitlistQrActionBar
+          venueId={venueId}
+          waitlists={activeWaitlist}
+          gameLabels={custom.gameTypes || []}
+          onCheckIn={handleCheckIn}
+          onCallPlayer={handleCall}
+          onRefresh={fetchData}
+        />
 
         {/* ═══ LAZY-LOADED TABLE CHANGE QUEUE DRAWER ═══ */}
         <div hidden={!showTableChanges}>

@@ -85,3 +85,6 @@ export function _setSecondFactorAskForTests(next) {
 export function stepUpAfterRefusal(url, opts, refused, send) {
   return retryAfterSecondFactor(url, opts, refused, { ask: (body) => ask(body), send });
 }
+
+/** Re-exported from this already-lazy chunk so TV routes avoid adding a second chunk entry to webpack runtime. */
+export { fetchWithTvCredential } from './deviceCredentialClient';

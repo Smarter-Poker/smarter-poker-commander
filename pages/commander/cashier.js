@@ -24,7 +24,7 @@ import {
   Trophy, ListOrdered, ArrowUpRight, ArrowDownLeft, Layers, History, X,
   ShieldAlert, Coins, Nfc, Vault, Armchair,
 } from 'lucide-react';
-import { HARDWARE_SCAN_EVENT } from '../../src/lib/commander/hardwareWedge';
+import { HARDWARE_SCAN_EVENT, isHardwareWedgeBurstActive } from '../../src/lib/commander/hardwareWedge';
 import { busEmit } from '../../src/engine/EventBus';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -359,11 +359,13 @@ export default function Cashier() {
       const tag = String(e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
       const anyOpen = pinStep || showComplianceDrawer || receiptPreviewTx || showPrintCard || showPlayerHistory || showPlayerSearch || cageOpMode || showBuyIn || showAddTime || showMembership;
-      if (anyOpen) return;
+      if (anyOpen || isHardwareWedgeBurstActive()) return;
       const k = String(e.key || '').toLowerCase();
       if (k === '/') {
         e.preventDefault();
         setShowPlayerSearch(true);
+      } else if (e.shiftKey || (e.key.length === 1 && e.key !== e.key.toLowerCase())) {
+        return;
       } else if (k === 'b') {
         e.preventDefault();
         setBuyInAmount('');
@@ -727,6 +729,11 @@ export default function Cashier() {
       comp_lifetime_earned: member.comp_lifetime_earned || 0,
       member_number: member.member_number,
       phone: member.phone,
+      photo_url: member.photo_url || null,
+      avatar_url: member.avatar_url || null,
+      id_expiry: member.id_expiry || null,
+      is_banned: Boolean(member.is_banned),
+      self_excluded: Boolean(member.self_excluded || member.is_self_excluded),
     });
     emitCustomerDisplay({
       title: 'Player Account Ready',
@@ -1950,6 +1957,7 @@ export default function Cashier() {
             mode={seatOrTournMode}
             onChangeMode={setSeatOrTournMode}
             venueId={venueId}
+            businessDate={businessDate}
             selectedPlayer={selectedPlayer}
             onSelectPlayer={selectMember}
             onRequestScan={() => {

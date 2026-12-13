@@ -62,6 +62,7 @@ export const EXCLUDED_ROUTES = {
   '/commander/displays/l-bar': 'Sports And Live-TV L-Bar Overlay Display, Not A Staff Page',
   '/commander/displays/leaderboard': 'Room TV Wall Display, Not A Staff Page',
   '/commander/displays/live-clock': 'Auto-Following Live Tournament Clock TV Display, Not A Staff Page',
+  '/commander/displays/pair': 'Room TV Pairing Receiver Display, Not A Staff Page',
   '/commander/displays/promotions': 'Room TV Wall Display, Not A Staff Page',
   '/commander/displays/stream-overlay': 'Broadcast Stream Overlay On Chroma',
   '/commander/displays/tables': 'Room TV Wall Display, Not A Staff Page',

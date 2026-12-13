@@ -6,6 +6,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { captureException } from '../../../src/lib/commander/errorMonitoring';
 import { guardStaff, signWaitlistSelfToken } from '../../../src/lib/commander/auth';
+import { guardStaffOrTvRead, shortDisplayName } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { denyUnlessAnyPermission, WAITLIST_FLOOR_KEYS } from '../../../src/lib/commander/roleGuard';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
@@ -52,8 +53,10 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    // Staff auth is required on every method (waitlist carries player names and phone numbers)
-    const _authResult = await guardStaff(req, res);
+    // Staff auth is required on writes; paired room TVs may read sanitized active waitlist on GET.
+    const _authResult = req.method === 'GET'
+      ? await guardStaffOrTvRead(req, res, getSupabase)
+      : await guardStaff(req, res);
     if (!_authResult) return;
 
     // ── GET: Return all active waitlist entries for the venue ──────────────
@@ -75,11 +78,11 @@ export default async function handler(req, res) {
         await expireSeatCalls(getSupabase(), venue_id);
         const { holdMinutes } = await expireRemoteHolds(getSupabase(), venue_id);
 
-        const includeNoShow = req.query.include_no_show === 'true' || req.query.include_no_show === '1';
+        const includeNoShow = !_authResult.isTvDevice && (req.query.include_no_show === 'true' || req.query.include_no_show === '1');
         // Waitlist History (Table Captain "history restore"): names removed,
         // passed or timed out in the last 24 hours, newest first, so the desk
         // can put a name back with its original place and wait time.
-        const historyOnly = req.query.history === 'true' || req.query.history === '1';
+        const historyOnly = !_authResult.isTvDevice && (req.query.history === 'true' || req.query.history === '1');
         const statuses = historyOnly
           ? ['removed', 'passed']
           : (includeNoShow ? ['waiting', 'called', 'passed'] : ['waiting', 'called']);
@@ -116,9 +119,14 @@ export default async function handler(req, res) {
         const visibleRows = !historyOnly && req.query.include_call_tables === '1'
           ? await withCalledTables(getSupabase(), venue_id, rows)
           : rows;
-        const enrichedRows = !historyOnly && req.query.include_call_delivery === '1'
+        const enrichedRows = !historyOnly && !_authResult.isTvDevice && req.query.include_call_delivery === '1'
           ? await withCallDelivery(getSupabase(), venue_id, visibleRows) : visibleRows;
-        return res.status(200).json({ success: true, data: withHoldExpiry(enrichedRows, holdMinutes), hold_minutes: holdMinutes });
+        const payloadRows = withHoldExpiry(enrichedRows, holdMinutes).map((row) => {
+          if (!_authResult.isTvDevice) return row;
+          const { player_phone: _pp, phone: _ph, email: _em, notes: _nt, ...safeRow } = row;
+          return { ...safeRow, player_name: shortDisplayName(row.player_name) };
+        });
+        return res.status(200).json({ success: true, data: payloadRows, hold_minutes: holdMinutes });
       } catch (error) {
         captureException(error, { action: 'waitlist_get', endpoint: '/api/commander/waitlist' });
         return res.status(500).json({
