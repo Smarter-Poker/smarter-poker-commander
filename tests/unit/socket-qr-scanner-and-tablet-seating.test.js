@@ -7,16 +7,40 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  buildSeatTransferToken,
   classifyHardwareScan,
   createHardwareWedgeDetector,
   DEFAULT_MAX_INTERKEY_MS,
+  DIRECT_SCANNER_PREF_KEY,
   HARDWARE_SCAN_EVENT,
   isDriverLicenseScan,
+  isHardwareWedgeIgnoredTarget,
   isMemberCardScan,
+  isSeatTransferScan,
   isStaffBadgeScan,
   normalizeHardwareToken,
+  parseSeatTransferToken,
 } from '../../src/lib/commander/hardwareWedge';
-import { evaluateMemberScanAlerts } from '../../src/lib/commander/scanFeedback';
+import {
+  evaluateMemberScanAlerts,
+  getLocalScannerTestResult,
+  getScanAudioPrefs,
+  isInQuietHours,
+  recordLocalScannerTestResult,
+  SCAN_TELEMETRY_EVENT_TYPES,
+  setScanAudioPrefs,
+} from '../../src/lib/commander/scanFeedback';
+import {
+  clearMemoryScanCache,
+  getCachedMemberScan,
+  invalidateMemberScanCache,
+  putCachedMemberScan,
+  sanitizeMemberForScanCache,
+  syncScanCacheScope,
+} from '../../src/lib/commander/scanCache';
+import { emitBlockedScanSecurityAlert } from '../../src/lib/commander/blockedScanAlert';
+import { isCameraStreamLive, releaseCameraStream } from '../../src/lib/commander/cameraLifecycle';
+import { normalizeReceiptKind } from '../../src/lib/commander/receiptVerification';
 import { encodeCode128B, buildCode128Svg } from '../../src/lib/commander/code128Svg';
 
 const ROOT = process.cwd();
@@ -913,5 +937,272 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
     expect(read('pages/commander/time-billing.js')).toContain("['ended', 'completed'].includes(session.status)");
     expect(read('pages/api/kiosk/account.js')).toContain('lookupVenueMemberByScan');
     expect(read('pages/commander/kiosk.js')).toContain('kiosk-join-name-scan-error');
+  });
+});
+
+describe('9. Wave 5 Full QR Ecosystem (LRU Cache, Seat Transfer QR, Security Floor Alerts, Audio Profiles, Camera Lifecycle & Contract Locks)', () => {
+  beforeEach(() => {
+    clearMemoryScanCache();
+  });
+
+  it('builds, classifies, and parses SEAT-MOVE transfer QR tickets cleanly and rejects malformed payloads', () => {
+    const token = buildSeatTransferToken({
+      venueId: 1996,
+      fromTable: 3,
+      toTable: 7,
+      toSeat: 4,
+      memberId: 'mem-transfer-42',
+    });
+    expect(token).toBe('SEAT-MOVE-1996-3-7-4-mem-transfer-42');
+
+    const classified = classifyHardwareScan(token);
+    expect(classified.kind).toBe('seat_transfer');
+    expect(isSeatTransferScan(classified)).toBe(true);
+
+    const parsed = parseSeatTransferToken(token);
+    expect(parsed).toEqual({
+      code: token,
+      venueId: 1996,
+      fromTable: 3,
+      toTable: 7,
+      toSeat: 4,
+      memberId: 'mem-transfer-42',
+    });
+
+    expect(parseSeatTransferToken('SEAT-MOVE-invalid')).toBeNull();
+    expect(parseSeatTransferToken('CMD-1996-member01')).toBeNull();
+    expect(DIRECT_SCANNER_PREF_KEY).toBeTruthy();
+
+    // <select> dropdown focus must NEVER swallow Socket S740 hardware scans
+    expect(isHardwareWedgeIgnoredTarget({ tagName: 'SELECT' })).toBe(false);
+    expect(isHardwareWedgeIgnoredTarget({ tagName: 'INPUT' })).toBe(true);
+    expect(isHardwareWedgeIgnoredTarget({ tagName: 'TEXTAREA' })).toBe(true);
+    expect(isHardwareWedgeIgnoredTarget({ tagName: 'DIV', isContentEditable: true })).toBe(true);
+  });
+
+  it('sanitizes PII out of scanCache, enforces LRU & TTL, and purges on scope change or invalidation', () => {
+    syncScanCacheScope(1996, 'staff-1');
+    const sanitized = sanitizeMemberForScanCache({
+      id: 'mem-1',
+      venue_id: 1996,
+      first_name: 'Elena',
+      last_name: 'Vargas',
+      member_number: 'CMD-1996-ELENA1',
+      qr_code: 'CMD-1996-ELENA1',
+      membership_status: 'active',
+      membership_tier: 'vip',
+      time_balance_minutes: 45,
+      comp_balance: 20,
+      email: 'secret@example.com',
+      phone: '555-0199',
+      id_number: 'DL-999999',
+      notes: 'private staff note',
+    });
+    expect(sanitized.first_name).toBe('Elena');
+    expect(sanitized.email).toBeUndefined();
+    expect(sanitized.phone).toBeUndefined();
+    expect(sanitized.id_number).toBeUndefined();
+    expect(sanitized.notes).toBeUndefined();
+
+    const t0 = 1_700_000_000_000;
+    putCachedMemberScan(1996, 'CMD-1996-ELENA1', sanitized, { now: t0 });
+    expect(getCachedMemberScan(1996, 'cmd-1996-elena1', { now: t0 + 10_000 })?.id).toBe('mem-1');
+    // Different venue must never leak cached entries
+    expect(getCachedMemberScan(9999, 'CMD-1996-ELENA1', { now: t0 + 10_000 })).toBeNull();
+    // TTL expiration (90s)
+    expect(getCachedMemberScan(1996, 'CMD-1996-ELENA1', { now: t0 + 95_000 })).toBeNull();
+
+    // Re-insert and verify explicit invalidation by memberId
+    putCachedMemberScan(1996, 'CMD-1996-ELENA1', sanitized, { now: t0 });
+    invalidateMemberScanCache(1996, { memberId: 'mem-1' });
+    expect(getCachedMemberScan(1996, 'CMD-1996-ELENA1', { now: t0 + 1000 })).toBeNull();
+
+    // Staff/venue switch purges cache immediately
+    putCachedMemberScan(1996, 'CMD-1996-ELENA1', sanitized, { now: t0 });
+    syncScanCacheScope(1996, 'staff-2');
+    expect(getCachedMemberScan(1996, 'CMD-1996-ELENA1', { now: t0 + 1000 })).toBeNull();
+  });
+
+  it('emits 60s-deduped security floor calls for CARD_REVOKED (high) and MEMBER_BANNED/SELF_EXCLUDED (urgent) without throwing', async () => {
+    const inserts = [];
+    const recentRows = [];
+    const makeSb = (shouldThrow = false) => ({
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            eq: () => ({
+              eq: () => ({
+                in: () => ({
+                  gte: () => ({
+                    limit: async () => {
+                      if (shouldThrow) throw new Error('table missing');
+                      return { data: recentRows, error: null };
+                    },
+                  }),
+                }),
+              }),
+            }),
+          }),
+        }),
+        insert: async (row) => {
+          if (shouldThrow) throw new Error('insert failed');
+          inserts.push(row);
+          recentRows.push({ id: `fc-${inserts.length}`, description: row.description });
+          return { error: null };
+        },
+      }),
+    });
+
+    const sb = makeSb(false);
+    const r1 = await emitBlockedScanSecurityAlert(sb, {
+      venueId: 1996,
+      code: 'CARD_REVOKED',
+      memberName: 'Lost Card Holder',
+      memberId: 'mem-lost-1',
+      tableNumber: null,
+      doorLabel: 'Player Kiosk',
+    });
+    expect(r1.emitted).toBe(true);
+    expect(inserts[0].priority).toBe('high');
+    expect(inserts[0].table_number).toBe(0);
+    expect(inserts[0].reason).toBe('security');
+
+    // Duplicate scan within 60s dedupes cleanly
+    const rDup = await emitBlockedScanSecurityAlert(sb, {
+      venueId: 1996,
+      code: 'CARD_REVOKED',
+      memberName: 'Lost Card Holder',
+      memberId: 'mem-lost-1',
+      tableNumber: null,
+      doorLabel: 'Player Kiosk',
+    });
+    expect(rDup.emitted).toBe(false);
+    expect(rDup.reason).toBe('deduped');
+
+    // Banned scan at Table 5 escalates to urgent with table_number = 5
+    const rBan = await emitBlockedScanSecurityAlert(sb, {
+      venueId: 1996,
+      code: 'MEMBER_BANNED',
+      memberName: 'Banned Player',
+      memberId: 'mem-ban-1',
+      tableNumber: 5,
+      doorLabel: 'Table 5 Tablet',
+    });
+    expect(rBan.emitted).toBe(true);
+    expect(inserts[1].priority).toBe('urgent');
+    expect(inserts[1].table_number).toBe(5);
+
+    // Non-alertable code or DB error never throws
+    const rSkip = await emitBlockedScanSecurityAlert(sb, { venueId: 1996, code: 'NOT_FOUND' });
+    expect(rSkip.emitted).toBe(false);
+    const rErr = await emitBlockedScanSecurityAlert(makeSb(true), {
+      venueId: 1996,
+      code: 'SELF_EXCLUDED',
+      memberId: 'mem-ex-1',
+    });
+    expect(rErr.emitted).toBe(false);
+  });
+
+  it('tracks Wave 5 telemetry event types, quiet hours wrap-around, audio volume prefs, camera lifecycle, and promo receipt aliases', () => {
+    for (const evt of [
+      'runner_qr_deliver',
+      'player_box_qr_custody',
+      'bag_unbag_verify',
+      'payout_qr_scan',
+      'card_pickup_verify',
+      'cashier_preorder_qr_dispense',
+      'incident_qr_scan',
+      'tablet_qr_transfer',
+      'high_hand_qr_scan',
+      'dealer_qr_seat',
+      'promo_voucher_claim',
+    ]) {
+      expect(SCAN_TELEMETRY_EVENT_TYPES).toContain(evt);
+    }
+
+    // Quiet hours: overnight window 22:00 -> 06:00
+    expect(isInQuietHours({ quietEnabled: true, quietStart: '22:00', quietEnd: '06:00' }, new Date(2026, 11, 13, 23, 30))).toBe(true);
+    expect(isInQuietHours({ quietEnabled: true, quietStart: '22:00', quietEnd: '06:00' }, new Date(2026, 11, 13, 2, 15))).toBe(true);
+    expect(isInQuietHours({ quietEnabled: true, quietStart: '22:00', quietEnd: '06:00' }, new Date(2026, 11, 13, 14, 0))).toBe(false);
+    expect(isInQuietHours({ quietEnabled: false, quietStart: '22:00', quietEnd: '06:00' }, new Date(2026, 11, 13, 23, 30))).toBe(false);
+
+    // Camera lifecycle liveness and clean stop
+    const stopSpy = vi.fn();
+    const liveTrack = { readyState: 'live', stop: stopSpy, onended: vi.fn() };
+    const stream = { getVideoTracks: () => [liveTrack], getTracks: () => [liveTrack] };
+    expect(isCameraStreamLive(stream)).toBe(true);
+    const fakeVideo = { srcObject: stream };
+    releaseCameraStream(stream, fakeVideo);
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(liveTrack.onended).toBeNull();
+    expect(fakeVideo.srcObject).toBeNull();
+
+    // Receipt verification promo/voucher aliases
+    expect(normalizeReceiptKind('promo')).toBe('award');
+    expect(normalizeReceiptKind('voucher')).toBe('award');
+    expect(normalizeReceiptKind('promo_voucher')).toBe('award');
+
+    // Local audio prefs & station self-test helpers are callable even in node env
+    expect(typeof getScanAudioPrefs).toBe('function');
+    expect(typeof setScanAudioPrefs).toBe('function');
+    expect(typeof recordLocalScannerTestResult).toBe('function');
+    expect(typeof getLocalScannerTestResult).toBe('function');
+  });
+
+  it('locks every Wave 5 wiring contract and First-Load JS split across Commander', () => {
+    // Budget splits
+    expect(read('src/lib/commander/floorAttentionConfig.js')).toContain('extractTabletOps');
+    expect(read('pages/commander/settings.js')).toContain('floorAttentionConfig');
+    expect(read('src/lib/commander/tabletCredentialClient.js')).toContain('getDeviceCredential');
+    expect(read('pages/commander/tablet/[tableNumber].js')).toContain('tabletCredentialClient');
+
+    // Shared ScanMemberModal Wave 5 upgrades synced from upstream
+    const sharedScanModal = read('vendor/commander-shared/src/components/commander/members/ScanMemberModal.jsx');
+    expect(sharedScanModal).toContain('CMDV2\\.');
+    expect(sharedScanModal).toContain('visibilitychange');
+    expect(sharedScanModal).toContain('Resume Camera');
+    expect(sharedScanModal).toContain('effective_photo_url');
+
+    // Core power host, HUD, settings hardware ops
+    expect(read('src/components/commander/shared/CommanderPowerHost.jsx')).toContain('scanCache');
+    expect(read('src/components/commander/shared/CommanderPowerHost.jsx')).toContain('OFFLINE_SNAPSHOT');
+    expect(read('src/components/commander/scanner/ScanResultHud.jsx')).toContain('scan-hud-offline-snapshot');
+    expect(read('src/components/commander/settings/ScannerHardwarePanel.jsx')).toContain('Shift Hardware Setup');
+    expect(read('src/components/commander/settings/ScannerHardwarePanel.jsx')).toContain('connectDirectSerialScanner');
+
+    // Blocked scan alerts + seat transfer + dealer push-string + tablet offline felt banner
+    expect(read('pages/api/members/scan.js')).toContain('emitBlockedScanSecurityAlert');
+    expect(read('pages/api/kiosk/account.js')).toContain('emitBlockedScanSecurityAlert');
+    expect(read('pages/api/dealer/player-scan-in.js')).toContain('WRONG_TRANSFER_TABLE');
+    expect(read('pages/api/dealer/player-scan-in.js')).toContain('parseSeatTransferToken');
+    expect(read('pages/api/dealer/scan-in.js')).toContain('push_string_warning');
+    expect(read('pages/commander/dealer/[tableNumber].js')).toContain('push_string_warning');
+    expect(read('src/components/commander/tablets/TabletSeatScanModal.jsx')).toContain('tablet-camera-resume-overlay');
+    expect(read('src/components/commander/tablets/TabletSeatScanModal.jsx')).toContain('tablet-waitlist-cleared-badge');
+    expect(read('pages/commander/tablet/[tableNumber].js')).toContain('tablet-offline-queue-felt-banner');
+    expect(read('pages/commander/must-move.js')).toContain('buildSeatTransferToken');
+    expect(read('src/lib/commander/receiptTemplates.js')).toContain('seat_transfer');
+    expect(read('pages/commander/floor-calls.js')).toContain('Desk / Kiosk');
+    expect(read('pages/commander/floor-calls.js')).toContain('runner_qr_deliver');
+
+    // Cashier, Player Boxes, Verify-Receipt, TD Chips/Payouts, Promos/High-Hands, Incidents, Kiosk, Displays, Wallet, Members, Shift Handoff
+    expect(read('pages/commander/cashier.js')).toContain('cashier-station-scan-mode');
+    expect(read('pages/commander/cashier.js')).toContain('cashier-preorder-pickup-banner');
+    expect(read('src/components/commander/cashier/CageComplianceDrawer.jsx')).toContain('player-box-dual-custody-strip');
+    expect(read('pages/commander/verify-receipt.js')).toContain('verify-receipt-supervisor-actions');
+    expect(read('pages/commander/td/[tournamentId]/chips.js')).toContain('chips-bag-unbag-toggle');
+    expect(read('pages/commander/td/[tournamentId]/payouts.js')).toContain('payout_qr_scan');
+    expect(read('pages/api/high-hands/index.js')).toContain('createSignedReceiptVerification');
+    expect(read('pages/api/promotions/[id]/awards.js')).toContain('createSignedReceiptVerification');
+    expect(read('pages/commander/high-hands.js')).toContain('verifyHighHandSupervisorBadge');
+    expect(read('pages/commander/high-hands.js')).toContain('high_hand_qr_scan');
+    expect(read('pages/commander/incidents.js')).toContain('incident-suspend-card-checkbox');
+    expect(read('pages/commander/kiosk.js')).toContain('kiosk-seated-express-actions');
+    expect(read('pages/commander/displays/floor-wallboard.js')).toContain('wallboard-lobby-qr-badge');
+    expect(read('pages/commander/check-in/[code].js')).toContain('mobile-wallet-pass-btn');
+    expect(read('pages/commander/members.js')).toContain('members-batch-print-cards-btn');
+    expect(read('pages/commander/members.js')).toContain('members-verify-pickup-toggle');
+    expect(read('pages/commander/shift-handoff.js')).toContain('ShiftHardwareScanSummaryCard');
+    expect(read('src/components/commander/close-day/CloseDayStep2ZReport.jsx')).toContain('ShiftHardwareScanSummaryCard');
   });
 });

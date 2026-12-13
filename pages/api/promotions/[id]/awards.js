@@ -23,6 +23,7 @@ import {
   sendWinnerDigitalReceipt,
   sendOptedInBigWinRoomAlerts,
 } from '../../../../src/lib/commander/promotionCompliance';
+import { createSignedReceiptVerification } from '../../../../src/lib/commander/receiptVerification';
 
 let _supabase = null;
 function getSupabase() {
@@ -314,22 +315,50 @@ async function createAward(req, res, promotionId, staff) {
     // Counters come from the award rows (see promotionTotals.js).
     await recomputePromotionTotals(getSupabase(), promotionId, 'promotions/[id]/awards', promotion.venue_id);
 
+    let verification = null;
+    try {
+      if (award?.id && promotion?.venue_id) {
+        verification = await createSignedReceiptVerification({
+          kind: 'award',
+          id: award.id,
+          venueId: promotion.venue_id,
+          amount: award.prize_value ?? award.amount ?? 0,
+        });
+      }
+    } catch { /* non-fatal if signing secret unavailable in isolated test */ }
+    const verifiedAward = verification
+      ? {
+          ...award,
+          verification_token: verification.token,
+          verification_url: verification.url,
+          verification_qr_data_url: verification.verification_qr_data_url,
+        }
+      : award;
+    const verifiedReceipt = winnerReceipt && verification
+      ? {
+          ...winnerReceipt,
+          verification_token: verification.token,
+          verification_url: verification.url,
+          verification_qr_data_url: verification.verification_qr_data_url,
+        }
+      : winnerReceipt;
+
     const payload = {
       success: true,
-      award,
+      award: verifiedAward,
       dual_custody: dualCustodyApprover,
       w2g_event: w2gDraft.event,
       w2g_reportable: Boolean(w2gDraft.reportable),
       print_job_id: printJob?.id || null,
-      winner_receipt: winnerReceipt,
+      winner_receipt: verifiedReceipt,
       room_alert: roomAlert,
       data: {
-        award,
+        award: verifiedAward,
         dual_custody: dualCustodyApprover,
         w2g_event: w2gDraft.event,
         w2g_reportable: Boolean(w2gDraft.reportable),
         print_job_id: printJob?.id || null,
-        winner_receipt: winnerReceipt,
+        winner_receipt: verifiedReceipt,
         room_alert: roomAlert,
       },
       message: 'Promotion Award Recorded',

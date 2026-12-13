@@ -26,7 +26,7 @@ import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatS
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
 import useAppHeaderOffset from '../../../src/hooks/useAppHeaderOffset';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
-import { clearDeviceCredential, deviceCredentialFetch, getDeviceCredential, pairDevice, storeDeviceCredential } from '../../../src/lib/commander/deviceCredentialClient';
+import { clearDeviceCredential, deviceCredentialFetch, getDeviceCredential, pairDevice, storeDeviceCredential } from '../../../src/lib/commander/tabletCredentialClient';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import {
     useTabletBatteryTelemetry,
@@ -69,6 +69,10 @@ const TabletAuditDrawer = dynamic(
 );
 const TabletStatusStrip = dynamic(
     () => import('../../../src/components/commander/tablets/TabletWave3Overlays').then((m) => m.TabletStatusStrip),
+    { ssr: false }
+);
+const TabletExpiredTimersAlert = dynamic(
+    () => import('../../../src/components/commander/tablets/TabletWave3Overlays').then((m) => m.TabletExpiredTimersAlert),
     { ssr: false }
 );
 const LoadError = dynamic(
@@ -226,13 +230,8 @@ function extractErr(json, fallback) {
     return e.message || fallback;
 }
 
-function escapeHtml(value) {
-    return String(value ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+function escapeHtml(v) {
+    return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 function buildTabletAuthHeaders(extra = {}) {
@@ -313,6 +312,7 @@ export default function TabletDisplay() {
     const [waitlistCount, setWaitlistCount] = useState(0);
     const [venueName, setVenueName] = useState('');
     const [loading, setLoading] = useState(true);
+    const [offlineScanCount, setOfflineScanCount] = useState(0);
     // The floor tools bar sits in flow at the top of the screen; the floating
     // house-rule chips, corner controls and alerts start below it (they were
     // drawn at top 12 underneath it and could not be tapped).
@@ -401,6 +401,27 @@ export default function TabletDisplay() {
     const [fallbackVenueId] = useState(() => getVenueId());
     const venueId = venue || data?.table?.venue_id || fallbackVenueId || '';
     const venueIdRef = useRef(venueId);
+
+    const readPendingOfflineScanCount = useCallback((vId) => {
+        if (!vId || typeof window === 'undefined') return 0;
+        try {
+            const raw = window.localStorage.getItem(`commander_pending_actions_v1:${vId}`);
+            const list = raw ? JSON.parse(raw) : [];
+            return Array.isArray(list) ? list.filter((i) => String(i?.url || i?.endpoint || '').includes('/player-scan-in')).length : 0;
+        } catch { return 0; }
+    }, []);
+
+    useEffect(() => {
+        if (!venueId || typeof window === 'undefined') { setOfflineScanCount(0); return undefined; }
+        const syncQueued = () => setOfflineScanCount(readPendingOfflineScanCount(venueId));
+        syncQueued();
+        window.addEventListener('storage', syncQueued);
+        window.addEventListener('online', syncQueued);
+        return () => {
+            window.removeEventListener('storage', syncQueued);
+            window.removeEventListener('online', syncQueued);
+        };
+    }, [venueId, readPendingOfflineScanCount]);
     useEffect(() => { venueIdRef.current = venueId; }, [venueId]);
 
     const buildGuardedFetch = useCallback((extraHeaders = {}) => {
@@ -1718,79 +1739,27 @@ export default function TabletDisplay() {
         if (printingSlip) return;
         setPrintingSlip(true);
         try {
-            const activeRulesList = TABLE_HOUSE_RULE_CHIPS
-                .filter((r) => houseRules[r.key])
-                .map((r) => r.label);
-            const targetPlayer = seatObj?.player || null;
-            const lines = [
-                { label: 'Table', value: `Table ${tableNum}` },
-                { label: 'Game', value: `${gameType}${stakes ? ` ${stakes}` : ''}` },
-            ];
-            if (seatObj) {
-                lines.push({ label: 'Seat', value: `Seat ${seatObj.number}` });
-                lines.push({ label: 'Player', value: targetPlayer?.player_name || 'Open Seat' });
-                const timerEntry = seatTimers[String(seatObj.number)];
-                if (timerEntry) {
-                    lines.push({ label: 'Timer', value: timerEntry.label });
-                }
-            } else {
-                lines.push({ label: 'Occupied', value: `${occupiedCount} / ${maxSeats}` });
-                lines.push({ label: 'Dealer', value: dealer?.name || 'Unassigned' });
-                seatArr.filter((s) => s.player).forEach((s) => {
-                    lines.push({ label: `Seat ${s.number}`, value: s.player.player_name });
-                });
-            }
-            if (activeRulesList.length > 0) {
-                lines.push({ label: 'House Rules', value: activeRulesList.join(', ') });
-            }
-            lines.push({ label: 'Printed', value: new Date().toLocaleString() });
-
-            const receiptConfig = {
-                venueName: venueName || 'Club Commander',
-                title: seatObj ? 'TABLE SEAT SLIP' : 'TABLE ROSTER SLIP',
-                lines,
-                footer: ['Club Commander Table Display'],
-            };
-
-            const {
-                buildEscPosReceipt,
-                printEscPosReceipt,
-                tryReconnectThermalPrinter,
-                connectThermalPrinter,
-                isThermalPrinterConnected,
-            } = await import('../../../src/lib/commander/escposPrinter');
-
-            const bytes = buildEscPosReceipt(receiptConfig);
-            if (!isThermalPrinterConnected()) {
-                await tryReconnectThermalPrinter();
-            }
-            if (!isThermalPrinterConnected()) {
-                await connectThermalPrinter();
-            }
-            const printRes = await printEscPosReceipt(bytes);
-            if (printRes.printed) {
-                setToastMsg({ type: 'success', text: seatObj ? `Seat ${seatObj.number} Slip Printed` : `Table ${tableNum} Seat Slip Printed` });
-            } else {
-                const { openPrintReport } = await import('../../../src/lib/commander/reportExport');
-                const safeVenue = escapeHtml(receiptConfig.venueName);
-                const safeTitle = escapeHtml(receiptConfig.title);
-                const rowsHtml = lines
-                    .map((l) => `<tr><td style="padding:4px 8px;color:#555;">${escapeHtml(l.label)}</td><td style="padding:4px 8px;font-weight:700;text-align:right;">${escapeHtml(l.value)}</td></tr>`)
-                    .join('');
-                openPrintReport({
-                    title: `${receiptConfig.venueName} - ${receiptConfig.title}`,
-                    venueName: receiptConfig.venueName,
-                    sections: [
-                        {
-                            title: receiptConfig.title,
-                            headers: ['Field', 'Detail'],
-                            rows: lines.map((l) => [l.label, l.value]),
-                        },
-                    ],
-                    html: `<div style="max-width:340px;margin:0 auto;font-family:monospace;"><h2 style="text-align:center;margin:0 0 8px;">${safeVenue}</h2><p style="text-align:center;font-weight:700;margin:0 0 12px;">${safeTitle}</p><table style="width:100%;border-collapse:collapse;font-size:13px;">${rowsHtml}</table></div>`,
-                });
-                setToastMsg({ type: 'success', text: 'Seat Slip Print Preview Opened' });
-            }
+            const [{ printTabletSeatSlip }, escposMod] = await Promise.all([
+                import('../../../src/lib/commander/tabletPrintSeatSlip'),
+                import('../../../src/lib/commander/escposPrinter'),
+            ]);
+            const out = await printTabletSeatSlip({
+                seatObj,
+                tableNum,
+                gameType,
+                stakes,
+                seatTimers,
+                occupiedCount,
+                maxSeats,
+                dealer,
+                seatArr,
+                houseRules,
+                houseRuleChips: TABLE_HOUSE_RULE_CHIPS,
+                venueName,
+                escposMod,
+                escapeHtmlFn: (v) => escapeHtml(v),
+            });
+            setToastMsg({ type: 'success', text: out.message });
         } catch {
             setToastMsg({ type: 'error', text: 'Failed To Print Seat Slip' });
         } finally {
@@ -2209,40 +2178,15 @@ export default function TabletDisplay() {
 
                 {/* Automatic Red Escalation Alert — Away / TMW & Meal Lock Timer Expired (0:00) */}
                 {expiredSeatTimers.length > 0 && (
-                    <div role="alert" style={{
-                        position: 'absolute', top: toolsBarH + (isTournamentTable ? 116 : 56), left: '50%', transform: 'translateX(-50%)',
-                        zIndex: 28, width: '92%', maxWidth: 680,
-                        background: 'rgba(239,68,68,0.22)', border: '2px solid #EF4444', borderRadius: 14,
-                        padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 8,
-                        backdropFilter: 'blur(8px)', boxShadow: '0 8px 28px rgba(239,68,68,0.35)'
-                    }}>
-                        {expiredSeatTimers.map(({ seatNum, info }) => (
-                            <div key={seatNum} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 800, color: '#F2F7FF' }}>
-                                    <AlertTriangle size={16} color="#EF4444" />
-                                    <span>Seat {seatNum} ({info.playerName}) · {info.label} Expired 0:00</span>
-                                </div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                    <SatinButton variant="danger"
-                                        type="button"
-                                        disabled={preview || pickupCallSeat === seatNum}
-                                        onClick={() => callFloorToPickUp(seatNum, info)}
-                                        style={{ padding: '7px 12px', borderRadius: 8, border: 'none', cursor: 'pointer', color: '#fff', fontSize: 12, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 5 }}
-                                    >
-                                        <Bell size={13} /> Call Floor To Pick Up
-                                    </SatinButton>
-                                    <SatinButton variant="secondary"
-                                        type="button"
-                                        disabled={preview}
-                                        onClick={() => clearSeatTimer(seatNum)}
-                                        style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid #445E77', color: '#BDD0E2', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
-                                    >
-                                        Clear
-                                    </SatinButton>
-                                </div>
-                            </div>
-                        ))}
-                    </div>
+                    <TabletExpiredTimersAlert
+                        expiredSeatTimers={expiredSeatTimers}
+                        toolsBarH={toolsBarH}
+                        isTournamentTable={isTournamentTable}
+                        preview={preview}
+                        pickupCallSeat={pickupCallSeat}
+                        onCallFloorToPickUp={callFloorToPickUp}
+                        onClearSeatTimer={clearSeatTimer}
+                    />
                 )}
 
                 {/* ── Table Visual (full height) ─────────── */}
@@ -2712,6 +2656,33 @@ export default function TabletDisplay() {
                     </div>
                 )}
 
+                {/* Persistent Offline-Queue Strip On Main Table Felt */}
+                {offlineScanCount > 0 && !seatScanOpen && (
+                    <div
+                        data-testid="tablet-offline-queue-felt-banner"
+                        role="status"
+                        style={{
+                            position: 'fixed', top: headerOffset + 8, left: '50%', transform: 'translateX(-50%)',
+                            zIndex: 45, background: '#0A1829', border: '1px solid #1054AE', borderRadius: 999,
+                            padding: '6px 14px', display: 'flex', alignItems: 'center', gap: 10,
+                            boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+                        }}
+                    >
+                        <WifiOff style={{ width: 14, height: 14, color: '#FCA5A5' }} />
+                        <span style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}>
+                            {offlineScanCount} Offline Scan{offlineScanCount === 1 ? '' : 's'} Pending
+                        </span>
+                        <SatinButton
+                            variant="primary"
+                            size="sm"
+                            onClick={() => setSeatScanOpen(true)}
+                            style={{ fontSize: 11, padding: '4px 10px' }}
+                        >
+                            Tap To Replay
+                        </SatinButton>
+                    </div>
+                )}
+
                 {/* ── Unified Camera QR / Wedge / NFC / Rapid-Seat "Sit Player" Modal (Lazy-Loaded) ── */}
                 {seatScanOpen && (
                     <TabletSeatScanModal
@@ -2741,6 +2712,7 @@ export default function TabletDisplay() {
                             setSeatScanOpen(false);
                             setSeatScanTarget(null);
                             setSeatScanInitialCode('');
+                            setOfflineScanCount(readPendingOfflineScanCount(venueId));
                         }}
                     />
                 )}

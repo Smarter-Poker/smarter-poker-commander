@@ -9,6 +9,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { isPendingKioskMembership } from '../../../src/lib/commander/kioskMembership';
 import { parseScanPayload, lookupVenueMemberByScan } from '../../../src/lib/commander/memberQrLookup';
+import { emitBlockedScanSecurityAlert } from '../../../src/lib/commander/blockedScanAlert';
 
 const MEMBER_FIELDS = 'id,venue_id,first_name,last_name,phone,email,address,member_number,membership_status,membership_active,membership_expires,total_visits,total_hours_played,last_visit,time_balance_minutes,comp_balance,created_at';
 function publicMember(row) {
@@ -70,6 +71,14 @@ export default async function handler(req, res) {
       detectOtherClubQr: false,
     });
     if (!lookup.ok) {
+      if (lookup.code === 'CARD_REVOKED') {
+        await emitBlockedScanSecurityAlert(sb, {
+          venueId,
+          code: lookup.code,
+          tableNumber: 0,
+          doorLabel: 'Player Kiosk',
+        });
+      }
       if (
         (lookup.status === 403 && lookup.code !== 'CARD_OTHER_VENUE') ||
         lookup.status === 503 ||
@@ -84,6 +93,18 @@ export default async function handler(req, res) {
       return res.status(404).json({ success: false, error: 'QR Card Not Recognized At This Venue. Please Scan Your Card Or See The Desk.' });
     }
     const member = lookup.member;
+    const memberStatus = String(member?.membership_status || '').toLowerCase();
+    if (memberStatus === 'banned' || memberStatus === 'self_excluded') {
+      const displayName = [member.first_name, member.last_name].filter(Boolean).join(' ').trim();
+      await emitBlockedScanSecurityAlert(sb, {
+        venueId,
+        code: memberStatus === 'banned' ? 'MEMBER_BANNED' : 'SELF_EXCLUDED',
+        memberName: displayName,
+        memberId: member.id,
+        tableNumber: 0,
+        doorLabel: 'Player Kiosk',
+      });
+    }
     if (req.body?.action === 'update') {
       const clean = cleanKioskProfile(req.body?.profile);
       if (clean.error) return res.status(400).json({ success: false, error: clean.error });

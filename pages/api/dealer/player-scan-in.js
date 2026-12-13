@@ -33,6 +33,8 @@ import { displayPlayLevelNumber } from '../../../src/lib/parseBlindStructure';
 import { isUniqueViolation } from '../../../src/lib/commander/dbErrors';
 import { businessDayStartISO } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { emitBlockedScanSecurityAlert } from '../../../src/lib/commander/blockedScanAlert';
+import { parseSeatTransferToken } from '../../../src/lib/commander/hardwareWedge';
 import {
   lookupVenueMemberByScan,
   checkMemberScanEligibility,
@@ -955,16 +957,50 @@ export default async function handler(req, res) {
     };
 
     try {
+      // ── 0. Optional Must-Move / Table-Break Seat Transfer QR ticket (`SEAT-MOVE-<venue>-<fromT>-<toT>-<toS>-<memberId>`) ──
+      const transferTicket = parseSeatTransferToken(qr_code);
+      if (transferTicket) {
+        if (String(transferTicket.venueId) !== String(resolvedVenueId)) {
+          outRes.status(403).json({
+            success: false,
+            code: 'CARD_OTHER_VENUE',
+            error: 'Transfer Ticket Belongs To A Different Club',
+          });
+          await finalizeIdem();
+          return;
+        }
+        if (transferTicket.toTable !== tableNum) {
+          outRes.status(409).json({
+            success: false,
+            code: 'WRONG_TRANSFER_TABLE',
+            error: `Player Transfer Ticket Is Assigned To Table ${transferTicket.toTable}${transferTicket.toSeat ? ` Seat ${transferTicket.toSeat}` : ''}`,
+            assigned_table_number: transferTicket.toTable,
+            assigned_seat_number: transferTicket.toSeat || null,
+          });
+          await finalizeIdem();
+          return;
+        }
+      }
+      const effectiveMoveExisting = moveExisting || Boolean(transferTicket);
+
       // ── 1. Authoritative case-insensitive, venue-scoped QR / member_number lookup + cross-club guard ──
       // Paired devices require physical QR/card scan (no UUID/phone enumeration); staff keeps UUID & phone lookup.
       const lookup = await lookupVenueMemberByScan(supabase, {
         venueId: resolvedVenueId,
-        rawInput: qr_code,
-        allowUuid: caller.access === 'staff',
+        rawInput: transferTicket ? transferTicket.memberId : qr_code,
+        allowUuid: caller.access === 'staff' || Boolean(transferTicket),
         allowPhone: caller.access === 'staff',
         detectOtherClubQr: true,
       });
       if (!lookup.ok) {
+        if (lookup.code === 'CARD_REVOKED') {
+          await emitBlockedScanSecurityAlert(supabase, {
+            venueId: resolvedVenueId,
+            code: lookup.code,
+            tableNumber: tableNum,
+            doorLabel: `Table ${tableNum} Tablet`,
+          });
+        }
         outRes.status(lookup.status).json({
           success: false,
           ...(lookup.code ? { code: lookup.code } : {}),
@@ -987,6 +1023,16 @@ export default async function handler(req, res) {
         venueId: resolvedVenueId,
       });
       if (!elig.ok) {
+        if (elig.code === 'MEMBER_BANNED' || elig.code === 'SELF_EXCLUDED') {
+          await emitBlockedScanSecurityAlert(supabase, {
+            venueId: resolvedVenueId,
+            code: elig.code,
+            memberName: playerName,
+            memberId: member.id,
+            tableNumber: tableNum,
+            doorLabel: `Table ${tableNum} Tablet`,
+          });
+        }
         outRes.status(elig.status).json({
           success: false,
           code: elig.code,
@@ -1018,7 +1064,7 @@ export default async function handler(req, res) {
       const requestedSeat =
         seat_number !== undefined && seat_number !== null && seat_number !== ''
           ? parseInt(seat_number, 10)
-          : null;
+          : (transferTicket?.toSeat || null);
 
       // ── 2b. TOURNAMENT TABLE PATH (NEVER writes commander_table_sessions!) ──
       if (isTournamentTableRow(tableRow)) {
@@ -1088,7 +1134,7 @@ export default async function handler(req, res) {
       }
 
       const existingSession = existing?.length > 0 ? existing[0] : null;
-      if (existingSession && !moveExisting) {
+      if (existingSession && !effectiveMoveExisting) {
         return res.status(400).json({
           success: false,
           error: `Already Seated At Table ${existingSession.table_number} Seat ${existingSession.seat_number}`,
@@ -1103,7 +1149,7 @@ export default async function handler(req, res) {
       }
 
       // Check time balance for brand-new Texas cash sessions (skip when moving an active session)
-      if (isTimeBilled && !(existingSession && moveExisting)) {
+      if (isTimeBilled && !(existingSession && effectiveMoveExisting)) {
         const timeBalance = member.time_balance_minutes || 0;
         if (timeBalance <= 0) {
           return res.status(400).json({
@@ -1133,7 +1179,7 @@ export default async function handler(req, res) {
       // When moving an existing session on the same table, exclude the player's own current
       // seat from occupiedSeats so they never self-block (and moving to the exact same seat
       // returns an idempotent 200 confirmation).
-      if (existingSession && moveExisting && Number(existingSession.table_number) === tableNum) {
+      if (existingSession && effectiveMoveExisting && Number(existingSession.table_number) === tableNum) {
         const ownSeat = Number(existingSession.seat_number);
         if (Number.isInteger(ownSeat)) {
           occupiedSeats.delete(ownSeat);
@@ -1190,7 +1236,7 @@ export default async function handler(req, res) {
       }
 
       // ── 5b. 1-Tap Table-to-Table Move / Seat Change (preserves active time session) ──
-      if (existingSession && moveExisting) {
+      if (existingSession && effectiveMoveExisting) {
         const fromTable = existingSession.table_number;
         const fromSeat = existingSession.seat_number;
         const { data: movedSession, error: moveErr } = await supabase

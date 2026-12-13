@@ -535,9 +535,17 @@ export default function WaitlistDesk() {
 
   // Keyboard shortcuts: '/' Focus Search, 'Escape' Close Modals (reverting live settings preview)
   useEffect(() => {
+    let pendingShortcutTimer = null;
+    const cancelPendingShortcut = () => {
+      if (pendingShortcutTimer !== null) {
+        clearTimeout(pendingShortcutTimer);
+        pendingShortcutTimer = null;
+      }
+    };
     const onKeyDown = (e) => {
       const tag = (e.target?.tagName || '').toLowerCase();
       if (e.key === 'Escape') {
+        cancelPendingShortcut();
         if (addPlayerBusyRef.current || addGameRef.current) return;
         setSeatModal(null);
         setShowAddWalkIn(false);
@@ -558,6 +566,10 @@ export default function WaitlistDesk() {
       }
       if (accessDenied || modalOpen || e.target?.closest?.('[role="dialog"], [aria-modal="true"]')) return;
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
+      if (pendingShortcutTimer !== null) {
+        cancelPendingShortcut();
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey || (typeof window !== 'undefined' && Date.now() <= Number(window.__commanderWedgeBurstUntil || 0))) return;
       if (e.key === '/') {
         e.preventDefault();
@@ -566,21 +578,32 @@ export default function WaitlistDesk() {
         return;
       } else if (String(e.key || '').toLowerCase() === 'n') {
         e.preventDefault();
-        setAddDefaultSource('walk_in');
-        setAddGameType('');
-        setShowAddWalkIn(true);
+        pendingShortcutTimer = setTimeout(() => {
+          pendingShortcutTimer = null;
+          if (typeof window !== 'undefined' && Date.now() <= Number(window.__commanderWedgeBurstUntil || 0)) return;
+          setAddDefaultSource('walk_in');
+          setAddGameType('');
+          setShowAddWalkIn(true);
+        }, 90);
       } else if (String(e.key || '').toLowerCase() === 'c') {
         const queue = window.matchMedia('(max-width: 700px)').matches
           ? waitlistsRef.current.mobile : waitlistsRef.current.desktop;
         const nextWaiting = queue?.find((w) => w.status === 'waiting');
         if (nextWaiting && handleCallRef.current) {
           e.preventDefault();
-          handleCallRef.current(nextWaiting);
+          pendingShortcutTimer = setTimeout(() => {
+            pendingShortcutTimer = null;
+            if (typeof window !== 'undefined' && Date.now() <= Number(window.__commanderWedgeBurstUntil || 0)) return;
+            handleCallRef.current?.(nextWaiting);
+          }, 90);
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      cancelPendingShortcut();
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [modalOpen, accessDenied]);
 
   // ── ACTION HANDLERS (All parse JSON BEFORE checking !res.ok) ─────

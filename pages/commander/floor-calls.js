@@ -929,6 +929,46 @@ export default function FloorCalls() {
     const onHardwareScan = async (event) => {
       if (event?.defaultPrevented) return;
       const parsed = event?.detail;
+      // Runner / Staff Badge QR Scan -> surfaces open runner/chip-fill calls for 1-Tap Delivery Confirmation
+      if (parsed?.kind === 'staff_badge' || /^STAFF-/i.test(String(parsed?.code || parsed?.raw || ''))) {
+        const badgeCode = parsed.code || parsed.raw;
+        if (!badgeCode) return;
+        event.preventDefault();
+        try {
+          const vRes = await commanderFetch('/api/commander/staff/verify-pin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ venue_id: venueId, qr_code: badgeCode, purpose: 'runner_delivery' }),
+          });
+          const vJson = await readJson(vRes);
+          const verifiedStaff = apiData(vJson).staff || vJson?.staff || null;
+          if (!vRes.ok || !vJson?.success || !verifiedStaff) {
+            playScanTone('error');
+            setScannedFloorAction({ error: 'Staff Badge Not Recognized For This Club' });
+            return;
+          }
+          const runnerCalls = (callsRef.current || []).filter((c) =>
+            ['chip_fill', 'food', 'drink', 'service', 'floor_call', 'security'].includes(String(c.reason || '').toLowerCase()),
+          );
+          playScanTone('staff_override');
+          recordScanTelemetry({
+            venueId,
+            eventType: 'runner_qr_deliver',
+            message: `Runner Badge Scan: ${verifiedStaff.display_name || verifiedStaff.name || 'Staff'}`,
+            metadata: { staff_id: verifiedStaff.id || null, open_calls: runnerCalls.length },
+          });
+          setScannedFloorAction({
+            memberName: `${verifiedStaff.display_name || verifiedStaff.name || 'Staff'} (Runner Badge)`,
+            seatedTable: null,
+            matchedCalls: runnerCalls.slice(0, 5),
+            isRunnerBadge: true,
+          });
+        } catch {
+          playScanTone('error');
+          setScannedFloorAction({ error: 'Could Not Verify Staff Badge' });
+        }
+        return;
+      }
       if (!isMemberCardScan(parsed)) return;
       const code = parsed.code || parsed.raw;
       if (!code) return;
@@ -1374,7 +1414,9 @@ export default function FloorCalls() {
                         <div style={{ padding: '14px 16px' }}>
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                              <span style={{ fontSize: 18, fontWeight: 800, color: '#fff' }}>Table {call.table_number}</span>
+                              <span style={{ fontSize: 18, fontWeight: 800, color: '#fff' }}>
+                                {Number(call.table_number) > 0 ? `Table ${call.table_number}` : 'Desk / Kiosk'}
+                              </span>
                               <span style={{
                                 fontSize: 12, fontWeight: 700, padding: '3px 8px', borderRadius: 6,
                                 background: pCfg.bg, color: pCfg.color, border: `1px solid ${pCfg.border}`,

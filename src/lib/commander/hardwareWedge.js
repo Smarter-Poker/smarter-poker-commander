@@ -37,6 +37,7 @@ const STRUCTURED_SCAN_KINDS = new Set([
   'member_card',
   'staff_badge',
   'bag_tag',
+  'seat_transfer',
   'receipt_verify',
   'satellite_voucher',
   'aamva_id',
@@ -75,6 +76,48 @@ export function isBagTagScan(parsed) {
   if (parsed.kind === 'bag_tag') return true;
   const code = String(parsed.code || parsed.raw || '').trim();
   return /^BAG-[A-Za-z0-9-]{4,128}$/i.test(code);
+}
+
+const SEAT_TRANSFER_RE = /^SEAT-MOVE-(\d{1,12})-(\d{1,4})-(\d{1,4})-(\d{1,2})-([A-Za-z0-9_-]{2,64})$/i;
+
+/**
+ * Build a scannable Must-Move / Table-Break Seat Transfer QR payload.
+ */
+export function buildSeatTransferToken({ venueId, fromTable, toTable, toSeat = 0, memberId }) {
+  const v = Number.parseInt(String(venueId ?? ''), 10);
+  const f = Number.parseInt(String(fromTable ?? 0), 10);
+  const t = Number.parseInt(String(toTable ?? ''), 10);
+  const s = Number.parseInt(String(toSeat ?? 0), 10);
+  const m = String(memberId ?? '').trim().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+  if (!Number.isFinite(v) || v <= 0 || !Number.isFinite(t) || t <= 0 || !m) return '';
+  return `SEAT-MOVE-${v}-${Number.isFinite(f) && f >= 0 ? f : 0}-${t}-${Number.isFinite(s) && s >= 0 ? s : 0}-${m}`;
+}
+
+/**
+ * Parse a Must-Move / Table-Break Seat Transfer QR payload.
+ */
+export function parseSeatTransferToken(raw) {
+  const value = String(raw || '').replace(/[\x00-\x1F\x7F]+/g, '').trim();
+  const match = value.match(SEAT_TRANSFER_RE);
+  if (!match) return null;
+  return {
+    code: value,
+    venueId: Number.parseInt(match[1], 10),
+    fromTable: Number.parseInt(match[2], 10),
+    toTable: Number.parseInt(match[3], 10),
+    toSeat: Number.parseInt(match[4], 10) || null,
+    memberId: match[5],
+  };
+}
+
+/**
+ * True when a parsed hardware scan represents a Must-Move / Table-Break transfer ticket.
+ * @param {object} parsed
+ */
+export function isSeatTransferScan(parsed) {
+  if (!parsed) return false;
+  if (parsed.kind === 'seat_transfer') return true;
+  return Boolean(parseSeatTransferToken(parsed.code || parsed.raw || ''));
 }
 
 /**
@@ -271,6 +314,18 @@ export function classifyHardwareScan(raw) {
   if (/^SAT-[A-Z0-9-]{4,}$/i.test(value)) {
     const up = value.toUpperCase();
     return { kind: 'satellite_voucher', raw: up, code: up, lookupQuery: up };
+  }
+
+  // Must-Move / Table-Break Seat Transfer QR tickets
+  const seatTransfer = parseSeatTransferToken(value);
+  if (seatTransfer) {
+    return {
+      kind: 'seat_transfer',
+      raw: value,
+      code: seatTransfer.code,
+      lookupQuery: seatTransfer.memberId,
+      transfer: seatTransfer,
+    };
   }
 
   // Multi-day tournament Bag & Tag QR codes (`BAG-<tournamentId>-<entryId>` or `BAG-<entryId>`)
@@ -483,6 +538,19 @@ export function isEditableElement(target) {
 }
 
 /**
+ * Text-entry target guard for hardware wedge scanners: skips inputs, textareas,
+ * and contenteditable nodes, but NEVER ignores <select> dropdowns so changing
+ * a station/table/filter dropdown never swallows the next Socket S740 QR scan.
+ */
+export function isHardwareWedgeIgnoredTarget(target) {
+  if (!target || typeof target !== 'object') return false;
+  const tag = String(target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea') return true;
+  if (target.isContentEditable) return true;
+  return false;
+}
+
+/**
  * Attach a capture-phase window keydown listener for Bluetooth/USB hardware wedge scanners.
  * Prevents the terminating Enter/Tab from accidentally re-clicking focused buttons, and
  * supports idle-flush for structured Commander QR & AAMVA tokens without a CR suffix.
@@ -493,7 +561,7 @@ export function attachWindowHardwareWedge({
   onScan,
   onDuplicate,
   onKeystroke,
-  shouldIgnoreTarget = isEditableElement,
+  shouldIgnoreTarget = isHardwareWedgeIgnoredTarget,
   maxInterKeyMs = DEFAULT_MAX_INTERKEY_MS,
   idleFlushMs = DEFAULT_IDLE_FLUSH_MS,
   duplicateWindowMs = DEFAULT_DUPLICATE_WINDOW_MS,
@@ -585,6 +653,7 @@ export function attachWindowHardwareWedge({
     }
 
     badgeOverrideActive = false;
+    const isSelectTarget = String(e.target?.tagName || '').toLowerCase() === 'select';
     const matched = detector.handleKeyDown(e, now);
     if (matched) {
       markHardwareWedgeBurstUntil(now + 260);
@@ -592,6 +661,10 @@ export function attachWindowHardwareWedge({
       e.stopPropagation();
     } else if (detector.getBuffer().length >= 2) {
       markHardwareWedgeBurstUntil(now + Math.max(maxInterKeyMs + 80, 260));
+      if (isSelectTarget) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
     }
   };
 
@@ -602,8 +675,88 @@ export function attachWindowHardwareWedge({
   };
 }
 
+export const DIRECT_SCANNER_PREF_KEY = 'commander_direct_serial_scanner_enabled';
+
+/**
+ * True when the browser supports Web Serial (Chromium/Electron desktop stations)
+ * for optional zero-focus-dependency scanner capture alongside Bluetooth HID wedge.
+ */
+export function isDirectHardwareScannerSupported() {
+  return typeof navigator !== 'undefined' && Boolean(navigator.serial && typeof navigator.serial.requestPort === 'function');
+}
+
+/**
+ * Optional Direct Serial Companion Mode (Chromium/Electron):
+ * Reads newline-delimited barcode/QR payloads from a paired serial scanner port
+ * and dispatches HARDWARE_SCAN_EVENT completely decoupled from keyboard focus,
+ * even while staff are actively typing inside an input field.
+ *
+ * Returns an async disconnect() handle.
+ */
+export async function connectDirectSerialScanner({ onScan, onStatus, onError, baudRate = 9600 } = {}) {
+  if (!isDirectHardwareScannerSupported()) {
+    throw new Error('Direct Serial Mode Requires Desktop Chrome, Edge, Or Commander Desktop App');
+  }
+  const port = await navigator.serial.requestPort();
+  await port.open({ baudRate });
+  let closed = false;
+  let reader = null;
+  let buffer = '';
+  if (typeof onStatus === 'function') onStatus('connected');
+
+  const emitLine = (rawLine) => {
+    const cleaned = String(rawLine || '').replace(/[\r\n]+/g, '').trim();
+    if (cleaned.length < DEFAULT_MIN_SCAN_LENGTH) return;
+    const parsed = classifyHardwareScan(cleaned);
+    const payload = {
+      ...parsed,
+      source: 'direct_serial',
+      stats: { charCount: cleaned.length, avgInterKeyMs: 0, durationMs: 0, endedWithEnter: true },
+    };
+    if (typeof onScan === 'function') {
+      onScan(payload);
+    } else if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(HARDWARE_SCAN_EVENT, { detail: payload, cancelable: true }));
+    }
+  };
+
+  const pump = async () => {
+    try {
+      const decoder = new TextDecoderStream();
+      const readableClosed = port.readable.pipeTo(decoder.writable).catch(() => {});
+      reader = decoder.readable.getReader();
+      while (!closed) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        buffer += value;
+        const parts = buffer.split(/[\r\n]+/);
+        buffer = parts.pop() || '';
+        for (const line of parts) emitLine(line);
+      }
+      if (buffer.trim()) emitLine(buffer);
+      await readableClosed;
+    } catch (err) {
+      if (!closed && typeof onError === 'function') onError(err);
+    } finally {
+      if (typeof onStatus === 'function') onStatus('disconnected');
+    }
+  };
+
+  pump();
+
+  return async () => {
+    closed = true;
+    try { await reader?.cancel(); } catch { /* ignore */ }
+    try { reader?.releaseLock?.(); } catch { /* ignore */ }
+    try { await port.close(); } catch { /* ignore */ }
+    if (typeof onStatus === 'function') onStatus('disconnected');
+  };
+}
+
 export default {
   HARDWARE_SCAN_EVENT,
+  DIRECT_SCANNER_PREF_KEY,
   DEFAULT_MAX_INTERKEY_MS,
   DEFAULT_MIN_SCAN_LENGTH,
   DEFAULT_MAX_SCAN_LENGTH,
@@ -613,6 +766,9 @@ export default {
   isMemberCardScan,
   isStaffBadgeScan,
   isBagTagScan,
+  buildSeatTransferToken,
+  parseSeatTransferToken,
+  isSeatTransferScan,
   isDriverLicenseScan,
   extractReceiptVerifyToken,
   isReceiptVerifyScan,
@@ -622,5 +778,8 @@ export default {
   classifyHardwareScan,
   createHardwareWedgeDetector,
   isEditableElement,
+  isHardwareWedgeIgnoredTarget,
   attachWindowHardwareWedge,
+  isDirectHardwareScannerSupported,
+  connectDirectSerialScanner,
 };

@@ -34,6 +34,7 @@ import {
   attachWindowHardwareWedge,
   classifyHardwareScan,
   isMemberCardScan,
+  isSeatTransferScan,
   isStaffBadgeScan,
 } from '../../../lib/commander/hardwareWedge';
 import {
@@ -153,6 +154,8 @@ export default function TabletSeatScanModal({
     if (open) refreshQueuedScans();
   }, [open, refreshQueuedScans]);
   const [scanning, setScanning] = useState(false);
+  const [cameraPaused, setCameraPaused] = useState(false);
+  const [burstSeatedCount, setBurstSeatedCount] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [manualCode, setManualCode] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -356,9 +359,17 @@ export default function TabletSeatScanModal({
         return;
       }
       const videoTrack = stream.getVideoTracks?.()[0];
+      if (videoTrack) {
+        videoTrack.onended = () => {
+          if (mountedRef.current && openRef.current && streamRef.current === stream) {
+            setCameraPaused(true);
+          }
+        };
+      }
       const caps = typeof videoTrack?.getCapabilities === 'function' ? videoTrack.getCapabilities() : null;
       setTorchSupported(Boolean(caps && caps.torch));
       setTorchOn(false);
+      setCameraPaused(false);
       const [{ ensureQrFallbackInstalled }, { decodeQrFromSource }] = await Promise.all([
         import('../../../lib/commander/registerQrFallback'),
         import('../../../lib/commander/qrDecode'),
@@ -514,6 +525,20 @@ export default function TabletSeatScanModal({
         return;
       }
 
+      // Wrong transfer ticket destination table (409 WRONG_TRANSFER_TABLE)
+      if (res.status === 409 && json?.code === 'WRONG_TRANSFER_TABLE') {
+        playScanTone('error');
+        setWrongTableAlert({
+          playerName: json.member_name || 'Transfer Player',
+          photoUrl: null,
+          tournamentName: 'Must-Move Transfer Ticket',
+          assignedTable: json.assigned_table_number || null,
+          assignedSeat: json.assigned_seat_number || null,
+          message: extractErr(json, 'Transfer Ticket Is Assigned To Another Table.'),
+        });
+        return;
+      }
+
       // Already seated elsewhere or at this table -> surface 1-Tap Transfer or Seated Quick Actions
       if (res.status === 400 && json?.error_code === 'ALREADY_SEATED') {
         playScanTone('alert');
@@ -555,6 +580,7 @@ export default function TabletSeatScanModal({
 
       // Continuous Rapid-Seat Mode: flash 900ms banner, auto-advance to next open seat & keep scanner live
       if (rapidSeatRef.current) {
+        setBurstSeatedCount((c) => c + 1);
         const remaining = (Array.isArray(openSeatsRef.current) ? openSeatsRef.current : [])
           .filter((s) => Number(s) !== Number(seatNum));
         const nextSeat = remaining[0] || null;
@@ -564,6 +590,7 @@ export default function TabletSeatScanModal({
           playerName,
           seatNumber: seatNum,
           nextSeat,
+          waitlistCleared: Boolean(d.waitlist_cleared),
         });
         rapidTimerRef.current = setTimeout(() => {
           rapidTimerRef.current = null;
@@ -588,6 +615,7 @@ export default function TabletSeatScanModal({
           action: d.action || null,
           currentChips: d.current_chips ?? null,
           timeMinutes: d.time_allocated_minutes ?? d.time_minutes ?? null,
+          waitlistCleared: Boolean(d.waitlist_cleared),
           subtitle: d.moved
             ? `Moved From Table ${d.from_table} Seat ${d.from_seat} To Table ${tableNumber} Seat ${seatNum}`
             : null,
@@ -825,7 +853,7 @@ export default function TabletSeatScanModal({
     }
     if (trimmed === lastAutoSeatRef.current) return undefined;
     const parsed = classifyHardwareScan(trimmed);
-    if ((parsed.kind !== 'member_card' && parsed.kind !== 'staff_badge') || !parsed.code) return undefined;
+    if ((parsed.kind !== 'member_card' && parsed.kind !== 'staff_badge' && parsed.kind !== 'seat_transfer') || !parsed.code) return undefined;
     const t = setTimeout(() => {
       lastAutoSeatRef.current = trimmed;
       seatByCodeRef.current?.(parsed.code);
@@ -837,7 +865,7 @@ export default function TabletSeatScanModal({
   useEffect(() => {
     if (!open) return undefined;
     const handleParsed = (parsed) => {
-      if (!isMemberCardScan(parsed) && !isStaffBadgeScan(parsed)) return false;
+      if (!isMemberCardScan(parsed) && !isStaffBadgeScan(parsed) && !isSeatTransferScan(parsed)) return false;
       const code = parsed.code || parsed.raw;
       if (!code) return false;
       seatByCodeRef.current?.(code);
@@ -991,9 +1019,14 @@ export default function TabletSeatScanModal({
           </p>
           <p className="text-xs font-bold text-[#BDD0E2]">
             {rapidFlashBanner.nextSeat
-              ? `Advancing To Seat ${rapidFlashBanner.nextSeat}...`
-              : 'Table Full - Stopping Scanner'}
+              ? `Burst Seated ${burstSeatedCount} · Advancing To Seat ${rapidFlashBanner.nextSeat}...`
+              : `Burst Seated ${burstSeatedCount} · Table Full - Stopping Scanner`}
           </p>
+          {rapidFlashBanner.waitlistCleared && (
+            <p className="text-[11px] font-bold text-[#F2F7FF]">
+              Waitlist Entry Automatically Cleared
+            </p>
+          )}
         </div>
       )}
 
@@ -1205,6 +1238,11 @@ export default function TabletSeatScanModal({
                 </>
               )}
             </p>
+            {seatedBanner.waitlistCleared && (
+              <p data-testid="tablet-waitlist-cleared-badge" className="text-[11px] font-bold text-[#F2F7FF] mt-1">
+                Waitlist Entry Automatically Cleared
+              </p>
+            )}
             {rapidSeat && seatedBanner.action !== 'dealer_assigned' && openSeats.filter((s) => Number(s) !== Number(seatedBanner.seatNumber)).length > 0 && (
               <p className="text-[11px] font-semibold text-[#F2F7FF] mt-1">
                 Rapid-Seat Active - Advancing To Next Open Seat...
@@ -1247,6 +1285,22 @@ export default function TabletSeatScanModal({
             <div className="space-y-2.5">
               <div className="relative rounded-xl overflow-hidden bg-black border border-[#445E77]">
                 <video ref={videoRef} autoPlay playsInline muted className="w-full aspect-[4/3] object-cover" />
+                {cameraPaused && (
+                  <div
+                    data-testid="tablet-camera-resume-overlay"
+                    className="absolute inset-0 bg-[#040D18]/85 flex flex-col items-center justify-center gap-2.5 p-4 z-10"
+                  >
+                    <p className="text-sm font-bold text-[#F2F7FF]">Camera Paused After Screen Wake</p>
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
+                      onClick={() => startCamera(facingMode)}
+                      className="text-xs font-bold px-4 py-2"
+                    >
+                      Resume Camera
+                    </SatinButton>
+                  </div>
+                )}
                 {/* High-contrast dim-room targeting reticle */}
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                   <div className="relative w-44 h-44">

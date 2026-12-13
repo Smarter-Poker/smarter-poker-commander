@@ -228,6 +228,23 @@ export default async function handler(req, res) {
               return res.status(500).json({ success: false, error: 'Could Not Resolve Dealer Record' });
           }
 
+          // Capture outgoing dealer on this table so push completion is auditable
+          let previousDealerEnded = null;
+          try {
+              const { data: prevRot, error: prevRotErr } = await getSupabase()
+                  .from('commander_dealer_rotations')
+                  .select('id, dealer_name')
+                  .eq('venue_id', venueId)
+                  .eq('table_number', tableNum)
+                  .is('ended_at', null)
+                  .limit(1);
+              if (prevRotErr) {
+                  console.warn('[dealer/scan-in] previous rotation read warning:', prevRotErr.message || prevRotErr);
+              } else if (prevRot?.[0]?.dealer_name && prevRot[0].dealer_name !== dealerName) {
+                  previousDealerEnded = prevRot[0].dealer_name;
+              }
+          } catch { /* non-fatal */ }
+
           // End any current dealer rotation for this table
           noteWrite(await getSupabase()
               .from('commander_dealer_rotations')
@@ -242,6 +259,34 @@ export default async function handler(req, res) {
               .update({ ended_at: new Date().toISOString() })
               .eq('dealer_id', dealerId)
               .is('ended_at', null), 'dealer/scan-in:commander_dealer_rotations.update');
+
+          // Optional push-string verification: warn if active push string expected this dealer at a different table
+          let pushStringWarning = null;
+          try {
+              const { data: settingsRow, error: settingsErr } = await getSupabase()
+                  .from('commander_venue_settings')
+                  .select('desk_customization')
+                  .eq('venue_id', venueId)
+                  .maybeSingle();
+              if (settingsErr) {
+                  console.warn('[dealer/scan-in] push-string read warning:', settingsErr.message || settingsErr);
+              } else {
+                  const slots = settingsRow?.desk_customization?.push_string?.slots
+                      || settingsRow?.desk_customization?.dealer_push_string?.slots
+                      || [];
+                  if (Array.isArray(slots) && slots.length > 0) {
+                      const expectedSlot = slots.find(
+                          (sl) =>
+                              (sl?.dealer_id && String(sl.dealer_id) === String(dealerId)) ||
+                              (sl?.dealer_name && String(sl.dealer_name).trim().toLowerCase() === dealerName.toLowerCase()),
+                      );
+                      const expectedTable = Number(expectedSlot?.table_number || expectedSlot?.next_table_number || 0);
+                      if (expectedTable > 0 && expectedTable !== tableNum) {
+                          pushStringWarning = `Push String Expected ${dealerName} At Table ${expectedTable}`;
+                      }
+                  }
+              }
+          } catch { /* non-fatal */ }
 
           // Create new rotation assignment. rotation_date is the venue's
           // business date (honoring both venue timezone and rollover hour).
@@ -290,7 +335,12 @@ export default async function handler(req, res) {
                   rotation_id: rotation.id,
                   table_number: tableNum,
                   started_at: rotation.started_at,
-                  message: `${dealerName} Is Now Dealing At Table ${tableNum}`
+                  rotation_completed: true,
+                  previous_dealer_ended: previousDealerEnded,
+                  ...(pushStringWarning ? { push_string_warning: pushStringWarning } : {}),
+                  message: previousDealerEnded
+                      ? `${dealerName} Replaced ${previousDealerEnded} At Table ${tableNum}`
+                      : `${dealerName} Is Now Dealing At Table ${tableNum}`
               }
           });
       } catch (err) {

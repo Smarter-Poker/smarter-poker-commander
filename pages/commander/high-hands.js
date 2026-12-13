@@ -28,8 +28,9 @@ import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import { minimumReportingAmount } from '../../src/lib/commander/w2gRules';
 import useClientNow from '../../src/hooks/useClientNow';
 import { apiData, asArray, readJson, apiFailed, apiError } from '../../src/lib/commander/apiShape';
-import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan, isStaffBadgeScan } from '../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
+import { verifyHighHandSupervisorBadge } from '../../src/components/commander/high-hands/useHighHandQrScan';
 import { canDo } from '../../src/lib/commander/promotionRoles';
 import { isConcurrentModificationResponse, concurrentModificationMessage } from '../../src/lib/commander/optimisticConcurrencyClient';
 import {
@@ -208,39 +209,43 @@ export default function HighHands() {
 
   useCommanderSync(venueId, () => fetchData(), { tables: ['commander_high_hands', 'commander_promotions'], poll: { fastMs: 15000 } });
 
-  // Hardware QR scan pre-fills the High Hand winner form cleanly
+  // 2-Scan High Hand Qualification: Player QR pre-fills name + active table/seat; Supervisor STAFF- badge attaches verification sign-off
   useEffect(() => {
     if (!venueId) return undefined;
     const onHardwareScan = async (event) => {
-      if (event?.defaultPrevented) return;
-      const parsed = event?.detail;
-      if (!isMemberCardScan(parsed)) return;
-      const code = parsed.code || parsed.raw;
-      if (!code) return;
+      if (event?.defaultPrevented || !event?.detail) return;
+      const parsed = event.detail;
+      if (isStaffBadgeScan(parsed) && (parsed.code || parsed.raw)) {
+        event.preventDefault();
+        await verifyHighHandSupervisorBadge({ venueId, badgeCode: parsed.code || parsed.raw, setForm, setShowForm, setMessage });
+        return;
+      }
+      if (!isMemberCardScan(parsed) || !(parsed.code || parsed.raw)) return;
       event.preventDefault();
       try {
         const res = await commanderFetch('/api/commander/members/scan', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ qr_code: code, venue_id: venueId, record_visit: false }),
+          body: JSON.stringify({ qr_code: parsed.code || parsed.raw, venue_id: venueId, record_visit: false }),
         });
         const json = await readJson(res);
-        const member = apiData(json).member;
+        const scanPayload = apiData(json);
+        const member = scanPayload.member;
         if (res.ok && json?.success && member?.id) {
           const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';
+          const activeTable = scanPayload.active_table_number ?? member.active_table_number ?? null;
+          const activeSeat = scanPayload.active_seat_number ?? member.active_seat_number ?? null;
           setForm((prev) => ({
             ...prev, player_name: fullName, member_id: member.id, player_id: member.user_id || null,
-            selected_seat_number: null, selected_excluded: false, selected_unlinked: false,
+            ...(activeTable != null ? { table_number: String(activeTable) } : {}),
+            selected_seat_number: activeSeat ?? null, selected_excluded: false, selected_unlinked: false,
           }));
-          setShowForm(true); playScanTone('success');
-          recordScanTelemetry({ venueId, eventType: 'high_hand_qr_scan', message: `High Hand Winner QR Pre-Fill: ${fullName}`, memberId: member.id });
-          setMessage({ type: 'success', text: `Loaded ${fullName} For High Hand Entry` });
+          setShowForm(true);
+          playScanTone(activeTable != null ? 'success' : 'alert');
+          recordScanTelemetry({ venueId, eventType: 'high_hand_qr_scan', message: `High Hand Winner QR Pre-Fill: ${fullName}${activeTable != null ? ` (T${activeTable}${activeSeat ? ` S${activeSeat}` : ''})` : ''}`, memberId: member.id, tableNumber: activeTable });
+          setMessage({ type: 'success', text: activeTable != null ? `Loaded ${fullName} (Verified Seated At Table ${activeTable}${activeSeat ? ` Seat ${activeSeat}` : ''})` : `Loaded ${fullName} For High Hand Entry (No Active Table Session Found)` });
         } else {
           playScanTone('error');
-          const errMsg =
-            (typeof json?.error === 'string' && json.error.trim()) ||
-            (json?.error && typeof json.error.message === 'string' && json.error.message.trim()) ||
-            'Member Card Not Found';
-          setMessage({ type: 'error', text: errMsg });
+          setMessage({ type: 'error', text: apiError(json, 'Member Card Not Found') });
         }
       } catch { playScanTone('error'); setMessage({ type: 'error', text: 'Could Not Verify Member Card' }); }
     };

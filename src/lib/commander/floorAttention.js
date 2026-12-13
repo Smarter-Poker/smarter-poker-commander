@@ -60,11 +60,11 @@ export function floorAlertThresholds(source) {
   };
 }
 
-export function extractTabletOps(source) {
-  if (!source || typeof source !== 'object') return {};
-  const raw = source.tablet_ops ?? source.desk_customization?.tablet_ops;
-  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-}
+export {
+  extractTabletOps,
+  FLOOR_ALERT_SWITCHES,
+  floorAlertSwitches,
+} from './floorAttentionConfig';
 
 export function resolveUnverifiedAlertMinutes(source) {
   if (!source || typeof source !== 'object') return DEFAULT_UNVERIFIED_TOURNAMENT_MINUTES;
@@ -72,20 +72,6 @@ export function resolveUnverifiedAlertMinutes(source) {
     ?? source.desk_customization?.tablet_ops?.unverified_alert_minutes
     ?? source.unverified_alert_minutes;
   return clampInt(raw, 3, 60, DEFAULT_UNVERIFIED_TOURNAMENT_MINUTES);
-}
-
-// Per-room switches (Settings, Waitlist & Floor). A switch that was never
-// saved is ON. Floor Calls, Dealer Coverage and Must-Move are always on.
-export const FLOOR_ALERT_SWITCHES = [
-  { key: 'floor_alert_push_due', label: 'Push Due', description: 'Show Dealers Past The Push Point In Needs Attention And Shift Handoff' },
-  { key: 'floor_alert_tablets', label: 'Table Tablets', description: 'Show Paired Tablets On Open Tables That Stopped Checking In' },
-  { key: 'floor_alert_clocks', label: 'Clocks Running', description: 'Show Timed Seats Running Past The Longest Sitting Counted' },
-];
-
-export function floorAlertSwitches(settings) {
-  const out = {};
-  for (const item of FLOOR_ALERT_SWITCHES) out[item.key] = settings?.[item.key] !== false;
-  return out;
 }
 
 export const floorFeeds = [

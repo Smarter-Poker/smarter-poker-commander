@@ -24,7 +24,7 @@
     "components/commander/members/IdCaptureModal.jsx": "3ad7219dfa5c42ed0d8e6fd38fd87f9ee9ae7c41",
     "components/commander/members/MemberCard.jsx": "72f89ea06f5782c6105ca9a9f26e7ba16d24bec3",
     "components/commander/members/MemberDetailPanel.jsx": "72f89ea06f5782c6105ca9a9f26e7ba16d24bec3",
-    "components/commander/members/ScanMemberModal.jsx": "72f89ea06f5782c6105ca9a9f26e7ba16d24bec3",
+    "components/commander/members/ScanMemberModal.jsx": "30811ef19377668ebb82725cc45fa4ce83003cdd",
     "components/commander/modals/AddBuyinModal.jsx": "53ef479614de9a6ff78d075e2a396e3dc0572120",
     "components/commander/modals/AddWalkInModal.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/modals/CreateTournamentModal.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",

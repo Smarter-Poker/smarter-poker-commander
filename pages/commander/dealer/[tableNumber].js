@@ -1220,12 +1220,18 @@ export default function DealerTablet() {
         setScanError(apiError(json, 'Dealer Scan Failed'));
         return;
       }
+      const d = apiData(json);
       breakDealerIdRef.current = null;
       setBreakTimer(null);
       setBreakSeconds(0);
-      setCurrentDealer(apiData(json).dealer);
+      setCurrentDealer(d.dealer);
       setScannerOpen(false);
       setDealerScanMode(false);
+      if (d.push_string_warning) {
+        setTdNotice({ type: 'warning', text: d.push_string_warning });
+      } else if (d.previous_dealer_ended) {
+        setTdNotice({ type: 'success', text: d.message || `${d.dealer?.name || 'Dealer'} Replaced ${d.previous_dealer_ended}` });
+      }
       broadcastChange('dealers');
     } catch { setScanError('Network Error, Try Again'); }
     finally { setScanLoading(false); }

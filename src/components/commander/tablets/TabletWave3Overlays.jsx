@@ -7,7 +7,7 @@
  *  - mode="banner": Live Floor Directives Banner with one-tap "Got It" ack
  *  - mode="modals": Flashing Ping Identify Modal + Revoked/Reassigned Recovery Screen
  */
-import { CheckCircle2, MessageSquare, Radio, ShieldOff } from 'lucide-react';
+import { AlertTriangle, Bell, CheckCircle2, MessageSquare, Radio, ShieldOff } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
 
 export default function TabletWave3Overlays({
@@ -202,6 +202,70 @@ export default function TabletWave3Overlays({
   }
 
   return null;
+}
+
+export function TabletExpiredTimersAlert({
+  expiredSeatTimers = [],
+  toolsBarH = 0,
+  isTournamentTable = false,
+  preview = false,
+  pickupCallSeat = null,
+  onCallFloorToPickUp,
+  onClearSeatTimer,
+}) {
+  if (!expiredSeatTimers.length) return null;
+  return (
+    <div
+      role="alert"
+      style={{
+        position: 'absolute',
+        top: toolsBarH + (isTournamentTable ? 116 : 56),
+        left: '50%',
+        transform: 'translateX(-50%)',
+        zIndex: 28,
+        width: '92%',
+        maxWidth: 680,
+        background: 'rgba(239,68,68,0.22)',
+        border: '2px solid #EF4444',
+        borderRadius: 14,
+        padding: '10px 14px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+        backdropFilter: 'blur(8px)',
+        boxShadow: '0 8px 28px rgba(239,68,68,0.35)',
+      }}
+    >
+      {expiredSeatTimers.map(({ seatNum, info }) => (
+        <div key={seatNum} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 800, color: '#F2F7FF' }}>
+            <AlertTriangle size={16} color="#EF4444" />
+            <span>Seat {seatNum} ({info.playerName}) · {info.label} Expired 0:00</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <SatinButton
+              variant="danger"
+              type="button"
+              disabled={preview || pickupCallSeat === seatNum}
+              onClick={() => onCallFloorToPickUp?.(seatNum, info)}
+              style={{ padding: '7px 12px', borderRadius: 8, border: 'none', cursor: 'pointer', color: '#fff', fontSize: 12, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 5 }}
+            >
+              <Bell size={13} /> Call Floor To Pick Up
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
+              type="button"
+              disabled={preview}
+              onClick={() => onClearSeatTimer?.(seatNum)}
+              style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid #445E77', color: '#BDD0E2', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
+            >
+              Clear
+            </SatinButton>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export { default as TabletBatchVerifyModal } from './TabletBatchVerifyModal';

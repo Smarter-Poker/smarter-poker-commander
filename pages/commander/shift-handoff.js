@@ -5,7 +5,12 @@
  * with verified 4-digit PIN counter-signature on Acknowledge.
  */
 import { useState, useEffect, useLayoutEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+const ShiftHardwareScanSummaryCard = dynamic(
+  () => import('../../src/components/commander/shared/ShiftHardwareScanSummaryCard'),
+  { ssr: false }
+);
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -633,6 +638,7 @@ export default function ShiftHandoff() {
                   </nav>
                 </section>
               )}
+              <ShiftHardwareScanSummaryCard venueId={staff?.venue_id || ''} />
               {/* SH-P1-1: Cage Bankroll / Chip Drawer Count & Variance Snapshot */}
               <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-3">
                 <div className="flex items-center gap-2">

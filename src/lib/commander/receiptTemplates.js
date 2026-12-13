@@ -1412,6 +1412,10 @@ export function buildJobHtml(job) {
   if (receipts.length === 0) return '';
   const title = job?.title || JOB_TYPE_LABELS[job?.job_type] || 'Receipts';
 
+  if (receipts.length > 0 && receipts[0]?.receipt_kind === 'seat_transfer') {
+    return buildActionReceiptsHtml(receipts, { title });
+  }
+
   switch (job?.job_type) {
     case 'seat_change':
     case 'table_break':
@@ -1779,6 +1783,28 @@ export function buildThermalReceiptsForJob(job, options = {}) {
           footer: [copyLabel, `${fmtDate(r.timestamp)} ${fmtTime(r.timestamp)}`.trim()],
         });
       }
+    }
+    return out;
+  }
+
+  if (receipts.length > 0 && receipts[0]?.receipt_kind === 'seat_transfer') {
+    const out = [];
+    for (const r of receipts) {
+      out.push({
+        venueName: r.venue_name || fallbackVenue,
+        title: 'SEAT TRANSFER TICKET',
+        highlightBoxes: [
+          { label: 'Destination', value: `T${r.to_table || '?'}${r.to_seat ? ` S${r.to_seat}` : ''}` },
+        ],
+        lines: [
+          { label: 'Player', value: String(r.player_name || 'Player').toUpperCase() },
+          ...(r.from_table ? [{ label: 'From Table', value: `Table ${r.from_table}` }] : []),
+          ...(r.game_label ? [{ label: 'Game', value: r.game_label }] : []),
+          'Present At Destination Table Tablet To Complete Move',
+        ],
+        ...(r.qr_payload ? { qrCode: String(r.qr_payload), qrCaption: String(r.qr_payload).slice(0, 42) } : {}),
+        footer: [`${fmtDate(r.timestamp)} ${fmtTime(r.timestamp)}`.trim()],
+      });
     }
     return out;
   }

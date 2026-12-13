@@ -24,6 +24,7 @@ import { SatinButton, SatinChip } from '../../../src/components/commander/shared
 import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
 import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
+import WaitlistQr from '../../../src/components/commander/displays/WaitlistQr';
 import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../src/engine/EventBus';
@@ -914,6 +915,24 @@ export default function FloorWallboardDisplay() {
                             </li>
                           ))}
                         </ul>
+                      )}
+                      {venueId && (
+                        <div
+                          data-testid="wallboard-lobby-qr-badge"
+                          className="mt-3 pt-3 border-t border-[#2A4560] flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-extrabold uppercase tracking-wider text-[#F2F7FF]">
+                              Mobile Pass &amp; Self-Waitlist
+                            </p>
+                            <p className="text-[11px] text-[#9FB3C8]">
+                              Scan With Your Phone Camera To Join Waitlist Or Open Pass
+                            </p>
+                          </div>
+                          <div className="bg-white p-1.5 rounded-lg shrink-0">
+                            <WaitlistQr target={`https://smarter.poker/hub/commander/waitlist/${venueId}`} size={64} />
+                          </div>
+                        </div>
                       )}
                     </section>
                   )}
