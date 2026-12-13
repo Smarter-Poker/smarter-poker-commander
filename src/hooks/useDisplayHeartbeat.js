@@ -12,7 +12,13 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import { commanderFetch } from '../lib/commander/commanderFetch';
-import { deviceCredentialHeaders } from '../lib/commander/deviceCredentialClient';
+import { getStaffSession } from '../lib/commander/clientAuth';
+import {
+  DEVICE_CREDENTIAL_HEADER,
+  clearDeviceCredential,
+  deviceCredentialHeaders,
+  isDeviceCredentialRefusal,
+} from '../lib/commander/deviceCredentialClient';
 import { apiData, asArray } from '../lib/commander/apiShape';
 import {
   claimTvForceReload,
@@ -293,7 +299,19 @@ export default function useDisplayHeartbeat({
     const syncDevice = async () => {
       if (cancelled) return;
 
-      const credHeaders = deviceCredentialHeaders(effectiveVenueId || deviceConfigRef.current?.venue_id, null);
+      const resolvedVenue = effectiveVenueId || deviceConfigRef.current?.venue_id;
+      const credHeaders = deviceCredentialHeaders(resolvedVenue, null);
+      const useDirectDeviceFetch = Boolean(credHeaders[DEVICE_CREDENTIAL_HEADER]) && !getStaffSession();
+      const sendTvReq = (url, init) => (useDirectDeviceFetch ? fetch(url, init) : commanderFetch(url, init));
+
+      const clearIfCredentialRevoked = async (response) => {
+        if (!response || response.status !== 401 || !useDirectDeviceFetch) return false;
+        const errJson = await response.clone().json().catch(() => null);
+        if (!isDeviceCredentialRefusal(response.status, errJson)) return false;
+        clearDeviceCredential(resolvedVenue, null);
+        try { localStorage.removeItem('commander_paired_tv_v1'); } catch { /* ignore */ }
+        return true;
+      };
 
       // 1. Send heartbeat with live fleet telemetry (rendered_screen, build_sha, viewport, orientation, Fire TV state)
       if (effectiveVenueId && screenReady) {
@@ -305,11 +323,11 @@ export default function useDisplayHeartbeat({
           const renderedScreen = (typeof window !== 'undefined' && window.location?.pathname)
             ? window.location.pathname
             : (currentScreen || undefined);
-          const orientation = resolveTvOrientation(router?.query?.orientation, deviceConfigRef.current);
+          const orientation = resolveTvOrientation(router?.query?.orientation, deviceConfigRef.current, router?.query?.rotation);
           const tvTele = typeof window !== 'undefined' && window.__commanderTvTelemetry && typeof window.__commanderTvTelemetry === 'object'
             ? window.__commanderTvTelemetry
             : null;
-          const hbRes = await commanderFetch('/api/commander/displays/heartbeat', {
+          const hbRes = await sendTvReq('/api/commander/displays/heartbeat', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...credHeaders },
             body: JSON.stringify({
@@ -331,6 +349,7 @@ export default function useDisplayHeartbeat({
             }),
             signal: controller.signal,
           });
+          if (await clearIfCredentialRevoked(hbRes)) return;
           if (hbRes?.ok && !cancelled) {
             const hbJson = await hbRes.json().catch(() => null);
             const hbReloadToken = parseReloadRequestToken({ reloadRequestedAt: hbJson?.reload_requested_at });
@@ -358,13 +377,14 @@ export default function useDisplayHeartbeat({
 
       // 2. Poll remote config (display_mode, rotation, orientation, overscan, audio, identify, force_reload_nonce / reload_requested_at)
       try {
-        const res = await commanderFetch(
+        const res = await sendTvReq(
           `/api/commander/displays/${encodeURIComponent(deviceId)}/config`,
           {
             headers: credHeaders,
             signal: controller.signal,
           }
         );
+        if (await clearIfCredentialRevoked(res)) return;
         if (!res || !res.ok || cancelled) return;
         const json = await res.json().catch(() => null);
         if (!json?.success || cancelled) return;
@@ -373,6 +393,7 @@ export default function useDisplayHeartbeat({
         setDeviceConfig(display);
         if (typeof window !== 'undefined') {
           try {
+            window.__commanderLastTvConfig = display;
             window.dispatchEvent(new CustomEvent('commander-tv-config', { detail: display }));
           } catch { /* ignore */ }
         }

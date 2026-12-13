@@ -6,7 +6,11 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
-import { guardStaffOrTvRead, revokeSingleDeviceCredential } from '../../../../src/lib/commander/deviceCredential';
+import {
+  guardStaffOrTvRead,
+  extractPairingId,
+  revokeSingleDeviceCredential,
+} from '../../../../src/lib/commander/deviceCredential';
 import { isInternalPairingRow } from '../../../../src/lib/commander/tvPairing';
 import { denyUnlessRole, DISPLAY_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { cleanDeviceType, cleanDisplayMode, cleanRotationScreens, cleanDeviceName } from '../../../../src/lib/commander/displayRegistration';
@@ -132,7 +136,12 @@ async function handleGet(req, res, deviceId, staff) {
     const timeZone = await fetchVenueTimeZone(getSupabase(), display.venue_id);
     return res.status(200).json({
       success: true,
-      data: { display: effectiveDisplay(display, new Date(), timeZone) }
+      data: {
+        display: {
+          ...effectiveDisplay(display, new Date(), timeZone),
+          time_zone: timeZone,
+        },
+      },
     });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
@@ -288,7 +297,13 @@ async function handlePatch(req, res, deviceId, staff) {
     if (body.orientation !== undefined) {
       const orient = String(body.orientation || '').trim().toLowerCase();
       if (!TV_ORIENTATIONS.includes(orient)) return bad('Orientation Must Be Landscape Or Portrait');
-      nextConfig = { ...(nextConfig || baseConfig), orientation: orient };
+      nextConfig = {
+        ...(nextConfig || baseConfig),
+        orientation: orient,
+        // Switching explicitly to landscape clears any prior 90/270 software rotation
+        // unless the same request explicitly passes a rotation_deg.
+        ...(orient === 'landscape' && body.rotation_deg === undefined ? { rotation_deg: 0 } : {}),
+      };
     }
     if (body.rotation_deg !== undefined) {
       const rot = Number(body.rotation_deg);
@@ -296,7 +311,9 @@ async function handlePatch(req, res, deviceId, staff) {
       nextConfig = {
         ...(nextConfig || baseConfig),
         rotation_deg: rot,
-        ...(rot === 90 || rot === 270 ? { orientation: 'portrait' } : {}),
+        // Keep orientation synchronized in both directions so switching 90/270 -> 0
+        // restores landscape instead of leaving the TV trapped in portrait layout.
+        ...(body.orientation === undefined ? { orientation: (rot === 90 || rot === 270) ? 'portrait' : 'landscape' } : {}),
       };
     }
     if (body.overscan_pct !== undefined) {
@@ -456,14 +473,20 @@ async function handleDelete(req, res, deviceId, staff) {
 
     if (error) throw error;
 
-    // Immediately revoke this TV's pairing credential so an unpaired screen loses API access.
+    // Immediately revoke any pairing credential issued for this wall TV (both /commander/displays/pair
+    // config.pairing_id and /tv deviceId-based pairing_id) so an unpaired screen loses API access.
     const cfgObj = existing.config && typeof existing.config === 'object' ? existing.config : null;
-    const pairingId = cfgObj?.pairing_id || (cfgObj?.claimed_at ? existing.device_id : null);
-    if (pairingId) {
+    const idsToRevoke = Array.from(new Set(
+      [cfgObj?.pairing_id, String(deviceId || '')].filter((id) => id && extractPairingId(String(id)))
+    ));
+    for (const pid of idsToRevoke) {
       try {
-        await revokeSingleDeviceCredential(getSupabase(), existing.venue_id, pairingId, {
+        const revoked = await revokeSingleDeviceCredential(getSupabase(), existing.venue_id, String(pid), {
           updatedBy: staff?.id || null,
         });
+        if (revoked?.error) {
+          console.warn('[displays/config] Failed to revoke deleted TV credential:', revoked.error?.message || revoked.error);
+        }
       } catch (revErr) {
         console.warn('[displays/config] TV credential revoke warning:', revErr?.message || revErr);
       }

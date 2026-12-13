@@ -136,6 +136,9 @@ export const SPANISH_COVERED_FILES = [
   'src/components/commander/system/TestBatchReview.jsx',
   'src/components/commander/ops/CloseoutChecklist.jsx',
   'src/components/commander/SandboxPreviewModal.jsx',
+  'src/components/commander/settings/SettingsBillingPanel.jsx',
+  'src/components/commander/settings/SettingsMorePanel.jsx',
+  'src/components/commander/displays/FireTvProControls.jsx',
 ];
 
 /**
@@ -155,7 +158,7 @@ export const SPANISH_COVERED_WHEN_PRESENT = [
  * belongs here.
  */
 export const SAME_IN_SPANISH = new Set([
-  'Club Commander', 'Smarter.Poker', 'Club Arena', 'CSV', 'JSON', 'PDF', 'QuickBooks', 'QuickBooks Online', 'Xero',
+  'Club Commander', 'Smarter.Poker', 'Club Arena', 'commander.smarter.poker/tv', 'CSV', 'JSON', 'PDF', 'QuickBooks', 'QuickBooks Online', 'Xero',
   'Hendon Mob', 'macOS', 'Windows', 'Linux', 'iPad', 'iPhone', 'Android', 'Twilio', 'Stripe',
   'NLH', 'PLO', 'PIN', 'SMS', 'URL', 'ID', 'OK', 'Email', 'Logo', 'Online', 'Total', 'Plan', 'Error',
   'Premium', 'Club', 'Pro', 'Enterprise', 'Starter', 'Venmo', 'Zelle', 'Apple', 'Google',
