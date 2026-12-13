@@ -318,7 +318,7 @@ function MemberProfileView({ id, staffSession }) {
     const signal = isSignal
       ? signalOrOpts
       : (signalOrOpts?.signal instanceof AbortSignal ? signalOrOpts.signal : undefined);
-    const silent = Boolean(!isSignal && signalOrOpts?.silent);
+    const silent = Boolean(!isSignal && signalOrOpts?.silent && loadedProfile.current);
     const fetchOpts = signal ? { signal } : {};
     const request = ++currentRequest.current;
     const current = () => mounted.current && request === currentRequest.current && !signal?.aborted;
@@ -391,7 +391,7 @@ function MemberProfileView({ id, staffSession }) {
         if (!silent) setLoadError('Could Not Load Member Profile');
       }
     } finally {
-      if (current() && !silent) setLoading(false);
+      if (current()) setLoading(false);
     }
   }, [id, venueId, staffSession]);
 
