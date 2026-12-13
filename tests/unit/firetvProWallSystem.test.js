@@ -46,7 +46,7 @@ import { DISPLAY_SCREENS } from '../../src/lib/commander/displayRegistration';
 import { DISPLAY_MODE_OPTIONS } from '../../src/lib/commander/displayHubOptions';
 import { shouldNavigateToTargetScreen, buildScreenUrl } from '../../src/hooks/useDisplayHeartbeat';
 
-const { default: pairHandler, normalizePairCode, isValidPairCode, buildPairedTargetUrl, PAIR_CODE_TTL_MS } =
+const { default: pairHandler, normalizePairCode, isValidPairCode, buildPairedTargetUrl, buildPairedRedirectUrl, PAIR_CODE_TTL_MS } =
   await import('../../pages/api/displays/pair.js');
 const { default: configHandler } = await import('../../pages/api/displays/[deviceId]/config.js');
 const { default: liveClockHandler, pickActiveLiveTournament } = await import('../../pages/api/displays/live-clock.js');
@@ -73,6 +73,7 @@ it('launches a newly paired standalone clock in the premium auto-follow route wi
   const display = { display_mode:'clock', device_id:'tv-new-room', venue_id:42 };
   const expected = '/commander/displays/live-clock?device_id=tv-new-room&venue_id=42';
   expect(buildPairedTargetUrl(display)).toBe(expected);
+  expect(buildPairedRedirectUrl(display)).toBe(expected);
   expect(buildScreenUrl('clock', 'tv-new-room', 42, null)).toBe(expected);
   expect(buildPairedTargetUrl({ ...display, display_mode:'rotation', rotation_screens:['clock','waitlist'] })).toBe(expected);
   expect(buildScreenUrl('clock', 'tv-new-room', 42, 'event-1')).toContain('/tournaments/event-1/clock-display');

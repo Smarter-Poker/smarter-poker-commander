@@ -570,6 +570,19 @@ test('clock conveyors retain motion across polls and fill short leader lists by 
     return { start:track.getAnimations()[0].startTime, width:track.firstElementChild!.getBoundingClientRect().width, visible:el.getBoundingClientRect().width };
   });
   expect(initial.width).toBeGreaterThanOrEqual(initial.visible - 1);
+  for (const viewport of [leaders, payouts]) {
+    const seam = await viewport.evaluate(el => {
+      const track = el.firstElementChild as HTMLElement;
+      const groups = Array.from(track.children) as HTMLElement[];
+      const end = new DOMMatrix((track.getAnimations()[0].effect!.getKeyframes().at(-1) as Keyframe).transform as string);
+      const axis = (el as HTMLElement).dataset.clockTicker;
+      return { first:groups[0].textContent, second:groups[1].textContent,
+        distance:Math.abs(axis === 'x' ? end.m41 : end.m42),
+        length:parseFloat(getComputedStyle(groups[0])[axis === 'x' ? 'width' : 'height']) };
+    });
+    expect(seam.first).toBe(seam.second);
+    expect(seam.distance).toBeCloseTo(seam.length, 1);
+  }
   payload.stats.player_stacks[0].chips = 44000;
   await page.waitForResponse(response => response.url().includes(`/tournaments/${TOURNAMENT_ID}/floor-view`));
   await expect(leaders.locator('[aria-hidden]').first()).toBeAttached();

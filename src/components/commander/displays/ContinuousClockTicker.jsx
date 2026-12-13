@@ -11,8 +11,11 @@ export default function ContinuousClockTicker({ axis, count, manual = false, vie
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
     const motion = createClockTickerMotion(track.current, axis, axis === 'x' ? 24 : 12);
     const measure = () => {
-      const size = axis === 'x' ? unit.current?.offsetWidth : unit.current?.offsetHeight;
-      const visible = axis === 'x' ? viewport.current?.clientWidth : viewport.current?.clientHeight;
+      // Computed layout pixels retain subpixels without the TV stage's scale.
+      // Rounded offsetWidth can leave a visible seam after repeated short lists.
+      const dimension = axis === 'x' ? 'width' : 'height';
+      const size = parseFloat(getComputedStyle(unit.current)[dimension]);
+      const visible = parseFloat(getComputedStyle(viewport.current)[dimension]);
       const enabled = Boolean(size && visible && current.current.count && !current.current.manual && !media.matches
         && (axis === 'x' || (current.current.count > 1 && size > visible + 1)));
       const copies = enabled && axis === 'x' ? Math.max(1, Math.ceil(visible / size)) : 1;

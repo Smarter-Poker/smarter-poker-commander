@@ -839,7 +839,7 @@ export default function ClockDisplay() {
     const onRemoteNav = (event) => {
       const dir = event?.detail?.direction;
       if (dir !== 'next' && dir !== 'prev') return;
-      const list = rotationScreens.length > 0 ? rotationScreens : [SCREENS.CLOCK];
+      const list = rotationEnabled && rotationScreens.length > 0 ? rotationScreens : [SCREENS.CLOCK];
       if (list.length > 1) {
         setActiveScreen((curr) => {
           const idx = list.indexOf(curr);
@@ -856,7 +856,7 @@ export default function ClockDisplay() {
     };
     window.addEventListener('commander-tv-remote-nav', onRemoteNav);
     return () => window.removeEventListener('commander-tv-remote-nav', onRemoteNav);
-  }, [rotationScreens, payoutPageCount]);
+  }, [rotationEnabled, rotationScreens, payoutPageCount]);
 
   // Auto-follow return: when launched from /commander/displays/live-clock (?auto_follow=1),
   // hand back cleanly to live-clock once this tournament completes, is cancelled,

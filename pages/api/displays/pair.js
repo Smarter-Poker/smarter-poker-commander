@@ -188,7 +188,6 @@ export function buildPairedRedirectUrl(display) {
   if (display?.device_id) params.set('device_id', String(display.device_id));
   if (display?.venue_id !== undefined && display?.venue_id !== null) params.set('venue_id', String(display.venue_id));
   if (screen === 'high_hand') params.set('screen', 'high_hand');
-  if (screen === 'clock' && !tournamentId) params.set('layout', 'clock');
   return `${basePath}?${params.toString()}`;
 }
 
