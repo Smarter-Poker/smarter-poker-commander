@@ -1,3 +1,4 @@
+import ClockDisplayThemes from '../../../src/components/commander/displays/ClockDisplayThemes';
 /**
  * Display Management Hub
  * /commander/displays
@@ -1551,6 +1552,7 @@ export default function DisplayManagement() {
             })}
           </section>
         )}
+        {clockOnly && <div className="px-4"><ClockDisplayThemes venueId={venueId} canEdit={['owner', 'manager', 'admin', 'dualrate', 'floor'].includes(staffRole)} /></div>}
         {/* Tournament Clock Displays */}
         <div id="display-clocks" className="scroll-mt-24 px-4 pb-3">
           <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">

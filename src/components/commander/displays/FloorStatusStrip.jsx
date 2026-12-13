@@ -12,7 +12,7 @@ import { triggerTvAudioAlert } from '../../../lib/commander/tvAudio';
 // and Tournament Clock TVs), the strip renders as a single locked bottom frame
 // with Dealer Rotation / Table Breaks on the left and "Powered By Smarter.Poker"
 // aligned all the way to the right on the exact same row, with nothing beneath it.
-export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = null, showPoweredBy = false }) {
+export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = null, showPoweredBy = false, children = null, footerNote = null }) {
   const [status, setStatus] = useState(null);
   const refresh = useRef(null);
   const seenBreaksRef = useRef(null);
@@ -93,15 +93,16 @@ export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = 
   return (
     <div
       data-tv-bottom-bar="1"
-      className="cmd-tv-bottom-bar shrink-0 border-t border-[#445E77] bg-[#0A1829] flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-[#F2F7FF]"
+      className={`cmd-tv-bottom-bar ${children ? 'cmd-tv-bottom-bar--with-qr' : ''} shrink-0 border-t border-[#445E77] bg-[#0A1829] flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-[#F2F7FF]`}
     >
-      {floorItems}
+      <div className="cmd-tv-bottom-copy">{footerNote}{floorItems}</div>
       <span
         data-tv-powered-by="1"
         className="cmd-tv-powered-by ml-auto shrink-0 text-right font-semibold tracking-wider text-[#BDD0E2] whitespace-nowrap"
       >
         Powered By Smarter.Poker
       </span>
+      {children}
     </div>
   );
 }

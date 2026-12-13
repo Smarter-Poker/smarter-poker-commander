@@ -1332,3 +1332,27 @@ for (const width of [390, 1440]) {
     expect(state.qrRequests).toEqual([]);
   });
 }
+
+for (const size of [{width:1920,height:1080},{width:1280,height:720}]) {
+  test('premium waiting list keeps ten names and one QR floor footer at '+size.width,async ({page,context,baseURL})=>{
+    await page.setViewportSize(size);
+    const entries=games.slice(0,4).flatMap((game,g)=>Array.from({length:10},(_,i)=>entry('dense-'+g+'-'+i,'Guest'+(i+1)+' Surname',game,i+1)));
+    await room(page,context,baseURL,entries);
+    await page.goto('/commander/displays/waitlist?venue_id='+venueId);
+    await expect(page.getByRole('heading',{name:'Waiting List',exact:true})).toBeVisible();
+    const card=page.getByRole('article',{name:games[0],exact:true});
+    await expect(card.locator('li')).toHaveCount(10);
+    const last=await bounds(card.locator('li').last());
+    const footer=await bounds(page.getByLabel('Player Display Footer'));
+    expect(last.y+last.height).toBeLessThanOrEqual(footer.y+1);
+    await expect(page.locator('[data-tv-bottom-bar]')).toHaveCount(1);
+    const qr=await bounds(page.getByRole('link',{name:'Scan To Join',exact:true}));
+    expect(qr.x+qr.width).toBeGreaterThan(size.width-30);
+    expect(qr.y+qr.height).toBeLessThanOrEqual(size.height);
+    const club=await bounds(page.locator('header').getByText('Fixture Poker Room',{exact:true}));
+    const title=await bounds(page.getByRole('heading',{name:'Waiting List',exact:true}));
+    expect(title.x-club.x-club.width).toBeLessThan(100);
+    await expect(page.getByLabel('Room Announcement')).toHaveCount(0);
+    await page.screenshot({path:'test-results/premium-waitlist-'+size.width+'.png'});
+  });
+}

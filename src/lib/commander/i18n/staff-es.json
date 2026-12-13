@@ -13915,5 +13915,16 @@
   "Loaded {{1}} For Comps": "Se Cargó {{1}} Para Comps",
   "Member Card Not Found": "Tarjeta De Miembro No Encontrada",
   "Could Not Verify Member Card": "No Se Pudo Verificar La Tarjeta Del Miembro",
-  "Loaded {{1}} For Time Session": "Se Cargó {{1}} Para Sesión De Tiempo"
+  "Loaded {{1}} For Time Session": "Se Cargó {{1}} Para Sesión De Tiempo",
+  "Sample Data. Chip Leaders Scroll Through The Top 10 Stacks; Payouts Scroll When They Exceed The Panel": "Datos De Ejemplo. Los Líderes En Fichas Muestran Las 10 Pilas Mayores; Los Premios Se Desplazan Cuando Superan El Panel",
+  "Clock Colors": "Colores Del Reloj",
+  "Clock Setup And Presets": "Configuración Y Ajustes Del Reloj",
+  "Saved Theme": "Tema Guardado",
+  "Save Clock Colors": "Guardar Colores Del Reloj",
+  "Clock Colors Saved": "Colores Del Reloj Guardados",
+  "Changes Apply To Every Clock Using This Preset. Use Clock Setup To Create A Different Theme": "Los Cambios Se Aplican A Cada Reloj Con Este Ajuste. Usa Configuración Del Reloj Para Crear Otro Tema",
+  "Create A Saved Color Theme In": "Crea Un Tema De Color Guardado En",
+  "Clock Themes Could Not Be Loaded": "No Se Pudieron Cargar Los Temas Del Reloj",
+  "Clock Theme Could Not Be Saved": "No Se Pudo Guardar El Tema Del Reloj",
+  "Saved Theme Could Not Be Verified": "No Se Pudo Verificar El Tema Guardado"
 }

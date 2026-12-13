@@ -16,7 +16,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import useCommanderSync from '../../../src/lib/commander/useCommanderSync';
 import {
-  Loader2, Users, ArrowLeft, ArrowRight, AlertTriangle, Trophy, Maximize2, RefreshCw
+  Spade, Loader2, Users, ArrowLeft, ArrowRight, AlertTriangle, Trophy, Maximize2, RefreshCw
 } from 'lucide-react';
 import styles from '../../../styles/WaitlistDisplay.module.css';
 import WaitlistQr from '../../../src/components/commander/displays/WaitlistQr';
@@ -400,26 +400,36 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const gameEntries = Object.entries(waitlistByGame);
 
   const boardRef = useRef(null);
-  const [capacity, setCapacity] = useState({ columns: 4, rows: 5 });
+  const [capacity, setCapacity] = useState({ columns: 4, rows: 10 });
   const c = custom;
   const fontScale = isLargeScale ? 1.25 : 1;
-  const playerFontPx = Math.round((Number(c.playerFontSize) || 28) * fontScale);
-  const rowHeight = Math.max(56, Math.ceil(playerFontPx * 1.25) + 24);
+  const [rowHeight, setRowHeight] = useState(48);
+  const [boardWidth, setBoardWidth] = useState(1280);
+  const preferredPlayerFont = Math.round((Number(c.playerFontSize) || 28) * fontScale * Math.max(1, boardWidth / 1280));
+  const playerFontPx = Math.min(preferredPlayerFont, Math.max(18, Math.floor((rowHeight - 10) / 1.3)));
   useEffect(() => {
     const board = boardRef.current;
     if (!board) return;
     function measure() {
+      setBoardWidth(board.clientWidth);
       const columns = isPortrait
         ? (board.clientWidth < 720 ? 1 : 2)
         : (board.clientWidth < 560 ? 1 : board.clientWidth < 1080 ? 2 : 4);
-      const rows = Math.max(1, Math.floor((board.clientHeight - 136) / rowHeight));
+      const boardTop = board.getBoundingClientRect().top;
+      const headerSpace = Math.max(108, ...Array.from(board.querySelectorAll('ol')).map(list => list.getBoundingClientRect().top - boardTop));
+      const available = Math.max(36, board.clientHeight - headerSpace - 10);
+      // Standard TV boards prioritize ten names; large-type and small screens
+      // keep readable rows and rotate remaining players through existing pages.
+      const desiredRow = isLargeScale ? Math.max(56, preferredPlayerFont * 1.4 + 14) : Math.max(36, Math.min(72, available / 10));
+      const rows = Math.max(1, Math.min(10, Math.floor(available / desiredRow)));
+      setRowHeight(Math.floor(available / rows));
       setCapacity(previous => previous.columns === columns && previous.rows === rows ? previous : { columns, rows });
     }
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(board);
     return () => observer.disconnect();
-  }, [loading, rowHeight, isPortrait]);
+  }, [loading, preferredPlayerFont, isLargeScale, isPortrait]);
 
   const pages = [];
   for (let i = 0; i < gameEntries.length; i += capacity.columns) {
@@ -483,14 +493,14 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
 
   return (
     <>
-      <SEOHead title="Poker Waiting List - TV Display" noindex={true} />
+      <SEOHead title="Waiting List - TV Display" noindex={true} />
       <TvOrientationFrame orientation={orientation}>
       <main
         className={styles.board}
         onClick={goFullscreen}
         style={{
           '--board-bg': c.bgColor, '--card-bg': c.cardBgColor, '--edge': c.borderColor,
-          '--ink': c.textColor, '--accent': c.accentColor,
+          '--ink': c.textColor, '--accent': c.accentColor, '--header-color': c.headerColor,
           '--header-fill': `linear-gradient(180deg, ${lighten(c.headerColor, 18)} 0%, ${c.headerColor} 12%, ${c.headerColor} 88%, ${darken(c.headerColor, 22)} 100%)`,
           '--type-scale': fontScale, '--player-size': playerFontPx + 'px', '--row-height': rowHeight + 'px',
           '--shift-x': pixelShift.x + 'px', '--shift-y': pixelShift.y + 'px',
@@ -499,10 +509,10 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         <header className={styles.header}>
           <div className={styles.identity}>
             {isPreview && <button onClick={handleBack} aria-label="Back"><ArrowLeft size={18} /></button>}
-            {c.logoUrl && <img src={c.logoUrl} alt="" className={styles.logo} />}
+            {c.logoUrl ? <img src={c.logoUrl} alt="" className={styles.logo} /> : <Spade className={styles.spade} aria-hidden="true" />}
             <span>{publicProfile?.name || staffRoomName || 'Poker Room'}</span>
           </div>
-          <h1>Poker Waiting List</h1>
+          <h1>Waiting List</h1>
           <div className={styles.promos}>
             {highHand && <div><Trophy size={18} aria-hidden="true" /><span><small>Live High Hand</small>
               {stripPaidTag(highHand.hand_description || highHand.notes || '') || highHand.hand_rank}
@@ -551,8 +561,9 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
               <div className={styles.cardHeader}><h2>{label}</h2><span>{waiting.length} Waiting</span></div>
               <div className={styles.tableLine}>
                 <span>{tableNums.length ? tableNums.map(n => 'T' + n).join(' · ') : 'Interest List'}</span>
-                {estWaitMin > 0 && <span>~{estWaitMin} Min</span>}
+                {estWaitMin > 0 && <span>Est. {estWaitMin} Min</span>}
               </div>
+              <div className={styles.columnLabels}><span>#</span><span>Player</span></div>
               <ol className={styles.players}>
                 {visible.map((entry, rowIndex) => {
                   const isCalled = entry.status === 'called';
@@ -582,12 +593,13 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
           })}
         </section>
         <footer aria-label="Player Display Footer" className={styles.footer}>
-          {slides.length > 0 && <p aria-label="Room Announcement">{slides[slideIndex]}</p>}
+          <FloorStatusStrip venueId={venueId} deviceConfig={deviceConfig} showPoweredBy={true}
+            footerNote={slides.length > 0 ? <p aria-label="Room Announcement">{slides[slideIndex]}</p> : null}>
           {joinQrTarget ? <a href={joinQrTarget} className={styles.join} onClick={event => event.stopPropagation()}>
             <span>{publicMode === 'join' ? 'Scan To Join' : 'Scan To View'}</span><WaitlistQr target={joinQrTarget} />
           </a> : <span className={styles.join}>Join At The Desk</span>}
+          </FloorStatusStrip>
         </footer>
-        <FloorStatusStrip venueId={venueId} deviceConfig={deviceConfig} showPoweredBy={true} />
       </main>
       </TvOrientationFrame>
       <TvStaleNote label={fetchError === ACCESS_LOST ? '' : staleLabel} />

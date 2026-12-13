@@ -15,7 +15,7 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw new Error('Synthetic screen fixtures require a local server.');
   const device = { device_id: 'rail-tv', device_type: 'tv', device_name: 'Rail TV', venue_id: 990001, display_mode: 'clock', clock_tournament_id: a, reported_screen: 'clock', reported_tournament_id: b as string | null, reported_at: new Date().toISOString(), is_online: true, last_heartbeat: new Date().toISOString() };
   const observedEvents: string[] = [];
-  const state = { offline: false, feedUnavailable: false, floorUnavailable: false, status: 'running', seconds: 105, level: 0, breakEnd: null as string | null, presetId: 'navy', presetColor: '#86DAFF', cycle: false, floor: { dealer_rotation_tables: [] as number[], table_breaks: [] as number[] } };
+  const state = { offline: false, feedUnavailable: false, floorUnavailable: false, status: 'running', seconds: 105, level: 0, breakEnd: null as string | null, presetId: 'navy', presetColor: '#86DAFF', presetTheme: {} as Record<string, string>, cycle: false, floor: { dealer_rotation_tables: [] as number[], table_breaks: [] as number[] } };
   const writes: string[] = [];
   await context.routeWebSocket('**/*', socket => socket.close());
   await context.addInitScript(({ origin, publicScreen }) => {
@@ -35,8 +35,14 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
       let data: unknown = {};
       if (req.method() !== 'GET') writes.push(path);
       if (path === '/tournaments') data = { tournaments: events };
-      const currentPreset = { id: state.presetId, name: 'Screen Theme', is_default: true, theme: { text: state.presetColor }, display_options: { screen_cycle_enabled: state.cycle, screen_cycle_interval: 5 } };
-      if (path === '/clock-presets') data = [currentPreset];
+      const currentPreset = { id: state.presetId, name: 'Screen Theme', is_default: true, theme: { ...state.presetTheme, text: state.presetColor }, display_options: { screen_cycle_enabled: state.cycle, screen_cycle_interval: 5 } };
+      if (path === '/clock-presets') {
+        if (req.method() === 'PUT') {
+          state.presetTheme = req.postDataJSON().theme;
+          state.presetColor = state.presetTheme.text;
+          data = { ...currentPreset, theme: state.presetTheme };
+        } else data = [currentPreset];
+      }
       if (state.feedUnavailable && (path === '/displays' || path === '/displays/status')) {
         return route.fulfill({status:503, headers, json:{success:false}});
       }
@@ -268,4 +274,53 @@ test('the room clock shows dealer rotation and table breaks along its bottom edg
   await page.reload();
   await expect(page.getByText('Night Flight', { exact: true })).toBeVisible();
   await expect(page.getByRole('complementary', { name: 'Dealer Rotation And Table Breaks' })).toHaveCount(0);
+});
+
+for (const size of [{width:1920,height:1080},{width:1280,height:720}]) {
+  test('premium clock proportions, payouts and top-ten ticker at '+size.width, async ({page,context,baseURL}) => {
+    await page.setViewportSize(size);
+    await screens(context,baseURL);
+    await page.route('**/tournaments/'+a+'/floor-view?*', route => route.fulfill({json:{success:true,data:{
+      tournament:{...events[0],payout_structure:Array.from({length:30},(_,i)=>({place:i+1,amount:1000-i*20}))},
+      clock:{current_level:0,current_blinds:blinds[0],next_blinds:blinds[1],clock_state:{status:'paused',remaining_seconds:900}},
+      stats:{total_entries:128,players_remaining:64,total_chips:1920000,prize_pool:10000,
+        player_stacks:Array.from({length:12},(_,i)=>({name:'Stack '+(i+1),chips:100000-i*1000}))},alerts:{},tables:[]
+    }}}));
+    await page.goto('/commander/tournaments/'+a+'/clock-display');
+    const board=page.locator('[data-clock-board="premium"]');
+    await expect(board).toBeVisible();
+    const timer=await page.locator('[data-clock-section="timer"]').boundingBox();
+    const blind=await page.locator('[data-clock-section="blinds"]').boundingBox();
+    expect(timer!.height/(timer!.height+blind!.height)).toBeCloseTo(.66,1);
+    const stats=page.getByRole('complementary',{name:'Tournament Statistics'});
+    await expect(stats).toContainText('Total Entries128Players Remaining64Average Stack30,000Chips In Play1,920,000');
+    await expect(stats.getByText('Rebuys',{exact:true})).toHaveCount(0);
+    const payouts=page.getByRole('region',{name:'Remaining Payouts'});
+    await expect(payouts.locator('[data-scrolling="true"]')).toHaveCount(1);
+    const leaders=page.getByRole('region',{name:'Top 10 Chip Leaders'});
+    await expect(leaders.getByText('Stack 10',{exact:true}).first()).toBeAttached();
+    await expect(leaders.getByText('Stack 11',{exact:true})).toHaveCount(0);
+    const footer=await page.locator('[data-tv-bottom-bar]').boundingBox();
+    expect(footer!.y+footer!.height).toBeLessThanOrEqual(size.height+1);
+    await page.screenshot({path:'test-results/premium-clock-'+size.width+'.png'});
+  });
+}
+
+test('Displays colors persist through the existing preset API and are used by the clock', async ({page,context,baseURL}) => {
+  const {state,writes}=await screens(context,baseURL);
+  await page.goto('/commander/displays?filter=clock');
+  const editor=page.getByRole('region',{name:'Clock Colors'});
+  await expect(editor.getByLabel('Saved Clock Theme')).toHaveValue('navy');
+  await editor.getByRole('button',{name:'Background: Deep Red',exact:true}).click();
+  await editor.getByRole('button',{name:'Accent And Level Info: Red',exact:true}).click();
+  await editor.getByRole('button',{name:'Save Clock Colors',exact:true}).click();
+  await expect(editor.getByRole('status')).toHaveText('Clock Colors Saved.');
+  expect(state.presetTheme.background).toBe('#2A0A0A');
+  expect(state.presetTheme.accent).toBe('#EF4444');
+  expect(writes.filter(p=>p==='/clock-presets')).toHaveLength(1);
+  await page.reload();
+  await expect(editor.getByRole('button',{name:'Background: Deep Red',exact:true})).toHaveAttribute('aria-pressed','true');
+  await page.goto('/commander/tournaments/'+a+'/clock-display');
+  await expect(page.locator('[data-clock-board="premium"]')).toBeVisible();
+  await expect.poll(()=>page.locator('[data-clock-section="timer"]').evaluate(el=>getComputedStyle(el).getPropertyValue('--clock-bg').trim())).toBe('#2A0A0A');
 });

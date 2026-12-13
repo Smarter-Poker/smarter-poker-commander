@@ -226,14 +226,16 @@ describe('TV fullscreen & viewport fit source contracts', () => {
       expect(src, `${file} must use requestElementFullscreen`).toContain('requestElementFullscreen');
     }
     const clock = read('pages/commander/tournaments/[id]/clock-display.js');
-    expect(clock).toContain('leftPanel: { display: \'flex\', flexDirection: \'column\', overflow: \'hidden\', minHeight: 0 }');
-    expect(clock).toContain('blindsBlock:');
+    expect(clock).toContain('<TournamentClockBoard');
+    const boardStyles = read('styles/TournamentClockBoard.module.css');
+    expect(boardStyles).toContain('grid-template-rows: minmax(0, 66fr) minmax(0, 34fr)');
+    expect(boardStyles).toContain('min-height: 0');
     expect(clock).toContain('flexShrink: 0');
     expect(clock).toMatch(/<FloorStatusStrip[^>]*showPoweredBy=\{true\}/);
     expect(clock).not.toContain('>Powered By Smarter.Poker</div>');
 
     const waitlist = read('pages/commander/displays/waitlist.js');
-    expect(waitlist).toMatch(/<\/footer>\s*<FloorStatusStrip[^>]*showPoweredBy=\{true\}/);
+    expect(waitlist).toMatch(/<footer[^>]*>[\s\S]*<FloorStatusStrip[^>]*showPoweredBy=\{true\}[\s\S]*<WaitlistQr[\s\S]*<\/FloorStatusStrip>\s*<\/footer>/);
 
     const floorStrip = read('src/components/commander/displays/FloorStatusStrip.jsx');
     expect(floorStrip).toContain('data-tv-bottom-bar="1"');
