@@ -4,9 +4,9 @@
  * Proves that on a Fire TV Stick (960x540 fullscreen AND 960x484 with Silk's
  * top browser bar visible), 720p TVs (1280x720), and live viewport resizes:
  *  1. Zero horizontal or vertical scrolling occurs on any TV display.
- *  2. 100% of Tournament Clock data (Round, Entries, Players In, Rebuys,
- *     Chip Count, Avg Stack, Total Pot, Timer, Blinds, Next Round, Current
- *     Chip Leaders, Next Break, Remaining Payouts, Live Updates QR, Sports
+ *  2. 100% of Tournament Clock data (Total Entries, Players Remaining,
+ *     Chips In Play, Average Stack, Prize Pool, Timer, Blinds, Next Level,
+ *     Chip Leaders, Next Break, Payouts, Live Updates QR, Sports
  *     Ticker, Dealer Rotation, Powered By) stays completely visible inside the
  *     viewport with zero clipping.
  *  3. Real-time viewport changes (e.g. Silk browser bar hiding 960x484 -> 960x540
@@ -160,28 +160,17 @@ test('Tournament Clock fits 100% inside Fire TV 960x540 and 960x484 (with Silk b
         h: r?.height || 0,
       };
     });
-    expect(canvasState.w, `${label}: canvas width covers stage viewport`).toBeGreaterThanOrEqual(canvasState.vpW - 2);
+    expect(canvasState.w, `${label}: canvas width reserves the 4px orbit safe area`).toBeGreaterThanOrEqual(canvasState.vpW - 8.1);
     expect(canvasState.w, `${label}: canvas width does not exceed viewport`).toBeLessThanOrEqual(vw + 2);
-    expect(canvasState.h, `${label}: canvas height covers stage viewport`).toBeGreaterThanOrEqual(canvasState.vpH - 2);
+    expect(canvasState.h, `${label}: canvas height reserves the 4px orbit safe area`).toBeGreaterThanOrEqual(canvasState.vpH - 8.1);
     expect(canvasState.h, `${label}: canvas height does not exceed viewport`).toBeLessThanOrEqual(vh + 2);
 
     // Every single section that was clipped in the Firestick screenshot must sit 100% inside [0, vw] x [0, vh]
     const requiredMarkers = [
-      'Round',
-      'Entries',
-      'Players In',
-      'Rebuys',
-      'Chip Count',
-      'Avg Stack',
-      'Total Pot',
-      'Blinds',
-      '300 / 600',
-      'Next Round',
-      'CURRENT CHIP LEADERS',
-      'Next Break',
-      'Remaining Payouts',
-      'Live Updates',
-      'Powered By Smarter.Poker',
+      'Level 3', 'Total Entries', 'Players Remaining', 'Chips In Play',
+      'Average Stack', 'Prize Pool', 'Current Blinds', '300 / 600',
+      'Next Level', 'Chip Leaders', 'Next Break', 'Payouts',
+      'Live Updates', 'Powered By Smarter.Poker',
     ];
     for (const marker of requiredMarkers) {
       const loc = page.getByText(marker, { exact: false }).first();
@@ -219,7 +208,7 @@ test('Tournament Clock fits 100% inside Fire TV 960x540 and 960x484 (with Silk b
   const nativeMode = await page.evaluate(
     () => (document.querySelector('[data-tv-stage-canvas]') as HTMLElement | null)?.dataset.tvStageCanvas
   );
-  expect(nativeMode).toBe('native');
+  expect(nativeMode).toBe('scaled'); // The visible board retains a 4px orbit safe area at native TV resolution.
 });
 
 test('Fire TV Silk UA shows auto-focused fullscreen prompt and pressing Enter invokes requestFullscreen({ navigationUI: hide })', async ({ browser, baseURL }) => {
@@ -233,7 +222,16 @@ test('Fire TV Silk UA shows auto-focused fullscreen prompt and pressing Enter in
     await context.addInitScript(() => {
       const calls: Array<{ args: unknown[]; gesture: boolean }> = [];
       let fsEl: Element | null = null;
+      let recoveryNeedsEnter = false;
       (window as unknown as Record<string, unknown>).__fsCalls = calls;
+      window.addEventListener('fixture-exit-fullscreen',()=>{
+        recoveryNeedsEnter = true;
+        fsEl = null;
+        document.dispatchEvent(new Event('fullscreenchange'));
+      });
+      window.addEventListener('keydown', event => {
+        if (event.isTrusted && event.key === 'Enter') recoveryNeedsEnter = false;
+      }, true);
       Object.defineProperty(document, 'fullscreenElement', {
         configurable: true,
         get: () => fsEl,
@@ -241,6 +239,7 @@ test('Fire TV Silk UA shows auto-focused fullscreen prompt and pressing Enter in
       Element.prototype.requestFullscreen = function (opts?: FullscreenOptions) {
         const active = Boolean((navigator as Navigator & { userActivation?: { isActive?: boolean } }).userActivation?.isActive);
         calls.push({ args: opts ? [opts] : [], gesture: active });
+        if (recoveryNeedsEnter) return Promise.reject(new DOMException('A new user gesture is required', 'NotAllowedError'));
         fsEl = this;
         document.dispatchEvent(new Event('fullscreenchange'));
         return Promise.resolve();
@@ -266,6 +265,12 @@ test('Fire TV Silk UA shows auto-focused fullscreen prompt and pressing Enter in
     }));
     expect(result.state).toBe('fullscreen');
     expect(result.calls.some((c) => c.gesture && JSON.stringify(c.args).includes('hide'))).toBe(true);
+    await page.evaluate(()=>window.dispatchEvent(new Event('fixture-exit-fullscreen')));
+    const relockBtn = page.getByRole('button', { name: 'Press OK To Re-Lock Fullscreen', exact: true });
+    await expect(relockBtn).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(relockBtn).toBeHidden();
+    expect(await page.evaluate(()=>document.documentElement.dataset.tvFullscreenState)).toBe('fullscreen');
   } finally {
     await context.close();
   }
@@ -299,7 +304,7 @@ test('All major wall TV displays fit cleanly inside Fire TV 960x540 with zero sc
       const vp = document.querySelector('[data-tv-stage-viewport]') as HTMLElement | null;
       const c = document.querySelector('[data-tv-stage-canvas]') as HTMLElement | null;
       const vr = vp?.getBoundingClientRect();
-      const expectedScale = vr ? Math.min(vr.width / 1920, vr.height / 1080) : 0.5;
+      const expectedScale = vr ? Math.min((vr.width - 8) / 1920, (vr.height - 8) / 1080) : 0.5;
       return { mode: c?.dataset.tvStageCanvas, scale: Number(c?.dataset.tvStageScale || 0), expectedScale };
     });
     expect(stage.mode, `${route}: scaled on 960x540 Fire TV`).toBe('scaled');
@@ -309,7 +314,7 @@ test('All major wall TV displays fit cleanly inside Fire TV 960x540 with zero sc
   }
 });
 
-test('Dealer Rotation is locked to the very bottom of Waiting List and Tournament Clock with Powered By Smarter.Poker on the same row to the right and nothing underneath', async ({ page, context, baseURL }) => {
+test('Dealer Rotation and attribution share one locked bottom frame, with the Waiting List QR at its right edge', async ({ page, context, baseURL }) => {
   await installTournamentClockRoom(context, baseURL);
 
   for (const [vw, vh] of [[960, 540], [1920, 1080]] as const) {
@@ -328,13 +333,21 @@ test('Dealer Rotation is locked to the very bottom of Waiting List and Tournamen
       await expect(poweredBy, `${name} @ ${vw}x${vh}: Powered By inside same bottom bar`).toHaveText('Powered By Smarter.Poker');
 
       const geom = await page.evaluate(() => {
-        const b = document.querySelector('[data-tv-bottom-bar="1"]')!.getBoundingClientRect();
+        const bar = document.querySelector('[data-tv-bottom-bar="1"]')!;
+        const b = bar.getBoundingClientRect();
+        const frame = bar.closest('main') || bar.parentElement!;
+        const frameRect = frame.getBoundingClientRect();
+        const frameStyle = getComputedStyle(frame);
+        const scale = frameRect.width / (frame as HTMLElement).offsetWidth;
+        const frameBottom = frameRect.bottom - (parseFloat(frameStyle.borderBottomWidth || '0') + parseFloat(frameStyle.paddingBottom || '0')) * scale;
+        const qr = bar.querySelector('a')?.getBoundingClientRect();
         const d = document.querySelector('[data-tv-bottom-bar="1"] aside')!.getBoundingClientRect();
         const p = document.querySelector('[data-tv-powered-by="1"]')!.getBoundingClientRect();
         const nothingBelow = Array.from(document.querySelectorAll('main > *, [data-tv-stage-canvas] > *'))
           .filter((el) => !el.contains(document.querySelector('[data-tv-bottom-bar="1"]')))
           .every((el) => el.getBoundingClientRect().top < b.bottom - 1);
         return {
+          frameBottom, qrRight: qr?.right, qrLeft: qr?.left, qrTop: qr?.top, qrBottom: qr?.bottom,
           vh: window.innerHeight,
           vw: window.innerWidth,
           barBottom: b.bottom,
@@ -352,14 +365,21 @@ test('Dealer Rotation is locked to the very bottom of Waiting List and Tournamen
       });
 
       // Locked to the very bottom edge of the viewport (nothing under it)
-      expect(Math.abs(geom.barBottom - geom.vh), `${name} @ ${vw}x${vh}: bottom bar flush with bottom edge`).toBeLessThanOrEqual(4);
+      expect(Math.abs(geom.barBottom - geom.frameBottom), `${name} @ ${vw}x${vh}: bottom bar flush with bottom edge`).toBeLessThanOrEqual(4);
       expect(geom.nothingBelow, `${name} @ ${vw}x${vh}: nothing appears under the bottom bar`).toBe(true);
       // Same bottom row, inside the same frame, Powered By all the way to the right
       expect(geom.poweredTop, `${name} @ ${vw}x${vh}: Powered By inside bar top`).toBeGreaterThanOrEqual(geom.barTop - 1);
       expect(geom.poweredBottom, `${name} @ ${vw}x${vh}: Powered By inside bar bottom`).toBeLessThanOrEqual(geom.barBottom + 1);
       expect(Math.abs(geom.dealerCenterY - geom.poweredCenterY), `${name} @ ${vw}x${vh}: same row as Dealer Rotation`).toBeLessThanOrEqual(8);
       expect(geom.poweredLeft, `${name} @ ${vw}x${vh}: Powered By to the right of Dealer Rotation`).toBeGreaterThanOrEqual(geom.dealerRight - 1);
-      expect(geom.barRight - geom.poweredRight, `${name} @ ${vw}x${vh}: Powered By aligned to right edge`).toBeLessThanOrEqual(30);
+      if (name === 'waitlist') {
+        expect(geom.qrLeft, 'QR follows attribution in the same footer').toBeGreaterThanOrEqual(geom.poweredRight - 1);
+        expect(geom.barRight - geom.qrRight!, 'QR occupies the lower-right footer cell').toBeLessThanOrEqual(30);
+        expect(geom.qrTop).toBeGreaterThanOrEqual(geom.barTop - 1);
+        expect(geom.qrBottom).toBeLessThanOrEqual(geom.barBottom + 1);
+      } else {
+        expect(geom.barRight - geom.poweredRight, 'Clock attribution stays on the right').toBeLessThanOrEqual(30);
+      }
 
       if (process.env.FIRETV_SHOTS && vw === 960) {
         mkdirSync(process.env.FIRETV_SHOTS, { recursive: true });
@@ -482,5 +502,39 @@ test('Never-sleep dual-layer keep-awake engine activates on live TV displays wit
     expect(errors, 'zero page errors during keep-awake lifecycle').toEqual([]);
   } finally {
     await context.close();
+  }
+});
+
+test('Silk visual viewport changes and every burn-in extreme keep all four board edges visible', async ({page,context,baseURL}) => {
+  await installTournamentClockRoom(context,baseURL);
+  await page.setViewportSize({width:960,height:540});
+  await page.addInitScript(() => {
+    const viewport=Object.assign(new EventTarget(),{width:960,height:484,offsetLeft:0,offsetTop:0,scale:1});
+    Object.defineProperty(window,'visualViewport',{configurable:true,value:viewport});
+  });
+  await page.goto('/commander/displays/waitlist?venue_id='+TV_VENUE_ID);
+  await expect(page.getByRole('heading',{name:'Waiting List',exact:true})).toBeVisible();
+  for(const [height,offsetTop] of [[540,0],[484,0],[484,56],[484,0],[540,0]]) {
+    await page.evaluate(({height,offsetTop})=>{
+      Object.assign(window.visualViewport!,{height,offsetTop});
+      window.visualViewport!.dispatchEvent(new Event('resize'));
+    },{height,offsetTop});
+    await expect.poll(()=>page.evaluate(()=>(window as unknown as {__commanderTvTelemetry?:Record<string,unknown>}).__commanderTvTelemetry?.viewport_h)).toBe(height);
+    // Freeze each real CSS keyframe at its extreme; fresh-load screenshots miss the drift.
+    for(const milliseconds of [0,180000,266400,360000,446400,540000,626400,676800]) {
+      const box=await page.evaluate((milliseconds)=>{
+        for(const animation of document.getAnimations()) {
+          if((animation as CSSAnimation).animationName==='cmd-tv-burnin-orbit') {
+            animation.pause();animation.currentTime=milliseconds;
+          }
+        }
+        const rect=document.querySelector('[data-tv-stage-canvas] > [data-tv-orientation]')!.getBoundingClientRect();
+        return {left:rect.left,top:rect.top,right:rect.right,bottom:rect.bottom};
+      },milliseconds);
+      expect(box.left).toBeGreaterThanOrEqual(-.1);
+      expect(box.top).toBeGreaterThanOrEqual(offsetTop-.1);
+      expect(box.right).toBeLessThanOrEqual(960.1);
+      expect(box.bottom).toBeLessThanOrEqual(height+offsetTop+.1);
+    }
   }
 });
