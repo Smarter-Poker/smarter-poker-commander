@@ -46,7 +46,8 @@ function readCachedVenue() {
   }
 }
 
-const CACHE_KEY = 'commander_branding';
+const CACHE_KEY = 'commander_branding'; // Settings, logout and the club switcher invalidate this shared key.
+const CACHE_VERSION = 2;
 const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
 export default function useClubBranding() {
@@ -58,8 +59,9 @@ export default function useClubBranding() {
   useEffect(() => {
     try {
       const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}');
-      setClubName(cached.club_name || resolveClubName(null, readCachedVenue()) || PLACEHOLDER_CLUB_NAME);
-      if (cached.logo_url !== undefined) {
+      const currentCache = cached.cache_version === CACHE_VERSION;
+      setClubName((currentCache && cached.club_name) || resolveClubName(null, readCachedVenue()) || PLACEHOLDER_CLUB_NAME);
+      if (currentCache && cached.logo_url !== undefined) {
         setLogoUrl(cached.logo_url || null);
       }
     } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
@@ -72,7 +74,7 @@ export default function useClubBranding() {
       const now = Date.now();
 
       // Skip if cached recently
-      if (cached.fetched_at && (now - cached.fetched_at) < CACHE_TTL && cached.club_name) {
+      if (cached.cache_version === CACHE_VERSION && cached.fetched_at && (now - cached.fetched_at) < CACHE_TTL && cached.club_name) {
         if (cached.logo_url !== undefined) {
           setLogoUrl(cached.logo_url || null);
           setIsLoading(false);
@@ -95,6 +97,7 @@ export default function useClubBranding() {
         setClubName(name);
 
         localStorage.setItem(CACHE_KEY, JSON.stringify({
+          cache_version: CACHE_VERSION,
           logo_url: url,
           club_name: name === PLACEHOLDER_CLUB_NAME ? null : name,
           fetched_at: now

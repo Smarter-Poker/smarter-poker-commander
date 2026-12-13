@@ -13,6 +13,7 @@
  * and nothing about the existing record is returned to the kiosk screen.
  */
 import crypto from 'crypto';
+import { kioskMembershipNeedsPayment } from '../../../src/lib/commander/kioskMembership';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -94,8 +95,10 @@ export default async function handler(req, res) {
       });
     }
 
-    const { data: venue, error: venueErr } = await sb.from('poker_venues').select('name').eq('id', venueId).maybeSingle();
+    const { data: venue, error: venueErr } = await sb.from('poker_venues').select('name,venue_type').eq('id', venueId).maybeSingle();
     if (venueErr) throw venueErr;
+    if (!venue) return res.status(404).json({ success: false, error: { code: 'VENUE_NOT_FOUND', message: 'Venue Not Found' } });
+    const paymentRequired = kioskMembershipNeedsPayment(venue.venue_type);
     const prefix = String(venue?.name || 'CLUB').replace(/[^A-Za-z]/g, '').substring(0, 4).toUpperCase() || 'CLUB';
     const { count, error: countErr } = await sb.from('commander_members').select('id', { count: 'exact', head: true }).eq('venue_id', venueId);
     if (countErr) throw countErr;
@@ -108,8 +111,8 @@ export default async function handler(req, res) {
       phone: value.phone,
       email: value.email,
       membership_tier: 'standard',
-      membership_status: 'active',
-      membership_active: false,
+      membership_status: paymentRequired ? 'expired' : 'active',
+      membership_active: !paymentRequired,
       time_balance_minutes: 0,
       notes: `[Kiosk Self Sign-Up ${nowIso}] Accepted Room Terms And Player Notices At The Kiosk.`,
     };
@@ -120,13 +123,13 @@ export default async function handler(req, res) {
         ? `${prefix}-${String((count || 0) + 1 + attempt).padStart(5, '0')}`
         : `${prefix}-${crypto.randomUUID().split('-')[0].slice(0, 6).toUpperCase()}`;
       const { data, error: insErr } = await sb.from('commander_members').insert(row)
-        .select('id, first_name, last_name, member_number, qr_code').maybeSingle();
+        .select('id, first_name, last_name, member_number, qr_code, membership_status, membership_active, created_at').maybeSingle();
       if (insErr && String(insErr.code) !== '23505') throw insErr;
       member = data || null;
     }
     if (!member) return res.status(500).json({ success: false, error: { code: 'INSERT_FAILED', message: 'Could Not Register. Please See The Front Desk.' } });
 
-    return res.status(201).json({ success: true, data: { member } });
+    return res.status(201).json({ success: true, data: { member, membership_payment_required: paymentRequired } });
   } catch (err) {
     try { reportApiError(err, req); } catch (_e) { console.warn('[kiosk/member-signup] report failed'); }
     console.warn('[kiosk/member-signup] error:', err?.message || err);

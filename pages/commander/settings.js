@@ -2,7 +2,7 @@
  * Commander Settings Page - Venue and staff settings
  * Wave 5E: P0 security/resilience fixes + Table Captain 1:1+ parity sections
  */
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -10,6 +10,8 @@ import {
   Save, Loader2, ChevronRight, Package, Upload, X as XIcon, Shield, Send, Plus, RefreshCw, RotateCcw, Activity,
 } from 'lucide-react';
 import { getEffectivePermissions } from '@smarter-poker/commander-shared/lib/commander/roleAccess';
+import { hasFeature } from '../../src/lib/commander/tierConfig';
+import { SUBSCRIPTION_UPDATED_EVENT } from '../../src/lib/commander/routeGate';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -118,7 +120,7 @@ export function settingsValidation(settings, profile, savedProfile) {
   if (site && !/^https?:\/\/[^\s.]+\.[^\s]+$/i.test(site)) errors.website = { tab: 'room', text: 'Start With https:// And Include The Full Address' };
   // A room that had a name cannot be saved without one.
   if (!String(profile?.name || '').trim() && String(savedProfile?.name || '').trim()) errors.name = { tab: 'room', text: 'Room Name Is Required' };
-  if (settings?.hard_stop_enabled && !/^\d{2}:\d{2}$/.test(String(settings?.hard_stop_time || ''))) errors.hard_stop_time = { tab: 'schedule', text: 'Choose A Time' };
+  if (settings?.hard_stop_available !== false && settings?.hard_stop_enabled && !/^\d{2}:\d{2}$/.test(String(settings?.hard_stop_time || ''))) errors.hard_stop_time = { tab: 'schedule', text: 'Choose A Time' };
   return errors;
 }
 
@@ -318,6 +320,8 @@ function hydrateOverrides(raw) {
   }));
 }
 
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
 export default function CommanderSettingsPage() {
   const router = useRouter();
   useEffect(() => { busEmit.sessionStart('commander-settings'); }, []);
@@ -325,6 +329,9 @@ export default function CommanderSettingsPage() {
   const [staff, setStaff] = useState(null);
   const [venueId, setVenueId] = useState(null);
   const [venue, setVenue] = useState(null);
+  const [currentTier, setCurrentTier] = useState('home_game');
+  const [tierKnown, setTierKnown] = useState(false);
+  const [serverHardStopAvailable, setServerHardStopAvailable] = useState(null);
   const [loading, setLoading] = useState(true);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -372,8 +379,23 @@ export default function CommanderSettingsPage() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, []);
 
+  const syncTier = useCallback((expectedVenueId) => {
+    try {
+      const sub = JSON.parse(localStorage.getItem('commander_subscription') || '{}') || {};
+      const matches = !expectedVenueId || !sub.venue_id || String(sub.venue_id) === String(expectedVenueId);
+      if (matches && sub.tier) {
+        setCurrentTier(sub.tier);
+        setTierKnown(true);
+      } else {
+        setTierKnown(false);
+      }
+    } catch {
+      setTierKnown(false);
+    }
+  }, []);
+
   // Check staff session
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const storedStaff = getStaffSession();
     if (!storedStaff) {
       router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
@@ -386,6 +408,7 @@ export default function CommanderSettingsPage() {
         router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
         return;
       }
+      syncTier(staffData.venue_id);
       setStaff(staffData);
       setVenueId(staffData.venue_id);
       if (staffData.venue_name) {
@@ -395,7 +418,20 @@ export default function CommanderSettingsPage() {
     } catch {
       router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
     }
-  }, [router]);
+  }, [router, syncTier]);
+
+  useEffect(() => {
+    const onSubChange = (e) => {
+      if (e?.type === 'storage' && e.key !== null && e.key !== 'commander_subscription') return;
+      syncTier(venueId);
+    };
+    window.addEventListener('storage', onSubChange);
+    window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, onSubChange);
+    return () => {
+      window.removeEventListener('storage', onSubChange);
+      window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, onSubChange);
+    };
+  }, [venueId, syncTier]);
 
   const applyServerPayload = useCallback((json) => {
     const d = apiData(json);
@@ -424,8 +460,9 @@ export default function CommanderSettingsPage() {
       default_starting_chips: storedOrDefault(d, 'default_starting_chips'),
       late_reg_levels: storedOrDefault(d, 'late_reg_levels'),
       house_rules: d.house_rules ?? '',
-      hard_stop_enabled: Boolean(d.hard_stop_enabled),
+      hard_stop_enabled: d.hard_stop_available === false ? false : Boolean(d.hard_stop_enabled),
       hard_stop_time: d.hard_stop_time || '04:00',
+      hard_stop_available: typeof d.hard_stop_available === 'boolean' ? d.hard_stop_available : undefined,
       business_day_rollover_hour: d.business_day_rollover_hour ?? 4,
       sms_cooldown_minutes: d.sms_cooldown_minutes ?? 5,
       sms_seat_call_template: d.sms_seat_call_template || DEFAULT_SETTINGS.sms_seat_call_template,
@@ -465,6 +502,9 @@ export default function CommanderSettingsPage() {
 
     setSettings(nextSettings);
     setVenueProfile(nextProfile);
+    if (typeof d.hard_stop_available === 'boolean') {
+      setServerHardStopAvailable(d.hard_stop_available);
+    }
     setHasKioskPin(d.has_kiosk_exit_pin === true);
     setCustomStakes(false);
     setSavedSnapshot({ settings: nextSettings, profile: nextProfile });
@@ -613,18 +653,28 @@ export default function CommanderSettingsPage() {
     return [...seen.values()];
   }, [gameCatalog, settings.default_game_type]);
 
-  const validation = useMemo(() => settingsValidation(settings, venueProfile, savedSnapshot.profile), [settings, venueProfile, savedSnapshot]);
+  const canHardStop = serverHardStopAvailable === false
+    ? false
+    : (serverHardStopAvailable === true || (tierKnown && hasFeature(currentTier, 'hard_stop')));
+
+  const validation = useMemo(
+    () => settingsValidation(settings, venueProfile, savedSnapshot.profile),
+    [settings, venueProfile, savedSnapshot]
+  );
   const validationList = Object.values(validation);
 
   const dirtyTabs = useMemo(() => {
     const out = new Set();
     for (const tab of SETTINGS_TABS) {
-      const changed = tab.keys.some((k) => !sameValue(settings[k], savedSnapshot.settings[k]))
+      const keys = !canHardStop && tab.id === 'schedule'
+        ? tab.keys.filter((k) => k !== 'hard_stop_time')
+        : tab.keys;
+      const changed = keys.some((k) => !sameValue(settings[k], savedSnapshot.settings[k]))
         || tab.profile.some((k) => !sameValue(venueProfile[k], savedSnapshot.profile[k]));
       if (changed) out.add(tab.id);
     }
     return out;
-  }, [settings, venueProfile, savedSnapshot]);
+  }, [settings, venueProfile, savedSnapshot, canHardStop]);
 
   async function handleSave() {
     if (!settingsLoaded || !canManageSettings || saving || toggleInFlight.current) return;
@@ -663,8 +713,10 @@ export default function CommanderSettingsPage() {
         default_starting_chips: settings.default_starting_chips,
         late_reg_levels: settings.late_reg_levels,
         house_rules: settings.house_rules,
-        hard_stop_enabled: settings.hard_stop_enabled,
-        hard_stop_time: settings.hard_stop_time,
+        ...(canHardStop ? {
+          hard_stop_enabled: settings.hard_stop_enabled,
+          hard_stop_time: settings.hard_stop_time,
+        } : {}),
         business_day_rollover_hour: settings.business_day_rollover_hour,
         sms_cooldown_minutes: settings.sms_cooldown_minutes,
         sms_seat_call_template: settings.sms_seat_call_template,
@@ -1036,7 +1088,7 @@ export default function CommanderSettingsPage() {
 <header className={s.panelHead}>
   <div>
     <h2 className={s.panelTitle}>{currentTab.title}</h2>
-    <p className={s.panelSub}>{currentTab.sub}</p>
+    <p className={s.panelSub}>{currentTab.id === 'schedule' && !canHardStop ? 'Time Zone And Overnight Reporting Cutoff' : currentTab.sub}</p>
   </div>
   <p className={s.saveModelInline}>Switches Save Instantly. Everything Else Waits For Save Changes.</p>
 </header>
@@ -1414,7 +1466,11 @@ export default function CommanderSettingsPage() {
                 <div className="flex items-center gap-3">
                   <div>
                     <h2 className="font-semibold text-white">Time Zone &amp; Business Day</h2>
-                    <p className="text-xs text-[#BDD0E2]">Control Overnight Reporting Cutoffs And Automated Room Hard-Stop</p>
+                    <p className="text-xs text-[#BDD0E2]">
+                      {canHardStop
+                        ? 'Control Overnight Reporting Cutoffs And Automated Room Hard-Stop'
+                        : 'Control Venue Time Zone And Overnight Reporting Cutoffs'}
+                    </p>
                   </div>
                 </div>
               </div>
@@ -1451,29 +1507,33 @@ export default function CommanderSettingsPage() {
                   disabled={controlsDisabled}
                 />
 
-                <SettingToggle
-                  label="Hard-Stop Timer Enabled"
-                  description="Trigger Automated End-Of-Night Room Hard-Stop Alert"
-                  enabled={settings.hard_stop_enabled}
-                  onChange={() => handleToggle('hard_stop_enabled')}
-                  disabled={controlsDisabled || saving || toggleSaving}
-                />
+                {canHardStop && (
+                  <>
+                    <SettingToggle
+                      label="Hard-Stop Timer Enabled"
+                      description="Trigger Automated End-Of-Night Room Hard-Stop Alert"
+                      enabled={settings.hard_stop_enabled}
+                      onChange={() => handleToggle('hard_stop_enabled')}
+                      disabled={controlsDisabled || saving || toggleSaving}
+                    />
 
-                <div className="p-4 flex items-center justify-between gap-4">
-                  <div>
-                    <p className="font-medium text-white" id="hard-stop-time-label">Hard-Stop Time</p>
-                    <p className="text-sm text-[#BDD0E2]" id="hard-stop-time-hint">Local Time When Overnight Hard-Stop Triggers</p>
-                  </div>
-                  <input
-                    type="time"
-                    aria-labelledby="hard-stop-time-label"
-                    aria-describedby="hard-stop-time-hint"
-                    value={settings.hard_stop_time}
-                    onChange={(e) => handleChange('hard_stop_time', e.target.value)}
-                    disabled={controlsDisabled || !settings.hard_stop_enabled}
-                    className="cmd-input w-36 text-center text-sm disabled:opacity-50"
-                  />
-                </div>
+                    <div className="p-4 flex items-center justify-between gap-4">
+                      <div>
+                        <p className="font-medium text-white" id="hard-stop-time-label">Hard-Stop Time</p>
+                        <p className="text-sm text-[#BDD0E2]" id="hard-stop-time-hint">Local Time When Overnight Hard-Stop Triggers</p>
+                      </div>
+                      <input
+                        type="time"
+                        aria-labelledby="hard-stop-time-label"
+                        aria-describedby="hard-stop-time-hint"
+                        value={settings.hard_stop_time}
+                        onChange={(e) => handleChange('hard_stop_time', e.target.value)}
+                        disabled={controlsDisabled || !settings.hard_stop_enabled}
+                        className="cmd-input w-36 text-center text-sm disabled:opacity-50"
+                      />
+                    </div>
+                  </>
+                )}
               </div>
             </section>
 

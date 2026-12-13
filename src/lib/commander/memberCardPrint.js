@@ -21,8 +21,8 @@
  *   - Zero tiny popups (never calls window.open(..., 'width=420,height=300')).
  */
 import { getMemberCardQrPayload } from './memberCardQr';
-import { qrImageUrl } from './qrSymbol';
-import { escapeHtml, autoPrintReceipt, printHtml } from './receiptTemplates';
+import { qrSymbol, qrImageUrl } from './qrSymbol';
+import { escapeHtml, autoPrintReceipt } from './receiptTemplates';
 
 export const CARD_PRINT_PREFS_KEY = 'commander_card_print_prefs';
 
@@ -106,6 +106,26 @@ function pickIdFontVw(id) {
 }
 
 /**
+ * Build inline `<svg>` QR markup directly (synchronous paint with zero Safari/WebKit
+ * async `<img>` decode race) with a tight 1-module quiet zone for white sticker stock,
+ * while preserving the safe `data:image/svg+xml` URI.
+ */
+function buildInlineQrBlock(qrPayload) {
+  const dataUri = qrImageUrl(qrPayload, { quietZone: 1 });
+  try {
+    if (typeof qrSymbol === 'function') {
+      const sym = qrSymbol(qrPayload, { quietZone: 1 });
+      if (sym && Number.isFinite(sym.width) && typeof sym.path === 'string' && sym.path) {
+        const qz = Number.isInteger(sym.quietZone) ? sym.quietZone : 1;
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-qz} ${-qz} ${sym.width} ${sym.width}" shape-rendering="crispEdges" role="img" aria-label="Member QR Code"><rect x="${-qz}" y="${-qz}" width="${sym.width}" height="${sym.width}" fill="#ffffff"/><path d="${sym.path}" fill="#000000"/></svg>`;
+        return `<div class="qr" data-qr-uri="${escapeHtml(dataUri)}">${svg}</div>`;
+      }
+    }
+  } catch { /* fall back to safe data URI img */ }
+  return `<div class="qr"><img src="${escapeHtml(dataUri)}" alt="Member QR Code" /></div>`;
+}
+
+/**
  * Build the redesigned full-bleed landscape centered-QR printable sticker HTML.
  * Strictly encodes `getMemberCardQrPayload(member)` (`qr_code` or `member_number`)
  * and returns null if neither exists (NEVER encodes `member.id` UUID).
@@ -150,7 +170,7 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
   const safeTier = escapeHtml(tierLabel);
   const safeDisplayId = escapeHtml(displayId);
   const clubMarkup = clubLines.map((word) => `<div class="club-word">${escapeHtml(word)}</div>`).join('');
-  const image = qrImageUrl(qrPayload, { quietZone: 1 });
+  const qrBlock = buildInlineQrBlock(qrPayload);
 
   const nameSize = pickNameFontVw(rawName);
   const clubSize = pickClubFontVw(clubLines);
@@ -168,7 +188,7 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
   .flank-left { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
   .club-word { font-size: ${clubSize}; font-weight: 900; text-transform: uppercase; line-height: 0.98; letter-spacing: -0.2px; }
   .qr { width: 57vh; height: 57vh; max-width: 48vw; max-height: 100%; background: #fff; display: flex; align-items: center; justify-content: center; }
-  .qr img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+  .qr svg, .qr img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
   .flank-right { width: 100%; display: flex; align-items: center; justify-content: center; }
   .tier { display: inline-block; width: 100%; font-size: ${tierSize}; font-weight: 900; text-transform: uppercase; letter-spacing: 0.3px; line-height: 1; padding: 1.8mm 1mm; border: 2.5px solid #000; border-radius: 3px; background: #fff; color: #000; text-align: center; }
   .member-number { font-family: 'Courier New', Courier, monospace; font-size: ${idSize}; font-weight: 900; line-height: 1; letter-spacing: 0.5px; border-top: 2.5px solid #000; padding-top: 1.2mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -177,7 +197,7 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
   <div class="top-name">${safeName}</div>
   <div class="mid-row">
     <div class="flank-left">${clubMarkup}</div>
-    <div class="qr"><img src="${image}" alt="Member QR Code" /></div>
+    ${qrBlock}
     <div class="flank-right"><div class="tier">${safeTier}</div></div>
   </div>
   <div class="member-number">${safeDisplayId}</div>
@@ -222,10 +242,12 @@ export function buildMemberCardThermalPayload(member, options = {}) {
  * Uses the operator's saved preference (`commander_card_print_prefs`):
  *  - 'auto' (default): prints directly to a once-paired Star TSP100III / ESC-POS
  *    thermal printer (with native large centered QR, zero dialog, zero popup),
- *    falling back seamlessly to zero-popup hidden-iframe browser auto-print.
+ *    falling back seamlessly to Club Commander Desktop Silent OS Print and then
+ *    zero-popup hidden-iframe browser auto-print.
  *  - 'print_station': enqueues a `member_card` job directly to Print Station
  *    (zero local print dialog) if `queueFn` is supplied, else falls back to 'auto'.
- *  - 'browser': hidden-iframe browser auto-print with saved format ('80mm' | 'cr80').
+ *  - 'browser': Desktop Silent OS Print -> hidden-iframe browser auto-print with
+ *    saved format ('80mm' | 'cr80').
  */
 export async function autoPrintMemberCard(member, options = {}) {
   const qrPayload = getMemberCardQrPayload(member);
@@ -267,8 +289,12 @@ export async function autoPrintMemberCard(member, options = {}) {
   }
 
   if (mode === 'browser' || format === 'cr80') {
-    const ok = printHtml(html, { title: 'Member Club Card' });
-    return { printed: ok, method: ok ? 'browser' : 'none', format };
+    const res = await autoPrintReceipt({
+      html,
+      thermalReceipts: null,
+      title: 'Member Club Card',
+    });
+    return { ...res, format };
   }
 
   const thermalPayload = buildMemberCardThermalPayload(member, { venueName });
@@ -276,6 +302,7 @@ export async function autoPrintMemberCard(member, options = {}) {
     html,
     thermalReceipts: thermalPayload ? [thermalPayload] : null,
     title: 'Member Club Card',
+    forceDirect: options.forceDirect === true,
   });
   return { ...res, format };
 }
@@ -299,14 +326,64 @@ function extractStyleInner(html) {
 }
 
 /**
+ * Scope an extracted stylesheet under a specific page wrapper selector so two
+ * combined print pages never collide (e.g. Receipt Courier New + dashed divider
+ * vs Card Arial + solid divider) and CR80 page constraints (`@page 86mm 54mm`,
+ * `height: 54mm`) never truncate Page 1 (Payment Receipt).
+ */
+function scopeCssToContainer(css, scopeSelector) {
+  const stripped = String(css || '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/@page\s*\{[^}]*\}/gi, '');
+  const out = [];
+  const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
+  let match;
+  while ((match = ruleRe.exec(stripped)) !== null) {
+    const rawSelectors = match[1].trim();
+    let body = match[2].trim();
+    if (!rawSelectors || !body) continue;
+    if (rawSelectors.startsWith('@')) continue;
+
+    let targetsRoot = false;
+    const scopedSelectors = [];
+    for (const rawSel of rawSelectors.split(',')) {
+      const sel = rawSel.trim();
+      if (!sel) continue;
+      if (/^(?:html|body)$/i.test(sel)) {
+        targetsRoot = true;
+        if (!scopedSelectors.includes(scopeSelector)) {
+          scopedSelectors.push(scopeSelector);
+        }
+      } else if (sel === '*') {
+        scopedSelectors.push(`${scopeSelector} *`);
+      } else {
+        scopedSelectors.push(`${scopeSelector} ${sel}`);
+      }
+    }
+    if (scopedSelectors.length === 0) continue;
+
+    if (targetsRoot) {
+      body = body
+        .replace(/(?:^|;)\s*(?:width|height)\s*:\s*[^;]+/gi, '')
+        .replace(/^;\s*/, '')
+        .trim();
+    }
+    body = body.replace(/\bheight\s*:\s*54mm\b/gi, 'min-height: 54mm');
+    if (!body) continue;
+    out.push(`${scopedSelectors.join(', ')} { ${body} }`);
+  }
+  return out.join('\n  ');
+}
+
+/**
  * Build a plain black-on-white 2-page thermal HTML document containing:
  *   Page 1: Membership Payment Receipt (with cut/page break)
  *   Page 2: Member QR Code Sticker
  */
 export function buildEnrollmentCombinedPrintHtml(receiptHtml, qrCardHtml, memberName = 'Member') {
   const safeTitle = escapeHtml(`Receipt & QR Sticker - ${memberName}`);
-  const receiptStyles = extractStyleInner(receiptHtml);
-  const cardStyles = extractStyleInner(qrCardHtml);
+  const receiptStyles = scopeCssToContainer(extractStyleInner(receiptHtml), '.enroll-receipt-page');
+  const cardStyles = scopeCssToContainer(extractStyleInner(qrCardHtml), '.enroll-card-page');
   const receiptBody = extractBodyInner(receiptHtml);
   const cardBody = extractBodyInner(qrCardHtml);
 
@@ -319,19 +396,23 @@ export function buildEnrollmentCombinedPrintHtml(receiptHtml, qrCardHtml, member
   ${receiptStyles}
   ${cardStyles}
 </style></head><body>
-  <div class="enroll-print-page">${receiptBody}</div>
-  <div class="enroll-print-page">${cardBody}</div>
+  <div class="enroll-print-page enroll-receipt-page">${receiptBody}</div>
+  <div class="enroll-print-page enroll-card-page">${cardBody}</div>
 </body></html>`;
 }
 
 /**
  * Print BOTH the Membership Payment Receipt (first) AND the Member QR Code
  * Sticker (second) immediately upon paid enrollment:
- *   - Direct Star TSP100III / ESC-POS printer: sends [receiptPayload, qrPayload]
- *     back-to-back with automatic cut between slips (zero dialog).
- *   - Print Station mode: enqueues Receipt + QR Sticker jobs back-to-back.
- *   - Browser fallback: prints Page 1 (Payment Receipt) + Page 2 (QR Code Sticker)
- *     in one seamless hidden-iframe print flow so Chrome never blocks the second slip.
+ *   - Print Station mode: enqueues Receipt + QR Sticker jobs back-to-back (when
+ *     caller has queue permissions).
+ *   - Direct Star TSP100III / ESC-POS printer: prints Receipt (#1) then QR
+ *     Sticker (#2) sequentially. If Receipt #1 already printed thermally and QR
+ *     Sticker #2 fails, fallback prints ONLY QR Sticker #2 (never a duplicate
+ *     Payment Receipt).
+ *   - Desktop Silent OS Print / Browser fallback: prints Page 1 (Payment Receipt)
+ *     + Page 2 (QR Code Sticker) via `autoPrintReceipt` so Club Commander Desktop
+ *     prints silently with zero dialogs and browsers use a hidden iframe.
  */
 export async function autoPrintEnrollmentDocs({
   receiptHtml,
@@ -396,30 +477,100 @@ export async function autoPrintEnrollmentDocs({
     ? buildEnrollmentCombinedPrintHtml(receiptHtml, qrCardHtml, memberName)
     : (receiptHtml || qrCardHtml || '');
 
-  const thermalReceipts = [];
-  if (receiptThermal) thermalReceipts.push(receiptThermal);
-  if (qrCardThermal) thermalReceipts.push(qrCardThermal);
-
   if (mode === 'browser' || format === 'cr80') {
-    const ok = combinedHtml ? printHtml(combinedHtml, { title: `Receipt & QR Sticker - ${memberName}` }) : false;
+    const res = combinedHtml
+      ? await autoPrintReceipt({
+          html: combinedHtml,
+          thermalReceipts: null,
+          title: `Receipt & QR Sticker - ${memberName}`,
+        })
+      : { printed: false, method: 'none' };
     return {
-      receiptPrinted: Boolean(ok && receiptHtml),
-      qrStickerPrinted: Boolean(ok && qrCardHtml),
-      method: ok ? 'browser' : 'none',
+      receiptPrinted: Boolean(res?.printed && receiptHtml),
+      qrStickerPrinted: Boolean(res?.printed && qrCardHtml),
+      method: res?.method || 'none',
       format,
     };
   }
 
-  const res = await autoPrintReceipt({
-    html: combinedHtml,
-    thermalReceipts: thermalReceipts.length > 0 ? thermalReceipts : null,
-    title: `Receipt & QR Sticker - ${memberName}`,
-  });
+  // Direct thermal path: send Slip #1 (Payment Receipt) and Slip #2 (QR Sticker)
+  // individually so a mid-job error on Slip #2 never causes fallback to reprint
+  // a duplicate Payment Receipt.
+  let directReceiptPrinted = false;
+  let directQrPrinted = false;
+  let directMeta = null;
+
+  if (typeof navigator !== 'undefined' && (receiptThermal || qrCardThermal)) {
+    try {
+      const { isSilentAutoPrintEnabled, printReceiptsDirect } = await import('./escposPrinter');
+      if (isSilentAutoPrintEnabled()) {
+        if (receiptThermal) {
+          const r1 = await printReceiptsDirect([receiptThermal]);
+          if (r1?.printed) {
+            directReceiptPrinted = true;
+            directMeta = r1;
+          }
+        }
+        if (qrCardThermal && (!receiptThermal || directReceiptPrinted)) {
+          const r2 = await printReceiptsDirect([qrCardThermal]);
+          if (r2?.printed) {
+            directQrPrinted = true;
+            directMeta = r2;
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[memberCardPrint] direct thermal print fallback:', err?.message || err);
+    }
+  }
+
+  const needsReceiptFallback = Boolean(receiptHtml && !directReceiptPrinted);
+  const needsQrFallback = Boolean(qrCardHtml && !directQrPrinted);
+
+  if (!needsReceiptFallback && !needsQrFallback && (directReceiptPrinted || directQrPrinted)) {
+    return {
+      receiptPrinted: directReceiptPrinted,
+      qrStickerPrinted: directQrPrinted,
+      method: 'direct',
+      printer: directMeta?.printer,
+      protocol: directMeta?.protocol,
+      transport: directMeta?.transport,
+      format,
+    };
+  }
+
+  // Partial thermal success (Receipt #1 printed, QR Sticker #2 failed): fall back
+  // with ONLY QR Sticker #2 so we NEVER print a duplicate Payment Receipt.
+  if (directReceiptPrinted && needsQrFallback) {
+    const fallbackRes = await autoPrintReceipt({
+      html: qrCardHtml,
+      thermalReceipts: null,
+      title: `Member QR Sticker - ${memberName}`,
+    });
+    return {
+      receiptPrinted: true,
+      qrStickerPrinted: Boolean(fallbackRes?.printed),
+      method: fallbackRes?.printed ? fallbackRes.method : 'direct',
+      format,
+    };
+  }
+
+  const fallbackHtml = needsReceiptFallback && needsQrFallback
+    ? combinedHtml
+    : (needsReceiptFallback ? receiptHtml : (needsQrFallback ? qrCardHtml : ''));
+
+  const res = fallbackHtml
+    ? await autoPrintReceipt({
+        html: fallbackHtml,
+        thermalReceipts: null,
+        title: `Receipt & QR Sticker - ${memberName}`,
+      })
+    : { printed: false, method: 'none' };
 
   return {
-    receiptPrinted: Boolean(res?.printed && (receiptHtml || receiptThermal)),
-    qrStickerPrinted: Boolean(res?.printed && (qrCardHtml || qrCardThermal)),
-    method: res?.method || 'none',
+    receiptPrinted: directReceiptPrinted || Boolean(res?.printed && needsReceiptFallback),
+    qrStickerPrinted: directQrPrinted || Boolean(res?.printed && needsQrFallback),
+    method: res?.method || (directReceiptPrinted || directQrPrinted ? 'direct' : 'none'),
     format,
   };
 }
