@@ -222,8 +222,16 @@ test('Fire TV Silk UA shows auto-focused fullscreen prompt and pressing Enter in
     await context.addInitScript(() => {
       const calls: Array<{ args: unknown[]; gesture: boolean }> = [];
       let fsEl: Element | null = null;
+      let recoveryNeedsEnter = false;
       (window as unknown as Record<string, unknown>).__fsCalls = calls;
-      window.addEventListener('fixture-exit-fullscreen',()=>{fsEl=null;document.dispatchEvent(new Event('fullscreenchange'));});
+      window.addEventListener('fixture-exit-fullscreen',()=>{
+        recoveryNeedsEnter = true;
+        fsEl = null;
+        document.dispatchEvent(new Event('fullscreenchange'));
+      });
+      window.addEventListener('keydown', event => {
+        if (event.isTrusted && event.key === 'Enter') recoveryNeedsEnter = false;
+      }, true);
       Object.defineProperty(document, 'fullscreenElement', {
         configurable: true,
         get: () => fsEl,
@@ -231,6 +239,7 @@ test('Fire TV Silk UA shows auto-focused fullscreen prompt and pressing Enter in
       Element.prototype.requestFullscreen = function (opts?: FullscreenOptions) {
         const active = Boolean((navigator as Navigator & { userActivation?: { isActive?: boolean } }).userActivation?.isActive);
         calls.push({ args: opts ? [opts] : [], gesture: active });
+        if (recoveryNeedsEnter) return Promise.reject(new DOMException('A new user gesture is required', 'NotAllowedError'));
         fsEl = this;
         document.dispatchEvent(new Event('fullscreenchange'));
         return Promise.resolve();
@@ -257,10 +266,10 @@ test('Fire TV Silk UA shows auto-focused fullscreen prompt and pressing Enter in
     expect(result.state).toBe('fullscreen');
     expect(result.calls.some((c) => c.gesture && JSON.stringify(c.args).includes('hide'))).toBe(true);
     await page.evaluate(()=>window.dispatchEvent(new Event('fixture-exit-fullscreen')));
-    await expect(promptBtn).toBeVisible();
-    await page.waitForTimeout(500);
+    const relockBtn = page.getByRole('button', { name: 'Press OK To Re-Lock Fullscreen', exact: true });
+    await expect(relockBtn).toBeVisible();
     await page.keyboard.press('Enter');
-    await expect(promptBtn).toBeHidden();
+    await expect(relockBtn).toBeHidden();
     expect(await page.evaluate(()=>document.documentElement.dataset.tvFullscreenState)).toBe('fullscreen');
   } finally {
     await context.close();
