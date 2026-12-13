@@ -27,6 +27,7 @@ const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 // ─── Configurable Supabase Mock State for API Handler Tests ───
 let mockStaff = { id: 'staff-1', venue_id: 101, role: 'cashier', display_name: 'Alice' };
 let mockTxRows = [];
+const mockMemberHistory = vi.fn();
 let mockRolloverHour = 0;
 let mockLedgerBounds = [];
 let mockSingleTxRow = null;
@@ -59,6 +60,7 @@ function makeQueryChain(resolveFn) {
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({
   createClient: () => ({
+    rpc: (...args) => mockMemberHistory(...args),
     from: (tableName) => {
       if (tableName === 'commander_cash_transactions') {
         const base = makeQueryChain((mode, chain) => {
@@ -288,6 +290,31 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
     mockUpdateCalls = [];
     mockSimulateCheckConstraint = false;
     mockConditionalVoidReturnsNull = false;
+  });
+
+  it('reads member-attributed receipts only with a valid identity, venue and staff role', async () => {
+    const { default: handler } = await import('../../pages/api/cashier.js');
+    const member = '11111111-1111-4111-8111-111111111111';
+    const readHistory = async (query) => {
+      const res = makeRes();
+      await handler({ method: 'GET', query }, res);
+      return res;
+    };
+    mockMemberHistory.mockReset();
+    expect((await readHistory({ member_id: 'invalid' })).statusCode).toBe(400);
+    expect((await readHistory({ member_id: [member] })).statusCode).toBe(400);
+    expect((await readHistory({ member_id: member, venue_id: '202' })).statusCode).toBe(403);
+    mockStaff.role = 'dealer';
+    expect((await readHistory({ member_id: member })).statusCode).toBe(403);
+    expect(mockMemberHistory).not.toHaveBeenCalled();
+    mockStaff.role = 'cashier';
+    mockMemberHistory.mockResolvedValueOnce({ data: [{ id: 'receipt', type: 'membership' }] });
+    const result = await readHistory({ member_id: member, player_name: 'An Unrelated Namesake', limit: '50' });
+    expect(result.statusCode).toBe(200);
+    expect(mockMemberHistory).toHaveBeenCalledWith('commander_member_cashier_history', { p_venue: 101, p_member: member, p_limit: 50 });
+    expect(result.body.data).toEqual([{ id: 'receipt', type: 'membership', effective_type: 'membership' }]);
+    mockMemberHistory.mockResolvedValueOnce({ error: { message: 'unavailable' } });
+    expect((await readHistory({ member_id: member })).statusCode).toBe(500);
   });
 
   it('rejects cross-venue GET, POST, and PATCH with 403 and sets private, no-store', async () => {

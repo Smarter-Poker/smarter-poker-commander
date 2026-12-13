@@ -1039,6 +1039,24 @@ describe('Item #18: Player Milestones, Birthday Comps & Front-Desk Win-Back Auto
     expect(harness.db.tables.commander_member_comp_log).toHaveLength(3);
   });
 
+  it.each([{ data: null, error: { code: 'XX000' } }, { data: {}, error: null }])(
+    'rejects an unconfirmed scan visit before evaluating rewards', async rpcResult => {
+      harness.db.rpcHandlers.commander_record_member_visit = () => rpcResult;
+      const member = harness.db.tables.commander_members.find(row => row.id === MEMBER_ALICE);
+      const previousCount = member.total_visits;
+      const previousAwards = harness.db.tables.commander_member_comp_log.length;
+      const result = await call(scanHandler, {
+        method: 'POST',
+        headers: await staffHeader(MANAGER),
+        body: { qr_code: 'CMD-12-alice001', venue_id: VENUE_A, record_visit: true },
+      });
+      expect(result.statusCode).toBe(500);
+      expect(result.body.success).toBe(false);
+      expect(member.total_visits).toBe(previousCount);
+      expect(harness.db.tables.commander_member_comp_log).toHaveLength(previousAwards);
+    }
+  );
+
   it('wires non-blocking milestones & idempotent 14-day win-back auto-redemption into POST /api/members/checkin and /api/members/scan', async () => {
     harness.db.tables.commander_venue_settings[0].desk_customization.milestone_rewards = {
       ...DEFAULT_MILESTONE_POLICY,

@@ -64,7 +64,7 @@ async function room(page: Page, context: BrowserContext, baseURL: string | undef
         const body = req.postDataJSON();
         writes.push({ path, body });
         if (req.method() === 'POST' && path === '/waitlist') {
-          const added = entry('added', body.player_name, body.game_type + ' ' + body.stakes, entries.length + 1);
+          const added = { ...entry('added', body.player_name, '', entries.length + 1), game_type: body.game_type, stakes: body.stakes };
           entries.push(added);
           data = added;
         } else if (req.method() === 'POST' && path === '/waitlist/added/call') {
@@ -201,6 +201,33 @@ test('desk search finds namesakes across all games and sources on a phone', asyn
   await expect(filter).toHaveValue('table_change');
   await page.getByRole('button', { name: 'Close Modal' }).click();
   await expect(page.getByText('No Players Match This Filter')).toBeVisible();
+});
+
+test('seat preferences follow the origin and target table capacities', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  await page.route(/\/api\/commander\/tables(?:\?|$)/, route => route.fulfill({ json: {
+    success: true, data: { tables: [2, 6, 12].map((max_seats, i) => ({ ...tables[i], max_seats })) },
+  } }));
+  await page.goto('/commander/waitlist/desk');
+  await page.getByRole('button', { name: 'Table Change', exact: true }).click();
+  await page.getByRole('button', { name: 'Add Seat Preference' }).click();
+  const origin = page.getByLabel('Origin Seat');
+  const preference = page.getByLabel('Seat Preference', { exact: true });
+  await page.getByLabel('Origin Table').selectOption('3');
+  await origin.selectOption('12');
+  await page.getByLabel('Target Table').selectOption('3');
+  await preference.selectOption('12');
+  await page.getByLabel('Origin Table').selectOption('2');
+  await page.getByLabel('Target Table').selectOption('2');
+  await expect(origin).toHaveValue('');
+  await expect(preference).toHaveValue('any');
+  await expect(origin.getByRole('option', { name: 'Seat 7' })).toHaveCount(0);
+  await expect(preference.getByRole('option', { name: 'Seat 7' })).toHaveCount(0);
+  await expect(preference.getByRole('option', { name: 'End Seats', exact: true })).toHaveCount(1);
+  await preference.selectOption('middle');
+  await page.getByLabel('Target Table').selectOption('1');
+  await expect(preference).toHaveValue('any');
+  await expect(preference.getByRole('option', { name: 'Middle Seats', exact: true })).toHaveCount(0);
 });
 
 test('a narrow desk holds its selected game through a rotation interval', async ({ page, context, baseURL }) => {
@@ -447,13 +474,38 @@ test('same-game suggestions open the existing row, distinguish namesakes and pre
   expect(state.writes[1].body.stakes).toBe('1/2');
 });
 
+test('signup only offers real cash games and labels the transfer details', async ({ page, context, baseURL }) => {
+  const state = await room(page, context, baseURL);
+  const tournament = { ...tables[0], mode: 'tournament', tournament_id: 'fixture-event' };
+  const data = (value: unknown) => ({ json: { success: true, data: value } });
+  await page.route('**/api/commander/tables?*', route => route.fulfill(data({ tables: [tournament] })));
+  await page.route('**/api/commander/settings', route => route.fulfill(data({ desk_customization: { gameTypes: [games[0]] } })));
+  await page.route('**/api/commander/game-types', route => route.fulfill(data([{ short_code: 'NLH', stakes: '1/2', is_active: true }])));
+  await page.goto('/commander/waitlist/desk');
+  await expect(page.getByText('No Games Yet', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Add Player', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Add Player To Waitlist' });
+  await expect(form.getByText('No Games Yet', { exact: true })).toBeVisible();
+  await form.getByLabel('Player Name *', { exact: true }).fill('Fixture Transfer');
+  await expect(form.getByLabel(/Phone Number/)).toBeVisible();
+  await expect(form.getByLabel(/Floor Notes/)).toBeVisible();
+  await form.getByRole('button', { name: 'Table Change', exact: true }).click();
+  await expect(form.getByLabel('Current Table', { exact: true })).toBeVisible();
+  await expect(form.getByLabel('Current Seat', { exact: true })).toBeVisible();
+  await expect(form.getByRole('button', { name: 'Add To Waitlist', exact: true })).toBeDisabled();
+  expect(state.writes).toEqual([]);
+});
+
 test('partial signup names each result and retries only the failed game with its original identifier', async ({ page, context, baseURL }) => {
   await room(page, context, baseURL);
   const posts: Record<string, string>[] = [];
+  let release!: () => void;
+  const holdResponse = new Promise<void>(resolve => { release = resolve; });
   await page.route(/\/api\/(?:commander\/)?waitlist(?:\?|$)/, async route => {
     if (route.request().method() !== 'POST') return route.fallback();
     const body = route.request().postDataJSON();
     posts.push(body);
+    await holdResponse;
     const fail = body.stakes === '2/5' && posts.filter(p => p.stakes === '2/5').length === 1;
     return route.fulfill({
       status: fail ? 422 : 200,
@@ -463,9 +515,14 @@ test('partial signup names each result and retries only the failed game with its
   await page.goto('/commander/waitlist/desk');
   await page.getByRole('button', { name: 'Add Player To ' + games[0], exact: true }).click();
   const form = page.getByRole('dialog', { name: 'Add Player To Waitlist' });
-  await form.getByPlaceholder('Enter Player Name').fill('Taylor Hart');
+  await form.getByLabel('Player Name *', { exact: true }).fill('Taylor Hart');
   await form.getByRole('button', { name: games[1], exact: true }).click();
   await form.getByRole('button', { name: 'Add To 2 Waitlists' }).click();
+  try {
+    await expect.poll(() => posts.length).toBe(2);
+    await page.keyboard.press('Escape');
+    await expect(form.getByRole('button', { name: 'Close Modal' })).toBeDisabled();
+  } finally { release(); }
   await expect(form.getByRole('status')).toContainText(games[0] + ' · Added');
   await expect(form.getByRole('status')).toContainText(games[1] + ' · Failed · Room Limit');
   await form.getByRole('button', { name: 'Retry Failed Lists' }).click();
@@ -1187,10 +1244,93 @@ for (const width of [390, 1440]) {
   });
 }
 
+test('interest lists retain free-form stakes on reload, signup and rename and avoid equivalent duplicates', async ({ page, context, baseURL }) => {
+  const entries: ReturnType<typeof entry>[] = [];
+  const state = await room(page, context, baseURL, entries);
+  let gameTypes = [...games, 'Mixed::Pot Limit'];
+  const saves: string[][] = [];
+  await page.route(/\/api\/commander\/settings(?:\?|$)/, async route => {
+    const request = route.request();
+    if (request.method() === 'PUT') {
+      const desk = request.postDataJSON().desk_customization;
+      expect(Object.keys(desk)).toEqual(['gameTypes']);
+      gameTypes = desk.gameTypes;
+      saves.push([...gameTypes]);
+    }
+    return route.fulfill({ json: { success: true, data: {
+      venue_profile: { id: venueId, name: 'Fixture Poker Room', public_waitlist_available: true },
+      desk_customization: { gameTypes },
+    } } });
+  });
+  await page.route('**/waitlist/added', route => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    Object.assign(entries[0], route.request().postDataJSON());
+    return route.fulfill({ json: { success: true, data: entries[0] } });
+  });
+  await page.goto('/commander/waitlist/desk');
+  const addInterest = async (game: string, stakes: string) => {
+    await page.getByRole('button', { name: 'Add Game', exact: true }).click();
+    await page.getByPlaceholder('NLH, PLO, Etc.').fill(game);
+    await page.getByPlaceholder('$1/$3, $2/$5, Etc.').fill(stakes);
+    await page.locator('.wl-dialogs').getByRole('button', { name: 'Add Game', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Close Add Game Modal' })).toHaveCount(0);
+  };
+  await addInterest('big o', 'Spread Limit');
+  expect(gameTypes).toContain('BIG O::Spread Limit');
+  await page.reload();
+  await page.getByRole('button', { name: 'Add Player To BIG O Spread Limit', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Add Player To Waitlist' });
+  await expect(form.getByRole('button', { name: 'BIG O Spread Limit', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await form.getByPlaceholder('Enter Player Name').fill('Quinn Moss');
+  await form.getByRole('button', { name: 'Add To Waitlist', exact: true }).click();
+  await expect.poll(() => state.writes[0]?.body).toMatchObject({ game_type: 'BIG O', stakes: 'Spread Limit' });
+  await page.getByRole('button', { name: 'Edit BIG O Spread Limit', exact: true }).click();
+  await expect(page.getByPlaceholder('$1/$3, $2/$5, Etc.')).toHaveValue('Spread Limit');
+  await page.getByPlaceholder('NLH, PLO, Etc.').fill('Mixed');
+  await page.getByPlaceholder('$1/$3, $2/$5, Etc.').fill('Pot Limit');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Close Edit Game Modal' })).toHaveCount(0);
+  expect(gameTypes).toEqual([...games, 'MIXED::Pot Limit']);
+  expect(entries[0]).toMatchObject({ game_type: 'MIXED', stakes: 'Pot Limit' });
+  await addInterest('mixed', 'pot limit');
+  expect(saves).toHaveLength(2);
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'MIXED Pot Limit', exact: true })).toBeVisible();
+  expect(state.errors).toEqual([]);
+});
+
+test('desk adds a game after refreshing a concurrently changed interest list', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  const current = [...games, 'HORSE 5/10'];
+  const writes: { expected_game_types: string[]; desk_customization: { gameTypes: string[] } }[] = [];
+  await page.route(/\/settings(?:\?|$)/, async route => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    writes.push(route.request().postDataJSON());
+    if (writes.length === 1) return route.fulfill({ status: 409, json: {
+      success: false, code: 'INTEREST_LIST_CHANGED', error: 'The Game List Changed', current_game_types: current,
+    } });
+    return route.fulfill({ json: { success: true, data: { desk_customization: writes[1].desk_customization } } });
+  });
+  await page.goto('/commander/waitlist/desk');
+  await page.getByRole('button', { name: 'Add Game', exact: true }).click();
+  await page.getByPlaceholder('NLH, PLO, Etc.').fill('Omaha');
+  await page.getByPlaceholder('$1/$3, $2/$5, Etc.').fill('3/6');
+  const add = page.locator('.wl-dialogs').getByRole('button', { name: 'Add Game', exact: true });
+  await add.click();
+  await expect(page.getByText('The Game List Changed', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'HORSE 5/10', exact: true })).toBeAttached();
+  await add.click();
+  await expect(add).toHaveCount(0);
+  expect(writes.map(write => write.expected_game_types)).toEqual([games, current]);
+  expect(writes[1].desk_customization.gameTypes).toEqual([...current, 'OMAHA 3/6']);
+});
+
 test('desk add game reports partial table failure and retries only unfinished setup', async ({ page, context, baseURL }) => {
   await room(page, context, baseURL);
   let settings = 0;
   let starts = 0;
+  let release!: () => void;
+  const holdResponse = new Promise<void>(resolve => { release = resolve; });
   await page.route(/\/(settings|games)(?:\?|$)/, async route => {
     const request = route.request();
     if (request.method() === 'PUT' && new URL(request.url()).pathname.endsWith('/settings')) {
@@ -1199,6 +1339,7 @@ test('desk add game reports partial table failure and retries only unfinished se
     }
     if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/games')) {
       starts++;
+      await holdResponse;
       if (starts === 1) return route.fulfill({ status: 409, json: { success: false, error: { message: 'Table Already In Use' } } });
       return route.fulfill({ json: { success: true, data: { id: 'game-opened' } } });
     }
@@ -1218,6 +1359,12 @@ test('desk add game reports partial table failure and retries only unfinished se
   expect(settings).toBe(0);
   await table.fill('1');
   await add.evaluate(button => { (button as HTMLElement).click(); (button as HTMLElement).click(); });
+  try {
+    await expect.poll(() => starts).toBe(1);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'Close Add Game Modal' })).toBeDisabled();
+    await expect(table).toBeDisabled();
+  } finally { release(); }
   await expect(page.getByText('List Saved · Table Already In Use')).toBeVisible();
   expect(starts).toBe(1);
   await table.fill('2');
@@ -1590,4 +1737,81 @@ test('paired native waitlist reads its scoped display feed without staff APIs an
   await page.clock.fastForward(31_000);
   await expect(page.getByRole('alert').filter({hasText:'Waitlist Access Unavailable'})).toBeVisible();
   await expect(page.getByText('Sophia Z.', { exact: true })).toHaveCount(0);
+});
+
+test('desk clears revoked table and must-move data while retaining authorized waitlist entries', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL, [entry('guest', 'Desk Guest', games[5], 1, 'called')]);
+  await page.clock.install();
+  await page.goto('/commander/waitlist/desk');
+  const card = page.getByRole('region', { name: games[5], exact: true });
+  await expect(card).toContainText('T6 Feeder');
+  await card.getByRole('button', { name: 'Seat Desk Guest' }).click();
+  await expect(page.getByRole('group', { name: 'Table 6', exact: true })).toBeVisible();
+
+  await page.route('**/api/commander/tables?**', route => route.fulfill({ status: 403, json: { success: false } }));
+  await page.route('**/api/commander/games/must-move-status?**', route => route.fulfill({ status: 403, json: { success: false } }));
+  await page.clock.fastForward(30_000);
+  await expect(page.getByRole('group', { name: 'Table 6', exact: true })).toHaveCount(0);
+  await expect(card).not.toContainText('T6 Feeder');
+  await expect(card).toContainText('Desk Guest');
+
+  await page.unroute('**/api/commander/tables?**');
+  await page.unroute('**/api/commander/games/must-move-status?**');
+  await page.clock.fastForward(30_000);
+  await expect(card).toContainText('T6 Feeder');
+});
+
+test('seat preferences retain last-known rows on outage and clear them on access denial', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  await page.goto('/commander/waitlist/desk');
+  await page.getByRole('button', { name: 'Table Change', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: 'Table Change Queue' });
+  const refresh = drawer.getByRole('button', { name: 'Refresh Table Change Board' });
+  await expect(drawer).toContainText('Riley North');
+  let status = 503;
+  await page.route('**/waitlist/table-changes?**', route => route.fulfill({ status, json: { success: false } }));
+  await refresh.click();
+  await expect(drawer.getByRole('status')).toBeVisible();
+  await expect(drawer).toContainText('Riley North');
+  status = 403;
+  await refresh.click();
+  await expect(drawer).not.toContainText('Riley North');
+  await page.unroute('**/waitlist/table-changes?**');
+  await refresh.click();
+  await expect(drawer).toContainText('Riley North');
+});
+
+test('a late seat-preference read cannot restore a completed request', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL);
+  await page.goto('/commander/waitlist/desk');
+  await page.getByRole('button', { name: 'Table Change', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: 'Table Change Queue' });
+  await expect(drawer).toContainText('Riley North');
+
+  let release!: () => void;
+  const paused = new Promise<void>(resolve => { release = resolve; });
+  let waiting = false;
+  let completed = false;
+  await page.route('**/waitlist/table-changes**', async route => {
+    if (route.request().method() === 'POST') {
+      completed = true;
+      return route.fulfill({ json: { success: true, data: { requests: [] } } });
+    }
+    const stale = !completed;
+    if (stale) { waiting = true; await paused; }
+    return route.fulfill({ headers: { 'x-fixture-read': stale ? 'stale' : 'current' }, json: { success: true, data: { requests: stale ? [{ id: 'pref-1', player_name: 'Riley North' }] : [] } } });
+  });
+  await drawer.getByRole('button', { name: 'Refresh Table Change Board' }).click();
+  await expect.poll(() => waiting).toBe(true);
+  const staleResponse = page.waitForResponse(response => response.headers()['x-fixture-read'] === 'stale');
+  try {
+    await drawer.getByRole('button', { name: 'Complete', exact: true }).click();
+    await expect(drawer).not.toContainText('Riley North');
+  } finally {
+    release();
+  }
+  await (await staleResponse).finished();
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect(drawer.getByRole('button', { name: 'Refresh Table Change Board' })).toBeEnabled();
+  await expect(drawer).not.toContainText('Riley North');
 });

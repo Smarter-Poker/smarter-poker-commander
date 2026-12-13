@@ -681,13 +681,22 @@ export function settingsForRole(data, staff) {
  * change.
  */
 export function interestListOnlyUpdate(updates) {
-  const keys = Object.keys(updates || {}).filter((k) => updates[k] !== undefined);
+  const keys = Object.keys(updates || {}).filter((k) => k !== 'expected_game_types' && updates[k] !== undefined);
   if (keys.length !== 1 || keys[0] !== 'desk_customization') return null;
   const desk = updates.desk_customization;
   if (!desk || typeof desk !== 'object' || !Array.isArray(desk.gameTypes)) return null;
   return [...new Set(desk.gameTypes
-    .map((g) => String(g || '').trim().slice(0, 60))
-    .filter(Boolean))].slice(0, 60);
+    .map((g) => String(g || '').trim())
+    .filter(Boolean))];
+}
+
+function interestListConflict(res, row) {
+  return res.status(409).json({
+    ...DESK_CONFLICT_BODY,
+    code: 'INTEREST_LIST_CHANGED',
+    error: 'The Game List Changed. Review The Current List And Try Again',
+    current_game_types: row?.desk_customization?.gameTypes || [],
+  });
 }
 
 function stableJson(value) {
@@ -860,9 +869,22 @@ export default async function handler(req, res) {
         }
 
         let updates = req.body && typeof req.body === 'object' ? req.body : {};
+        const { expected_game_types: expectedGames, ...updateFields } = updates;
+        if (expectedGames !== undefined) {
+          if (!interestListOnly || !Array.isArray(expectedGames) || expectedGames.some(label => typeof label !== 'string')) {
+            return res.status(400).json({ success: false, error: 'Invalid Expected Game List' });
+          }
+          updates = updateFields;
+        }
         // Desk roles below manager change the interest list and nothing else;
         // desk colours and every other setting stay with owner/manager.
         if (interestListOnly && !hasRole(staff, MANAGER_ROLES)) {
+          if (interestListOnly.length > 60 || interestListOnly.some(label => label.length > 60)) {
+            return res.status(400).json({
+              success: false,
+              error: 'The Interest List Supports Up To 60 Games And 60 Characters Per Game',
+            });
+          }
           updates = { desk_customization: { gameTypes: interestListOnly } };
         }
 
@@ -922,6 +944,9 @@ export default async function handler(req, res) {
           return res.status(500).json({ success: false, error: 'Failed To Load Existing Settings' });
         }
 
+        if (expectedGames !== undefined && stableJson(expectedGames) !== stableJson(existingRow?.desk_customization?.gameTypes || [])) {
+          return interestListConflict(res, existingRow);
+        }
         const roomRefusal = restrictSettingsRoomOpening(filtered, existingRow);
         if (roomRefusal) return res.status(roomRefusal.status).json(roomRefusal.body);
 
@@ -1094,6 +1119,30 @@ export default async function handler(req, res) {
         if (deskPatches) {
           const stableObj = (v) => stableJson(v && typeof v === 'object' ? v : {});
           let currentReadRow = existingRow || null;
+          if (expectedGames !== undefined && stableJson(expectedGames) !== stableJson(deskPatches.incomingDeskColors.gameTypes)) {
+            // Compare the client's snapshot above, then pin that server read through the row-locked RPC.
+            if (currentReadRow && !currentReadRow.updated_at) {
+              const initialized = await supabase.from('commander_venue_settings')
+                .update({ updated_at: new Date().toISOString() }).eq('venue_id', staff.venue_id)
+                .is('updated_at', null).select('desk_customization, updated_at').maybeSingle();
+              if (initialized.error) return res.status(500).json({ success: false, error: 'Failed To Load Existing Settings' });
+              currentReadRow = initialized.data;
+            }
+            const canPatch = !existingRow || (currentReadRow?.updated_at &&
+              stableJson(expectedGames) === stableJson(currentReadRow.desk_customization?.gameTypes || []));
+            const saved = canPatch ? await patchDeskKeyIfUnchanged(supabase, {
+              venueId: staff.venue_id, readRow: currentReadRow, path: ['gameTypes'],
+              value: deskPatches.incomingDeskColors.gameTypes, updatedBy: staff.id,
+            }) : { conflict: true };
+            if (saved.conflict) {
+              const fresh = await supabase.from('commander_venue_settings')
+                .select('desk_customization').eq('venue_id', staff.venue_id).maybeSingle();
+              if (fresh.error) return res.status(500).json({ success: false, error: 'Failed To Load Existing Settings' });
+              return interestListConflict(res, fresh.data);
+            }
+            if (saved.error) return res.status(500).json({ success: false, error: 'Failed To Upsert Settings' });
+            currentReadRow = { updated_at: saved.updated_at };
+          }
           if (stableObj(deskPatches.currentDesk.tc_config) !== stableObj(deskPatches.nextTcConfig)) {
             const saved = await patchDeskKeyIfUnchanged(supabase, {
               venueId: staff.venue_id,
@@ -1120,6 +1169,7 @@ export default async function handler(req, res) {
             if (saved.error) return res.status(500).json({ success: false, error: 'Failed To Upsert Settings' });
           }
           for (const [key, value] of Object.entries(deskPatches.incomingDeskColors)) {
+            if (expectedGames !== undefined && key === 'gameTypes') continue;
             if (!key || stableJson(deskPatches.currentDesk[key]) === stableJson(value)) continue;
             const saved = await setDeskKey(supabase, { venueId: staff.venue_id, path: [key], value, updatedBy: staff.id });
             if (saved.error) return res.status(500).json({ success: false, error: 'Failed To Upsert Settings' });
