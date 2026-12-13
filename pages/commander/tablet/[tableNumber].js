@@ -1908,8 +1908,24 @@ export default function TabletDisplay() {
                         }}
                     />
                 </div>
-                {/* Top-Left Compact Table House Rules Toggle Chips */}
-                <div className="cmd-tablet-rule-tools" style={{ top: toolsBarH + (isTabletH4hActive ? 156 : isTournamentTable ? 68 : 12), left: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {/* Normal-Flow Table Controls Row: House Rules + Unified Sit Player / Concierge / Print / Service / Audit / Dealer */}
+                <div
+                    className="cmd-tablet-toolbar-row"
+                    style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: '6px 12px',
+                        padding: '6px 14px',
+                        flexShrink: 0,
+                        zIndex: 25,
+                        background: 'rgba(6,19,33,0.92)',
+                        borderBottom: '1px solid rgba(16,84,174,0.22)',
+                    }}
+                >
+                {/* Left: Compact Table House Rules Toggle Chips */}
+                <div className="cmd-tablet-rule-tools" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     {TABLE_HOUSE_RULE_CHIPS.map((rule) => {
                         const active = Boolean(houseRules[rule.key]);
                         return (
@@ -1927,8 +1943,8 @@ export default function TabletDisplay() {
                     })}
                 </div>
 
-                {/* Corner Floating Controls: Unified Sit Player + QR Table Concierge + Print Seat Slip + Service + Audit + PIN Dealer Switch */}
-                <div className="cmd-tablet-action-tools" style={{ top: toolsBarH + (isTabletH4hActive ? 156 : isTournamentTable ? 68 : 12), right: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 8 }}>
+                {/* Right: Unified Sit Player + QR Table Concierge + Print Seat Slip + Service + Audit + PIN Dealer Switch */}
+                <div className="cmd-tablet-action-tools" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <SatinButton variant="primary"
                         type="button"
                         disabled={preview}
@@ -2011,6 +2027,7 @@ export default function TabletDisplay() {
                             <Lock size={14} /> Pair Tablet
                         </SatinButton>
                     )}
+                </div>
                 </div>
 
                 {/* ── Tournament header (tournament tables only) ─────────── */}

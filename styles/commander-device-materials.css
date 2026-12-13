@@ -85,15 +85,14 @@
   }
 }
 
-.cmd-tablet-rule-tools, .cmd-tablet-action-tools { position: absolute; }
-.cmd-tablet-rule-tools { max-width: 58%; }
+.cmd-tablet-rule-tools, .cmd-tablet-action-tools {
+  position: static;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+}
 @media (max-width: 960px) {
   .cmd-tablet-rule-tools, .cmd-tablet-action-tools {
-    position: static;
-    flex: none;
-    flex-wrap: wrap;
-    max-width: 100%;
-    padding: 5px 10px;
+    width: 100%;
   }
 }
 
