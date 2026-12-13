@@ -509,10 +509,9 @@ describe('Wave V.10 — Shift Handover Brief & Floor Incident Log', () => {
     expect(brief.shift_incidents[0].summary).toBe('Table 1 String Bet Ruling');
   });
 
-  it('floor-calls.js lazy-loads ShiftHandoverPanel via next/dynamic ssr: false', () => {
+  it('floor-calls.js excludes ShiftHandoverPanel so Floor Calls stays focused on rapid call clearing', () => {
     const src = read('pages/commander/floor-calls.js');
-    expect(src).toContain("import('../../src/components/commander/floor/ShiftHandoverPanel')");
-    expect(src).toContain('<ShiftHandoverPanel />');
+    expect(src).not.toContain('<ShiftHandoverPanel');
   });
 });
 

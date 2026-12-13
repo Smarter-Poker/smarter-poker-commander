@@ -78,7 +78,7 @@ function buildOpenGameHref(rec) {
 export default function TableDemandAdvisorPanel({
   venueId = null,
   compact = false,
-  title = 'Smart Table-Starter & Wait-Time Advisor',
+  title = 'Table Advisor',
   onClose = null,
 }) {
   const [loading, setLoading] = useState(true);
@@ -98,14 +98,14 @@ export default function TableDemandAdvisorPanel({
       const json = await readJson(res);
       if (signal?.aborted) return;
       if (apiFailed(res, json)) {
-        setErrorMsg(apiError(res, json, 'Demand Advisor'));
+        setErrorMsg(apiError(res, json, 'Table Advisor'));
         setAdvisor(null);
         return;
       }
       setAdvisor(asObject(apiData(json)));
     } catch (err) {
       if (err?.name === 'AbortError') return;
-      setErrorMsg('Unable To Load Demand Advisor');
+      setErrorMsg('Unable To Load Table Advisor');
     } finally {
       if (!signal?.aborted) setLoading(false);
     }

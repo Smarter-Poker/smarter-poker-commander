@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import Router from 'next/router';
-import { Loader2 } from 'lucide-react';
+import { Loader2, X } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { broadcastChange, useCommanderSync } from '../../../lib/commander/useCommanderSync';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../lib/commander/apiShape';
@@ -37,6 +37,17 @@ function rowActionsFor(row) {
   return row?.inlineAction ? [row.inlineAction] : [];
 }
 
+function alertKeyFor(row) {
+  if (!row || typeof row !== 'object') return '';
+  if (row.id !== undefined && row.id !== null && String(row.id).trim()) {
+    return String(row.id).trim().slice(0, 240);
+  }
+  return [row.href || '', row.label || '', row.detail || '']
+    .map((part) => String(part).trim())
+    .join('|')
+    .slice(0, 240);
+}
+
 export default function FloorAttention({ staff, tier, handoff = false, venueOverrides = null }) {
   const venue = staff?.venue_id;
   const role = staff?.role;
@@ -48,7 +59,13 @@ export default function FloorAttention({ staff, tier, handoff = false, venueOver
   const [busyActionKey, setBusyActionKey] = useState('');
   const [confirmPickupKey, setConfirmPickupKey] = useState('');
   const [actionFeedback, setActionFeedback] = useState(null);
+  const [dismissedKeys, setDismissedKeys] = useState(() => new Set());
+  const [clearingAlerts, setClearingAlerts] = useState(false);
   const request = useRef(null);
+
+  useEffect(() => {
+    setDismissedKeys(new Set());
+  }, [venue]);
 
   const effectiveVenueOverrides = venueOverrides ?? serverVenueOverrides;
 
@@ -447,16 +464,69 @@ export default function FloorAttention({ staff, tier, handoff = false, venueOver
     executeInlineAction(pending.meta.row, pending.meta.action, pending.operationKey);
   }, [executeInlineAction]);
 
+  const handleDismissAlerts = useCallback(async (targetRows, mode = 'dismiss') => {
+    if (!venue || clearingAlerts) return;
+    const keys = [...new Set(targetRows.map(alertKeyFor).filter(Boolean))];
+    if (keys.length === 0) return;
+
+    setClearingAlerts(true);
+    setActionFeedback(null);
+    setDismissedKeys((prev) => {
+      const next = new Set(prev);
+      for (const k of keys) next.add(k);
+      return next;
+    });
+
+    try {
+      const res = await commanderFetch('/api/commander/floor/attention', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venue,
+          action: mode === 'clear_all' ? 'clear_all' : 'dismiss',
+          alert_ids: keys,
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setDismissedKeys((prev) => {
+          const next = new Set(prev);
+          for (const k of keys) next.delete(k);
+          return next;
+        });
+        setActionFeedback({ tone: 'error', text: apiError(json, 'Could Not Clear Alerts') });
+        return;
+      }
+      broadcastChange('settings');
+      setActionFeedback({
+        tone: 'ok',
+        text: mode === 'clear_all' ? 'All Alerts Cleared' : 'Alert Cleared',
+      });
+      await refresh();
+    } catch {
+      setDismissedKeys((prev) => {
+        const next = new Set(prev);
+        for (const k of keys) next.delete(k);
+        return next;
+      });
+      setActionFeedback({ tone: 'error', text: 'Could Not Clear Alerts' });
+    } finally {
+      setClearingAlerts(false);
+    }
+  }, [venue, clearingAlerts, refresh]);
+
   if (!enabled) return null;
   const current = result?.scope === scope && result.items;
-  const rows = current ? current.flatMap(item => item.rows || []).sort((a, b) => a.rank - b.rank || (a.since || 0) - (b.since || 0)) : [];
+  const allRows = current ? current.flatMap(item => item.rows || []).sort((a, b) => a.rank - b.rank || (a.since || 0) - (b.since || 0)) : [];
+  const rows = handoff ? allRows : allRows.filter((row) => !dismissedKeys.has(alertKeyFor(row)));
   const missing = current ? current.flatMap(item => item.unavailable || []) : [];
 
   const renderRow = row => {
     const actions = rowActionsFor(row).filter(canRunInlineAction);
+    const rowAlertKey = alertKeyFor(row);
 
     return (
-      <li key={row.id || row.href} className="flex flex-wrap items-center justify-between gap-2 py-2">
+      <li key={rowAlertKey || row.id || row.href} className="flex flex-wrap items-center justify-between gap-2 py-2">
         <Link className="cmd-attention-row flex flex-1 flex-wrap items-center justify-between gap-2 py-1 text-sm min-w-0" href={row.href}>
           <span className="flex items-center gap-2 min-w-0">
             {row.severity === 'critical' && (
@@ -473,9 +543,8 @@ export default function FloorAttention({ staff, tier, handoff = false, venueOver
           </span>
           <span>{row.detail}</span>
         </Link>
-        {actions.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {actions.map((action) => {
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {actions.length > 0 && actions.map((action) => {
               const rowActionKey = actionKeyFor(row, action);
               const isBusy = Boolean(rowActionKey && busyActionKey === rowActionKey);
               const isConfirmingPickup = action.type === 'pickup_seat_hold' && confirmPickupKey === rowActionKey;
@@ -550,15 +619,43 @@ export default function FloorAttention({ staff, tier, handoff = false, venueOver
                 </SatinButton>
               );
             })}
-          </div>
-        )}
+          {!handoff && (
+            <SatinButton
+              variant="ghost"
+              size="sm"
+              disabled={clearingAlerts}
+              aria-label={`Dismiss Alert ${row.label}`}
+              className="min-h-[44px] min-w-[44px] shrink-0 px-2.5 inline-flex items-center justify-center"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleDismissAlerts([row], 'dismiss');
+              }}
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </SatinButton>
+          )}
+        </div>
       </li>
     );
   };
 
   return (
     <section className="sd-panel mb-4 p-4" aria-label={handoff ? 'Open Floor Work' : 'Needs Attention'}>
-      <h3 className="font-bold">{handoff ? 'Open Floor Work' : 'Needs Attention'}</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-bold">{handoff ? 'Open Floor Work' : 'Needs Attention'}</h3>
+        {!handoff && rows.length > 0 && (
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            disabled={clearingAlerts}
+            className="min-h-[44px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
+            onClick={() => handleDismissAlerts(rows, 'clear_all')}
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{clearingAlerts ? 'Clearing...' : 'Clear Alerts'}</span>
+          </SatinButton>
+        )}
+      </div>
       <FloorWriteRecoveryBanner
         state={recovery.state}
         onRetry={handleRetryRecovery}

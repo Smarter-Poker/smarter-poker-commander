@@ -69,16 +69,8 @@ const ChipFillRunnerDrawer = dynamic(
   () => import('../../src/components/commander/cashier/ChipFillRunnerDrawer'),
   { ssr: false }
 );
-const TableConciergeQueuePanel = dynamic(
-  () => import('../../src/components/commander/floor/TableConciergeQueuePanel'),
-  { ssr: false }
-);
 const FloorRequestsPanel = dynamic(
   () => import('../../src/components/commander/FloorRequestsPanel'),
-  { ssr: false }
-);
-const ShiftHandoverPanel = dynamic(
-  () => import('../../src/components/commander/floor/ShiftHandoverPanel'),
   { ssr: false }
 );
 const ServiceRequestsDispatchPanel = dynamic(
@@ -270,15 +262,11 @@ export default function FloorCalls() {
   const { succeed: markHistoryLoaded, fail: keepLastHistory } = historyGood;
   const [tab, setTab] = useState('active');
   const [now, setNow] = useClientNow({ asNumber: true });
-  const [reasonFilter, setReasonFilter] = useState('all');
-  const [priorityFilter, setPriorityFilter] = useState('all');
   const [showNewCall, setShowNewCall] = useState(false);
   const [resolveModal, setResolveModal] = useState(null);
   const [resolveNote, setResolveNote] = useState('');
   const [rulebookMode, setRulebookMode] = useState(null);
   const [showChipFills, setShowChipFills] = useState(false);
-  const [showConciergeQueue, setShowConciergeQueue] = useState(true);
-  const [conciergeCount, setConciergeCount] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState(null);
   const [fillLoadingId, setFillLoadingId] = useState(null);
@@ -894,6 +882,20 @@ export default function FloorCalls() {
     return () => window.removeEventListener('online', onOnline);
   }, [fetchCalls]);
 
+  const handleClearCall = async (call) => {
+    if (!call || submitting) return;
+    setSubmitting(true);
+    const ok = await updateCall(call.id, 'resolved', 'Cleared');
+    setSubmitting(false);
+    if (ok && ok.undo_token) {
+      pushUndoAction({
+        label: `Cleared Floor Call (Table ${call.table_number})`,
+        detail: 'Tap Undo Within 15s To Re-Open Call',
+        onUndo: async () => Boolean(await updateCall(call.id, 'pending', undefined, ok.undo_token)),
+      });
+    }
+  };
+
   const handleResolve = async () => {
     if (!resolveModal || submitting) return;
     const resolvedCall = resolveModal;
@@ -1032,11 +1034,7 @@ export default function FloorCalls() {
 
   /* ─── Derived Data ─────────────────────────────────────────── */
 
-  const filtered = calls.filter(c => {
-    if (reasonFilter !== 'all' && (c.reason === 'floor_request' ? 'floor_assistance' : c.reason) !== reasonFilter) return false;
-    if (priorityFilter !== 'all' && c.priority !== priorityFilter) return false;
-    return true;
-  });
+  const filtered = calls;
 
   const followedCall = useRef(null);
   const followedTable = useRef(null);
@@ -1153,23 +1151,6 @@ export default function FloorCalls() {
             )}
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <SatinButton variant="secondary"
-              type="button"
-              onClick={() => setShowConciergeQueue((prev) => !prev)}
-              aria-pressed={showConciergeQueue}
-              style={{ height: 44, padding: '0 14px', borderRadius: 10, color: '#F2F7FF', border: `1px solid ${showConciergeQueue ? '#1054AE' : '#445E77'}`, fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
-            >
-              <QrCode size={16} color="#1054AE" />
-              QR Table Concierge
-              {conciergeCount > 0 && (
-                <span style={{
-                  fontSize: 12, fontWeight: 800, padding: '1px 7px', borderRadius: 999,
-                  background: '#0C55C0', color: '#FFFFFF', border: '1px solid #1054AE',
-                }}>
-                  {conciergeCount}
-                </span>
-              )}
-            </SatinButton>
             <SatinButton variant="secondary"
               type="button"
               onClick={() => setShowChipFills(true)}
@@ -1351,51 +1332,6 @@ export default function FloorCalls() {
           ))}
         </div>
 
-        {/* ── Filters (active tab only) ────────────────── */}
-        {tab === 'active' && (
-          <details style={{ padding: '10px 16px', background: 'var(--sd-surface-subtle, #102438)', borderBottom: '1px solid var(--sd-border, #344e65)' }}>
-            <summary style={{ cursor: 'pointer', fontWeight: 650, minHeight: 44, display: 'flex', alignItems: 'center', color: 'var(--sd-text, #F2F7FF)' }}>Filter Calls{priorityFilter !== 'all' || reasonFilter !== 'all' ? ' (Active)' : ''}</summary>
-          <div style={{ padding: '10px 16px 6px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {/* Priority filter pills */}
-            <div style={{ display: 'flex', gap: 6, overflowX: 'auto', flexWrap: 'nowrap' }}>
-              {[
-                { key: 'all', label: 'All Priorities', color: 'var(--sd-text, #F2F7FF)' },
-                { key: 'urgent', label: 'Urgent', color: 'var(--sd-danger-ink, #EF4444)' },
-                { key: 'high', label: 'High', color: 'var(--sd-text, #F2F7FF)' },
-                { key: 'normal', label: 'Normal', color: 'var(--sd-text, #F2F7FF)' },
-                { key: 'low', label: 'Low', color: 'var(--sd-muted, #9FB3C8)' },
-              ].map(p => (
-                <SatinButton variant={priorityFilter === p.key ? 'primary' : 'secondary'}
-                  type="button"
-                  key={p.key}
-                  onClick={() => setPriorityFilter(p.key)}
-                  style={{ minHeight: 44, padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 700, color: priorityFilter === p.key ? '#FFFFFF' : '#BDD0E2', border: `1px solid ${priorityFilter === p.key ? p.color : '#2A4560'}`, cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
-                >
-                  {p.label}
-                </SatinButton>
-              ))}
-            </div>
-
-            {/* Category filter pills */}
-            <div style={{ display: 'flex', gap: 6, overflowX: 'auto', flexWrap: 'nowrap' }}>
-              {[
-                { key: 'all', label: 'All Reasons' },
-                ...Object.entries(REASON_CONFIG).map(([k, v]) => ({ key: k, label: v.label })),
-              ].map(f => (
-                <SatinButton variant={reasonFilter === f.key ? 'primary' : 'secondary'}
-                  type="button"
-                  key={f.key}
-                  onClick={() => setReasonFilter(f.key)}
-                  style={{ padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600, color: reasonFilter === f.key ? '#fff' : '#BDD0E2', border: `1px solid ${reasonFilter === f.key ? '#1054AE' : '#2A4560'}`, cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
-                >
-                  {f.label}
-                </SatinButton>
-              ))}
-            </div>
-          </div>
-          </details>
-        )}
-
         {/* ── Content ──────────────────────────────────── */}
         <FloorDataStatus lastGood={tab === 'history' ? historyGood : lastGood} onRetry={() => fetchCalls()} />
         {loading ? (
@@ -1440,9 +1376,9 @@ export default function FloorCalls() {
                         key={call.id}
                         id={`floor-call-${call.id}`} tabIndex={-1}
                         style={{
-                          background: '#0A1829', borderRadius: 14, overflow: 'hidden',
-                          border: `1px solid ${isUrgent ? 'rgba(239,68,68,0.65)' : isSlaWarn ? 'rgba(16, 84, 174,0.5)' : '#2A4560'}`,
-                          animation: isUrgent ? 'urgent-pulse 2s ease-in-out infinite' : 'none',
+                          background: call.status === 'pending' ? '#1A0B12' : '#0A1829', borderRadius: 14, overflow: 'hidden',
+                          border: `2px solid ${(call.status === 'pending' || isUrgent) ? '#EF4444' : isSlaWarn ? 'rgba(16, 84, 174,0.5)' : '#2A4560'}`,
+                          animation: (call.status === 'pending' || isUrgent) ? 'urgent-pulse 1.1s ease-in-out infinite' : 'none',
                         }}
                       >
                         {/* Card body */}
@@ -1529,110 +1465,47 @@ export default function FloorCalls() {
                         </div>
 
                         {/* Action buttons */}
-                        <div style={{ display: 'flex', borderTop: '1px solid #2A4560', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', borderTop: '1px solid #2A4560', flexWrap: 'wrap', padding: '10px 12px', gap: 8, alignItems: 'center' }}>
+                          <SatinButton
+                            type="button"
+                            variant="danger"
+                            disabled={isBusy}
+                            onClick={() => handleClearCall(call)}
+                            style={{ flex: '2 1 180px', minHeight: 44, padding: '0 16px', fontSize: 14, fontWeight: 800, gap: 6 }}
+                          >
+                            {isBusy ? <Loader2 size={15} style={{ animation: 'spin 1s linear infinite' }} /> : <CheckCircle2 size={15} />}
+                            Clear Floor Call
+                          </SatinButton>
+                          <SatinButton
+                            type="button"
+                            variant="secondary"
+                            disabled={isBusy}
+                            onClick={() => { setResolveModal(call); setResolveNote(''); }}
+                            style={{ flex: '1 1 130px', minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 700, gap: 6 }}
+                          >
+                            Resolve With Note
+                          </SatinButton>
                           {call.status === 'pending' && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => updateCall(call.id, 'acknowledged')}
-                                style={{ ...actionBtnStyle, color: '#F2F7FF', borderRight: '1px solid #2A4560' }}
-                              >
-                                {isBusy ? <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Check size={14} />}
-                                Claim
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => updateCall(call.id, 'en_route')}
-                                style={{ ...actionBtnStyle, color: '#F2F7FF', borderRight: '1px solid #2A4560' }}
-                              >
-                                <ArrowRight size={14} /> On My Way
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => { setResolveModal(call); setResolveNote(''); }}
-                                style={{ ...actionBtnStyle, color: '#F2F7FF', borderRight: '1px solid #2A4560' }}
-                              >
-                                <CheckCircle2 size={14} /> Resolve
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => handleCancelCall(call)}
-                                style={{ ...actionBtnStyle, color: '#9FB3C8', flex: '0 0 auto', padding: '12px 14px' }}
-                                aria-label="Cancel Call"
-                              >
-                                <X size={14} /> Cancel
-                              </button>
-                            </>
+                            <SatinButton
+                              type="button"
+                              variant="secondary"
+                              disabled={isBusy}
+                              onClick={() => updateCall(call.id, 'en_route')}
+                              style={{ flex: '1 1 110px', minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 700, gap: 6 }}
+                            >
+                              <ArrowRight size={14} /> On My Way
+                            </SatinButton>
                           )}
-                          {call.status === 'acknowledged' && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => updateCall(call.id, 'en_route')}
-                                style={{ ...actionBtnStyle, color: '#F2F7FF', borderRight: '1px solid #2A4560' }}
-                              >
-                                <ArrowRight size={14} /> On My Way
-                              </button>
-                              <button
-                                type="button"
-                                disabled={actionLoadingId === call.id || (claimedByOther && !['owner', 'manager', 'admin'].includes(staff.role))}
-                                onClick={() => updateCall(call.id, 'pending')}
-                                style={{ ...actionBtnStyle, color: '#BDD0E2', borderRight: '1px solid #2A4560' }}
-                              >
-                                <Undo2 size={14} /> Release
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => { setResolveModal(call); setResolveNote(''); }}
-                                style={{ ...actionBtnStyle, color: '#F2F7FF', borderRight: '1px solid #2A4560' }}
-                              >
-                                <CheckCircle2 size={14} /> Resolve
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => handleCancelCall(call)}
-                                style={{ ...actionBtnStyle, color: '#9FB3C8', flex: '0 0 auto', padding: '12px 14px' }}
-                                aria-label="Cancel Call"
-                              >
-                                <X size={14} />
-                              </button>
-                            </>
-                          )}
-                          {call.status === 'en_route' && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={actionLoadingId === call.id || (claimedByOther && !['owner', 'manager', 'admin'].includes(staff.role))}
-                                onClick={() => updateCall(call.id, 'pending')}
-                                style={{ ...actionBtnStyle, color: '#BDD0E2', borderRight: '1px solid #2A4560' }}
-                              >
-                                <Undo2 size={14} /> Release
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => { setResolveModal(call); setResolveNote(''); }}
-                                style={{ ...actionBtnStyle, color: '#F2F7FF', borderRight: '1px solid #2A4560' }}
-                              >
-                                <CheckCircle2 size={14} /> Mark Resolved
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => handleCancelCall(call)}
-                                style={{ ...actionBtnStyle, color: '#9FB3C8', flex: '0 0 auto', padding: '12px 14px' }}
-                                aria-label="Cancel Call"
-                              >
-                                <X size={14} />
-                              </button>
-                            </>
+                          {(call.status === 'acknowledged' || call.status === 'en_route') && (
+                            <SatinButton
+                              type="button"
+                              variant="secondary"
+                              disabled={actionLoadingId === call.id || (claimedByOther && !['owner', 'manager', 'admin'].includes(staff.role))}
+                              onClick={() => updateCall(call.id, 'pending')}
+                              style={{ flex: '1 1 100px', minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 700, gap: 6 }}
+                            >
+                              <Undo2 size={14} /> Release
+                            </SatinButton>
                           )}
                         </div>
                       </div>
@@ -1683,18 +1556,6 @@ export default function FloorCalls() {
                 getResponderDisplay={getResponderDisplay}
               />
             )}
-            {/* ━━━ INCOMING QR TABLE CONCIERGE SECTION ━━━ */}
-            {showConciergeQueue && (tab === 'active' || tab === 'runner') && venueId && (
-              <div style={{ marginBottom: 14 }}>
-                <TableConciergeQueuePanel
-                  venueId={venueId}
-                  title="QR Table Concierge"
-                  onNotify={setToast}
-                  onCountChange={setConciergeCount}
-                />
-              </div>
-            )}
-
             {/* ━━━ TYPED FLOOR DISPATCH REQUESTS (CHIP RUNNER / F&B / SEAT CHANGE / TRANSFER) ━━━ */}
             {(tab === 'active' || tab === 'runner') && venueId && (
               <FloorRequestsPanel onNotify={setToast} />
@@ -1703,13 +1564,6 @@ export default function FloorCalls() {
             {/* ━━━ TABLE SERVICE REQUESTS DISPATCH (LAZY-LOADED) ━━━ */}
             {venueId && (
               <ServiceRequestsDispatchPanel />
-            )}
-
-            {/* ━━━ SHIFT HANDOVER BRIEF & FLOOR INCIDENT LOG (LAZY-LOADED) ━━━ */}
-            {venueId && (
-              <div style={{ marginBottom: 14 }}>
-                <ShiftHandoverPanel />
-              </div>
             )}
 
           </div>

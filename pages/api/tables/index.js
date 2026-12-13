@@ -38,6 +38,7 @@ import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { hasPermission } from '../../../src/lib/commander/roleGuard';
 import { readAllPages, readAllOffsetPages } from '../../../src/lib/commander/pagedRead';
+import { venueDisplayBrand } from '../../../src/lib/commander/venueDisplayBrand';
 
 // 2026-12-10 route audit (CMD-B). Creating tables (up to 50 a call) and saving
 // the floor layout answered any staff session. The staff page's own keys say
@@ -245,9 +246,36 @@ async function handleGet(req, res, staff) {
       });
     }
 
+    let venueLogoUrl = null;
+    let venueName = null;
+    try {
+      const [settingsRes, venueRes] = await Promise.all([
+        getSupabase()
+          .from('commander_venue_settings')
+          .select('club_logo_url, desk_customization')
+          .eq('venue_id', venue_id)
+          .maybeSingle(),
+        getSupabase()
+          .from('poker_venues')
+          .select('id, name, logo_url')
+          .eq('id', venue_id)
+          .maybeSingle(),
+      ]);
+      const brand = venueDisplayBrand(venueRes?.data || null, venue_id);
+      venueName = venueRes?.data?.name || brand.name || null;
+      venueLogoUrl = settingsRes?.data?.club_logo_url
+        || settingsRes?.data?.desk_customization?.logoUrl
+        || brand.logo_url
+        || null;
+    } catch { /* non-critical venue branding read */ }
+
     return res.status(200).json({
       success: true,
-      data: { tables: data || [] }
+      data: {
+        tables: data || [],
+        venue_logo_url: venueLogoUrl,
+        venue_name: venueName,
+      }
     });
   } catch (error) {
     console.warn('Commander tables GET error:', error);

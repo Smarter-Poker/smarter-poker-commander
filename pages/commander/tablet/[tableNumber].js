@@ -44,6 +44,10 @@ import {
     createGuardedTabletFetch,
 } from '../../../src/lib/commander/tabletDeviceHooks';
 
+const GlobalFloorCallOverlay = dynamic(
+    () => import('../../../src/components/commander/shared/GlobalFloorCallOverlay'),
+    { ssr: false }
+);
 const TableConciergeQueuePanel = dynamic(
     () => import('../../../src/components/commander/floor/TableConciergeQueuePanel'),
     { ssr: false }
@@ -2888,6 +2892,14 @@ export default function TabletDisplay() {
 
                 )}
             </div>
+
+            {venueId && (
+                <GlobalFloorCallOverlay
+                    venueId={venueId}
+                    fetcher={buildGuardedFetch()}
+                    isPreview={preview}
+                />
+            )}
 
             <InlineStyle css={`
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');

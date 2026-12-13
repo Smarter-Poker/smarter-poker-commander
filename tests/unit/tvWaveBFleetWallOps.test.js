@@ -589,11 +589,7 @@ describe('8 & 9. Floor TV Remote & 30-Second Wall Commissioning Wizard', () => {
     expect(complete.body.data.display.config.commissioning_until).toBeUndefined();
     expect(complete.body.data.display.config.commissioned_at).toBe(doneIso);
 
-    // Verify lazy dynamic wiring in floor.js and minimal mount in TvDisplayShell.jsx
-    const floorSrc = read('pages/commander/floor.js');
-    expect(floorSrc).toContain("import('../../src/components/commander/floor/FloorTvRemoteDrawer')");
-    expect(floorSrc).toContain('data-testid="floor-tv-remote-btn"');
-
+    // Verify minimal mount in TvDisplayShell.jsx (Floor Map simplified to core room controls)
     const shellSrc = read('src/components/commander/displays/TvDisplayShell.jsx');
     expect(shellSrc).toContain("import('./TvCommissioningOverlay')");
     expect(shellSrc).toContain('<TvCommissioningOverlay');

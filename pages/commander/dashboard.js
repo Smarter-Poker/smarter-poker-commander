@@ -170,7 +170,6 @@ export const CARDS = [
       { label: 'Tables & Floor', href: '/commander/tables', art: 'tables' },
       { label: 'Table Assignments', href: '/commander/table-assignments', art: 'table-assignments' },
       { label: 'Floor Map', href: '/commander/floor', art: 'floor' },
-      { label: 'Open Cash Game', href: '/commander/open-game', art: 'open-game' },
       { label: 'Floor Calls', href: '/commander/floor-calls', art: 'floor-calls' },
       { label: 'Dealer Rotation', href: '/commander/dealer-rotation', art: 'dealer-rotation' },
       { label: 'Table Tablets', href: '/commander/table-tablets', art: 'table-tablets' },

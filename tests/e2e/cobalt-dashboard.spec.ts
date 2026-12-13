@@ -45,7 +45,6 @@ const EXPECTED_CARDS: readonly Card[] = [
       ['Tables & Floor', '/commander/tables'],
       ['Table Assignments', '/commander/table-assignments'],
       ['Floor Map', '/commander/floor'],
-      ['Open Cash Game', '/commander/open-game'],
       ['Floor Calls', '/commander/floor-calls'],
       ['Dealer Rotation', '/commander/dealer-rotation'],
       ['Table Tablets', '/commander/table-tablets'],
@@ -489,11 +488,11 @@ for (const viewport of [
   });
 }
 
-test('all 61 launcher tools are reachable through their category dialogs', async ({ page, dashboard }) => {
+test('all 60 launcher tools are reachable through their category dialogs', async ({ page, dashboard }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await dashboard.open();
   await recordNavigation(page);
-  expect(EXPECTED_CARDS.reduce((count, card) => count + card.features.length, 0)).toBe(61);
+  expect(EXPECTED_CARDS.reduce((count, card) => count + card.features.length, 0)).toBe(60);
   for (const card of EXPECTED_CARDS) {
     await test.step(`${card.title}: all ${card.features.length} destinations`, async () => {
       await roomTrigger(page, card.title).click();
@@ -1015,16 +1014,14 @@ test('floor staff can open table details, edit the map, filter calls and inspect
     { id: 'table-seven', table_number: 7, table_name: 'Featured', max_seats: 9, status: 'available' },
   ] } } }));
   await page.goto('/commander/floor');
-  await page.getByRole('combobox', { name: 'Find Table' }).selectOption('table-seven');
+  await page.getByRole('button', { name: 'Table 7 Details' }).click();
   await expect(page.getByRole('button', { name: 'Table 7 Details' })).toHaveAttribute('aria-expanded', 'true');
   await page.goto('/commander/floor');
-  await page.getByRole('button', { name: 'Unlock To Edit' }).click();
+  await page.getByRole('button', { name: 'Edit Layout' }).click();
   await page.getByRole('button', { name: 'Auto-Arrange Grid' }).click();
-  await page.getByRole('button', { name: 'Discard Edits' }).click();
-  await expect(page.getByRole('button', { name: 'Unlock To Edit' })).toBeVisible();
+  await page.getByRole('button', { name: 'Discard' }).click();
+  await expect(page.getByRole('button', { name: 'Edit Layout' })).toBeVisible();
   await page.goto('/commander/floor-calls');
-  await page.getByText('Filter Calls', { exact: true }).click();
-  await page.getByRole('button', { name: 'Urgent', exact: true }).click();
   await page.getByRole('button', { name: 'New Call', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeVisible();
   await page.goto('/commander/table-tablets');
@@ -1084,7 +1081,7 @@ for (const width of [390, 768, 1440]) {
       const samples: number[] = [];
       for (const n of [5, 21, 37, 46, 48]) {
         const before = performance.now();
-        await page.getByRole('combobox', { name: 'Find Table' }).selectOption(`peak-table-${n}`);
+        await room.getByRole('button', { name: `Table ${n} Details` }).click();
         await expect(page.getByRole('navigation', { name: `Tools for table ${n}` })).toBeVisible();
         samples.push(Math.round(performance.now() - before));
         await page.getByRole('button', { name: 'Close Table Actions' }).click();
@@ -1096,7 +1093,7 @@ for (const width of [390, 768, 1440]) {
       const slow = { findMs: [] as number[], detailsMs: [] as number[], newCallMs: 0 };
       for (const n of [7, 30, 47]) {
         let before = performance.now();
-        await page.getByRole('combobox', { name: 'Find Table' }).selectOption(`peak-table-${n}`);
+        await room.getByRole('button', { name: `Table ${n} Details` }).click();
         await expect(page.getByRole('navigation', { name: `Tools for table ${n}` })).toBeVisible();
         slow.findMs.push(Math.round(performance.now() - before));
         await page.getByRole('button', { name: 'Close Table Actions' }).click();
@@ -1152,10 +1149,10 @@ for (const width of [390, 768, 1440]) {
 test('floor layers retain raised controls when selected on phone and desktop', async ({ page, dashboard }, info) => {
   await dashboard.open();
   await page.goto('/commander/floor');
-  const modes = page.getByRole('group', { name: 'Heatmap Layer Modes' });
+  const modes = page.getByRole('group', { name: 'Floor Map Filter' });
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    for (const label of ['Standard View', 'Open Seats', 'Low Time Alerts', 'Floor Calls', 'Seat Fill Heat']) {
+    for (const label of ['All', 'Open Seats', 'Floor Calls']) {
       const button = modes.getByRole('button', { name: new RegExp('^' + label) });
       await button.click();
       await expect(button).toHaveAttribute('aria-pressed', 'true');
@@ -1304,16 +1301,16 @@ test('saved and discarded floor layouts across two staff contexts', async ({ pag
       await client.goto('/commander/floor');
       await expect(client.getByRole('button', { name: 'Table 7 Details' })).toHaveCSS('left', '200px');
     }
-    await page.getByRole('button', { name: 'Unlock To Edit' }).click();
+    await page.getByRole('button', { name: 'Edit Layout' }).click();
     await page.getByRole('button', { name: 'Auto-Arrange Grid' }).click();
     await expect(page.locator('#floor-table-layout-table-7')).toHaveCSS('left', '40px');
     await expect(page.locator('#floor-table-layout-table-7 [data-floor-table-face]')).toHaveCSS('box-shadow', /inset.*0px [2-9]px/);
-    await page.getByRole('button', { name: 'Discard Edits' }).click();
+    await page.getByRole('button', { name: 'Discard' }).click();
     await expect(page.getByRole('button', { name: 'Table 7 Details' })).toHaveCSS('left', '200px');
     expect(writes).toBe(0);
-    await page.getByRole('button', { name: 'Unlock To Edit' }).click();
+    await page.getByRole('button', { name: 'Edit Layout' }).click();
     await page.getByRole('button', { name: 'Auto-Arrange Grid' }).click();
-    await observer.getByRole('button', { name: 'Unlock To Edit' }).click();
+    await observer.getByRole('button', { name: 'Edit Layout' }).click();
     await observer.getByRole('button', { name: 'Auto-Arrange Grid' }).click();
     pauseNextRead = true;
     await page.getByRole('button', { name: 'Refresh Floor Map' }).click();
@@ -1328,7 +1325,7 @@ test('saved and discarded floor layouts across two staff contexts', async ({ pag
     await observer.clock.fastForward(30_001);
     await observer.getByRole('button', { name: 'Save Layout' }).click();
     await expect(observer.getByText('The Saved Layout Changed.', { exact: false })).toBeVisible();
-    await observer.getByRole('button', { name: 'Discard Edits' }).click();
+    await observer.getByRole('button', { name: 'Discard' }).click();
     await expect(observer.getByRole('button', { name: 'Table 7 Details' })).toHaveCSS('left', '40px');
     await page.reload();
     await expect(page.getByRole('button', { name: 'Table 7 Details' })).toHaveCSS('left', '40px');
@@ -1423,11 +1420,10 @@ test('tablet preview stays unpaired and a paired tablet receives a resolved floo
     await dispatcher.getByRole('button', { name: 'History', exact: true }).click();
     await expect(dispatcher.getByText(/Fixture History Unavailable/)).toBeVisible();
     await dispatcher.getByRole('button', { name: /Live Queue/ }).click();
-    await dispatcher.getByRole('button', { name: 'Claim', exact: true }).click();
     historyDown = false;
     await dispatcher.getByRole('button', { name: 'On My Way', exact: true }).click();
     const resolve = async () => {
-      await dispatcher.getByRole('button', { name: 'Mark Resolved', exact: true }).click();
+      await dispatcher.getByRole('button', { name: 'Resolve With Note', exact: true }).click();
       await dispatcher.getByRole('button', { name: 'Issue Resolved', exact: true }).click();
       await dispatcher.getByRole('dialog').getByRole('button', { name: 'Resolve', exact: true }).click();
       await expect.poll(() => floorStatus).toBe('resolved');
@@ -1435,9 +1431,9 @@ test('tablet preview stays unpaired and a paired tablet receives a resolved floo
     await resolve();
     await dispatcher.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => floorStatus).toBe('pending');
-    await dispatcher.getByRole('button', { name: 'Claim', exact: true }).click();
     await dispatcher.getByRole('button', { name: 'On My Way', exact: true }).click();
-    await resolve();
+    await dispatcher.getByRole('button', { name: 'Clear Floor Call', exact: true }).click();
+    await expect.poll(() => floorStatus).toBe('resolved');
   } finally {
     await dispatchContext.close();
   }
@@ -1517,7 +1513,7 @@ test('floor staff review scoped cash, bulk, rotation and move requests before co
   const slots = ['Ash', 'Sam'].map((name, i) => ({ table_id: 't' + (i + 1), table_number: i + 1, dealer_id: 'd' + i, rotation_id: 'r' + i, dealer_name: name }));
   await serve('**/api/commander/dealers/push-string*', { string_slots: slots, on_deck: [{ id: 'incoming', name: 'Jo' }], on_break: [] }, { rotated_count: 2 });
   await page.goto('/commander/dealer-rotation');
-  await page.getByRole('button', { name: 'Advance Entire String', exact: true }).click();
+  await page.getByRole('button', { name: 'Push String', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('Ash Goes To Table 2');
   await expect(page.getByRole('dialog')).toContainText('Sam Goes To Break');
   // The shared confirmation is a SatinDialog (2026-12-11): the sheet owns the
@@ -1590,7 +1586,7 @@ test('table context reaches the assignment, paired tablet and cash preview and e
   await expect(page.getByText('Table 9', { exact: true })).toBeVisible();
 
   await page.goto('/commander/dealer-rotation');
-  await expect(page.getByRole('button', { name: 'Advance Entire String' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Push String', exact: true })).toBeDisabled();
   await expect(page.getByText('Open a game to add its table to the rotation.')).toBeVisible();
 });
 
@@ -2713,7 +2709,7 @@ test('record-only staff resolution and removal actions keep their semantic mater
   await fixture('incidents', { incidents: [{ id: 'fixture-ruling', description: 'Fixture ruling', resolved: false, created_at }] });
   const buttons = [
     { path: 'announcements', opener: 'Remove Announcement', action: 'Remove', expected: /^linear-gradient\(rgb\(194, 85, 100\)/ },
-    { path: 'floor-calls', opener: 'Resolve', action: 'Resolve', expected: /^linear-gradient\(rgb\(100, 159, 245\)/ },
+    { path: 'floor-calls', opener: 'Resolve With Note', action: 'Resolve', expected: /^linear-gradient\(rgb\(100, 159, 245\)/ },
     { path: 'incidents', opener: /Fixture ruling/, action: 'Mark As Resolved', expected: /^linear-gradient\(rgb\(100, 159, 245\)/ },
   ];
   for (const { path, opener, action, expected } of buttons) {

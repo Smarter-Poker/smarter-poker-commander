@@ -36,6 +36,7 @@ import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCo
 import useWakeLock from '../../src/hooks/useWakeLock';
 import { KioskAction, KioskIcon } from '../../src/components/commander/kiosk/KioskChrome';
 const KioskAccountPanel = dynamic(() => import('../../src/components/commander/kiosk/KioskAccountPanel'), { ssr: false });
+const GlobalFloorCallOverlay = dynamic(() => import('../../src/components/commander/shared/GlobalFloorCallOverlay'), { ssr: false });
 import useClubBranding from '../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -2317,6 +2318,8 @@ export default function MembershipKiosk() {
           <p>Powered By Smarter.Poker</p>
         </footer>
       </div>
+
+      {venueId && <GlobalFloorCallOverlay venueId={venueId} canClear={false} />}
 
       {/* TOAST */}
       {toast && (
