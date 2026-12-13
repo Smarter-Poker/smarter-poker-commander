@@ -2,10 +2,15 @@
  * Automated Venue Qualification Sync API
  * POST /api/commander/freerolls/[id]/sync
  *
- * Syncs live venue player stats, high-hand winners, or new/VIP members into
- * commander_freeroll_qualifications according to the freeroll's configured
- * qualification_type, points formula, tiered starting stacks, and max_qualifiers.
- * Never overwrites existing manually_added staff approvals.
+ * Syncs live venue sessions, player stats, tournament entries, high-hand winners,
+ * or new/VIP members into commander_freeroll_qualifications with:
+ *  - Fail-closed self-exclusion filtering via getExcludedPlayerIdsForVenue
+ *  - Sister-venue pooling (bounded to max 20 integer venue IDs)
+ *  - Windowed cash session aggregation with off-peak multiplier, table eligibility
+ *    filtering, and anti-stalling audit flagging (with player_stats fallback)
+ *  - Tournament points via Dr. Neau field-scaled / fixed finish + bounties
+ *  - Consolation drawing raffle tickets for non-qualifiers
+ *  - Full preservation of existing manually_added staff overrides
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
@@ -15,10 +20,20 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import {
+  getExcludedPlayerIdsForVenue,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../../src/lib/commander/selfExclusionGuard';
+import {
   normalizeFreerollSettings,
   calculateCashHoursPoints,
+  calculateTournamentPoints,
   evaluateQualification,
 } from '../../../../src/lib/commander/freerollTemplates';
+import {
+  isWithinOffPeakWindow,
+  detectAntiStallingFlag,
+  computeConsolationTickets,
+} from '../../../../src/lib/commander/freerollOperations';
 import { PLAYER_STATS_COLUMNS } from '../../../../src/lib/commander/rewardPointsRetirement';
 
 let _supabase = null;
@@ -31,12 +46,67 @@ function getSupabase() {
   return _supabase;
 }
 
+function sendError(res, status, code, message) {
+  return res.status(status).json({
+    success: false,
+    error: { code, message },
+  });
+}
+
+function resolveTargetVenueIds(primaryVenueId, settings) {
+  const baseId = parseInt(primaryVenueId, 10);
+  const ids = new Set(Number.isInteger(baseId) && baseId > 0 ? [baseId] : []);
+  if (settings.sister_venues?.enabled && Array.isArray(settings.sister_venues.venue_ids)) {
+    for (const raw of settings.sister_venues.venue_ids) {
+      const n = parseInt(raw, 10);
+      if (Number.isInteger(n) && n > 0) ids.add(n);
+      if (ids.size >= 20) break;
+    }
+  }
+  return Array.from(ids);
+}
+
+function sessionDurationMinutes(session) {
+  const explicit = Number(session.total_time_minutes);
+  if (Number.isFinite(explicit) && explicit > 0) return explicit;
+  if (session.check_in_at && session.check_out_at) {
+    const diffMs = new Date(session.check_out_at).getTime() - new Date(session.check_in_at).getTime();
+    if (Number.isFinite(diffMs) && diffMs > 0) return diffMs / 60000;
+  }
+  return 0;
+}
+
+function inferStakeTier(session) {
+  const raw = String(session.metadata?.stakes || '').toLowerCase();
+  if (/5\/10|10\/20|10\/25|25\/50/.test(raw)) return 'high';
+  if (/2\/5|3\/5|5\/5/.test(raw)) return 'mid';
+  return 'low';
+}
+
+async function fetchProfileNames(supabase, playerIds) {
+  const nameById = new Map();
+  const unique = Array.from(new Set(playerIds.filter(Boolean)));
+  const chunkSize = 200;
+  for (let i = 0; i < unique.length; i += chunkSize) {
+    const slice = unique.slice(i, i + chunkSize);
+    const { data: profiles, error: profilesErr } = await supabase
+      .from('profiles')
+      .select('id, display_name, full_name, username')
+      .in('id', slice);
+    if (profilesErr) throw profilesErr;
+    for (const p of profiles || []) {
+      nameById.set(p.id, p.display_name || p.full_name || p.username || 'Club Player');
+    }
+  }
+  return nameById;
+}
+
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
     if (!applyRateLimit(req, res, LIMITS.write)) return;
     if (req.method !== 'POST') {
-      return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'POST allowed' } });
+      return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'POST allowed');
     }
 
     const guard = await guardStaff(req, res);
@@ -45,7 +115,7 @@ export default async function handler(req, res) {
 
     const freerollId = req.query.id;
     if (!freerollId) {
-      return res.status(400).json({ success: false, error: { code: 'MISSING_ID', message: 'Freeroll ID Required' } });
+      return sendError(res, 400, 'MISSING_ID', 'Freeroll ID Required');
     }
 
     const supabase = getSupabase();
@@ -57,87 +127,290 @@ export default async function handler(req, res) {
 
     if (frErr) throw frErr;
     if (!freeroll) {
-      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Freeroll Not Found' } });
+      return sendError(res, 404, 'NOT_FOUND', 'Freeroll Not Found');
     }
     if (denyCrossVenue(res, guard, freeroll, 'Freeroll')) return;
 
     const settings = normalizeFreerollSettings(freeroll.settings);
     const venueId = freeroll.venue_id;
+    const targetVenueIds = resolveTargetVenueIds(venueId, settings);
     const qType = freeroll.qualification_type || 'cash_hours';
 
-    // Load existing qualifications so manually approved staff entries are never lost.
-    const { data: existingRows, error: exErr } = await supabase
-      .from('commander_freeroll_qualifications')
-      .select('id, player_id, manually_added, is_qualified')
-      .eq('freeroll_id', freerollId)
-      .limit(1000);
-    if (exErr) throw exErr;
+    // Fail-closed self-exclusion lookup before syncing any player into the freeroll.
+    let excludedSet;
+    try {
+      const excludedIds = await getExcludedPlayerIdsForVenue(supabase, venueId);
+      excludedSet = new Set(excludedIds.map((id) => String(id)));
+    } catch (exErr) {
+      console.warn('[freerolls/sync] self-exclusion lookup unavailable:', exErr?.message || exErr);
+      return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', EXCLUSION_CHECK_UNAVAILABLE_MESSAGE);
+    }
 
+    // Load existing qualifications so manually approved staff entries are never lost.
     const existingByPlayer = new Map();
-    for (const r of existingRows || []) {
-      if (r.player_id) existingByPlayer.set(r.player_id, r);
+    const existingPageSize = 500;
+    for (let from = 0; ; from += existingPageSize) {
+      const { data: existingRows, error: exErr } = await supabase
+        .from('commander_freeroll_qualifications')
+        .select('id, player_id, manually_added, is_qualified')
+        .eq('freeroll_id', freerollId)
+        .range(from, from + existingPageSize - 1);
+      if (exErr) throw exErr;
+      const list = existingRows || [];
+      for (const r of list) {
+        if (r.player_id) existingByPlayer.set(r.player_id, r);
+      }
+      if (list.length < existingPageSize) break;
     }
 
     // Gather candidate players from venue data sources based on qualification_type.
-    const candidates = new Map(); // player_id -> { player_id, player_name, hours_logged, points_earned, custom_value, is_vip }
+    const candidates = new Map();
 
     if (['cash_hours', 'tournament_points', 'hybrid', 'vip_tier', 'open'].includes(qType)) {
-      const { data: statsRows, error: statsErr } = await supabase
-        .from('commander_player_stats')
-        .select(PLAYER_STATS_COLUMNS)
-        .eq('venue_id', venueId)
-        .limit(500);
-      if (statsErr) throw statsErr;
+      const hasWindow = Boolean(freeroll.qualification_start || freeroll.qualification_end);
+      let usedWindowSessions = false;
 
-      const playerIds = (statsRows || []).map((s) => s.player_id).filter(Boolean);
-      const nameById = new Map();
-      if (playerIds.length) {
-        const { data: profiles, error: profilesErr } = await supabase
-          .from('profiles')
-          .select('id, display_name, full_name, username')
-          .in('id', playerIds.slice(0, 500));
-        if (profilesErr) throw profilesErr;
-        for (const p of profiles || []) {
-          nameById.set(p.id, p.display_name || p.full_name || p.username || 'Club Player');
+      if (hasWindow) {
+        const sessions = [];
+        const sessPageSize = 500;
+        for (let from = 0; from < 5000; from += sessPageSize) {
+          let sessQuery = supabase
+            .from('commander_player_sessions')
+            .select('id, venue_id, player_id, player_name, check_in_at, check_out_at, total_time_minutes, metadata')
+            .in('venue_id', targetVenueIds)
+            .range(from, from + sessPageSize - 1);
+
+          if (freeroll.qualification_start) {
+            sessQuery = sessQuery.gte('check_in_at', freeroll.qualification_start);
+          }
+          if (freeroll.qualification_end) {
+            sessQuery = sessQuery.lte('check_in_at', freeroll.qualification_end);
+          }
+
+          const { data: sessPage, error: sessErr } = await sessQuery;
+          if (sessErr) throw sessErr;
+          const list = sessPage || [];
+          sessions.push(...list);
+          if (list.length < sessPageSize) break;
+        }
+
+        if (sessions.length > 0) {
+          usedWindowSessions = true;
+          const excludedTables = new Set(
+            (settings.table_eligibility?.excluded_table_numbers || [])
+              .map((n) => Number(n))
+              .filter(Number.isFinite)
+          );
+          const excludePrivate = Boolean(settings.table_eligibility?.exclude_private_games);
+          const byPlayer = new Map();
+
+          for (const s of sessions) {
+            if (!s.player_id) continue;
+            const tblNum = s.metadata?.table_number;
+            if (tblNum !== undefined && tblNum !== null && excludedTables.has(Number(tblNum))) {
+              continue;
+            }
+            if (excludePrivate && s.metadata?.is_private) continue;
+
+            const bucket = byPlayer.get(s.player_id) || {
+              player_id: s.player_id,
+              player_name: s.player_name || null,
+              sessions: [],
+              totalMinutes: 0,
+              offPeakMinutes: 0,
+              stakePoints: 0,
+            };
+            const mins = sessionDurationMinutes(s);
+            const isOffPeak = isWithinOffPeakWindow(s.check_in_at, settings.off_peak_schedule);
+            bucket.sessions.push({
+              total_time_minutes: mins,
+              total_paused_minutes: Number(s.metadata?.total_paused_minutes) || 0,
+            });
+            bucket.totalMinutes += mins;
+            if (isOffPeak) bucket.offPeakMinutes += mins;
+            if (!bucket.player_name && s.player_name) bucket.player_name = s.player_name;
+
+            bucket.stakePoints += calculateCashHoursPoints({
+              hours: mins / 60,
+              offPeakHours: isOffPeak ? mins / 60 : 0,
+              stakeTier: inferStakeTier(s),
+              offPeakMultiplier: settings.off_peak_multiplier || 1,
+              config: settings.points_config,
+            });
+            byPlayer.set(s.player_id, bucket);
+          }
+
+          const nameById = await fetchProfileNames(supabase, Array.from(byPlayer.keys()));
+
+          for (const b of byPlayer.values()) {
+            const hrs = Math.round((b.totalMinutes / 60) * 10) / 10;
+            const auditFlag = settings.registration_rules?.anti_stalling_rule === false
+              ? null
+              : detectAntiStallingFlag(b.sessions);
+
+            candidates.set(b.player_id, {
+              player_id: b.player_id,
+              player_name: b.player_name || nameById.get(b.player_id) || 'Club Player',
+              hours_logged: hrs,
+              points_earned: b.stakePoints,
+              custom_value: null,
+              audit_flag: auditFlag,
+              is_vip: false,
+            });
+          }
         }
       }
 
-      for (const s of statsRows || []) {
-        if (!s.player_id) continue;
-        const hrs =
-          freeroll.qualification_period === 'monthly'
-            ? Number(s.hours_this_month ?? s.total_hours ?? 0)
-            : freeroll.qualification_period === 'season' || freeroll.qualification_period === 'quarterly'
-              ? Number(s.hours_this_year ?? s.total_hours ?? 0)
-              : Number(s.hours_this_month ?? s.total_hours ?? 0);
+      if (!usedWindowSessions) {
+        const { data: statsRows, error: statsErr } = await supabase
+          .from('commander_player_stats')
+          .select(PLAYER_STATS_COLUMNS)
+          .in('venue_id', targetVenueIds)
+          .limit(500);
+        if (statsErr) throw statsErr;
 
-        const cashPts = calculateCashHoursPoints({
-          hours: hrs,
-          offPeakMultiplier: settings.off_peak_multiplier || 1,
-          config: settings.points_config,
-        });
-        const mttPts =
-          (Number(s.tournaments_played) || 0) * Number(settings.points_config?.attendance_points ?? 10) +
-          (Number(s.tournament_cashes) || 0) * Number(settings.points_config?.itm_bonus_points ?? 15) +
-          (Number(s.tournament_wins) || 0) * Number(settings.points_config?.podium_bonus?.[0] ?? 50);
+        const playerIds = (statsRows || []).map((s) => s.player_id).filter(Boolean);
+        const nameById = await fetchProfileNames(supabase, playerIds);
 
-        const totalPoints =
-          settings.points_config?.formula === 'cash_hours_weighted'
-            ? cashPts
-            : settings.points_config?.formula === 'fixed_finish' || settings.points_config?.formula === 'field_scaled_sqrt'
-              ? mttPts + cashPts
+        for (const s of statsRows || []) {
+          if (!s.player_id) continue;
+          if (qType === 'vip_tier' && !s.is_vip) continue;
+
+          const hrs =
+            freeroll.qualification_period === 'monthly'
+              ? Number(s.hours_this_month ?? s.total_hours ?? 0)
+              : freeroll.qualification_period === 'season' || freeroll.qualification_period === 'quarterly'
+                ? Number(s.hours_this_year ?? s.total_hours ?? 0)
+                : Number(s.hours_this_month ?? s.total_hours ?? 0);
+
+          const cashPts = calculateCashHoursPoints({
+            hours: hrs,
+            offPeakMultiplier: settings.off_peak_multiplier || 1,
+            config: settings.points_config,
+          });
+          const mttPts =
+            (Number(s.tournaments_played) || 0) * Number(settings.points_config?.attendance_points ?? 10) +
+            (Number(s.tournament_cashes) || 0) * Number(settings.points_config?.itm_bonus_points ?? 15) +
+            (Number(s.tournament_wins) || 0) * Number(settings.points_config?.podium_bonus?.[0] ?? 50);
+
+          const totalPoints =
+            settings.points_config?.formula === 'cash_hours_weighted'
+              ? cashPts
               : cashPts + mttPts;
 
-        if (qType === 'vip_tier' && !s.is_vip) continue;
+          const prev = candidates.get(s.player_id);
+          if (prev) {
+            prev.hours_logged = Math.round((prev.hours_logged + hrs) * 10) / 10;
+            prev.points_earned += totalPoints;
+            prev.is_vip = prev.is_vip || Boolean(s.is_vip);
+          } else {
+            candidates.set(s.player_id, {
+              player_id: s.player_id,
+              player_name: nameById.get(s.player_id) || 'Club Player',
+              hours_logged: Math.round(hrs * 10) / 10,
+              points_earned: totalPoints,
+              custom_value: qType === 'vip_tier' ? 'VIP Member' : null,
+              audit_flag: null,
+              is_vip: Boolean(s.is_vip),
+            });
+          }
+        }
+      }
+    }
 
-        candidates.set(s.player_id, {
-          player_id: s.player_id,
-          player_name: nameById.get(s.player_id) || 'Club Player',
-          hours_logged: Math.round(hrs * 10) / 10,
-          points_earned: totalPoints,
-          custom_value: qType === 'vip_tier' ? 'VIP Member' : null,
-          is_vip: Boolean(s.is_vip),
-        });
+    // For tournament_points and hybrid, compute exact tournament points from
+    // commander_tournament_entries matched with commander_tournaments in venue & window.
+    if (qType === 'tournament_points' || qType === 'hybrid') {
+      let tourneyQuery = supabase
+        .from('commander_tournaments')
+        .select('id, venue_id, buyin_amount, scheduled_start, status')
+        .in('venue_id', targetVenueIds)
+        .limit(500);
+
+      if (freeroll.qualification_start) {
+        tourneyQuery = tourneyQuery.gte('scheduled_start', freeroll.qualification_start);
+      }
+      if (freeroll.qualification_end) {
+        tourneyQuery = tourneyQuery.lte('scheduled_start', freeroll.qualification_end);
+      }
+
+      const { data: tournaments, error: tErr } = await tourneyQuery;
+      if (tErr) throw tErr;
+
+      const tourneyById = new Map();
+      for (const t of tournaments || []) {
+        tourneyById.set(t.id, t);
+      }
+      const tourneyIds = Array.from(tourneyById.keys());
+
+      if (tourneyIds.length > 0) {
+        const entries = [];
+        const entryPageSize = 500;
+        for (let from = 0; from < 5000; from += entryPageSize) {
+          const { data: ePage, error: eErr } = await supabase
+            .from('commander_tournament_entries')
+            .select('id, tournament_id, player_id, player_name, finish_position, payout_amount, bounties_collected, status')
+            .in('tournament_id', tourneyIds)
+            .range(from, from + entryPageSize - 1);
+          if (eErr) throw eErr;
+          const list = ePage || [];
+          entries.push(...list);
+          if (list.length < entryPageSize) break;
+        }
+
+        const fieldSizeByTourney = new Map();
+        for (const e of entries) {
+          fieldSizeByTourney.set(e.tournament_id, (fieldSizeByTourney.get(e.tournament_id) || 0) + 1);
+        }
+
+        const mttPointsByPlayer = new Map();
+        const mttNameByPlayer = new Map();
+        const formula =
+          settings.points_config?.formula === 'fixed_finish' ? 'fixed_finish' : 'field_scaled_sqrt';
+
+        for (const e of entries) {
+          if (!e.player_id) continue;
+          const t = tourneyById.get(e.tournament_id);
+          const fieldSize = Math.max(1, fieldSizeByTourney.get(e.tournament_id) || 1);
+          const finishPlace = Number(e.finish_position) > 0 ? Number(e.finish_position) : fieldSize;
+          const buyin = Number(t?.buyin_amount) || 100;
+          const pts = calculateTournamentPoints({
+            formula,
+            fieldSize,
+            finishPlace,
+            knockouts: Number(e.bounties_collected) || 0,
+            buyInMultiplier: Math.max(0.5, Math.min(4, buyin / 100)),
+            itm: Number(e.payout_amount) > 0,
+            config: settings.points_config,
+          });
+          mttPointsByPlayer.set(e.player_id, (mttPointsByPlayer.get(e.player_id) || 0) + pts);
+          if (e.player_name) mttNameByPlayer.set(e.player_id, e.player_name);
+        }
+
+        const missingNameIds = Array.from(mttPointsByPlayer.keys()).filter(
+          (id) => !candidates.has(id) && !mttNameByPlayer.has(id)
+        );
+        const fetchedNames = missingNameIds.length ? await fetchProfileNames(supabase, missingNameIds) : new Map();
+
+        for (const [playerId, mttPts] of mttPointsByPlayer.entries()) {
+          const existing = candidates.get(playerId);
+          if (existing) {
+            existing.points_earned =
+              settings.points_config?.formula === 'fixed_finish' || settings.points_config?.formula === 'field_scaled_sqrt'
+                ? mttPts
+                : existing.points_earned + mttPts;
+          } else {
+            candidates.set(playerId, {
+              player_id: playerId,
+              player_name: mttNameByPlayer.get(playerId) || fetchedNames.get(playerId) || 'Club Player',
+              hours_logged: 0,
+              points_earned: mttPts,
+              custom_value: null,
+              audit_flag: null,
+              is_vip: false,
+            });
+          }
+        }
       }
     }
 
@@ -147,7 +420,7 @@ export default async function handler(req, res) {
       const { data: members, error: membersErr } = await supabase
         .from('commander_members')
         .select('id, user_id, first_name, last_name, created_at, membership_tier')
-        .eq('venue_id', venueId)
+        .in('venue_id', targetVenueIds)
         .gte('created_at', cutoffIso)
         .limit(500);
       if (membersErr) throw membersErr;
@@ -160,19 +433,29 @@ export default async function handler(req, res) {
           player_name: name,
           hours_logged: 0,
           points_earned: 0,
-          custom_value: `Joined ${String(m.created_at || '').slice(0, 10)}`,
+          custom_value: 'New Member',
+          audit_flag: null,
           is_qualified: true,
         });
       }
     }
 
     if (qType === 'high_hand') {
-      const { data: hands, error: handsErr } = await supabase
+      let handsQuery = supabase
         .from('commander_high_hands')
         .select('player_id, player_name, hand_rank, created_at')
-        .eq('venue_id', venueId)
+        .in('venue_id', targetVenueIds)
         .order('created_at', { ascending: false })
         .limit(500);
+
+      if (freeroll.qualification_start) {
+        handsQuery = handsQuery.gte('created_at', freeroll.qualification_start);
+      }
+      if (freeroll.qualification_end) {
+        handsQuery = handsQuery.lte('created_at', freeroll.qualification_end);
+      }
+
+      const { data: hands, error: handsErr } = await handsQuery;
       if (handsErr) throw handsErr;
 
       const hitMap = new Map();
@@ -195,12 +478,24 @@ export default async function handler(req, res) {
           hours_logged: 0,
           points_earned: item.hits,
           custom_value: `${item.hits} High-Hand Hit${item.hits === 1 ? '' : 's'} (${item.lastHand})`,
+          audit_flag: null,
         });
       }
     }
 
+    // Filter out self-excluded / banned players (fail-closed) before ranking or upserting.
+    let excludedBlockedCount = 0;
+    const eligibleCandidates = [];
+    for (const c of candidates.values()) {
+      if (c.player_id && excludedSet.has(String(c.player_id))) {
+        excludedBlockedCount += 1;
+        continue;
+      }
+      eligibleCandidates.push(c);
+    }
+
     // Sort candidates by primary metric to assign leaderboard ranks (seat_priority) & Top-N / max_qualifiers cutoffs.
-    const sorted = [...candidates.values()].sort((a, b) => {
+    const sorted = eligibleCandidates.sort((a, b) => {
       if (qType === 'tournament_points' || qType === 'high_hand') {
         return (b.points_earned || 0) - (a.points_earned || 0) || (b.hours_logged || 0) - (a.hours_logged || 0);
       }
@@ -233,6 +528,11 @@ export default async function handler(req, res) {
         qualifiedSlots += 1;
       }
 
+      const raffleTickets =
+        !evalResult.isQualified && settings.consolation_drawing?.enabled
+          ? computeConsolationTickets(c.hours_logged, freeroll.qualification_threshold, settings.consolation_drawing)
+          : 0;
+
       upserts.push({
         freeroll_id: freerollId,
         player_id: c.player_id,
@@ -248,6 +548,8 @@ export default async function handler(req, res) {
         is_qualified: evalResult.isQualified,
         qualified_at: evalResult.isQualified ? nowIso : null,
         manually_added: preserveManual,
+        raffle_tickets: raffleTickets,
+        audit_flag: c.audit_flag || null,
         updated_at: nowIso,
       });
     }
@@ -261,6 +563,7 @@ export default async function handler(req, res) {
 
     const qualifiedCount = upserts.filter((u) => u.is_qualified && !u.is_alternate).length;
     const alternateCount = upserts.filter((u) => u.is_alternate).length;
+    const flaggedCount = upserts.filter((u) => Boolean(u.audit_flag)).length;
 
     return res.status(200).json({
       success: true,
@@ -268,6 +571,8 @@ export default async function handler(req, res) {
         synced_count: upserts.length,
         qualified_count: qualifiedCount,
         alternate_count: alternateCount,
+        excluded_blocked_count: excludedBlockedCount,
+        flagged_count: flaggedCount,
       },
     });
   } catch (err) {
@@ -277,6 +582,6 @@ export default async function handler(req, res) {
       console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr);
     }
     console.warn('[freerolls/sync] error:', err);
-    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    if (!res.headersSent) return sendError(res, 500, 'SERVER_ERROR', 'Internal Server Error');
   }
 }

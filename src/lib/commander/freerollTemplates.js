@@ -216,6 +216,19 @@ export const NO_SHOW_POLICIES = [
   { value: 'hold_level_1', label: 'Hold Through End Of Level 1, Then Release' },
 ];
 
+export const DOUBLE_QUALIFIER_POLICIES = [
+  { value: 'bonus_chips', label: 'Convert Extra Seat Into Bonus Starting Chips' },
+  { value: 'defer_next', label: 'Defer Extra Seat To Next Series Freeroll' },
+  { value: 'club_voucher', label: 'Issue Club Tournament Voucher' },
+  { value: 'single_seat_only', label: 'Single Seat Only (No Stack/Deferral)' },
+];
+
+export const MULTI_FLIGHT_MODES = [
+  { value: 'single_day', label: 'Single-Day Event' },
+  { value: 'best_stack_forward', label: 'Multi-Flight (Best Stack Forward To Day 2)' },
+  { value: 'multi_bag_bonus', label: 'Multi-Flight (Multi-Bag Bonus + Best Stack)' },
+];
+
 export function buildDefaultFreerollSettings(overrides = {}) {
   const base = {
     funding_source: 'promo_fund',
@@ -303,6 +316,62 @@ export function buildDefaultFreerollSettings(overrides = {}) {
       non_transferable: true,
       must_be_present: true,
       anti_stalling_rule: true,
+    },
+    sponsor: {
+      enabled: false,
+      name: '',
+      logo_url: '',
+      tagline: '',
+      contribution_amount: 0,
+    },
+    double_qualifier_policy: 'bonus_chips',
+    double_qualifier_bonus_chips: 5000,
+    double_qualifier_voucher_value: 0,
+    consolation_drawing: {
+      enabled: false,
+      hours_per_ticket: 2,
+      max_tickets: 10,
+      seats_awarded: 2,
+    },
+    hour_rollover: {
+      enabled: false,
+      percent: 25,
+      max_hours_cap: 10,
+    },
+    multi_flight: {
+      mode: 'single_day',
+      flights_count: 1,
+      multi_bag_bonus_amount: 0,
+      day2_date: '',
+    },
+    sister_venues: {
+      enabled: false,
+      venue_ids: [],
+    },
+    boss_bounty: {
+      enabled: false,
+      target_names: '',
+      bounty_amount: 100,
+      mystery_envelopes: false,
+    },
+    table_eligibility: {
+      excluded_table_numbers: [],
+      exclude_private_games: true,
+      require_promo_drop: true,
+    },
+    recurring: {
+      auto_rollover: false,
+      cadence: 'weekly',
+    },
+    rsvp: {
+      enabled: true,
+      send_hours_before: 24,
+      seats_per_table: 9,
+      bubble_nudge_hours: 3,
+    },
+    tax_reporting: {
+      flag_1099_threshold: 600,
+      flag_w2g_threshold: 5000,
     },
     linked_tournament_id: null,
   };

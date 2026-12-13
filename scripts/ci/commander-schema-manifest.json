@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 124,
+  "tableCount": 126,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -508,9 +508,14 @@
       "registered_at": "string"
     },
     "commander_freeroll_qualifications": {
+      "audit_flag": "string | null",
       "bonus_chips": "number | null",
       "created_at": "string | null",
       "custom_value": "string | null",
+      "dealer_addon_amount": "number",
+      "dealer_addon_paid": "boolean",
+      "double_qual_count": "number",
+      "early_bird_awarded": "boolean",
       "freeroll_id": "string | null",
       "hours_logged": "number | null",
       "id": "string",
@@ -518,22 +523,64 @@
       "is_qualified": "boolean | null",
       "manually_added": "boolean | null",
       "notes": "string | null",
+      "override_reason": "string | null",
       "player_id": "string | null",
       "player_name": "string | null",
       "points_earned": "number | null",
+      "points_redeemed": "number",
+      "points_refunded": "boolean",
       "qualified_at": "string | null",
+      "raffle_tickets": "number",
+      "rsvp_at": "string | null",
+      "rsvp_status": "string",
+      "seat_draw_seat": "number | null",
+      "seat_draw_table": "number | null",
       "seat_priority": "number | null",
+      "seeded_entry_id": "string | null",
       "starting_chips": "number | null",
       "tier_label": "string | null",
       "updated_at": "string | null"
+    },
+    "commander_freeroll_snapshots": {
+      "alternate_count": "number",
+      "created_at": "string",
+      "freeroll_id": "string",
+      "frozen_by": "string | null",
+      "frozen_by_name": "string | null",
+      "id": "string",
+      "qualified_count": "number",
+      "reason": "string | null",
+      "roster_snapshot": "Json",
+      "rules_snapshot": "Json",
+      "total_tracked": "number",
+      "venue_id": "number"
+    },
+    "commander_freeroll_templates": {
+      "badge": "string | null",
+      "created_at": "string",
+      "created_by": "string | null",
+      "defaults": "Json",
+      "id": "string",
+      "max_qualifiers": "number | null",
+      "name": "string",
+      "prize_pool": "number | null",
+      "qualification_period": "string",
+      "qualification_threshold": "number | null",
+      "qualification_type": "string",
+      "tagline": "string | null",
+      "updated_at": "string",
+      "venue_id": "number"
     },
     "commander_freerolls": {
       "created_at": "string | null",
       "created_by": "string | null",
       "description": "string | null",
+      "frozen_at": "string | null",
       "id": "string",
+      "is_public": "boolean",
       "max_qualifiers": "number | null",
       "name": "string",
+      "parent_series_id": "string | null",
       "prize_description": "string | null",
       "prize_pool": "number | null",
       "qualification_end": "string | null",
@@ -544,6 +591,7 @@
       "qualification_start": "string | null",
       "qualification_threshold": "number | null",
       "qualification_type": "string",
+      "rsvp_sent_at": "string | null",
       "scheduled_date": "string | null",
       "settings": "Json",
       "status": "string | null",
@@ -2829,6 +2877,16 @@
       ],
       "sourceMigration": "20261210235510_commander_freeroll_attendance.sql"
     },
+    "commander_freeroll_redeem_points": {
+      "params": [
+        "p_cost",
+        "p_freeroll_id",
+        "p_mode",
+        "p_qualification_id",
+        "p_venue_id"
+      ],
+      "sourceMigration": "20261213210000_commander_freerolls_phase2_suite.sql"
+    },
     "commander_member_cashier_history": {
       "params": [
         "p_venue",
@@ -3080,6 +3138,20 @@
         "p_venue"
       ],
       "sourceMigration": "20261213104001_commander_waitlist_open_game.sql"
+    },
+    "commander_waitlist_reorder": {
+      "params": [
+        "p_actor",
+        "p_direction",
+        "p_entry",
+        "p_expected",
+        "p_reason",
+        "p_request",
+        "p_stakes",
+        "p_type",
+        "p_venue"
+      ],
+      "sourceMigration": "20261213110100_commander_waitlist_reorder.sql"
     },
     "complete_stripe_webhook_event": {
       "params": [
@@ -3349,21 +3421,7 @@
         "p_user_id",
         "p_pin_hash"
       ]
-    },
-    "commander_waitlist_reorder": {
-      "params": [
-        "p_actor",
-        "p_direction",
-        "p_entry",
-        "p_expected",
-        "p_reason",
-        "p_request",
-        "p_stakes",
-        "p_type",
-        "p_venue"
-      ],
-      "sourceMigration": "20261213110100_commander_waitlist_reorder.sql"
     }
   },
-  "rpcCount": 89
+  "rpcCount": 90
 }

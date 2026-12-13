@@ -26,6 +26,8 @@ function getSupabase() {
   return _supabase;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function getVenueIdFromStaff(staff) {
   if (!staff || staff === true) return null;
   return staff.venue_id === undefined || staff.venue_id === null ? null : parseInt(staff.venue_id, 10);
@@ -108,7 +110,7 @@ async function listFreerolls(req, res, staff) {
       for (let from = 0; ; from += pageSize) {
         const { data: quals, error: qualErr } = await getSupabase()
           .from('commander_freeroll_qualifications')
-          .select('freeroll_id, is_qualified, is_alternate, attendance:commander_freeroll_attendance(registered_at,checked_in_at)')
+          .select('freeroll_id, is_qualified, is_alternate, rsvp_status, seeded_entry_id, audit_flag, dealer_addon_paid, dealer_addon_amount, attendance:commander_freeroll_attendance(registered_at,checked_in_at)')
           .in('freeroll_id', freerollIds)
           .range(from, from + pageSize - 1);
         if (qualErr) throw qualErr;
@@ -119,10 +121,20 @@ async function listFreerolls(req, res, staff) {
             registered: 0,
             checked_in: 0,
             alternates: 0,
+            rsvp_confirmed: 0,
+            seeded: 0,
+            flagged: 0,
+            addon_collected: 0,
           });
           counts.total += 1;
           if (row.is_qualified) counts.qualified += 1;
           if (row.is_alternate) counts.alternates += 1;
+          if (row.rsvp_status === 'confirmed') counts.rsvp_confirmed += 1;
+          if (row.seeded_entry_id) counts.seeded += 1;
+          if (row.audit_flag) counts.flagged += 1;
+          if (row.dealer_addon_paid) {
+            counts.addon_collected += Number(row.dealer_addon_amount) || 0;
+          }
           const att = Array.isArray(row.attendance) ? row.attendance[0] : row.attendance;
           if (att?.registered_at) counts.registered += 1;
           if (att?.checked_in_at) counts.checked_in += 1;
@@ -139,6 +151,10 @@ async function listFreerolls(req, res, staff) {
       registered_count: qualCounts[fr.id]?.registered || 0,
       checked_in_count: qualCounts[fr.id]?.checked_in || 0,
       alternate_count: qualCounts[fr.id]?.alternates || 0,
+      rsvp_confirmed_count: qualCounts[fr.id]?.rsvp_confirmed || 0,
+      seeded_count: qualCounts[fr.id]?.seeded || 0,
+      flagged_count: qualCounts[fr.id]?.flagged || 0,
+      addon_collected: Math.round((qualCounts[fr.id]?.addon_collected || 0) * 100) / 100,
     }));
 
     return res.status(200).json({
@@ -173,6 +189,8 @@ async function createFreeroll(req, res, guard) {
     prize_description,
     max_qualifiers,
     status,
+    is_public,
+    parent_series_id,
     settings,
   } = req.body || {};
 
@@ -231,6 +249,8 @@ async function createFreeroll(req, res, guard) {
         prize_description: prize_description || null,
         max_qualifiers: max_qualifiers ? parseInt(max_qualifiers, 10) : null,
         status: status || 'upcoming',
+        is_public: Boolean(is_public),
+        parent_series_id: parent_series_id || null,
         settings: normalizedSettings,
         created_by: guard.id || null,
       })
@@ -290,6 +310,11 @@ export function freerollFieldError(b) {
       if (JSON.stringify(b.settings).length > 24000) return 'Freeroll Settings Payload Is Too Large';
     } catch {
       return 'Freeroll Settings Must Be Serializable';
+    }
+  }
+  if (b.parent_series_id !== undefined && b.parent_series_id !== null && b.parent_series_id !== '') {
+    if (typeof b.parent_series_id !== 'string' || !UUID_RE.test(b.parent_series_id)) {
+      return 'Parent Series ID Must Be A Valid UUID';
     }
   }
   const bounded = (v, max) =>
