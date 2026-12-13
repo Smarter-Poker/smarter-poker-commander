@@ -136,7 +136,7 @@ function ThermalPaperPreview({ templateId, venueName }) {
     );
   }
 
-  // Default: Classic Casino (Boxed) — Potawatomi / Wynn style
+  // Default: Classic Casino (Boxed) - Potawatomi / Wynn style
   return (
     <div
       className="rounded-lg border border-[#CBD5E1] bg-white text-black px-3.5 py-3 shadow-inner text-[11px] leading-snug select-none"

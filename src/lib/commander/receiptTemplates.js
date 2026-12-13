@@ -688,7 +688,7 @@ ${verifyHtml}
 </div>`;
   }
 
-  // Default: Classic Casino (Boxed) — Potawatomi / Wynn style
+  // Default: Classic Casino (Boxed) - Potawatomi / Wynn style
   const seatOrAltHtml = f.isAlternate
     ? `<div class="alt-band"><span>${escapeHtml(L.alternate)}</span><span>${escapeHtml(f.alternateNumber || '--')}</span></div>`
     : `<div class="seat-grid">
