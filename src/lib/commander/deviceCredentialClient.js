@@ -16,6 +16,7 @@ export const DEVICE_CREDENTIAL_HEADER = 'x-device-credential';
 const STORAGE_KEY = 'commander_device_credentials_v1';
 const TV_STORAGE_KEY = 'commander_tv_credential_v1';
 export const TV_CREDENTIAL_REVOKED_EVENT = 'commander:tv-credential-revoked';
+export const TV_RENEWAL_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 function slot(venueId, tableNumber) {
   if (venueId === undefined || venueId === null || venueId === '') return '';
@@ -238,6 +239,94 @@ export function clearAllTvCredentials(deviceId = null, venueId = null) {
 export function getTvCredentialHeaders(deviceId = null) {
   const entry = getTvCredential(deviceId);
   return entry?.token ? { [DEVICE_CREDENTIAL_HEADER]: entry.token } : {};
+}
+
+/**
+ * True when a stored TV credential's `expires_at` is still valid but falls
+ * within the proactive renewal window (default 30 days before expiry).
+ */
+export function shouldRenewTvCredential(expiresAt, now = Date.now(), windowMs = TV_RENEWAL_WINDOW_MS) {
+  if (!expiresAt) return false;
+  const expMs = typeof expiresAt === 'number' ? expiresAt : Date.parse(String(expiresAt));
+  if (!Number.isFinite(expMs) || expMs <= now) return false;
+  return expMs - now <= windowMs;
+}
+
+/**
+ * Silently renew a paired wall TV's credential when within the 30-day renewal
+ * window. Safe to call opportunistically from heartbeat loops; never throws.
+ * Returns `{ renewed: true, expires_at }` on rotation, or `{ renewed: false }`.
+ */
+export async function renewStoredTvCredential({
+  deviceId = null,
+  venueId = null,
+  now = Date.now(),
+  windowMs = TV_RENEWAL_WINDOW_MS,
+  fetchImpl = null,
+} = {}) {
+  if (typeof window === 'undefined') return { renewed: false };
+  const send = typeof fetchImpl === 'function' ? fetchImpl : (...args) => fetch(...args);
+
+  const tvEntry = getTvCredential(deviceId) || getTvCredential(null);
+  if (tvEntry && tvEntry.token && shouldRenewTvCredential(tvEntry.expires_at, now, windowMs)) {
+    try {
+      const res = await send('/api/commander/displays/renew-credential', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          [DEVICE_CREDENTIAL_HEADER]: tvEntry.token,
+        },
+        body: JSON.stringify({ device_id: tvEntry.device_id }),
+      });
+      if (!res?.ok) return { renewed: false, status: res?.status || 0 };
+      const json = await res.json().catch(() => null);
+      const d = json?.data || null;
+      if (json?.success && d?.device_credential && d?.device_id) {
+        setTvCredential({
+          token: d.device_credential,
+          device_id: d.device_id,
+          venue_id: d.venue_id ?? tvEntry.venue_id,
+          device_name: d.device_name || tvEntry.device_name || '',
+          expires_at: d.expires_at || null,
+        });
+        return { renewed: true, kind: 'tv', expires_at: d.expires_at || null };
+      }
+    } catch { /* non-fatal; retries on next renewal window check */ }
+    return { renewed: false };
+  }
+
+  // Fallback: Fire TV Stick paired via /tv (stored in commander_device_credentials_v1).
+  let shortVenue = venueId;
+  let shortDeviceId = deviceId;
+  if (!shortVenue) {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem('commander_paired_tv_v1') || 'null');
+      if (saved?.venue_id) shortVenue = String(saved.venue_id);
+      if (!shortDeviceId && saved?.device_id) shortDeviceId = String(saved.device_id);
+    } catch { /* ignore */ }
+  }
+  const key = slot(shortVenue, null);
+  const roomEntry = key ? readAll()[key] : null;
+  if (roomEntry && typeof roomEntry.token === 'string' && shouldRenewTvCredential(roomEntry.expires_at, now, windowMs)) {
+    try {
+      const res = await send('/api/commander/displays/renew-credential', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          [DEVICE_CREDENTIAL_HEADER]: roomEntry.token,
+        },
+        body: JSON.stringify({ device_id: shortDeviceId || undefined }),
+      });
+      if (!res?.ok) return { renewed: false, status: res?.status || 0 };
+      const json = await res.json().catch(() => null);
+      const d = json?.data || null;
+      if (json?.success && d?.device_credential) {
+        storeDeviceCredential(d.venue_id ?? shortVenue, d.device_credential, d.expires_at || null, null);
+        return { renewed: true, kind: 'kiosk', expires_at: d.expires_at || null };
+      }
+    } catch { /* non-fatal */ }
+  }
+  return { renewed: false };
 }
 
 function hasDeviceCredentialHeader(headers) {

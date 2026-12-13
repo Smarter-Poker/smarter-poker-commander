@@ -16,13 +16,17 @@ import { Tv, CheckCircle2, RefreshCw, Smartphone } from 'lucide-react';
 import SEOHead from '../src/components/seo/SEOHead';
 import { useQrImage } from '../src/lib/commander/useQrImage';
 import {
+  DEVICE_CREDENTIAL_HEADER,
   clearAllTvCredentials,
   deviceCredentialHeaders,
+  getDeviceCredential,
   getTvCredential,
   getTvCredentialHeaders,
+  setTvCredential,
   storeDeviceCredential,
 } from '../src/lib/commander/deviceCredentialClient';
-import { detectTvBrandFromUA } from '../src/lib/commander/tvPairing';
+import { detectTvBrandFromUA, tvPairChannelName } from '../src/lib/commander/tvPairing';
+import { supabase } from '../src/lib/supabase';
 import { buildScreenUrl } from '../src/hooks/useDisplayHeartbeat';
 import { apiData } from '../src/lib/commander/apiShape';
 import useWakeLock from '../src/hooks/useWakeLock';
@@ -67,6 +71,11 @@ export default function TvPairingPage() {
   const [pairedInfo, setPairedInfo] = useState(null);
   const launchedRef = useRef(false);
   const announcedCodeRef = useRef('');
+  const pollClaimRef = useRef(null);
+
+  const rawVenueParam = router.query.v ?? router.query.venue ?? router.query.venue_id;
+  const venueParamStr = Array.isArray(rawVenueParam) ? String(rawVenueParam[0] || '').trim() : String(rawVenueParam || '').trim();
+  const requestedVenueId = /^\d+$/.test(venueParamStr) && Number(venueParamStr) > 0 ? Number(venueParamStr) : null;
 
   const resetPairing = useCallback(() => {
     launchedRef.current = false;
@@ -95,11 +104,24 @@ export default function TvPairingPage() {
         const raw = localStorage.getItem(PAIRED_TV_STORAGE_KEY);
         const saved = raw ? JSON.parse(raw) : null;
         const tvCred = getTvCredential(null);
-        const resumeDeviceId = saved?.device_id || tvCred?.device_id || '';
-        const resumeVenueId = saved?.venue_id || tvCred?.venue_id || '';
-        const resumeHeaders = saved?.venue_id
-          ? deviceCredentialHeaders(saved.venue_id, null)
-          : (tvCred?.device_id ? getTvCredentialHeaders(tvCred.device_id) : {});
+        if (!tvCred && saved?.device_id && saved?.venue_id) {
+          const legacyToken = getDeviceCredential(saved.venue_id, null);
+          if (legacyToken) {
+            setTvCredential({
+              token: legacyToken,
+              device_id: saved.device_id,
+              venue_id: saved.venue_id,
+              device_name: saved.device_name || '',
+            });
+          }
+        }
+        const resumeDeviceId = tvCred?.device_id || saved?.device_id || '';
+        const resumeVenueId = tvCred?.venue_id || saved?.venue_id || '';
+        const resumeHeaders = tvCred?.token
+          ? { [DEVICE_CREDENTIAL_HEADER]: tvCred.token }
+          : (saved?.venue_id
+            ? deviceCredentialHeaders(saved.venue_id, null)
+            : (tvCred?.device_id ? getTvCredentialHeaders(tvCred.device_id) : {}));
         if (resumeDeviceId && resumeVenueId) {
           setStatus('resuming');
           const res = await fetch(
@@ -166,6 +188,13 @@ export default function TvPairingPage() {
         const data = apiData(json);
         if (data?.paired && data.device_credential && data.venue_id && data.device_id) {
           launchedRef.current = true;
+          setTvCredential({
+            token: data.device_credential,
+            device_id: data.device_id,
+            venue_id: data.venue_id,
+            device_name: data.device_name || '',
+            expires_at: data.expires_at || null,
+          });
           storeDeviceCredential(data.venue_id, data.device_credential, data.expires_at || null, null);
           try {
             localStorage.setItem(PAIRED_TV_STORAGE_KEY, JSON.stringify({
@@ -194,6 +223,7 @@ export default function TvPairingPage() {
               source: 'tv_short',
               preferred_code: pairCode,
               preferred_device_id: deviceId,
+              ...(requestedVenueId ? { venue_id: requestedVenueId } : {}),
               screen_resolution: w > 0 && h > 0 ? `${w}x${h}` : '',
               orientation: h > w ? 'portrait' : 'landscape',
               tv_label: detectTvBrandFromUA(typeof navigator !== 'undefined' ? navigator.userAgent : ''),
@@ -205,11 +235,37 @@ export default function TvPairingPage() {
       }
     };
 
+    pollClaimRef.current = pollClaim;
     pollClaim();
     const timer = setInterval(pollClaim, 3000);
     return () => {
       cancelled = true;
+      pollClaimRef.current = null;
       clearInterval(timer);
+    };
+  }, [status, pairCode, requestedVenueId]);
+
+  // 2b. Subscribe to Realtime claimed broadcast so /tv wakes up in <1s when staff pairs it.
+  useEffect(() => {
+    if (status !== 'waiting' || !pairCode || launchedRef.current) return undefined;
+    if (!supabase || typeof supabase.channel !== 'function') return undefined;
+    const chName = tvPairChannelName(pairCode);
+    if (!chName) return undefined;
+    let channel = null;
+    try {
+      channel = supabase.channel(chName);
+      channel
+        .on('broadcast', { event: 'claimed' }, () => {
+          pollClaimRef.current?.();
+        })
+        .subscribe();
+    } catch {
+      channel = null;
+    }
+    return () => {
+      if (channel && typeof supabase.removeChannel === 'function') {
+        try { supabase.removeChannel(channel); } catch { /* ignore */ }
+      }
     };
   }, [status, pairCode]);
 
@@ -270,16 +326,34 @@ export default function TvPairingPage() {
             </div>
           </div>
 
-          <div style={{
-            padding: '10px 18px',
-            borderRadius: 999,
-            background: '#0A1829',
-            border: '1px solid #445E77',
-            fontSize: 18,
-            fontWeight: 700,
-            color: '#BDD0E2',
-          }}>
-            commander.smarter.poker/tv
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            {requestedVenueId && (
+              <div
+                data-testid="tv-room-link-badge"
+                style={{
+                  padding: '10px 16px',
+                  borderRadius: 999,
+                  background: '#1054AE',
+                  border: '1px solid #445E77',
+                  fontSize: 16,
+                  fontWeight: 800,
+                  color: '#FFFFFF',
+                }}
+              >
+                Room Link Active
+              </div>
+            )}
+            <div style={{
+              padding: '10px 18px',
+              borderRadius: 999,
+              background: '#0A1829',
+              border: '1px solid #445E77',
+              fontSize: 18,
+              fontWeight: 700,
+              color: '#BDD0E2',
+            }}>
+              commander.smarter.poker/tv
+            </div>
           </div>
         </header>
 

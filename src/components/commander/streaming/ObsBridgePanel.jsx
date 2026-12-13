@@ -16,6 +16,7 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { broadcastTvSignal } from '../../../lib/commander/tvRealtime';
+import { isTvDevice } from '../../../lib/commander/tvSchedule';
 import {
   OBS_WS_DEFAULT_URL,
   OBS_OPCODE,
@@ -34,6 +35,7 @@ import {
 } from './streamOverlayUtils';
 
 const OBS_POLL_MS = 3000;
+const OBS_CONNECT_TIMEOUT_MS = 8000;
 
 export default function ObsBridgePanel({
   venueId,
@@ -67,6 +69,7 @@ export default function ObsBridgePanel({
   const [obsStatus, setObsStatus] = useState(null);
   const wsRef = useRef(null);
   const pollTimerRef = useRef(null);
+  const connectTimerRef = useRef(null);
   const obsPasswordRef = useRef(obsPassword);
   obsPasswordRef.current = obsPassword;
 
@@ -99,7 +102,7 @@ export default function ObsBridgePanel({
       .then(({ res, json }) => {
         if (ctrl.signal.aborted) return;
         if (res.ok && json?.success) {
-          const list = asArray(apiData(json).displays);
+          const list = asArray(apiData(json).displays).filter(isTvDevice);
           setDisplays(list);
           setSelectedDeviceId((prev) => {
             if (prev && list.some((d) => String(d.device_id) === String(prev))) return prev;
@@ -120,6 +123,10 @@ export default function ObsBridgePanel({
   }, [venueId]);
 
   const disconnectObs = useCallback((nextMessage = '') => {
+    if (connectTimerRef.current) {
+      clearTimeout(connectTimerRef.current);
+      connectTimerRef.current = null;
+    }
     if (pollTimerRef.current) {
       clearInterval(pollTimerRef.current);
       pollTimerRef.current = null;
@@ -156,13 +163,35 @@ export default function ObsBridgePanel({
     }
 
     disconnectObs();
-    setBridgeError('');
+    setBridgeError(wsCheck.warning || '');
     setObsConnState('connecting');
     setObsConnMessage(`Connecting To ${wsCheck.value}`);
 
     try {
       const socket = new window.WebSocket(wsCheck.value);
       wsRef.current = socket;
+
+      connectTimerRef.current = setTimeout(() => {
+        if (wsRef.current !== socket) return;
+        wsRef.current = null;
+        connectTimerRef.current = null;
+        try {
+          socket.onopen = null;
+          socket.onmessage = null;
+          socket.onerror = null;
+          socket.onclose = null;
+          socket.close();
+        } catch { /* ignore */ }
+        setObsConnState('error');
+        setObsConnMessage('OBS WebSocket Connection Timed Out After 8 Seconds. Confirm OBS Is Running And Reachable.');
+      }, OBS_CONNECT_TIMEOUT_MS);
+
+      const clearConnectTimer = () => {
+        if (connectTimerRef.current) {
+          clearTimeout(connectTimerRef.current);
+          connectTimerRef.current = null;
+        }
+      };
 
       const sendStatusPoll = () => {
         if (wsRef.current !== socket || socket.readyState !== 1) return;
@@ -184,6 +213,7 @@ export default function ObsBridgePanel({
           let authToken = '';
           if (authInfo?.challenge && authInfo?.salt) {
             if (!obsPasswordRef.current) {
+              clearConnectTimer();
               setObsConnState('error');
               setObsConnMessage('OBS Requires A WebSocket Password.');
               try { socket.close(); } catch { /* ignore */ }
@@ -192,6 +222,7 @@ export default function ObsBridgePanel({
             try {
               authToken = await computeObsV5Auth(obsPasswordRef.current, authInfo.salt, authInfo.challenge);
             } catch {
+              clearConnectTimer();
               setObsConnState('error');
               setObsConnMessage('Could Not Compute OBS Authentication Hash.');
               try { socket.close(); } catch { /* ignore */ }
@@ -204,6 +235,7 @@ export default function ObsBridgePanel({
               authentication: authToken,
             })));
           } catch {
+            clearConnectTimer();
             setObsConnState('error');
             setObsConnMessage('Failed To Send OBS Identify Handshake.');
           }
@@ -211,6 +243,7 @@ export default function ObsBridgePanel({
         }
 
         if (msg?.op === OBS_OPCODE.IDENTIFIED) {
+          clearConnectTimer();
           setObsConnState('connected');
           setObsConnMessage('Connected To OBS WebSocket v5');
           sendStatusPoll();
@@ -228,11 +261,13 @@ export default function ObsBridgePanel({
 
       socket.onerror = () => {
         if (wsRef.current !== socket) return;
+        clearConnectTimer();
         setObsConnState('error');
         setObsConnMessage('Unable To Reach Local OBS WebSocket. Confirm OBS Is Open And WebSocket Server Is Enabled.');
       };
 
       socket.onclose = (ev) => {
+        clearConnectTimer();
         if (pollTimerRef.current) {
           clearInterval(pollTimerRef.current);
           pollTimerRef.current = null;
@@ -247,6 +282,10 @@ export default function ObsBridgePanel({
         }
       };
     } catch {
+      if (connectTimerRef.current) {
+        clearTimeout(connectTimerRef.current);
+        connectTimerRef.current = null;
+      }
       setObsConnState('error');
       setObsConnMessage('Could Not Open Local OBS WebSocket Connection.');
     }
@@ -646,15 +685,23 @@ export default function ObsBridgePanel({
                 <Unplug className="w-4 h-4" />
                 Disconnect OBS
               </SatinButton>
+            ) : obsConnState === 'connecting' ? (
+              <SatinButton
+                variant="danger"
+                onClick={() => disconnectObs('OBS Connection Cancelled')}
+                className="flex-1 min-h-[44px] flex items-center justify-center gap-2 text-xs font-semibold"
+              >
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Cancel Connection
+              </SatinButton>
             ) : (
               <SatinButton
                 variant="primary"
-                disabled={obsConnState === 'connecting'}
                 onClick={handleTestObsConnection}
                 className="flex-1 min-h-[44px] flex items-center justify-center gap-2 text-xs font-semibold"
               >
-                {obsConnState === 'connecting' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plug className="w-4 h-4" />}
-                {obsConnState === 'connecting' ? 'Connecting...' : 'Test OBS Connection'}
+                <Plug className="w-4 h-4" />
+                Test OBS Connection
               </SatinButton>
             )}
             <SatinButton
