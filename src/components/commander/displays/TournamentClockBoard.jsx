@@ -64,9 +64,14 @@ export default function TournamentClockBoard({ countdown, level, status, statusD
     const syncWidth = () => frame.style.setProperty('--clock-qr-width', getComputedStyle(panel).width);
     const resize = new ResizeObserver(syncWidth);
     resize.observe(panel);
+    // WaitlistQr snaps svg.style.width and flips data-qr-grid-ready in a child effect;
+    // sync in the same microtask so the footer aligns before paint instead of a frame late.
+    const mutations = typeof MutationObserver === 'function' ? new MutationObserver(syncWidth) : null;
+    mutations?.observe(panel, { subtree: true, attributes: true, attributeFilter: ['style', 'data-qr-grid-ready'] });
     syncWidth();
     return () => {
       resize.disconnect();
+      mutations?.disconnect();
       frame.style.removeProperty('--clock-qr-width');
     };
   }, [hasQr]);
