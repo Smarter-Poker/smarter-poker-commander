@@ -10,7 +10,7 @@
  *   children    - page content
  *   renderGlobalHeader - optional renderer receiving { profileAvatar, onOpenMenu }
  */
-import { lazy, Suspense, useState, useEffect, useRef } from 'react';
+import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
 import { X, Users, Clock, Layout, Map, Bell, Trophy,
@@ -21,7 +21,8 @@ import CommanderErrorBoundary from './CommanderErrorBoundary';
 import PageHeaderSlot from './PageHeaderSlot';
 import { canAccessRoute, getTierConfig, getMinimumTier, hasFeature, NAV_ROUTE_FEATURES } from '../../../lib/commander/tierConfig';
 import { saveStaffOverride, readStaffOverride, clearStaffOverride } from '../../../lib/commander/staffOverride';
-import { canRoleAccessRoute, isSensitiveRoute, sensitiveRootFor } from '../../../lib/commander/roleAccess';
+import { canRoleAccessRoute, sensitiveRootFor } from '../../../lib/commander/roleAccess';
+import { resolveRouteGate, SECURITY_GATE_STORAGE_KEY } from '../../../lib/commander/routeGate';
 import { pinGateOutcome } from '../../../lib/commander/pinGateResponse';
 import useClubBranding from '../../../lib/commander/useClubBranding';
 import { supabase } from '../../../lib/supabase';
@@ -30,7 +31,9 @@ import CommanderEffectsProvider from './CommanderEffectsProvider';
 import PushNotificationProvider from './PushNotificationProvider';
 import useBusBridge from '../../../lib/commander/useBusBridge';
 import dynamic from 'next/dynamic';
-import { refreshStaffSession, isStaffSessionHealthy } from '../../../lib/commander/staffSession';
+import { refreshStaffSession, isStaffSessionHealthy, readAccessToken } from '../../../lib/commander/staffSession';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 // Commander-only WebP header artwork must resolve to commander.smarter.poker
 // in production even when this page is proxied through smarter.poker/commander/*.
@@ -156,12 +159,15 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
   const [override, setOverride] = useState(null);
 
   // ── PIN SECURITY GATE STATE ──
-  const [routeBlocked, setRouteBlocked] = useState(true); // Default BLOCKED until verified
+  // 'checking' on SSR + initial pre-check render hides BOTH the PIN gate modal
+  // (preventing it from flashing on every page when Security Gate is off or on
+  // non-sensitive/unlocked routes) AND page children (fail-closed).
+  const [gateStatus, setGateStatus] = useState('checking');
   const [staffLoaded, setStaffLoaded] = useState(false);
+  const [gateSyncTick, setGateSyncTick] = useState(0);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
   const [pinLoading, setPinLoading] = useState(false);
-  const [gateGranted, setGateGranted] = useState(false);
   const [pinAttempts, setPinAttempts] = useState(0);
   const [pinLockout, setPinLockout] = useState(false);
 
@@ -244,7 +250,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
     };
   }, []);
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     try {
       const stored = localStorage.getItem('commander_staff');
       if (stored) setStaff(JSON.parse(stored));
@@ -278,68 +284,114 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
     } catch (e) { console.warn('[App] Handled exception:', e); }
   }, []);
 
-  // ── ROUTE GUARD: Check if staff role can access this page ──
+  // Keep Security Gate state synchronized across browser tabs when toggled in Settings.
   useEffect(() => {
-    if (!staffLoaded) return; // Wait until localStorage read completes
+    const onStorage = (e) => {
+      if (!e || e.key === null || e.key === SECURITY_GATE_STORAGE_KEY || e.key === 'commander_staff') {
+        if (e?.key === 'commander_staff' || e?.key === null) {
+          try {
+            const stored = localStorage.getItem('commander_staff');
+            setStaff(stored ? JSON.parse(stored) : null);
+          } catch (_) { /* ignore */ }
+        }
+        setGateSyncTick((n) => n + 1);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  // ── ROUTE GUARD: Check if staff role can access this page ──
+  // Runs in useIsomorphicLayoutEffect so mount and client-side navigations
+  // settle synchronously BEFORE browser paint (zero PIN-gate flash).
+  useIsomorphicLayoutEffect(() => {
+    if (!staffLoaded) return undefined; // Wait until localStorage read completes
+    const blockRoute = () => { setGateStatus('blocked'); setPinInput(''); setPinError(''); };
     // Strip the query AND the fragment. Until 2026-12-11 only the query was
     // stripped, so '/commander/settings#x' matched no sensitive route and the
     // PIN gate never asked: any gated page opened by adding a hash.
     const path = router.asPath.split(/[?#]/)[0];
-    // Skip guard for dashboard, login, index
     if (path === '/commander/dashboard' || path === '/commander/login' || path === '/commander') {
-      setRouteBlocked(false);
-      return;
+      setGateStatus('allowed');
+      return undefined;
     }
-    // If no staff session exists, block and require PIN
     if (!staff || !staff.role) {
-      setRouteBlocked(true);
-      setPinInput('');
-      setPinError('');
-      return;
+      blockRoute();
+      return undefined;
     }
-    const role = staff.role;
-    const hasAccess = canRoleAccessRoute(role, path);
+    const hasAccess = canRoleAccessRoute(staff.role, path);
     const sensitiveRoot = sensitiveRootFor(path);
     const liveOverride = readStaffOverride(path);
     setOverride(liveOverride);
     // A role that cannot open this page on its own is only let in while a
     // manager override for this page is live; the old sessionStorage flag
     // alone let the screen open with the terminal's own (refused) session.
-    const unlockFlag = sessionStorage.getItem(`pin_unlock_${path}`)
-      || (sensitiveRoot ? sessionStorage.getItem(`pin_unlock_${sensitiveRoot}`) : null);
+    let unlockFlag = null;
+    let securityGateSetting = null;
+    try {
+      unlockFlag = sessionStorage.getItem(`pin_unlock_${path}`)
+        || (sensitiveRoot ? sessionStorage.getItem(`pin_unlock_${sensitiveRoot}`) : null);
+      securityGateSetting = localStorage.getItem(SECURITY_GATE_STORAGE_KEY);
+    } catch (_) { /* storage unavailable */ }
     const unlocked = (hasAccess || liveOverride) ? unlockFlag : null;
-    const sensitive = isSensitiveRoute(path);
 
-    // Check if security gate is enabled (defaults to ON if not set)
-    const securityGateSetting = localStorage.getItem('commander_security_gate');
-    const securityGateOn = securityGateSetting !== 'off';
+    const verdict = resolveRouteGate({
+      path,
+      staff,
+      securityGateSetting,
+      unlocked: unlocked === 'true',
+      liveOverride,
+    });
 
-    // For SENSITIVE routes: require PIN unlock only if security gate is ON.
-    // When gate is OFF (owner disabled it), fall through to standard role check.
-    if (sensitive && securityGateOn) {
-      if (unlocked === 'true') {
-        setRouteBlocked(false);
-        setGateGranted(true);
+    if (verdict.status === 'allowed') {
+      if (hasAccess || liveOverride) {
+        setGateStatus('allowed');
       } else {
-        setRouteBlocked(true);
-        setGateGranted(false);
-        setPinInput('');
-        setPinError('');
+        blockRoute();
       }
-      return;
+      return undefined;
     }
 
-    // For NON-sensitive routes: standard role-based check
-    if (hasAccess || liveOverride) {
-      setRouteBlocked(false);
-      setGateGranted(true);
-    } else {
-      setRouteBlocked(true);
-      setGateGranted(false);
-      setPinInput('');
-      setPinError('');
-    }
-  }, [staff, staffLoaded, router.asPath]);
+    if (verdict.status === 'blocked') blockRoute();
+    else setGateStatus('checking');
+
+    if (!verdict.needsSettingsSync) return undefined;
+
+    let cancelled = false;
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = setTimeout(() => { try { ctrl?.abort(); } catch (_) {} }, 4000);
+    const headers = {};
+    try {
+      const rawStaff = localStorage.getItem('commander_staff');
+      if (rawStaff) headers['x-staff-session'] = rawStaff;
+      const token = readAccessToken();
+      if (token) headers.Authorization = `Bearer ${token}`;
+    } catch (_) {}
+
+    fetch('/api/commander/settings', { headers, signal: ctrl?.signal })
+      .then((res) => (res.ok ? res.json().catch(() => ({})) : null))
+      .then((json) => {
+        if (cancelled) return;
+        const enabled = json?.data?.security_gate_enabled;
+        if (enabled === false) {
+          try { localStorage.setItem(SECURITY_GATE_STORAGE_KEY, 'off'); } catch (_) {}
+          setGateStatus('allowed');
+        } else {
+          if (enabled === true) {
+            try { localStorage.setItem(SECURITY_GATE_STORAGE_KEY, 'on'); } catch (_) {}
+          }
+          blockRoute();
+        }
+      })
+      .catch(() => { if (!cancelled) blockRoute(); })
+      .finally(() => clearTimeout(timer));
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      try { ctrl?.abort(); } catch (_) {}
+    };
+  }, [staff, staffLoaded, router.asPath, gateSyncTick]);
 
   // The override ends on time even if nobody touches the screen: drop it and
   // reload, which puts the PIN gate back in front of the page.
@@ -671,8 +723,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
           window.location.reload();
           return;
         }
-        setRouteBlocked(false);
-        setGateGranted(true);
+        setGateStatus('allowed');
       } else {
         setPinError(`Access Denied - The ${verifiedRole} Role Does Not Have Permission For This Page`);
       }
@@ -714,9 +765,15 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
         {title && <title>{title} | Club Commander</title>}
       </Head>
 
+      {/* 2026-11-27 (Dan: "the header and profile pic aren't the same as how
+          they are for every other global header"): same artwork as the hub
+          (images/global-header/global-header-desktop.png, byte-identical), so
+          the same geometry as World Hub UniversalHeader - an opaque black disc
+          centred on the baked ornament (r 56 of 1648x168) masks the ring, and
+          the photo's only frame is the 0.5px hairline on the slot (hub
+          GLOBAL_HEADER_PROFILE_FRAME_LAW.md). The old 7.5% box with a 58% x .78
+          slot painted an oval photo inside the visible chrome ring. */}
       <style dangerouslySetInnerHTML={{ __html: `
-        /* Fonts self-hosted via next/font CSS vars: --font-orbitron, --font-inter */
-
         .cmd-upgrade-loading {
           position: fixed; right: 16px; bottom: 16px; z-index: 10001;
           display: flex; align-items: center; gap: 12px; padding: 12px;
@@ -726,8 +783,6 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
           box-shadow: var(--sd-panel-depth, 0 4px 12px #0009);
         }
         .cmd-upgrade-loading button { min-height: 44px; padding: 8px 14px; }
-
-        /* ── GLOBAL COMMANDER HEADER ── */
         .cmd-global-header {
           display: flex;
           align-items: center;
@@ -787,8 +842,6 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
         @media (min-width: 640px) {
           .cmd-global-venue { font-size: 16px; }
         }
-
-        /* ── HAMBURGER BUTTON ── */
         .cmd-hamburger {
           background: none;
           border: none;
@@ -808,8 +861,6 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
           width: auto;
           display: block;
         }
-
-        /* ── BACK IMAGE BUTTON ── */
         .cmd-back-img-btn {
           background: none;
           border: none;
@@ -828,8 +879,6 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
           width: auto;
           display: block;
         }
-
-        /* ── SLIDE-OUT MENU ── */
         .cmd-menu-overlay {
           position: fixed;
           inset: 0;
@@ -953,8 +1002,6 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
           letter-spacing: 0.5px;
           text-transform: uppercase;
         }
-
-        /* ── HUB BUTTON (dashboard only) ── */
         .cmd-hub-btn {
           background: none;
           border: none;
@@ -973,8 +1020,6 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
           width: auto;
           display: block;
         }
-
-        /* ── MANAGER OVERRIDE BAR + PAGE PLAN LOCK (2026-12-07) ── */
         .cmd-override-bar {
           display: flex; align-items: center; justify-content: space-between; gap: 12px;
           flex-wrap: wrap; margin: 8px 16px 0; padding: 10px 14px; border-radius: 12px;
@@ -994,8 +1039,6 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
         .cmd-plan-lock__title { margin: 0 0 8px; font-size: 20px; font-weight: 800; color: #F2F7FF; }
         .cmd-plan-lock__body { margin: 0 0 20px; font-size: 14px; line-height: 1.5; color: #BDD0E2; }
         .cmd-plan-lock__actions { display: flex; flex-direction: column; gap: 10px; }
-
-        /* ── PIN GATE MODAL ── */
         .cmd-pin-gate-overlay {
           position: relative;
           min-height: 70vh;
@@ -1114,8 +1157,6 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
           width: 24px;
           height: 24px;
         }
-
-        /* Approved global header: one complete desktop row, uniformly scaled at every width. */
         .cmd-approved-header {
           position: sticky;
           top: 0;
@@ -1175,14 +1216,6 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
         .cmd-approved-header__menu { left: 1.7%; width: 7%; }
         .cmd-approved-header__back { left: 8%; width: 12%; }
         .cmd-approved-header__hub { left: 19.1%; width: 12.9%; }
-        /* 2026-11-27 (Dan: "the header and profile pic aren't the same as how
-           they are for every other global header"): same artwork as the hub
-           (images/global-header/global-header-desktop.png, byte-identical), so
-           the same geometry as World Hub UniversalHeader - an opaque black disc
-           centred on the baked ornament (r 56 of 1648x168) masks the ring, and
-           the photo's only frame is the 0.5px hairline on the slot (hub
-           GLOBAL_HEADER_PROFILE_FRAME_LAW.md). The old 7.5% box with a 58% x .78
-           slot painted an oval photo inside the visible chrome ring. */
         .cmd-approved-header .cmd-approved-header__button { min-height: 0; }
         .cmd-approved-header__profile {
           top: 14.58%;
@@ -1475,7 +1508,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
         )}
 
         {/* ── PIN SECURITY GATE ── */}
-        {routeBlocked && (
+        {gateStatus === 'blocked' && (
           <div className="cmd-pin-gate-overlay">
             <div className="cmd-pin-gate-modal">
               <div className="cmd-pin-gate-icon">
@@ -1521,8 +1554,8 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
         {/* ── FLOOR CALL REAL-TIME ALERT ── */}
         {staff?.venue_id && <FloorCallAlert venueId={staff.venue_id} />}
 
-        {/* ── PAGE CONTENT (hidden when route is blocked) ── */}
-        {routeBlocked ? null : (
+        {/* ── PAGE CONTENT (hidden while checking or when route is blocked) ── */}
+        {gateStatus !== 'allowed' ? null : (
           <PushNotificationProvider>
             <CommanderEffectsProvider>
               {/* #SMARTERDESIGN page image header (2026-11-27), filled by the app. */}

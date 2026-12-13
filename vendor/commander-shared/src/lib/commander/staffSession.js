@@ -141,7 +141,7 @@ export function readAuthUser() {
  * (`true` sets it, `false` clears it, `undefined` leaves it untouched so
  * background refreshes never overwrite an unticked "Remember Me" choice).
  */
-export function storeCommanderSession({ subscription, staff_session, user, remember }) {
+export function storeCommanderSession({ subscription, staff_session, user, remember, security_gate_enabled }) {
   const previous = readStaffSession() || {};
   const email = user?.email || previous.email || null;
 
@@ -188,6 +188,17 @@ export function storeCommanderSession({ subscription, staff_session, user, remem
   }
   if (subscription.venue_id !== undefined && subscription.venue_id !== null) {
     lsSet('commander_active_venue_id', String(subscription.venue_id));
+  }
+  if (typeof security_gate_enabled === 'boolean') {
+    lsSet('commander_security_gate', security_gate_enabled === false ? 'off' : 'on');
+  } else if (
+    previous.venue_id !== undefined &&
+    previous.venue_id !== null &&
+    staffSession.venue_id !== undefined &&
+    staffSession.venue_id !== null &&
+    String(previous.venue_id) !== String(staffSession.venue_id)
+  ) {
+    lsRemove('commander_security_gate');
   }
   try {
     sessionStorage.removeItem('commander_accounts_cache');
@@ -260,6 +271,7 @@ export async function mintStaffSession(accessToken, { user, preferredVenueId, re
     staff_session: data.staff_session,
     user,
     remember,
+    security_gate_enabled: data.security_gate_enabled,
   });
   return { ok: true, staff, subscription: data.subscription };
 }
