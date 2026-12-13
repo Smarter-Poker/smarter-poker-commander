@@ -18,6 +18,7 @@ export const SILENT_AUTOPRINT_KEY = 'commander_silent_autoprint';
 export const PRINTER_PROTOCOL_KEY = 'commander_thermal_printer_protocol';
 export const PRINTER_INFO_KEY = 'commander_thermal_printer_info';
 export const LAN_PRINTER_STORAGE_KEY = 'commander_lan_printer_config';
+export const SYSTEM_PRINTER_STORAGE_KEY = 'commander_desktop_system_printer';
 
 export const STAR_VENDOR_ID = 0x0519;
 export const STAR_TSP100III_PRODUCT_IDS = [0x0003, 0x0001, 0x0002, 0x000b, 0x0017, 0x0023, 0x0033];
@@ -85,6 +86,92 @@ function getDesktopLanBridge() {
  */
 export function isDesktopLanPrintingAvailable() {
   return Boolean(getDesktopLanBridge());
+}
+
+/**
+ * Returns true when Club Commander Desktop exposes zero-dialog silent OS
+ * receipt printing (`window.clubCommanderLanPrinter.printSilent`, v1.1.4+).
+ */
+export function isDesktopSilentPrintAvailable() {
+  const bridge = getDesktopLanBridge();
+  return Boolean(bridge && typeof bridge.printSilent === 'function');
+}
+
+/**
+ * Read the saved OS/system printer name used for zero-dialog silent fallback
+ * inside Club Commander Desktop (empty string = auto-pick Star or OS default).
+ */
+export function getSavedSystemPrinter() {
+  if (typeof window === 'undefined' || !window.localStorage) return '';
+  try {
+    return String(window.localStorage.getItem(SYSTEM_PRINTER_STORAGE_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Persist the preferred OS/system printer name for zero-dialog Desktop fallback.
+ */
+export function setSavedSystemPrinter(deviceName) {
+  const next = typeof deviceName === 'string' ? deviceName.trim().slice(0, 200) : '';
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      if (next) window.localStorage.setItem(SYSTEM_PRINTER_STORAGE_KEY, next);
+      else window.localStorage.removeItem(SYSTEM_PRINTER_STORAGE_KEY);
+    } catch { /* ignore storage errors */ }
+  }
+  return next;
+}
+
+/**
+ * List OS/CUPS/Windows system printers inside Club Commander Desktop (v1.1.4+).
+ */
+export async function listDesktopSystemPrinters() {
+  const bridge = getDesktopLanBridge();
+  if (!bridge || typeof bridge.listSystemPrinters !== 'function') {
+    return { ok: false, printers: [] };
+  }
+  try {
+    const res = await bridge.listSystemPrinters();
+    return {
+      ok: res?.ok !== false,
+      printers: Array.isArray(res?.printers) ? res.printers : [],
+      error: res?.error,
+    };
+  } catch (err) {
+    return { ok: false, printers: [], error: err?.message || 'Could Not List System Printers.' };
+  }
+}
+
+/**
+ * Print an HTML receipt document silently via Club Commander Desktop (v1.1.4+)
+ * with zero OS print dialogs and zero clicks. Auto-selects a saved OS printer
+ * or any installed Star TSP100III OS printer if none was explicitly chosen.
+ */
+export async function printHtmlSilentlyViaDesktop(html, options = {}) {
+  const bridge = getDesktopLanBridge();
+  if (!bridge || typeof bridge.printSilent !== 'function' || typeof html !== 'string' || !html.trim()) {
+    return { printed: false, fallback: true };
+  }
+  try {
+    let deviceName = typeof options?.deviceName === 'string' ? options.deviceName.trim() : '';
+    if (!deviceName) {
+      deviceName = getSavedSystemPrinter();
+    }
+    if (!deviceName && typeof bridge.listSystemPrinters === 'function') {
+      const listed = await listDesktopSystemPrinters();
+      const starOs = listed.printers.find((p) => p?.isStarTsp100);
+      if (starOs?.name) deviceName = starOs.name;
+    }
+    const res = await bridge.printSilent(html, deviceName || undefined);
+    if (res?.ok && res?.printed) {
+      return { printed: true, fallback: false, deviceName: res.deviceName || deviceName || '' };
+    }
+    return { printed: false, fallback: true, error: res?.error };
+  } catch (err) {
+    return { printed: false, fallback: true, error: err?.message || 'Desktop Silent Print Failed.' };
+  }
 }
 
 /**
@@ -1225,10 +1312,13 @@ function activateLanPrinter(info) {
 }
 
 /**
- * Scan the local router / LAN subnets on TCP port 9100 via Club Commander Desktop
- * to discover Star TSP100III (TSP143IIILAN / TSP143IIIW) and ESC/POS LAN printers.
+ * Scan the local router / LAN subnets on TCP port 9100 (and Star UDP 22222)
+ * via Club Commander Desktop to discover Star TSP100III (TSP143IIILAN /
+ * TSP143IIIW) and ESC/POS LAN printers.
+ *
+ * @param {{ extraSubnets?: string[] }} [options]
  */
-export async function discoverLanPrinters() {
+export async function discoverLanPrinters(options = {}) {
   const bridge = getDesktopLanBridge();
   if (!bridge) {
     return {
@@ -1239,7 +1329,12 @@ export async function discoverLanPrinters() {
     };
   }
   try {
-    const res = await bridge.discover();
+    const extraSubnets = Array.isArray(options?.extraSubnets)
+      ? options.extraSubnets.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 4)
+      : [];
+    const res = extraSubnets.length > 0
+      ? await bridge.discover({ extraSubnets })
+      : await bridge.discover();
     const rawList = Array.isArray(res?.printers) ? res.printers : [];
     const printers = rawList
       .filter((p) => p && typeof p.host === 'string' && p.host.trim())
@@ -1485,8 +1580,45 @@ export async function tryReconnectThermalPrinter() {
  */
 export async function connectThermalPrinter(options = {}) {
   const transport = options.transport || 'auto';
+  const hasDesktopLan = isDesktopLanPrintingAvailable();
   const hasUsb = typeof navigator !== 'undefined' && Boolean(navigator.usb && typeof navigator.usb.requestDevice === 'function');
   const hasSerial = typeof navigator !== 'undefined' && Boolean(navigator.serial && typeof navigator.serial.requestPort === 'function');
+
+  // Inside Club Commander Desktop, automatically discover & connect router/LAN Star TSP100III first.
+  if ((transport === 'auto' || transport === 'lan') && hasDesktopLan) {
+    if (options.host) {
+      return connectLanPrinter({
+        host: options.host,
+        port: options.port,
+        protocol: options.protocol,
+        name: options.name,
+      });
+    }
+    const savedLan = getSavedLanPrinter();
+    if (savedLan?.host) {
+      const savedRes = await connectLanPrinter({
+        host: savedLan.host,
+        port: savedLan.port,
+        protocol: savedLan.protocol,
+        name: savedLan.name,
+      });
+      if (savedRes.connected) return savedRes;
+    }
+    const scan = await discoverLanPrinters({ extraSubnets: options.extraSubnets });
+    const found = Array.isArray(scan?.printers) ? scan.printers : [];
+    const match =
+      found.find((p) => p.isStarTsp100 && p.isThermalReceiptPrinter !== false) ||
+      found.find((p) => p.isThermalReceiptPrinter !== false);
+    if (match) {
+      return activateLanPrinter(match);
+    }
+    if (transport === 'lan' || (!hasUsb && !hasSerial)) {
+      return {
+        connected: false,
+        error: 'No Star TSP100III Found On Router. Open Print Station To Enter Its IP (Hold FEED While Powering On For IP Slip).',
+      };
+    }
+  }
 
   if (!hasUsb && !hasSerial) {
     return {
