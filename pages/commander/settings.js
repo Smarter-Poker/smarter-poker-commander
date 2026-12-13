@@ -13,8 +13,14 @@ import { getEffectivePermissions } from '@smarter-poker/commander-shared/lib/com
 import { hasFeature } from '../../src/lib/commander/tierConfig';
 import { SUBSCRIPTION_UPDATED_EVENT } from '../../src/lib/commander/routeGate';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
-import PageHelp from '../../src/components/commander/shared/PageHelp';
-import LoadError from '../../src/components/commander/shared/LoadError';
+const PageHelp = dynamic(
+  () => import('../../src/components/commander/shared/PageHelp'),
+  { ssr: false }
+);
+const LoadError = dynamic(
+  () => import('../../src/components/commander/shared/LoadError'),
+  { ssr: false }
+);
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { broadcastChange, useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
