@@ -1014,17 +1014,18 @@ export async function listDesktopSystemPrinters() {
   }
 }
 
-const LABEL_STICKER_PRINTER_RE = /\b(brother\s*ql|ql-?820|ql-?810|ql-?800|ql-?700|dymo|rollo|zebra|niimbot)\b/i;
+const LABEL_STICKER_PRINTER_RE = /\b(brother(?:\s*ql)?|ql-?(?:820|810|800|700)[a-z0-9-]*|dymo|rollo|zebra|niimbot|label)\b/i;
 const THERMAL_RECEIPT_PRINTER_RE = /\b(star\s*tsp|tsp\s*100|tsp\s*143|epson\s*tm|tm-?t88|bixolon|munbyn|thermal\s*receipt|pos-?80|rp-?80)\b/i;
 
 /**
  * Print an HTML receipt document silently via Club Commander Desktop (v1.1.4+)
  * with zero OS print dialogs and zero clicks. Auto-selects a saved OS printer
  * or any installed Star TSP100III OS printer if none was explicitly chosen.
- * When `options.preferLabelPrinter === true` (member card stickers), prefers
- * an installed Brother QL / label sticker printer first.
+ * When `options.preferLabelPrinter === true` (member card stickers), strictly
+ * selects an installed Brother QL / label sticker printer and refuses to fall
+ * back to a Star TSP100III receipt printer when none is installed.
  * When `options.requireLabelPrinter === true`, prints ONLY if a label sticker
- * printer is installed (otherwise returns `{ printed: false, fallback: true, noLabelPrinter: true }`).
+ * printer is installed (otherwise returns `{ printed: false, fallback: true, noLabelPrinter: true, reason: 'no_label_printer' }`).
  * When `options.avoidThermalReceipt === true` (CR80 plastic cards), skips
  * Star/thermal receipt and label printers so 86x54mm CR80 cards never hijack
  * 62mm tape or 80mm receipt paper.
@@ -1046,18 +1047,18 @@ export async function printHtmlSilentlyViaDesktop(html, options = {}) {
       }
       if (!deviceName) {
         if (typeof bridge.listSystemPrinters !== 'function') {
-          return { printed: false, fallback: true, noLabelPrinter: true };
+          return { printed: false, fallback: true, noLabelPrinter: true, reason: 'no_label_printer' };
         }
         const listed = await listDesktopSystemPrinters();
         if (!listed.ok) {
-          return { printed: false, fallback: true, noLabelPrinter: true };
+          return { printed: false, fallback: true, noLabelPrinter: true, reason: 'no_label_printer' };
         }
         const labelOs = listed.printers.find((p) => {
           const label = `${p?.name || ''} ${p?.displayName || ''}`;
           return LABEL_STICKER_PRINTER_RE.test(label);
         });
         if (!labelOs?.name) {
-          return { printed: false, fallback: true, noLabelPrinter: true };
+          return { printed: false, fallback: true, noLabelPrinter: true, reason: 'no_label_printer' };
         }
         deviceName = labelOs.name;
       }
@@ -1096,6 +1097,13 @@ export async function printHtmlSilentlyViaDesktop(html, options = {}) {
           });
           if (labelOs?.name) {
             deviceName = labelOs.name;
+          } else {
+            return {
+              printed: false,
+              fallback: true,
+              reason: 'no_label_printer',
+              error: 'No Label Printer Found In OS Printers.',
+            };
           }
         }
         if (!deviceName) {
@@ -1136,7 +1144,21 @@ export async function printHtmlSilentlyViaDesktop(html, options = {}) {
             };
           }
         }
+      } else if (preferLabelPrinter) {
+        return {
+          printed: false,
+          fallback: true,
+          reason: 'no_label_printer',
+          error: 'Could Not Verify Installed Label Printers.',
+        };
       }
+    } else if (preferLabelPrinter && !deviceName) {
+      return {
+        printed: false,
+        fallback: true,
+        reason: 'no_label_printer',
+        error: 'No Label Printer Found In OS Printers.',
+      };
     }
     const hasRichOpts = Boolean(options?.pageSizeMicrons || (Number(options?.copies) > 1));
     const res = hasRichOpts

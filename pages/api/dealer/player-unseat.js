@@ -1,6 +1,9 @@
 /**
- * Player Unseat API - Staff-guarded tablet endpoint
+ * Player Unseat API - Staff-only endpoint
  * POST /api/commander/dealer/player-unseat
+ *
+ * Staff-session / PIN-gated ONLY (`allowDevice: false`; financial/destructive
+ * operation that ends active sessions, refunds prepaid time, and awards comps).
  *
  * Removes a player from a table. Returns unused time to member balance (Texas mode).
  * Awards auto-comps based on session duration.
@@ -23,7 +26,6 @@ import {
 } from '../../../src/lib/commander/compRateEarning';
 import {
   resolveTableTabletCaller,
-  denyWrongDeviceTable,
   isTournamentTableRow,
   broadcastTableSync,
 } from '../../../src/lib/commander/tableTabletAuth';
@@ -49,6 +51,7 @@ export default async function handler(req, res) {
     }
 
       if (req.method !== 'POST') {
+          res.setHeader('Allow', ['POST']);
           return res.status(405).json({ success: false, error: 'Method Not Allowed' });
       }
 
@@ -83,11 +86,6 @@ export default async function handler(req, res) {
           seat_number = Number(syntheticSeatMatch[2]);
       }
 
-      if (table_number !== undefined && table_number !== null && table_number !== '') {
-          const parsedReqTable = parseInt(table_number, 10);
-          if (Number.isInteger(parsedReqTable) && parsedReqTable >= 1 && denyWrongDeviceTable(res, caller, parsedReqTable)) return;
-      }
-
       try {
           // Find the active session strictly scoped to caller venue
           let session = null;
@@ -111,7 +109,6 @@ export default async function handler(req, res) {
               if (!Number.isInteger(tNum) || tNum < 1 || !Number.isInteger(sNum) || sNum < 1) {
                   return res.status(400).json({ success: false, error: 'Valid Table Number And Seat Number Are Required' });
               }
-              if (denyWrongDeviceTable(res, caller, tNum)) return;
               const { data: sessions, error: fetchError } = await getSupabase()
                   .from('commander_table_sessions')
                   .select('*')
@@ -130,7 +127,6 @@ export default async function handler(req, res) {
                   const tNum = parseInt(table_number, 10);
                   const sNum = parseInt(seat_number, 10);
                   if (Number.isInteger(tNum) && tNum >= 1 && Number.isInteger(sNum) && sNum >= 1) {
-                      if (denyWrongDeviceTable(res, caller, tNum)) return;
                       const { data: seatRows, error: seatErr } = await getSupabase()
                           .from('commander_table_seats')
                           .select('*')
@@ -182,7 +178,6 @@ export default async function handler(req, res) {
           }
 
           if (denyCrossVenue(res, { venue_id: caller.venueId }, session, 'Table Session')) return;
-          if (denyWrongDeviceTable(res, caller, session.table_number)) return;
 
           const now = new Date();
           const totalAllocatedSeconds = ((session.time_allocated_minutes || 0) + (session.time_added_minutes || 0)) * 60;

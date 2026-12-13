@@ -786,8 +786,9 @@ export default function TDRegisterPlayer() {
                         : `${playerName} ${reentryOf ? 'Re-Entered' : 'Registered'}${buyin > 0 ? `, $${buyin.toLocaleString()} Buy-In` : ''}`
             });
 
+            let buyinPrintRes = null;
             if (autoPrintTicket) {
-                const printRes = await printBuyinReceiptsHere(
+                buyinPrintRes = await printBuyinReceiptsHere(
                     {
                         playerName,
                         playerId,
@@ -801,18 +802,21 @@ export default function TDRegisterPlayer() {
                     },
                     { fallbackToQueue: true }
                 );
-                setLastResult(prev => (prev ? { ...prev, printed: !!printRes?.printed, printMethod: printRes?.method || 'none' } : prev));
+                setLastResult(prev => (prev ? { ...prev, printed: !!buyinPrintRes?.printed, printMethod: buyinPrintRes?.method || 'none' } : prev));
             }
 
             const shouldAutoPrintSeatSlip = Boolean(
-                tableNumber && seatNumber && (
+                autoPrintTicket && tableNumber && seatNumber && (
                     venueAutoPrintSeatTicket
                     || resData?.auto_print_seat_ticket === true
                     || extractTabletOps(resData)?.auto_print_seat_ticket === true
                 )
             );
-            if (shouldAutoPrintSeatSlip) {
-                printSeatTicketHere(nextResult, { silent: true }).catch(() => {});
+            // Only dispatch a sequential seat slip when Auto-Print is ON and the
+            // buy-in receipt did not already trigger a browser iframe window.print()
+            // dialog (avoids concurrent dual window.print() race conditions).
+            if (shouldAutoPrintSeatSlip && buyinPrintRes?.method !== 'browser') {
+                await printSeatTicketHere(nextResult, { silent: true }).catch(() => {});
             }
 
             await fetchTournament();
@@ -1385,7 +1389,7 @@ export default function TDRegisterPlayer() {
                                     <SatinButton variant={selectedWaitlist.length > 0 ? 'primary' : 'secondary'}
                                         onClick={convertWaitlist}
                                         disabled={selectedWaitlist.length === 0 || converting}
-                                        style={{ width: '100%', minHeight: 44, marginTop: 10, borderRadius: 10, border: 'none', color: selectedWaitlist.length > 0 ? '#040D18' : '#BDD0E2', fontSize: 14, fontWeight: 700, cursor: selectedWaitlist.length > 0 && !converting ? 'pointer' : 'not-allowed', opacity: selectedWaitlist.length > 0 && !converting ? 1 : 0.6, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                                        style={{ width: '100%', minHeight: 44, marginTop: 10, borderRadius: 10, border: 'none', color: selectedWaitlist.length > 0 ? '#FFFFFF' : '#BDD0E2', fontSize: 14, fontWeight: 700, cursor: selectedWaitlist.length > 0 && !converting ? 'pointer' : 'not-allowed', opacity: selectedWaitlist.length > 0 && !converting ? 1 : 0.6, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
                                         {converting
                                             ? <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} />
                                             : <ListChecks size={16} />}

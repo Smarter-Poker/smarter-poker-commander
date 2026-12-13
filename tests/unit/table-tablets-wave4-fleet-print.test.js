@@ -467,7 +467,7 @@ describe('3. Fleet Telemetry Badges, Quick Power Actions & Runner/Absent Modals'
     expect(src).toContain('Blinded Off');
     expect(src).toContain('verify-batch');
     expect(src).toContain('absent_entry_ids');
-    expect(src).toContain('/api/commander/dealer/tablet-data?table_number=');
+    expect(src).toContain('/api/commander/dealer/tablet-data?table=');
   });
 });
 

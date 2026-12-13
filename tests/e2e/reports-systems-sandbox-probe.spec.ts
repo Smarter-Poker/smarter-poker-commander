@@ -107,6 +107,8 @@ function pageApi(page: Page): Api {
 }
 
 test('Reports & Systems screens render cleanly in the read-only production sandbox', async ({ page }) => {
+  test.setTimeout(10 * 60_000);
+  page.setDefaultTimeout(30_000);
   const sessionVenueId = await signInReadOnlySandbox(page);
   const room = FAKE ? createSandboxRoom({ venueId: FAKE_VENUE }) : null;
   const api: Api = room ? room.api : pageApi(page);

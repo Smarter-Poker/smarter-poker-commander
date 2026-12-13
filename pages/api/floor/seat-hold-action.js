@@ -28,8 +28,9 @@
  * - 'hold_arrived' (STAFF OR TABLE-LOCKED PAIRED TABLET): marks a called waitlist / must-move
  *   incoming hold at (table_number, seat_number) as actively seated and broadcasts table_sync.
  * - 'hold_release_expired' (STAFF OR TABLE-LOCKED PAIRED TABLET): releases an incoming hold back
- *   to open seat + waitlist 'waiting' (or 'passed' for no_show). Paired device callers are
- *   strictly blocked with 409 unless `hold_expires_at` is in the past; staff may release early.
+ *   to open seat + waitlist 'passed' by default (or explicit 'waiting' when requested by staff
+ *   on an unexpired hold). Paired device callers are strictly blocked with 409 unless
+ *   `hold_expires_at` is in the past; staff may release early.
  *
  * Auth: STAFF (`guardStaff` / `resolveTableTabletCaller({ allowDevice: false })`) for extend/pickup;
  *       STAFF or table-locked DEVICE (`resolveTableTabletCaller({ allowDevice: true })`) for hold_arrived/hold_release_expired.
@@ -41,6 +42,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { seatWaitlistAtomic } from '../../../src/lib/commander/seatWaitlistAtomic';
 import {
   resolveTableTabletCaller,
   denyWrongDeviceTable,
@@ -79,6 +81,17 @@ function normStakes(value) {
   return String(value || '').replace(/[$\s]/g, '').toLowerCase();
 }
 
+function isWaitlistDeadlineOrChangedError(err) {
+  if (!err) return false;
+  const code = String(err.code || '').toUpperCase();
+  const msg = String(err.message || '').toUpperCase();
+  return (
+    code === 'P0001'
+    || msg.includes('WAITLIST_DEADLINE_ELAPSED')
+    || msg.includes('WAITLIST_CHANGED')
+  );
+}
+
 export function validateSeatHoldActionBody(body) {
   if (!body || typeof body !== 'object') {
     return { ok: false, error: 'Request Body Is Required' };
@@ -91,11 +104,6 @@ export function validateSeatHoldActionBody(body) {
   const tableNumber = Number(body.table_number);
   if (!Number.isInteger(tableNumber) || tableNumber < 1 || tableNumber > 999) {
     return { ok: false, error: 'Valid Table Number Is Required' };
-  }
-
-  const seatNumber = Number(body.seat_number);
-  if (!Number.isInteger(seatNumber) || seatNumber < 1 || seatNumber > 10) {
-    return { ok: false, error: 'Seat Number Must Be Between 1 And 10' };
   }
 
   const optionalUuids = {};
@@ -112,12 +120,25 @@ export function validateSeatHoldActionBody(body) {
     optionalUuids[field] = text;
   }
 
-  let releaseStatus = 'waiting';
+  const rawSeat = body.seat_number;
+  const hasSeatNumber = rawSeat !== undefined && rawSeat !== null && String(rawSeat).trim() !== '';
+  let seatNumber = null;
+  if (hasSeatNumber) {
+    const parsedSeat = Number(rawSeat);
+    if (!Number.isInteger(parsedSeat) || parsedSeat < 1 || parsedSeat > 10) {
+      return { ok: false, error: 'Seat Number Must Be Between 1 And 10' };
+    }
+    seatNumber = parsedSeat;
+  } else if (!TABLET_HOLD_ACTIONS.has(action) || !optionalUuids.waitlist_id) {
+    return { ok: false, error: 'Seat Number Must Be Between 1 And 10' };
+  }
+
+  let releaseStatus = action === 'hold_release_expired' ? 'passed' : 'waiting';
   const rawRelease = body.release_status ?? body.waitlist_status;
   if (rawRelease !== undefined && rawRelease !== null && String(rawRelease).trim() !== '') {
     const normalized = String(rawRelease).trim().toLowerCase();
     if (!VALID_RELEASE_STATUSES.has(normalized)) {
-      return { ok: false, error: 'Release Status Must Be Waiting Or No Show' };
+      return { ok: false, error: 'Release Status Must Be Waiting, Passed, Or No Show' };
     }
     releaseStatus = normalized === 'no_show' ? 'passed' : normalized;
   }
@@ -304,7 +325,7 @@ export default async function handler(req, res) {
     // 1. Verify table belongs to this venue.
     const { data: tableRow, error: tableErr } = await supabase
       .from('commander_tables')
-      .select('id, venue_id, table_number, game_type, stakes, mode, table_purpose, tournament_id')
+      .select('id, venue_id, table_number, max_seats, game_type, stakes, mode, table_purpose, tournament_id')
       .eq('venue_id', venueId)
       .eq('table_number', tableNumber)
       .maybeSingle();
@@ -339,13 +360,15 @@ export default async function handler(req, res) {
           .eq('table_id', tableRow.id)
           .in('status', ['waiting', 'running', 'breaking'])
           .limit(5),
-        supabase
-          .from('commander_table_seats')
-          .select('venue_id, table_number, seat_number, status, player_name, member_id, away_status, away_since, seated_at')
-          .eq('venue_id', venueId)
-          .eq('table_number', tableNumber)
-          .eq('seat_number', seatNumber)
-          .maybeSingle(),
+        seatNumber !== null
+          ? supabase
+            .from('commander_table_seats')
+            .select('venue_id, table_number, seat_number, status, player_name, member_id, away_status, away_since, seated_at')
+            .eq('venue_id', venueId)
+            .eq('table_number', tableNumber)
+            .eq('seat_number', seatNumber)
+            .maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
         supabase
           .from('commander_venue_settings')
           .select('call_timeout_minutes')
@@ -377,25 +400,12 @@ export default async function handler(req, res) {
       const tableGames = Array.isArray(gamesResp.data) ? gamesResp.data : [];
       const tableGameIds = new Set(tableGames.map((g) => String(g.id)));
       const targetGame = (gameId ? tableGames.find((g) => String(g.id) === String(gameId)) : null) || tableGames[0] || null;
-      const tableSeat = tableSeatResp.data || null;
+      let tableSeat = tableSeatResp.data || null;
       const callTimeoutMin = Number(settingsResp.data?.call_timeout_minutes) > 0
         ? Number(settingsResp.data.call_timeout_minutes)
         : 5;
 
-      let gameSeat = null;
-      if (targetGame) {
-        const { data: gsRow, error: gsErr } = await supabase
-          .from('commander_seats')
-          .select('id, game_id, seat_number, status, player_id, player_name, away_since, seated_at, session_id')
-          .eq('game_id', targetGame.id)
-          .eq('seat_number', seatNumber)
-          .maybeSingle();
-        if (gsErr) {
-          return res.status(500).json({ success: false, error: 'Failed To Load Game Seat' });
-        }
-        gameSeat = gsRow || null;
-      }
-
+      let effectiveSeatNumber = seatNumber;
       let waitlistRow = null;
       if (waitlistId) {
         const row = waitlistResp.data || null;
@@ -404,7 +414,11 @@ export default async function handler(req, res) {
         }
         if (denyCrossVenue(res, scopeActor, row, 'Waitlist Entry')) return;
         if (row.status !== 'called') {
-          return res.status(409).json({ success: false, error: 'Waitlist Entry Is No Longer Called For This Seat' });
+          return res.status(409).json({
+            success: false,
+            code: 'WAITLIST_CHANGED',
+            error: 'Waitlist Entry Is No Longer Called For This Seat',
+          });
         }
         const tag = SEAT_HOLD_TAG_RE.exec(typeof row.notes === 'string' ? row.notes : '');
         const tagTable = tag ? Number(tag[1]) : null;
@@ -412,7 +426,7 @@ export default async function handler(req, res) {
         if (tagTable !== null && tagTable !== tableNumber) {
           return res.status(403).json({ success: false, error: 'Seat Hold Belongs To Another Table' });
         }
-        if (tagSeat !== null && tagSeat !== seatNumber) {
+        if (tagSeat !== null && effectiveSeatNumber !== null && tagSeat !== effectiveSeatNumber) {
           return res.status(400).json({ success: false, error: 'Seat Hold Does Not Match This Seat' });
         }
         if (tagTable === null && (!row.game_id || !tableGameIds.has(String(row.game_id)))) {
@@ -422,6 +436,9 @@ export default async function handler(req, res) {
             error: 'Seat Hold Belongs To Another Table Or Is Not Linked To This Table',
           });
         }
+        if (effectiveSeatNumber === null && tagSeat !== null) {
+          effectiveSeatNumber = tagSeat;
+        }
         waitlistRow = row;
       } else {
         const candidates = Array.isArray(waitlistResp.data) ? waitlistResp.data : [];
@@ -429,7 +446,7 @@ export default async function handler(req, res) {
           if (!row || row.status !== 'called') return false;
           const tag = SEAT_HOLD_TAG_RE.exec(typeof row.notes === 'string' ? row.notes : '');
           if (tag) {
-            return Number(tag[1]) === tableNumber && (!tag[2] || Number(tag[2]) === seatNumber);
+            return Number(tag[1]) === tableNumber && (!tag[2] || Number(tag[2]) === effectiveSeatNumber);
           }
           if (row.game_id && tableGameIds.has(String(row.game_id))) {
             if (tableSeat?.player_name && row.player_name) {
@@ -441,7 +458,114 @@ export default async function handler(req, res) {
         }) || null;
       }
 
-      const isTableSeatIncomingHeld = Boolean(tableSeat && String(tableSeat.away_status || '').toLowerCase() === 'held');
+      // If hold_arrived was submitted for a game-matched waitlist entry with seat_number: null,
+      // resolve a reserved seat matching this player or the lowest open seat on the table
+      // (never casting null to 0).
+      if (action === 'hold_arrived' && effectiveSeatNumber === null && waitlistRow) {
+        const maxSeats = Number.isInteger(Number(tableRow.max_seats)) && Number(tableRow.max_seats) >= 1
+          ? Math.min(10, Number(tableRow.max_seats))
+          : 9;
+        const [allTsResp, allSessResp, allGsResp] = await Promise.all([
+          supabase
+            .from('commander_table_seats')
+            .select('seat_number, status, player_name, member_id, away_status, away_since, seated_at')
+            .eq('venue_id', venueId)
+            .eq('table_number', tableNumber)
+            .limit(20),
+          supabase
+            .from('commander_table_sessions')
+            .select('seat_number, status')
+            .eq('venue_id', venueId)
+            .eq('table_number', tableNumber)
+            .in('status', ['active', 'paused', 'meal_break'])
+            .limit(20),
+          targetGame
+            ? supabase
+              .from('commander_seats')
+              .select('seat_number, status, player_name')
+              .eq('game_id', targetGame.id)
+              .limit(20)
+            : Promise.resolve({ data: [], error: null }),
+        ]);
+        if (allTsResp.error || allSessResp.error || allGsResp.error) {
+          return res.status(503).json({
+            success: false,
+            code: 'SEAT_CHECK_UNAVAILABLE',
+            error: 'Could Not Verify Seat Occupancy - Try Again',
+          });
+        }
+        const allTs = Array.isArray(allTsResp.data) ? allTsResp.data : [];
+        const allSess = Array.isArray(allSessResp.data) ? allSessResp.data : [];
+        const allGs = Array.isArray(allGsResp.data) ? allGsResp.data : [];
+        const occupiedSeats = new Set();
+        for (const s of allSess) {
+          if (Number.isInteger(Number(s.seat_number))) occupiedSeats.add(Number(s.seat_number));
+        }
+        for (const ts of allTs) {
+          if (ts.status === 'occupied' && Number.isInteger(Number(ts.seat_number))) {
+            occupiedSeats.add(Number(ts.seat_number));
+          }
+        }
+        for (const gs of allGs) {
+          if ((gs.status === 'occupied' || gs.status === 'away') && Number.isInteger(Number(gs.seat_number))) {
+            occupiedSeats.add(Number(gs.seat_number));
+          }
+        }
+        const normHoldName = String(waitlistRow.player_name || '').trim().toLowerCase();
+        const reservedMatch = allTs.find(
+          (ts) => ts.status === 'reserved'
+            && !occupiedSeats.has(Number(ts.seat_number))
+            && (!normHoldName || !ts.player_name || String(ts.player_name).trim().toLowerCase() === normHoldName)
+        );
+        if (reservedMatch && Number.isInteger(Number(reservedMatch.seat_number))) {
+          effectiveSeatNumber = Number(reservedMatch.seat_number);
+          tableSeat = reservedMatch;
+        } else {
+          for (let sn = 1; sn <= maxSeats; sn += 1) {
+            if (!occupiedSeats.has(sn)) {
+              effectiveSeatNumber = sn;
+              break;
+            }
+          }
+        }
+        if (effectiveSeatNumber === null) {
+          return res.status(409).json({
+            success: false,
+            code: 'SEAT_OCCUPIED',
+            error: 'No Open Seat Available At This Table',
+          });
+        }
+      }
+
+      if (effectiveSeatNumber !== null && !tableSeat && seatNumber === null) {
+        const { data: resolvedTs, error: resolvedTsErr } = await supabase
+          .from('commander_table_seats')
+          .select('venue_id, table_number, seat_number, status, player_name, member_id, away_status, away_since, seated_at')
+          .eq('venue_id', venueId)
+          .eq('table_number', tableNumber)
+          .eq('seat_number', effectiveSeatNumber)
+          .maybeSingle();
+        if (resolvedTsErr) {
+          return res.status(500).json({ success: false, error: 'Failed To Load Table Seat' });
+        }
+        tableSeat = resolvedTs || null;
+      }
+
+      let gameSeat = null;
+      if (targetGame && effectiveSeatNumber !== null) {
+        const { data: gsRow, error: gsErr } = await supabase
+          .from('commander_seats')
+          .select('id, game_id, seat_number, status, player_id, player_name, away_since, seated_at, session_id')
+          .eq('game_id', targetGame.id)
+          .eq('seat_number', effectiveSeatNumber)
+          .maybeSingle();
+        if (gsErr) {
+          return res.status(500).json({ success: false, error: 'Failed To Load Game Seat' });
+        }
+        gameSeat = gsRow || null;
+      }
+
+      const isTableSeatIncomingHeld = Boolean(tableSeat && String(tableSeat.status || '').toLowerCase() === 'reserved');
       const isGameSeatReserved = Boolean(gameSeat && String(gameSeat.status || '').toLowerCase() === 'reserved');
       if (!waitlistRow && !isTableSeatIncomingHeld && !isGameSeatReserved) {
         return res.status(404).json({
@@ -466,7 +590,7 @@ export default async function handler(req, res) {
           .select('id, status, player_name')
           .eq('venue_id', venueId)
           .eq('table_number', tableNumber)
-          .eq('seat_number', seatNumber)
+          .eq('seat_number', effectiveSeatNumber)
           .in('status', ['active', 'paused', 'meal_break'])
           .limit(1);
 
@@ -480,11 +604,7 @@ export default async function handler(req, res) {
         }
 
         const hasLiveTimedSession = Array.isArray(liveSessions) && liveSessions.length > 0;
-        const occupiedByTableSeat = Boolean(
-          tableSeat
-          && tableSeat.status === 'occupied'
-          && String(tableSeat.away_status || '').toLowerCase() !== 'held'
-        );
+        const occupiedByTableSeat = Boolean(tableSeat && tableSeat.status === 'occupied');
         const occupiedByGameSeat = Boolean(
           gameSeat
           && (gameSeat.status === 'occupied' || gameSeat.status === 'away')
@@ -497,91 +617,250 @@ export default async function handler(req, res) {
           });
         }
 
-        if (waitlistRow) {
-          const { data: wlUpdated, error: wlErr } = await supabase
-            .from('commander_waitlist')
-            .update({ status: 'seated', seated_at: nowIso })
-            .eq('id', waitlistRow.id)
-            .eq('venue_id', venueId)
-            .eq('status', 'called')
-            .select('id');
-          if (wlErr) {
-            console.warn('[Seat Hold Action] hold_arrived waitlist update error:', wlErr.message || wlErr);
-            return res.status(500).json({ success: false, error: 'Failed To Mark Waitlist Entry Seated' });
-          }
-          if (!Array.isArray(wlUpdated) || wlUpdated.length === 0) {
-            return res.status(409).json({
-              success: false,
-              error: 'Seat Hold Status Changed - Refresh And Try Again',
-            });
-          }
-        }
+        let effectiveSeatedAt = nowIso;
+        const canSeatAtomically = Boolean(
+          waitlistRow
+          && targetGame
+          && ['waiting', 'running'].includes(String(targetGame.status || '').toLowerCase())
+        );
 
-        const seatMirrorPayload = {
-          status: 'occupied',
-          player_name: holdPlayerName,
-          member_id: tableSeat?.member_id || null,
-          seated_at: nowIso,
-          away_status: null,
-          away_since: null,
-        };
-        if (tableSeat) {
-          const { error: tsErr } = await supabase
-            .from('commander_table_seats')
-            .update(seatMirrorPayload)
-            .eq('venue_id', venueId)
-            .eq('table_number', tableNumber)
-            .eq('seat_number', seatNumber);
-          if (tsErr) {
-            console.warn('[Seat Hold Action] hold_arrived table_seats update error:', tsErr.message || tsErr);
-            return res.status(500).json({ success: false, error: 'Failed To Seat Arrived Player' });
-          }
-        } else {
-          const { error: tsInsErr } = await supabase
-            .from('commander_table_seats')
-            .insert({
-              venue_id: venueId,
-              table_number: tableNumber,
-              seat_number: seatNumber,
-              ...seatMirrorPayload,
-            });
-          if (tsInsErr) {
-            console.warn('[Seat Hold Action] hold_arrived table_seats insert error:', tsInsErr.message || tsInsErr);
-            return res.status(500).json({ success: false, error: 'Failed To Seat Arrived Player' });
-          }
-        }
+        if (canSeatAtomically) {
+          // commander_seat_waitlist_atomic requires status='empty' on commander_seats and
+          // commander_table_seats; temporarily vacate any 'reserved' hold mirror for this seat
+          // and restore it if the atomic RPC declines.
+          let vacatedTableSeat = false;
+          let vacatedGameSeat = false;
+          const restoreReservedSeats = async () => {
+            if (vacatedTableSeat && tableSeat) {
+              const { error: restoreTableErr } = await supabase
+                .from('commander_table_seats')
+                .update({
+                  status: 'reserved',
+                  player_name: tableSeat.player_name ?? null,
+                  member_id: tableSeat.member_id ?? null,
+                  seated_at: tableSeat.seated_at ?? null,
+                  away_status: tableSeat.away_status ?? null,
+                  away_since: tableSeat.away_since ?? null,
+                })
+                .eq('venue_id', venueId)
+                .eq('table_number', tableNumber)
+                .eq('seat_number', effectiveSeatNumber)
+                .eq('status', 'empty');
+              if (restoreTableErr) {
+                console.warn('[Seat Hold Action] Restore reserved table seat warning:', restoreTableErr.message || restoreTableErr);
+              }
+            }
+            if (vacatedGameSeat && gameSeat?.id) {
+              const { error: restoreGameErr } = await supabase
+                .from('commander_seats')
+                .update({
+                  status: 'reserved',
+                  player_id: gameSeat.player_id ?? null,
+                  player_name: gameSeat.player_name ?? null,
+                  seated_at: gameSeat.seated_at ?? null,
+                  away_since: gameSeat.away_since ?? null,
+                })
+                .eq('id', gameSeat.id)
+                .eq('status', 'empty');
+              if (restoreGameErr) {
+                console.warn('[Seat Hold Action] Restore reserved game seat warning:', restoreGameErr.message || restoreGameErr);
+              }
+            }
+          };
 
-        if (targetGame) {
-          if (gameSeat?.id) {
-            const { error: gsUpdErr } = await supabase
-              .from('commander_seats')
+          if (isTableSeatIncomingHeld) {
+            const { error: vacTsErr } = await supabase
+              .from('commander_table_seats')
               .update({
-                status: 'occupied',
-                player_id: waitlistRow?.player_id || gameSeat.player_id || null,
-                player_name: holdPlayerName,
-                seated_at: nowIso,
+                status: 'empty',
+                player_name: null,
+                member_id: null,
+                seated_at: null,
+                away_status: null,
                 away_since: null,
               })
-              .eq('id', gameSeat.id);
-            if (gsUpdErr) {
-              console.warn('[Seat Hold Action] hold_arrived commander_seats update error:', gsUpdErr.message || gsUpdErr);
+              .eq('venue_id', venueId)
+              .eq('table_number', tableNumber)
+              .eq('seat_number', effectiveSeatNumber)
+              .eq('status', 'reserved');
+            if (vacTsErr) {
+              console.warn('[Seat Hold Action] hold_arrived vacate reserved table_seat error:', vacTsErr.message || vacTsErr);
+              return res.status(500).json({ success: false, error: 'Failed To Prepare Reserved Seat' });
             }
-          } else {
-            const { error: gsInsErr } = await supabase
+            vacatedTableSeat = true;
+          }
+
+          if (isGameSeatReserved && gameSeat?.id) {
+            const { error: vacGsErr } = await supabase
               .from('commander_seats')
-              .insert({
-                game_id: targetGame.id,
-                seat_number: seatNumber,
-                status: 'occupied',
-                player_id: waitlistRow?.player_id || null,
-                player_name: holdPlayerName,
-                seated_at: nowIso,
+              .update({
+                status: 'empty',
+                player_id: null,
+                player_name: null,
+                seated_at: null,
+                away_since: null,
+              })
+              .eq('id', gameSeat.id)
+              .eq('status', 'reserved');
+            if (vacGsErr) {
+              await restoreReservedSeats();
+              console.warn('[Seat Hold Action] hold_arrived vacate reserved commander_seat error:', vacGsErr.message || vacGsErr);
+              return res.status(500).json({ success: false, error: 'Failed To Prepare Reserved Seat' });
+            }
+            vacatedGameSeat = true;
+          }
+
+          let atomicStatus = 200;
+          let atomicBody = null;
+          const captureRes = {
+            status(code) { atomicStatus = code; return this; },
+            json(payload) { atomicBody = payload; return this; },
+          };
+          const atomicDb = {
+            rpc: async (fnName, params) => {
+              const result = await supabase.rpc(fnName, params);
+              if (result?.error && isWaitlistDeadlineOrChangedError(result.error)) {
+                return {
+                  ...result,
+                  error: {
+                    ...result.error,
+                    message: 'WAITLIST_CHANGED',
+                  },
+                };
+              }
+              return result;
+            },
+          };
+
+          const receipt = await seatWaitlistAtomic(atomicDb, captureRes, {
+            entry: waitlistRow,
+            gameId: targetGame.id,
+            tableId: tableRow.id,
+            tableNumber,
+            seatNumber: effectiveSeatNumber,
+            buyin: null,
+            moving: null,
+          });
+
+          if (!receipt) {
+            await restoreReservedSeats();
+            const errCode = atomicBody?.error?.code || 'SEAT_UNCONFIRMED';
+            if (errCode === 'WAITLIST_DEADLINE_ELAPSED' || errCode === 'WAITLIST_CHANGED') {
+              return res.status(409).json({
+                success: false,
+                code: 'WAITLIST_CHANGED',
+                error: {
+                  code: 'WAITLIST_CHANGED',
+                  message: 'This Waitlist Entry Changed Or Expired. Refresh The List.',
+                },
               });
-            if (gsInsErr) {
-              console.warn('[Seat Hold Action] hold_arrived commander_seats insert error:', gsInsErr.message || gsInsErr);
+            }
+            return res.status(atomicStatus).json({
+              success: false,
+              code: errCode,
+              error: atomicBody?.error || { code: errCode, message: 'Failed To Seat Arrived Player' },
+            });
+          }
+
+          effectiveSeatedAt = receipt.seated_at || nowIso;
+        } else {
+          if (waitlistRow) {
+            const { data: wlUpdated, error: wlErr } = await supabase
+              .from('commander_waitlist')
+              .update({ status: 'seated', seated_at: nowIso })
+              .eq('id', waitlistRow.id)
+              .eq('venue_id', venueId)
+              .eq('status', 'called')
+              .select('id');
+            if (wlErr) {
+              if (isWaitlistDeadlineOrChangedError(wlErr)) {
+                return res.status(409).json({
+                  success: false,
+                  code: 'WAITLIST_CHANGED',
+                  error: {
+                    code: 'WAITLIST_CHANGED',
+                    message: 'This Waitlist Entry Changed Or Expired. Refresh The List.',
+                  },
+                });
+              }
+              console.warn('[Seat Hold Action] hold_arrived waitlist update error:', wlErr.message || wlErr);
+              return res.status(500).json({ success: false, error: 'Failed To Mark Waitlist Entry Seated' });
+            }
+            if (!Array.isArray(wlUpdated) || wlUpdated.length === 0) {
+              return res.status(409).json({
+                success: false,
+                code: 'WAITLIST_CHANGED',
+                error: 'Seat Hold Status Changed - Refresh And Try Again',
+              });
             }
           }
-          await recountRunningGamePlayers(supabase, targetGame.id);
+
+          const seatMirrorPayload = {
+            status: 'occupied',
+            player_name: holdPlayerName,
+            member_id: tableSeat?.member_id || null,
+            seated_at: nowIso,
+            away_status: null,
+            away_since: null,
+          };
+          if (tableSeat) {
+            const { error: tsErr } = await supabase
+              .from('commander_table_seats')
+              .update(seatMirrorPayload)
+              .eq('venue_id', venueId)
+              .eq('table_number', tableNumber)
+              .eq('seat_number', effectiveSeatNumber);
+            if (tsErr) {
+              console.warn('[Seat Hold Action] hold_arrived table_seats update error:', tsErr.message || tsErr);
+              return res.status(500).json({ success: false, error: 'Failed To Seat Arrived Player' });
+            }
+          } else {
+            const { error: tsInsErr } = await supabase
+              .from('commander_table_seats')
+              .insert({
+                venue_id: venueId,
+                table_number: tableNumber,
+                seat_number: effectiveSeatNumber,
+                ...seatMirrorPayload,
+              });
+            if (tsInsErr) {
+              console.warn('[Seat Hold Action] hold_arrived table_seats insert error:', tsInsErr.message || tsInsErr);
+              return res.status(500).json({ success: false, error: 'Failed To Seat Arrived Player' });
+            }
+          }
+
+          if (targetGame) {
+            if (gameSeat?.id) {
+              const { error: gsUpdErr } = await supabase
+                .from('commander_seats')
+                .update({
+                  status: 'occupied',
+                  player_id: waitlistRow?.player_id || gameSeat.player_id || null,
+                  player_name: holdPlayerName,
+                  seated_at: nowIso,
+                  away_since: null,
+                })
+                .eq('id', gameSeat.id);
+              if (gsUpdErr) {
+                console.warn('[Seat Hold Action] hold_arrived commander_seats update error:', gsUpdErr.message || gsUpdErr);
+              }
+            } else {
+              const { error: gsInsErr } = await supabase
+                .from('commander_seats')
+                .insert({
+                  game_id: targetGame.id,
+                  seat_number: effectiveSeatNumber,
+                  status: 'occupied',
+                  player_id: waitlistRow?.player_id || null,
+                  player_name: holdPlayerName,
+                  seated_at: nowIso,
+                });
+              if (gsInsErr) {
+                console.warn('[Seat Hold Action] hold_arrived commander_seats insert error:', gsInsErr.message || gsInsErr);
+              }
+            }
+            await recountRunningGamePlayers(supabase, targetGame.id);
+          }
         }
 
         await logSeatHoldAudit(supabase, {
@@ -589,10 +868,10 @@ export default async function handler(req, res) {
           staff,
           actorType,
           action: 'seat_hold_arrived',
-          targetId: waitlistRow?.id || gameSeat?.id || `T${tableNumber}-S${seatNumber}`,
+          targetId: waitlistRow?.id || gameSeat?.id || `T${tableNumber}-S${effectiveSeatNumber}`,
           metadata: {
             table_number: tableNumber,
-            seat_number: seatNumber,
+            seat_number: effectiveSeatNumber,
             waitlist_id: waitlistRow?.id || null,
             game_id: targetGame?.id || null,
             player_name: holdPlayerName,
@@ -613,10 +892,10 @@ export default async function handler(req, res) {
           arrived: true,
           action: 'hold_arrived',
           table_number: tableNumber,
-          seat_number: seatNumber,
+          seat_number: effectiveSeatNumber,
           player_name: holdPlayerName,
           waitlist_id: waitlistRow?.id || null,
-          seated_at: nowIso,
+          seated_at: effectiveSeatedAt,
         });
       }
 
@@ -653,18 +932,29 @@ export default async function handler(req, res) {
           .eq('status', 'called')
           .select('id');
         if (wlErr) {
+          if (isWaitlistDeadlineOrChangedError(wlErr)) {
+            return res.status(409).json({
+              success: false,
+              code: 'WAITLIST_CHANGED',
+              error: {
+                code: 'WAITLIST_CHANGED',
+                message: 'This Waitlist Entry Changed Or Expired. Refresh The List.',
+              },
+            });
+          }
           console.warn('[Seat Hold Action] hold_release_expired waitlist error:', wlErr.message || wlErr);
           return res.status(500).json({ success: false, error: 'Failed To Release Waitlist Hold' });
         }
         if (!Array.isArray(wlUpdated) || wlUpdated.length === 0) {
           return res.status(409).json({
             success: false,
+            code: 'WAITLIST_CHANGED',
             error: 'Seat Hold Status Changed - Refresh And Try Again',
           });
         }
       }
 
-      if (tableSeat && (isTableSeatIncomingHeld || tableSeat.status === 'reserved')) {
+      if (effectiveSeatNumber !== null && tableSeat && isTableSeatIncomingHeld) {
         const { error: tsRelErr } = await supabase
           .from('commander_table_seats')
           .update({
@@ -677,7 +967,7 @@ export default async function handler(req, res) {
           })
           .eq('venue_id', venueId)
           .eq('table_number', tableNumber)
-          .eq('seat_number', seatNumber);
+          .eq('seat_number', effectiveSeatNumber);
         if (tsRelErr) {
           console.warn('[Seat Hold Action] hold_release_expired table_seats error:', tsRelErr.message || tsRelErr);
           return res.status(500).json({ success: false, error: 'Failed To Release Table Seat' });
@@ -710,10 +1000,10 @@ export default async function handler(req, res) {
         staff,
         actorType,
         action: 'seat_hold_released_expired',
-        targetId: waitlistRow?.id || gameSeat?.id || `T${tableNumber}-S${seatNumber}`,
+        targetId: waitlistRow?.id || gameSeat?.id || `T${tableNumber}-S${effectiveSeatNumber ?? 'any'}`,
         metadata: {
           table_number: tableNumber,
-          seat_number: seatNumber,
+          seat_number: effectiveSeatNumber,
           waitlist_id: waitlistRow?.id || null,
           waitlist_status: waitlistRow ? releaseStatus : null,
           player_name: holdPlayerName,
@@ -735,7 +1025,7 @@ export default async function handler(req, res) {
         released: true,
         action: 'hold_release_expired',
         table_number: tableNumber,
-        seat_number: seatNumber,
+        seat_number: effectiveSeatNumber,
         player_name: holdPlayerName,
         waitlist_id: waitlistRow?.id || null,
         waitlist_status: waitlistRow ? releaseStatus : null,

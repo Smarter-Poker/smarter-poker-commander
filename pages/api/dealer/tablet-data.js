@@ -97,6 +97,9 @@ const OUTGOING_MOVE_WINDOW_MS = 15 * 60 * 1000;
 const RUNNER_REQUEST_TYPES = new Set(['rebuy_runner', 'addon_runner']);
 const SEAT_HOLD_TAG_RE = /\[SEAT_HOLD:T(\d+)(?::S(\d+))?\]/i;
 const MUST_MOVE_TAG_RE = /\[MUST_MOVE(?::|\])|must[\s_-]?move/i;
+const VALID_CAMERA_PERMISSIONS = new Set(['granted', 'denied', 'prompt', 'unknown']);
+const VALID_SYNC_MODES = new Set(['live', 'polling', 'offline']);
+const APP_VERSION_RE = /^[a-zA-Z0-9._+-]{1,32}$/;
 
 export const DEFAULT_TABLET_OPS = Object.freeze({
     default_tablet_language: 'en',
@@ -165,7 +168,7 @@ const HEARTBEAT_MODE_SKIP = 'skip';
 const HEARTBEAT_MODE_REGISTER = 'register';
 const HEARTBEAT_MODE_REFRESH = 'refresh';
 const _heartbeatAt = new Map();
-const _lastBatteryByDevice = new Map();
+const _lastTelemetryByDevice = new Map();
 
 function claimHeartbeat(deviceId) {
     const now = Date.now();
@@ -174,6 +177,16 @@ function claimHeartbeat(deviceId) {
     if (_heartbeatAt.size > 500) _heartbeatAt.clear();
     _heartbeatAt.set(deviceId, now);
     return last ? HEARTBEAT_MODE_REFRESH : HEARTBEAT_MODE_REGISTER;
+}
+
+function readHeaderCaseInsensitive(headers, name) {
+    if (!headers || typeof headers !== 'object') return undefined;
+    if (headers[name] !== undefined) return headers[name];
+    const lower = name.toLowerCase();
+    for (const [k, v] of Object.entries(headers)) {
+        if (k.toLowerCase() === lower) return v;
+    }
+    return undefined;
 }
 
 function parseBoolParam(raw) {
@@ -195,10 +208,12 @@ export function parseBatteryTelemetry(req) {
     const h = req?.headers || {};
     const rawPct = q.battery_pct !== undefined && q.battery_pct !== ''
         ? q.battery_pct
-        : h['x-tablet-battery-pct'];
-    const rawCharging = q.is_charging !== undefined && q.is_charging !== ''
-        ? q.is_charging
-        : h['x-tablet-charging'];
+        : readHeaderCaseInsensitive(h, 'x-tablet-battery-pct');
+    const rawCharging = q.battery_charging !== undefined && q.battery_charging !== ''
+        ? q.battery_charging
+        : q.is_charging !== undefined && q.is_charging !== ''
+            ? q.is_charging
+            : (readHeaderCaseInsensitive(h, 'x-tablet-charging') ?? readHeaderCaseInsensitive(h, 'x-tablet-battery-charging'));
 
     let battery_pct = null;
     if (rawPct !== undefined && rawPct !== null && String(rawPct).trim() !== '') {
@@ -215,25 +230,85 @@ export function parseBatteryTelemetry(req) {
     };
 }
 
-function didBatteryChangeSignificantly(deviceId, battery) {
-    if (!deviceId || !battery?.hasBattery) return false;
-    const prev = _lastBatteryByDevice.get(deviceId);
+/**
+ * Extract all 6 live tablet telemetry fields from query params or `x-tablet-*` headers:
+ * `battery_pct`, `battery_charging`, `wake_lock`, `camera_permission`, `sync_mode`, `app_version`.
+ */
+export function parseTabletTelemetry(req) {
+    const battery = parseBatteryTelemetry(req);
+    const q = req?.query || {};
+    const h = req?.headers || {};
+
+    const rawWakeLock = q.wake_lock !== undefined && q.wake_lock !== ''
+        ? q.wake_lock
+        : readHeaderCaseInsensitive(h, 'x-tablet-wake-lock');
+    const wake_lock = parseBoolParam(rawWakeLock);
+
+    const rawCam = q.camera_permission !== undefined && q.camera_permission !== ''
+        ? q.camera_permission
+        : readHeaderCaseInsensitive(h, 'x-tablet-camera-permission');
+    const normCam = typeof rawCam === 'string' ? rawCam.trim().toLowerCase() : '';
+    const camera_permission = VALID_CAMERA_PERMISSIONS.has(normCam) ? normCam : null;
+
+    const rawSync = q.sync_mode !== undefined && q.sync_mode !== ''
+        ? q.sync_mode
+        : readHeaderCaseInsensitive(h, 'x-tablet-sync-mode');
+    const normSync = typeof rawSync === 'string' ? rawSync.trim().toLowerCase() : '';
+    const sync_mode = VALID_SYNC_MODES.has(normSync) ? normSync : null;
+
+    const rawAppVer = q.app_version !== undefined && q.app_version !== ''
+        ? q.app_version
+        : readHeaderCaseInsensitive(h, 'x-tablet-app-version');
+    const trimVer = typeof rawAppVer === 'string' ? rawAppVer.trim() : '';
+    const app_version = trimVer && APP_VERSION_RE.test(trimVer) ? trimVer : null;
+
+    const hasTelemetry = battery.hasBattery
+        || wake_lock !== null
+        || camera_permission !== null
+        || sync_mode !== null
+        || app_version !== null;
+
+    return {
+        hasTelemetry,
+        hasBattery: battery.hasBattery,
+        battery_pct: battery.battery_pct,
+        battery_charging: battery.is_charging,
+        is_charging: battery.is_charging,
+        wake_lock,
+        camera_permission,
+        sync_mode,
+        app_version,
+    };
+}
+
+function didTelemetryChangeSignificantly(deviceId, telemetry) {
+    if (!deviceId || !telemetry?.hasTelemetry) return false;
+    const prev = _lastTelemetryByDevice.get(deviceId);
     if (!prev) return true;
-    if (battery.is_charging !== null && battery.is_charging !== prev.is_charging) return true;
-    if (battery.battery_pct !== null) {
+    if (telemetry.battery_charging !== null && telemetry.battery_charging !== prev.battery_charging) return true;
+    if (telemetry.battery_pct !== null) {
         if (prev.battery_pct === null) return true;
-        if ((prev.battery_pct < 15) !== (battery.battery_pct < 15)) return true;
-        if (Math.abs(battery.battery_pct - prev.battery_pct) >= 2) return true;
+        if ((prev.battery_pct <= 15) !== (telemetry.battery_pct <= 15)) return true;
+        if (Math.abs(telemetry.battery_pct - prev.battery_pct) >= 2) return true;
     }
+    if (telemetry.wake_lock !== null && telemetry.wake_lock !== prev.wake_lock) return true;
+    if (telemetry.camera_permission !== null && telemetry.camera_permission !== prev.camera_permission) return true;
+    if (telemetry.sync_mode !== null && telemetry.sync_mode !== prev.sync_mode) return true;
+    if (telemetry.app_version !== null && telemetry.app_version !== prev.app_version) return true;
     return false;
 }
 
-function recordBatterySnapshot(deviceId, battery) {
-    if (!deviceId || !battery?.hasBattery) return;
-    if (_lastBatteryByDevice.size > 500) _lastBatteryByDevice.clear();
-    _lastBatteryByDevice.set(deviceId, {
-        battery_pct: battery.battery_pct,
-        is_charging: battery.is_charging,
+function recordTelemetrySnapshot(deviceId, telemetry) {
+    if (!deviceId || !telemetry?.hasTelemetry) return;
+    if (_lastTelemetryByDevice.size > 500) _lastTelemetryByDevice.clear();
+    const prev = _lastTelemetryByDevice.get(deviceId) || {};
+    _lastTelemetryByDevice.set(deviceId, {
+        battery_pct: telemetry.battery_pct !== null ? telemetry.battery_pct : (prev.battery_pct ?? null),
+        battery_charging: telemetry.battery_charging !== null ? telemetry.battery_charging : (prev.battery_charging ?? null),
+        wake_lock: telemetry.wake_lock !== null ? telemetry.wake_lock : (prev.wake_lock ?? null),
+        camera_permission: telemetry.camera_permission !== null ? telemetry.camera_permission : (prev.camera_permission ?? null),
+        sync_mode: telemetry.sync_mode !== null ? telemetry.sync_mode : (prev.sync_mode ?? null),
+        app_version: telemetry.app_version !== null ? telemetry.app_version : (prev.app_version ?? null),
     });
 }
 
@@ -396,12 +471,24 @@ export default async function handler(req, res) {
           const heartbeatDeviceId = pairedDevice
               ? `paired-${resolvedVenueId}-table-${tableNum}-v${caller.device.version}-${caller.device.pairing_id}-${caller.device.issued_at}`
               : null;
-          const battery = pairedDevice ? parseBatteryTelemetry(req) : { hasBattery: false, battery_pct: null, is_charging: null };
-          const batteryChanged = heartbeatDeviceId ? didBatteryChangeSignificantly(heartbeatDeviceId, battery) : false;
+          const telemetry = pairedDevice
+              ? parseTabletTelemetry(req)
+              : {
+                  hasTelemetry: false,
+                  hasBattery: false,
+                  battery_pct: null,
+                  battery_charging: null,
+                  is_charging: null,
+                  wake_lock: null,
+                  camera_permission: null,
+                  sync_mode: null,
+                  app_version: null,
+              };
+          const telemetryChanged = heartbeatDeviceId ? didTelemetryChangeSignificantly(heartbeatDeviceId, telemetry) : false;
           let heartbeatMode = heartbeatDeviceId
               ? claimHeartbeat(heartbeatDeviceId)
               : HEARTBEAT_MODE_SKIP;
-          if (heartbeatDeviceId && batteryChanged && heartbeatMode === HEARTBEAT_MODE_SKIP) {
+          if (heartbeatDeviceId && telemetryChanged && heartbeatMode === HEARTBEAT_MODE_SKIP) {
               heartbeatMode = HEARTBEAT_MODE_REFRESH;
           }
           const heartbeatNow = new Date().toISOString();
@@ -410,7 +497,7 @@ export default async function handler(req, res) {
           const runHeartbeatWrite = async () => {
               if (!heartbeatDeviceId || heartbeatMode === HEARTBEAT_MODE_SKIP) return noRows;
               let mergedConfig = null;
-              if (battery.hasBattery) {
+              if (telemetry.hasTelemetry) {
                   const { data: existingDisplay, error: cfgReadErr } = await getSupabase()
                       .from('commander_table_displays')
                       .select('config')
@@ -424,11 +511,30 @@ export default async function handler(req, res) {
                       const baseConfig = existingDisplay?.config && typeof existingDisplay.config === 'object' && !Array.isArray(existingDisplay.config)
                           ? existingDisplay.config
                           : {};
+                      const prevTelemetry = baseConfig.telemetry && typeof baseConfig.telemetry === 'object' && !Array.isArray(baseConfig.telemetry)
+                          ? baseConfig.telemetry
+                          : {};
+                      const telemetryPatch = {
+                          ...prevTelemetry,
+                          ...(telemetry.battery_pct !== null ? { battery_pct: telemetry.battery_pct } : {}),
+                          ...(telemetry.battery_charging !== null ? { battery_charging: telemetry.battery_charging } : {}),
+                          ...(telemetry.wake_lock !== null ? { wake_lock: telemetry.wake_lock } : {}),
+                          ...(telemetry.camera_permission !== null ? { camera_permission: telemetry.camera_permission } : {}),
+                          ...(telemetry.sync_mode !== null ? { sync_mode: telemetry.sync_mode } : {}),
+                          ...(telemetry.app_version !== null ? { app_version: telemetry.app_version } : {}),
+                          telemetry_at: heartbeatNow,
+                      };
                       mergedConfig = {
                           ...baseConfig,
-                          ...(battery.battery_pct !== null ? { battery_pct: battery.battery_pct, battery_level: battery.battery_pct } : {}),
-                          ...(battery.is_charging !== null ? { is_charging: battery.is_charging, battery_charging: battery.is_charging } : {}),
-                          battery_reported_at: heartbeatNow,
+                          telemetry: telemetryPatch,
+                          ...(telemetry.battery_pct !== null ? { battery_pct: telemetry.battery_pct, battery_level: telemetry.battery_pct } : {}),
+                          ...(telemetry.battery_charging !== null ? { is_charging: telemetry.battery_charging, battery_charging: telemetry.battery_charging } : {}),
+                          ...(telemetry.wake_lock !== null ? { wake_lock: telemetry.wake_lock } : {}),
+                          ...(telemetry.camera_permission !== null ? { camera_permission: telemetry.camera_permission } : {}),
+                          ...(telemetry.sync_mode !== null ? { sync_mode: telemetry.sync_mode } : {}),
+                          ...(telemetry.app_version !== null ? { app_version: telemetry.app_version } : {}),
+                          ...(telemetry.hasBattery ? { battery_reported_at: heartbeatNow } : {}),
+                          telemetry_at: heartbeatNow,
                       };
                   }
               }
@@ -459,7 +565,7 @@ export default async function handler(req, res) {
                   })
                   .eq('device_id', heartbeatDeviceId)
                   .eq('venue_id', resolvedVenueId);
-              if (!batteryChanged) {
+              if (!telemetryChanged) {
                   updateQuery = updateQuery.lt('last_heartbeat', heartbeatStaleBefore);
               }
               return updateQuery;
@@ -554,12 +660,17 @@ export default async function handler(req, res) {
                       .order('seat_number', { ascending: true })
                   : Promise.resolve(noRows),
               hasLinkedTournament
-                  ? getSupabase()
-                      .from('commander_tournament_entries')
-                      .select('id, player_name, table_number, seat_number, status, metadata')
-                      .eq('tournament_id', tableData.tournament_id)
-                      .in('status', LIVE_SEAT_STATUSES)
-                      .limit(500)
+                  ? (() => {
+                      const q = getSupabase()
+                          .from('commander_tournament_entries')
+                          .select('id, player_name, table_number, seat_number, status, metadata')
+                          .eq('tournament_id', tableData.tournament_id)
+                          .in('status', LIVE_SEAT_STATUSES);
+                      const filtered = typeof q?.not === 'function'
+                          ? q.not('metadata->>incoming_move', 'is', null)
+                          : q;
+                      return filtered.limit(200);
+                  })()
                   : Promise.resolve(noRows),
               resolvedVenueId
                   ? getSupabase()
@@ -594,7 +705,7 @@ export default async function handler(req, res) {
                       .select('table_number, seat_number, status, player_name, away_status, away_since, seated_at')
                       .eq('venue_id', resolvedVenueId)
                       .eq('table_number', tableNum)
-                      .eq('away_status', 'held')
+                      .eq('status', 'reserved')
                       .limit(20)
                   : Promise.resolve(noRows),
               resolvedVenueId && !isTournamentTable && tableData?.id
@@ -606,12 +717,15 @@ export default async function handler(req, res) {
                       .in('status', ['waiting', 'running'])
                       .limit(5)
                   : Promise.resolve(noRows),
-              resolvedVenueId
+              resolvedVenueId && hasLinkedTournament
                   ? getSupabase()
                       .from('commander_service_requests')
                       .select('id, request_type, status, details, created_at')
                       .eq('venue_id', resolvedVenueId)
-                      .in('status', ['pending', 'acknowledged'])
+                      .eq('request_type', 'chips')
+                      .in('status', ['pending', 'acknowledged', 'in_progress'])
+                      .eq('details->>table_number', String(tableNum))
+                      .eq('details->>tournament_id', String(tableData.tournament_id))
                       .order('created_at', { ascending: false })
                       .limit(50)
                   : Promise.resolve(noRows),
@@ -646,8 +760,8 @@ export default async function handler(req, res) {
           if (heartbeatRes?.error) {
               _heartbeatAt.delete(heartbeatDeviceId);
               console.warn('[tablet-data] Heartbeat write failed:', heartbeatRes.error.message || heartbeatRes.error);
-          } else if (heartbeatDeviceId && battery.hasBattery) {
-              recordBatterySnapshot(heartbeatDeviceId, battery);
+          } else if (heartbeatDeviceId && telemetry.hasTelemetry) {
+              recordTelemetrySnapshot(heartbeatDeviceId, telemetry);
           }
 
           // 1b. Venue settings for mode detection
@@ -874,47 +988,50 @@ export default async function handler(req, res) {
               }
           }
 
-          // 2b-iii. Open tournament rebuy/addon runner requests for this table (sanitized for VIEW_PUBLIC)
-          const runnerRequests = (Array.isArray(runnerRequestsRes.data) ? runnerRequestsRes.data : [])
-              .filter((r) => {
-                  if (!r || typeof r !== 'object') return false;
-                  const d = r.details && typeof r.details === 'object' ? r.details : {};
-                  const rawType = String(r.request_type || '').toLowerCase();
-                  const subType = String(d.runner_type || d.sub_type || d.request_subtype || d.kind || '').toLowerCase();
-                  if (!RUNNER_REQUEST_TYPES.has(rawType) && !RUNNER_REQUEST_TYPES.has(subType)) return false;
-                  const reqTable = d.table_number ?? d.tableNumber ?? null;
-                  return reqTable !== null && reqTable !== '' && Number(reqTable) === tableNum;
-              })
-              .map((r) => {
-                  const d = r.details && typeof r.details === 'object' ? r.details : {};
-                  const rawType = String(r.request_type || '').toLowerCase();
-                  const subType = String(d.runner_type || d.sub_type || d.request_subtype || d.kind || '').toLowerCase();
-                  const runnerType = RUNNER_REQUEST_TYPES.has(subType) ? subType : rawType;
-                  const seatNum = d.seat_number != null ? Number(d.seat_number) : null;
-                  const safePlayerName = d.player_name ? formatName(d.player_name) : null;
-                  const safeDetails = {
-                      runner_type: runnerType,
-                      table_number: tableNum,
-                      seat_number: Number.isInteger(seatNum) ? seatNum : null,
-                      ...(safePlayerName ? { player_name: safePlayerName } : {}),
-                      ...(d.amount != null && Number.isFinite(Number(d.amount)) ? { amount: Number(d.amount) } : {}),
-                      ...(d.chips != null && Number.isFinite(Number(d.chips)) ? { chips: Number(d.chips) } : {}),
-                      ...(trusted && d.entry_id ? { entry_id: d.entry_id } : {}),
-                      ...(trusted && d.tournament_id ? { tournament_id: d.tournament_id } : {}),
-                  };
-                  return {
-                      ...(trusted ? { id: r.id } : {}),
-                      runner_type: runnerType,
-                      request_type: runnerType,
-                      status: r.status,
-                      seat_number: Number.isInteger(seatNum) ? seatNum : null,
-                      ...(safePlayerName ? { player_name: safePlayerName } : {}),
-                      ...(d.amount != null && Number.isFinite(Number(d.amount)) ? { amount: Number(d.amount) } : {}),
-                      ...(d.chips != null && Number.isFinite(Number(d.chips)) ? { chips: Number(d.chips) } : {}),
-                      details: safeDetails,
-                      created_at: r.created_at || null,
-                  };
-              });
+          // 2b-iii. Open tournament rebuy/addon runner requests for this table & tournament (sanitized for VIEW_PUBLIC)
+          const runnerRequests = hasLinkedTournament
+              ? (Array.isArray(runnerRequestsRes.data) ? runnerRequestsRes.data : [])
+                  .filter((r) => {
+                      if (!r || typeof r !== 'object') return false;
+                      const d = r.details && typeof r.details === 'object' ? r.details : {};
+                      const rawType = String(r.request_type || '').toLowerCase();
+                      const subType = String(d.runner_type || d.sub_type || d.request_subtype || d.kind || '').toLowerCase();
+                      if (!RUNNER_REQUEST_TYPES.has(rawType) && !RUNNER_REQUEST_TYPES.has(subType)) return false;
+                      if (d.tournament_id == null || String(d.tournament_id) !== String(tableData.tournament_id)) return false;
+                      const reqTable = d.table_number ?? d.tableNumber ?? null;
+                      return reqTable !== null && reqTable !== '' && Number(reqTable) === tableNum;
+                  })
+                  .map((r) => {
+                      const d = r.details && typeof r.details === 'object' ? r.details : {};
+                      const rawType = String(r.request_type || '').toLowerCase();
+                      const subType = String(d.runner_type || d.sub_type || d.request_subtype || d.kind || '').toLowerCase();
+                      const runnerType = RUNNER_REQUEST_TYPES.has(subType) ? subType : rawType;
+                      const seatNum = d.seat_number != null ? Number(d.seat_number) : null;
+                      const safePlayerName = d.player_name ? formatName(d.player_name) : null;
+                      const safeDetails = {
+                          runner_type: runnerType,
+                          table_number: tableNum,
+                          seat_number: Number.isInteger(seatNum) ? seatNum : null,
+                          ...(safePlayerName ? { player_name: safePlayerName } : {}),
+                          ...(d.amount != null && Number.isFinite(Number(d.amount)) ? { amount: Number(d.amount) } : {}),
+                          ...(d.chips != null && Number.isFinite(Number(d.chips)) ? { chips: Number(d.chips) } : {}),
+                          ...(trusted && d.entry_id ? { entry_id: d.entry_id } : {}),
+                          ...(trusted && d.tournament_id ? { tournament_id: d.tournament_id } : {}),
+                      };
+                      return {
+                          ...(trusted ? { id: r.id } : {}),
+                          runner_type: runnerType,
+                          request_type: runnerType,
+                          status: r.status,
+                          seat_number: Number.isInteger(seatNum) ? seatNum : null,
+                          ...(safePlayerName ? { player_name: safePlayerName } : {}),
+                          ...(d.amount != null && Number.isFinite(Number(d.amount)) ? { amount: Number(d.amount) } : {}),
+                          ...(d.chips != null && Number.isFinite(Number(d.chips)) ? { chips: Number(d.chips) } : {}),
+                          details: safeDetails,
+                          created_at: r.created_at || null,
+                      };
+                  })
+              : [];
 
           // 2b-iv. Incoming waitlist / must-move seat holds for this cash table
           const incomingHolds = [];
@@ -961,7 +1078,7 @@ export default async function handler(req, res) {
               }
 
               for (const ts of Array.isArray(heldTableSeatsRes.data) ? heldTableSeatsRes.data : []) {
-                  if (!ts || String(ts.away_status || '').toLowerCase() !== 'held') continue;
+                  if (!ts || String(ts.status || '').toLowerCase() !== 'reserved') continue;
                   const seatNum = Number(ts.seat_number);
                   if (!Number.isInteger(seatNum) || seatNum < 1) continue;
                   if (seenHoldKeys.has(`seat:${seatNum}`)) continue;

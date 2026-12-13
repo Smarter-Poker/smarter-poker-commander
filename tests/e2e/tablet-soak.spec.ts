@@ -34,7 +34,6 @@ const HEAP_RATIO = 2.0;
 test.use({
   serviceWorkers: 'block',
   video: 'off',
-  trace: 'off',
   viewport: { width: 1280, height: 800 },
   launchOptions: {
     args: ['--disable-dev-shm-usage'],
@@ -236,7 +235,6 @@ async function installTabletSoakRoom(
         json: {
           success: true,
           data,
-          ...(data && typeof data === 'object' && !Array.isArray(data) ? data : {}),
         },
       });
 
@@ -273,6 +271,14 @@ async function installTabletSoakRoom(
         };
 
     if (path === '/dealer/tablet-data') {
+      const rawTable = url.searchParams.get('table');
+      if (!rawTable || !Number.isInteger(Number(rawTable)) || Number(rawTable) < 1) {
+        return route.fulfill({
+          status: 400,
+          headers,
+          json: { success: false, error: { code: 'VALIDATION_ERROR', message: 'Table Parameter Is Required' } },
+        });
+      }
       return ok({
         venue_name: 'Riverside Card Room',
         venue_type: 'texas',
@@ -385,11 +391,11 @@ async function advance(page: Page, ms: number) {
   await page.waitForTimeout(35);
 }
 
-async function exerciseSeatModal(page: Page, mode: SoakMode) {
+async function exerciseSeatModal(page: Page, mode: SoakMode): Promise<boolean> {
   const trigger = mode === 'cash'
     ? page.locator('[aria-label^="Seat 1 -"]').first()
     : page.getByRole('button', { name: /^Seat 1 -/i }).first();
-  if (!(await trigger.isVisible({ timeout: 1000 }).catch(() => false))) return;
+  if (!(await trigger.isVisible({ timeout: 1000 }).catch(() => false))) return false;
   await trigger.click();
   await page.waitForTimeout(30);
   await page.keyboard.press('Escape');
@@ -400,6 +406,7 @@ async function exerciseSeatModal(page: Page, mode: SoakMode) {
     await closeBtn.click();
     await page.waitForTimeout(25);
   }
+  return true;
 }
 
 const SOAK_TARGETS: Array<{ name: string; url: string; mode: SoakMode; expectText: RegExp }> = [
@@ -446,6 +453,7 @@ for (const target of SOAK_TARGETS) {
     const requestsBefore = room.requests;
     const steps = Math.round((HOURS * 3_600_000) / STEP_MS);
     const samples = [start];
+    let modalCyclesCompleted = 0;
     const began = Date.now();
 
     for (let i = 1; i <= steps; i += 1) {
@@ -465,7 +473,9 @@ for (const target of SOAK_TARGETS) {
 
       // Open & close a seat modal every 8 steps (2 simulated hours) to catch listener/DOM leaks
       if (i % 8 === 0) {
-        await exerciseSeatModal(page, target.mode);
+        if (await exerciseSeatModal(page, target.mode)) {
+          modalCyclesCompleted += 1;
+        }
         await page.clock.runFor(1_000);
         samples.push(await sample(page, cdp));
       } else if (i === steps) {
@@ -477,12 +487,13 @@ for (const target of SOAK_TARGETS) {
     const elapsedSec = Math.round((Date.now() - began) / 1000);
     console.log(
       `[tablet-soak] ${target.name}: ${steps} steps (${HOURS}h) in ${elapsedSec}s`,
-      JSON.stringify({ start, baselineNodes, end, requests: room.requests - requestsBefore }),
+      JSON.stringify({ start, baselineNodes, end, modalCyclesCompleted, requests: room.requests - requestsBefore }),
     );
 
     expect(pageErrors, 'zero uncaught pageerrors').toEqual([]);
     expect(loads, 'tablet never reloaded during 12h soak').toHaveLength(1);
     expect(room.requests - requestsBefore, 'periodic API refreshes ran').toBeGreaterThan(0);
+    expect(modalCyclesCompleted, 'periodic seat modal open/close cycles completed').toBeGreaterThanOrEqual(1);
     expect(end.intervals, 'live interval count stays bounded').toBeLessThanOrEqual(start.intervals + INTERVAL_SLACK);
     expect(end.nodes, 'DOM node count stays bounded').toBeLessThanOrEqual(Math.ceil(baselineNodes * DOM_RATIO) + DOM_PAD);
     if (start.heap > 0) {

@@ -25,6 +25,7 @@ import {
   isDeviceCredentialRevoked,
   parseHeartbeatDeviceId,
 } from '../../../src/lib/commander/deviceCredential';
+import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 
 export const OFFLINE_THRESHOLD_MS = 5 * 60 * 1000;
 export const LOW_BATTERY_PCT_THRESHOLD = 15;
@@ -107,6 +108,7 @@ export function evaluateTabletFleet({
 
   // 1. Active non-revoked display heartbeat rows
   for (const row of Array.isArray(displayRows) ? displayRows : []) {
+    if (isInternalPairingRow(row)) continue;
     const hb = parseHeartbeatDeviceId(row?.device_id);
     if (!hb) continue;
     if (hb.issued_at <= 0 || now - hb.issued_at > DEVICE_CREDENTIAL_TTL_MS) continue;
@@ -122,12 +124,12 @@ export function evaluateTabletFleet({
 
     const tcMatch = tcByPairing.get(hb.pairing_id) || tcByTable.get(hb.table_number) || null;
     const cfg = row.config && typeof row.config === 'object' ? row.config : {};
-    const batteryPct = parseBatteryPct(cfg) ?? parseBatteryPct(tcMatch);
-    const batteryCharging = parseBatteryCharging(cfg) ?? parseBatteryCharging(tcMatch);
+    const batteryPct = parseBatteryPct(cfg) ?? parseBatteryPct(cfg.telemetry) ?? parseBatteryPct(tcMatch);
+    const batteryCharging = parseBatteryCharging(cfg) ?? parseBatteryCharging(cfg.telemetry) ?? parseBatteryCharging(tcMatch);
     const lastSeenMs = row.last_heartbeat ? Date.parse(row.last_heartbeat) : NaN;
     const staleMs = Number.isFinite(lastSeenMs) ? Math.max(0, now - lastSeenMs) : null;
     const isOnline = staleMs !== null && staleMs <= OFFLINE_THRESHOLD_MS;
-    const lowBattery = batteryPct !== null && batteryPct < LOW_BATTERY_PCT_THRESHOLD && batteryCharging !== true;
+    const lowBattery = batteryPct !== null && batteryPct <= LOW_BATTERY_PCT_THRESHOLD && batteryCharging !== true;
     const pingRec = pings[String(hb.table_number)] || null;
 
     byKey.set(hb.pairing_id, {
@@ -170,7 +172,7 @@ export function evaluateTabletFleet({
     const lastSeenMs = entry.last_heartbeat ? Date.parse(entry.last_heartbeat) : NaN;
     const staleMs = Number.isFinite(lastSeenMs) ? Math.max(0, now - lastSeenMs) : null;
     const isOnline = staleMs !== null && staleMs <= OFFLINE_THRESHOLD_MS;
-    const lowBattery = batteryPct !== null && batteryPct < LOW_BATTERY_PCT_THRESHOLD && batteryCharging !== true;
+    const lowBattery = batteryPct !== null && batteryPct <= LOW_BATTERY_PCT_THRESHOLD && batteryCharging !== true;
     const pingRec = pings[String(tNum)] || null;
 
     byKey.set(pid, {

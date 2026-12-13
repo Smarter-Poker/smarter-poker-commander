@@ -2390,7 +2390,9 @@ export async function autoPrintReceipt({
     }
   }
 
-  if (thermalList.length > 0 && typeof navigator !== 'undefined') {
+  // Never let a Star TSP100III / ESC-POS receipt printer hijack a Brother QL /
+  // label-sticker print job (`preferLabelPrinter === true`).
+  if (!preferLabelPrinter && thermalList.length > 0 && typeof navigator !== 'undefined') {
     try {
       const mod = await loadEscpos();
       if (forceDirect || mod.isSilentAutoPrintEnabled()) {
@@ -2429,6 +2431,10 @@ export async function autoPrintReceipt({
     try {
       const mod = await loadEscpos();
       if (forceDirect || mod.isSilentAutoPrintEnabled()) {
+        // When direct thermal Step 1 was skipped (browser mode `thermalReceipts: null`
+        // or `preferLabelPrinter: true`), probe the localhost companion print bridge
+        // before testing `isDesktopSilentPrintAvailable()` so browser sessions reach
+        // Brother QL / Desktop silent OS printing without needing a prior thermal print.
         if (!mod.isDesktopSilentPrintAvailable()) {
           await safeOptionalCall(mod, 'probeLocalPrintBridge');
         }
@@ -2546,11 +2552,16 @@ export async function autoPrintSeatChangeCards(receipts, options = {}) {
  * auto-break result. Uses hidden-iframe auto-print when called synchronously,
  * or routes to direct Star TSP100III thermal printer when already connected.
  */
-export function printSeatChangeCards(receipts, options = {}) {
+export async function printSeatChangeCards(receipts, options = {}) {
   const list = Array.isArray(receipts) ? receipts : [];
   if (list.length === 0) return false;
-  autoPrintSeatChangeCards(list, options).catch(() => {});
-  return true;
+  try {
+    const res = await autoPrintSeatChangeCards(list, options);
+    return Boolean(res?.printed);
+  } catch (err) {
+    console.warn('[receiptTemplates] printSeatChangeCards failed:', err?.message || err);
+    return false;
+  }
 }
 
 /* ── 80mm Star TSP100III Seat Assignment & Table Move Slips ──── */
