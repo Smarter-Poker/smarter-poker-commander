@@ -49,6 +49,7 @@ import {
 } from '../../../lib/docscan/pipeline.mjs';
 import { decodePdf417FromCandidates } from '../../../lib/idscan/pdf417.mjs';
 import { parseAamva, ageOn, isExpired } from '../../../lib/idscan/aamva.mjs';
+import { COMPLETE_ID_SCAN_SCORE, scoreIdScan, missingIdScanFields, supplementIdScanFromFront } from '../../../lib/idscan/crossCheck.mjs';
 import { readLicenceFace, hasFaceReader } from '../../../lib/idscan/licenceFace.mjs';
 import { parseMrz } from '../../../lib/idscan/mrz.mjs';
 import {
@@ -759,11 +760,9 @@ export default function IdCaptureModal({
     const readFrontFace = useCallback(async () => {
         const front = frontCropRef.current;
         if (!front || !hasFaceReader()) return null;
-        if (frontReadCacheRef.current && frontReadCacheRef.current.ok) {
-            return frontReadCacheRef.current;
-        }
-        if (frontReadAttemptedRef.current) {
-            return null;
+        const cached = frontReadCacheRef.current;
+        if (scoreIdScan(cached) >= COMPLETE_ID_SCAN_SCORE || frontReadAttemptedRef.current) {
+            return cached?.ok ? cached : null;
         }
         frontReadAttemptedRef.current = true;
         const token = sessionTokenRef.current;
@@ -786,7 +785,9 @@ export default function IdCaptureModal({
 
             const attempt = (async () => {
                 if (timedOut || !canvas || !canvas.width || !canvas.height) return null;
-                const first = await readLicenceFace(canvas);
+                // The initial front used automatic segmentation. A partial
+                // read deserves a bounded sparse-text pass on the retained front.
+                const first = await readLicenceFace(canvas, { psm: '11' });
                 if (timedOut || !mountedRef.current || sessionTokenRef.current !== token) return null;
                 if (first && first.ok) return { read: first, orientation: 'upright' };
                 if (timedOut || !rotated || !rotated.width || !rotated.height) return null;
@@ -799,16 +800,16 @@ export default function IdCaptureModal({
             const outcome = await withTimeout(attempt, FACE_READ_TIMEOUT_MS, () => { timedOut = true; });
             if (!mountedRef.current || sessionTokenRef.current !== token) return null;
             const read = outcome && outcome.read ? outcome.read : null;
-            if (read && read.ok) {
+            if (read?.ok && scoreIdScan(read) > scoreIdScan(cached)) {
                 frontOrientationRef.current = outcome.orientation === 'rotated180' ? 'rotated180' : 'upright';
                 frontReadCacheRef.current = read;
                 frontFieldsRef.current = read.fields || null;
+                return read && read.ok ? read : null;
             }
-            return read && read.ok ? read : null;
+            return cached?.ok ? cached : null;
         } catch (_err) {
-            // The barcode already failed; this failing too just means the
-            // operator types it, which is what happened before either existed.
-            return null;
+            // A failed secondary pass cannot discard previously read fields.
+            return cached?.ok ? cached : null;
         } finally {
             timedOut = true;
             wipe(rgbaCopy);
@@ -860,7 +861,10 @@ export default function IdCaptureModal({
                 candidates.push({ label: 'full-frame', source: fullCanvas });
             }
 
-            const result = await decodePdf417FromCandidates(candidates);
+            const result = await decodePdf417FromCandidates(candidates, {
+                score: (value) => Math.max(scoreIdScan(parseAamva(value)), scoreIdScan(parseMrz(value))),
+                completeScore: COMPLETE_ID_SCAN_SCORE,
+            });
 
             collapseCanvas(fullCanvas);
             fullCanvas = null;
@@ -947,7 +951,16 @@ export default function IdCaptureModal({
                 setPhase('confirm');
                 return;
             }
-            setParsed(record);
+            // A partial machine read is not the end of the scan. Keep the
+            // barcode authoritative and recover only missing fields from a
+            // corroborated front read. No values are guessed.
+            let resolved = record;
+            if (missingIdScanFields(record.fields).length) {
+                const frontRead = await readFrontFace();
+                if (!mountedRef.current || sessionTokenRef.current !== token) return;
+                resolved = supplementIdScanFromFront(record, frontRead);
+            }
+            setParsed(resolved);
             setDecodeState('ok');
             setCaptured((c) => ({ ...c, back: true }));
             setPhase('confirm');
@@ -1026,7 +1039,7 @@ export default function IdCaptureModal({
                     if (!mountedRef.current || sessionTokenRef.current !== token) return;
                     // A failed or timed-out front read must not disable the
                     // existing bounded fallback when the barcode also fails.
-                    frontReadAttemptedRef.current = Boolean(frontOutcome?.read?.ok);
+                    frontReadAttemptedRef.current = scoreIdScan(frontOutcome?.read) >= COMPLETE_ID_SCAN_SCORE;
                 }
                 const frontRead = frontOutcome && frontOutcome.read ? frontOutcome.read : null;
                 const mrzMatched = Boolean(frontOutcome && frontOutcome.isMrz && frontRead && frontRead.ok);
@@ -1372,6 +1385,11 @@ export default function IdCaptureModal({
                                                     .filter(Boolean).join(', ')}
                                             />
                                         </div>
+                                        {(missingIdScanFields(parsed.fields).length > 0 || parsed.meta?.frontSupplementedFields?.length > 0) && (
+                                            <div className="p-2 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-lg text-xs text-[#BDD0E2]">
+                                                Retake With The Barcode Flat And Well Lit, Or Continue And Enter The Details By Hand.
+                                            </div>
+                                        )}
                                         {expired && (
                                             <div className="flex items-center gap-2 p-2 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg">
                                                 <AlertCircle className="w-4 h-4 text-[#EF4444]" />
@@ -1442,8 +1460,8 @@ export default function IdCaptureModal({
                             <button onClick={finish} disabled={busy}
                                 className="flex-1 flex items-center justify-center gap-2 py-3 bg-[#0C55C0] disabled:bg-[#132A42] text-white rounded-lg text-sm font-medium">
                                 <Check className="w-4 h-4" />
-                                {decodeState === 'ok' ? 'Use These Details'
-                                    : decodeState === 'face' ? 'Use These Details After Checking'
+                                {decodeState === 'ok' && !parsed?.meta?.frontSupplementedFields?.length && missingIdScanFields(parsed?.fields).length === 0 ? 'Use These Details'
+                                    : (decodeState === 'face' || decodeState === 'ok') ? 'Use These Details After Checking'
                                         : 'Continue'}
                             </button>
                         )}

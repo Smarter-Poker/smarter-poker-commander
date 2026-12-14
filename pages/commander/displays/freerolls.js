@@ -23,6 +23,8 @@ import {
   Award,
   Flame,
   QrCode,
+  UserCheck,
+  Users,
 } from 'lucide-react';
 import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
@@ -119,6 +121,16 @@ function maskWallboardPlayer(row) {
   return displayPlayerName(row?.player_name || 'Player', false) || 'Player';
 }
 
+function isEventDaySeatClaimWindow(event, nowDate) {
+  if (!event) return false;
+  if (event.status === 'running') return true;
+  if (!event.scheduledDate || !nowDate) return false;
+  const target = new Date(event.scheduledDate);
+  if (Number.isNaN(target.getTime())) return false;
+  const diffMs = target.getTime() - nowDate.getTime();
+  return diffMs <= 60 * 60 * 1000 && diffMs >= -15 * 60 * 1000;
+}
+
 function normalizePublicFreeroll(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const fr = raw.freeroll && typeof raw.freeroll === 'object' ? { ...raw, ...raw.freeroll } : raw;
@@ -212,19 +224,77 @@ function normalizePublicFreeroll(raw) {
     .sort((a, b) => b.progressPct - a.progressPct || a.remaining - b.remaining)
     .slice(0, 5);
 
+  const prizePool = Math.max(0, Number(fr.prize_pool) || 0);
+  const progressivePoolAccrued = Math.max(
+    0,
+    Number(fr.progressive_pool_accrued ?? raw.progressive_pool_accrued) || 0
+  );
+  const effectivePrizePool = Math.max(
+    0,
+    Number(fr.effective_prize_pool ?? raw.effective_prize_pool) || prizePool + progressivePoolAccrued
+  );
+
+  const qualifiedCount = Number(fr.qualified_count ?? raw.qualified_count ?? enrichedQualifiers.length) || 0;
+  const checkedInCount =
+    Number(
+      fr.checked_in_count ??
+        raw.checked_in_count ??
+        raw.attendance_summary?.checked_in_count ??
+        enrichedQualifiers.filter((q) => q.checkedIn).length
+    ) || 0;
+  const unclaimedSeats = Number.isFinite(Number(fr.unclaimed_seats ?? raw.unclaimed_seats))
+    ? Math.max(0, Number(fr.unclaimed_seats ?? raw.unclaimed_seats))
+    : Math.max(0, qualifiedCount - checkedInCount);
+
+  const rawRecent = asArray(
+    raw.recent_qualifiers ?? raw.recentQualifiers ?? fr.recent_qualifiers ?? fr.recentQualifiers
+  );
+  const recentQualifiers = rawRecent
+    .filter((r) => r && typeof r === 'object')
+    .map((r, idx) => ({
+      id: String(r.id || `recent-${idx}`),
+      displayName: maskWallboardPlayer(r),
+      tierLabel: r.tier_label || 'Qualified',
+      qualifiedAt: r.qualified_at || null,
+    }))
+    .slice(0, 6);
+
+  const rawAlternates = asArray(
+    raw.standby_alternates ??
+      raw.standbyAlternates ??
+      raw.alternates ??
+      fr.standby_alternates ??
+      fr.alternates
+  );
+  const standbyAlternates = rawAlternates
+    .filter((r) => r && typeof r === 'object')
+    .map((r, idx) => ({
+      id: String(r.id || `alt-${idx}`),
+      priority: Number(r.seat_priority || r.rank) || idx + 1,
+      displayName: maskWallboardPlayer(r),
+      metricDisplay: formatMetricValue(r, qType),
+      checkedIn: Boolean(r.checked_in_at || r.attendance?.checked_in_at),
+    }))
+    .sort((a, b) => a.priority - b.priority)
+    .slice(0, 6);
+
   return {
     id: String(fr.id || fr.name),
     name: String(fr.name || 'Club Free Roll'),
     status: String(fr.status || 'qualifying').toLowerCase(),
     scheduledDate: fr.scheduled_date || null,
-    prizePool: Math.max(0, Number(fr.prize_pool) || 0),
+    prizePool,
+    progressivePoolAccrued,
+    effectivePrizePool,
     prizeDescription: fr.prize_description || '',
     qualificationType: qType,
     qualificationMeta: getQualTypeMeta(qType),
     threshold: targetValue,
     unitLabel,
     maxQualifiers: Number(fr.max_qualifiers) || 0,
-    qualifiedCount: Number(fr.qualified_count ?? raw.qualified_count ?? enrichedQualifiers.length) || 0,
+    qualifiedCount,
+    checkedInCount,
+    unclaimedSeats,
     settings,
     sponsor:
       (fr.sponsor && fr.sponsor.name ? fr.sponsor : null) ||
@@ -232,6 +302,8 @@ function normalizePublicFreeroll(raw) {
       (settings.sponsor?.enabled && settings.sponsor?.name ? settings.sponsor : null),
     qualifiers: enrichedQualifiers,
     bubble: enrichedBubble,
+    recentQualifiers,
+    standbyAlternates,
   };
 }
 
@@ -379,6 +451,13 @@ export default function FreerollsDisplay() {
   }, [freerolls.length, currentIndex]);
 
   const activeEvent = freerolls[currentIndex] || null;
+  const isSeatClaimMode = isEventDaySeatClaimWindow(activeEvent, now);
+  const activeRecentQualifiers = asArray(activeEvent?.recentQualifiers);
+  const celebrationIdx =
+    activeRecentQualifiers.length > 0 && now
+      ? Math.floor(now.getTime() / 6000) % activeRecentQualifiers.length
+      : 0;
+  const featuredRecentQualifier = activeRecentQualifiers[celebrationIdx] || null;
 
   const qrTarget = useMemo(() => {
     const base = 'https://commander.smarter.poker/commander/my-promos';
@@ -502,14 +581,22 @@ export default function FreerollsDisplay() {
             {/* Event Prize Pool + Countdown + Qualification Pill */}
             {activeEvent && (
               <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-                {activeEvent.prizePool > 0 && (
+                {activeEvent.effectivePrizePool > 0 && (
                   <div className="rounded-xl bg-[#0D192E] border-2 border-[#BDD0E2]/60 px-4 py-1.5 text-center">
                     <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#BDD0E2]">
                       {tr('Guaranteed Prize Pool')}
                     </p>
                     <p className="text-xl sm:text-2xl font-black text-[#FFFFFF] leading-tight">
-                      {formatMoney(activeEvent.prizePool)} GTD
+                      {formatMoney(activeEvent.effectivePrizePool)} GTD
                     </p>
+                    {activeEvent.progressivePoolAccrued > 0 && (
+                      <p
+                        data-testid="tv-progressive-pool-sublabel"
+                        className="text-[11px] font-bold text-[#F2F7FF] leading-tight"
+                      >
+                        +{formatMoney(activeEvent.progressivePoolAccrued)} Progressive
+                      </p>
+                    )}
                   </div>
                 )}
 
@@ -568,6 +655,24 @@ export default function FreerollsDisplay() {
               </span>
               {activeEvent.sponsor.tagline && (
                 <span className="text-[#BDD0E2] font-medium">{activeEvent.sponsor.tagline}</span>
+              )}
+            </div>
+          )}
+
+          {/* Just Qualified Celebration Banner */}
+          {featuredRecentQualifier && (
+            <div
+              data-testid="tv-just-qualified-banner"
+              className="shrink-0 bg-[#0C55C0] border-b-2 border-[#BDD0E2]/70 px-5 py-1.5 flex flex-wrap items-center justify-center gap-2.5 text-sm sm:text-base font-black text-[#FFFFFF]"
+            >
+              <Sparkles className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" aria-hidden="true" />
+              <span>
+                Just Qualified: {featuredRecentQualifier.displayName} Locked In A Seat!
+              </span>
+              {activeRecentQualifiers.length > 1 && (
+                <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#0D192E] border border-[#BDD0E2]/50 text-[#F2F7FF]">
+                  +{activeRecentQualifiers.length - 1} Recent
+                </span>
               )}
             </div>
           )}
@@ -670,48 +775,130 @@ export default function FreerollsDisplay() {
                   )}
                 </section>
 
-                {/* RIGHT COLUMN (40% -> 5/12): BUBBLE WATCH + STACK TIERS + QR */}
+                {/* RIGHT COLUMN (40% -> 5/12): EVENT-DAY SEAT-CLAIM OR BUBBLE WATCH + STACK TIERS + QR */}
                 <div className="lg:col-span-5 min-h-0 flex flex-col gap-3 overflow-hidden">
-                  {/* On The Bubble Watch */}
-                  <section
-                    aria-label="On The Bubble Watch"
-                    className="flex-1 min-h-0 rounded-2xl bg-[#0D192E] border border-[#445E77] p-3.5 flex flex-col overflow-hidden"
-                  >
-                    <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#445E77]/70 shrink-0">
-                      <h2 className="text-base sm:text-lg font-black uppercase tracking-wide text-[#FFFFFF] flex items-center gap-2">
-                        <Flame className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
-                        <span>{tr('On The Bubble Watch')}</span>
-                      </h2>
-                      <span className="text-xs font-bold text-[#BDD0E2]">{tr('Closest To Seat')}</span>
-                    </div>
+                  {isSeatClaimMode ? (
+                    <section
+                      aria-label="Event-Day Seat-Claim Countdown"
+                      data-testid="tv-seat-claim-countdown"
+                      className="flex-1 min-h-0 rounded-2xl bg-[#0D192E] border-2 border-[#1054AE] p-3.5 flex flex-col overflow-hidden gap-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#445E77]/70 shrink-0">
+                        <h2 className="text-base sm:text-lg font-black uppercase tracking-wide text-[#FFFFFF] flex items-center gap-2">
+                          <UserCheck className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
+                          <span>{tr('Seat-Claim Countdown')}</span>
+                        </h2>
+                        <span className="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-[#1054AE] text-[#FFFFFF]">
+                          {activeEvent.status === 'running' ? tr('Event Live') : tr('Check-In Open')}
+                        </span>
+                      </div>
 
-                    {activeEvent.bubble.length === 0 ? (
-                      <div className="flex-1 flex items-center justify-center text-center text-sm text-[#BDD0E2] px-2">
-                        {tr('Log Live Sessions With Your Club Card To Appear On Bubble Watch.')}
+                      <div className="grid grid-cols-2 gap-2.5 shrink-0">
+                        <div className="rounded-xl bg-[#0C55C0]/25 border border-[#1054AE] px-3 py-2 text-center">
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-[#BDD0E2]">
+                            {tr('Checked-In')}
+                          </p>
+                          <p className="text-2xl sm:text-3xl font-black font-mono text-[#FFFFFF] leading-tight">
+                            {activeEvent.checkedInCount}
+                          </p>
+                        </div>
+                        <div
+                          className={`rounded-xl px-3 py-2 text-center border ${
+                            activeEvent.unclaimedSeats > 0
+                              ? 'bg-[#EF4444]/15 border-[#EF4444]/60'
+                              : 'bg-[#132A42] border-[#445E77]'
+                          }`}
+                        >
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-[#BDD0E2]">
+                            {tr('Unclaimed Seats')}
+                          </p>
+                          <p className="text-2xl sm:text-3xl font-black font-mono text-[#FFFFFF] leading-tight">
+                            {activeEvent.unclaimedSeats}
+                          </p>
+                        </div>
                       </div>
-                    ) : (
-                      <div className="space-y-2.5 overflow-hidden">
-                        {activeEvent.bubble.map((b) => (
-                          <div key={b.id} className="space-y-1">
-                            <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
-                              <span className="font-bold text-[#FFFFFF] truncate">{b.displayName}</span>
-                              <span className="font-mono font-bold text-[#BDD0E2] flex-shrink-0">
-                                {b.remaining > 0
-                                  ? `${b.remaining} ${b.unitLabel} Needed`
-                                  : `${b.progressPct}%`}
-                              </span>
-                            </div>
-                            <div className="w-full h-2.5 rounded-full bg-[#132A42] overflow-hidden border border-[#445E77]/60">
-                              <div
-                                className="h-full bg-[#1054AE] rounded-full"
-                                style={{ width: `${Math.max(6, b.progressPct)}%` }}
-                              />
-                            </div>
+
+                      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                        <div className="flex items-center justify-between gap-2 pb-1.5 shrink-0">
+                          <p className="text-xs font-extrabold uppercase tracking-wider text-[#9FB3C8] flex items-center gap-1.5">
+                            <Users className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+                            <span>{tr('Standby Alternates On Deck')}</span>
+                          </p>
+                          <span className="text-xs font-mono font-bold text-[#BDD0E2]">
+                            {asArray(activeEvent.standbyAlternates).length} Ready
+                          </span>
+                        </div>
+
+                        {asArray(activeEvent.standbyAlternates).length === 0 ? (
+                          <div className="flex-1 flex items-center justify-center text-center text-xs sm:text-sm text-[#BDD0E2] px-2">
+                            {tr('See The Podium To Join The Standby Alternate List.')}
                           </div>
-                        ))}
+                        ) : (
+                          <div className="space-y-1.5 overflow-hidden">
+                            {asArray(activeEvent.standbyAlternates).map((alt) => (
+                              <div
+                                key={alt.id}
+                                className="rounded-lg bg-[#132A42] border border-[#445E77] px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs sm:text-sm"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="font-mono font-black text-[#F2F7FF]">
+                                    #{alt.priority}
+                                  </span>
+                                  <span className="font-bold text-[#FFFFFF] truncate">
+                                    {alt.displayName}
+                                  </span>
+                                </div>
+                                <span className="font-mono font-bold text-[#BDD0E2] flex-shrink-0">
+                                  {alt.checkedIn ? tr('At Podium') : alt.metricDisplay}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </section>
+                    </section>
+                  ) : (
+                    /* On The Bubble Watch */
+                    <section
+                      aria-label="On The Bubble Watch"
+                      className="flex-1 min-h-0 rounded-2xl bg-[#0D192E] border border-[#445E77] p-3.5 flex flex-col overflow-hidden"
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#445E77]/70 shrink-0">
+                        <h2 className="text-base sm:text-lg font-black uppercase tracking-wide text-[#FFFFFF] flex items-center gap-2">
+                          <Flame className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
+                          <span>{tr('On The Bubble Watch')}</span>
+                        </h2>
+                        <span className="text-xs font-bold text-[#BDD0E2]">{tr('Closest To Seat')}</span>
+                      </div>
+
+                      {activeEvent.bubble.length === 0 ? (
+                        <div className="flex-1 flex items-center justify-center text-center text-sm text-[#BDD0E2] px-2">
+                          {tr('Log Live Sessions With Your Club Card To Appear On Bubble Watch.')}
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5 overflow-hidden">
+                          {activeEvent.bubble.map((b) => (
+                            <div key={b.id} className="space-y-1">
+                              <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
+                                <span className="font-bold text-[#FFFFFF] truncate">{b.displayName}</span>
+                                <span className="font-mono font-bold text-[#BDD0E2] flex-shrink-0">
+                                  {b.remaining > 0
+                                    ? `${b.remaining} ${b.unitLabel} Needed`
+                                    : `${b.progressPct}%`}
+                                </span>
+                              </div>
+                              <div className="w-full h-2.5 rounded-full bg-[#132A42] overflow-hidden border border-[#445E77]/60">
+                                <div
+                                  className="h-full bg-[#1054AE] rounded-full"
+                                  style={{ width: `${Math.max(6, b.progressPct)}%` }}
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  )}
 
                   {/* Starting Stack Tiers & Bonus Chips + Off-Peak Multiplier */}
                   <section

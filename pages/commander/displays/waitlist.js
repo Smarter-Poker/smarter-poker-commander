@@ -18,6 +18,10 @@ const RoomBoardTickerStrip = dynamic(
   () => import('../../../src/components/commander/displays/RoomBoardTickerStrip'),
   { ssr: false }
 );
+const ActiveFreerollTicker = dynamic(
+  () => import('../../../src/components/commander/freerolls/ActiveFreerollTicker'),
+  { ssr: false }
+);
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import useCommanderSync from '../../../src/lib/commander/useCommanderSync';
@@ -1006,6 +1010,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
             <div key={index} className={`${styles.card} ${styles.vacantColumn}`} aria-hidden="true" />
           ))}
         </section>
+        {venueId && <ActiveFreerollTicker venueId={venueId} variant="waitlist" />}
         <footer aria-label="Player Display Footer" className={styles.footer} data-tv-bottom-bar="1">
           <FloorStatusStrip venueId={venueId} deviceConfig={deviceConfig} inline />
           <WaitlistAnnouncementTicker messages={tickerMessages}>

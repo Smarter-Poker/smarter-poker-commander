@@ -1,8 +1,10 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import {
-  X, Plus, Trash2, Check, Sliders, Trophy, Layers, DollarSign, Shield, Calculator, Sparkles, AlertTriangle,
+  X, Plus, Trash2, Check, Sliders, Trophy, Layers, DollarSign, Shield, Calculator, Sparkles, AlertTriangle, Upload, Loader2,
 } from 'lucide-react';
 import { SatinButton } from './shared/Satin';
+import { commanderFetch } from '../../lib/commander/commanderFetch';
+import { apiData, apiFailed, asArray, readJson } from '../../lib/commander/apiShape';
 import {
   FREEROLL_QUALIFICATION_TYPES,
   FREEROLL_QUALIFICATION_PERIODS,
@@ -43,8 +45,16 @@ const RECURRING_CADENCES = [
   { value: 'quarterly', label: 'Quarterly' },
 ];
 
+const REPEAT_NO_SHOW_PENALTIES = [
+  { value: 'standby_confirm', label: 'Require Standby Re-Confirmation' },
+  { value: 'alternate_only', label: 'Seat As Alternate Only Next Event' },
+  { value: 'skip_next_event', label: 'Skip Eligibility For Next Series Event' },
+];
+
 export default function FreerollEditorModal({
   mode = 'create',
+  editingId = null,
+  referenceFreerollId = null,
   form,
   setForm,
   venueTz,
@@ -62,6 +72,41 @@ export default function FreerollEditorModal({
       ? settings.table_eligibility.excluded_table_numbers.join(', ')
       : ''
   );
+  const [sameOperatorVenues, setSameOperatorVenues] = useState([]);
+  const [sameVenueFlights, setSameVenueFlights] = useState([]);
+  const [logoUploading, setLogoUploading] = useState(false);
+  const [logoUploadStatus, setLogoUploadStatus] = useState('');
+  const [logoUploadError, setLogoUploadError] = useState('');
+  const logoInputRef = useRef(null);
+
+  const opsLookupId = editingId || referenceFreerollId || null;
+
+  useEffect(() => {
+    if (!opsLookupId) {
+      setSameOperatorVenues([]);
+      setSameVenueFlights([]);
+      return undefined;
+    }
+    const controller = new AbortController();
+    (async () => {
+      try {
+        const res = await commanderFetch(`/api/commander/freerolls/${opsLookupId}/operations`, {
+          signal: controller.signal,
+        });
+        const json = await readJson(res);
+        if (controller.signal.aborted || apiFailed(res, json)) return;
+        const d = apiData(json);
+        const clubs = asArray(
+          d.sister_venues_options || d.same_operator_venues || d.sister_venues || d.sister_clubs
+        );
+        setSameOperatorVenues(clubs);
+        setSameVenueFlights(asArray(d.same_venue_flights));
+      } catch {
+        /* Graceful fallback to manual sister venue IDs input */
+      }
+    })();
+    return () => controller.abort();
+  }, [opsLookupId]);
 
   useEffect(() => {
     const nextSister = Array.isArray(settings.sister_venues?.venue_ids)
@@ -205,6 +250,78 @@ export default function FreerollEditorModal({
   const removeCustomSplit = (idx) => {
     if (customSplits.length <= 1) return;
     updateSettings({ payout_config: { custom_splits: customSplits.filter((_, i) => i !== idx) } });
+  };
+
+  const toggleSisterVenueId = (venueId) => {
+    const idNum = Number(venueId);
+    if (!Number.isFinite(idNum) || idNum <= 0) return;
+    const current = Array.isArray(settings.sister_venues?.venue_ids) ? settings.sister_venues.venue_ids : [];
+    const next = current.includes(idNum)
+      ? current.filter((v) => v !== idNum)
+      : [...current, idNum];
+    setSisterVenuesInput(next.join(', '));
+    updateSettings({ sister_venues: { venue_ids: next } });
+  };
+
+  const handleSponsorLogoUpload = (event) => {
+    const file = event?.target?.files?.[0];
+    if (!file) return;
+    setLogoUploadError('');
+    setLogoUploadStatus('');
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      setLogoUploadError('Please Select A PNG, JPG, Or WebP Logo Image.');
+      return;
+    }
+    if (file.size > Math.floor(1.5 * 1024 * 1024)) {
+      setLogoUploadError('Sponsor Logo Must Be 1.5MB Or Smaller.');
+      return;
+    }
+    setLogoUploading(true);
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+        if (!dataUrl) {
+          setLogoUploadError('Could Not Read Selected Image File.');
+          return;
+        }
+        const res = await commanderFetch('/api/commander/freerolls/upload-logo', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            data_url: dataUrl,
+            filename: file.name,
+          }),
+        });
+        const json = await readJson(res);
+        if (apiFailed(res, json)) {
+          const msg =
+            (typeof json?.error === 'string' && json.error) ||
+            json?.error?.message ||
+            'Sponsor Logo Upload Failed';
+          setLogoUploadError(msg);
+          return;
+        }
+        const d = apiData(json);
+        const uploadedUrl = d.logo_url || d.url || d.public_url || json?.logo_url || json?.url || '';
+        if (!uploadedUrl) {
+          setLogoUploadError('Upload Completed Without Returning A Logo URL.');
+          return;
+        }
+        updateSettings({ sponsor: { logo_url: uploadedUrl } });
+        setLogoUploadStatus('Sponsor Logo Uploaded');
+      } catch {
+        setLogoUploadError('Network Error Uploading Sponsor Logo.');
+      } finally {
+        setLogoUploading(false);
+        if (logoInputRef.current) logoInputRef.current.value = '';
+      }
+    };
+    reader.onerror = () => {
+      setLogoUploading(false);
+      setLogoUploadError('Could Not Read Selected Image File.');
+    };
+    reader.readAsDataURL(file);
   };
 
   const selectedQualMeta =
@@ -1119,6 +1236,72 @@ export default function FreerollEditorModal({
               </div>
             </div>
           )}
+
+          {/* Progressive Prize Pool & Promo Drop Fund */}
+          <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-3" data-testid="progressive-pool-config">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold text-white uppercase tracking-wide">
+                  Progressive Prize Pool & Promo Drop Fund
+                </h3>
+                <p className="text-[11px] text-[#9FB3C8]">
+                  Automatically Accrue Bonus Prize Pool Dollars From Logged Cash Hours Above The Base Guarantee.
+                </p>
+              </div>
+              <label className="flex items-center gap-2 text-xs font-semibold text-[#F2F7FF] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.progressive_pool?.enabled)}
+                  onChange={(e) => updateSettings({ progressive_pool: { enabled: e.target.checked } })}
+                />
+                Enable Progressive Pool
+              </label>
+            </div>
+            {settings.progressive_pool?.enabled && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] text-[#9FB3C8] mb-1">Accrual Rate ($ Per Cash Hour)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    value={settings.progressive_pool.rate_per_hour}
+                    onChange={(e) =>
+                      updateSettings({ progressive_pool: { rate_per_hour: Number(e.target.value) || 0 } })
+                    }
+                    placeholder="e.g. 2.00"
+                    className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs placeholder-[#8FA6BE]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[#9FB3C8] mb-1">Progressive Cap ($ / 0 = Unlimited)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="100"
+                    value={settings.progressive_pool.cap}
+                    onChange={(e) =>
+                      updateSettings({ progressive_pool: { cap: Number(e.target.value) || 0 } })
+                    }
+                    placeholder="e.g. 5000"
+                    className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs placeholder-[#8FA6BE]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[#9FB3C8] mb-1">Promo Fund Pool Key</label>
+                  <input
+                    type="text"
+                    value={settings.progressive_pool.promo_fund_pool_key || ''}
+                    onChange={(e) =>
+                      updateSettings({ progressive_pool: { promo_fund_pool_key: e.target.value } })
+                    }
+                    placeholder="e.g. weekly_freeroll_drop"
+                    className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs placeholder-[#8FA6BE]"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -1341,6 +1524,87 @@ export default function FreerollEditorModal({
             ))}
           </div>
 
+          {/* Repeat No-Show Policy & Manager PIN Override Gate */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-2.5" data-testid="repeat-no-show-config">
+              <label className="flex items-center gap-2 text-xs font-bold text-white cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.no_show_policy?.enabled)}
+                  onChange={(e) => updateSettings({ no_show_policy: { enabled: e.target.checked } })}
+                />
+                Repeat No-Show Policy
+              </label>
+              {settings.no_show_policy?.enabled && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] text-[#9FB3C8] mb-1">Max Consecutive No-Shows</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="10"
+                      value={settings.no_show_policy.max_consecutive_no_shows}
+                      onChange={(e) =>
+                        updateSettings({
+                          no_show_policy: { max_consecutive_no_shows: Math.max(1, Number(e.target.value) || 2) },
+                        })
+                      }
+                      className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-[#9FB3C8] mb-1">Repeat Penalty</label>
+                    <select
+                      aria-label="Repeat No-Show Penalty"
+                      value={settings.no_show_policy.penalty || 'standby_confirm'}
+                      onChange={(e) => updateSettings({ no_show_policy: { penalty: e.target.value } })}
+                      className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs"
+                    >
+                      {REPEAT_NO_SHOW_PENALTIES.map((p) => (
+                        <option key={p.value} value={p.value}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-2.5" data-testid="manager-pin-gate-config">
+              <label className="flex items-center gap-2 text-xs font-bold text-white cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.security_controls?.require_manager_pin_for_overrides)}
+                  onChange={(e) =>
+                    updateSettings({ security_controls: { require_manager_pin_for_overrides: e.target.checked } })
+                  }
+                />
+                Manager PIN Override Gate
+              </label>
+              <p className="text-[11px] text-[#9FB3C8]">
+                Require Manager PIN Verification Before Manual Roster Additions Or Large Bonus Chip Overrides.
+              </p>
+              {settings.security_controls?.require_manager_pin_for_overrides && (
+                <div>
+                  <label className="block text-[11px] text-[#9FB3C8] mb-1">PIN Chip Override Threshold</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="500"
+                    value={settings.security_controls.pin_chip_threshold}
+                    onChange={(e) =>
+                      updateSettings({
+                        security_controls: { pin_chip_threshold: Math.max(0, Number(e.target.value) || 0) },
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
           <div>
             <label className="block text-xs font-semibold text-[#A9BDD1] mb-1">Official House & Qualification Rules</label>
             <textarea
@@ -1394,12 +1658,42 @@ export default function FreerollEditorModal({
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-[#A9BDD1] mb-1">Sponsor Logo URL</label>
-                  <input
-                    value={settings.sponsor.logo_url || ''}
-                    onChange={(e) => updateSettings({ sponsor: { logo_url: e.target.value } })}
-                    placeholder="https://example.com/sponsor-logo.png"
-                    className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE]"
-                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={settings.sponsor.logo_url || ''}
+                      onChange={(e) => updateSettings({ sponsor: { logo_url: e.target.value } })}
+                      placeholder="https://example.com/sponsor-logo.png"
+                      className="flex-1 min-w-0 px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE]"
+                    />
+                    <input
+                      ref={logoInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      aria-label="Upload Sponsor Logo Image"
+                      onChange={handleSponsorLogoUpload}
+                      className="hidden"
+                    />
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      disabled={logoUploading}
+                      onClick={() => logoInputRef.current?.click()}
+                      className="px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1 flex-shrink-0"
+                    >
+                      {logoUploading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="w-3.5 h-3.5" />
+                      )}
+                      {logoUploading ? 'Uploading...' : 'Upload Logo'}
+                    </SatinButton>
+                  </div>
+                  {logoUploadError && (
+                    <p className="text-[11px] text-[#EF4444] mt-1">{logoUploadError}</p>
+                  )}
+                  {logoUploadStatus && (
+                    <p className="text-[11px] text-[#F2F7FF] mt-1">{logoUploadStatus}</p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-[#A9BDD1] mb-1">Sponsor Tagline</label>
@@ -1610,23 +1904,71 @@ export default function FreerollEditorModal({
                 Pool Qualifying Hours & Points Across Sister Venues
               </label>
               {settings.sister_venues.enabled && (
-                <div>
-                  <label className="block text-[11px] text-[#9FB3C8] mb-1">Sister Venue IDs (Comma-Separated)</label>
-                  <input
-                    value={sisterVenuesInput}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      setSisterVenuesInput(raw);
-                      const ids = raw
-                        .split(',')
-                        .map((s) => parseInt(s.trim(), 10))
-                        .filter((n) => Number.isFinite(n) && n > 0);
-                      updateSettings({ sister_venues: { venue_ids: ids } });
-                    }}
-                    placeholder="e.g. 101, 102, 108"
-                    className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE]"
-                  />
+                <div className="space-y-2.5">
+                  {sameOperatorVenues.length > 0 && (
+                    <div className="space-y-1.5" data-testid="sister-clubs-picker">
+                      <p className="text-[11px] font-semibold text-[#A9BDD1]">
+                        Verified Same-Operator Sister Clubs ({sameOperatorVenues.length})
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {sameOperatorVenues.map((club) => {
+                          const cid = Number(club.id);
+                          const checked = Array.isArray(settings.sister_venues?.venue_ids)
+                            && settings.sister_venues.venue_ids.includes(cid);
+                          return (
+                            <label
+                              key={club.id}
+                              className={`p-2 rounded-lg border flex items-center gap-2 text-xs cursor-pointer ${
+                                checked
+                                  ? 'bg-[#1054AE]/20 border-[#2D53D3] text-white'
+                                  : 'bg-[#132240] border-[#1E3A5F] text-[#BDD0E2]'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleSisterVenueId(cid)}
+                              />
+                              <span className="truncate font-semibold">{club.name || `Venue #${club.id}`}</span>
+                              {club.city ? (
+                                <span className="text-[10px] text-[#9FB3C8] ml-auto truncate">
+                                  {club.city}{club.state ? `, ${club.state}` : ''}
+                                </span>
+                              ) : null}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-[11px] text-[#9FB3C8] mb-1">
+                      {sameOperatorVenues.length > 0
+                        ? 'Selected / Fallback Sister Venue IDs (Comma-Separated)'
+                        : 'Sister Venue IDs (Comma-Separated)'}
+                    </label>
+                    <input
+                      value={sisterVenuesInput}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setSisterVenuesInput(raw);
+                        const ids = raw
+                          .split(',')
+                          .map((s) => parseInt(s.trim(), 10))
+                          .filter((n) => Number.isFinite(n) && n > 0);
+                        updateSettings({ sister_venues: { venue_ids: ids } });
+                      }}
+                      placeholder="e.g. 101, 102, 108"
+                      className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE]"
+                    />
+                  </div>
                 </div>
+              )}
+              {sameVenueFlights.length > 0 && settings.multi_flight.mode !== 'single_day' && (
+                <p className="text-[11px] text-[#9FB3C8]">
+                  {sameVenueFlights.length} Other Venue {sameVenueFlights.length === 1 ? 'Flight' : 'Flights'} Ready To Merge From Operations Deck.
+                </p>
               )}
             </div>
           </div>
@@ -1797,6 +2139,33 @@ export default function FreerollEditorModal({
                   className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs"
                 />
               </div>
+            </div>
+          </div>
+
+          {/* Scheduled Automation Toggles */}
+          <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-2.5" data-testid="scheduled-automation-config">
+            <div>
+              <h3 className="text-xs font-bold text-white uppercase tracking-wide">Scheduled Automation</h3>
+              <p className="text-[11px] text-[#9FB3C8]">
+                Automate Nightly Club Sync, 24-Hr RSVP Outreach, 48-Hr Bubble Nudges, And Qualification Cutoff Snapshots.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {[
+                ['auto_sync_nightly', 'Nightly Auto-Sync Club Hours & Points'],
+                ['auto_rsvp_24h', 'Auto-Send 24-Hr RSVP Blast'],
+                ['auto_bubble_48h', 'Auto-Send 48-Hr Bubble Nudges'],
+                ['auto_freeze_at_cutoff', 'Auto-Freeze Roster At Cutoff'],
+              ].map(([key, label]) => (
+                <label key={key} className="flex items-center gap-2 text-xs text-[#F2F7FF] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.automation?.[key])}
+                    onChange={(e) => updateSettings({ automation: { [key]: e.target.checked } })}
+                  />
+                  {label}
+                </label>
+              ))}
             </div>
           </div>
         </div>

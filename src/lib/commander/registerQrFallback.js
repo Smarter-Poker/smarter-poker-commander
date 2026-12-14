@@ -15,6 +15,8 @@ let registered = false;
 export function installQrDecoderFallback() {
   if (registered) return;
   registered = true;
+  // createZxingQrDecoder is already lazy internally. Register the decoder
+  // itself, not as a loader: a lazy loader must return a FUNCTION.
   registerQrFallback(
     createZxingQrDecoder(async () => {
       const mod = await import('zxing-wasm/reader');
@@ -22,8 +24,7 @@ export function installQrDecoderFallback() {
         mod.prepareZXingModule({ overrides: { locateFile: () => ZXING_WASM_URL } });
       }
       return mod;
-    }),
-    { lazy: true }
+    })
   );
 }
 

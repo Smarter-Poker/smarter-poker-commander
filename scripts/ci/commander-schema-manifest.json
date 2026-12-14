@@ -539,7 +539,12 @@
       "seeded_entry_id": "string | null",
       "starting_chips": "number | null",
       "tier_label": "string | null",
-      "updated_at": "string | null"
+      "updated_at": "string | null",
+      "deferred_to_freeroll_id": "string | null",
+      "voucher_claimed_amount": "number",
+      "session_breakdown": "Json | null",
+      "bagged_chips": "number | null",
+      "source_flight_id": "string | null"
     },
     "commander_freeroll_snapshots": {
       "alternate_count": "number",
@@ -597,7 +602,13 @@
       "status": "string | null",
       "template_id": "string | null",
       "updated_at": "string | null",
-      "venue_id": "number | null"
+      "venue_id": "number | null",
+      "progressive_pool_accrued": "number",
+      "promo_fund_pool_key": "string | null",
+      "completed_payout_total": "number | null",
+      "completed_winners": "Json | null",
+      "last_auto_sync_at": "string | null",
+      "bubble_nudged_at": "string | null"
     },
     "commander_game_types": {
       "color": "string | null",
@@ -3617,7 +3628,28 @@
         "p_cash"
       ],
       "sourceMigration": "20261214154707_commander_tournament_prereg_atomic.sql"
+    },
+    "commander_freeroll_defer_or_voucher": {
+      "params": [
+        "p_freeroll_id",
+        "p_mode",
+        "p_qualification_id",
+        "p_target_freeroll_id",
+        "p_venue_id",
+        "p_voucher_amount"
+      ],
+      "sourceMigration": "20261213230000_commander_freerolls_phase3_master_suite.sql"
+    },
+    "commander_freeroll_seed_batch": {
+      "params": [
+        "p_default_chips",
+        "p_freeroll_id",
+        "p_qualification_ids",
+        "p_tournament_id",
+        "p_venue_id"
+      ],
+      "sourceMigration": "20261213230000_commander_freerolls_phase3_master_suite.sql"
     }
   },
-  "rpcCount": 96
+  "rpcCount": 98
 }

@@ -343,6 +343,7 @@ export function buildDefaultFreerollSettings(overrides = {}) {
       flights_count: 1,
       multi_bag_bonus_amount: 0,
       day2_date: '',
+      source_flight_ids: [],
     },
     sister_venues: {
       enabled: false,
@@ -372,6 +373,27 @@ export function buildDefaultFreerollSettings(overrides = {}) {
     tax_reporting: {
       flag_1099_threshold: 600,
       flag_w2g_threshold: 5000,
+    },
+    progressive_pool: {
+      enabled: false,
+      rate_per_hour: 0,
+      cap: 0,
+      promo_fund_pool_key: '',
+    },
+    no_show_policy: {
+      enabled: false,
+      max_consecutive_no_shows: 2,
+      penalty: 'standby_confirm',
+    },
+    security_controls: {
+      require_manager_pin_for_overrides: false,
+      pin_chip_threshold: 5000,
+    },
+    automation: {
+      auto_sync_nightly: false,
+      auto_rsvp_24h: false,
+      auto_bubble_48h: false,
+      auto_freeze_at_cutoff: false,
     },
     linked_tournament_id: null,
   };

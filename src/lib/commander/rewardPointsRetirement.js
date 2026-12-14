@@ -68,6 +68,11 @@ export const QUALIFICATION_COLUMNS = [
   'seeded_entry_id',
   'seat_draw_table',
   'seat_draw_seat',
+  'deferred_to_freeroll_id',
+  'voucher_claimed_amount',
+  'session_breakdown',
+  'bagged_chips',
+  'source_flight_id',
   'created_at',
   'updated_at',
 ].join(',');
