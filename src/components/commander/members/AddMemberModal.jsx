@@ -1032,7 +1032,7 @@ export default function AddMemberModal({
       setForm((prev) => (prev.photo_url ? prev : { ...prev, photo_url: portraitPhotoUrl }));
     }
 
-    if (!incomingEntries.length) {
+    if (!incomingEntries.some(([key]) => key !== 'id_type')) {
       setIdSource(source || null);
       setIdNotice({
         tone: 'warn',
