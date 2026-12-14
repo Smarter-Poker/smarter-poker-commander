@@ -20,6 +20,11 @@ import {
   TIEBREAKER_OPTIONS,
   EVENT_FILTER_OPTIONS,
   POINTS_TABLE_PRESETS,
+  ENROLLMENT_MODES,
+  DEAL_CHOP_RULES,
+  REENTRY_RULES,
+  FIELD_SIZE_BASES,
+  GUEST_RULES,
   calculateEventPoints,
   computeChampionshipStack,
 } from '../../../lib/commander/leagueConfig';
@@ -30,6 +35,7 @@ const EDITOR_SECTIONS = [
   { id: 'rules', label: 'Drops & Tiebreakers', icon: Shield },
   { id: 'payouts', label: 'Prize Pool & Payouts', icon: DollarSign },
   { id: 'championship', label: 'Championship Final', icon: Award },
+  { id: 'operations', label: 'Season Operations', icon: Sliders },
 ];
 
 const INPUT_CLS = 'w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-sm text-white placeholder-[#8FA6BE] focus:border-[#1054AE] focus:outline-none';
@@ -999,6 +1005,111 @@ export default function LeagueBuilderForm({
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* SECTION 6: SEASON OPERATIONS (2026-12-13) */}
+      {section === 'operations' && (
+        <div className="space-y-4">
+          {isEdit && cfg.rules_locked && (
+            <div className="p-3 rounded-lg bg-[#0D192E] border border-[#1054AE]/40">
+              <label className={LABEL_CLS}>Scoring Rules Are Locked. Manager PIN To Save Rule Changes</label>
+              <input type="password" inputMode="numeric" autoComplete="off" value={form.manager_pin || ''} onChange={e => setForm(prev => ({ ...prev, manager_pin: e.target.value }))} className={`${INPUT_CLS} max-w-[180px]`} />
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className={LABEL_CLS}>Who Earns Points</label>
+              <select value={cfg.enrollment_mode || 'auto'} onChange={e => updateCfg({ enrollment_mode: e.target.value })} className={INPUT_CLS}>
+                {ENROLLMENT_MODES.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={LABEL_CLS}>Non-Member Guest Finishes</label>
+              <select value={cfg.guest_rule || 'hold_slot'} onChange={e => updateCfg({ guest_rule: e.target.value })} className={INPUT_CLS} disabled={(cfg.enrollment_mode || 'auto') === 'auto'}>
+                {GUEST_RULES.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={LABEL_CLS}>Deal / Chop Points</label>
+              <select value={cfg.deal_chop_rule || 'official_order'} onChange={e => updateCfg({ deal_chop_rule: e.target.value })} className={INPUT_CLS}>
+                {DEAL_CHOP_RULES.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={LABEL_CLS}>Re-Entries</label>
+              <select value={cfg.reentry_rule || 'best_finish_only'} onChange={e => updateCfg({ reentry_rule: e.target.value })} className={INPUT_CLS}>
+                {REENTRY_RULES.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={LABEL_CLS}>Field Size Counts</label>
+              <select value={cfg.field_size_basis || 'unique_players'} onChange={e => updateCfg({ field_size_basis: e.target.value })} className={INPUT_CLS}>
+                {FIELD_SIZE_BASES.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className={LABEL_CLS}>Max Re-Entries (0 = Any)</label>
+                <input type="number" min="0" value={cfg.max_reentries ?? 0} onChange={e => updateCfg({ max_reentries: Math.max(0, Number(e.target.value) || 0) })} className={INPUT_CLS} />
+              </div>
+              <div>
+                <label className={LABEL_CLS}>Freezeout Bonus Pts</label>
+                <input type="number" min="0" value={cfg.freezeout_bonus ?? 0} onChange={e => updateCfg({ freezeout_bonus: Math.max(0, Number(e.target.value) || 0) })} className={INPUT_CLS} />
+              </div>
+            </div>
+            <div>
+              <label className={LABEL_CLS}>Buy-In Division Ceiling (Events Under, 0 = None)</label>
+              <input type="number" min="0" value={cfg.max_buyin_amount ?? 0} onChange={e => updateCfg({ max_buyin_amount: Math.max(0, Number(e.target.value) || 0) })} className={INPUT_CLS} />
+              <p className="text-[11px] text-[#8FA6BE] mt-1">Pair With Min Buy-In To Split One Room Into A High Roller League And A Daily Grind League.</p>
+            </div>
+            <div>
+              <label className={LABEL_CLS}>Division Name</label>
+              <input value={cfg.division_name || ''} onChange={e => updateCfg({ division_name: e.target.value })} placeholder="Daily Grind" className={INPUT_CLS} />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label className="flex items-center gap-2 text-xs text-[#BDD0E2]">
+              <input type="checkbox" checked={Boolean(cfg.teams_enabled)} onChange={e => updateCfg({ teams_enabled: e.target.checked })} />
+              Team Mode (Squads Roll Up To A Team Leaderboard)
+            </label>
+            <div>
+              <label className={LABEL_CLS}>Max Players Per Team</label>
+              <input type="number" min="2" max="10" value={cfg.team_max_size ?? 5} onChange={e => updateCfg({ team_max_size: Math.min(10, Math.max(2, Number(e.target.value) || 5)) })} className={INPUT_CLS} disabled={!cfg.teams_enabled} />
+            </div>
+            <div>
+              <label className={LABEL_CLS}>Team Scores Counted (0 = All)</label>
+              <input type="number" min="0" max="10" value={cfg.team_counting_scores ?? 0} onChange={e => updateCfg({ team_counting_scores: Math.min(10, Math.max(0, Number(e.target.value) || 0)) })} className={INPUT_CLS} disabled={!cfg.teams_enabled} />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label className="flex items-center gap-2 text-xs text-[#BDD0E2]">
+              <input type="checkbox" checked={Boolean(cfg.dues_required_for_championship)} onChange={e => updateCfg({ dues_required_for_championship: e.target.checked })} />
+              Paid Dues Required To Qualify For The Final
+            </label>
+            <label className="flex items-center gap-2 text-xs text-[#BDD0E2]">
+              <input type="checkbox" checked={cfg.awards_enabled !== false} onChange={e => updateCfg({ awards_enabled: e.target.checked })} />
+              Secondary Awards And Monthly Mini-Race
+            </label>
+            <label className="flex items-center gap-2 text-xs text-[#BDD0E2]">
+              <input type="checkbox" checked={cfg.public_standings !== false} onChange={e => updateCfg({ public_standings: e.target.checked })} />
+              Public Standings (Player Page And Website Embed)
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className={LABEL_CLS}>Cash-Game Points Per Hour Played (Hybrid League)</label>
+              <input type="number" min="0" value={cfg.cash_points_per_hour ?? 0} onChange={e => updateCfg({ cash_points_per_hour: Math.max(0, Number(e.target.value) || 0) })} className={INPUT_CLS} />
+            </div>
+            <div>
+              <label className={LABEL_CLS}>Points Per Verified High Hand</label>
+              <input type="number" min="0" value={cfg.high_hand_points ?? 0} onChange={e => updateCfg({ high_hand_points: Math.max(0, Number(e.target.value) || 0) })} className={INPUT_CLS} />
+            </div>
+          </div>
+          <p className="text-[11px] text-[#8FA6BE]">Cash-Game And High-Hand Points Come From Checked-In Session Time And Verified High Hands In This Season, Counted Separately From Free Rolls.</p>
         </div>
       )}
 

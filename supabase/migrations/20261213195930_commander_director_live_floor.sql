@@ -20,9 +20,10 @@ declare t public.commander_tournaments%rowtype; w public.commander_tournament_en
 begin
   if tg_op='INSERT' then
     -- The linked event can be repriced between the eligibility check and the seeding RPC.
-    if new.metadata->>'registration_source'='freeroll_qualifier' then
+    if new.metadata->>'registration_source'='freeroll_qualifier' or new.metadata ? 'league_qualifier_of' then
       perform 1 from public.commander_tournaments where id=new.tournament_id
-        and buyin_amount=0 and buyin_fee=0 for share;
+        and buyin_amount=0 and buyin_fee=0
+        and (not (new.metadata ? 'league_qualifier_of') or status in ('scheduled','registration','registering')) for share;
       if not found then raise exception 'Paid tournament entries require the cage'; end if;
     end if;
     if new.metadata ? 'source_satellite_id' and new.metadata->>'satellite_seat_awarded'='true' then

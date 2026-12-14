@@ -44,7 +44,9 @@ const HEADERLESS = new Set([
   '/commander/waitlist/status/[id]',
   '/commander/displays/announcements', '/commander/displays/cashier-customer',
   '/commander/displays/combined',
-  '/commander/displays/dealers', '/commander/displays/embed',
+  '/commander/displays/dealers', '/commander/displays/embed', '/commander/displays/league-embed',
+  // Printable league poster / standings sheet: paper output, no page header.
+  '/commander/leagues/print',
   '/commander/displays/floor-wallboard',
   '/commander/displays/freerolls',
   '/commander/displays/l-bar',

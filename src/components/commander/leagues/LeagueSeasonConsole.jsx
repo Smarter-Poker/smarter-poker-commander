@@ -1,0 +1,827 @@
+/**
+ * League Season Console (2026-12-13, leagues phase 2)
+ *
+ * The tournament director's whole season in one place, opened from a league
+ * card on /commander/leagues:
+ *   Standings    cut line, movement arrows, CLINCHED, dues, teams, titles,
+ *                player breakdown drawer, audited adjustments, merges
+ *   Events       scored events with include / exclude and 1.5x / 2x / 3x
+ *                majors, plus the one-click season schedule generator
+ *   Players      roster, opt-in enrollment, teams, dues at the cage with a
+ *                receipt, starting-standings CSV import, adjustment voids
+ *   Championship qualifiers seated in the Final by snake seeding or a draw
+ *   Season       awards, team board, turnout insights, prize ladder paid
+ *                through the cage, Hall of Fame archive, rules poster,
+ *                weekly recap card, website embed, rules lock
+ *   Audit        every change, who made it, before and after
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowUp, ArrowDown, Minus, Lock, Unlock, Printer, Image as ImageIcon, Code, Trophy,
+  Users, Calendar, ShieldCheck, History, Crown, Loader2, X, Download,
+} from 'lucide-react';
+import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin';
+import { SatinInput, SatinSelect, SatinTextarea } from '../shared/SatinForms';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData, asArray, apiFailed, readJson } from '../../../lib/commander/apiShape';
+import { parseLeagueConfig, EVENT_MULTIPLIERS } from '../../../lib/commander/leagueConfig';
+import { zonedTimeToDate } from '../../../lib/commander/businessDate';
+import { parseStandingsCsv } from '../../../lib/commander/leagueCsv';
+import { drawLeagueRecapCard } from '../../../lib/commander/leagueRecapCard';
+
+const TABS = [
+  { id: 'standings', label: 'Standings', icon: Trophy },
+  { id: 'events', label: 'Events', icon: Calendar },
+  { id: 'players', label: 'Players', icon: Users },
+  { id: 'championship', label: 'Championship', icon: Crown },
+  { id: 'season', label: 'Season', icon: ShieldCheck },
+  { id: 'audit', label: 'Audit', icon: History },
+];
+
+function errText(json, fallback) {
+  if (!json) return fallback;
+  if (typeof json.error === 'string') return json.error;
+  return json.error?.message || fallback;
+}
+
+function money(n) {
+  const v = Number(n) || 0;
+  return `$${v.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+}
+
+function Movement({ delta }) {
+  if (delta === null || delta === undefined) return <span className="text-[#5E7591] w-10 inline-flex justify-center"><Minus className="w-3 h-3" aria-label="No Change" /></span>;
+  if (delta > 0) return <span className="text-[#F2F7FF] text-xs font-bold w-10 inline-flex items-center justify-center gap-0.5"><ArrowUp className="w-3 h-3" aria-hidden="true" />{delta}</span>;
+  if (delta < 0) return <span className="text-[#F87171] text-xs font-bold w-10 inline-flex items-center justify-center gap-0.5"><ArrowDown className="w-3 h-3" aria-hidden="true" />{Math.abs(delta)}</span>;
+  return <span className="text-[#5E7591] w-10 inline-flex justify-center"><Minus className="w-3 h-3" aria-label="No Change" /></span>;
+}
+
+function Badge({ children, tone = 'blue' }) {
+  const tones = {
+    blue: 'bg-[#1054AE]/25 border-[#1054AE]/50 text-[#F2F7FF]',
+    green: 'bg-[#285681]/40 border-[#1054AE]/50 text-[#F2F7FF]',
+    amber: 'bg-[#0C55C0]/30 border-[#F2F7FF]/40 text-[#F2F7FF]',
+    grey: 'bg-[#1B3753] border-[#36506E] text-[#BDD0E2]',
+  };
+  return <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase border ${tones[tone] || tones.blue}`}>{children}</span>;
+}
+
+export default function LeagueSeasonConsole({ league, staff, timeZone, onClose, onChanged, showToast, confirm }) {
+  const [tab, setTab] = useState('standings');
+  const [board, setBoard] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const cfg = useMemo(() => parseLeagueConfig(league?.scoring_system), [league?.scoring_system]);
+  const role = String(staff?.role || '').toLowerCase();
+  const isManager = ['owner', 'manager', 'admin'].includes(role);
+
+  const loadBoard = useCallback(async (recalculate = false) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await commanderFetch(`/api/commander/leagues/${league.id}/standings?limit=1000${recalculate ? '&recalculate=1' : ''}`);
+      const json = await readJson(res);
+      if (apiFailed(res, json)) { setError(errText(json, 'Could Not Load Standings')); return; }
+      setBoard(apiData(json));
+    } catch {
+      setError('Could Not Load Standings');
+    } finally {
+      setLoading(false);
+    }
+  }, [league.id]);
+
+  useEffect(() => { loadBoard(); }, [loadBoard]);
+
+  const act = useCallback(async (payload, { success, reload = true } = {}) => {
+    setBusy(true);
+    try {
+      const res = await commanderFetch(`/api/commander/leagues/${league.id}/season`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        showToast?.('error', errText(json, 'That Change Did Not Save'));
+        return { ok: false, json };
+      }
+      if (success) showToast?.('success', success);
+      if (reload) await loadBoard();
+      onChanged?.();
+      return { ok: true, data: apiData(json) };
+    } catch {
+      showToast?.('error', 'That Change Did Not Save');
+      return { ok: false };
+    } finally {
+      setBusy(false);
+    }
+  }, [league.id, loadBoard, onChanged, showToast]);
+
+  const view = useCallback(async (name, extra = '') => {
+    const res = await commanderFetch(`/api/commander/leagues/${league.id}/season?view=${name}${extra}`);
+    const json = await readJson(res);
+    if (apiFailed(res, json)) throw new Error(errText(json, 'Could Not Load'));
+    return apiData(json);
+  }, [league.id]);
+
+  return (
+    <SatinDialog id="league-season-console" onDismiss={onClose} label={`${league.name} Season Console`} sheetClassName="w-full max-w-5xl max-h-[92vh] overflow-y-auto">
+      <div className="p-4 sm:p-5 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold text-white flex items-center gap-2">
+              {league.name}
+              {cfg.rules_locked && <Badge tone="amber"><span className="inline-flex items-center gap-1"><Lock className="w-3 h-3" aria-hidden="true" />Rules Locked</span></Badge>}
+            </h2>
+            <p className="text-xs text-[#9FB3C8]">
+              {league.season ? `${league.season} · ` : ''}
+              {board?.summary ? `${board.summary.total_events} Of ${board.summary.planned_events} Events · ${board.summary.total_players} Players · Pool ${money(board.summary.prize_pool)}` : 'Loading Season'}
+            </p>
+          </div>
+          <SatinButton variant="ghost" size="sm" onClick={onClose} aria-label="Close Season Console"><X className="w-4 h-4" /></SatinButton>
+        </div>
+
+        <div className="flex gap-2 flex-wrap" role="tablist" aria-label="Season Console Sections">
+          {TABS.map(t => (
+            <SatinChip key={t.id} selected={tab === t.id} onClick={() => setTab(t.id)} role="tab" aria-selected={tab === t.id}>
+              <span className="inline-flex items-center gap-1.5"><t.icon className="w-3.5 h-3.5" aria-hidden="true" />{t.label}</span>
+            </SatinChip>
+          ))}
+        </div>
+
+        {error && <p className="text-sm text-[#F87171]">{error}</p>}
+        {loading && !board ? (
+          <div className="p-8 flex justify-center"><Loader2 className="w-6 h-6 animate-spin text-[#F2F7FF]" aria-label="Loading" /></div>
+        ) : board ? (
+          <>
+            {tab === 'standings' && <StandingsTab board={board} cfg={cfg} act={act} busy={busy} view={view} isManager={isManager} onRecalculate={() => loadBoard(true)} />}
+            {tab === 'events' && <EventsTab league={league} cfg={cfg} act={act} busy={busy} view={view} staff={staff} timeZone={timeZone} showToast={showToast} />}
+            {tab === 'players' && <PlayersTab league={league} cfg={cfg} board={board} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} />}
+            {tab === 'championship' && <ChampionshipTab league={league} cfg={cfg} board={board} act={act} busy={busy} staff={staff} />}
+            {tab === 'season' && <SeasonTab league={league} cfg={cfg} board={board} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} showToast={showToast} />}
+            {tab === 'audit' && <AuditTab view={view} />}
+          </>
+        ) : null}
+      </div>
+    </SatinDialog>
+  );
+}
+
+// ───────────────────────────────────────────────────────── Standings ──
+
+function StandingsTab({ board, cfg, act, busy, view, isManager, onRecalculate }) {
+  const [openKey, setOpenKey] = useState(null);
+  const rows = board.standings || [];
+  const cutRank = board.summary?.cut_line_rank || null;
+  const open = rows.find(r => r.player_key === openKey) || null;
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <p className="text-xs text-[#9FB3C8]">
+          {cfg.championship_enabled && cutRank ? `Cut Line: Top ${cutRank} Qualify For ${cfg.championship_name} · ${board.summary.clinched_count} Clinched · ${board.summary.events_remaining} Events Left` : `${rows.length} Players`}
+        </p>
+        <SatinButton size="sm" onClick={onRecalculate} disabled={busy}>Recalculate From Events</SatinButton>
+      </div>
+      {board.summary?.sync_error && <p className="text-xs text-[#F2F7FF]">{board.summary.sync_error}</p>}
+      {rows.length === 0 ? (
+        <SatinPanel depth="inset" className="p-4 text-sm text-[#9FB3C8] text-center">No Standings Yet. Finished Tournaments In This Season Score Automatically.</SatinPanel>
+      ) : (
+        <div className="space-y-1">
+          {rows.map(s => (
+            <div key={s.player_key}>
+              <SatinButton
+                variant="card"
+                className="w-full text-left px-3 py-2 flex items-center gap-2 text-sm"
+                onClick={() => setOpenKey(openKey === s.player_key ? null : s.player_key)}
+                aria-expanded={openKey === s.player_key}
+              >
+                <span className="font-bold text-white w-8">{s.rank}</span>
+                <Movement delta={s.rank_delta} />
+                <span className="flex-1 min-w-0">
+                  <span className="font-medium text-white">{s.player_name || 'Player'}</span>
+                  <span className="ml-2 inline-flex gap-1 flex-wrap align-middle">
+                    {s.clinched && <Badge tone="green">Clinched</Badge>}
+                    {!s.clinched && s.qualified && <Badge>Qualified</Badge>}
+                    {s.dues_paid === true && <Badge tone="grey">Paid</Badge>}
+                    {cfg.season_dues > 0 && s.dues_paid === false && <Badge tone="amber">Dues Unpaid</Badge>}
+                    {s.team_name && <Badge tone="grey">{s.team_name}</Badge>}
+                    {s.titles > 0 && <Badge tone="amber">{s.titles}x Champion</Badge>}
+                  </span>
+                  <span className="block text-[11px] text-[#9FB3C8]">
+                    {s.events_played} Events · {s.wins} Wins · {s.cashes} ITM · {s.knockouts} KOs · {s.final_tables} Final Tables
+                    {s.points_from_cut ? ` · ${s.points_from_cut} Pts From Cut Line` : ''}
+                  </span>
+                </span>
+                <span className="font-bold text-[#F2F7FF] whitespace-nowrap">{s.points} Pts</span>
+              </SatinButton>
+              {cutRank && s.rank === cutRank && rows.length > cutRank && (
+                <div className="my-1 flex items-center gap-2" role="separator" aria-label="Championship Cut Line">
+                  <div className="h-px flex-1 bg-[#1054AE]" />
+                  <span className="text-[10px] font-bold uppercase text-[#F2F7FF]">Championship Cut Line</span>
+                  <div className="h-px flex-1 bg-[#1054AE]" />
+                </div>
+              )}
+              {openKey === s.player_key && open && (
+                <PlayerDrawer player={open} rows={rows} act={act} busy={busy} view={view} isManager={isManager} />
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PlayerDrawer({ player, rows, act, busy, view, isManager }) {
+  const [detail, setDetail] = useState(null);
+  const [pts, setPts] = useState('');
+  const [reason, setReason] = useState('');
+  const [mergeFrom, setMergeFrom] = useState('');
+  useEffect(() => {
+    let alive = true;
+    view('breakdown', `&player_key=${encodeURIComponent(player.player_key)}`).then(d => { if (alive) setDetail(d); }).catch(() => { if (alive) setDetail({ events: [], adjustments: [], failed: true }); });
+    return () => { alive = false; };
+  }, [player.player_key, view]);
+  const others = rows.filter(r => r.player_key !== player.player_key);
+  return (
+    <SatinPanel depth="inset" className="p-3 mt-1 space-y-3">
+      <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Points Breakdown</p>
+      {!detail ? <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" aria-label="Loading" /> : (
+        <div className="space-y-1 text-xs">
+          {detail.failed && <p className="text-[#F87171]">Could Not Load The Breakdown</p>}
+          {asArray(detail.events).map(e => (
+            <div key={e.id} className={`flex justify-between gap-2 ${e.counted ? 'text-[#F2F7FF]' : 'text-[#5E7591] line-through'}`}>
+              <span>{e.event_date || ''} · {e.tournament_name} · {e.finish_position ? `#${e.finish_position}` : 'No Finish'}{e.knockouts ? ` · ${e.knockouts} KOs` : ''}{Number(e.multiplier) > 1 ? ` · ${e.multiplier}x` : ''}{e.early_bird ? ' · Early Bird' : ''}</span>
+              <span>{e.points} Pts{e.counted ? '' : ' (Dropped)'}</span>
+            </div>
+          ))}
+          {asArray(detail.adjustments).map(a => (
+            <div key={a.id} className="flex justify-between gap-2 text-[#F2F7FF]">
+              <span>{String(a.adjustment_type).toUpperCase()} · {a.reason} · {a.staff_name || ''}</span>
+              <span>{a.points_delta > 0 ? '+' : ''}{a.points_delta} Pts</span>
+            </div>
+          ))}
+          {!asArray(detail.events).length && !asArray(detail.adjustments).length && <p className="text-[#9FB3C8]">No Scored Events Yet</p>}
+        </div>
+      )}
+      <div className="grid sm:grid-cols-[110px_1fr_auto] gap-2 items-end">
+        <label className="text-[11px] text-[#9FB3C8]">Points (+/-)
+          <SatinInput type="number" value={pts} onChange={e => setPts(e.target.value)} placeholder="25" />
+        </label>
+        <label className="text-[11px] text-[#9FB3C8]">Reason (Required, Recorded In The Audit Log)
+          <SatinInput value={reason} onChange={e => setReason(e.target.value)} placeholder="Early Bird Missed By Kiosk" />
+        </label>
+        <SatinButton
+          variant="primary"
+          disabled={busy || !Number(pts) || reason.trim().length < 3}
+          onClick={async () => {
+            const r = await act({ action: 'adjust', player_key: player.player_key, player_name: player.player_name, points_delta: Number(pts), reason }, { success: 'Adjustment Recorded' });
+            if (r.ok) { setPts(''); setReason(''); }
+          }}
+        >Apply Adjustment</SatinButton>
+      </div>
+      <div className="grid sm:grid-cols-[1fr_auto] gap-2 items-end">
+        <label className="text-[11px] text-[#9FB3C8]">Merge A Duplicate Record Into {player.player_name}
+          <SatinSelect value={mergeFrom} onChange={e => setMergeFrom(e.target.value)}>
+            <option value="">Choose The Duplicate</option>
+            {others.map(o => <option key={o.player_key} value={o.player_key}>{o.player_name} ({o.points} Pts, {o.events_played} Events)</option>)}
+          </SatinSelect>
+        </label>
+        <SatinButton
+          disabled={busy || !mergeFrom}
+          onClick={async () => {
+            const r = await act({ action: 'merge_players', to_key: player.player_key, to_name: player.player_name, from_keys: [mergeFrom] }, { success: 'Players Merged And Standings Recalculated' });
+            if (r.ok) setMergeFrom('');
+          }}
+        >Merge Players</SatinButton>
+      </div>
+      {!isManager && <p className="text-[11px] text-[#5E7591]">Voiding Adjustments And Imports Needs A Manager Login.</p>}
+    </SatinPanel>
+  );
+}
+
+// ──────────────────────────────────────────────────────────── Events ──
+
+function EventsTab({ league, cfg, act, busy, view, staff, timeZone, showToast }) {
+  const [events, setEvents] = useState(null);
+  const [pin, setPin] = useState('');
+  const load = useCallback(() => { view('events').then(d => setEvents(asArray(d.events))).catch(() => setEvents([])); }, [view]);
+  useEffect(() => { load(); }, [load]);
+  const override = async (e, patch) => {
+    const r = await act({ action: 'event_override', tournament_id: e.tournament_id, excluded: e.excluded, multiplier: e.multiplier, label: e.label, ...patch, manager_pin: pin || undefined }, { success: 'Event Scoring Updated' });
+    if (r.ok) load();
+  };
+  return (
+    <div className="space-y-4">
+      <ScheduleGenerator league={league} cfg={cfg} staff={staff} timeZone={timeZone} act={act} busy={busy} showToast={showToast} onDone={load} />
+      {cfg.rules_locked && (
+        <label className="block text-[11px] text-[#F2F7FF]">Rules Are Locked. Manager PIN To Change Event Scoring
+          <SatinInput type="password" inputMode="numeric" value={pin} onChange={e => setPin(e.target.value)} className="max-w-[160px]" />
+        </label>
+      )}
+      {!events ? <Loader2 className="w-5 h-5 animate-spin text-[#F2F7FF]" aria-label="Loading" /> : events.length === 0 ? (
+        <SatinPanel depth="inset" className="p-4 text-sm text-[#9FB3C8]">No Room Events In This Season Yet</SatinPanel>
+      ) : (
+        <div className="space-y-1.5">
+          {events.map(e => (
+            <SatinPanel key={e.tournament_id} depth="row" className="px-3 py-2 flex items-center gap-2 flex-wrap text-sm">
+              <span className="flex-1 min-w-[180px]">
+                <span className="text-white font-medium">{e.name}</span>
+                <span className="block text-[11px] text-[#9FB3C8]">
+                  {e.scheduled_start ? new Date(e.scheduled_start).toLocaleDateString() : ''} · ${e.buyin} · {e.status === 'completed' ? (e.scored ? `${e.players} Scored, ${e.points_awarded} Pts` : 'Not Scored') : 'Upcoming'}
+                  {e.linked ? ' · Scheduled For This League' : ''}
+                </span>
+              </span>
+              {e.excluded && <Badge tone="amber">Excluded</Badge>}
+              {!e.excluded && e.multiplier > 1 && <Badge tone="green">{e.multiplier}x Major</Badge>}
+              <div className="flex gap-1">
+                {EVENT_MULTIPLIERS.map(m => (
+                  <SatinChip key={m} selected={!e.excluded && e.multiplier === m} disabled={busy} onClick={() => override(e, { excluded: false, multiplier: m, label: m > 1 ? 'Major' : '' })}>{m}x</SatinChip>
+                ))}
+              </div>
+              <SatinButton size="sm" variant={e.excluded ? 'primary' : 'secondary'} disabled={busy} onClick={() => override(e, { excluded: !e.excluded })}>
+                {e.excluded ? 'Include' : 'Exclude'}
+              </SatinButton>
+            </SatinPanel>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ScheduleGenerator({ league, cfg, staff, timeZone, act, busy, showToast, onDone }) {
+  const [templates, setTemplates] = useState([]);
+  const [tplId, setTplId] = useState('');
+  const [date, setDate] = useState(String(league.season_start || '').slice(0, 10));
+  const [time, setTime] = useState('19:00');
+  const [weeks, setWeeks] = useState(String(cfg.planned_events || 12));
+  const [skip, setSkip] = useState('');
+  const [working, setWorking] = useState(false);
+  useEffect(() => {
+    if (!staff?.venue_id) return;
+    commanderFetch(`/api/commander/tournaments/templates?venue_id=${encodeURIComponent(staff.venue_id)}`)
+      .then(readJson).then(json => setTemplates(asArray(apiData(json)?.templates))).catch(() => setTemplates([]));
+  }, [staff?.venue_id]);
+  const tpl = templates.find(t => String(t.id) === String(tplId)) || null;
+
+  const generate = async () => {
+    const total = Math.round(Number(weeks));
+    if (!tpl || !date || !time || !(total >= 1 && total <= 52)) { showToast?.('error', 'Choose A Template, Start Date, Time And 1 To 52 Weeks'); return; }
+    const [h, m] = time.split(':').map(Number);
+    const first = zonedTimeToDate(date, timeZone || 'America/Chicago', h, m);
+    if (!first) { showToast?.('error', 'Enter A Valid Start Date And Time'); return; }
+    setWorking(true);
+    const created = [];
+    const groupId = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : undefined;
+    try {
+      // The tournaments API repeats up to 12 weeks per request; longer seasons go in blocks.
+      for (let offset = 0; offset < total; offset += 12) {
+        const n = Math.min(12, total - offset);
+        const start = new Date(first.getTime() + offset * 7 * 86400000);
+        const body = {
+          venue_id: staff.venue_id,
+          name: `${league.name} Week`,
+          tournament_type: tpl.tournament_type || 'freezeout',
+          buyin_amount: Number(tpl.buyin_amount) || 0,
+          buyin_fee: Number(tpl.buyin_fee) || 0,
+          starting_chips: Number(tpl.starting_chips) || 15000,
+          scheduled_start: start.toISOString(),
+          blind_structure: tpl.blind_structure || [],
+          break_schedule: tpl.break_schedule || [],
+          payout_structure: tpl.payout_structure || [],
+          late_registration_levels: tpl.late_registration_levels ?? undefined,
+          allows_rebuys: Boolean(tpl.allows_rebuys),
+          rebuy_amount: tpl.rebuy_amount ?? null,
+          rebuy_chips: tpl.rebuy_chips ?? null,
+          max_rebuys: tpl.max_rebuys ?? null,
+          allows_addon: Boolean(tpl.allows_addon),
+          addon_amount: tpl.addon_amount ?? null,
+          addon_chips: tpl.addon_chips ?? null,
+          max_entries: tpl.max_entries ?? null,
+          settings: { ...(tpl.settings && typeof tpl.settings === 'object' ? tpl.settings : {}), template_id: tpl.id, league_ids: [league.id] },
+          ...(n > 1 ? { repeat_weeks: n } : {}),
+          ...(groupId ? { schedule_group_id: groupId } : {}),
+          skip_dates: skip.split(/[\s,]+/).filter(Boolean),
+        };
+        const res = await commanderFetch('/api/commander/tournaments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const json = await readJson(res);
+        if (apiFailed(res, json)) { showToast?.('error', errText(json, 'Could Not Create The Schedule')); break; }
+        const d = apiData(json);
+        const list = asArray(d.tournaments).length ? asArray(d.tournaments) : (d.tournament ? [d.tournament] : []);
+        created.push(...list.map(t => t.id).filter(Boolean));
+      }
+      if (created.length) {
+        const r = await act({ action: 'link_schedule', tournament_ids: created, schedule_group_id: groupId }, { success: `${created.length} Weekly Events Added To The Tournament Calendar`, reload: false });
+        if (r.ok) onDone?.();
+      }
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  return (
+    <SatinPanel depth="inset" className="p-3 space-y-2">
+      <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Generate Season Schedule</p>
+      <div className="grid sm:grid-cols-5 gap-2 items-end">
+        <label className="text-[11px] text-[#9FB3C8] sm:col-span-2">Tournament Template
+          <SatinSelect value={tplId} onChange={e => setTplId(e.target.value)}>
+            <option value="">Choose A Saved Template</option>
+            {templates.map(t => <option key={t.id} value={t.id}>{t.name} (${Number(t.buyin_amount) || 0})</option>)}
+          </SatinSelect>
+        </label>
+        <label className="text-[11px] text-[#9FB3C8]">First Event Date
+          <SatinInput type="date" value={date} onChange={e => setDate(e.target.value)} />
+        </label>
+        <label className="text-[11px] text-[#9FB3C8]">Start Time
+          <SatinInput type="time" value={time} onChange={e => setTime(e.target.value)} />
+        </label>
+        <label className="text-[11px] text-[#9FB3C8]">Weeks
+          <SatinInput type="number" min="1" max="52" value={weeks} onChange={e => setWeeks(e.target.value)} />
+        </label>
+      </div>
+      <label className="block text-[11px] text-[#9FB3C8]">Skip Dates (Holidays, YYYY-MM-DD, Comma Separated)
+        <SatinInput value={skip} onChange={e => setSkip(e.target.value)} placeholder="2026-12-24, 2026-12-31" />
+      </label>
+      <div className="flex justify-between items-center gap-2 flex-wrap">
+        <p className="text-[11px] text-[#9FB3C8]">Every Event Is Pre-Linked To This League On The Tournament Calendar.{templates.length === 0 ? ' Save A Tournament Template First.' : ''}</p>
+        <SatinButton variant="primary" disabled={busy || working || !tplId} onClick={generate}>{working ? 'Creating Events...' : 'Generate Schedule'}</SatinButton>
+      </div>
+    </SatinPanel>
+  );
+}
+
+// ─────────────────────────────────────────────────────────── Players ──
+
+function PlayersTab({ league, cfg, board, act, busy, view, isManager, confirm }) {
+  const [members, setMembers] = useState(null);
+  const [adjustments, setAdjustments] = useState([]);
+  const [name, setName] = useState('');
+  const [team, setTeam] = useState('');
+  const [csv, setCsv] = useState('');
+  const [receipt, setReceipt] = useState(null);
+  const [teamEdit, setTeamEdit] = useState({ key: null, value: '' });
+  const [voidEdit, setVoidEdit] = useState({ id: null, reason: '' });
+  const load = useCallback(() => {
+    view('members').then(d => setMembers(asArray(d.members))).catch(() => setMembers([]));
+    view('adjustments').then(d => setAdjustments(asArray(d.adjustments))).catch(() => setAdjustments([]));
+  }, [view]);
+  useEffect(() => { load(); }, [load]);
+  const parsed = useMemo(() => parseStandingsCsv(csv), [csv]);
+  const voided = new Set(adjustments.filter(a => a.adjustment_type === 'void').map(a => (String(a.reason).match(/^\[VOID ([0-9a-f-]{36})\]/i) || [])[1]));
+  const playersNotOnRoster = (board.standings || []).filter(s => !(members || []).some(m => m.player_key === s.player_key && m.enrolled));
+
+  const collect = async (m) => {
+    const r = await act({ action: 'collect_dues', player_key: m.player_key, player_name: m.player_name, amount: cfg.season_dues, payment_method: 'cash' }, { success: 'Dues Collected And Logged At The Cage' });
+    if (r.ok) { setReceipt(r.data?.receipt || null); load(); }
+  };
+
+  return (
+    <div className="space-y-4">
+      <SatinPanel depth="inset" className="p-3 space-y-2">
+        <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Roster · {cfg.enrollment_mode === 'auto' ? 'Every Entrant Earns Points' : cfg.enrollment_mode === 'paid_only' ? 'Paid Members Only Earn Points' : 'Registered Members Only Earn Points'}{cfg.season_dues > 0 ? ` · Dues ${money(cfg.season_dues)}` : ''}</p>
+        <div className="grid sm:grid-cols-[1fr_160px_auto] gap-2 items-end">
+          <label className="text-[11px] text-[#9FB3C8]">Player Name
+            <SatinInput value={name} onChange={e => setName(e.target.value)} placeholder="Mike Smith" list="league-roster-names" />
+            <datalist id="league-roster-names">{playersNotOnRoster.map(p => <option key={p.player_key} value={p.player_name} />)}</datalist>
+          </label>
+          {cfg.teams_enabled ? (
+            <label className="text-[11px] text-[#9FB3C8]">Team
+              <SatinInput value={team} onChange={e => setTeam(e.target.value)} placeholder="Aces High" />
+            </label>
+          ) : <span />}
+          <SatinButton variant="primary" disabled={busy || !name.trim()} onClick={async () => {
+            const match = (board.standings || []).find(s => String(s.player_name || '').toLowerCase() === name.trim().toLowerCase());
+            const r = await act({ action: 'enroll', player_key: match?.player_key, player_name: name.trim(), team_name: team.trim() || undefined }, { success: 'Player Enrolled' });
+            if (r.ok) { setName(''); setTeam(''); load(); }
+          }}>Enroll Player</SatinButton>
+        </div>
+        {!members ? <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" aria-label="Loading" /> : members.length === 0 ? (
+          <p className="text-[11px] text-[#9FB3C8]">No Enrolled Players Yet. Players Who Join In The App Appear Here.</p>
+        ) : (
+          <div className="space-y-1">
+            {members.map(m => (
+              <div key={m.id} className="flex items-center gap-2 flex-wrap text-sm px-2 py-1.5 rounded bg-[#0D192E]">
+                <span className={`flex-1 ${m.enrolled ? 'text-white' : 'text-[#5E7591] line-through'}`}>{m.player_name || m.player_key}</span>
+                {m.team_name && <Badge tone="grey">{m.team_name}</Badge>}
+                {m.dues_paid ? <Badge tone="green">Paid {money(m.dues_amount)}</Badge> : cfg.season_dues > 0 && <Badge tone="amber">Unpaid</Badge>}
+                {cfg.season_dues > 0 && !m.dues_paid && m.enrolled && (
+                  <SatinButton size="sm" variant="primary" disabled={busy} onClick={() => collect(m)}>Collect {money(cfg.season_dues)}</SatinButton>
+                )}
+                {cfg.teams_enabled && m.enrolled && (teamEdit.key === m.player_key ? (
+                  <span className="inline-flex items-center gap-1">
+                    <SatinInput aria-label="Team Name" value={teamEdit.value} onChange={e => setTeamEdit({ key: m.player_key, value: e.target.value })} placeholder="Team Name" className="max-w-[140px]" />
+                    <SatinButton size="sm" variant="primary" disabled={busy} onClick={async () => {
+                      const r = await act({ action: 'set_team', player_key: m.player_key, player_name: m.player_name, team_name: teamEdit.value.trim() }, { success: 'Team Updated' });
+                      if (r.ok) { setTeamEdit({ key: null, value: '' }); load(); }
+                    }}>Save</SatinButton>
+                  </span>
+                ) : (
+                  <SatinButton size="sm" disabled={busy} onClick={() => setTeamEdit({ key: m.player_key, value: m.team_name || '' })}>Team</SatinButton>
+                ))}
+                {m.enrolled && (
+                  <SatinButton size="sm" disabled={busy} onClick={async () => {
+                    const ok = confirm ? await confirm(`Remove ${m.player_name || 'This Player'} From The Roster?`) : true;
+                    if (!ok) return;
+                    const r = await act({ action: 'unenroll', player_key: m.player_key, player_name: m.player_name }, { success: 'Player Removed From Roster' });
+                    if (r.ok) load();
+                  }}>Remove</SatinButton>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </SatinPanel>
+
+      {receipt && <DuesReceipt receipt={receipt} onClose={() => setReceipt(null)} />}
+
+      <SatinPanel depth="inset" className="p-3 space-y-2">
+        <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Import Starting Standings (CSV)</p>
+        <p className="text-[11px] text-[#9FB3C8]">Switching Mid-Season? Paste Or Load A CSV With Name, Points And Optional Events, Wins, Cashes, Earnings. Commander Scores Every Event After That Automatically.</p>
+        <SatinTextarea rows={4} value={csv} onChange={e => setCsv(e.target.value)} placeholder={'Name,Points,Events,Wins,Cashes,Earnings\nMike Smith,420,6,1,3,850'} />
+        <div className="flex items-center gap-2 flex-wrap">
+          <label className="text-[11px] text-[#9FB3C8]">
+            <span className="sr-only">Load CSV File</span>
+            <input type="file" accept=".csv,text/csv" className="text-[11px] text-[#9FB3C8]" onChange={async e => { const f = e.target.files?.[0]; if (f) setCsv(await f.text()); }} />
+          </label>
+          <span className="text-[11px] text-[#9FB3C8] flex-1">{csv ? `${parsed.rows.length} Players Ready${parsed.errors.length ? ` · ${parsed.errors.length} Rows Skipped` : ''}` : ''}</span>
+          <SatinButton variant="primary" disabled={busy || !isManager || !parsed.rows.length} onClick={async () => {
+            let r = await act({ action: 'import_standings', rows: parsed.rows, source_label: 'CSV' }, { success: 'Starting Standings Imported' });
+            if (!r.ok && r.json?.error?.code === 'IMPORT_EXISTS') {
+              const ok = confirm ? await confirm('An Import Already Exists. Void It And Replace With This File?') : false;
+              if (ok) r = await act({ action: 'import_standings', rows: parsed.rows, source_label: 'CSV', replace: true }, { success: 'Starting Standings Replaced' });
+            }
+            if (r.ok) { setCsv(''); load(); }
+          }}>Import Standings</SatinButton>
+        </div>
+        {!isManager && <p className="text-[11px] text-[#5E7591]">Imports Need A Manager Login.</p>}
+      </SatinPanel>
+
+      <SatinPanel depth="inset" className="p-3 space-y-1">
+        <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Adjustments And Imports</p>
+        {adjustments.length === 0 ? <p className="text-[11px] text-[#9FB3C8]">None Yet</p> : adjustments.slice(0, 200).map(a => (
+          <div key={a.id} className="flex items-center gap-2 text-xs flex-wrap">
+            <span className={`flex-1 ${voided.has(a.id) ? 'line-through text-[#5E7591]' : 'text-[#F2F7FF]'}`}>
+              {new Date(a.created_at).toLocaleDateString()} · {a.player_name || a.player_key} · {String(a.adjustment_type).toUpperCase()} · {a.reason} · {a.staff_name || ''}
+            </span>
+            <span className="text-[#F2F7FF]">{a.points_delta > 0 ? '+' : ''}{a.points_delta} Pts</span>
+            {isManager && a.adjustment_type !== 'void' && !voided.has(a.id) && (voidEdit.id === a.id ? (
+              <span className="inline-flex items-center gap-1">
+                <SatinInput aria-label="Reason For Voiding" value={voidEdit.reason} onChange={e => setVoidEdit({ id: a.id, reason: e.target.value })} placeholder="Reason" className="max-w-[180px]" />
+                <SatinButton size="sm" variant="danger" disabled={busy || voidEdit.reason.trim().length < 3} onClick={async () => {
+                  const r = await act({ action: 'void_adjustment', adjustment_id: a.id, reason: voidEdit.reason.trim() }, { success: 'Adjustment Voided' });
+                  if (r.ok) { setVoidEdit({ id: null, reason: '' }); load(); }
+                }}>Confirm Void</SatinButton>
+              </span>
+            ) : (
+              <SatinButton size="sm" disabled={busy} onClick={() => setVoidEdit({ id: a.id, reason: '' })}>Void</SatinButton>
+            ))}
+          </div>
+        ))}
+      </SatinPanel>
+    </div>
+  );
+}
+
+function DuesReceipt({ receipt, onClose }) {
+  const print = () => {
+    if (typeof window === 'undefined') return;
+    const w = window.open('', '_blank', 'width=380,height=600');
+    if (!w) return;
+    const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    w.document.write(`<!DOCTYPE html><html><head><title>League Dues Receipt</title><style>body{font-family:monospace;width:72mm;margin:0 auto;padding:8px;color:#000}h1{font-size:16px;text-align:center;margin:4px 0}p{margin:3px 0;font-size:12px}.row{display:flex;justify-content:space-between}hr{border:0;border-top:1px dashed #000}</style></head><body>
+      <h1>LEAGUE DUES RECEIPT</h1><hr/>
+      <p>${esc(receipt.league)}${receipt.season ? ` (${esc(receipt.season)})` : ''}</p>
+      <p class="row"><span>Player</span><span>${esc(receipt.player_name)}</span></p>
+      <p class="row"><span>Amount</span><span>$${Number(receipt.amount).toFixed(2)}</span></p>
+      <p class="row"><span>Paid By</span><span>${esc(String(receipt.payment_method).toUpperCase())}</span></p>
+      <p class="row"><span>Cashier</span><span>${esc(receipt.staff)}</span></p>
+      <p class="row"><span>Date</span><span>${esc(new Date(receipt.at).toLocaleString())}</span></p>
+      <hr/><p>Ref ${esc(String(receipt.transaction_id || '').slice(0, 8).toUpperCase())}</p>
+      </body></html>`);
+    w.document.close();
+    w.focus();
+    w.print();
+  };
+  return (
+    <SatinPanel depth="raised" className="p-3 flex items-center gap-3 flex-wrap">
+      <span className="flex-1 text-sm text-white">Dues Receipt: {receipt.player_name} · {money(receipt.amount)} · {String(receipt.payment_method).toUpperCase()}</span>
+      <SatinButton size="sm" variant="primary" onClick={print}><span className="inline-flex items-center gap-1"><Printer className="w-3.5 h-3.5" aria-hidden="true" />Print Cage Receipt</span></SatinButton>
+      <SatinButton size="sm" onClick={onClose}>Done</SatinButton>
+    </SatinPanel>
+  );
+}
+
+// ────────────────────────────────────────────────────── Championship ──
+
+function ChampionshipTab({ league, cfg, board, act, busy, staff }) {
+  const [events, setEvents] = useState([]);
+  const [tid, setTid] = useState('');
+  const [seeding, setSeeding] = useState('snake');
+  const [perTable, setPerTable] = useState('9');
+  const [result, setResult] = useState(null);
+  const qualifiers = (board.standings || []).filter(s => s.qualified);
+  useEffect(() => {
+    if (!staff?.venue_id) return;
+    commanderFetch(`/api/commander/tournaments?venue_id=${encodeURIComponent(staff.venue_id)}&status=scheduled&limit=100`)
+      .then(readJson).then(json => setEvents(asArray(apiData(json)?.tournaments))).catch(() => setEvents([]));
+  }, [staff?.venue_id]);
+  if (!cfg.championship_enabled) {
+    return <SatinPanel depth="inset" className="p-4 text-sm text-[#9FB3C8]">Turn On The Championship Final In Edit League To Seat Qualifiers.</SatinPanel>;
+  }
+  return (
+    <div className="space-y-3">
+      <SatinPanel depth="inset" className="p-3 space-y-2">
+        <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Launch {cfg.championship_name}</p>
+        <p className="text-[11px] text-[#9FB3C8]">Create A Zero Buy-In, Zero Fee Final On The Tournament Calendar To Seat Qualifiers Here With Their Earned Stacks. Register Paid Entries At The Cage.</p>
+        <div className="grid sm:grid-cols-[1fr_170px_110px_auto] gap-2 items-end">
+          <label className="text-[11px] text-[#9FB3C8]">Championship Event
+            <SatinSelect value={tid} onChange={e => setTid(e.target.value)}>
+              <option value="">Choose A Scheduled Event</option>
+              {events.map(e => <option key={e.id} value={e.id}>{e.name} · {e.scheduled_start ? new Date(e.scheduled_start).toLocaleString() : ''}</option>)}
+            </SatinSelect>
+          </label>
+          <label className="text-[11px] text-[#9FB3C8]">Seating
+            <SatinSelect value={seeding} onChange={e => setSeeding(e.target.value)}>
+              <option value="snake">Rank-Based Snake Seeding</option>
+              <option value="random">Random Draw</option>
+            </SatinSelect>
+          </label>
+          <label className="text-[11px] text-[#9FB3C8]">Seats / Table
+            <SatinInput type="number" min="2" max="10" value={perTable} onChange={e => setPerTable(e.target.value)} />
+          </label>
+          <SatinButton variant="primary" disabled={busy || !tid || !qualifiers.length} onClick={async () => {
+            const r = await act({ action: 'seed_championship', tournament_id: tid, seeding, seats_per_table: Number(perTable) || 9 }, { success: 'Qualifiers Seated In The Championship Final', reload: false });
+            if (r.ok) setResult(r.data);
+          }}>Seat {qualifiers.length} Qualifiers</SatinButton>
+        </div>
+      </SatinPanel>
+      {result && (
+        <SatinPanel depth="raised" className="p-3 text-xs space-y-1">
+          <p className="font-semibold text-white">{result.seated} Seated By {result.seeding === 'snake' ? 'Snake Seeding' : 'Random Draw'}</p>
+          {asArray(result.assignments).map(a => (
+            <p key={`${a.table}-${a.seat}`} className="text-[#F2F7FF]">#{a.rank} {a.player_name} · Table {a.table} Seat {a.seat} · {Number(a.chips).toLocaleString()} Chips</p>
+          ))}
+        </SatinPanel>
+      )}
+      <SatinPanel depth="inset" className="p-3 text-xs space-y-1">
+        <p className="font-semibold text-[#BDD0E2] uppercase">Qualifiers ({qualifiers.length})</p>
+        {qualifiers.map(q => <p key={q.player_key} className="text-[#F2F7FF]">#{q.rank} {q.player_name} · {q.points} Pts · {Number(q.championship_chips || 0).toLocaleString()} Chips{q.clinched ? ' · Clinched' : ''}</p>)}
+      </SatinPanel>
+    </div>
+  );
+}
+
+// ──────────────────────────────────────────────────────────── Season ──
+
+function SeasonTab({ league, cfg, board, act, busy, view, isManager, confirm, showToast }) {
+  const [insights, setInsights] = useState(null);
+  const [payouts, setPayouts] = useState(null);
+  const [pin, setPin] = useState('');
+  const loadPayouts = useCallback(() => { view('payouts').then(setPayouts).catch(() => setPayouts(null)); }, [view]);
+  useEffect(() => {
+    view('insights').then(setInsights).catch(() => setInsights(null));
+    loadPayouts();
+  }, [view, loadPayouts]);
+  const awards = board.secondary_awards || {};
+  const awardList = [
+    ['monthly_leader', 'Monthly Mini-Race', a => `${a.points} Pts This Month`],
+    ['bounty_hunter', 'Bounty Hunter', a => `${a.knockouts} Knockouts`],
+    ['iron_man', 'Iron Man', a => `${a.events_played} Events${a.perfect ? ' · Perfect Attendance' : a.streak ? ` · ${a.streak} In A Row` : ''}`],
+    ['final_table_machine', 'Final Table Machine', a => `${a.final_tables} Final Tables`],
+    ['biggest_climber', 'Biggest Climber This Week', a => `Up ${a.rank_delta} Spots`],
+  ];
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://commander.smarter.poker';
+  const embedCode = `<iframe src="${origin}/commander/displays/league-embed?league_id=${league.id}" title="${String(league.name).replace(/"/g, '')} Standings" style="width:100%;max-width:640px;height:620px;border:0;border-radius:12px" loading="lazy"></iframe>`;
+  const maxPlayers = Math.max(1, ...asArray(insights?.events).map(e => e.players));
+
+  return (
+    <div className="space-y-4">
+      <div className="grid sm:grid-cols-3 lg:grid-cols-5 gap-2">
+        {awardList.map(([k, title, fmt]) => (
+          <SatinPanel key={k} depth="inset" className="p-3">
+            <p className="text-[10px] uppercase font-semibold text-[#9FB3C8]">{title}</p>
+            {awards[k] ? (<><p className="text-sm font-bold text-white">{awards[k].player_name}</p><p className="text-[11px] text-[#BDD0E2]">{fmt(awards[k])}</p></>) : <p className="text-[11px] text-[#5E7591]">Not Yet Awarded</p>}
+          </SatinPanel>
+        ))}
+      </div>
+
+      {cfg.teams_enabled && asArray(board.team_standings).length > 0 && (
+        <SatinPanel depth="inset" className="p-3 space-y-1">
+          <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Team Leaderboard</p>
+          {board.team_standings.map(t => <p key={t.team_name} className="text-sm text-[#F2F7FF] flex justify-between"><span>#{t.rank} {t.team_name} · {t.members} Players</span><span className="font-bold">{t.points} Pts</span></p>)}
+        </SatinPanel>
+      )}
+
+      <SatinPanel depth="inset" className="p-3 space-y-2">
+        <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Attendance And Churn</p>
+        {!insights ? <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" aria-label="Loading" /> : (
+          <>
+            <p className="text-[11px] text-[#9FB3C8]">Average Field {insights.average_field} · {insights.unique_players} Unique Players · {insights.returning_rate}% Came Back For 2+ Events</p>
+            <div className="flex items-end gap-1 h-24" aria-label="Players Per Event">
+              {asArray(insights.events).map(e => (
+                <div key={e.tournament_id} className="flex-1 bg-[#1054AE] rounded-t min-w-[6px]" style={{ height: `${Math.max(6, (e.players / maxPlayers) * 100)}%` }} title={`${e.event_date || ''}: ${e.players} Players`} />
+              ))}
+            </div>
+            {asArray(insights.at_risk_regulars).length > 0 && (
+              <p className="text-[11px] text-[#F2F7FF]">At-Risk Regulars ({insights.at_risk_regulars.length} Missed The Last 2 Events): {insights.at_risk_regulars.slice(0, 12).map(p => p.player_name).join(', ')}</p>
+            )}
+          </>
+        )}
+      </SatinPanel>
+
+      <SatinPanel depth="inset" className="p-3 space-y-2">
+        <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Season Prize Pool {payouts ? money(payouts.pool) : ''}{payouts && payouts.accrued > 0 ? ` (Accrued Withholding ${money(payouts.accrued)})` : ''}</p>
+        {asArray(payouts?.ladder).map(p => (
+          <div key={p.place} className="flex items-center gap-2 text-sm flex-wrap">
+            <span className="flex-1 text-[#F2F7FF]">#{p.place} {p.player_name || 'TBD'} · {p.pct}% · {money(p.amount)}</span>
+            {p.paid ? <Badge tone="green">Paid {new Date(p.paid.paid_at).toLocaleDateString()}</Badge> : payouts?.season_completed && isManager && p.amount > 0 && p.player_name && (
+              <SatinButton size="sm" variant="primary" disabled={busy} onClick={async () => {
+                const ok = confirm ? await confirm(`Pay ${money(p.amount)} To ${p.player_name} From The Cage? It Is Logged On Today's Cage Ledger And Tax Records.`) : true;
+                if (!ok) return;
+                const r = await act({ action: 'pay_place', place: p.place }, { success: 'Season Prize Paid And Logged', reload: false });
+                if (r.ok) loadPayouts();
+              }}>Pay Through Cage</SatinButton>
+            )}
+          </div>
+        ))}
+        {payouts && !payouts.season_completed && <p className="text-[11px] text-[#9FB3C8]">Prizes Are Paid Through The Cage Once The Season Is Archived.</p>}
+      </SatinPanel>
+
+      <div className="grid sm:grid-cols-2 gap-2">
+        <SatinPanel depth="inset" className="p-3 space-y-2">
+          <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Share And Print</p>
+          <div className="flex gap-2 flex-wrap">
+            <SatinButton size="sm" onClick={() => window.open(`/commander/leagues/print?league_id=${league.id}`, '_blank')}><span className="inline-flex items-center gap-1"><Printer className="w-3.5 h-3.5" aria-hidden="true" />Rules Poster</span></SatinButton>
+            <SatinButton size="sm" onClick={() => window.open(`/commander/leagues/print?league_id=${league.id}&sheet=standings`, '_blank')}><span className="inline-flex items-center gap-1"><Printer className="w-3.5 h-3.5" aria-hidden="true" />Standings Sheet</span></SatinButton>
+            <SatinButton size="sm" onClick={async () => {
+              try {
+                const url = await drawLeagueRecapCard({ league, board });
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `${String(league.name).toLowerCase().replace(/[^a-z0-9]+/g, '-')}-week-${board.summary.total_events}-recap.png`;
+                a.click();
+                showToast?.('success', 'Weekly Recap Card Downloaded');
+              } catch {
+                showToast?.('error', 'Could Not Draw The Recap Card');
+              }
+            }}><span className="inline-flex items-center gap-1"><ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />Weekly Recap Card</span></SatinButton>
+          </div>
+          <label className="block text-[11px] text-[#9FB3C8]"><span className="inline-flex items-center gap-1"><Code className="w-3 h-3" aria-hidden="true" />Website Embed Code{cfg.public_standings ? '' : ' (Turn On Public Standings In Edit League)'}</span>
+            <SatinTextarea readOnly rows={3} value={embedCode} onFocus={e => e.target.select()} />
+          </label>
+          <SatinButton size="sm" onClick={async () => { try { await navigator.clipboard.writeText(embedCode); showToast?.('success', 'Embed Code Copied'); } catch { showToast?.('error', 'Copy Failed, Select The Code Instead'); } }}>Copy Embed Code</SatinButton>
+        </SatinPanel>
+
+        <SatinPanel depth="inset" className="p-3 space-y-2">
+          <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Rules Lock And Hall Of Fame</p>
+          <p className="text-[11px] text-[#9FB3C8]">{cfg.rules_locked ? 'Scoring Rules Are Locked. Floor Staff Cannot Change The Formula Without A Manager PIN.' : 'Lock The Scoring Rules So A Live Race Cannot Be Changed By Accident.'}</p>
+          {cfg.rules_locked && !isManager && (
+            <SatinInput type="password" inputMode="numeric" placeholder="Manager PIN" value={pin} onChange={e => setPin(e.target.value)} className="max-w-[160px]" />
+          )}
+          <SatinButton size="sm" disabled={busy} onClick={() => act({ action: cfg.rules_locked ? 'unlock_rules' : 'lock_rules', manager_pin: pin || undefined }, { success: cfg.rules_locked ? 'Rules Unlocked' : 'Rules Locked' }).then(r => { if (r.ok) setPin(''); })}>
+            <span className="inline-flex items-center gap-1">{cfg.rules_locked ? <Unlock className="w-3.5 h-3.5" aria-hidden="true" /> : <Lock className="w-3.5 h-3.5" aria-hidden="true" />}{cfg.rules_locked ? 'Unlock Rules' : 'Lock Scoring Rules'}</span>
+          </SatinButton>
+          <div className="pt-2 border-t border-[#1B3753]">
+            <SatinButton size="sm" variant="primary" disabled={busy || !isManager} onClick={async () => {
+              const ok = confirm ? await confirm('Archive This Season To The Hall Of Fame? The Champion, Podium And Final Standings Are Locked Forever And The League Is Marked Completed.') : true;
+              if (!ok) return;
+              await act({ action: 'archive_season' }, { success: 'Season Archived To The Hall Of Fame' });
+              loadPayouts();
+            }}><span className="inline-flex items-center gap-1"><Crown className="w-3.5 h-3.5" aria-hidden="true" />Archive Season To Hall Of Fame</span></SatinButton>
+          </div>
+          {asArray(board.hall_of_fame).length > 0 && (
+            <div className="space-y-0.5 text-[11px]">
+              {board.hall_of_fame.slice(0, 8).map(h => <p key={h.id} className="text-[#F2F7FF]">{h.league_name}{h.season_label ? ` (${h.season_label})` : ''}: {h.champion_name} · {h.points} Pts</p>)}
+            </div>
+          )}
+        </SatinPanel>
+      </div>
+    </div>
+  );
+}
+
+// ───────────────────────────────────────────────────────────── Audit ──
+
+function AuditTab({ view }) {
+  const [rows, setRows] = useState(null);
+  useEffect(() => { view('audit').then(d => setRows(asArray(d.audit))).catch(() => setRows([])); }, [view]);
+  if (!rows) return <Loader2 className="w-5 h-5 animate-spin text-[#F2F7FF]" aria-label="Loading" />;
+  if (!rows.length) return <SatinPanel depth="inset" className="p-4 text-sm text-[#9FB3C8]">No Changes Recorded Yet</SatinPanel>;
+  const exportCsv = async () => {
+    const { downloadCsv } = await import('../../../lib/commander/reportExport');
+    downloadCsv({ filename: 'league-audit-log.csv', headers: ['When', 'Who', 'Action', 'Summary'], rows: rows.map(r => [new Date(r.created_at).toLocaleString(), r.actor_name || '', r.action, r.summary]) });
+  };
+  return (
+    <div className="space-y-2">
+      <div className="flex justify-end"><SatinButton size="sm" onClick={exportCsv}><span className="inline-flex items-center gap-1"><Download className="w-3.5 h-3.5" aria-hidden="true" />Export Audit Log</span></SatinButton></div>
+      {rows.map(r => (
+        <SatinPanel key={r.id} depth="row" className="px-3 py-2 text-xs">
+          <p className="text-white">{r.summary}</p>
+          <p className="text-[#9FB3C8]">{new Date(r.created_at).toLocaleString()} · {r.actor_name || 'System'} · {String(r.action).replace(/_/g, ' ').toUpperCase()}</p>
+        </SatinPanel>
+      ))}
+    </div>
+  );
+}

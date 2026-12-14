@@ -62,6 +62,17 @@ begin
     assert found;
     raise exception 'rollback satellite checks' using errcode='ZX001';
   exception when sqlstate 'ZX001' then null; end;
+  begin
+    update commander_tournaments set status='scheduled',buyin_amount=0,buyin_fee=1 where id=event;
+    begin
+      insert into commander_tournament_entries(tournament_id,status,metadata) values(event,'seated','{"league_qualifier_of":"league"}');
+      raise exception 'league qualifier bypassed fee' using errcode='23514';
+    exception when raise_exception then assert sqlerrm like 'Paid tournament%'; end;
+    update commander_tournaments set buyin_fee=0 where id=event;
+    insert into commander_tournament_entries(tournament_id,status,metadata) values(event,'seated','{"league_qualifier_of":"league"}');
+    assert found;
+    raise exception 'rollback league seed' using errcode='ZX001';
+  exception when sqlstate 'ZX001' then null; end;
   assert commander_consolidate_tables(event,7) is null;
   select id into w from commander_tournament_entries where player_name='P1';
   assert (select not (settings ? 'mystery_bounty') from commander_tournaments);

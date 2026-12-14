@@ -94,3 +94,16 @@ it('carries the mystery liability into the journal once and excludes table-paid 
   expect(gl).toMatchObject({balanced:true,totalDebit:110,totalCredit:110});
   expect(tournamentJournalPool({tournament_type:'pko'},75,25)).toBe(75);
 });
+
+it('keeps fee-only and buy-in league finals at the cage',async()=>{
+  const {default:season}=await import('../../pages/api/leagues/[id]/season');
+  const manager=staffRow('manager',12,'manager');
+  const tid='00000000-0000-4000-a000-000000000002';
+  for (const [buyin_amount,buyin_fee] of [[0,10],[50,0],[null,0]]) {
+    const db=harness.reset({commander_staff:[manager],commander_leagues:[{id:eventId,venue_id:12}],
+      commander_tournaments:[{id:tid,venue_id:12,buyin_amount,buyin_fee,status:'scheduled'}]});
+    const result=await post(season,{action:'seed_championship',tournament_id:tid},manager);
+    expect(result.body?.error?.code).toBe('CAGE_REQUIRED');
+    expect(db.writes).toEqual([]);
+  }
+});

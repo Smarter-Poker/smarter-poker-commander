@@ -61,6 +61,8 @@ export const EXCLUDED_ROUTES = {
   '/commander/displays/combined': 'Room TV Wall Display, Not A Staff Page',
   '/commander/displays/dealers': 'Room TV Wall Display, Not A Staff Page',
   '/commander/displays/embed': 'Embeddable Broadcast Display On Chroma',
+  '/commander/displays/league-embed': 'Embeddable League Standings Widget For The Room Website, Not A Staff Page',
+  '/commander/leagues/print': 'Printable League Rules Poster And Standings Sheet Opened In Its Own Tab',
   '/commander/displays/floor-wallboard': 'Room Pit Boss Command Wallboard, Not A Staff Page',
   '/commander/displays/freerolls': 'Room TV Wall Display, Not A Staff Page',
   '/commander/displays/l-bar': 'Sports And Live-TV L-Bar Overlay Display, Not A Staff Page',
@@ -98,6 +100,7 @@ export function routeForPageFile(file) {
  */
 export const SATIN_DIALOG_IDS = {
   'tournament-manager-details': 'pages/commander/tournaments/index.js',
+  'league-season-console': 'src/components/commander/leagues/LeagueSeasonConsole.jsx',
   'confirm-action': 'src/components/commander/shared/ConfirmSheet.jsx',
   'staff-pin-verify': 'src/components/commander/shared/StaffPinModal.jsx',
   'accounting-account-map': 'src/components/commander/exports/AccountingConnections.jsx',

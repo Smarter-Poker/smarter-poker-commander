@@ -365,7 +365,7 @@ const nextConfig = {
         headers: strictPageHeaders,
       },
       {
-        source: '/commander/:path((?!displays/embed(?:/|$)).*)',
+        source: '/commander/:path((?!displays/embed(?:/|$))(?!displays/league-embed(?:/|$)).*)',
         headers: strictPageHeaders,
       },
       {
@@ -388,6 +388,11 @@ const nextConfig = {
       },
       {
         source: '/commander/displays/embed/:path*',
+        headers: embedPageHeaders,
+      },
+      {
+        // The league standings widget rooms put on their own websites.
+        source: '/commander/displays/league-embed',
         headers: embedPageHeaders,
       },
     ];
