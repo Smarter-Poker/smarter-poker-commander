@@ -1,4 +1,6 @@
 import dynamic from 'next/dynamic';
+import { useState } from 'react';
+import { Shield } from 'lucide-react';
 import SharedCommanderLayout from '@smarter-poker/commander-shared/components/commander/shared/CommanderLayout';
 import GlobalHeader from './GlobalHeader';
 
@@ -10,11 +12,20 @@ const GlobalFloorCallOverlay = dynamic(() => import('./GlobalFloorCallOverlay'),
 const renderGlobalHeader = (props) => <GlobalHeader {...props} />;
 
 export default function CommanderLayout({ dashboardCardIds: _unusedIds, dashboardOpenTools: _unusedOpen, ...props }) {
+  const [openRequest, setOpenRequest] = useState(0);
+  const renderAccountMenu = ({ closeMenu }) => (
+    <button type="button" className="cmd-menu-item" onClick={() => {
+      closeMenu();
+      setOpenRequest((request) => request + 1);
+    }}>
+      <Shield size={18} /> Two-Factor Sign In
+    </button>
+  );
   return (
     <>
       <GlobalFloorCallOverlay positionMode="sticky" />
-      <SharedCommanderLayout {...props} renderGlobalHeader={renderGlobalHeader} />
-      <StaffTwoFactorPrompt />
+      <SharedCommanderLayout {...props} renderGlobalHeader={renderGlobalHeader} renderAccountMenu={renderAccountMenu} />
+      <StaffTwoFactorPrompt openRequest={openRequest} />
     </>
   );
 }
