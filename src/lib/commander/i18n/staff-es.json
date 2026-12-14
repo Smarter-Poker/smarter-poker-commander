@@ -16300,5 +16300,13 @@
   "Announcements Ticker": "Cinta De Anuncios",
   "Custom Text": "Texto Propio",
   "Custom Image": "Imagen Propia",
-  "Upload Clock Image": "Subir Imagen Del Reloj"
+  "Upload Clock Image": "Subir Imagen Del Reloj",
+  "The Leader Changes From {{1}} To {{2}}": "El Líder Cambia De {{1}} A {{2}}",
+  "Nobody": "Nadie",
+  "{{1}} Scored Event{{2}} Will Be Recalculated And {{3}} Player{{4}} Change Points Or Rank.{{5}} Save These Rules": "{{1}} Evento{{2}} Con Puntos Se Recalculará Y {{3}} Jugador{{4}} Cambiará Puntos O Posición.{{5}} ¿Guardar Estas Reglas",
+  "Season Console": "Consola De Temporada",
+  "Clinched": "Asegurado",
+  "Pts From Cut Line": "Ptos De La Línea De Corte",
+  "Championship Cut Line": "Línea De Corte Del Campeonato",
+  "Scoring Rules Are Locked. Enter A Manager PIN Under Season Operations To Save": "Las Reglas De Puntuación Están Bloqueadas. Ingrese Un PIN De Gerente En Operaciones De Temporada Para Guardar"
 }

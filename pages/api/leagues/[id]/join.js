@@ -47,7 +47,7 @@ export default async function handler(req, res) {
       // Check if league exists
       const { data: league, error: leagueError } = await getSupabase()
         .from('commander_leagues')
-        .select('id, status')
+        .select('id, status, venue_id')
         .eq('id', id)
         .maybeSingle();
 
@@ -88,6 +88,10 @@ export default async function handler(req, res) {
         .insert({
           league_id: id,
           player_id: user.id,
+          // Same identity the event engine scores under, so the joined row
+          // and the player's first finished event are one standings row.
+          player_key: `p:${user.id}`,
+          player_name: user.user_metadata?.display_name || user.user_metadata?.full_name || null,
           points: 0,
           events_played: 0,
           cashes: 0,
@@ -107,6 +111,21 @@ export default async function handler(req, res) {
         console.warn('Join error:', joinError);
         throw joinError;
       }
+
+      // Joining in the app enrolls the player on the league roster, which is
+      // what an opt-in league scores (dues, if any, are taken at the cage).
+      const { error: rosterErr } = await getSupabase()
+        .from('commander_league_memberships')
+        .upsert({
+          league_id: id,
+          venue_id: Number(league.venue_id) || 0,
+          player_key: `p:${user.id}`,
+          player_id: user.id,
+          player_name: user.user_metadata?.display_name || user.user_metadata?.full_name || null,
+          enrolled: true,
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'league_id,player_key' });
+      if (rosterErr) throw rosterErr;
 
       return res.status(200).json({
         success: true,

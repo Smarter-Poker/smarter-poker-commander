@@ -138,7 +138,8 @@ export async function loadClockExtras(supabase, { tournament, tiles, fullNames =
 
   if (want('league_standings')) jobs.push(part('league', async () => {
     const league = await leagueForLiveTournament(supabase, tournament);
-    if (!league) { extras.league = null; return; }
+    // A league whose owner turned public standings off is shown only on the room's own screens.
+    if (!league || (!fullNames && league.config?.public_standings === false)) { extras.league = null; return; }
     const { data, error } = await supabase.from('commander_league_standings')
       .select('player_name, points, wins, cashes, earnings, events_played, profiles(display_name)')
       .eq('league_id', league.id).gt('points', 0)
@@ -147,7 +148,7 @@ export async function loadClockExtras(supabase, { tournament, tiles, fullNames =
     const sorted = sortStandingsByTiebreakers((data || []).map(row => ({
       player_name: row.profiles?.display_name || row.player_name || 'Player',
       points: num(row.points), wins: num(row.wins), cashes: num(row.cashes), earnings: num(row.earnings), events_played: num(row.events_played),
-    })), parseLeagueConfig(league.scoring_system).tiebreakers);
+    })), (league.config || parseLeagueConfig(league.scoring_system)).tiebreakers);
     extras.league = sorted.length ? {
       name: league.name || null,
       standings: sorted.slice(0, 5).map((row, i) => ({ rank: i + 1, name: shownName(row.player_name, fullNames), points: row.points })),
