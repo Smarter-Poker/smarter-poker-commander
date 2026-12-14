@@ -177,7 +177,6 @@ export const TV_ES_DICTIONARY = Object.freeze({
   'bubble burst': 'Revento La Burbuja',
   'in the money': 'En Los Premios',
   'down to one table': 'Queda Una Mesa',
-  'final table': 'Mesa Final',
   'player eliminated': 'Jugador Eliminado',
   'player remains': 'Jugador Queda',
   'players remain': 'Jugadores Quedan',
