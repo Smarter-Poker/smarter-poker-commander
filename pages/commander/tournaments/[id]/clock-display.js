@@ -2,7 +2,7 @@ import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBra
 import { isToolOn } from '../../../../src/lib/commander/tournamentToolSwitches';
 import useVenueDisplayBrand from '../../../../src/hooks/useVenueDisplayBrand';
 import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../../../src/lib/commander/clockDisplayDefaults';
-import TournamentClockBoard, { ClockDisplayHeader, clockBackdropStyle, clockLogoPosition, clockThemeStyle } from '../../../../src/components/commander/displays/TournamentClockBoard';
+import TournamentClockBoard, { ClockDisplayHeader, clockAccessibleTheme, clockBackdropStyle, clockLogoPosition, clockThemeStyle } from '../../../../src/components/commander/displays/TournamentClockBoard';
 import clockStyles from '../../../../styles/TournamentClockBoard.module.css';
 import CompactClock from '../../../../src/components/commander/displays/CompactClock';
 import compactStyles from '../../../../styles/ClockCompact.module.css';
@@ -1558,13 +1558,14 @@ export default function ClockDisplay() {
     background: colorBg,
     ...(preset?.theme || {}),
   };
-  const theme = {
+  // A High Contrast clock look (Clock Builder Phase 6) draws in black and white whatever the room's colours.
+  const theme = clockAccessibleTheme({
     background: normalizeSdColor(rawTheme.background, DEFAULT_THEME.background),
     text: normalizeSdColor(rawTheme.text, DEFAULT_THEME.text),
     accent: normalizeSdColor(rawTheme.accent, DEFAULT_THEME.accent),
     blinds: normalizeSdColor(rawTheme.blinds, DEFAULT_THEME.blinds),
     headerBg: rawTheme.headerBg || DEFAULT_THEME.headerBg,
-  };
+  }, preset?.display_options?.layout);
 
   const displayOpts = {
     ...DEFAULT_CLOCK_DISPLAY_OPTIONS,
@@ -2380,7 +2381,7 @@ export default function ClockDisplay() {
             payouts={remainingPayouts.map((p, i) => ({ place: p.place || i + 1, amount: resolvePayoutAmount(p, prizePool) }))}
             nextBreak={nextBreakSec ? formatClock(nextBreakSec) : '--:--'} colorUp={nextColorUpLabel}
             leaders={chipLeaders} payoutPage={payoutPage}
-            tr={tr} layout={displayOpts.layout} facts={clockFacts}
+            tr={tr} layout={displayOpts.layout} facts={clockFacts} bilingual={bilingual}
             denominations={displayOpts.show_chip_colors && chipDenoms.length > 0 ? <div style={{ display: 'flex', gap: 8, fontSize: '1cqw' }}>{chipDenoms.map((ch, i) => <span key={i}><i style={{ display: 'inline-block', width: '.7em', height: '.7em', borderRadius: '50%', marginRight: 4, background: normalizeSdColor(ch.color, '#1054AE') }} />{ch.label || formatChipCount(ch.value)}</span>)}</div> : null}
             qr={showQr && !previewParam && publicPageUrl ? <><ClockQr target={publicPageUrl} minModulePixels={3} label="Live Tournament Public Page QR Code" /><span>{tr('Live Updates')}</span></> : null}
           />

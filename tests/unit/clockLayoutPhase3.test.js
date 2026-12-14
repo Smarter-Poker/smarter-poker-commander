@@ -167,7 +167,7 @@ describe('the snap grid', () => {
 describe('per-tile styling', () => {
   it('offers the approved lists in Title Case', () => {
     expect(CLOCK_TILE_SIZES.map(item => item.label)).toEqual(['Standard', 'Compact', 'Large']);
-    expect(CLOCK_TILE_FINISHES.map(item => item.label)).toEqual(['Steel', 'Black Chrome', 'Teal Edge', 'Cobalt']);
+    expect(CLOCK_TILE_FINISHES.map(item => item.label)).toEqual(['Steel', 'Black Chrome', 'Teal Edge', 'Cobalt', 'High Contrast']);
     expect(CLOCK_LOGO_POSITIONS.map(item => item.label)).toEqual(['Left Side', 'Center', 'Right Side', 'Off']);
   });
 

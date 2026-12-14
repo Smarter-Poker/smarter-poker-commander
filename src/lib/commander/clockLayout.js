@@ -36,6 +36,7 @@ import {
   CLOCK_GRID_COLS, CLOCK_GRID_ROWS, CLOCK_GRID_SYSTEM, cleanClockGrid, clockGridMin, findGridSpace, gridFromZones, moveGridCell, resizeGridCell,
 } from './clockGrid';
 import { evaluateTvViewingLegibility } from './tvLegibility';
+import { CLOCK_LARGE_TEXT } from './clockAccessibility';
 import {
   normalizeClockPreset as normalizePresetColors,
   normalizeClockDisplayOptions as normalizeDisplayColors,
@@ -59,6 +60,8 @@ export const CLOCK_TILE_FINISHES = Object.freeze([
   Object.freeze({ id: 'black_chrome', label: 'Black Chrome' }),
   Object.freeze({ id: 'teal_edge', label: 'Teal Edge' }),
   Object.freeze({ id: 'cobalt', label: 'Cobalt' }),
+  // Phase 6: pure black field, white words, silver frame with stronger edges.
+  Object.freeze({ id: 'high_contrast', label: 'High Contrast' }),
 ]);
 // How much the background picture is darkened so the frames and words stay readable.
 export const CLOCK_BACKDROP_DIMS = Object.freeze([
@@ -81,7 +84,9 @@ const SIZE_IDS = new Set(CLOCK_TILE_SIZES.slice(1).map(item => item.id));
 const FINISH_IDS = new Set(CLOCK_TILE_FINISHES.slice(1).map(item => item.id));
 const DIM_IDS = new Set(CLOCK_BACKDROP_DIMS.map(item => item.id));
 const LOGO_IDS = new Set(CLOCK_LOGO_POSITIONS.slice(1).map(item => item.id));
-const STYLE_KEYS = ['label', 'hideLabel', 'size', 'finish'];
+const STYLE_KEYS = ['label', 'labelEs', 'hideLabel', 'size', 'finish'];
+// Phase 6: a board look can switch on High Contrast and Larger Text.
+export const CLOCK_CONTRAST_HIGH = 'high';
 export const CLOCK_TILE_PENDING = '--';
 export const CLOCK_TEXT_MAX = 120;
 
@@ -313,13 +318,21 @@ function cleanTileOptions(tile, raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const clean = {};
   if (typeof raw.when === 'string' && raw.when !== 'always' && SHOW_WHEN_IDS.has(raw.when)) clean.when = raw.when;
-  if (tile.options.includes('text')) { const text = sanitizeClockText(raw.text); if (text) clean.text = text; }
+  if (tile.options.includes('text')) {
+    const text = sanitizeClockText(raw.text); if (text) clean.text = text;
+    // The second-language version a bilingual TV shows (Phase 6). Kept only beside its English text.
+    const textEs = sanitizeClockText(raw.textEs); if (text && textEs) clean.textEs = textEs;
+  }
   if (tile.options.includes('image') && typeof raw.image === 'string' && IMAGE_ID.test(raw.image)) clean.image = raw.image;
   // Styling applies to tiles that draw their own frame; the blinds panel extras have none.
   if (tile.zones.some(zone => zone !== 'center')) {
     const label = sanitizeClockText(raw.label).slice(0, CLOCK_LABEL_MAX).trim();
+    const labelEs = sanitizeClockText(raw.labelEs).slice(0, CLOCK_LABEL_MAX).trim();
     if (raw.hideLabel === true) clean.hideLabel = true;
-    else if (label) clean.label = label;
+    else {
+      if (label) clean.label = label;
+      if (labelEs) clean.labelEs = labelEs;
+    }
     if (SIZE_IDS.has(raw.size)) clean.size = raw.size;
     if (FINISH_IDS.has(raw.finish)) clean.finish = raw.finish;
   }
@@ -423,6 +436,8 @@ function cleanClockLook(raw) {
   if (LOGO_IDS.has(raw.logo)) look.logo = raw.logo;
   if (CLOCK_CHECK_SCREENS.includes(raw.screen) && raw.screen !== CLOCK_CHECK_SCREENS[0]) look.screen = raw.screen;
   if (CLOCK_CHECK_DISTANCES.includes(raw.distance) && raw.distance !== CLOCK_CHECK_DISTANCES[0]) look.distance = raw.distance;
+  if (raw.contrast === CLOCK_CONTRAST_HIGH) look.contrast = CLOCK_CONTRAST_HIGH;
+  if (raw.largeText === true) look.largeText = true;
   return Object.keys(look).length ? look : null;
 }
 
@@ -575,6 +590,11 @@ export function clockTextReadability(fontPx, boardWidthPx, look = {}) {
   const screenInches = look.screen || CLOCK_CHECK_SCREENS[0], distanceFeet = look.distance || CLOCK_CHECK_DISTANCES[0];
   const tvPx = (Number(fontPx) * 1920) / Math.max(1, Number(boardWidthPx));
   const result = evaluateTvViewingLegibility({ screenInches, distanceFeet, fontPx: tvPx, stageHeightPx: 1080 });
+  // Larger Text (Phase 6) asks for more than the usual minimum, for older eyes.
+  if (look.largeText === true) {
+    const needPx = Math.ceil(result.recommendedMinFontPx * CLOCK_LARGE_TEXT.need);
+    return { tvPx: Math.round(tvPx), needPx, readable: tvPx >= needPx, screenInches, distanceFeet, largeText: true };
+  }
   return { tvPx: Math.round(tvPx), needPx: result.recommendedMinFontPx, readable: result.rating !== 'too_small', screenInches, distanceFeet };
 }
 

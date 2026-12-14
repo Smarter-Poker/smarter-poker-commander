@@ -77,6 +77,8 @@ const CLOCK_STEPS = [
   { title: 'Tile Style', body: 'Each Tile Can Take Its Own Label Or Hide It, A Size Of Compact, Standard Or Large, And A Frame Of Steel, Black Chrome, Teal Edge Or Cobalt.', target: '[data-tour="cs-tile-style"]' },
   { title: 'Background And Logo', body: 'The Brand Tab Sets A Background From Your Display Images With A Dim That Keeps Text Readable, And Puts The Room Logo On The Left Side, Center, Right Side Or Off.', target: '[data-tour="cs-look"]' },
   { title: 'Readability Check', body: 'Choose The TV Size And Viewing Distance. A Tile Too Small To Read From There Is Flagged Beside It, And Saving Asks Before Keeping It.', target: '[data-tour="cs-readability"]' },
+  { title: 'Build It For Me', body: 'Describe The Clock You Want Or Upload A Photo Of Your Current One. Use This Layout Puts The Suggestion In The Editor; Nothing Is Saved Until You Save.', target: '[data-tour="cs-build-for-me"]' },
+  { title: 'Accessibility', body: 'High Contrast Draws White Numbers On Black With Silver Frames. Larger Text Makes Every Size A Step Larger And Checks Readability For Older Eyes. Spanish Label And Spanish Text Fill Bilingual TVs.', target: '[data-tour="cs-accessibility"]' },
   { title: 'Undo And Versions', body: 'Undo And Redo, Or Ctrl Z And Ctrl Y, Step Through Your Changes. Every Save Keeps A Version, And Restore Brings Back Any Of The Last Ten.', target: '[data-tour="cs-elements"]' },
   { title: 'Live Clocks', body: 'Preview An Event, Open Its Display Or Send It To A TV.', target: '#display-clocks' },
   { title: 'Paired Screens', body: 'Check What Each TV Reports And Assign Its Event.', target: '#clock-screens' },

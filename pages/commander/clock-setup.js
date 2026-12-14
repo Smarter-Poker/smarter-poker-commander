@@ -112,9 +112,16 @@ export default function ClockSetup() {
 }
 
 // Sample data stays local. The TV board, header and stylesheet are shared unchanged.
-function SampleClock({ scene, theme, displayOptions, venueName, venueLogo, venueFallbackLogo, facts }) {
+// The room's own Spanish words (Phase 6) previewed the way a bilingual TV shows them.
+const PREVIEW_LANGUAGES = [
+    { id: 'en', label: 'English', bilingual: null },
+    { id: 'es', label: 'Spanish', bilingual: { mode: 'es', locale: 'es' } },
+    { id: 'dual', label: 'Both', bilingual: { mode: 'dual', locale: 'en' } },
+];
+function SampleClock({ scene, theme, displayOptions, venueName, venueLogo, venueFallbackLogo, facts, language = 'en' }) {
     return <ClockThemePreview theme={theme} displayOptions={displayOptions} venueName={venueName}
-        venueLogo={venueLogo} venueFallbackLogo={venueFallbackLogo} scene={scene} facts={facts} />;
+        venueLogo={venueLogo} venueFallbackLogo={venueFallbackLogo} scene={scene} facts={facts}
+        bilingual={PREVIEW_LANGUAGES.find(item => item.id === language)?.bilingual || null} />;
 }
 
 function extractError(json, fallback) {
@@ -138,6 +145,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
     const sampleRef = useRef(null);
     const [previewing, setPreviewing] = useState(true);
     const [sampleScene, setSampleScene] = useState('level');
+    const [previewLanguage, setPreviewLanguage] = useState('en');
     const [tab, setTab] = useState('Colors');
     const requestNumber = useRef(0);
     const studio = useRef(null);
@@ -365,7 +373,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
         const resize = new ResizeObserver(measure);
         resize.observe(host);
         return () => resize.disconnect();
-    }, [editing, formDisplay, sampleScene, slides]);
+    }, [editing, formDisplay, sampleScene, slides, previewLanguage]);
 
     const handleSave = async (anyway = false) => {
         if (!canEditDraft || busy || !editing) return;
@@ -498,13 +506,18 @@ export function ClockPresetStudio({ staff, canEdit }) {
                 <SampleClock scene={sampleScene} theme={editing ? formTheme : selected.theme}
                     displayOptions={editing ? formDisplay : selected.display_options || DEFAULT_DISPLAY_OPTIONS}
                     venueName={previewBrand.name || staff?.venue_name || 'Club Commander'} venueLogo={previewBrand.logo_url}
-                    venueFallbackLogo={previewBrand.custom_logo_url} facts={sampleFacts} />
+                    venueFallbackLogo={previewBrand.custom_logo_url} facts={sampleFacts} language={previewLanguage} />
             </div>
             <div role="group" aria-label="Sample Scene" className={`${ui.segment} ${ui.moments}`}>
                 {CLOCK_SAMPLE_MOMENTS.map(moment => (
                     <SatinButton key={moment.id} pressed={sampleScene === moment.id} onClick={() => setSampleScene(moment.id)}>{moment.label}</SatinButton>
                 ))}
             </div>
+            {editing && <div role="group" aria-label="Preview Language" className={`${ui.segment} ${ui.layoutMode}`} style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+                {PREVIEW_LANGUAGES.map(item => (
+                    <SatinButton key={item.id} pressed={previewLanguage === item.id} onClick={() => setPreviewLanguage(item.id)}>{item.label}</SatinButton>
+                ))}
+            </div>}
         </div>
     );
 
@@ -556,7 +569,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                 </div>
                             )}
                             {tab === 'Elements' && (
-                                <ClockElementsBuilder displayOptions={formDisplay} onChange={changeDisplay} warnings={readability}
+                                <ClockElementsBuilder displayOptions={formDisplay} onChange={changeDisplay} warnings={readability} theme={formTheme}
                                     undo={{ canUndo: undoStack.current.past.length > 0, canRedo: undoStack.current.future.length > 0, onUndo: undoDisplay, onRedo: redoDisplay }}
                                     venueId={staff?.venue_id} slides={slides} onSlides={setSlides} />
                             )}
