@@ -28,6 +28,7 @@ import {
   normalizeVenueProfilePatch,
   formatVenueProfile,
 } from '@smarter-poker/commander-shared/lib/commander/pokerVenuesSchema';
+import { validateDeskStations, normalizeDeskStations } from '../../src/lib/commander/deskStationProfiles';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { DESK_CONFLICT_BODY, setDeskKey, patchDeskKeyIfUnchanged } from '../../src/lib/commander/deskCustomizationWrite';
 import { hasPublicWaitlist } from '../../src/lib/commander/publicWaitlistAccess';
@@ -677,6 +678,10 @@ function validateSettingsPayload(updates) {
       const idSecurityErr = validateIdSecurityConfig(updates.desk_customization.id_security);
       if (idSecurityErr) return idSecurityErr;
     }
+    if (updates.desk_customization && updates.desk_customization.desk_stations !== undefined) {
+      const stationsErr = validateDeskStations(updates.desk_customization.desk_stations);
+      if (stationsErr) return stationsErr;
+    }
   }
 
   return null;
@@ -861,7 +866,7 @@ export function settingsForRole(data, staff) {
     delete out.my_theme_preference;
     delete out.floor_role_permissions;
     if (out.desk_customization && typeof out.desk_customization === 'object') {
-      const { floor_alerts: _fa, staff_theme_prefs: _stp, id_security: _ids, ...tvDesk } = out.desk_customization;
+      const { floor_alerts: _fa, staff_theme_prefs: _stp, id_security: _ids, desk_stations: _ds, ...tvDesk } = out.desk_customization;
       out.desk_customization = tvDesk;
     }
   }
@@ -1247,6 +1252,11 @@ export default async function handler(req, res) {
             id_security: incomingIdSecurity,
             ...incomingDeskColors
           } = incomingDeskRaw;
+          // Desk station profiles (manager-only path): store the cleaned list,
+          // never the raw body. null / [] clears every station.
+          if (incomingDeskColors.desk_stations !== undefined) {
+            incomingDeskColors.desk_stations = normalizeDeskStations(incomingDeskColors.desk_stations);
+          }
 
           if (incomingTabletOps !== undefined && incomingTabletOps && typeof incomingTabletOps === 'object' && !Array.isArray(incomingTabletOps)) {
             const existingTabletOps =

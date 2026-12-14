@@ -49,6 +49,7 @@ import {
   getSharedFlatbedScanner,
 } from '@smarter-poker/commander-shared/lib/idscan/m280Flatbed.mjs';
 import { applyFlatbedAutoTrigger, writeFlatbedAutoTrigger } from '../../../lib/commander/flatbedAutoTrigger';
+import { recordScannerTelemetryEvent, scanClockNow } from '../../../lib/commander/scannerHealthTelemetry';
 import {
   encodeEphemeralIdCanvas,
   encodeIdPortraitPhoto,
@@ -1090,13 +1091,15 @@ export default function AddMemberModal({
     });
   }, [attachPendingIdImages]);
 
-  const processScannerPayload = useCallback((rawValue) => {
+  const processScannerPayload = useCallback((rawValue, scannerType = 'hid_wedge') => {
     if (!looksLikeAamva(rawValue)) return false;
     const record = parseAamva(rawValue);
     if (!record.ok) {
+      recordScannerTelemetryEvent({ success: false, method: 'barcode', scanner_type: scannerType, error_code: 'id_parse_failed' });
       setIdNotice({ tone: 'warn', text: 'That Scan Could Not Be Read As An ID.' });
       return false;
     }
+    recordScannerTelemetryEvent({ success: true, method: 'barcode', scanner_type: scannerType });
     const flatbedConnected = flatbedStateRef.current.status === 'connected' || flatbedStateRef.current.status === 'scanning';
     applyIdFields(record.fields, record.meta, 'scanner', null, {
       isBarcode: true,
@@ -1234,13 +1237,14 @@ export default function AddMemberModal({
       onPayload: (payload, diag) => {
         if (!looksLikeAamva(payload)) {
           const info = diag || diagnoseRawScanPayload(payload);
+          recordScannerTelemetryEvent({ success: false, method: 'barcode', scanner_type: 'usb_serial', error_code: 'not_an_id' });
           setIdNotice({
             tone: 'warn',
             text: info.suggestion || 'Scanner Data Received But Not Recognized As An ID. Check Baud Rate Or Try Again.',
           });
           return;
         }
-        processScannerPayload(payload);
+        processScannerPayload(payload, 'usb_serial');
       },
       onStatusChange: (next) => {
         setSerialState(next);
@@ -1249,6 +1253,7 @@ export default function AddMemberModal({
       },
       onError: (msg) => {
         setSerialError(msg);
+        if (msg) recordScannerTelemetryEvent({ hardware_error: true, method: 'barcode', scanner_type: 'usb_serial', error_code: msg });
       },
       onActivity: (activity) => {
         setSerialActivity(activity);
@@ -1275,10 +1280,19 @@ export default function AddMemberModal({
     setFlatbedError('');
     setIdNotice(null);
     let rgbaSnapshot = null;
+    const scanStartedAt = scanClockNow();
+    const logFlatbed = (ev) => recordScannerTelemetryEvent({
+      scanner_type: 'eseek_m280',
+      capture_ms: scanClockNow() - scanStartedAt,
+      ...ev,
+    });
     try {
       const frame = await flatbed.captureRawFrame();
       if (!frame || !frame.ok) {
-        if (frame && !frame.busy && frame.error) setFlatbedError(frame.error);
+        if (frame && !frame.busy && frame.error) {
+          setFlatbedError(frame.error);
+          logFlatbed({ hardware_error: true, error_code: frame.error });
+        }
         return;
       }
       // Snapshot pixels before decodeM280FlatbedFrame zeros frame.rgba on dispose
@@ -1323,6 +1337,7 @@ export default function AddMemberModal({
                 if (pq) setPortraitQuality(pq);
                 setFlatbedSidesScanned((prev) => ({ ...prev, front: true }));
                 setIdSource('scanner');
+                logFlatbed({ success: true, method: 'ocr' });
                 playFrontCaptureChime();
                 setIdNotice({
                   tone: 'ok',
@@ -1335,6 +1350,7 @@ export default function AddMemberModal({
             }
           }
         }
+        logFlatbed({ success: false, method: 'barcode', error_code: 'no_id_detected' });
         setIdNotice({
           tone: 'warn',
           text: 'No ID Detected On Flatbed Glass - Place Front Or Back Of ID Face-Down On The Glass And Click Scan.',
@@ -1397,6 +1413,10 @@ export default function AddMemberModal({
           }
         }
       }
+      logFlatbed({
+        success: true,
+        method: (decoded.mode === 'mrz' || decoded.meta?.source === 'mrz') ? 'mrz' : (isFace ? 'ocr' : 'barcode'),
+      });
       if (sideKey === 'front') playFrontCaptureChime();
       else playBackCaptureChime();
       applyIdFields(decoded.fields, decoded.meta || {}, 'scanner', flatbedImages, {
@@ -1429,6 +1449,7 @@ export default function AddMemberModal({
       },
       onError: (msg) => {
         setFlatbedError(msg);
+        if (msg) recordScannerTelemetryEvent({ hardware_error: true, method: 'barcode', scanner_type: 'eseek_m280', error_code: msg });
       },
       onCaptureButton: () => {
         if (enrollmentCompleteRef.current || stepRef.current !== 1) return;
@@ -4123,6 +4144,12 @@ export default function AddMemberModal({
         onComplete={({ fields, meta, source, idImages, portraitPhotoUrl, portraitQuality: capturedPortraitQuality, frontFields }) => {
           if (idImages?.back) playBackCaptureChime();
           else if (idImages?.front) playFrontCaptureChime();
+          recordScannerTelemetryEvent({
+            success: Object.keys(fields || {}).length > 0 || Boolean(idImages?.front || idImages?.back),
+            method: meta?.source === 'mrz' ? 'mrz' : (meta?.source === 'face' ? 'ocr' : 'barcode'),
+            scanner_type: source === 'camera' ? 'camera' : 'hid_wedge',
+            ...(Object.keys(fields || {}).length > 0 || idImages?.front || idImages?.back ? {} : { error_code: 'no_fields_read' }),
+          });
           applyIdFields(
             fields,
             meta,

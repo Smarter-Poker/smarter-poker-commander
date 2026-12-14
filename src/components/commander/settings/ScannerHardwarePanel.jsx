@@ -9,6 +9,7 @@
  *  - Scannable Club Commander Test QR (`CMD-DIAG-TEST-0001`) for instant verification
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { qrImageUrl } from '../../../lib/commander/qrSymbol';
 import {
   Activity,
@@ -43,6 +44,9 @@ import { printHtml } from '../../../lib/commander/receiptTemplates';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getVenueId } from '../../../lib/commander/clientAuth';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
+
+// Desk Stations (per-computer hardware profiles + scanner health), loaded on demand.
+const DeskStationsPanel = dynamic(() => import('./DeskStationsPanel'), { ssr: false });
 
 const DIAGNOSTIC_TEST_QR = 'CMD-DIAG-TEST-0001';
 const SCAN_TELEMETRY_EVENT_SET = new Set(SCAN_TELEMETRY_EVENT_TYPES);
@@ -420,6 +424,8 @@ export default function ScannerHardwarePanel() {
           </SatinButton>
         </div>
       </div>
+
+      <DeskStationsPanel />
 
       {/* Live Scanner Diagnostics Tester + Built-In Test QR */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-5">
