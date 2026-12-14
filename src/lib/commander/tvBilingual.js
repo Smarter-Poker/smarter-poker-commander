@@ -202,6 +202,13 @@ export const TV_ES_DICTIONARY = Object.freeze({
   'next tournament': 'Proximo Torneo',
   'sponsored by': 'Patrocinado Por',
   'custom image': 'Imagen',
+  // Split Clock and Dealer And Floor View (src/components/commander/displays/CompactClock.jsx)
+  'next round': 'Siguiente Ronda',
+  'paused · hand for hand': 'Pausado · Mano Por Mano',
+  'split clock': 'Reloj Dividido',
+  'dealer clock': 'Reloj Del Repartidor',
+  'clock unavailable': 'Reloj No Disponible',
+  'loading tournament clock': 'Cargando Reloj Del Torneo',
 });
 
 function isAllCapsLabel(text) {

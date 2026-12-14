@@ -17,7 +17,8 @@ import { normalizeSdColor } from './sdPaletteRuntime';
 
 export const CLOCK_PRESET_LOCK_ROLES = Object.freeze(['owner', 'manager', 'admin']);
 export const CLOCK_PRESET_SUPERVISOR_ROLES = Object.freeze(['owner', 'manager', 'admin', 'dualrate', 'floor']);
-export const CLOCK_PRESET_SERVER_KEYS = Object.freeze(['lock', 'usage']);
+// `schedule` (Scheduled Layouts, clockPresetSchedule.js) is written only through the API's own `schedule` field.
+export const CLOCK_PRESET_SERVER_KEYS = Object.freeze(['lock', 'usage', 'schedule']);
 export const CLOCK_PRESET_EXPORT_FORMAT = 'smarter-poker-clock-preset';
 export const CLOCK_PRESET_EXPORT_VERSION = 1;
 export const CLOCK_PRESET_IMPORT_MAX_BYTES = 64 * 1024;

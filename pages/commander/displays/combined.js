@@ -110,7 +110,16 @@ export function computeTableOccupied(t) {
   return Math.max(seatsCount, Number(t?.seated_count || 0), Number(activeGame?.current_players || 0));
 }
 
+// Split Clock (2026-12-13) is a mode of this display: ?layout=split.
+const SplitClockDisplay = dynamic(() => import('../../../src/components/commander/displays/SplitClockDisplay'), { ssr: false });
+
 export default function CombinedDisplay() {
+  const router = useRouter();
+  if (router.query.layout === 'split') return <SplitClockDisplay />;
+  return <CombinedPanels />;
+}
+
+function CombinedPanels() {
   useEffect(() => { busEmit.sessionStart('commander-displays-combined'); }, []);
   const router = useRouter();
   const isPreview = router.query.preview === '1';
