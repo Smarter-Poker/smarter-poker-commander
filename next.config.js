@@ -383,6 +383,14 @@ const nextConfig = {
         ],
       },
       {
+        // Counter-facing iPad paired to a staff desk: never indexed.
+        source: '/commander/desk-display',
+        headers: [
+          ...strictPageHeaders,
+          { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+        ],
+      },
+      {
         source: '/commander/displays/embed',
         headers: embedPageHeaders,
       },
