@@ -2,7 +2,7 @@ import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBra
 import { isToolOn } from '../../../../src/lib/commander/tournamentToolSwitches';
 import useVenueDisplayBrand from '../../../../src/hooks/useVenueDisplayBrand';
 import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../../../src/lib/commander/clockDisplayDefaults';
-import TournamentClockBoard, { ClockDisplayHeader, clockBackdropStyle, clockLogoPosition, clockThemeStyle } from '../../../../src/components/commander/displays/TournamentClockBoard';
+import TournamentClockBoard, { ClockDisplayHeader, clockAccessibleTheme, clockBackdropStyle, clockLogoPosition, clockThemeStyle } from '../../../../src/components/commander/displays/TournamentClockBoard';
 import clockStyles from '../../../../styles/TournamentClockBoard.module.css';
 import CompactClock from '../../../../src/components/commander/displays/CompactClock';
 import compactStyles from '../../../../styles/ClockCompact.module.css';
@@ -1649,7 +1649,7 @@ export default function ClockDisplay() {
     background: colorBg,
     ...(preset?.theme || {}),
   };
-  const theme = {
+  const roomTheme = {
     background: normalizeSdColor(rawTheme.background, DEFAULT_THEME.background),
     text: normalizeSdColor(rawTheme.text, DEFAULT_THEME.text),
     accent: normalizeSdColor(rawTheme.accent, DEFAULT_THEME.accent),
@@ -1874,6 +1874,8 @@ export default function ClockDisplay() {
   const breakBlinds = clockBreakBlinds({
     onBreak: isBreak, currentRow, blinds, nextBlinds, afterBreakBlinds, blindStructure, levelIndex: currentLevelIdx,
   });
+  // A High Contrast clock look (Clock Builder Phase 6) draws in black and white whatever the room's colours, per screen.
+  const theme = clockAccessibleTheme(roomTheme, screenOpts.layout);
   const presetScreens = multiScreen ? clockScreenList(displayOpts) : [];
 
   // A background chosen from the room's image library (Clock Builder Phase 3) wins over the older address field.
@@ -2519,7 +2521,7 @@ export default function ClockDisplay() {
             payouts={remainingPayouts.map((p, i) => ({ place: p.place || i + 1, amount: resolvePayoutAmount(p, prizePool) }))}
             nextBreak={nextBreakSec ? formatClock(nextBreakSec) : '--:--'} colorUp={nextColorUpLabel}
             leaders={chipLeaders} payoutPage={payoutPage}
-            tr={tr} layout={screenOpts.layout} facts={clockFacts} screen={screenPick?.screen.id}
+            tr={tr} layout={screenOpts.layout} facts={clockFacts} screen={screenPick?.screen.id} bilingual={bilingual}
             denominations={screenOpts.show_chip_colors && chipDenoms.length > 0 ? <div style={{ display: 'flex', gap: 8, fontSize: '1cqw' }}>{chipDenoms.map((ch, i) => <span key={i}><i style={{ display: 'inline-block', width: '.7em', height: '.7em', borderRadius: '50%', marginRight: 4, background: normalizeSdColor(ch.color, '#1054AE') }} />{ch.label || formatChipCount(ch.value)}</span>)}</div> : null}
             qr={showQr && !previewParam && phonePageUrl ? <><ClockQr target={phonePageUrl} minModulePixels={3} label="Live Tournament Phone View QR Code" /><span>{tr('Live Updates')}</span></> : null}
           />

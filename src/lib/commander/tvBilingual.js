@@ -12,6 +12,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { loadDisplayPrefs } from './displayPrefs';
 import { subscribeTvTakeoverStore, refreshTvTakeoverStore } from './tvTakeoverStore';
 import { useTvRealtime } from './tvRealtime';
+import { formatRoomBilingualText } from './clockAccessibility';
 
 export const BILINGUAL_TV_MODES = Object.freeze(['off', 'rotate', 'dual']);
 export const BILINGUAL_QUERY_MODES = Object.freeze(['off', 'rotate', 'dual', 'es', 'en', 'bilingual']);
@@ -335,6 +336,10 @@ export function formatBilingualTvText(en, mode = 'off', activeLocale = 'en') {
   return `${en} / ${es}`;
 }
 
+// A room's own words with its typed Spanish version (Clock Builder Phase 6).
+// Pure and dependency free, so the clock board can use it without this module's hooks.
+export { formatRoomBilingualText };
+
 /**
  * Hook that manages the active display locale ('en' | 'es') for Wall TVs.
  * Rotates cleanly between 'en' and 'es' every `intervalMs` when `mode === 'rotate'`,
@@ -438,6 +443,7 @@ export default {
   normalizeBilingualTvMode,
   tvTranslate,
   formatBilingualTvText,
+  formatRoomBilingualText,
   useTvBilingualLocale,
   useVenueBilingualMode,
 };

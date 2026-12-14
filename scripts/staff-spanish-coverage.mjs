@@ -146,6 +146,10 @@ export const SPANISH_COVERED_FILES = [
   'src/components/commander/displays/ClockRehearsal.jsx',
   'src/components/commander/displays/ClockSchedulePanel.jsx',
   'src/components/commander/displays/ClockScreensStrip.jsx',
+  // Clock Builder Phase 6: Build It For Me, accessibility and the builder itself.
+  'src/components/commander/displays/ClockBuildForMe.jsx',
+  'src/components/commander/displays/ClockAccessibilityFields.jsx',
+  'src/components/commander/displays/ClockElementsBuilder.jsx',
   // Moment animations and per-TV clock layouts (2026-12-14).
   'src/components/commander/displays/ClockMomentsFields.jsx',
   'src/components/commander/displays/TvClockLayoutEditor.jsx',
