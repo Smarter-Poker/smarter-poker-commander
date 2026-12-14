@@ -1,4 +1,12 @@
 {
+  "Every Paired Tablet, Kiosk And TV In This Room Will Need To Be Paired Again.": "Habrá Que Volver A Vincular Cada Tableta, Quiosco Y Televisor De Esta Sala.",
+  "All Devices Unpaired": "Todos Los Dispositivos Desvinculados",
+  "Could Not Lock Tablet": "No Se Pudo Bloquear La Tableta",
+  "Could Not Unlock Tablet": "No Se Pudo Desbloquear La Tableta",
+  "Could Not Load Club Background": "No Se Pudo Cargar El Fondo Del Club",
+  "Club Changed. Reload Before Saving": "El Club Cambió. Vuelva A Cargar Antes De Guardar",
+  "No Idle Tables To Dim": "No Hay Mesas Inactivas Para Atenuar",
+  "Could Not Save Tablet Power Mode": "No Se Pudo Guardar El Modo De Energía De Las Tabletas",
   "Background Save Was Not Confirmed": "No Se Confirmó El Fondo",
   "Table Backgrounds": "Fondos De Mesa",
   "Choose A Background For All Table Tablets In This Club.": "Elija Un Fondo Para Todas Las Tabletas De Mesa De Este Club.",

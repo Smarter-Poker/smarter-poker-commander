@@ -305,6 +305,8 @@ export default function TabletDisplay() {
     const [loadError, setLoadError] = useState(null);
     const [now, setNow] = useClientNow({ asNumber: true });
     const lastFetchAt = useRef(0);
+    const dataSequence = useRef(0);
+    const credentialEpoch = useRef(0);
 
     // Tournament clock
     const [clockData, setClockData] = useState(null);
@@ -463,6 +465,13 @@ export default function TabletDisplay() {
     // Complete Zero-PII local wipe when this tablet is revoked/unpaired remotely or via 401
     const wipeLocalTabletState = useCallback(({ reason = '', reassignedToTable = null, setRemoteBanner = true } = {}) => {
         isRevokedRef.current = true;
+        // Invalidate every in-flight read, including authenticated replies
+        // issued before unpairing. Only new credentials may restore the view.
+        dataSequence.current++;
+        credentialEpoch.current++;
+        setLoading(false);
+        setLastSyncedAtMs(0);
+        setToastMsg(null);
         const activeVid = venueIdRef.current || venue || fallbackVenueId || '';
         clearDeviceCredential(activeVid, tableNumber);
         loadTabletOfflineQueue()
@@ -576,6 +585,8 @@ export default function TabletDisplay() {
         const attemptKey = `${tableNumber}:${rawPairCode}`;
         if (pairAttemptedRef.current === attemptKey) return;
         pairAttemptedRef.current = attemptKey;
+        const epoch = credentialEpoch.current;
+        const currentAttempt = () => mountedRef.current && credentialEpoch.current === epoch && pairAttemptedRef.current === attemptKey;
 
         // Immediately strip ?pair= from browser URL bar & history before any network call or screenshot
         if (typeof window !== 'undefined' && window.history?.replaceState) {
@@ -600,7 +611,7 @@ export default function TabletDisplay() {
                     }),
                 });
                 const json = await res.json().catch(() => ({}));
-                if (!mountedRef.current) return;
+                if (!currentAttempt()) return;
                 const payload = apiData(json);
                 const mintedToken = String(payload?.device_token || payload?.token || payload?.credential || '').trim();
                 const targetVenue = payload?.venue_id || venue || venueIdRef.current || fallbackVenueId || '';
@@ -608,7 +619,7 @@ export default function TabletDisplay() {
                 if (targetVenue && !resolvedVenueForUrl) {
                     resolvedVenueForUrl = String(targetVenue);
                 }
-                if (res.ok && json?.success && mintedToken && targetVenue) {
+                if (res.ok && json?.success && mintedToken && targetVenue && Number(targetTable) === Number(tableNumber) && (!venue || String(targetVenue) === String(venue))) {
                     const stored = storeDeviceCredential(targetVenue, mintedToken, payload?.expires_at || null, targetTable);
                     if (stored) {
                         isRevokedRef.current = false;
@@ -628,11 +639,11 @@ export default function TabletDisplay() {
                     });
                 }
             } catch {
-                if (mountedRef.current) {
+                if (currentAttempt()) {
                     setToastMsg({ type: 'error', text: 'Pairing Code Expired Or Invalid - Regenerate Sheet' });
                 }
             } finally {
-                if (mountedRef.current) {
+                if (currentAttempt()) {
                     const nextQuery = { tableNumber: String(tableNumber) };
                     if (resolvedVenueForUrl) nextQuery.venue = String(resolvedVenueForUrl);
                     router.replace(
@@ -829,6 +840,8 @@ export default function TabletDisplay() {
             setLoading(false);
             return;
         }
+        const sequence = ++dataSequence.current;
+        const stale = () => sequence !== dataSequence.current || signal?.aborted;
         try {
             const baseUrl = `/api/commander/dealer/tablet-data?table=${tableNumber}${vidParam ? `&venue_id=${encodeURIComponent(vidParam)}` : ''}${preview ? '&preview=1' : ''}`;
             const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
@@ -865,7 +878,8 @@ export default function TabletDisplay() {
                 res = await guardedFetch(url, { ...fetchOpts, headers: telemetryHeaders });
             }
             const json = await res.json().catch(() => ({}));
-            if (!res.ok || !json.success) {
+            if (stale()) return;
+            if (!res.ok || !json?.success || !Array.isArray(apiData(json).players) || !apiData(json).table) {
                 if (revocationTriggered) {
                     setLoading(false);
                     return;
@@ -906,13 +920,13 @@ export default function TabletDisplay() {
             setError(null);
             setLoadError(null);
         } catch (err) {
-            if (err?.name !== 'AbortError') {
+            if (!stale() && err?.name !== 'AbortError') {
                 console.warn('[tablet/[tableNumber]] fetch error:', err);
                 setError('Connection Lost - Retrying...');
                 setLoadError('Could Not Load Table Display');
             }
         } finally {
-            setLoading(false);
+            if (!stale()) setLoading(false);
         }
     }, [router.isReady, tableNumber, venue, fallbackVenueId, preview, clearRevokedState]);
 
@@ -1122,7 +1136,7 @@ export default function TabletDisplay() {
 
     /* ─── Tournament Clock (with AbortController cleanup) ──────── */
     const tournamentId = data?.table?.tournament_id || null;
-    const isTournamentTable = data?.table?.mode === 'tournament' && !!tournamentId;
+    const isTournamentTable = Boolean(tournamentId);
 
     const fetchClock = useCallback(async (signal) => {
         if (!tournamentId) return;
@@ -1304,6 +1318,7 @@ export default function TabletDisplay() {
             setPinError('Enter A 4-Digit Staff PIN');
             return;
         }
+        const epoch = credentialEpoch.current;
         setPinBusy(true);
         setPinError('');
         try {
@@ -1321,11 +1336,13 @@ export default function TabletDisplay() {
                 return;
             }
             const json = await res.json().catch(() => ({}));
+            if (!mountedRef.current || epoch !== credentialEpoch.current) return;
             const payload = apiData(json);
             const verifiedStaff = payload.staff || payload.session || null;
             if (res.ok && json.success && payload.valid !== false && verifiedStaff?.id) {
                 // Any staff PIN entered on this tablet pairs it with its table.
                 const paired = await pairDevice({ venueId, tableNumber: Number(tableNumber), staffSession: verifiedStaff });
+                if (!mountedRef.current || epoch !== credentialEpoch.current) return;
                 if (paired) {
                     isRevokedRef.current = false;
                     clearRevokedState();

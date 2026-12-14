@@ -610,6 +610,7 @@ test.describe('Tables & Floor Wave 3 controls: Quick Jump, Wallboard TV & Tablet
             data: {
               table: { id: 't1', table_number: 1, table_name: 'Table 1', max_seats: 9, status: 'in_use', mode: 'cash' },
               game: { id: 'g1', game_type: 'NLH', stakes: '1/3', status: 'running', max_players: 9 },
+              players: [],
               seats: [],
               sessions: [],
               ping_requested_at: pingTimestamp,
