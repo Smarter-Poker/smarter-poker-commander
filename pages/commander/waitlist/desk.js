@@ -16,6 +16,7 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { Users, Plus, X, CheckCircle, Search } from 'lucide-react';
 import dynamic from 'next/dynamic';
+import { warmOfflineDesk } from '../../../src/lib/commander/warmOfflineDesk';
 import { getVenueId, getStaffData, getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
@@ -187,7 +188,14 @@ export default function WaitlistDesk() {
   const router = useRouter();
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
-  useEffect(() => { busEmit.sessionStart('commander-waitlist-desk'); }, []);
+  useEffect(() => {
+    busEmit.sessionStart('commander-waitlist-desk');
+    warmOfflineDesk([
+      () => import('../../../src/components/commander/waitlist/AddPlayerModal'),
+      () => import('../../../src/components/commander/waitlist/WaitlistSecondaryModals'),
+      () => import('../../../src/lib/commander/resilientWrite'),
+    ]);
+  }, []);
 
   const [tables, setTables] = useState([]);
   const [waitlists, setWaitlists] = useState([]);
@@ -1001,14 +1009,19 @@ export default function WaitlistDesk() {
     if (actionLock || actionLockRef.current) return;
     setDeskActionLock(entry.id);
     try {
-      const res = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
+      // Offline desk (2026-12-13): an arrival marked while the internet is
+      // down is saved on this device and replays with the same timestamp
+      // and operation ID, so a replay sets the same value once more.
+      const { resilientWrite } = await import('../../../src/lib/commander/resilientWrite');
+      const result = await resilientWrite(`/api/commander/waitlist/${entry.id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ checked_in_at: new Date().toISOString() })
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) {
-        showBanner('none', `Check-In Failed: ${extractApiError(json, `Request Failed (${res.status})`)}`);
+        body: { checked_in_at: new Date().toISOString() },
+      }, { actionType: 'waitlist_checkin', label: `Arrived ${titleCase(String(entry.player_name || '').split(' ')[0] || 'Player')}`, recordConflict: false });
+      const json = result.data || {};
+      if (result.queuedOffline) {
+        showBanner('sent', `Offline: ${titleCase(entry.player_name)} Arrival Saved, Will Sync When Reconnected`);
+      } else if (!result.ok || !json.success) {
+        showBanner('none', `Check-In Failed: ${result.error || extractApiError(json, `Request Failed (${result.status})`)}`);
       } else {
         showBanner('sent', `${titleCase(entry.player_name)} Marked Arrived`);
       }

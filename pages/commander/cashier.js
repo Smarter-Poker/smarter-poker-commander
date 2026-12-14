@@ -17,6 +17,7 @@ import { CLUB_CHANGED, useConfirmationClub } from '../../src/lib/commander/clubC
 import { cashierSnapshotKey } from '../../src/lib/commander/cashierMirror';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
+import { warmOfflineDesk } from '../../src/lib/commander/warmOfflineDesk';
 import { useRouter } from 'next/router';
 import {
   QrCode, Loader2, CheckCircle2, AlertTriangle,
@@ -157,7 +158,13 @@ export default function Cashier() {
   const router = useRouter();
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
-  useEffect(() => { busEmit.sessionStart('commander-cashier'); }, []);
+  useEffect(() => {
+    busEmit.sessionStart('commander-cashier');
+    warmOfflineDesk([
+      () => import('../../src/components/commander/cashier/CashierSecondaryModals'),
+      () => import('../../src/lib/commander/offlineDesk'),
+    ]);
+  }, []);
 
   const [transactions, setTransactions] = useState([]);
   const [summary, setSummary] = useState(null);

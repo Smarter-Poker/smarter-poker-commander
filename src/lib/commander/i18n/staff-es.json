@@ -16410,5 +16410,7 @@
   "Synced: {{1}} Queued Change Saved": "Sincronizado: {{1}} Cambio En Cola Guardado",
   "Synced: {{1}} Queued Changes Saved": "Sincronizado: {{1}} Cambios En Cola Guardados",
   "Check-In Saved Offline: {{1}}. Will Sync When Reconnected": "Registro Guardado Sin Conexión: {{1}}. Se Sincronizará Al Reconectar",
-  "Saved Offline: {{1}}. Will Sync When Reconnected": "Guardado Sin Conexión: {{1}}. Se Sincronizará Al Reconectar"
+  "Saved Offline: {{1}}. Will Sync When Reconnected": "Guardado Sin Conexión: {{1}}. Se Sincronizará Al Reconectar",
+  "Offline: {{1}} Arrival Saved, Will Sync When Reconnected": "Sin Conexión: Llegada De {{1}} Guardada, Se Sincronizará Al Reconectar",
+  "Arrived {{1}}": "Llegó {{1}}"
 }

@@ -1,5 +1,6 @@
 import { membershipPlanStatus } from '../../src/lib/commander/memberDefaults';
 import dynamic from 'next/dynamic';
+import { warmOfflineDesk } from '../../src/lib/commander/warmOfflineDesk';
 /**
  * Club Commander - Members Page
  * Full member management: list, search, quick status filters, sort, CSV import/export,
@@ -253,7 +254,13 @@ export default function MembersPage() {
 
   useEffect(() => { showAddModalRef.current = showAddModal; }, [showAddModal]);
 
-  useEffect(() => { busEmit.sessionStart('commander-members'); }, []);
+  useEffect(() => {
+    busEmit.sessionStart('commander-members');
+    warmOfflineDesk([
+      () => import('../../src/components/commander/members/AddMemberModal'),
+      () => import('../../src/lib/commander/offlineDesk'),
+    ]);
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
