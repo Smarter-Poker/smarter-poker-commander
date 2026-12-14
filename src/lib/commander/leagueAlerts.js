@@ -34,7 +34,7 @@ export function alertKey(leagueId, playerId, alert, tournamentId) {
 
 export async function sendLeagueAlerts(supabase, league, tournamentId, { push = sendPushNotification, now = new Date() } = {}) {
   const board = await loadLeagueBoard(supabase, league.id, { sync: false, includeIntegrity: false, now });
-  if (!board || !board.standings.length) return { sent: 0 };
+  if (!board || !board.standings.length || board.config.practice) return { sent: 0 };
   const cfg = board.config;
   const cutN = board.summary.cut_line_rank || null;
   const maxPer = maxPointsPerEvent(cfg, { fieldSize: Math.max(2, ...board.events.map(e => e.players || 0)) });

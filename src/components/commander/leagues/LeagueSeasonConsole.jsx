@@ -160,7 +160,7 @@ export default function LeagueSeasonConsole({ league, leagues = [], staff, timeZ
             {tab === 'events' && <EventsTab league={league} cfg={cfg} act={act} busy={busy} view={view} staff={staff} timeZone={timeZone} showToast={showToast} />}
             {tab === 'players' && <PlayersTab league={league} cfg={cfg} board={board} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} />}
             {tab === 'championship' && <ChampionshipTab league={league} cfg={cfg} board={board} act={act} busy={busy} staff={staff} />}
-            {tab === 'season' && <SeasonTab league={league} cfg={cfg} board={board} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} showToast={showToast} />}
+            {tab === 'season' && <SeasonTab league={league} cfg={cfg} board={board} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} showToast={showToast} staff={staff} />}
             {tab === 'integrity' && <IntegrityTab league={league} cfg={cfg} board={board} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} />}
             {tab === 'audit' && <AuditTab view={view} />}
           </>
@@ -481,6 +481,9 @@ function PlayersTab({ league, cfg, board, act, busy, view, isManager, confirm })
   const [csv, setCsv] = useState('');
   const [receipt, setReceipt] = useState(null);
   const [teamEdit, setTeamEdit] = useState({ key: null, value: '' });
+  const [cardCode, setCardCode] = useState('');
+  const [picked, setPicked] = useState(() => new Set());
+  const [bulkReceipts, setBulkReceipts] = useState(null);
   const [voidEdit, setVoidEdit] = useState({ id: null, reason: '' });
   const load = useCallback(() => {
     view('members').then(d => setMembers(asArray(d.members))).catch(() => setMembers([]));
@@ -516,12 +519,41 @@ function PlayersTab({ league, cfg, board, act, busy, view, isManager, confirm })
             if (r.ok) { setName(''); setTeam(''); load(); }
           }}>Enroll Player</SatinButton>
         </div>
+        <div className="grid sm:grid-cols-[1fr_auto] gap-2 items-end">
+          <label className="text-[11px] text-[#9FB3C8]">Scan A Member Card Or Type The Member Number
+            <SatinInput value={cardCode} onChange={e => setCardCode(e.target.value)} placeholder="Member Number" onKeyDown={async e => {
+              if (e.key !== 'Enter' || !cardCode.trim()) return;
+              const r = await act({ action: 'enroll', member_code: cardCode.trim() }, { success: 'Member Enrolled' });
+              if (r.ok) { setCardCode(''); load(); }
+            }} />
+          </label>
+          <SatinButton disabled={busy || !cardCode.trim()} onClick={async () => {
+            const r = await act({ action: 'enroll', member_code: cardCode.trim() }, { success: 'Member Enrolled' });
+            if (r.ok) { setCardCode(''); load(); }
+          }}>Enroll By Card</SatinButton>
+        </div>
+        {cfg.season_dues > 0 && picked.size > 0 && (
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs text-[#F2F7FF]">{picked.size} Selected</span>
+            <SatinButton size="sm" variant="primary" disabled={busy} onClick={async () => {
+              const players = (members || []).filter(m => picked.has(m.player_key)).map(m => ({ player_key: m.player_key, player_name: m.player_name }));
+              const r = await act({ action: 'collect_dues_bulk', players, amount: cfg.season_dues, payment_method: 'cash' }, { success: 'Dues Collected For The Selected Players' });
+              if (r.ok) { setBulkReceipts(r.data); setPicked(new Set()); load(); }
+            }}>Collect {money(cfg.season_dues * picked.size)} From {picked.size} Players</SatinButton>
+          </div>
+        )}
+        {bulkReceipts && (
+          <p className="text-[11px] text-[#F2F7FF]">{asArray(bulkReceipts.receipts).length} Dues Recorded At The Cage{asArray(bulkReceipts.skipped).length ? ` · Skipped: ${bulkReceipts.skipped.map(x => `${x.player_name} (${x.reason})`).join(', ')}` : ''}</p>
+        )}
         {!members ? <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" aria-label="Loading" /> : members.length === 0 ? (
           <p className="text-[11px] text-[#9FB3C8]">No Enrolled Players Yet. Players Who Join In The App Appear Here.</p>
         ) : (
           <div className="space-y-1">
             {members.map(m => (
               <div key={m.id} className="flex items-center gap-2 flex-wrap text-sm px-2 py-1.5 rounded bg-[#0D192E]">
+                {cfg.season_dues > 0 && !m.dues_paid && m.enrolled && (
+                  <input type="checkbox" aria-label={`Select ${m.player_name || 'Player'} For Dues`} checked={picked.has(m.player_key)} onChange={() => setPicked(prev => { const n = new Set(prev); if (n.has(m.player_key)) n.delete(m.player_key); else n.add(m.player_key); return n; })} />
+                )}
                 <span className={`flex-1 ${m.enrolled ? 'text-white' : 'text-[#5E7591] line-through'}`}>{m.player_name || m.player_key}</span>
                 {m.team_name && <Badge tone="grey">{m.team_name}</Badge>}
                 {m.dues_paid ? <Badge tone="green">Paid {money(m.dues_amount)}</Badge> : cfg.season_dues > 0 && <Badge tone="amber">Unpaid</Badge>}
@@ -695,10 +727,18 @@ function ChampionshipTab({ league, cfg, board, act, busy, staff }) {
 
 // ──────────────────────────────────────────────────────────── Season ──
 
-function SeasonTab({ league, cfg, board, act, busy, view, isManager, confirm, showToast }) {
+function SeasonTab({ league, cfg, board, act, busy, view, isManager, confirm, showToast, staff }) {
   const [insights, setInsights] = useState(null);
   const [payouts, setPayouts] = useState(null);
   const [pin, setPin] = useState('');
+  const [revenue, setRevenue] = useState(null);
+  const [checklist, setChecklist] = useState(null);
+  const [next, setNext] = useState({ name: league.name, season: '', start: '', end: '', carry: true });
+  const [winbackSent, setWinbackSent] = useState(() => new Set());
+  useEffect(() => {
+    view('revenue').then(setRevenue).catch(() => setRevenue(null));
+    view('checklist').then(setChecklist).catch(() => setChecklist(null));
+  }, [view]);
   const loadPayouts = useCallback(() => { view('payouts').then(setPayouts).catch(() => setPayouts(null)); }, [view]);
   useEffect(() => {
     view('insights').then(setInsights).catch(() => setInsights(null));
@@ -716,8 +756,35 @@ function SeasonTab({ league, cfg, board, act, busy, view, isManager, confirm, sh
   const embedCode = `<iframe src="${origin}/commander/displays/league-embed?league_id=${league.id}" title="${String(league.name).replace(/"/g, '')} Standings" style="width:100%;max-width:640px;height:620px;border:0;border-radius:12px" loading="lazy"></iframe>`;
   const maxPlayers = Math.max(1, ...asArray(insights?.events).map(e => e.players));
 
+  const exportPayouts = async () => {
+    try {
+      const d = await view('payout_export');
+      const { downloadCsv } = await import('../../../lib/commander/reportExport');
+      downloadCsv({
+        filename: `${String(league.name).toLowerCase().replace(/[^a-z0-9]+/g, '-')}-season-payouts.csv`,
+        headers: ['Paid At', 'League', 'Season', 'Place', 'Player', 'Amount', 'Cage Transaction', 'Tax Event', 'Paid By'],
+        rows: asArray(d.rows).map(r => [new Date(r.paid_at).toLocaleString(), r.league, r.season, r.place, r.player_name, r.amount, r.cash_transaction_id, r.tax_event_id, r.paid_by]),
+      });
+    } catch { showToast?.('error', 'Could Not Export Payouts'); }
+  };
   return (
     <div className="space-y-4">
+      {checklist && (
+        <SatinPanel depth="inset" className="p-3 space-y-1">
+          <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Season-End Checklist</p>
+          {asArray(checklist.steps).map(st => (
+            <p key={st.id} className={`text-xs ${st.done ? 'text-[#F2F7FF]' : 'text-[#9FB3C8]'}`}>{st.done ? 'Done' : 'To Do'} · {st.label}</p>
+          ))}
+        </SatinPanel>
+      )}
+      {revenue && revenue.league_nights && (
+        <SatinPanel depth="inset" className="p-3 space-y-1">
+          <p className="text-xs font-semibold text-[#BDD0E2] uppercase">League Nights Versus Other Nights</p>
+          <p className="text-xs text-[#F2F7FF]">League Nights ({revenue.league_nights.nights}): {money(revenue.league_nights.revenue)} Average · {revenue.league_nights.players} Players · {revenue.league_nights.hours} Hours Played</p>
+          {revenue.other_nights && <p className="text-xs text-[#BDD0E2]">Other Nights ({revenue.other_nights.nights}): {money(revenue.other_nights.revenue)} Average · {revenue.other_nights.players} Players · {revenue.other_nights.hours} Hours Played</p>}
+          {revenue.lift_pct !== null && <p className="text-xs font-bold text-[#F2F7FF]">League Nights Bring {revenue.lift_pct >= 0 ? `${revenue.lift_pct}% More` : `${Math.abs(revenue.lift_pct)}% Less`} Revenue{revenue.player_lift_pct !== null ? ` And ${revenue.player_lift_pct >= 0 ? `${revenue.player_lift_pct}% More` : `${Math.abs(revenue.player_lift_pct)}% Fewer`} Players` : ''}</p>}
+        </SatinPanel>
+      )}
       <div className="grid sm:grid-cols-3 lg:grid-cols-5 gap-2">
         {awardList.map(([k, title, fmt]) => (
           <SatinPanel key={k} depth="inset" className="p-3">
@@ -745,7 +812,31 @@ function SeasonTab({ league, cfg, board, act, busy, view, isManager, confirm, sh
               ))}
             </div>
             {asArray(insights.at_risk_regulars).length > 0 && (
-              <p className="text-[11px] text-[#F2F7FF]">At-Risk Regulars ({insights.at_risk_regulars.length} Missed The Last 2 Events): {insights.at_risk_regulars.slice(0, 12).map(p => p.player_name).join(', ')}</p>
+              <div className="space-y-1">
+                <p className="text-[11px] text-[#F2F7FF]">At-Risk Regulars ({insights.at_risk_regulars.length} Missed The Last 2 Events)</p>
+                {insights.at_risk_regulars.slice(0, 20).map(p => {
+                  const memberId = String(p.player_key || '').startsWith('m:') ? String(p.player_key).slice(2) : null;
+                  return (
+                    <div key={p.player_key} className="flex items-center gap-2 text-xs">
+                      <span className="flex-1 text-[#BDD0E2]">{p.player_name} · Played {p.events_played}</span>
+                      {isManager && memberId && (winbackSent.has(p.player_key) ? <Badge tone="green">Message Sent</Badge> : (
+                        <SatinButton size="sm" disabled={busy} onClick={async () => {
+                          try {
+                            const res = await commanderFetch('/api/commander/ai/churn-winback', {
+                              method: 'POST', headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ venue_id: staff?.venue_id, member_id: memberId, comp_amount: 0, message: `We Miss You At ${league.name}! Your Seat Is Waiting This Week.`, channels: ['in_app'] }),
+                            });
+                            const json = await readJson(res);
+                            if (apiFailed(res, json)) { showToast?.('error', errText(json, 'Could Not Send The Message')); return; }
+                            setWinbackSent(prev => new Set(prev).add(p.player_key));
+                            showToast?.('success', 'Win-Back Message Sent');
+                          } catch { showToast?.('error', 'Could Not Send The Message'); }
+                        }}>Send Win-Back</SatinButton>
+                      ))}
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </>
         )}
@@ -767,6 +858,10 @@ function SeasonTab({ league, cfg, board, act, busy, view, isManager, confirm, sh
           </div>
         ))}
         {payouts && !payouts.season_completed && <p className="text-[11px] text-[#9FB3C8]">Prizes Are Paid Through The Cage Once The Season Is Archived.</p>}
+        {payouts && Number(league.prize_pool) > 0 && Number(payouts.pool) < Number(league.prize_pool) && (
+          <p className="text-[11px] text-[#F2F7FF]">Funded {money(payouts.pool)} Of The {money(league.prize_pool)} Target. Each Place Is Paid Its Share Of What Was Actually Funded.</p>
+        )}
+        {isManager && <SatinButton size="sm" onClick={exportPayouts}><span className="inline-flex items-center gap-1"><Download className="w-3.5 h-3.5" aria-hidden="true" />Export Payouts For Accounting</span></SatinButton>}
       </SatinPanel>
 
       <div className="grid sm:grid-cols-2 gap-2">
@@ -774,6 +869,7 @@ function SeasonTab({ league, cfg, board, act, busy, view, isManager, confirm, sh
           <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Share And Print</p>
           <div className="flex gap-2 flex-wrap">
             <SatinButton size="sm" onClick={() => window.open(`/commander/leagues/print?league_id=${league.id}`, '_blank')}><span className="inline-flex items-center gap-1"><Printer className="w-3.5 h-3.5" aria-hidden="true" />Rules Poster</span></SatinButton>
+            <SatinButton size="sm" onClick={() => window.open(`/commander/leagues/print?league_id=${league.id}&lang=es`, '_blank')}><span className="inline-flex items-center gap-1"><Printer className="w-3.5 h-3.5" aria-hidden="true" />Spanish Poster</span></SatinButton>
             <SatinButton size="sm" onClick={() => window.open(`/commander/leagues/print?league_id=${league.id}&sheet=standings`, '_blank')}><span className="inline-flex items-center gap-1"><Printer className="w-3.5 h-3.5" aria-hidden="true" />Standings Sheet</span></SatinButton>
             <SatinButton size="sm" onClick={async () => {
               try {
@@ -782,6 +878,7 @@ function SeasonTab({ league, cfg, board, act, busy, view, isManager, confirm, sh
                 a.href = url;
                 a.download = `${String(league.name).toLowerCase().replace(/[^a-z0-9]+/g, '-')}-week-${board.summary.total_events}-recap.png`;
                 a.click();
+                act({ action: 'recap_shared', week: board.summary.total_events }, { reload: false });
                 showToast?.('success', 'Weekly Recap Card Downloaded');
               } catch {
                 showToast?.('error', 'Could Not Draw The Recap Card');
@@ -810,6 +907,27 @@ function SeasonTab({ league, cfg, board, act, busy, view, isManager, confirm, sh
               await act({ action: 'archive_season' }, { success: 'Season Archived To The Hall Of Fame' });
               loadPayouts();
             }}><span className="inline-flex items-center gap-1"><Crown className="w-3.5 h-3.5" aria-hidden="true" />Archive Season To Hall Of Fame</span></SatinButton>
+          </div>
+          <div className="pt-2 border-t border-[#1B3753] space-y-2">
+            <p className="text-[11px] font-semibold text-[#BDD0E2] uppercase">Start The Next Season</p>
+            <div className="grid grid-cols-2 gap-2">
+              <SatinInput aria-label="Next Season Name" value={next.name} onChange={e => setNext(n => ({ ...n, name: e.target.value }))} placeholder="League Name" />
+              <SatinInput aria-label="Season Label" value={next.season} onChange={e => setNext(n => ({ ...n, season: e.target.value }))} placeholder="Q1 2027" />
+              <SatinInput type="date" aria-label="Season Start" value={next.start} onChange={e => setNext(n => ({ ...n, start: e.target.value }))} />
+              <SatinInput type="date" aria-label="Season End" value={next.end} onChange={e => setNext(n => ({ ...n, end: e.target.value }))} />
+            </div>
+            <div className="flex gap-2 flex-wrap">
+              <SatinChip selected={next.carry} onClick={() => setNext(n => ({ ...n, carry: !n.carry }))}>{next.carry ? 'Carry Roster And Teams' : 'Start With An Empty Roster'}</SatinChip>
+              <SatinButton size="sm" variant="primary" disabled={busy || !isManager || !next.start || !next.end} onClick={() => act({ action: 'start_next_season', name: next.name, season: next.season, season_start: next.start, season_end: next.end, carry_roster: next.carry, carry_teams: next.carry }, { success: 'Next Season Created' })}>Create Next Season</SatinButton>
+              <SatinButton size="sm" disabled={busy} onClick={async () => {
+                try {
+                  const res = await commanderFetch('/api/commander/leagues/templates', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ league_id: league.id }) });
+                  const json = await readJson(res);
+                  if (apiFailed(res, json)) { showToast?.('error', errText(json, 'Could Not Save The Template')); return; }
+                  showToast?.('success', 'Saved As One Of Your League Templates');
+                } catch { showToast?.('error', 'Could Not Save The Template'); }
+              }}>Save As Template</SatinButton>
+            </div>
           </div>
           {asArray(board.hall_of_fame).length > 0 && (
             <div className="space-y-0.5 text-[11px]">

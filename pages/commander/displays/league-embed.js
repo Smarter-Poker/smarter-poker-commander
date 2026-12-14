@@ -73,6 +73,17 @@ export default function LeagueEmbedWidget() {
               </li>
             ))}
           </ol>
+          {data.league.sponsor && (
+            <div className={`flex items-center gap-2 rounded px-2 py-1.5 ${light ? 'bg-[#EEF3F9]' : 'bg-[#1B3753]'}`}>
+              {data.league.sponsor.logo_url && <img src={data.league.sponsor.logo_url} alt="" className="h-6 w-auto" />}
+              <span className="text-xs">
+                Presented By {data.league.sponsor.url
+                  ? <a href={data.league.sponsor.url} target="_blank" rel="noopener noreferrer sponsored" className="font-semibold underline">{data.league.sponsor.name}</a>
+                  : <strong>{data.league.sponsor.name}</strong>}
+                {data.league.sponsor.tagline ? ` · ${data.league.sponsor.tagline}` : ''}
+              </span>
+            </div>
+          )}
           <p className={`text-[10px] text-right ${sub}`}>Live Standings By Smarter.Poker</p>
         </div>
       )}

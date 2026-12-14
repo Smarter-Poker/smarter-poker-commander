@@ -1110,6 +1110,34 @@ export default function LeagueBuilderForm({
             </div>
           </div>
           <p className="text-[11px] text-[#8FA6BE]">Cash-Game And High-Hand Points Come From Checked-In Session Time And Verified High Hands In This Season, Counted Separately From Free Rolls.</p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="flex items-center gap-2 text-xs text-[#BDD0E2]">
+              <input type="checkbox" checked={Boolean(cfg.dues_included_with_membership)} onChange={e => updateCfg({ dues_included_with_membership: e.target.checked })} />
+              Season Dues Included With An Active Room Membership
+            </label>
+            <div>
+              <label className={LABEL_CLS}>Printed Rules Language</label>
+              <select value={cfg.rules_language || 'en'} onChange={e => updateCfg({ rules_language: e.target.value })} className={INPUT_CLS}>
+                <option value="en">English</option>
+                <option value="es">Spanish</option>
+              </select>
+            </div>
+            <div>
+              <label className={LABEL_CLS}>Player Review Window Before Payouts (Hours)</label>
+              <input type="number" min="0" max="336" value={cfg.dispute_window_hours ?? 48} onChange={e => updateCfg({ dispute_window_hours: Math.min(336, Math.max(0, Number(e.target.value) || 0)) })} className={INPUT_CLS} />
+            </div>
+          </div>
+
+          <div className="p-3 rounded-lg bg-[#0D192E] border border-[#1E3A5F] space-y-2">
+            <p className="text-xs font-semibold text-[#BDD0E2]">League Sponsor (Standings, TV, Poster, Recap Card And Website Widget)</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input value={cfg.sponsor?.name || ''} onChange={e => updateCfg({ sponsor: { ...(cfg.sponsor || {}), name: e.target.value } })} placeholder="Sponsor Name" className={INPUT_CLS} aria-label="Sponsor Name" />
+              <input value={cfg.sponsor?.tagline || ''} onChange={e => updateCfg({ sponsor: { ...(cfg.sponsor || {}), tagline: e.target.value } })} placeholder="Tagline (Optional)" className={INPUT_CLS} aria-label="Sponsor Tagline" />
+              <input value={cfg.sponsor?.url || ''} onChange={e => updateCfg({ sponsor: { ...(cfg.sponsor || {}), url: e.target.value } })} placeholder="https://Sponsor Website" className={INPUT_CLS} aria-label="Sponsor Website" />
+              <input value={cfg.sponsor?.logo_url || ''} onChange={e => updateCfg({ sponsor: { ...(cfg.sponsor || {}), logo_url: e.target.value } })} placeholder="https://Logo Image Link" className={INPUT_CLS} aria-label="Sponsor Logo Link" />
+            </div>
+          </div>
         </div>
       )}
 
