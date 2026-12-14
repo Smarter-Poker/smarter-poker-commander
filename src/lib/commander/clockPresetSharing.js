@@ -12,7 +12,8 @@
  * A client can never write either key directly; the API strips them from every
  * body and carries the stored values forward. Neither holds player data.
  */
-import { CLOCK_TILES, cleanClockScreens, effectiveClockLayout, factoryClockLayout, normalizeClockLayout } from './clockLayout';
+import { CLOCK_SCREEN_MAIN_ID, CLOCK_TILES, cleanClockPortraits, cleanClockScreens, effectiveClockLayout, factoryClockLayout, normalizeClockLayout } from './clockLayout';
+import { cleanClockMoments } from './clockMoments';
 import { normalizeSdColor } from './sdPaletteRuntime';
 
 export const CLOCK_PRESET_LOCK_ROLES = Object.freeze(['owner', 'manager', 'admin']);
@@ -236,6 +237,11 @@ export function sanitizeForeignClockPreset(raw, targetVenueId) {
   // preset is used for belong to its room, like being the default, and are not carried.
   const screens = cleanClockScreens(options.screens);
   if (screens) display.screens = screens;
+  // 2026-12-14: moment animation settings and edited portrait versions travel with the preset.
+  const moments = cleanClockMoments(options.moments);
+  if (moments) display.moments = moments;
+  const portraits = cleanClockPortraits(options.portraits, [CLOCK_SCREEN_MAIN_ID, ...(screens?.list || []).map(screen => screen.id)]);
+  if (portraits) display.portraits = portraits;
   return { name, theme, display_options: display };
 }
 

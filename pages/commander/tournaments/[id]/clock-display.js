@@ -40,7 +40,13 @@ import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch, commanderFetchJSON } from '../../../../src/lib/commander/commanderFetch';
 import { normalizeSdColor } from '../../../../src/lib/commander/sdPalette';
 import { normalizeClockPreset, buildClockFacts } from '../../../../src/lib/commander/clockLayout';
-import { clockScreenList, clockScreenView, hasClockScreens, resolveClockScreen } from '../../../../src/lib/commander/clockScreens';
+import { clockScreenList, clockScreenView, hasClockScreens } from '../../../../src/lib/commander/clockScreens';
+// 2026-12-14: moment animations, per-TV layouts and portrait screens, and the blinds panel on a break.
+import { clockMomentSettings, clockMomentSnapshot, createClockMomentLedger, stepClockMoments } from '../../../../src/lib/commander/clockMoments';
+import { clockPortraitView, resolveTvClockScreen, tvClockIsPortrait, tvClockView } from '../../../../src/lib/commander/clockTvView';
+import { clockBlindsText, clockBreakBlinds } from '../../../../src/lib/commander/clockBreakBlinds';
+import ClockMomentLayer from '../../../../src/components/commander/displays/ClockMomentLayer';
+import { resolveTvOrientation } from '../../../../src/lib/commander/displayPrefs';
 import { useClockTileFeeds } from '../../../../src/lib/commander/useClockTileFeeds';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
@@ -384,6 +390,26 @@ export default function ClockDisplay() {
   const { staleLabel } = useTvScreen();
   const deviceConfigRef = useRef(deviceConfig);
   deviceConfigRef.current = deviceConfig;
+  // This TV's own clock choice from its device settings (clockTvView.js). A preview,
+  // a rehearsal and the dealer view never use one.
+  const tvView = previewParam || rehearsalScene || dealerView ? null : tvClockView(deviceConfig);
+  const tvPresetId = presetQueryParam ? null : tvView?.preset_id || null;
+  const tvPresetRef = useRef(tvPresetId);
+  tvPresetRef.current = tvPresetId;
+  // Moment animations: the queue on screen, the ledger of keys already shown and the last reading.
+  const [momentQueue, setMomentQueue] = useState([]);
+  const momentLedgerRef = useRef(null);
+  const momentSnapRef = useRef(null);
+  const momentExtrasRef = useRef({ lastEliminated: null });
+  // A TV mounted portrait (by its settings, or a portrait screen with no setting) draws the portrait version.
+  const [viewportPortrait, setViewportPortrait] = useState(false);
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const read = () => setViewportPortrait(window.innerHeight > window.innerWidth * 1.1);
+    read();
+    window.addEventListener('resize', read);
+    return () => window.removeEventListener('resize', read);
+  }, []);
   const bilingual = useVenueBilingualMode(resolvedVenueId, router.query.bilingual || router.query.lang);
   const tr = bilingual.tr;
   const nextRead = useRef(0);
@@ -707,7 +733,7 @@ export default function ClockDisplay() {
         return;
       }
       const res = await commanderFetch(
-        `/api/commander/tournaments/${id}/floor-view?include=tournament,clock,stats,stacks,alerts,tables${presetQueryParam ? '' : ',preset'}`,
+        `/api/commander/tournaments/${id}/floor-view?include=tournament,clock,stats,stacks,alerts,tables${presetQueryParam ? '' : ',preset'}${tvPresetRef.current ? `&tv_preset=${encodeURIComponent(tvPresetRef.current)}` : ''}`,
         fetchOpts
       );
       const json = await res.json().catch(() => null);
@@ -722,7 +748,7 @@ export default function ClockDisplay() {
         const fallbackStartMs = Date.now();
         const [tRes, cRes] = await Promise.all([
           fetch(`/api/commander/tournaments/${id}`, fetchOpts).then(r => r.json()).catch(() => null),
-          fetch(`/api/commander/tournaments/${id}/clock?include=chips,payouts,preset`, fetchOpts).then(r => r.json()).catch(() => null),
+          fetch(`/api/commander/tournaments/${id}/clock?include=chips,payouts,preset${tvPresetRef.current ? `&tv_preset=${encodeURIComponent(tvPresetRef.current)}` : ''}`, fetchOpts).then(r => r.json()).catch(() => null),
         ]);
         reqEndMs = Date.now();
         const tData = apiData(tRes);
@@ -1038,6 +1064,40 @@ export default function ClockDisplay() {
           tournament_name: tourney.name || '',
         });
       }
+      // Moment animations (clockMoments.js): from the same reading as the chimes and the
+      // announcer above, so they start together. The ledger keeps the keys already shown
+      // in this TV's storage: a reconnect or a reload never plays one again.
+      if (!previewParam && !dealerView) {
+        if (momentLedgerRef.current?.id !== id) {
+          let storage = null;
+          try { storage = window.localStorage; } catch { /* Storage blocked: memory only. */ }
+          momentLedgerRef.current = { id, ledger: createClockMomentLedger(storage, id) };
+          momentSnapRef.current = null;
+        }
+        const levelNumberNow = clockObj.display_level ?? (blindRows.length
+          ? blindRows.slice(0, (currentLevel || 0) + 1).filter(l => !l.is_break).length : (currentLevel || 0) + 1);
+        const curBlindsNow = asObject(clockObj.current_blinds);
+        const blindsRowNow = Number(curBlindsNow.big_blind) > 0 || Number(curBlindsNow.big_bet) > 0 ? curBlindsNow : currentRowObj;
+        const snap = clockMomentSnapshot({
+          levelIndex: currentLevel, levelNumber: levelNumberNow,
+          blindsText: blindsRowNow && !blindsRowNow.is_break ? clockBlindsText(blindsRowNow) : null,
+          onBreak: onBreakNow, breakStamp: alertsObj.break_ends_at || null,
+          breakMinutes: currentRowObj?.is_break ? Number(currentRowObj.duration ?? currentRowObj.duration_minutes ?? 0) : null,
+          colorUp: currentRowObj?.is_break ? formatColorUpLabel(currentRowObj.color_up) : null,
+          handForHand: isH4hNow, finalTable: isFinalTableNow,
+          finalTableSize: asObject(tourney.settings).final_table_size || asObject(tourney.settings).table_max || 9,
+          playersRemaining: payload.stats?.players_remaining ?? tourney.players_remaining ?? null,
+          // The same payout ladder the board shows: the event's structure first, then the feed's places.
+          placesPaid: asArray(tourney.payout_structure).length || asArray(tourney.custom_payouts).length || placesPaid || null,
+          playersEliminated: payload.stats?.players_eliminated ?? null,
+          lastEliminated: momentExtrasRef.current.lastEliminated,
+          started: !['scheduled', 'registration', 'registering'].includes(tourney.status),
+          atMs: Date.now() + serverOffsetRef.current,
+        });
+        const play = stepClockMoments(momentLedgerRef.current.ledger, momentSnapRef.current, snap, clockMomentSettings(displayOpts));
+        momentSnapRef.current = snap;
+        if (play.length) setMomentQueue(queue => [...queue, ...play].slice(-2));
+      }
       prevHandForHandRef.current = isH4hNow;
       prevBubbleRef.current = isBubbleNow;
       const nextClockStatus = cs.status || tourney.status || null;
@@ -1134,6 +1194,14 @@ export default function ClockDisplay() {
     entities: ['tournaments'],
     poll: { fastMs: CLOCK_SYNC_FAST_MS, slowMs: 15000 }
   });
+
+  // A new per-TV preset choice (device settings) is read at once, not at the next poll.
+  const tvPresetSeen = useRef(tvPresetId);
+  useEffect(() => {
+    if (tvPresetSeen.current === tvPresetId) return;
+    tvPresetSeen.current = tvPresetId;
+    if (router.isReady && id && !rehearsalScene) fetchData();
+  }, [tvPresetId, router.isReady, id, rehearsalScene, fetchData]);
 
   // Scheduled Layouts (2026-12-13): read the feed again the moment a schedule
   // window starts or ends, so the screen changes preset at the boundary
@@ -1495,6 +1563,8 @@ export default function ClockDisplay() {
     refreshKey: `${data?.stats?.players_remaining ?? ''}.${data?.stats?.total_entries ?? ''}`,
   });
 
+  momentExtrasRef.current.lastEliminated = tileFeeds.extras?.last_eliminated?.name || null;
+
   const publicPageUrl = publicOrigin && id
     ? `${publicOrigin}/commander/tournaments/${id}/public`
     : '';
@@ -1787,8 +1857,19 @@ export default function ClockDisplay() {
   // Clock Builder Phase 4: the preset screen showing now (forced, by trigger, or the Main Clock).
   // A preset without screens has none and draws exactly as before.
   const multiScreen = hasClockScreens(displayOpts);
-  const screenPick = multiScreen ? resolveClockScreen(displayOpts, clockFacts, { forcedId: forcedScreenId, nowMs: effectiveNowMs }) : null;
-  const screenOpts = screenPick ? { ...DEFAULT_CLOCK_DISPLAY_OPTIONS, ...clockScreenView(displayOpts, screenPick.screen.id) } : displayOpts;
+  // Per-TV layouts (2026-12-14): staff forcing, then this TV's own screen, then the triggers.
+  const screenPick = multiScreen ? resolveTvClockScreen(displayOpts, clockFacts, { forcedId: forcedScreenId, tvScreenId: tvView?.screen_id, nowMs: effectiveNowMs }) : null;
+  const explicitOrientation = router.query.orientation || router.query.rotation || deviceConfig?.config?.orientation || deviceConfig?.config?.rotation_deg || deviceConfig?.orientation;
+  const tvOrientation = explicitOrientation ? resolveTvOrientation(router.query.orientation, deviceConfig, router.query.rotation) : (viewportPortrait ? 'portrait' : 'landscape');
+  const portraitBoard = tvClockIsPortrait(tvView, tvOrientation);
+  const screenOpts = portraitBoard
+    ? { ...DEFAULT_CLOCK_DISPLAY_OPTIONS, ...clockPortraitView(displayOpts, screenPick?.screen.id || 'main') }
+    : screenPick ? { ...DEFAULT_CLOCK_DISPLAY_OPTIONS, ...clockScreenView(displayOpts, screenPick.screen.id) } : displayOpts;
+  const momentSettings = clockMomentSettings(displayOpts);
+  // On a break the blinds panel shows the level after it instead of "0 / 0".
+  const breakBlinds = clockBreakBlinds({
+    onBreak: isBreak, currentRow, blinds, nextBlinds, afterBreakBlinds, blindStructure, levelIndex: currentLevelIdx,
+  });
   const presetScreens = multiScreen ? clockScreenList(displayOpts) : [];
 
   // A background chosen from the room's image library (Clock Builder Phase 3) wins over the older address field.
@@ -1873,7 +1954,13 @@ export default function ClockDisplay() {
             : undefined,
         }}
         onClick={goFullscreen}
+        data-clock-orientation={portraitBoard ? 'portrait' : 'landscape'}
+        data-clock-tv-screen={tvView?.screen_id || undefined}
       >
+        {momentQueue[0] && (
+          <ClockMomentLayer moment={momentQueue[0]} intensity={momentSettings.intensity} tr={tr}
+            onDone={key => setMomentQueue(queue => queue.filter(item => item.key !== key))} />
+        )}
         {loadError && <div role="status" style={{ position: 'absolute', top: 8, right: 8, zIndex: 5, background: '#071220', padding: 8, color: '#fff' }}>Connection Interrupted{lastConfirmed && <> · Last Confirmed {new Date(lastConfirmed.confirmedAt).toLocaleString()}</>}</div>}
         {/* ===== CLOCK ACTION ERROR NOTICE ===== */}
         {actionError && (
@@ -2414,10 +2501,11 @@ export default function ClockDisplay() {
             registration={['scheduled', 'registration', 'registering'].includes(t.status) && clockState.status !== 'running'
               ? tr('Registration Open') : t.late_registration_levels > 0 ? (stats.late_reg_open ? tr('Late Reg Open') : tr('Late Reg Closed')) : null}
             totalEntries={totalEntries} playersRemaining={playersIn} averageStack={avgStack} totalChips={totalChips}
-            blinds={Number(blinds.big_bet || currentRow?.big_bet) > 0
+            blinds={breakBlinds ? clockBlindsText(breakBlinds.row) : Number(blinds.big_bet || currentRow?.big_bet) > 0
               ? `${Number(blinds.small_bet || currentRow?.small_bet || blinds.big_blind || 0).toLocaleString()} / ${Number(blinds.big_bet || currentRow?.big_bet || 0).toLocaleString()} Limits`
               : `${(blinds.small_blind || 0).toLocaleString()} / ${(blinds.big_blind || 0).toLocaleString()}`}
-            ante={formatAnteLabel(blinds)} onTimerClick={toggleControls}
+            blindsTitle={breakBlinds ? breakBlinds.title : undefined}
+            ante={formatAnteLabel(breakBlinds ? breakBlinds.row : blinds)} onTimerClick={toggleControls}
             progress={(currentRow?.duration || currentRow?.duration_minutes) > 0 ? 100 * (1 - displaySeconds / ((currentRow.duration || currentRow.duration_minutes) * 60)) : 0}
             nextRoundTitle={nextBlinds.is_break ? tr('Next Round') : tr('Next Level')}
             nextRound={screenOpts.show_next_round !== false && Object.keys(nextBlinds).length > 0 ? (nextBlinds.is_break

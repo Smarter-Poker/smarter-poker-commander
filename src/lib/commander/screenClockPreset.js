@@ -1,7 +1,8 @@
 /**
  * The preset a tournament clock screen shows, read on the server for the
  * public clock feed and the staff floor view (2026-12-13, Scheduled Layouts).
- * Precedence: the tournament's own preset, then the room schedule in the
+ * Precedence: a paired TV's own preset choice (2026-12-14, `tvPresetId`, a
+ * preset of the same room; see clockTvView.js), then the tournament's own preset, then the room schedule in the
  * venue's time zone, then the preset for the tournament's type (Clock Builder
  * Phase 4), then the room default (clockPresetSchedule.js).
  *
@@ -26,9 +27,19 @@ export async function loadScreenClockPreset(db, tournament, options = {}) {
   }
 }
 
-async function readScreenClockPreset(db, tournament, { nowMs = Date.now(), columns = 'id,name,theme,display_options,is_default' } = {}) {
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+async function readScreenClockPreset(db, tournament, { nowMs = Date.now(), columns = 'id,name,theme,display_options,is_default', tvPresetId = null } = {}) {
   const venueId = tournament?.venue_id;
   if (!venueId) return { row: null, rule: NO_RULE };
+  // A paired TV's own choice comes first. A preset of another room, a removed
+  // preset or an unreadable store falls through to the room's usual order.
+  if (typeof tvPresetId === 'string' && UUID.test(tvPresetId)) {
+    const { data, error } = await db.from('commander_clock_presets')
+      .select(columns).eq('venue_id', venueId).eq('id', tvPresetId.toLowerCase()).maybeSingle();
+    if (error) console.warn('[clock] Could not load this TV\'s preset:', error.message);
+    else if (data) return { row: data, rule: { source: 'tv', preset_id: data.id, next_change_ms: null } };
+  }
   const overrideId = tournament.settings?.clock_preset_id || null;
   if (overrideId) {
     const { data, error } = await db.from('commander_clock_presets')

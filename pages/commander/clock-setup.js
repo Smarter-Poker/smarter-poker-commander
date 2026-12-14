@@ -10,6 +10,12 @@ import { CLOCK_STARTERS, STARTER_THEMES } from '../../src/lib/commander/clockSta
 import { ClockScreensStrip, ClockTypeFields } from '../../src/components/commander/displays/ClockScreensStrip';
 import { clockSlideImages } from '../../src/lib/commander/useClockTileFeeds';
 import ClockDisplayThemes from '../../src/components/commander/displays/ClockDisplayThemes';
+// Moment animations and portrait screens (2026-12-14).
+import ClockMomentsFields from '../../src/components/commander/displays/ClockMomentsFields';
+import ClockMomentLayer from '../../src/components/commander/displays/ClockMomentLayer';
+import { clockMomentSettings } from '../../src/lib/commander/clockMoments';
+import { applyClockPortraitView, clockPortraitView, resetClockPortrait, storedClockPortrait } from '../../src/lib/commander/clockTvView';
+import orient from '../../styles/ClockOrientation.module.css';
 // Rehearsal Mode and Scheduled Layouts (2026-12-13).
 import dynamic from 'next/dynamic';
 import ClockSchedulePanel, { ClockScheduleActive } from '../../src/components/commander/displays/ClockSchedulePanel';
@@ -23,7 +29,7 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import {
     ArrowLeft, ChevronRight, Loader2, Plus, Trash2, Volume2, VolumeX,
-    MonitorPlay, ExternalLink, Palette, Image as ImageIcon, Layers, LayoutGrid, SlidersHorizontal, Lock,
+    MonitorPlay, ExternalLink, Palette, Image as ImageIcon, Layers, LayoutGrid, SlidersHorizontal, Lock, Sparkles, RotateCcw,
 } from 'lucide-react';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
@@ -85,7 +91,7 @@ const SOUND_PACKS = [
 
 const TABS = [
     ['Colors', Palette], ['Elements', LayoutGrid], ['Brand', ImageIcon], ['Chips', Layers],
-    ['Audio', Volume2],
+    ['Audio', Volume2], ['Moments', Sparkles],
 ];
 
 const CLOCKS_URL = '/commander/displays?filter=clock';
@@ -192,8 +198,13 @@ export function ClockPresetStudio({ staff, canEdit }) {
     const [readability, setReadability] = useState({});
     // The edited screen, kept to one the preset still has (a deleted or undone screen falls back to the Main Clock).
     const screenId = clockScreenList(formDisplay).some(item => item.id === editScreen) ? editScreen : 'main';
-    const screenView = clockScreenView(formDisplay, screenId);
-    const changeScreen = (next, meta) => changeDisplay(applyClockScreenView(formDisplay, screenId, next), meta);
+    // Landscape edits the screen itself; Portrait edits its portrait version (generated until the room changes it).
+    const [editPortrait, setEditPortrait] = useState(false);
+    const [previewMoment, setPreviewMoment] = useState(null);
+    const screenView = editPortrait ? clockPortraitView(formDisplay, screenId) : clockScreenView(formDisplay, screenId);
+    const changeScreen = (next, meta) => changeDisplay(editPortrait
+        ? applyClockPortraitView(formDisplay, screenId, next)
+        : applyClockScreenView(formDisplay, screenId, next), meta);
     // A sample moment shows the screen that would be on the TV at that moment.
     const pickMoment = (moment, options) => {
         setSampleScene(moment);
@@ -503,7 +514,9 @@ export function ClockPresetStudio({ staff, canEdit }) {
     const galleryScreen = selected ? clockScreenForMoment(galleryOptions, clockSampleFacts(sampleScene)).id : 'main';
     const sample = (editing || selected) && (
         <div className={ui.preview} data-tour="cs-preview" ref={sampleRef}>
-            <div className={ui.board}>
+            <div className={`${ui.board} ${orient.stage} ${editing && editPortrait ? orient.portrait : ''}`} data-clock-orientation={editing && editPortrait ? 'portrait' : 'landscape'}>
+                {previewMoment && <ClockMomentLayer moment={previewMoment} intensity={clockMomentSettings(editing ? formDisplay : galleryOptions).intensity}
+                    onDone={() => setPreviewMoment(null)} />}
                 <SampleClock scene={sampleScene} theme={editing ? formTheme : selected.theme}
                     displayOptions={editing ? screenView : clockScreenView(galleryOptions, galleryScreen)}
                     screen={editing ? (hasClockScreens(formDisplay) ? screenId : undefined) : (hasClockScreens(galleryOptions) ? galleryScreen : undefined)}
@@ -541,6 +554,13 @@ export function ClockPresetStudio({ staff, canEdit }) {
                     {sample}
                     <fieldset className={ui.settings} disabled={saving || !canEditDraft}>
                         <ClockScreensStrip displayOptions={formDisplay} selected={screenId} onSelect={setEditScreen} onChange={changeDisplay} />
+                        <div className={orient.bar} role="group" aria-label="Screen Orientation">
+                            <SatinChip selected={!editPortrait} onClick={() => setEditPortrait(false)}>Landscape</SatinChip>
+                            <SatinChip selected={editPortrait} onClick={() => setEditPortrait(true)}>Portrait</SatinChip>
+                            {editPortrait && storedClockPortrait(formDisplay, screenId) && (
+                                <SatinButton size="sm" onClick={() => changeDisplay(resetClockPortrait(formDisplay, screenId))}><RotateCcw size={14} /> Reset Portrait</SatinButton>
+                            )}
+                        </div>
                         <div className={ui.tabs} role="group" aria-label="Preset Settings">
                             {TABS.map(([name, Icon]) => (
                                 <SatinButton key={name} pressed={tab === name} onClick={() => setTab(name)}>
@@ -650,6 +670,9 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                         ))}
                                     </div>
                                 </div>
+                            )}
+                            {tab === 'Moments' && (
+                                <ClockMomentsFields displayOptions={formDisplay} onChange={changeDisplay} onPlay={setPreviewMoment} />
                             )}
                             {tab === 'Chips' && (
                                 <div className="min-w-0" data-tour="cs-chips">
