@@ -23,6 +23,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { clearVenueTimeZoneCache, clearVenueRolloverCache } from '../../src/lib/commander/venueTimeZone';
 import { join } from 'node:path';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
 import { resetWithExtras } from './helpers/cmdbHarness';
@@ -847,6 +848,12 @@ describe('5. P1-8 & P2-5 Tournament/Session RBAC, Closed-Day/Idempotency & Quiet
   });
 
   it('enforces denyTableStaff, refuseIfDayClosed, and idempotency_key deduplication on session-action add_time', async () => {
+    // This venue is on UTC. Earlier tests may have cached another time zone
+    // for the same venue id, which moved "today" a day back between 00:00
+    // and the old zone's midnight (UTC) and failed this test every evening
+    // in the US. Read the fixture's own zone.
+    clearVenueTimeZoneCache();
+    clearVenueRolloverCache(VENUE_A);
     const todayKey = new Date().toISOString().slice(0, 10);
     let adjustSessionCalls = 0;
     let adjustMemberCalls = 0;
