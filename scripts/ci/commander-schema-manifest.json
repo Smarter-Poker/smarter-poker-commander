@@ -1556,10 +1556,13 @@
     },
     "commander_reward_redemptions": {
       "cadence_bucket": "string",
+      "channel": "string",
       "cost_points": "number",
       "created_at": "string",
       "created_by": "string",
       "created_by_name": "string",
+      "fulfilled_at": "string | null",
+      "fulfilled_by": "string | null",
       "id": "string",
       "item_id": "string",
       "item_name": "string",
@@ -3323,6 +3326,17 @@
       ],
       "sourceMigration": "20261214040446_commander_reward_loyalty_mechanics.sql"
     },
+    "commander_reward_kiosk_redeem": {
+      "params": [
+        "p_venue",
+        "p_member",
+        "p_item",
+        "p_actor",
+        "p_operation",
+        "p_cooldown_minutes"
+      ],
+      "sourceMigration": "20261214042730_commander_reward_kiosk_vouchers.sql"
+    },
     "commander_reward_redeem": {
       "params": [
         "p_venue",
@@ -3347,6 +3361,14 @@
         "p_member"
       ],
       "sourceMigration": "20261214040446_commander_reward_loyalty_mechanics.sql"
+    },
+    "commander_reward_voucher_honor": {
+      "params": [
+        "p_venue",
+        "p_redemption",
+        "p_actor"
+      ],
+      "sourceMigration": "20261214042730_commander_reward_kiosk_vouchers.sql"
     },
     "commander_seat_waitlist_atomic": {
       "params": [
@@ -3785,5 +3807,5 @@
       ]
     }
   },
-  "rpcCount": 104
+  "rpcCount": 106
 }

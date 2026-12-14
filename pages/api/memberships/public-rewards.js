@@ -8,6 +8,8 @@
  *      (`CMD-<venue_id>-<code>`) or a verified linked Smarter.Poker session.
  *      Never accepts bare member numbers or phone numbers (no enumeration).
  *      Per-venue wrong-code lockout fails closed via fn_rate_limit_blocked.
+ *      The verified member's recent points activity (sessions, tournament
+ *      entries, bonus adjustments, store redemptions) rides along; no staff names.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
@@ -19,6 +21,7 @@ import { parseScanPayload, escapeIlikeExact } from '../../../src/lib/commander/m
 import { DEFAULT_REWARD_RULES, getActiveRewardTierFields } from '../../../src/lib/commander/venueRewards';
 import { normalizeSdColor } from '../../../src/lib/commander/sdPaletteRuntime';
 import { nextSeasonReset } from '../../../src/lib/commander/loyaltyAwards';
+import { loadPlayerRewardActivity } from '../../../src/lib/commander/playerRewardActivity';
 
 const CARD_QR = /^CMD-(\d{1,10})-([A-Za-z0-9]{6,64})$/i;
 const MISS_ENDPOINT = 'public-rewards:fail';
@@ -176,7 +179,7 @@ export default async function handler(req, res) {
       }
       const { data: rows, error: qrErr } = await db
         .from('commander_members')
-        .select('id, venue_id, first_name')
+        .select('id, venue_id, user_id, first_name')
         .eq('venue_id', venueId)
         .ilike('qr_code', escapeIlikeExact(lookupCode))
         .limit(1);
@@ -196,7 +199,7 @@ export default async function handler(req, res) {
       }
       const { data: rows, error: userErr } = await db
         .from('commander_members')
-        .select('id, venue_id, first_name')
+        .select('id, venue_id, user_id, first_name')
         .eq('venue_id', venueId)
         .eq('user_id', user.id)
         .limit(1);
@@ -207,10 +210,16 @@ export default async function handler(req, res) {
       }
     }
 
-    const { data: rewardRow, error: rewardErr } = await db.rpc('commander_member_play_rewards', {
-      p_venue: venueId,
-      p_member: member.id,
-    });
+    const [{ data: rewardRow, error: rewardErr }, activity] = await Promise.all([
+      db.rpc('commander_member_play_rewards', { p_venue: venueId, p_member: member.id }),
+      // Phase 4: how the balance was built, only for the member just verified.
+      loadPlayerRewardActivity(db, {
+        venueId,
+        member,
+        pointsPerTournament: rulesRow?.points_per_tournament,
+        maxSessionHours: rulesRow?.max_session_hours,
+      }),
+    ]);
     if (rewardErr) throw rewardErr;
     const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
 
@@ -220,6 +229,8 @@ export default async function handler(req, res) {
         venue: { id: venueRow.id, name: venueRow.name, city: venueRow.city || '', state: venueRow.state || '' },
         member_first_name: member.first_name || 'Member',
         rewards: earned || null,
+        activity: activity.items,
+        activity_unavailable: activity.unavailable,
         ladder,
       },
     });

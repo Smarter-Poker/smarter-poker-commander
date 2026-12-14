@@ -41,6 +41,7 @@ const KIND_LABELS = {
   award: 'Promotion Award',
   comp: 'Comp Voucher',
   drawing: 'Promotional Drawing',
+  perk: 'Rewards Store Voucher',
 };
 
 const KIND_LEDGER_ROUTES = {
@@ -48,6 +49,7 @@ const KIND_LEDGER_ROUTES = {
   award: { href: '/commander/promotions', label: 'Open Promotions Ledger' },
   drawing: { href: '/commander/promotions', label: 'Open Promotions Ledger' },
   comp: { href: '/commander/comps', label: 'Open Comps Ledger' },
+  perk: { href: '/commander/members', label: 'Open Members' },
 };
 
 const SUPERVISOR_ROLES = new Set(['owner', 'manager', 'admin', 'dualrate', 'floor', 'cashier']);
@@ -69,6 +71,8 @@ function formatStatus(status) {
     active: 'Active',
     completed: 'Completed',
     redeem: 'Redeemed',
+    issued: 'Issued, Not Yet Used',
+    used: 'Used',
     award: 'Issued',
     void: 'Voided',
     voided: 'Voided',
@@ -99,6 +103,8 @@ export default function VerifyReceiptPage() {
   const [result, setResult] = useState(null);
   const [supervisorStaff, setSupervisorStaff] = useState(null);
   const [reprinting, setReprinting] = useState(false);
+  const [honoring, setHonoring] = useState(false);
+  const [honorMsg, setHonorMsg] = useState('');
 
   // Detect optional signed staff session on client only (public view remains 100% masked/read-only)
   useEffect(() => {
@@ -142,8 +148,9 @@ export default function VerifyReceiptPage() {
         venue_name: result.venue_name || 'Poker Room',
         venue_logo_url: result.venue_logo_url,
         player_name: result.recipient_masked || 'Verified Recipient',
-        amount: Number(result.amount || 0),
-        receipt_label: result.receipt_label || KIND_LABELS[result.kind] || 'Verified Receipt',
+        amount: result.amount_unit === 'points' ? 0 : Number(result.amount || 0),
+        receipt_label: (result.receipt_label || KIND_LABELS[result.kind] || 'Verified Receipt')
+          + (result.amount_unit === 'points' ? ` (${Number(result.points || 0).toLocaleString()} Points)` : ''),
         verification_token: token,
         verification_url: typeof window !== 'undefined' && token
           ? `${window.location.origin}/commander/verify-receipt?t=${encodeURIComponent(token)}`
@@ -218,6 +225,30 @@ export default function VerifyReceiptPage() {
       if (!signal?.aborted) setLoading(false);
     }
   }, [lookupMode]);
+
+  // Single-use rewards store voucher: the desk marks it honoured once, then
+  // the live check reads it back as used.
+  const handleHonorVoucher = async () => {
+    if (!result || result.kind !== 'perk' || !result.redemption_id || honoring) return;
+    setHonoring(true);
+    setHonorMsg('');
+    try {
+      const res = await fetch('/api/commander/memberships/loyalty', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-staff-session': getStaffSession() || '' },
+        body: JSON.stringify({ action: 'honor_voucher', redemption_id: result.redemption_id, venue_id: supervisorStaff?.venue_id }),
+      });
+      const json = await readJson(res);
+      setHonorMsg(res.ok && json?.success
+        ? 'Voucher Marked Used'
+        : (typeof json?.error === 'string' ? json.error : 'Voucher Could Not Be Marked Used'));
+      await verifyToken(tokenInput, null, 'token');
+    } catch {
+      setHonorMsg('Network Error. Try Again.');
+    } finally {
+      setHonoring(false);
+    }
+  };
 
   const activeCtrlRef = useRef(null);
 
@@ -368,6 +399,8 @@ export default function VerifyReceiptPage() {
 
   const isAuthentic = Boolean(result?.authentic);
   const isVoided = Boolean(result?.voided);
+  const isUsedVoucher = result?.kind === 'perk' && Boolean(result?.used);
+  const isPoints = result?.amount_unit === 'points';
 
   return (
     <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] overflow-x-hidden">
@@ -642,7 +675,9 @@ export default function VerifyReceiptPage() {
                 <h2 className="text-base font-bold text-[#FFFFFF]">
                   {isAuthentic
                     ? 'Verified Authentic Receipt'
-                    : isVoided
+                    : isUsedVoucher
+                      ? 'Voucher Already Used'
+                      : isVoided
                       ? 'Receipt Voided Or Reversed'
                       : result.amount_mismatch
                         ? 'Amount Mismatch Detected'
@@ -651,7 +686,9 @@ export default function VerifyReceiptPage() {
                 <p className="text-xs text-[#BDD0E2] mt-1">
                   {isAuthentic
                     ? 'Cryptographic Signature Matches The Live Authoritative Room Record.'
-                    : isVoided
+                    : isUsedVoucher
+                      ? 'This Single-Use Voucher Was Already Honored.'
+                      : isVoided
                       ? 'This Receipt Was Voided In The Room Ledger And Is No Longer Valid.'
                       : 'The Live Room Ledger Does Not Match This Receipt Payload.'}
                 </p>
@@ -664,8 +701,10 @@ export default function VerifyReceiptPage() {
                 <p className="text-sm font-bold text-[#F2F7FF] mt-1">{result.venue_name || 'Poker Room'}</p>
               </SatinPanel>
               <SatinPanel depth="inset" className="rounded-xl p-3.5">
-                <p className="text-xs text-[#9FB3C8]">Verified Amount</p>
-                <p className="text-lg font-extrabold text-[#F2F7FF] mt-0.5">{formatUsd(result.amount)}</p>
+                <p className="text-xs text-[#9FB3C8]">{isPoints ? 'Points Spent' : 'Verified Amount'}</p>
+                <p className="text-lg font-extrabold text-[#F2F7FF] mt-0.5">
+                  {isPoints ? `${Number(result.points || 0).toLocaleString()} Points` : formatUsd(result.amount)}
+                </p>
               </SatinPanel>
               <SatinPanel depth="inset" className="rounded-xl p-3.5">
                 <p className="text-xs text-[#9FB3C8]">Receipt Type</p>
@@ -724,7 +763,20 @@ export default function VerifyReceiptPage() {
                 <span className="text-xs font-bold text-[#BDD0E2]">
                   Supervisor Actions ({supervisorStaff.display_name || supervisorStaff.role})
                 </span>
+                {honorMsg && <span role="status" className="text-xs font-semibold text-[#F2F7FF]">{honorMsg}</span>}
                 <div className="flex flex-wrap gap-2">
+                  {result.kind === 'perk' && isAuthentic && (
+                    <SatinButton
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      disabled={honoring}
+                      onClick={handleHonorVoucher}
+                      data-testid="verify-receipt-honor-voucher"
+                    >
+                      {honoring ? 'Marking...' : 'Mark Voucher Used'}
+                    </SatinButton>
+                  )}
                   <SatinButton
                     type="button"
                     variant="secondary"

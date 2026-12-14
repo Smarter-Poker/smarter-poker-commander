@@ -9,6 +9,7 @@
  * POST { action: 'store_item_toggle', id, is_active }               manager
  * POST { action: 'redeem', member_id, item_id, operation_id }        cashier or floor
  * POST { action: 'set_referrer', member_id, referrer_member_number } cashier or floor
+ * POST { action: 'honor_voucher', redemption_id }                   cashier or floor (single use)
  */
 import { randomUUID } from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -121,6 +122,21 @@ async function post(req, res, staff, venueId) {
     if (error) throw error;
     if (!data) return res.status(404).json({ success: false, error: 'Reward Not Found' });
     await audit('rewards_store_item_toggle', data.id, { is_active: body.is_active });
+    return sendOk(res, data);
+  }
+
+  if (action === 'honor_voucher') {
+    // Single-use rewards store voucher: the desk marks it honoured once.
+    if (!desk) return res.status(403).json({ success: false, error: 'Cashier Or Floor Role Required' });
+    if (!UUID.test(String(body.redemption_id || ''))) return res.status(400).json({ success: false, error: 'Invalid Voucher' });
+    const { data, error } = await db().rpc('commander_reward_voucher_honor', {
+      p_venue: Number(venueId), p_redemption: body.redemption_id, p_actor: staff.id,
+    });
+    if (error) return refusal(res, error, 'Voucher Unconfirmed. Try Again.');
+    if (!data?.honored) return res.status(409).json({ success: false, code: 'VOUCHER_USED', error: 'This Voucher Was Already Used' });
+    await logAction({ action: 'rewards_voucher_honor', category: 'members' }, {
+      venueId, staffId: staff.id, targetType: 'commander_reward_redemptions', targetId: String(body.redemption_id), metadata: {}, req,
+    });
     return sendOk(res, data);
   }
 
