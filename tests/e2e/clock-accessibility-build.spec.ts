@@ -22,7 +22,8 @@ const highContrast = () => {
   return setClockLook(layout, { contrast: 'high' });
 };
 
-async function room(context: BrowserContext, baseURL: string | undefined, display: Record<string, any> = {}) {
+async function room(context: BrowserContext, baseURL: string | undefined, display: Record<string, any> = {}, extra: { tournament?: Record<string, any>; clockState?: Record<string, any> } = {}) {
+  const tournament = { ...event, ...extra.tournament, settings: { ...event.settings, ...extra.tournament?.settings } };
   const origin = new URL(baseURL!).origin;
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw new Error('Synthetic fixtures require a local server.');
   const state = { display: normalizeClockDisplayOptions(display), writes: [] as { path: string; method: string; body: any }[] };
@@ -44,17 +45,17 @@ async function room(context: BrowserContext, baseURL: string | undefined, displa
     const preset = { id: 'hc', venue_id: VENUE, name: 'Access Theme', is_default: true, theme: {}, display_options: state.display };
     let data: unknown = {};
     if (path === '/clock-presets') data = req.method() === 'GET' ? [preset] : preset;
-    if (path === '/tournaments') data = { tournaments: [event] };
+    if (path === '/tournaments') data = { tournaments: [tournament] };
     if (path === '/settings') data = { venue_profile: { id: VENUE, name: 'Access Test Room' } };
     if (path === '/displays/slides') data = { slides: [] };
     if (path === `/tournaments/${EVENT}/floor-view`) data = {
-      server_now_ms: Date.now(), tournament: { ...event, starting_chips: 15000, late_registration_levels: 2, payout_structure: Array.from({ length: 12 }, (_, i) => ({ place: i + 1, amount: 5000 - i * 300 })) },
+      server_now_ms: Date.now(), tournament: { ...tournament, starting_chips: 15000, late_registration_levels: 2, payout_structure: Array.from({ length: 12 }, (_, i) => ({ place: i + 1, amount: 5000 - i * 300 })) },
       ...(url.searchParams.get('include')?.split(',').includes('preset') ? { preset } : {}),
-      clock: { current_level: 0, current_blinds: blinds[0], next_blinds: blinds[1], clock_state: { status: 'paused', remaining_seconds: 754 } },
+      clock: { current_level: 0, current_blinds: blinds[0], next_blinds: blinds[1], clock_state: { status: 'paused', remaining_seconds: 754, ...extra.clockState } },
       stats: { total_entries: 128, players_remaining: 64, total_chips: 1920000, prize_pool: 25600, late_reg_open: true,
         player_stacks: Array.from({ length: 10 }, (_, i) => ({ name: 'Stack ' + (i + 1), chips: 90000 - i * 2000 })) },
       alerts: {}, tables: [] };
-    if (path === `/tournaments/${EVENT}`) data = { tournament: event };
+    if (path === `/tournaments/${EVENT}`) data = { tournament };
     return route.fulfill({ headers, json: { success: true, data } });
   });
   return state;
@@ -79,9 +80,28 @@ async function measured(locator: Locator) {
   return { field, words: brightest.hex, ratio: contrastRatio(field, brightest.hex) };
 }
 
+// A strip is measured from a page screenshot clipped to its box, inset 2px so its edge lines are not counted.
+async function stripPixels(page: Page, box: { x: number; y: number; width: number; height: number }) {
+  const png = PNG.sync.read(await page.screenshot({ clip: { x: box.x + 2, y: box.y + 2, width: box.width - 4, height: Math.max(1, box.height - 4) } }));
+  const counts = new Map<string, number>();
+  let brightest = { lum: -1, hex: '#000000' };
+  for (let i = 0; i < png.data.length; i += 4) {
+    const [r, g, b] = [png.data[i], png.data[i + 1], png.data[i + 2]];
+    const hex = '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+    counts.set(hex, (counts.get(hex) || 0) + 1);
+    if (r + g + b > brightest.lum) brightest = { lum: r + g + b, hex };
+  }
+  const field = [...counts.entries()].sort((x, y) => y[1] - x[1])[0][0];
+  return { field, words: brightest.hex, ratio: contrastRatio(field, brightest.hex) };
+}
+
 test('High Contrast draws black fields, white numerals and silver frames on a 1920x1080 TV, measured', async ({ page, context, baseURL }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
-  await room(context, baseURL, { layout: highContrast() });
+  // A Pot Limit Omaha mystery bounty event with a floor announcement, so every strip the page draws around the board is on screen.
+  await room(context, baseURL, { layout: highContrast() }, {
+    tournament: { tournament_type: 'mystery_bounty', settings: { game_variant: 'plo', mystery_bounty: { activation_mode: 'level', activation_level: 1, tiers: [{ amount: 1000, count: 2, drawn: 0 }, { amount: 250, count: 8, drawn: 1 }] } } },
+    clockState: { current_message: { text: 'Table 4 Is Breaking', type: 'alert' } },
+  });
   await page.goto(`/commander/tournaments/${EVENT}/clock-display`);
   const board = page.locator('[data-clock-board="premium"]');
   await expect(board).toHaveAttribute('data-clock-contrast', 'high');
@@ -117,6 +137,28 @@ test('High Contrast draws black fields, white numerals and silver frames on a 19
   // The header goes black too.
   const frameBg = await page.locator('[data-clock-section="timer"]').evaluate(el => getComputedStyle(el.closest('[style*="--clock-bg"]')!).getPropertyValue('--clock-bg').trim());
   expect(frameBg).toBe('#000000');
+  // The event info strip under the header (game type, estimated finish) was left navy once. It, the mystery
+  // vault strip, the announcement ticker and the TV bottom bar are measured from pixels: black field, AAA words.
+  const metaStrip = page.locator('[data-clock-meta-strip]');
+  await expect(metaStrip).toContainText('PLO');
+  await expect(page.getByTestId('clock-estimated-finish-chip')).toContainText('Est. Finish');
+  const pageStrips = { meta: metaStrip, vault: page.getByTestId('clock-mystery-bounty-vault-strip'),
+    ticker: page.getByRole('status').filter({ hasText: 'Table 4 Is Breaking' }), bottom: page.locator('[data-tv-bottom-bar]') };
+  for (const [name, strip] of Object.entries(pageStrips)) {
+    await expect(strip, name).toBeVisible();
+    const box = (await strip.boundingBox())!;
+    expect(box.width, name).toBeGreaterThan(1800);
+    const m = await stripPixels(page, box);
+    expect(m.field, name).toBe('#000000');
+    expect(m.ratio, name).toBeGreaterThanOrEqual(WCAG.AAA);
+    // Computed: no navy left anywhere inside the strip (its pills and words included).
+    const navy = await strip.evaluate(node => [node, ...node.querySelectorAll('*')].map(el => getComputedStyle(el))
+      .flatMap(s => [s.backgroundColor, s.color]).filter(c => c !== 'rgba(0, 0, 0, 0)' && c !== 'rgb(0, 0, 0)' && c !== 'rgb(255, 255, 255)'));
+    expect(navy, name).toEqual([]);
+  }
+  // The header band: a black field with white words.
+  const header = await stripPixels(page, (await page.locator('header:has([role="heading"])').first().boundingBox())!);
+  expect(header.ratio, 'header').toBeGreaterThanOrEqual(WCAG.AAA);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight)).toBe(true);
   await page.screenshot({ path: 'test-results/clock-high-contrast-1920.png' });
 });

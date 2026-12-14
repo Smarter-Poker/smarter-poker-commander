@@ -180,6 +180,9 @@
 .main[data-clock-contrast="high"] .level::after { box-shadow: inset 0 1px 0 #ffffffb3; }
 .main[data-clock-contrast="high"] .blindsFrame h2::before, .main[data-clock-contrast="high"] .blindsFrame h2::after,
 .main[data-clock-contrast="high"] .nextRound > h3::before, .main[data-clock-contrast="high"] .nextRound > h3::after { background: #f4f8fc; }
+/* The TV's own bottom bar (floor status and Powered By) on a High Contrast clock: black field, white words, silver edge. */
+.frame[data-clock-contrast="high"] [data-tv-bottom-bar] { background: #000000 !important; border-top-color: #f4f8fc !important; box-shadow: inset 0 1px 0 #ffffffb3; }
+.frame[data-clock-contrast="high"] :is([data-tv-bottom-bar], [data-tv-bottom-bar] span, [data-tv-bottom-bar] svg) { color: #ffffff; }
 /* Larger Text: lists, strips and bands a step larger; the stat and text tiles grow through the board's own fitter. */
 .main[data-clock-large-text] .payoutRow { font-size: min(2.24em, calc((100cqh / var(--clock-list-rows, 10) - 1.2px) / 1.26)); }
 .main[data-clock-large-text] .compact > span { font-size: 2.05cqw; }
