@@ -23,6 +23,7 @@ import { normalizeSdColor } from '../../../src/lib/commander/sdPaletteRuntime';
 import { nextSeasonReset } from '../../../src/lib/commander/loyaltyAwards';
 import { readMemberPlayRewards } from '../../../src/lib/commander/sisterClubs';
 import { loadPlayerRewardActivity } from '../../../src/lib/commander/playerRewardActivity';
+import { checkRgSuppression, stripRewardsEncouragement, stripLadderEncouragement } from '../../../src/lib/commander/rgSuppression';
 
 const CARD_QR = /^CMD-(\d{1,10})-([A-Za-z0-9]{6,64})$/i;
 const MISS_ENDPOINT = 'public-rewards:fail';
@@ -223,16 +224,22 @@ export default async function handler(req, res) {
     ]);
     if (rewardErr) throw rewardErr;
     const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
+    // Responsible Gaming (Phase 5): a member who may not be encouraged sees
+    // their own tier and points, never a next-tier nudge, promo or bonus prompt.
+    // Fails closed.
+    const rg = await checkRgSuppression(db, { venueId, memberId: member.id });
+    const suppressed = rg.suppressed;
 
     return res.status(200).json({
       success: true,
       data: {
         venue: { id: venueRow.id, name: venueRow.name, city: venueRow.city || '', state: venueRow.state || '' },
         member_first_name: member.first_name || 'Member',
-        rewards: earned || null,
+        rewards: earned ? (suppressed ? stripRewardsEncouragement(earned) : earned) : null,
         activity: activity.items,
         activity_unavailable: activity.unavailable,
-        ladder,
+        ladder: suppressed ? stripLadderEncouragement(ladder) : ladder,
+        encouragement_suppressed: suppressed,
       },
     });
   } catch (error) {

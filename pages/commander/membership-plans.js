@@ -48,6 +48,10 @@ const FloorHostSettings = dynamic(
   () => import('../../src/components/commander/members/FloorHostSettings'),
   { ssr: false },
 );
+const MemberMessagesSettings = dynamic(
+  () => import('../../src/components/commander/members/MemberMessagesSettings'),
+  { ssr: false }
+);
 const MembershipLifecycleAdmin = dynamic(
   () => import('../../src/components/commander/members/MembershipLifecycleAdmin'),
   { ssr: false }
@@ -791,6 +795,11 @@ export default function MembershipPlansPage() {
             <div className="mt-4">
               <FloorHostSettings venueId={venueId} />
             </div>
+          </div>
+        )}
+        {venueId && !loading && !loadError && ['owner', 'manager', 'admin'].includes(String(getStaffSession()?.role || '').toLowerCase()) && (
+          <div className="mb-4">
+            <MemberMessagesSettings venueId={venueId} />
           </div>
         )}
         {!loading && !loadError && paidMembershipsEnabled && (

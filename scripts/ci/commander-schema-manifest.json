@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 141,
+  "tableCount": 142,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -1134,6 +1134,19 @@
       "invited_by_staff_id": "string | null",
       "member_id": "string",
       "token_hash": "string",
+      "venue_id": "number"
+    },
+    "commander_member_message_log": {
+      "attempts": "number",
+      "claimed_at": "string",
+      "created_at": "string",
+      "dedupe_key": "string",
+      "id": "string",
+      "kind": "string",
+      "member_id": "string",
+      "reason": "string | null",
+      "sent_at": "string | null",
+      "status": "string",
       "venue_id": "number"
     },
     "commander_member_prefills": {
@@ -3204,6 +3217,16 @@
       ],
       "sourceMigration": "20261214042317_commander_floor_host_alerts_and_tier_badges.sql"
     },
+    "commander_member_message_claim": {
+      "params": [
+        "p_venue",
+        "p_member",
+        "p_kind",
+        "p_dedupe_key",
+        "p_cooldown_hours"
+      ],
+      "sourceMigration": "20261214052317_commander_member_message_log.sql"
+    },
     "commander_member_play_rewards": {
       "params": [
         "p_member",
@@ -3884,5 +3907,5 @@
       ]
     }
   },
-  "rpcCount": 111
+  "rpcCount": 112
 }

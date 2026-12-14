@@ -120,6 +120,9 @@ export default function PublicVenueRewardsPage() {
   };
 
   const rewards = memberResult?.rewards || null;
+  // A member the Responsible Gaming guard suppresses gets the ladder without
+  // promo, bonus windows or bonus prompts (stripped by the API).
+  const view = memberResult?.encouragement_suppressed && memberResult?.ladder ? memberResult.ladder : ladder;
   const progressGoal = rewards ? Number(rewards.points || 0) + Number(rewards.points_to_next || 0) : 0;
   const progressPct = rewards?.next_tier && progressGoal > 0
     ? Math.max(0, Math.min(100, Math.round((Number(rewards.points || 0) / progressGoal) * 100)))
@@ -180,44 +183,44 @@ export default function PublicVenueRewardsPage() {
             <SatinPanel className="p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-lg font-bold text-white">{ladder.program_name}</h2>
+                  <h2 className="text-lg font-bold text-white">{view.program_name}</h2>
                   <p className="text-xs text-[#BDD0E2]">
-                    {rt(lang, 'pointsPerHour', { n: ladder.points_per_hour })}
-                    {Number(ladder.points_per_tournament || 0) > 0
-                      ? ` · ${rt(lang, 'perTournament', { n: ladder.points_per_tournament })}`
+                    {rt(lang, 'pointsPerHour', { n: view.points_per_hour })}
+                    {Number(view.points_per_tournament || 0) > 0
+                      ? ` · ${rt(lang, 'perTournament', { n: view.points_per_tournament })}`
                       : ''}
-                    {` · ${rt(lang, `cadence_${CADENCES.has(ladder.reset_cadence) ? ladder.reset_cadence : 'lifetime'}`)}`}
+                    {` · ${rt(lang, `cadence_${CADENCES.has(view.reset_cadence) ? view.reset_cadence : 'lifetime'}`)}`}
                   </p>
-                  {ladder.season_reset && (
+                  {view.season_reset && (
                     <p data-testid="season-countdown" className="mt-1 text-sm font-bold text-[#F2F7FF]">
-                      {ladder.season_reset.days_left <= 1 ? rt(lang, 'seasonTomorrow') : rt(lang, 'seasonDays', { n: ladder.season_reset.days_left })}
+                      {view.season_reset.days_left <= 1 ? rt(lang, 'seasonTomorrow') : rt(lang, 'seasonDays', { n: view.season_reset.days_left })}
                     </p>
                   )}
-                  {(ladder.bonus_windows || []).length > 0 && (
+                  {(view.bonus_windows || []).length > 0 && (
                     <ul data-testid="bonus-windows" className="mt-1 space-y-0.5">
-                      {ladder.bonus_windows.map((w, i) => (
+                      {view.bonus_windows.map((w, i) => (
                         <li key={i} className="text-xs font-semibold text-[#F2F7FF]">{describeWindow(w)}</li>
                       ))}
                     </ul>
                   )}
-                  {(ladder.streak_bonus > 0 || ladder.referral_bonus > 0 || ladder.birthday_bonus > 0) && (
+                  {(view.streak_bonus > 0 || view.referral_bonus > 0 || view.birthday_bonus > 0) && (
                     <p className="mt-1 text-xs text-[#BDD0E2]">
-                      {[ladder.streak_bonus > 0 && ladder.streak_days > 0 ? `+${ladder.streak_bonus} For Playing ${ladder.streak_days} Days A Week` : '',
-                        ladder.referral_bonus > 0 ? `+${ladder.referral_bonus} Per Friend Who Joins` : '',
-                        ladder.birthday_bonus > 0 ? `+${ladder.birthday_bonus} Birthday Bonus` : ''].filter(Boolean).join(' · ')}
+                      {[view.streak_bonus > 0 && view.streak_days > 0 ? `+${view.streak_bonus} For Playing ${view.streak_days} Days A Week` : '',
+                        view.referral_bonus > 0 ? `+${view.referral_bonus} Per Friend Who Joins` : '',
+                        view.birthday_bonus > 0 ? `+${view.birthday_bonus} Birthday Bonus` : ''].filter(Boolean).join(' · ')}
                     </p>
                   )}
                 </div>
-                {Number(ladder.promo_multiplier || 1) > 1 && (
+                {Number(view.promo_multiplier || 1) > 1 && (
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1054AE]/25 border border-[#1054AE] text-xs font-bold text-[#F2F7FF]">
                     <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                    {ladder.promo_multiplier}x {ladder.promo_multiplier_label || 'Bonus Active'}
+                    {view.promo_multiplier}x {view.promo_multiplier_label || 'Bonus Active'}
                   </span>
                 )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {(ladder.tiers || []).map((t, idx) => (
+                {(view.tiers || []).map((t, idx) => (
                   <div
                     key={t.tier || idx}
                     className="rounded-xl bg-[#071420] border border-[#35506B] p-3.5 space-y-1.5"
@@ -301,7 +304,7 @@ export default function PublicVenueRewardsPage() {
                     </span>
                   </div>
 
-                  {rewards.next_tier_label ? (
+                  {rewards.encouragement_suppressed ? null : rewards.next_tier_label ? (
                     <div className="space-y-1.5">
                       <div className="flex justify-between text-xs text-[#BDD0E2]">
                         <span>{rt(lang, 'progressTo', { tier: rewards.next_tier_label })}</span>

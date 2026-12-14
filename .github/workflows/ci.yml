@@ -323,6 +323,7 @@ jobs:
           bash scripts/ci/test-reward-staff-tools.sh
           bash scripts/ci/test-floor-host-alerts.sh
           bash scripts/ci/test-reward-kiosk-vouchers.sh
+          bash scripts/ci/test-member-messages.sh
           bash scripts/ci/test-comps-and-promotions.sh
           node scripts/ci/test-tournament-schedule.mjs
           node scripts/qualification/card-time-receipts.mjs

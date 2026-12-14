@@ -38,6 +38,7 @@ import {
 } from '../../../src/lib/commander/memberQrLookup';
 import { readMemberPlayRewards } from '../../../src/lib/commander/sisterClubs';
 import { syncTierAndAlert } from '../../../src/lib/commander/hostAlerts';
+import { checkRgSuppression, stripRewardsEncouragement } from '../../../src/lib/commander/rgSuppression';
 
 let _supabase = null;
 function getSupabase() {
@@ -559,6 +560,10 @@ export default async function handler(req, res) {
               promo_multiplier_label: earned.promo_multiplier_label || '',
               ...(recentTierUp ? { recent_tier_up: recentTierUp } : {}),
             };
+            // Responsible Gaming (Phase 5): no next-tier nudge, promo banner or
+            // tier-up celebration for a member who may not be encouraged. Fails closed.
+            const rg = await checkRgSuppression(getSupabase(), { venueId: member.venue_id, memberId: member.id, member });
+            if (rg.suppressed) data.play_rewards = stripRewardsEncouragement(data.play_rewards);
           }
         }
       } catch { /* non-fatal: check-in works without rewards summary */ }

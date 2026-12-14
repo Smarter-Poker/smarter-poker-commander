@@ -19,6 +19,7 @@ import {
   computeMonthlyHoursFromSessions,
   computeMemberMilestoneProgress,
 } from '../../../src/lib/commander/playerMilestones';
+import { checkRgSuppression, stripRewardsEncouragement } from '../../../src/lib/commander/rgSuppression';
 
 let _supabase = null;
 function getSupabase() {
@@ -257,7 +258,10 @@ export default async function handler(req, res) {
             if (!earned || earned.configured !== true || earned.enabled !== true) {
               return [String(m.venue_id), null];
             }
-            return [String(m.venue_id), earned];
+            // Responsible Gaming (Phase 5): no next-tier nudge or promo for a
+            // member who may not be encouraged. Fails closed.
+            const rg = await checkRgSuppression(supabase, { venueId: Number(m.venue_id), memberId: m.id });
+            return [String(m.venue_id), rg.suppressed ? stripRewardsEncouragement(earned) : earned];
           } catch {
             return [String(m.venue_id), null];
           }
