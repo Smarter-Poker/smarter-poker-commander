@@ -6,7 +6,7 @@
  * Verifies the HMAC-SHA256 verification token via constant-time comparison,
  * queries the authoritative live database record (commander_high_hands,
  * commander_promotion_awards, commander_member_comp_log, commander_promotions,
- * or commander_jackpot_ledger) and hash-chained commander_audit_logs, and returns
+ * commander_jackpot_ledger or commander_reward_redemptions) and hash-chained commander_audit_logs, and returns
  * authenticity status without exposing sensitive PII (last name masked to
  * initial via publicAlias).
  *
@@ -200,6 +200,46 @@ async function lookupAuthoritativeRecord(supabase, { k, id, v }) {
       recipientMasked: awardRow.player_name ? publicAlias(awardRow.player_name) : null,
       receiptLabel: awardRow.prize_description || 'Promotional Drawing Payout',
       issuedAt: awardRow.paid_at || awardRow.created_at || null,
+    };
+  }
+
+  if (k === 'perk') {
+    // Rewards store voucher (kiosk or desk). `a` carries the points cost.
+    // Single use: once the desk honours it (fulfilled_at) it reads as used.
+    const { data, error } = await supabase
+      .from('commander_reward_redemptions')
+      .select('id, venue_id, member_id, item_name, cost_points, voided_at, fulfilled_at, created_at')
+      .eq('id', id)
+      .eq('venue_id', v)
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) return null;
+    let recipientMasked = null;
+    if (data.member_id) {
+      const { data: memberRow, error: memberErr } = await supabase
+        .from('commander_members')
+        .select('first_name, last_name')
+        .eq('id', data.member_id)
+        .eq('venue_id', v)
+        .maybeSingle();
+      if (!memberErr && memberRow) {
+        const fullName = [memberRow.first_name, memberRow.last_name].filter(Boolean).join(' ').trim();
+        if (fullName) recipientMasked = publicAlias(fullName);
+      }
+    }
+    const voided = Boolean(data.voided_at);
+    const used = !voided && Boolean(data.fulfilled_at);
+    return {
+      found: true,
+      status: voided ? 'voided' : used ? 'used' : 'issued',
+      voided,
+      used,
+      usedAt: data.fulfilled_at || null,
+      amountCents: Math.max(0, Math.round(Number(data.cost_points) || 0)),
+      points: Math.max(0, Math.round(Number(data.cost_points) || 0)),
+      recipientMasked,
+      receiptLabel: data.item_name ? `Rewards Store: ${data.item_name}` : 'Rewards Store Voucher',
+      issuedAt: data.created_at || null,
     };
   }
 
@@ -487,7 +527,7 @@ export default async function handler(req, res) {
     }
 
     const amountMismatch = record.amountCents !== a;
-    const authentic = Boolean(record.found && !record.voided && !amountMismatch);
+    const authentic = Boolean(record.found && !record.voided && !record.used && !amountMismatch);
     // The signed venue ID, rather than the viewer's active club, owns a verified reprint.
     let venueLogoUrl = null;
     if (authentic) {
@@ -522,6 +562,14 @@ export default async function handler(req, res) {
         audit_chained: Boolean(auditChainSeq !== null || auditHashPrefix),
         audit_hash_prefix: auditHashPrefix,
         verified_at: verifiedAt,
+        ...(k === 'perk' ? {
+          amount_unit: 'points',
+          points: record.points,
+          single_use: true,
+          used: Boolean(record.used),
+          used_at: record.usedAt,
+          redemption_id: id,
+        } : {}),
       },
     });
   } catch (err) {

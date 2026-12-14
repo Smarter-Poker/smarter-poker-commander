@@ -5,7 +5,10 @@
  *   v1.<payload_b64url>.<sig_b64url>
  *
  * Payload schema:
- *   { k: 'hh' | 'award' | 'comp' | 'drawing' | 'jackpot', id: string, v: number | string, a: number }
+ *   { k: 'hh' | 'award' | 'comp' | 'drawing' | 'jackpot' | 'perk', id: string, v: number | string, a: number }
+ *
+ * For 'perk' (a rewards store voucher, commander_reward_redemptions) `a` is the
+ * points cost, not cents.
  *
  * The HMAC signing key is derived from the server's staff-session secret via
  * `deriveSessionSubkey('receipt-verification-v1')` (never hardcoded, never
@@ -17,7 +20,7 @@ import { deriveSessionSubkey } from './auth';
 
 export const RECEIPT_TOKEN_VERSION = 'v1';
 export const RECEIPT_SUBKEY_LABEL = 'receipt-verification-v1';
-export const RECEIPT_KINDS = Object.freeze(['hh', 'award', 'comp', 'drawing', 'jackpot']);
+export const RECEIPT_KINDS = Object.freeze(['hh', 'award', 'comp', 'drawing', 'jackpot', 'perk']);
 export const VERIFY_RECEIPT_PATH = '/commander/verify-receipt';
 export const DEFAULT_COMMANDER_PUBLIC_ORIGIN = 'https://commander.smarter.poker';
 
@@ -46,6 +49,9 @@ const KIND_ALIASES = Object.freeze({
   jackpot_pool: 'jackpot',
   jackpot_payout: 'jackpot',
   jackpot_ledger: 'jackpot',
+  perk: 'perk',
+  perk_voucher: 'perk',
+  reward_store: 'perk',
 });
 
 /** Normalize a receipt kind alias into the canonical short token code, or null. */

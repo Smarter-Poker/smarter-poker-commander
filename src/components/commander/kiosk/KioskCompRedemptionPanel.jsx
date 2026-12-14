@@ -16,6 +16,7 @@ import { apiData, asArray, asNumber } from '../../../lib/commander/apiShape';
 import { cashTimeMinutes } from '../../../lib/commander/compRules';
 import { parseCardPayload } from '../../../lib/commander/nfcReader';
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
+import { rt } from '../../../lib/commander/playerRewardsI18n';
 import styles from './KioskCompRedemptionPanel.module.css';
 
 const DEFAULT_MENU = [
@@ -60,6 +61,8 @@ export default function KioskCompRedemptionPanel({
   venueName = '',
   venueLogoUrl = '',
   scannedCode = null,
+  onOpenRewards,
+  lang = 'en',
   onBack,
   onStartCamera, cameraActive, cameraError, videoRef, onStopCamera,
 }) {
@@ -364,6 +367,11 @@ export default function KioskCompRedemptionPanel({
   return (
     <SatinPanel className={styles.panel} data-testid="kiosk-comp-panel">
       <h2 className="reference-title points-companion">Redeem Points</h2>
+      {onOpenRewards && !member && (
+        <SatinButton variant="secondary" size="lg" className="w-full" data-testid="kiosk-open-my-rewards" onClick={onOpenRewards}>
+          {rt(lang, 'myRewards')}: {rt(lang, 'myRewardsDetail')}
+        </SatinButton>
+      )}
 
       {(error || cameraError) && <p role="alert" className="kiosk-message">{error || cameraError}</p>}
 

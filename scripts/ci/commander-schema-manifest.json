@@ -1565,18 +1565,21 @@
       "floor_tier": "string | null",
       "id": "string",
       "member_id": "string",
+      "operation_id": "string | null",
       "points_delta": "number",
       "reason": "string",
       "source": "string",
-      "venue_id": "number",
-      "operation_id": "string | null"
+      "venue_id": "number"
     },
     "commander_reward_redemptions": {
       "cadence_bucket": "string",
+      "channel": "string",
       "cost_points": "number",
       "created_at": "string",
       "created_by": "string",
       "created_by_name": "string",
+      "fulfilled_at": "string | null",
+      "fulfilled_by": "string | null",
       "id": "string",
       "item_id": "string",
       "item_name": "string",
@@ -2199,7 +2202,12 @@
       "created_at": "string"
     },
     "commander_venue_reward_rules": {
+      "birthday_bonus": "number",
+      "changed_by_name": "string",
+      "changed_by_staff_id": "string | null",
+      "changed_via": "string",
       "enabled": "boolean",
+      "game_multipliers": "Json",
       "gold_color": "string",
       "gold_comp_multiplier": "number",
       "gold_label": "string",
@@ -2220,14 +2228,19 @@
       "program_name": "string",
       "promo_multiplier": "number",
       "promo_multiplier_label": "string",
+      "promo_schedule": "Json",
       "publish_on_public_page": "boolean",
+      "referral_bonus": "number",
       "reset_cadence": "string",
+      "restored_from": "string | null",
       "revision": "string",
       "standard_color": "string",
       "standard_label": "string",
       "standard_perk": "string",
+      "store_enabled": "boolean",
+      "streak_bonus": "number",
+      "streak_days": "number",
       "template_key": "string | null",
-      "tier_count": "number",
       "tier5_color": "string",
       "tier5_comp_multiplier": "number",
       "tier5_label": "string",
@@ -2235,6 +2248,7 @@
       "tier5_points": "number",
       "tier5_priority_waitlist": "boolean",
       "tier5_seat_discount_pct": "number",
+      "tier_count": "number",
       "venue_id": "number",
       "vip_color": "string",
       "vip_comp_multiplier": "number",
@@ -2242,18 +2256,7 @@
       "vip_perk": "string",
       "vip_points": "number",
       "vip_priority_waitlist": "boolean",
-      "vip_seat_discount_pct": "number",
-      "promo_schedule": "Json",
-      "game_multipliers": "Json",
-      "streak_days": "number",
-      "streak_bonus": "number",
-      "referral_bonus": "number",
-      "birthday_bonus": "number",
-      "store_enabled": "boolean",
-      "changed_by_staff_id": "string | null",
-      "changed_by_name": "string",
-      "changed_via": "string",
-      "restored_from": "string | null"
+      "vip_seat_discount_pct": "number"
     },
     "commander_venue_settings": {
       "auto_comp_rate": "number | null",
@@ -3384,6 +3387,17 @@
       ],
       "sourceMigration": "20261214044512_commander_reward_staff_tools.sql"
     },
+    "commander_reward_kiosk_redeem": {
+      "params": [
+        "p_venue",
+        "p_member",
+        "p_item",
+        "p_actor",
+        "p_operation",
+        "p_cooldown_minutes"
+      ],
+      "sourceMigration": "20261214042730_commander_reward_kiosk_vouchers.sql"
+    },
     "commander_reward_redeem": {
       "params": [
         "p_venue",
@@ -3418,6 +3432,14 @@
         "p_member"
       ],
       "sourceMigration": "20261214040446_commander_reward_loyalty_mechanics.sql"
+    },
+    "commander_reward_voucher_honor": {
+      "params": [
+        "p_venue",
+        "p_redemption",
+        "p_actor"
+      ],
+      "sourceMigration": "20261214042730_commander_reward_kiosk_vouchers.sql"
     },
     "commander_seat_waitlist_atomic": {
       "params": [
@@ -3862,5 +3884,5 @@
       ]
     }
   },
-  "rpcCount": 109
+  "rpcCount": 111
 }
