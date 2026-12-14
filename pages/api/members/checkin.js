@@ -6,6 +6,8 @@
  */
 import { recordMemberVisit } from '../../../src/lib/commander/recordMemberVisit';
 import { checkBirthday } from '../../../src/lib/commander/loyaltyAwards';
+import { readMemberPlayRewards } from '../../../src/lib/commander/sisterClubs';
+import { raiseHostAlert, syncTierAndAlert } from '../../../src/lib/commander/hostAlerts';
 import { isPendingKioskMembership } from '../../../src/lib/commander/kioskMembership';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
@@ -190,6 +192,19 @@ export default async function handler(req, res) {
         console.warn('[members/checkin] milestone/winback evaluation warning:', rewardErr?.message || rewardErr);
       }
 
+      // VIP arrival / tier-up host alert for Floor, Brush and Host staff (never blocks the check-in).
+      let hostAlert = null;
+      try {
+        const { data: earned } = await readMemberPlayRewards(getSupabase(), member.venue_id, member_id, { userId: currentMember.user_id || null });
+        if (earned && typeof earned === 'object' && earned.enabled === true) {
+          const who = { ...member, id: member_id, first_name: currentMember.first_name, last_name: currentMember.last_name };
+          await syncTierAndAlert(getSupabase(), { venueId: member.venue_id, memberId: member_id, earned, member: who });
+          hostAlert = await raiseHostAlert(getSupabase(), { venueId: member.venue_id, member: who, earned, kind: 'arrival' });
+        }
+      } catch (hostErr) {
+        console.warn('[members/checkin] host alert warning:', hostErr?.message || hostErr);
+      }
+
       const memberName = [member.first_name, member.last_name].filter(Boolean).join(' ') || 'Member';
       const birthday = member.date_of_birth ? await checkBirthday(getSupabase(), member.venue_id, member_id) : null;
 
@@ -204,6 +219,7 @@ export default async function handler(req, res) {
           winback_redeemed: winbackRedeemed,
           birthday_week: Boolean(birthday?.birthday_week),
           birthday_bonus_awarded: birthday?.awarded ? Number(birthday.points || 0) : 0,
+          host_alerted: Boolean(hostAlert),
         },
       });
     } catch (err) {

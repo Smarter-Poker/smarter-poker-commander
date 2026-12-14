@@ -20,6 +20,7 @@ import Head from 'next/head';
 import { Lock, Trophy, Users, UtensilsCrossed, CheckCircle2, Loader2, Printer, Bell, AlertTriangle, Hand, QrCode, Wifi, WifiOff } from 'lucide-react';
 import { getVenueId, getStaffSession, getToken } from '../../../src/lib/commander/clientAuth';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
+import EarnedTierBadge from '../../../src/components/commander/shared/EarnedTierBadge';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow from '../../../src/hooks/useClientNow';
 import SeatPortrait from '../../../src/components/commander/tablets/SeatPortrait';
@@ -2471,6 +2472,11 @@ export default function TabletDisplay() {
                                                 }}>
                                                     {isOccupied ? fullName : incomingHold ? (incomingHold.player_name || 'Incoming Player') : copy.open}
                                                 </div>
+                                                {isOccupied && seat.player?.earned_tier && (
+                                                    <div style={{ display: 'flex', justifyContent: 'center', marginTop: 2 }}>
+                                                        <EarnedTierBadge badge={seat.player.earned_tier} fontSize={sp(10, 7)} maxWidth={sp(120, 40)} />
+                                                    </div>
+                                                )}
                                                 {incomingHold && (
                                                     <div style={{ display: 'flex', flexDirection: 'column', gap: 3, marginTop: 2 }}>
                                                         <span style={{

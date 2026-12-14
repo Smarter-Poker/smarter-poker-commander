@@ -23,6 +23,8 @@ import {
 } from '../../../../../src/lib/commander/compRateEarning';
 import { resolveEffectiveMemberPerks } from '../../../../../src/lib/commander/rewardTierEvents';
 import { awardSessionBonus } from '../../../../../src/lib/commander/loyaltyAwards';
+import { readMemberPlayRewards } from '../../../../../src/lib/commander/sisterClubs';
+import { syncTierAndAlert } from '../../../../../src/lib/commander/hostAlerts';
 
 let _supabase = null;
 function getSupabase() {
@@ -351,6 +353,19 @@ export default async function handler(req, res) {
       }
 
       const rewardBonus = session.member_id ? await awardSessionBonus(getSupabase(), session.venue_id, id) : null;
+
+      // A tier crossed by this session is recorded now (not on the next profile
+      // view) so the tier-up host alert reaches the floor while the player is here.
+      if (session.member_id) {
+        try {
+          const { data: earned } = await readMemberPlayRewards(getSupabase(), session.venue_id, session.member_id);
+          if (earned && typeof earned === 'object' && earned.enabled === true) {
+            await syncTierAndAlert(getSupabase(), { venueId: session.venue_id, memberId: session.member_id, earned });
+          }
+        } catch (tierErr) {
+          console.warn('[sessions/stop] tier milestone warning:', tierErr?.message || tierErr);
+        }
+      }
 
       return res.status(200).json({
         success: true,

@@ -9,7 +9,8 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { DEFAULT_REWARD_RULES, parseRewardRules } from '../../../src/lib/commander/venueRewards';
-import { syncMemberTierMilestone } from '../../../src/lib/commander/rewardTierEvents';
+import { readMemberPlayRewards } from '../../../src/lib/commander/sisterClubs';
+import { syncTierAndAlert } from '../../../src/lib/commander/hostAlerts';
 
 const RULES_TABLE = 'commander_venue_reward_rules';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -68,12 +69,12 @@ export default async function handler(req, res) {
       if (typeof member_id !== 'string' || !UUID.test(member_id)) {
         return res.status(400).json({ success: false, error: 'A Valid Member ID Is Required' });
       }
-      const { data, error } = await db.rpc('commander_member_play_rewards', { p_venue: Number(venue_id), p_member: member_id });
+      const { data, error } = await readMemberPlayRewards(db, Number(venue_id), member_id);
       if (error) throw error;
       if (!data) return res.status(404).json({ success: false, error: 'Member Not Found At This Venue' });
 
       // Non-blocking: sync deduplicated tier-up milestone and recent adjustments.
-      const recentTierUp = await syncMemberTierMilestone(db, {
+      const recentTierUp = await syncTierAndAlert(db, {
         venueId: Number(venue_id),
         memberId: member_id,
         earned: data,

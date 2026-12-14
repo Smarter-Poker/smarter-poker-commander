@@ -12,7 +12,8 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { ALL_REWARD_TIERS } from '../../../src/lib/commander/venueRewards';
-import { syncMemberTierMilestone } from '../../../src/lib/commander/rewardTierEvents';
+import { readMemberPlayRewards } from '../../../src/lib/commander/sisterClubs';
+import { syncTierAndAlert } from '../../../src/lib/commander/hostAlerts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_SOURCES = new Set(['manager_bonus', 'status_match', 'promo_bonus', 'correction']);
@@ -172,15 +173,12 @@ export default async function handler(req, res) {
     if (insErr || !inserted) throw insErr || new Error('Insert returned no row');
 
     // Recompute live play rewards & record milestone if upgraded.
-    const { data: updatedRewards, error: rewErr } = await db.rpc('commander_member_play_rewards', {
-      p_venue: venueId,
-      p_member: memberId,
-    });
+    const { data: updatedRewards, error: rewErr } = await readMemberPlayRewards(db, venueId, memberId);
     if (rewErr) {
       console.warn('[reward-adjustments] recompute warning:', rewErr.message || rewErr);
     }
     const recentTierUp = updatedRewards
-      ? await syncMemberTierMilestone(db, { venueId, memberId, earned: updatedRewards })
+      ? await syncTierAndAlert(db, { venueId, memberId, earned: updatedRewards, member })
       : null;
 
     const memberFullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';

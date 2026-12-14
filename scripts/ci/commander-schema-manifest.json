@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 139,
+  "tableCount": 140,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -883,6 +883,22 @@
       "seat_number": "number | null",
       "updated_at": "string | null",
       "user_id": "string"
+    },
+    "commander_host_alerts": {
+      "acknowledged_at": "string | null",
+      "acknowledged_by": "string | null",
+      "business_date": "string",
+      "created_at": "string",
+      "id": "string",
+      "kind": "string",
+      "member_id": "string",
+      "member_name": "string",
+      "perks": "Json",
+      "sister_venue_id": "number | null",
+      "tier": "string",
+      "tier_color": "string | null",
+      "tier_label": "string",
+      "venue_id": "number"
     },
     "commander_incidents": {
       "action_taken": "string | null",
@@ -3159,6 +3175,13 @@
       ],
       "sourceMigration": "20261213092100_commander_member_cashier_history.sql"
     },
+    "commander_member_earned_tiers": {
+      "params": [
+        "p_venue",
+        "p_members"
+      ],
+      "sourceMigration": "20261214042317_commander_floor_host_alerts_and_tier_badges.sql"
+    },
     "commander_member_play_rewards": {
       "params": [
         "p_member",
@@ -3785,5 +3808,5 @@
       ]
     }
   },
-  "rpcCount": 104
+  "rpcCount": 105
 }
