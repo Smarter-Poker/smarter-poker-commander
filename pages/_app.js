@@ -104,6 +104,7 @@ const STAFF_LANGUAGE_EXCLUDED_ROUTES = new Set([
   '/commander/check-in/[code]',
   '/commander/waitlist/status/[id]',
   '/commander/tournaments/[id]/public',
+  '/commander/tournaments/[id]/phone',
   '/commander/tournaments/[id]/clock-display',
   '/commander/tournaments/[id]/seating-display',
   '/commander/tournaments/[id]/structure-display',
@@ -158,6 +159,7 @@ const PUBLIC_SCREEN_ROUTES = new Set([
   '/commander/tablet/[tableNumber]',
   '/commander/dealer/[tableNumber]',
   '/commander/tournaments/[id]/public',
+  '/commander/tournaments/[id]/phone',
   // Paper output: the league poster prints without the app header. Its data
   // still comes from staff-only routes.
   '/commander/leagues/print',

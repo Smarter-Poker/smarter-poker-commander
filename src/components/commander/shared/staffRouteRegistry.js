@@ -76,6 +76,7 @@ export const EXCLUDED_ROUTES = {
   '/commander/displays/waitlist': 'Room TV Wall Display, Not A Staff Page',
   '/commander/tournaments/[id]/clock-display': 'Tournament Clock TV Display',
   '/commander/tournaments/[id]/public': 'Public Tournament Page',
+  '/commander/tournaments/[id]/phone': 'Player Phone View Of The Tournament Clock, Opened From The Clock QR',
   '/commander/tournaments/[id]/seating-display': 'Tournament Seating TV Display',
   '/commander/tournaments/[id]/structure-display': 'Tournament Structure TV Display',
 };
