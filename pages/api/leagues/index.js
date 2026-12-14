@@ -10,7 +10,8 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
-import { sanitizeScoringSystemInput } from '../../../src/lib/commander/leagueConfig';
+import { sanitizeScoringSystemInput, rulesOnly } from '../../../src/lib/commander/leagueConfig';
+import { VALID_LEAGUE_STATUSES } from '../../../src/lib/commander/leagueOps';
 
 let _supabase = null;
 function getSupabase() {
@@ -249,7 +250,13 @@ async function createLeague(req, res, staff) {
     // Use verified staff user_id when present (works on PIN-only terminals without calling getUser).
     const organizerId = (staff && typeof staff === 'object') ? (staff.user_id || null) : null;
 
-    const cleanScoring = sanitizeScoringSystemInput(scoring_system);
+    // A new league (including a Duplicate of an old one) starts with the rules
+    // only: no inherited merges, moves, cancelled weeks or lock.
+    const cleanScoring = rulesOnly(scoring_system);
+    const createStatus = status === undefined || status === null || status === '' ? 'active' : String(status);
+    if (!VALID_LEAGUE_STATUSES.includes(createStatus)) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid League Status' } });
+    }
 
     const { data: league, error } = await getSupabase()
       .from('commander_leagues')
@@ -264,7 +271,7 @@ async function createLeague(req, res, staff) {
         season_end: season_end || null,
         prize_pool: parsedPrizePool,
         venues: venueList,
-        status: status || 'active'
+        status: createStatus
       })
       .select()
       .maybeSingle();

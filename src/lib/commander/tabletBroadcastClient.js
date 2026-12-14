@@ -117,9 +117,9 @@ export function matchesFleetPowerPayload(payload, tableNumber) {
   if (!payload || typeof payload !== 'object') return false;
   const hasLocalTable = tableNumber !== null && tableNumber !== undefined && String(tableNumber).trim() !== '';
   const targetTable = hasLocalTable ? Number(tableNumber) : NaN;
-  if (Array.isArray(payload.table_numbers) && payload.table_numbers.length > 0) {
-    if (!Number.isFinite(targetTable)) return false;
-    return payload.table_numbers.map(Number).includes(targetTable);
+  if (payload.table_numbers != null) {
+    if (!Array.isArray(payload.table_numbers) || !Number.isInteger(targetTable) || targetTable < 1) return false;
+    return payload.table_numbers.some(n => (typeof n === 'number' || typeof n === 'string') && Number(n) === targetTable);
   }
   const hasEventTable = payload.table_number !== null && payload.table_number !== undefined && String(payload.table_number).trim() !== '';
   if (hasEventTable) {

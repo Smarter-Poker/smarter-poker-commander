@@ -11,10 +11,10 @@
  * and answered anyone, for any room named in the query string, with full
  * player names, member ids, member numbers and dealer employee ids, and it
  * registered a display row for that room on the way.
- *   - paired device (x-device-credential, src/lib/commander/deviceCredential.js)
+ *   - paired table tablet (x-device-credential, src/lib/commander/deviceCredential.js)
  *     or signed-in staff (x-staff-session): the room and table come from the
  *     credential; full table view; the tablet's heartbeat row is written.
- *   - nobody: the minimized view only ("First L." names, no ids, no tier),
+ *   - public, lobby kiosk or TV: the minimized view only ("First L." names, no ids, no tier),
  *     and NOTHING is written. An unpaired tablet keeps running on that view
  *     until a staff member pairs it.
  * No response carries member_number, dealer employee id or skill rating;
@@ -343,10 +343,11 @@ export function resolveTablePing(deskCustomization, tableNum, pairingId = null) 
     return ts || null;
 }
 
-async function lookupReassignedTableBestEffort(supabase, rawToken) {
+async function lookupReassignedTableBestEffort(supabase, rawToken, reason) {
+    if (reason !== 'device' && reason !== 'table') return null;
     if (!rawToken || typeof rawToken !== 'string') return null;
     const parsed = parseDeviceCredential(rawToken);
-    if (!parsed?.credential) return null;
+    if (parsed?.credential?.kind !== 'tablet') return null;
     const { venue_id: credVenueId, pairing_id: pairingId, table_number: credTable } = parsed.credential;
     try {
         const { data, error } = await supabase
@@ -361,10 +362,11 @@ async function lookupReassignedTableBestEffort(supabase, rawToken) {
         const match = data.find((row) => {
             const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : null;
             if (!meta) return false;
-            if (pairingId && meta.revoked_device_id && String(meta.revoked_device_id) === String(pairingId)) {
-                return true;
-            }
-            return credTable !== null && Number(meta.from_table) === Number(credTable);
+            // A table can have several independent pairings. Only table-wide
+            // reassignments may fall back to matching the source table.
+            if (reason === 'device') return meta.revoked_device_id === pairingId;
+            return !meta.revoked_device_id && Number(meta.from_table) === Number(credTable)
+                && Date.parse(row.created_at) >= parsed.credential.issued_at;
         });
         const dest = Number(match?.metadata?.to_table);
         return Number.isInteger(dest) && dest > 0 ? dest : null;
@@ -402,7 +404,7 @@ export default async function handler(req, res) {
           if (isRevoked) {
               const rawHeader = req.headers?.[DEVICE_CREDENTIAL_HEADER];
               const rawToken = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
-              const reassignedToTable = await lookupReassignedTableBestEffort(getSupabase(), rawToken);
+              const reassignedToTable = await lookupReassignedTableBestEffort(getSupabase(), rawToken, caller.revokeReason);
               return res.status(caller.error.status).json({
                   success: false,
                   code: 'device_revoked',
@@ -416,9 +418,12 @@ export default async function handler(req, res) {
           }
           return res.status(caller.error.status).json({ success: false, error: caller.error });
       }
-      const view = caller.kind === 'staff' ? VIEW_STAFF : caller.kind === 'device' ? VIEW_DEVICE : VIEW_PUBLIC;
+      // Venue-bound lobby and TV credentials may only read the minimized
+      // roster. They never become table credentials by supplying a table number.
+      const view = caller.kind === 'staff' ? VIEW_STAFF
+          : caller.kind === 'device' && caller.device.kind === 'tablet' ? VIEW_DEVICE : VIEW_PUBLIC;
       const trusted = view !== VIEW_PUBLIC;
-      if (trusted) {
+      if (caller.kind === 'staff' || caller.kind === 'device') {
           // The room is the credential's room. A request naming another room
           // is refused, never answered from the query string.
           if (venue_id !== undefined && venue_id !== null && venue_id !== ''
@@ -612,7 +617,7 @@ export default async function handler(req, res) {
                       .eq('venue_id', resolvedVenueId)
                       .maybeSingle()
                   : Promise.resolve(noRows),
-              withVenue(
+              isTournamentTable ? Promise.resolve(noRows) : withVenue(
                   getSupabase()
                       .from('commander_table_sessions')
                       .select(SESSION_COLUMNS)
@@ -776,13 +781,34 @@ export default async function handler(req, res) {
           if (venueSettings?.venue_type) venueType = venueSettings.venue_type;
 
           // 2. Active player sessions + live prepaid card balances for seated members
-          const sessions = sessionsRes.data || [];
-          if (sessionsRes.error) {
-              console.warn('Sessions query failed, continuing with empty:', sessionsRes.error.message);
+          // Seat occupancy is authoritative. A failed read must not look like
+          // an empty table to tablets replacing their last confirmed roster.
+          const unavailable = (err) => {
+              console.warn('[tablet-data] Roster lookup failed:', err?.message || 'Invalid roster');
+              return res.status(503).json({
+                  success: false,
+                  error: { code: 'TABLE_ROSTER_UNAVAILABLE', message: 'Failed To Load Table Data' },
+              });
+          };
+          const roster = isTournamentTable ? tournamentEntriesRes : sessionsRes;
+          const requestedRoster = isTournamentTable ? hasLinkedTournament : Boolean(resolvedVenueId);
+          if (roster.error || (requestedRoster && !Array.isArray(roster.data))) {
+              return unavailable(roster.error);
           }
 
+          const sessions = sessionsRes.data || [];
+          let seatOnlyPlayers = [];
+          if (!isTournamentTable && resolvedVenueId) {
+              const held = await fetchSeatOnlyPlayers(getSupabase(), {
+                  venueId: resolvedVenueId,
+                  tableNumber: tableNum,
+                  sessionPlayers: sessions,
+              });
+              if (held.error) return unavailable(held.error);
+              seatOnlyPlayers = held.players;
+          }
           const sessionMemberIds = [...new Set(
-              (sessions || []).map((s) => s?.member_id).filter(Boolean)
+              [...sessions, ...seatOnlyPlayers].map((s) => s?.member_id).filter(Boolean)
           )];
           const memberBalanceMap = new Map();
           const expiredMemberships = new Set();
@@ -810,7 +836,7 @@ export default async function handler(req, res) {
               }
           }
 
-          const isTableScopedCaller = caller.kind === 'staff' || (caller.kind === 'device' && caller.device.kind === 'tablet');
+          const isTableScopedCaller = trusted;
           const avatars = isTableScopedCaller ? await tableProfileAvatars(getSupabase(), isTournamentTable
               ? (tournamentEntriesRes.data || []).map(entry => entry.player_id)
               : [...linkedProfiles.values()]) : new Map();
@@ -969,10 +995,6 @@ export default async function handler(req, res) {
           // (never fall back to stale cash sessions when a tournament table is empty).
           let tournamentPlayers = [];
           if (hasLinkedTournament) {
-              if (tournamentEntriesRes.error) {
-                  console.warn('[tablet-data] Tournament entries lookup failed:',
-                      tournamentEntriesRes.error.message);
-              }
               tournamentPlayers = (tournamentEntriesRes.data || []).map(e => {
                   const meta = e?.metadata && typeof e.metadata === 'object' ? e.metadata : {};
                   const incoming = meta.incoming_move && typeof meta.incoming_move === 'object' ? meta.incoming_move : null;
@@ -1154,26 +1176,19 @@ export default async function handler(req, res) {
               }
           }
 
-          // 2c. Cash tables: players seated from the waitlist or the floor map
-          // hold a seat without a time-billing session. The tablet used to list
-          // session players only, so a full table read "0/9, every seat Open"
-          // on the dealer and player tablets (found 2026-12-06).
-          let seatOnlyPlayers = [];
-          if (!isTournamentTable && resolvedVenueId) {
-              const held = await fetchSeatOnlyPlayers(getSupabase(), {
-                  venueId: resolvedVenueId,
-                  tableNumber: tableNum,
-                  sessionPlayers: playersWithTime,
-              });
-              if (held.error) console.warn('[tablet-data] Table seats lookup failed:', held.error.message);
-              seatOnlyPlayers = held.players;
-          }
+          // Include waitlist and floor seats in the same portrait lookup as
+          // timed sessions, without giving these seats a billing clock.
+          const untimed = seatOnlyPlayers.map((seat) => ({
+              ...seat,
+              avatar_url: avatars.get(linkedProfiles.get(seat.member_id)),
+              ...(isTableScopedCaller ? { membership_expired: expiredMemberships.has(seat.member_id) } : {}),
+          }));
 
           // Tournament tables NEVER fall back to cash sessions (prevents stale cash
           // sessions from leaking onto an empty tournament table).
           const allPlayers = isTournamentTable
               ? tournamentPlayers
-              : [...playersWithTime, ...seatOnlyPlayers].sort((a, b) => (a.seat_number || 0) - (b.seat_number || 0));
+              : [...playersWithTime, ...untimed].sort((a, b) => (a.seat_number || 0) - (b.seat_number || 0));
 
           // 2d. Next upcoming tournament ONLY when this table is available (idle, 0 players)
           let nextTournament = null;

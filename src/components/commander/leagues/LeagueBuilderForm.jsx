@@ -28,6 +28,7 @@ import {
   calculateEventPoints,
   computeChampionshipStack,
 } from '../../../lib/commander/leagueConfig';
+import { ordinal, payoutLadderError, payoutPctTotal } from '../../../lib/commander/seasonUi';
 
 const EDITOR_SECTIONS = [
   { id: 'basics', label: 'Basics & Schedule', icon: Trophy },
@@ -110,7 +111,7 @@ export default function LeagueBuilderForm({
     updateCfg({
       payout_structure: [
         ...cfg.payout_structure,
-        { place: nextPlace, pct: 0, label: `${nextPlace}th Place` },
+        { place: nextPlace, pct: 0, label: `${ordinal(nextPlace)} Place` },
       ],
     });
   };
@@ -123,10 +124,9 @@ export default function LeagueBuilderForm({
     updateCfg({ payout_structure: next });
   };
 
-  const payoutPctSum = useMemo(
-    () => cfg.payout_structure.reduce((sum, r) => sum + (Number(r.pct) || 0), 0),
-    [cfg.payout_structure]
-  );
+  const payoutPctSum = useMemo(() => payoutPctTotal(cfg.payout_structure), [cfg.payout_structure]);
+  // A ladder over 100% pays out more than the pool: saving is blocked.
+  const payoutError = useMemo(() => payoutLadderError(cfg.payout_structure), [cfg.payout_structure]);
 
   const previewRows = useMemo(() => {
     const field = Math.max(2, Number(simField) || 24);
@@ -822,6 +822,7 @@ export default function LeagueBuilderForm({
                 <p className="text-[11px] text-[#9FB3C8]">
                   Total Allocation: <strong className={payoutPctSum === 100 ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}>{payoutPctSum}%</strong>
                 </p>
+                {payoutError && <p className="text-[11px] font-semibold text-[#EF4444]" role="alert">{payoutError}</p>}
               </div>
               <button
                 type="button"
@@ -1141,6 +1142,10 @@ export default function LeagueBuilderForm({
         </div>
       )}
 
+      {payoutError && (
+        <p className="text-xs font-semibold text-[#EF4444]" role="alert" data-testid="payout-ladder-error">{payoutError}</p>
+      )}
+
       {/* Save / Cancel Footer */}
       <div className="flex gap-3 pt-2 border-t border-[#1E3A5F]">
         <button
@@ -1153,7 +1158,7 @@ export default function LeagueBuilderForm({
         <SatinButton
           variant="primary"
           onClick={onSave}
-          disabled={submitting}
+          disabled={submitting || Boolean(payoutError)}
           className="flex-[2] py-2.5 rounded-lg text-sm font-semibold text-white flex items-center justify-center gap-2 disabled:opacity-50"
         >
           {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : isEdit ? <Check className="w-4 h-4" /> : <Plus className="w-4 h-4" />}

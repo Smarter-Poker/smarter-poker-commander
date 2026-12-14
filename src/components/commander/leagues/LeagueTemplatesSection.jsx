@@ -3,7 +3,7 @@
  * Displays 3 industry-standard poker league archetypes ready for instant
  * one-click setup or full customization before launch.
  */
-import { Crown, Users, Crosshair, Zap, Sliders, Calendar, DollarSign, Check, Loader2, Trophy } from 'lucide-react';
+import { Crown, Users, Crosshair, Zap, Sliders, Calendar, DollarSign, Check, Loader2, Trophy, Bookmark, Trash2 } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
 import { getScoringLabel } from '../../../lib/commander/leagueConfig';
 
@@ -18,6 +18,10 @@ export default function LeagueTemplatesSection({
   launchingId,
   onOneClickLaunch,
   onCustomize,
+  savedTemplates = [],
+  savedTemplatesError = null,
+  onUseSaved,
+  onDeleteSaved,
 }) {
   return (
     <section aria-label="One-Click League Templates" data-tour="lg-templates" className="space-y-3">
@@ -114,6 +118,40 @@ export default function LeagueTemplatesSection({
             </div>
           );
         })}
+      </div>
+
+      {/* This room's own formats, saved from the Season Console with Save As Template. */}
+      <div className="space-y-2" data-testid="saved-league-templates">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-2">
+          <Bookmark className="w-3.5 h-3.5 text-[#F2F7FF]" />
+          Your Saved Templates ({savedTemplates.length})
+        </h3>
+        {savedTemplatesError && <p className="text-xs text-[#F87171]">{savedTemplatesError}</p>}
+        {!savedTemplatesError && savedTemplates.length === 0 && (
+          <p className="text-xs text-[#9FB3C8]">None Yet. Open A League&apos;s Season Console And Choose Save As Template To Reuse Its Rules Here.</p>
+        )}
+        {savedTemplates.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {savedTemplates.map((tpl) => (
+              <div key={tpl.id} className="cmd-panel p-3 flex items-center gap-3 border border-[#1E3A5F]">
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold text-white truncate">{tpl.name || 'Saved Template'}</p>
+                  <p className="text-[11px] text-[#9FB3C8] truncate">
+                    {getScoringLabel(tpl.scoring_system)}
+                    {Number(tpl.prize_pool) > 0 ? ` · $${Number(tpl.prize_pool).toLocaleString()} Pool` : ''}
+                    {tpl.created_at ? ` · Saved ${new Date(tpl.created_at).toLocaleDateString()}` : ''}
+                  </p>
+                </div>
+                <SatinButton size="sm" variant="primary" onClick={() => onUseSaved?.(tpl)} aria-label={`Use Saved Template ${tpl.name || ''}`}>
+                  <span className="inline-flex items-center gap-1"><Sliders className="w-3.5 h-3.5" aria-hidden="true" />Use</span>
+                </SatinButton>
+                <SatinButton size="sm" variant="secondary" onClick={() => onDeleteSaved?.(tpl)} aria-label={`Delete Saved Template ${tpl.name || ''}`}>
+                  <span className="inline-flex items-center gap-1"><Trash2 className="w-3.5 h-3.5" aria-hidden="true" />Delete</span>
+                </SatinButton>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </section>
   );

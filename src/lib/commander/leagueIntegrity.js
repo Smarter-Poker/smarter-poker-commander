@@ -101,7 +101,42 @@ export function finalizationState(rows, { now = new Date() } = {}) {
     open_disputes: openDisputes,
     payable: !windowOpen && openDisputes === 0,
     snapshot: Array.isArray(fin.payload?.standings) ? fin.payload.standings : null,
+    frozen_payouts: Array.isArray(fin.payload?.payouts) ? fin.payload.payouts : null,
   };
+}
+
+/**
+ * THE prize plan. Every place the season pays (the payouts view, the cage
+ * payment, the Hall of Fame) reads it from here, so the name on screen and
+ * the name the cage pays can never differ. Pure.
+ *   - finalized with frozen payouts: exactly what players reviewed (names
+ *     AND amounts), whatever the live board or pool does afterwards;
+ *   - finalized before amounts were frozen: reviewed names, live amounts;
+ *   - not finalized: the live ladder, marked provisional.
+ * A place whose player has since come off the board (self-excluded,
+ * banned, moved) is marked withheld; it is never paid or passed down
+ * automatically.
+ */
+export function payoutPlan({ payout_ladder: ladder = [], finalization = null, removed = [] } = {}) {
+  const fin = finalization || {};
+  const removedKeys = new Set((removed || []).map(r => r.player_key));
+  let rows;
+  if (fin.finalized && Array.isArray(fin.frozen_payouts) && fin.frozen_payouts.length) {
+    rows = fin.frozen_payouts.map(r => ({ ...r }));
+  } else if (fin.finalized && Array.isArray(fin.snapshot) && fin.snapshot.length) {
+    const byRank = new Map(fin.snapshot.map(r => [Number(r.rank), r]));
+    rows = (ladder || []).map(r => {
+      const fr = byRank.get(Number(r.place));
+      return { ...r, player_key: fr?.player_key || null, player_name: fr?.player_name || null };
+    });
+  } else {
+    rows = (ladder || []).map(r => ({ ...r }));
+  }
+  return rows.map(r => ({
+    ...r,
+    provisional: !fin.finalized,
+    withheld: r.player_key && removedKeys.has(r.player_key) ? 'removed_from_board' : null,
+  }));
 }
 
 /**

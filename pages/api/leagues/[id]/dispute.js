@@ -12,6 +12,7 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { leagueHomeVenue } from '../../../../src/lib/commander/leagueOps';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { disputesFromAudit } from '../../../../src/lib/commander/leagueIntegrity';
 import { parseLeagueConfig, resolvePlayerAlias } from '../../../../src/lib/commander/leagueConfig';
@@ -43,12 +44,13 @@ export default async function handler(req, res) {
     if (!UUID_RE.test(id)) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'League Not Found' } });
 
     const sb = getSupabase();
-    const { data: league, error: lErr } = await sb.from('commander_leagues').select('id, venue_id, status, scoring_system, name').eq('id', id).maybeSingle();
+    const { data: league, error: lErr } = await sb.from('commander_leagues').select('id, venue_id, venues, status, scoring_system, name').eq('id', id).maybeSingle();
     if (lErr) throw lErr;
     if (!league || !PUBLIC_LEAGUE_STATUSES.includes(String(league.status || '').toLowerCase())) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'League Not Found' } });
     }
     const cfg = parseLeagueConfig(league.scoring_system);
+    if (cfg.practice) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'League Not Found' } });
     const myKey = resolvePlayerAlias(`p:${user.id}`, cfg.player_aliases);
 
     const { data: rows, error: aErr } = await sb.from('commander_league_audit_log')
@@ -69,14 +71,28 @@ export default async function handler(req, res) {
     if (mine.some(d => d.status === 'open')) {
       return res.status(409).json({ success: false, error: { code: 'DISPUTE_OPEN', message: 'You Already Have An Open Question With The Director' } });
     }
-    const tid = typeof req.body?.tournament_id === 'string' && UUID_RE.test(req.body.tournament_id) ? req.body.tournament_id : null;
-    const { data: st, error: sErr } = await sb.from('commander_league_standings')
-      .select('points, events_played, player_name').eq('league_id', id).eq('player_key', myKey).maybeSingle();
+    const askedTid = typeof req.body?.tournament_id === 'string' && UUID_RE.test(req.body.tournament_id) ? req.body.tournament_id : null;
+    const [{ data: st, error: sErr }, { data: mem, error: mErr }] = await Promise.all([
+      sb.from('commander_league_standings').select('points, events_played, player_name').eq('league_id', id).eq('player_key', myKey).maybeSingle(),
+      sb.from('commander_league_memberships').select('id, player_name, enrolled').eq('league_id', id).eq('player_key', myKey).maybeSingle(),
+    ]);
     if (sErr) throw sErr;
-    const name = st?.player_name || user.user_metadata?.display_name || user.user_metadata?.full_name || 'Player';
+    if (mErr) throw mErr;
+    // Only someone in this race can question it. An open question holds every
+    // season payout, so a stranger must never be able to freeze the cage.
+    if (!st && !mem?.enrolled) {
+      return res.status(403).json({ success: false, error: { code: 'NOT_IN_LEAGUE', message: 'Only Players In This League Can Question Its Points' } });
+    }
+    let tid = null;
+    if (askedTid) {
+      const { data: ev, error: eErr } = await sb.from('commander_league_event_results').select('id').eq('league_id', id).eq('tournament_id', askedTid).limit(1);
+      if (eErr) throw eErr;
+      tid = ev && ev.length ? askedTid : null;
+    }
+    const name = st?.player_name || mem?.player_name || user.user_metadata?.display_name || user.user_metadata?.full_name || 'Player';
     const { error: wErr } = await sb.from('commander_league_audit_log').insert({
       league_id: id,
-      venue_id: Number(league.venue_id) || 0,
+      venue_id: leagueHomeVenue(league),
       action: 'dispute_opened',
       actor_id: null,
       actor_name: `${name} (player)`.slice(0, 120),
