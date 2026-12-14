@@ -26,6 +26,8 @@ import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/comm
 import { useConfirmAction } from "../../src/components/commander/shared/ConfirmModal";
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
+import BackgroundPicker, { useTabletBackground } from '../../src/components/commander/tablets/BackgroundPicker';
+import { tabletRoomStyle } from '../../src/lib/commander/tabletBackground';
 import SeatPortrait from '../../src/components/commander/tablets/SeatPortrait';
 import { computeSeatPositions } from '../../src/components/commander/tablets/landscapeSeats';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../src/components/commander/shared/ClubArenaTable';
@@ -394,6 +396,8 @@ export default function TableTabletsPage() {
     const [runnerActionId, setRunnerActionId] = useState(null);
     const [displayStatus, setDisplayStatus] = useState(null);
     const [registryError, setRegistryError] = useState(false);
+    const background = useTabletBackground(venueId);
+    const [showBackgrounds, setShowBackgrounds] = useState(false);
     const [canUnpair, setCanUnpair] = useState(false);
     const [canManageFleet, setCanManageFleet] = useState(false);
     const [copiedTable, setCopiedTable] = useState(null);
@@ -2453,7 +2457,7 @@ const headers = { 'Content-Type': 'application/json' };
         const nameMaxWidth = sp(isFullscreen ? 140 : 110, 40);
 
         return (
-            <div className={isFullscreen ? "tt-landscape" : "tt-landscape tt-mini"} data-dark-surface="true" style={clubArenaRoomStyle({ position: 'relative', width: '100%', paddingBottom: '64%', overflow: isFullscreen ? 'visible' : 'hidden', borderRadius: isFullscreen ? 0 : 12 })}>
+            <div className={isFullscreen ? "tt-landscape" : "tt-landscape tt-mini"} data-dark-surface="true" style={clubArenaRoomStyle({ ...(isFullscreen ? { backgroundColor: 'transparent', backgroundImage: 'none', } : tabletRoomStyle(background.current)), position: 'relative', width: '100%', paddingBottom: '64%', overflow: isFullscreen ? 'visible' : 'hidden', borderRadius: isFullscreen ? 0 : 12 })}>
                 <div className={SEAT_BOX_CLASS} style={{ ...SEAT_BOX_STYLE, position: 'absolute', top: 0, left: 0, right: 0, aspectRatio: '1 / 1', marginTop: '-18%' }}>
                     {/* Club Arena table skin (felt + rail) */}
                     <ClubArenaTableFelt />
@@ -2926,8 +2930,17 @@ const headers = { 'Content-Type': 'application/json' };
                             >
                                 Test Floor Readiness
                             </SatinButton>
+                            {canUnpair && !lockedTable && (
+                                <SatinButton variant={showBackgrounds ? 'primary' : 'secondary'} size="lg"
+                                    aria-expanded={showBackgrounds} onClick={() => setShowBackgrounds(!showBackgrounds)}>
+                                    Table Backgrounds
+                                </SatinButton>
+                            )}
                         </nav>
                     </PageBar>
+                    {canUnpair && !lockedTable && showBackgrounds && (
+                        <BackgroundPicker key={venueId} {...background} close={() => setShowBackgrounds(false)} />
+                    )}
 
                     {toast && !fullscreenTable && (
                         <div
@@ -3232,6 +3245,7 @@ const headers = { 'Content-Type': 'application/json' };
             {/* ── FULLSCREEN TABLE POPUP (lazy-loaded via TabletFleetPanels) ── */}
             {fullscreenTable && (
                 <FullscreenTableChrome
+                    roomStyle={tabletRoomStyle(background.current)}
                     fullscreenTable={fullscreenTable}
                     lockedTable={lockedTable}
                     isTournamentTable={isTournamentTable}
