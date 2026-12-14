@@ -262,7 +262,7 @@
   background: linear-gradient(180deg,#0b1e33,#040d18);
   box-shadow: var(--rim);
 }
-.tabs { grid-template-columns: repeat(4,minmax(0,1fr)); }
+.tabs { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); }
 .frame .tabs button[data-variant] {
   font-size: clamp(12px, 3.45cqw, 18px);
   border-radius: 0;
@@ -295,12 +295,27 @@
 .colorRow[aria-expanded="true"] svg { transform: rotate(90deg); }
 .swatch { width: clamp(29px, 7.65cqw, 42px); }
 .picker { padding: 4px 2px 12px; }
+.elements { display: grid; gap: 12px; grid-template-columns: minmax(0,1fr); min-width: 0; }
+.zone { display: grid; gap: 8px; grid-template-columns: minmax(0,1fr); padding: 10px; min-width: 0; }
+.zone > button { justify-self: start; }
+.zoneHead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0; font-size: clamp(15px, 3.65cqw, 18px); font-weight: 700; }
+.zoneHead span { font-size: 13px; font-weight: 600; color: #bdd0e2; font-variant-numeric: tabular-nums; }
+.tiles { display: grid; gap: 6px; grid-template-columns: minmax(0,1fr); margin: 0; padding: 0; list-style: none; }
+.tile { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 6px 6px 6px 12px; font-size: clamp(14px, 3.4cqw, 16px); font-weight: 650; }
+.tile > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.elementPicker { display: grid; gap: 10px; grid-template-columns: minmax(0,1fr); }
+.elementPicker h4 { margin: 0 0 6px; font-size: 13px; font-weight: 700; color: #bdd0e2; }
+.elementPicker > div > div { display: flex; flex-wrap: wrap; gap: 6px; }
 .more { margin-top: 9px; }
 .more summary { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; padding: 11px; cursor: pointer; }
 .more summary::after { content: '+'; margin-left: auto; }
 .more[open] summary { margin-bottom: 14px; }
 .more[open] summary::after { content: '−'; }
 .note { text-align: center; font-size: 12px; margin: 12px auto 4px; color: #bdd0e2; }
+/* Five tabs share one row: below a wide panel the icon sits over its label. */
+@container (max-width: 620px) {
+  .frame .tabs button[data-variant] { flex-direction: column; gap: 3px; font-size: clamp(11px, 3.05cqw, 16px); overflow-wrap: normal; padding-inline: 2px; }
+}
 @container (max-width: 390px) {
   .tabs button { flex-direction: column; gap: 3px; }
   .actions button svg { width: 16px; }
