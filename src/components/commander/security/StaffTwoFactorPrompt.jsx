@@ -6,13 +6,16 @@
  * (America/Chicago day, per account, on this device) when they open Commander.
  * It never blocks the page: a thin #SmarterDesign panel (sd-panel,
  * sd-section-title, sd-button with one lit sd-primary) pinned above the
- * bottom edge, with Turn On and Later. Turn On opens the same enrolment dialog
+ * bottom edge, with Turn On, Later and No. Later keeps the daily reminder;
+ * No saves a permanent, account-wide dismissal in Supabase Auth user metadata.
+ * This is a presentation preference only, never an MFA policy or assurance flag.
+ * Turn On opens the same enrolment dialog
  * the cage and Settings > Security & Approvals use (SecondFactorDialog).
  *
  * Role: GET /api/commander/staff/second-factor (the caller's own role only).
  * Factor: the browser's own Supabase session (findVerifiedTotpFactor).
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { supabase } from '../../../lib/supabase';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -22,6 +25,7 @@ import s from './SecondFactor.module.css';
 
 export const PROMPTED_ROLES = Object.freeze(['owner', 'manager', 'admin', 'cashier']);
 export const PROMPT_KEY_PREFIX = 'cmd.staffTwoFactorPrompt.';
+export const DECLINED_METADATA_KEY = 'commander_two_factor_prompt_declined';
 /** How long a page is open before the prompt's checks start. */
 export const PROMPT_DELAY_MS = 10000;
 
@@ -71,20 +75,40 @@ export async function shouldPrompt({ client, store, now, role, pathname = '' }) 
   const day = promptDay(now());
   const key = PROMPT_KEY_PREFIX + userId;
   try { if (store?.getItem(key) === day) return { show: false }; } catch { /* read as not shown */ }
+  // getSession() may hold stale metadata from a different browser. The Auth
+  // server is authoritative for permanent opt-out. If it cannot be read,
+  // suppress this optional prompt rather than nagging an opted-out account.
+  const { data: fresh, error } = await client.auth.getUser();
+  if (error || fresh?.user?.id !== userId || fresh.user.user_metadata?.[DECLINED_METADATA_KEY] === true) return { show: false };
   if (await findVerifiedTotpFactor(client.auth.mfa)) return { show: false };
   if (!PROMPTED_ROLES.includes(await role())) return { show: false };
   try { store?.setItem(key, day); } catch { /* private mode */ }
-  return { show: true };
+  return { show: true, userId };
+}
+
+/** A preference on the authenticated user's own account, not a device flag. */
+export async function declinePrompt(client, userId) {
+  const { data, error } = await client.auth.getUser();
+  if (error || !userId || data?.user?.id !== userId) throw new Error('Account Changed Or Could Not Be Verified');
+  if (data.user.user_metadata?.[DECLINED_METADATA_KEY] === true) return;
+  const result = await client.auth.updateUser({ data: { [DECLINED_METADATA_KEY]: true } });
+  if (result.error || result.data?.user?.id !== userId || result.data.user.user_metadata?.[DECLINED_METADATA_KEY] !== true) {
+    throw new Error('Two-Factor Reminder Preference Could Not Be Saved');
+  }
 }
 
 export default function StaffTwoFactorPrompt({
   client = supabase, store = localStore(), now = () => new Date(), role = readRole,
   pathname = typeof window !== 'undefined' ? window.location.pathname : '',
-  delayMs = PROMPT_DELAY_MS,
+  delayMs = PROMPT_DELAY_MS, openRequest = 0,
 }) {
-  const [visible, setVisible] = useState(false);
-  const [dialog, setDialog] = useState(false);
+  const [visible, setVisible] = useState(null);
+  const [dialog, setDialog] = useState(null);
   const [note, setNote] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(null);
+  const savingRef = useRef(false);
+  const manualOpened = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -94,7 +118,7 @@ export default function StaffTwoFactorPrompt({
     const timer = setTimeout(() => {
       if (cancelled || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
       shouldPrompt({ client, store, now, role, pathname })
-        .then((r) => { if (!cancelled && r.show) setVisible(true); })
+        .then((r) => { if (!cancelled && r.show && !manualOpened.current) setVisible(r.userId); })
         .catch(() => { /* status unreadable: say nothing; Settings still offers setup */ });
     }, delayMs);
     return () => { cancelled = true; clearTimeout(timer); };
@@ -102,8 +126,37 @@ export default function StaffTwoFactorPrompt({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A manual menu action is always available, regardless of reminder preference.
+  useEffect(() => {
+    if (!openRequest) return undefined;
+    let cancelled = false;
+    manualOpened.current = true;
+    setVisible(null);
+    setSaveError(null);
+    client.auth.getSession().then(({ data }) => {
+      if (!cancelled) setDialog({ hasSession: Boolean(data?.session?.user?.id) });
+    }).catch(() => { if (!cancelled) setDialog({ hasSession: false }); });
+    return () => { cancelled = true; };
+  }, [openRequest, client]);
+
+  const decline = async () => {
+    if (!visible || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await declinePrompt(client, visible);
+      setVisible(null);
+    } catch {
+      setSaveError('Could Not Save Your Choice. Try Again.');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
   const done = useCallback((token) => {
-    setDialog(false);
+    setDialog(null);
     if (token) setNote('Two-Factor Is On For Your Account');
   }, []);
 
@@ -117,9 +170,13 @@ export default function StaffTwoFactorPrompt({
               A Code From An Authenticator App On Your Phone Protects Buy-Ins, Cash-Outs, Markers, Chip Fills And Staff Changes If Your Password Is Ever Stolen.
             </p>
             <div className={s.actions}>
-              <button type="button" className="sd-button sd-primary" onClick={() => { setVisible(false); setDialog(true); }}>Turn On</button>
-              <button type="button" className="sd-button" onClick={() => setVisible(false)}>Later</button>
+              <button type="button" className="sd-button sd-primary" disabled={saving} onClick={() => { setVisible(null); setDialog({ hasSession: true }); }}>Turn On</button>
+              <button type="button" className="sd-button" disabled={saving} onClick={() => setVisible(null)}>Later</button>
+              <button type="button" className="sd-button" disabled={saving} onClick={() => void decline()}>No</button>
             </div>
+            {saving && <p className={s.note} role="status">Saving Your Choice</p>}
+            {saveError && <p className={s.refusal} role="alert">{saveError}</p>}
+            <p className={s.note}>Choose No To Stop This Reminder. You Can Turn On Two-Factor From The Menu At Any Time.</p>
           </aside>
         </div>
       )}
@@ -129,7 +186,7 @@ export default function StaffTwoFactorPrompt({
         </div>
       )}
       {dialog && typeof document !== 'undefined' && createPortal(
-        <SecondFactorDialog mfa={client.auth.mfa} purpose="enrol" onDone={done} />,
+        <SecondFactorDialog mfa={client.auth.mfa} purpose="enrol" hasSession={dialog.hasSession} onDone={done} />,
         document.body
       )}
     </>
