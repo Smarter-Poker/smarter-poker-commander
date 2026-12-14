@@ -78,6 +78,7 @@ function makeQuery(table) {
       return chain;
     },
     eq() { return chain; },
+    neq() { return chain; },
     in() { return chain; },
     order() { return chain; },
     limit() { return chain; },

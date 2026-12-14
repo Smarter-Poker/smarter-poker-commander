@@ -143,6 +143,16 @@ export const SPANISH_COVERED_FILES = [
   'src/components/commander/displays/FireTvProControls.jsx',
   'src/components/commander/displays/ClockDisplayThemes.jsx',
   'src/components/commander/displays/ClockPresetTools.jsx',
+  'src/components/commander/displays/ClockRehearsal.jsx',
+  'src/components/commander/displays/ClockSchedulePanel.jsx',
+  'src/components/commander/displays/ClockScreensStrip.jsx',
+  // Clock Builder Phase 6: Build It For Me, accessibility and the builder itself.
+  'src/components/commander/displays/ClockBuildForMe.jsx',
+  'src/components/commander/displays/ClockAccessibilityFields.jsx',
+  'src/components/commander/displays/ClockElementsBuilder.jsx',
+  // Moment animations and per-TV clock layouts (2026-12-14).
+  'src/components/commander/displays/ClockMomentsFields.jsx',
+  'src/components/commander/displays/TvClockLayoutEditor.jsx',
   'vendor/commander-shared/src/components/commander/members/IdCaptureModal.jsx',
 ];
 
@@ -156,6 +166,11 @@ export const SPANISH_COVERED_WHEN_PRESENT = [
   'src/components/commander/exports/AccountingConnections.jsx',
   'src/components/commander/reports/CurrencyReportsPanel.jsx',
   'src/components/commander/members/DeskDisplayPairControl.jsx',
+  // Tournament Clock Builder Phase 5 (2026-12-13): the clock tiles overlay link builder.
+  'src/components/commander/streaming/ClockOverlayLinkPanel.jsx',
+  // Tournament Clock Builder Phase 5 (2026-12-13): sponsor scheduling and the Sponsor Report.
+  'src/components/commander/displays/TvSponsorManagerPanel.jsx',
+  'src/components/commander/displays/SponsorReportPanel.jsx',
 ];
 
 /**

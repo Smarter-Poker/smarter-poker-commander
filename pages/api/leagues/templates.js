@@ -12,7 +12,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { sanitizeScoringSystemInput } from '../../../src/lib/commander/leagueConfig';
+import { sanitizeScoringSystemInput, rulesOnly } from '../../../src/lib/commander/leagueConfig';
 import {
   loadLeagueForStaff, requireRole, sendError, cleanText, staffUuid, LEAGUE_SUPERVISOR_ROLES,
 } from '../../../src/lib/commander/leagueOps';
@@ -31,10 +31,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** Strip what belongs to one season, never to a reusable format. */
 export function templateRules(scoring) {
-  const s = sanitizeScoringSystemInput(scoring);
-  if (!s || typeof s !== 'object') return s;
-  const { player_aliases: _a, moved_out: _m, cancelled_weeks: _c, rules_locked: _l, ...rest } = s;
-  return rest;
+  return rulesOnly(scoring);
 }
 
 export default async function handler(req, res) {

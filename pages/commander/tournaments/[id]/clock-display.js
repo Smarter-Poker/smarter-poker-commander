@@ -2,8 +2,12 @@ import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBra
 import { isToolOn } from '../../../../src/lib/commander/tournamentToolSwitches';
 import useVenueDisplayBrand from '../../../../src/hooks/useVenueDisplayBrand';
 import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../../../src/lib/commander/clockDisplayDefaults';
-import TournamentClockBoard, { ClockDisplayHeader, clockThemeStyle } from '../../../../src/components/commander/displays/TournamentClockBoard';
+import TournamentClockBoard, { ClockDisplayHeader, clockAccessibleTheme, clockBackdropStyle, clockLogoPosition, clockThemeStyle } from '../../../../src/components/commander/displays/TournamentClockBoard';
 import clockStyles from '../../../../styles/TournamentClockBoard.module.css';
+import { CLOCK_HIGH_CONTRAST } from '../../../../src/lib/commander/clockAccessibility';
+import CompactClock from '../../../../src/components/commander/displays/CompactClock';
+import compactStyles from '../../../../styles/ClockCompact.module.css';
+import { compactAnteText, compactBlindsText, compactNextText } from '../../../../src/lib/commander/compactClock';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
 import { isTournamentDirector } from '../../../../src/lib/commander/tournamentRoles';
 import FloorStatusStrip from '../../../../src/components/commander/displays/FloorStatusStrip';
@@ -29,6 +33,7 @@ import SEOHead from '../../../../src/components/seo/SEOHead';
 import { calculateICM, calculateChipChop } from '../../../../src/lib/commander/icm-utils';
 import { useCommanderSync, broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import useDisplayHeartbeat from '../../../../src/hooks/useDisplayHeartbeat';
+import { useSponsorAirtime } from '../../../../src/lib/commander/useSponsorAirtime';
 import { clockRehearsal } from '../../../../src/lib/commander/clockRehearsal';
 import useWakeLock from '../../../../src/hooks/useWakeLock';
 import useClientNow from '../../../../src/hooks/useClientNow';
@@ -36,6 +41,13 @@ import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch, commanderFetchJSON } from '../../../../src/lib/commander/commanderFetch';
 import { normalizeSdColor } from '../../../../src/lib/commander/sdPalette';
 import { normalizeClockPreset, buildClockFacts } from '../../../../src/lib/commander/clockLayout';
+import { clockScreenList, clockScreenView, hasClockScreens } from '../../../../src/lib/commander/clockScreens';
+// 2026-12-14: moment animations, per-TV layouts and portrait screens, and the blinds panel on a break.
+import { clockMomentSettings, clockMomentSnapshot, createClockMomentLedger, stepClockMoments } from '../../../../src/lib/commander/clockMoments';
+import { clockPortraitView, resolveTvClockScreen, tvClockIsPortrait, tvClockView } from '../../../../src/lib/commander/clockTvView';
+import { clockBlindsText, clockBreakBlinds, clockShowsNextRoundLine } from '../../../../src/lib/commander/clockBreakBlinds';
+import ClockMomentLayer from '../../../../src/components/commander/displays/ClockMomentLayer';
+import { resolveTvOrientation } from '../../../../src/lib/commander/displayPrefs';
 import { useClockTileFeeds } from '../../../../src/lib/commander/useClockTileFeeds';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
@@ -301,7 +313,10 @@ export default function ClockDisplay() {
   const { id } = router.query;
   const previewParam = router.query.preview === '1' || router.query.preview === 'true';
   const rehearsalScene = previewParam && ['level', 'break'].includes(router.query.scene) ? router.query.scene : null;
-  const mutedParam = router.query.muted === '1' || router.query.muted === 'true';
+  // Dealer And Floor View (2026-12-13): level, time, current and next blinds
+  // and ante only, in the preset's colours, for dealer tablets and floor screens. Always silent.
+  const dealerView = router.query.view === 'dealer';
+  const mutedParam = dealerView || router.query.muted === '1' || router.query.muted === 'true';
   const voiceParam = router.query.voice === '1' || router.query.voice === 'true';
   const presetQueryParam = typeof router.query.preset === 'string' ? router.query.preset : null;
 
@@ -340,7 +355,11 @@ export default function ClockDisplay() {
   }, []);
   const [actionLoading, setActionLoading] = useState(false);
   const [preset, setPreset] = useState(null);
+  // Scheduled Layouts: when the room schedule next starts or ends a window.
+  const [presetChangeAt, setPresetChangeAt] = useState(null);
   const [activeScreen, setActiveScreen] = useState(SCREENS.CLOCK);
+  // Clock Builder Phase 4: a screen of the preset staff forced from the clock controls (null: automatic).
+  const [forcedScreenId, setForcedScreenId] = useState(null);
   const [handTimerActive, setHandTimerActive] = useState(false);
   const [handTimerSeconds, setHandTimerSeconds] = useState(60);
   const [burnInOffset, setBurnInOffset] = useState({ x: 0, y: 0 });
@@ -367,9 +386,31 @@ export default function ClockDisplay() {
     disabled: previewParam,
     screenReady: Boolean(data?.tournament?.id === id && !loadError),
   });
+  // Sponsor screen time (Phase 5): a paired room TV only, never a preview or a rehearsal.
+  useSponsorAirtime({ venueId: resolvedVenueId, deviceId, enabled: !previewParam && !rehearsalScene });
   const { staleLabel } = useTvScreen();
   const deviceConfigRef = useRef(deviceConfig);
   deviceConfigRef.current = deviceConfig;
+  // This TV's own clock choice from its device settings (clockTvView.js). A preview,
+  // a rehearsal and the dealer view never use one.
+  const tvView = previewParam || rehearsalScene || dealerView ? null : tvClockView(deviceConfig);
+  const tvPresetId = presetQueryParam ? null : tvView?.preset_id || null;
+  const tvPresetRef = useRef(tvPresetId);
+  tvPresetRef.current = tvPresetId;
+  // Moment animations: the queue on screen, the ledger of keys already shown and the last reading.
+  const [momentQueue, setMomentQueue] = useState([]);
+  const momentLedgerRef = useRef(null);
+  const momentSnapRef = useRef(null);
+  const momentExtrasRef = useRef({ lastEliminated: null });
+  // A TV mounted portrait (by its settings, or a portrait screen with no setting) draws the portrait version.
+  const [viewportPortrait, setViewportPortrait] = useState(false);
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const read = () => setViewportPortrait(window.innerHeight > window.innerWidth * 1.1);
+    read();
+    window.addEventListener('resize', read);
+    return () => window.removeEventListener('resize', read);
+  }, []);
   const bilingual = useVenueBilingualMode(resolvedVenueId, router.query.bilingual || router.query.lang);
   const tr = bilingual.tr;
   const nextRead = useRef(0);
@@ -432,14 +473,15 @@ export default function ClockDisplay() {
   const usageCountedRef = useRef(null);
   useEffect(() => {
     const presetId = preset?.id;
-    if (!presetId || previewParam || rehearsalScene || usageCountedRef.current === presetId) return;
+    // The Dealer And Floor View shows no tiles, so it does not count toward tile usage.
+    if (!presetId || previewParam || rehearsalScene || dealerView || usageCountedRef.current === presetId) return;
     usageCountedRef.current = presetId;
     commanderFetch('/api/commander/clock-preset-usage', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ preset_id: presetId }),
     }).catch(err => console.warn('[clock] Preset usage not recorded:', err?.message || err));
-  }, [preset?.id, previewParam, rehearsalScene]);
+  }, [preset?.id, previewParam, rehearsalScene, dealerView]);
 
   useEffect(() => {
     if (!actionError) return;
@@ -578,6 +620,16 @@ export default function ClockDisplay() {
 
   // Hydrate default rotation settings from clock preset unless staff customized them live
   useEffect(() => {
+    // A multi-screen preset switches by its own triggers (clockScreens.js): the older
+    // rotation stays off so the room never has two rotations fighting over the TV.
+    if (hasClockScreens(preset?.display_options)) {
+      presetRotationRef.current = false;
+      rotationUserTouchedRef.current = false;
+      setRotationEnabled(false);
+      setActiveScreen(SCREENS.CLOCK);
+      return;
+    }
+    setForcedScreenId(null);
     if (rotationUserTouchedRef.current) return;
     const opts = preset?.display_options || {};
     const enabled = Boolean(opts.screen_cycle_enabled);
@@ -682,7 +734,7 @@ export default function ClockDisplay() {
         return;
       }
       const res = await commanderFetch(
-        `/api/commander/tournaments/${id}/floor-view?include=tournament,clock,stats,stacks,alerts,tables${presetQueryParam ? '' : ',preset'}`,
+        `/api/commander/tournaments/${id}/floor-view?include=tournament,clock,stats,stacks,alerts,tables${presetQueryParam ? '' : ',preset'}${tvPresetRef.current ? `&tv_preset=${encodeURIComponent(tvPresetRef.current)}` : ''}`,
         fetchOpts
       );
       const json = await res.json().catch(() => null);
@@ -697,7 +749,7 @@ export default function ClockDisplay() {
         const fallbackStartMs = Date.now();
         const [tRes, cRes] = await Promise.all([
           fetch(`/api/commander/tournaments/${id}`, fetchOpts).then(r => r.json()).catch(() => null),
-          fetch(`/api/commander/tournaments/${id}/clock?include=chips,payouts,preset`, fetchOpts).then(r => r.json()).catch(() => null),
+          fetch(`/api/commander/tournaments/${id}/clock?include=chips,payouts,preset${tvPresetRef.current ? `&tv_preset=${encodeURIComponent(tvPresetRef.current)}` : ''}`, fetchOpts).then(r => r.json()).catch(() => null),
         ]);
         reqEndMs = Date.now();
         const tData = apiData(tRes);
@@ -783,6 +835,7 @@ export default function ClockDisplay() {
             currentMessage: cData.currentMessage || null,
             clock_meta: cData.clock_meta || cData.meta || (cData.mystery_bounty_reveal ? { mystery_bounty_reveal: cData.mystery_bounty_reveal } : null),
             preset: cData.preset,
+            preset_rule: cData.preset_rule,
             tables: [],
           };
         }
@@ -804,6 +857,7 @@ export default function ClockDisplay() {
         // last confirmed preset while its store is unavailable.
         loadingPresetRef.current = null;
         applyPreset(payload.preset);
+        setPresetChangeAt(Number(payload.preset_rule?.next_change_ms) || null);
       } else if (!publicFallbackUsed && presetQueryParam && presetRef.current?.id !== presetQueryParam && loadingPresetRef.current?.id !== presetQueryParam) {
         fetchPreset(presetQueryParam);
       }
@@ -1011,6 +1065,40 @@ export default function ClockDisplay() {
           tournament_name: tourney.name || '',
         });
       }
+      // Moment animations (clockMoments.js): from the same reading as the chimes and the
+      // announcer above, so they start together. The ledger keeps the keys already shown
+      // in this TV's storage: a reconnect or a reload never plays one again.
+      if (!previewParam && !dealerView) {
+        if (momentLedgerRef.current?.id !== id) {
+          let storage = null;
+          try { storage = window.localStorage; } catch { /* Storage blocked: memory only. */ }
+          momentLedgerRef.current = { id, ledger: createClockMomentLedger(storage, id) };
+          momentSnapRef.current = null;
+        }
+        const levelNumberNow = clockObj.display_level ?? (blindRows.length
+          ? blindRows.slice(0, (currentLevel || 0) + 1).filter(l => !l.is_break).length : (currentLevel || 0) + 1);
+        const curBlindsNow = asObject(clockObj.current_blinds);
+        const blindsRowNow = Number(curBlindsNow.big_blind) > 0 || Number(curBlindsNow.big_bet) > 0 ? curBlindsNow : currentRowObj;
+        const snap = clockMomentSnapshot({
+          levelIndex: currentLevel, levelNumber: levelNumberNow,
+          blindsText: blindsRowNow && !blindsRowNow.is_break ? clockBlindsText(blindsRowNow) : null,
+          onBreak: onBreakNow, breakStamp: alertsObj.break_ends_at || null,
+          breakMinutes: currentRowObj?.is_break ? Number(currentRowObj.duration ?? currentRowObj.duration_minutes ?? 0) : null,
+          colorUp: currentRowObj?.is_break ? formatColorUpLabel(currentRowObj.color_up) : null,
+          handForHand: isH4hNow, finalTable: isFinalTableNow,
+          finalTableSize: asObject(tourney.settings).final_table_size || asObject(tourney.settings).table_max || 9,
+          playersRemaining: payload.stats?.players_remaining ?? tourney.players_remaining ?? null,
+          // The same payout ladder the board shows: the event's structure first, then the feed's places.
+          placesPaid: asArray(tourney.payout_structure).length || asArray(tourney.custom_payouts).length || placesPaid || null,
+          playersEliminated: payload.stats?.players_eliminated ?? null,
+          lastEliminated: momentExtrasRef.current.lastEliminated,
+          started: !['scheduled', 'registration', 'registering'].includes(tourney.status),
+          atMs: Date.now() + serverOffsetRef.current,
+        });
+        const play = stepClockMoments(momentLedgerRef.current.ledger, momentSnapRef.current, snap, clockMomentSettings(displayOpts));
+        momentSnapRef.current = snap;
+        if (play.length) setMomentQueue(queue => [...queue, ...play].slice(-2));
+      }
       prevHandForHandRef.current = isH4hNow;
       prevBubbleRef.current = isBubbleNow;
       const nextClockStatus = cs.status || tourney.status || null;
@@ -1107,6 +1195,25 @@ export default function ClockDisplay() {
     entities: ['tournaments'],
     poll: { fastMs: CLOCK_SYNC_FAST_MS, slowMs: 15000 }
   });
+
+  // A new per-TV preset choice (device settings) is read at once, not at the next poll.
+  const tvPresetSeen = useRef(tvPresetId);
+  useEffect(() => {
+    if (tvPresetSeen.current === tvPresetId) return;
+    tvPresetSeen.current = tvPresetId;
+    if (router.isReady && id && !rehearsalScene) fetchData();
+  }, [tvPresetId, router.isReady, id, rehearsalScene, fetchData]);
+
+  // Scheduled Layouts (2026-12-13): read the feed again the moment a schedule
+  // window starts or ends, so the screen changes preset at the boundary
+  // without a reload. One timer per boundary; the regular sync still runs.
+  useEffect(() => {
+    if (!presetChangeAt || rehearsalScene || previewParam) return undefined;
+    const wait = presetChangeAt - (Date.now() + serverOffsetRef.current) + 750;
+    if (wait > 2 ** 31 - 1) return undefined;
+    const timer = setTimeout(() => { fetchData(); }, Math.max(250, wait));
+    return () => clearTimeout(timer);
+  }, [presetChangeAt, rehearsalScene, previewParam, fetchData]);
 
   // Millisecond lockstep countdown tick aligned to the server's wall-clock second
   // boundary so multiple wall TVs flip digits simultaneously while waking 1x/sec.
@@ -1452,12 +1559,19 @@ export default function ClockDisplay() {
     tournamentId: id && data?.tournament?.id === id ? id : null,
     venueId: data?.tournament?.venue_id ?? venueId,
     layout: preset?.display_options?.layout,
+    screens: preset?.display_options?.screens,
     onBreak: Boolean(data?.alerts?.on_break),
     refreshKey: `${data?.stats?.players_remaining ?? ''}.${data?.stats?.total_entries ?? ''}`,
   });
 
+  momentExtrasRef.current.lastEliminated = tileFeeds.extras?.last_eliminated?.name || null;
+
   const publicPageUrl = publicOrigin && id
     ? `${publicOrigin}/commander/tournaments/${id}/public`
+    : '';
+  // Phase 5 (2026-12-13): the clock QR opens the phone view; the public page stays reachable from it and elsewhere.
+  const phonePageUrl = publicOrigin && id
+    ? `${publicOrigin}/commander/tournaments/${id}/phone`
     : '';
 
   if (loadError && (!data || data.tournament?.id !== id)) {
@@ -1536,7 +1650,7 @@ export default function ClockDisplay() {
     background: colorBg,
     ...(preset?.theme || {}),
   };
-  const theme = {
+  const roomTheme = {
     background: normalizeSdColor(rawTheme.background, DEFAULT_THEME.background),
     text: normalizeSdColor(rawTheme.text, DEFAULT_THEME.text),
     accent: normalizeSdColor(rawTheme.accent, DEFAULT_THEME.accent),
@@ -1626,10 +1740,6 @@ export default function ClockDisplay() {
   const playLabel = playAction === 'pause' ? 'Pause' : playAction === 'start' ? 'Start Clock' : 'Resume';
   const headerPlayLabel = playAction === 'pause' ? 'Pause Clock' : playAction === 'start' ? 'Start Clock' : 'Resume Clock';
   const showDirectClockActions = !previewParam && !isPublicMode && !router.query.device_id && canDirectClock && !['completed', 'cancelled'].includes(t.status);
-
-  const bgStyle = displayOpts.background_image_url
-    ? { backgroundImage: `url(${displayOpts.background_image_url})`, backgroundSize: 'cover', backgroundPosition: 'center' }
-    : { background: `linear-gradient(180deg, ${theme.background} 0%, ${adjustColor(theme.background, -20)} 100%)` };
 
   const chipDenoms = asArray(displayOpts.chip_denominations);
 
@@ -1747,10 +1857,64 @@ export default function ClockDisplay() {
     started: !['scheduled', 'registration', 'registering'].includes(t.status),
     extras: tileFeeds.extras, feeds: tileFeeds.feeds, lateRegistration: clock.late_registration,
     alerts: { on_break: isBreak || Boolean(currentRow?.is_break), final_table: Boolean(alerts.final_table) || t.status === 'final_table', hand_for_hand: isH4H },
+    tables: tablesList, finalTableSize: tSettings.final_table_size || tSettings.table_max,
   });
+  // Clock Builder Phase 4: the preset screen showing now (forced, by trigger, or the Main Clock).
+  // A preset without screens has none and draws exactly as before.
+  const multiScreen = hasClockScreens(displayOpts);
+  // Per-TV layouts (2026-12-14): staff forcing, then this TV's own screen, then the triggers.
+  const screenPick = multiScreen ? resolveTvClockScreen(displayOpts, clockFacts, { forcedId: forcedScreenId, tvScreenId: tvView?.screen_id, nowMs: effectiveNowMs }) : null;
+  const explicitOrientation = router.query.orientation || router.query.rotation || deviceConfig?.config?.orientation || deviceConfig?.config?.rotation_deg || deviceConfig?.orientation;
+  const tvOrientation = explicitOrientation ? resolveTvOrientation(router.query.orientation, deviceConfig, router.query.rotation) : (viewportPortrait ? 'portrait' : 'landscape');
+  const portraitBoard = tvClockIsPortrait(tvView, tvOrientation);
+  const screenOpts = portraitBoard
+    ? { ...DEFAULT_CLOCK_DISPLAY_OPTIONS, ...clockPortraitView(displayOpts, screenPick?.screen.id || 'main') }
+    : screenPick ? { ...DEFAULT_CLOCK_DISPLAY_OPTIONS, ...clockScreenView(displayOpts, screenPick.screen.id) } : displayOpts;
+  const momentSettings = clockMomentSettings(displayOpts);
+  // On a break the blinds panel shows the level after it instead of "0 / 0".
+  const breakBlinds = clockBreakBlinds({
+    onBreak: isBreak, currentRow, blinds, nextBlinds, afterBreakBlinds, blindStructure, levelIndex: currentLevelIdx,
+  });
+  // A High Contrast clock look (Clock Builder Phase 6) draws in black and white whatever the room's colours, per screen.
+  const theme = clockAccessibleTheme(roomTheme, screenOpts.layout);
+  // The page's own strips (event info, mystery vault, reveal, announcement ticker) take the same black field,
+  // white words and silver edge as the board. Each is null for every other look, so those strips are unchanged.
+  const highContrast = theme.contrast === 'high';
+  const hcStrip = highContrast ? { background: CLOCK_HIGH_CONTRAST.field, borderBottom: `1px solid ${CLOCK_HIGH_CONTRAST.frame[2]}`, color: CLOCK_HIGH_CONTRAST.text } : null;
+  const hcPill = highContrast ? { background: CLOCK_HIGH_CONTRAST.field, border: `1px solid ${CLOCK_HIGH_CONTRAST.frame[2]}`, color: CLOCK_HIGH_CONTRAST.text } : null;
+  const hcWords = highContrast ? { color: CLOCK_HIGH_CONTRAST.text } : null;
+  const presetScreens = multiScreen ? clockScreenList(displayOpts) : [];
+
+  // A background chosen from the room's image library (Clock Builder Phase 3) wins over the older address field.
+  const backdropStyle = clockBackdropStyle(screenOpts.layout, tileFeeds.feeds.slideImages);
+  const bgStyle = backdropStyle || (displayOpts.background_image_url
+    ? { backgroundImage: `url(${displayOpts.background_image_url})`, backgroundSize: 'cover', backgroundPosition: 'center' }
+    : { background: `linear-gradient(180deg, ${theme.background} 0%, ${adjustColor(theme.background, -20)} 100%)` });
   if (Object.keys(nextBlinds).length > 0) {
     clockFacts.nextBlindsText = nextBlinds.is_break ? tr('Break')
       : `${(nextBlinds.small_blind || 0).toLocaleString()} / ${(nextBlinds.big_blind || 0).toLocaleString()}`;
+  }
+
+  if (dealerView) {
+    const levelSeconds = (currentRow?.duration || currentRow?.duration_minutes || 0) * 60;
+    const nextKnown = Object.keys(nextBlinds).length > 0;
+    return (
+      <>
+        <SEOHead title="Commander - Dealer Clock" description="Club Commander Poker Room Management Tool." noindex={true} />
+        <TvDisplayShell screenName="Dealer Clock" venueId={resolvedVenueId} venueName={t.venue_name || ''} deviceId={deviceId}
+          deviceConfig={deviceConfig} queryOrientation={router.query.orientation} staleLabel={staleLabel} isPreview={previewParam} skipOverlays>
+          <main className={`${compactStyles.dealer} h-screen`}>
+            <CompactClock variant="dealer" testId="dealer-clock" theme={preset?.theme} title={t.name || tr('Tournament')}
+              level={currentLevel} countdown={formatClock(displaySeconds)}
+              status={isBreak || currentRow?.is_break ? 'Break' : isClockPausedNow ? (isH4H ? 'Paused · Hand For Hand' : 'Paused') : isH4H ? 'Hand For Hand' : null}
+              blinds={isBreak || currentRow?.is_break ? (currentRow?.label || tr('Break')) : compactBlindsText(blinds)}
+              ante={isBreak || currentRow?.is_break ? '' : compactAnteText(blinds)}
+              next={nextKnown ? compactNextText(nextBlinds) : ''} nextTitle={nextBlinds.is_break ? 'Next Round' : 'Next Level'}
+              progress={levelSeconds > 0 ? 100 * (1 - displaySeconds / levelSeconds) : 0} tr={tr} />
+          </main>
+        </TvDisplayShell>
+      </>
+    );
   }
 
   const showMetaStrip = Boolean(
@@ -1803,8 +1967,15 @@ export default function ClockDisplay() {
             : undefined,
         }}
         onClick={goFullscreen}
+        data-clock-orientation={portraitBoard ? 'portrait' : 'landscape'}
+        data-clock-tv-screen={tvView?.screen_id || undefined}
+        data-clock-contrast={highContrast ? 'high' : undefined}
       >
-        {loadError && <div role="status" style={{ position: 'absolute', top: 8, right: 8, zIndex: 5, background: '#071220', padding: 8, color: '#fff' }}>Connection Interrupted{lastConfirmed && <> · Last Confirmed {new Date(lastConfirmed.confirmedAt).toLocaleString()}</>}</div>}
+        {momentQueue[0] && (
+          <ClockMomentLayer moment={momentQueue[0]} intensity={momentSettings.intensity} tr={tr}
+            onDone={key => setMomentQueue(queue => queue.filter(item => item.key !== key))} />
+        )}
+        {loadError && <div role="status" style={{ position: 'absolute', top: 8, right: 8, zIndex: 5, background: '#071220', padding: 8, color: '#fff', ...hcPill }}>Connection Interrupted{lastConfirmed && <> · Last Confirmed {new Date(lastConfirmed.confirmedAt).toLocaleString()}</>}</div>}
         {/* ===== CLOCK ACTION ERROR NOTICE ===== */}
         {actionError && (
           <div
@@ -1875,6 +2046,29 @@ export default function ClockDisplay() {
               Hand Timer
             </SatinButton>
 
+            {/* Preset Screens (Clock Builder Phase 4): force one, or return to automatic switching. */}
+            {multiScreen && (
+              <div role="group" aria-label="Preset Screens" data-clock-screen-controls="1" style={{ display: 'flex', gap: 4, marginLeft: 8, flexWrap: 'wrap' }}>
+                <SatinButton variant={!forcedScreenId && activeScreen === SCREENS.CLOCK ? 'primary' : 'ghost'}
+                  type="button" aria-pressed={!forcedScreenId && activeScreen === SCREENS.CLOCK}
+                  onClick={() => { setForcedScreenId(null); setActiveScreen(SCREENS.CLOCK); }}
+                  style={{ ...S.controlBtn, padding: '8px 12px', fontSize: 13 }}
+                >
+                  {tr('Automatic')}
+                </SatinButton>
+                {presetScreens.map(screen => (
+                  <SatinButton variant={forcedScreenId === screen.id && activeScreen === SCREENS.CLOCK ? 'primary' : 'ghost'}
+                    type="button" key={screen.id} data-clock-force-screen={screen.id}
+                    aria-pressed={forcedScreenId === screen.id && activeScreen === SCREENS.CLOCK}
+                    onClick={() => { setForcedScreenId(screen.id); setActiveScreen(SCREENS.CLOCK); }}
+                    style={{ ...S.controlBtn, padding: '8px 12px', fontSize: 13 }}
+                  >
+                    {screen.name}
+                  </SatinButton>
+                ))}
+              </div>
+            )}
+
             {/* Screen Switcher */}
             <div style={{ display: 'flex', gap: 4, marginLeft: 8, flexWrap: 'wrap' }}>
               {[
@@ -1888,7 +2082,7 @@ export default function ClockDisplay() {
                 <SatinButton variant={activeScreen === key ? 'primary' : 'ghost'}
                   type="button"
                   key={key}
-                  onClick={() => setActiveScreen(key)}
+                  onClick={() => { setActiveScreen(key); if (key === SCREENS.CLOCK) setForcedScreenId(null); }}
                   style={{ ...S.controlBtn, padding: '8px 12px', fontSize: 13, borderColor: activeScreen === key ? '#1054AE' : 'rgba(255,255,255,0.2)' }}
                 >
                   {label}
@@ -1896,9 +2090,9 @@ export default function ClockDisplay() {
               ))}
             </div>
 
-            {/* Auto-Rotation Kiosk Controls */}
+            {/* Auto-Rotation Kiosk Controls (a multi-screen preset switches by its own triggers instead) */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 8, flexWrap: 'wrap' }}>
-              <SatinButton variant={rotationEnabled ? 'primary' : 'ghost'}
+              {!multiScreen && <SatinButton variant={rotationEnabled ? 'primary' : 'ghost'}
                 type="button"
                 onClick={() => {
                   rotationUserTouchedRef.current = true;
@@ -1907,7 +2101,7 @@ export default function ClockDisplay() {
                 style={{ ...S.controlBtn, padding: '8px 12px', fontSize: 13, borderColor: rotationEnabled ? '#1054AE' : 'rgba(255,255,255,0.2)' }}
               >
                 {rotationEnabled ? `Auto-Rotate: On (${rotationIntervalSec}s)` : 'Auto-Rotate: Off'}
-              </SatinButton>
+              </SatinButton>}
               {rotationEnabled && (
                 <>
                   {[10, 15, 30].map((sec) => (
@@ -2022,6 +2216,7 @@ export default function ClockDisplay() {
             title={(t.name || tr('Tournament')) + (rehearsalScene ? ' · Preview' : '')}
             logo={venueBrand.logo_url || roomBrand.logo_url}
             fallbackLogo={roomBrand.custom_logo_url}
+            logoPosition={clockLogoPosition(screenOpts.layout)}
             tr={tr}
             bilingualBadge={bilingual.badgeLabel}
             bilingualMode={bilingual.mode}
@@ -2080,10 +2275,10 @@ export default function ClockDisplay() {
 
         {/* ===== EVENT META STRIP (VARIANT / FLIGHT / MIXED ROTATION / STATIC TABLE-TABLET SHOT CLOCK / MYSTERY BOUNTY) ===== */}
         {showMetaStrip && (
-          <div style={{
+          <div data-clock-meta-strip="1" style={{
             display: 'flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 14,
             padding: '6px 18px', background: 'rgba(10, 24, 41, 0.92)', borderBottom: '1px solid rgba(16, 84, 174, 0.45)',
-            fontSize: 14, fontWeight: 700, color: '#F2F7FF', letterSpacing: '0.04em'
+            fontSize: 14, fontWeight: 700, color: '#F2F7FF', letterSpacing: '0.04em', ...hcStrip
           }}>
             <span>{getGameVariantLabel(gameVariant)}</span>
             {flightLabel && <span>· {flightLabel}</span>}
@@ -2108,6 +2303,7 @@ export default function ClockDisplay() {
                   color: '#F2F7FF',
                   fontSize: 12,
                   fontWeight: 800,
+                  ...hcPill,
                 }}
               >
                 Est. Finish ~{estimatedFinishLabel}
@@ -2133,6 +2329,7 @@ export default function ClockDisplay() {
               color: '#F2F7FF',
               fontSize: 13,
               fontWeight: 700,
+              ...hcStrip,
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -2147,6 +2344,7 @@ export default function ClockDisplay() {
                   fontWeight: 800,
                   textTransform: 'uppercase',
                   letterSpacing: '0.05em',
+                  ...hcPill,
                 }}
               >
                 {mysteryVaultSummary.activationLabel}
@@ -2162,6 +2360,7 @@ export default function ClockDisplay() {
                     fontSize: 12,
                     fontWeight: 800,
                     fontVariantNumeric: 'tabular-nums',
+                    ...hcPill,
                   }}
                 >
                   {formatTournamentCurrency(tier.amount, clockCurrency)} × {tier.remaining}
@@ -2169,9 +2368,9 @@ export default function ClockDisplay() {
               ))}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', fontVariantNumeric: 'tabular-nums' }}>
-              <span style={{ color: '#A9BDD1' }}>
+              <span style={{ color: '#A9BDD1', ...hcWords }}>
                 Envelopes Left:{' '}
-                <strong style={{ color: '#F2F7FF' }}>
+                <strong style={{ color: '#F2F7FF', ...hcWords }}>
                   {mysteryVaultSummary.totalRemainingEnvelopes} / {mysteryVaultSummary.totalEnvelopes}
                 </strong>
               </span>
@@ -2185,6 +2384,7 @@ export default function ClockDisplay() {
                     color: '#F2F7FF',
                     fontSize: 12,
                     fontWeight: 800,
+                    ...hcPill,
                   }}
                 >
                   Live Pull EV: {formatTournamentCurrency(mysteryVaultSummary.livePullEv, clockCurrency)}
@@ -2209,6 +2409,7 @@ export default function ClockDisplay() {
               justifyContent: 'space-between',
               gap: 18,
               flexWrap: 'wrap',
+              ...(hcStrip && { ...hcStrip, borderBottomWidth: 2 }),
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
@@ -2222,18 +2423,19 @@ export default function ClockDisplay() {
                 fontWeight: 800,
                 textTransform: 'uppercase',
                 letterSpacing: '0.08em',
+                ...hcPill,
               }}>
                 Mystery Bounty Pull · {mysteryRevealTier}
               </span>
               <span style={{ fontSize: 28, fontWeight: 900, color: '#FFFFFF', fontVariantNumeric: 'tabular-nums' }}>
                 {formatTournamentCurrency(mysteryRevealAmount, clockCurrency)}
               </span>
-              <span style={{ fontSize: 20, fontWeight: 700, color: '#F2F7FF' }}>
+              <span style={{ fontSize: 20, fontWeight: 700, color: '#F2F7FF', ...hcWords }}>
                 Won By {mysteryRevealWinner}
               </span>
             </div>
             {mysteryRevealTopRemaining > 0 && (
-              <div style={{ fontSize: 15, fontWeight: 700, color: '#F2F7FF' }}>
+              <div style={{ fontSize: 15, fontWeight: 700, color: '#F2F7FF', ...hcWords }}>
                 Top Bounty Remaining: <strong style={{ color: '#FFFFFF' }}>{formatTournamentCurrency(mysteryRevealTopRemaining, clockCurrency)}</strong>
               </div>
             )}
@@ -2248,24 +2450,25 @@ export default function ClockDisplay() {
               ...S.messageBanner,
               background: msgStyle.bg,
               borderBottomColor: msgStyle.border,
+              ...(hcStrip && { background: hcStrip.background, borderBottomColor: CLOCK_HIGH_CONTRAST.frame[2], color: hcStrip.color }),
             }}
           >
             {currentMessage.text.length > 65 ? (
               <div style={{ overflow: 'hidden', whiteSpace: 'nowrap', width: '100%' }}>
                 <div className="announce-ticker" style={{ display: 'inline-flex', gap: 48 }}>
                   <span>
-                    <strong style={{ color: '#F2F7FF', marginRight: 12 }}>[{msgStyle.badge.toUpperCase()}]</strong>
+                    <strong style={{ color: '#F2F7FF', marginRight: 12, ...hcWords }}>[{msgStyle.badge.toUpperCase()}]</strong>
                     {currentMessage.text}
                   </span>
                   <span>
-                    <strong style={{ color: '#F2F7FF', marginRight: 12 }}>[{msgStyle.badge.toUpperCase()}]</strong>
+                    <strong style={{ color: '#F2F7FF', marginRight: 12, ...hcWords }}>[{msgStyle.badge.toUpperCase()}]</strong>
                     {currentMessage.text}
                   </span>
                 </div>
               </div>
             ) : (
               <div>
-                <span style={{ color: '#F2F7FF', marginRight: 12, fontSize: 22 }}>[{msgStyle.badge.toUpperCase()}]</span>
+                <span style={{ color: '#F2F7FF', marginRight: 12, fontSize: 22, ...hcWords }}>[{msgStyle.badge.toUpperCase()}]</span>
                 <span>{currentMessage.text}</span>
               </div>
             )}
@@ -2320,22 +2523,23 @@ export default function ClockDisplay() {
             registration={['scheduled', 'registration', 'registering'].includes(t.status) && clockState.status !== 'running'
               ? tr('Registration Open') : t.late_registration_levels > 0 ? (stats.late_reg_open ? tr('Late Reg Open') : tr('Late Reg Closed')) : null}
             totalEntries={totalEntries} playersRemaining={playersIn} averageStack={avgStack} totalChips={totalChips}
-            blinds={Number(blinds.big_bet || currentRow?.big_bet) > 0
+            blinds={breakBlinds ? clockBlindsText(breakBlinds.row) : Number(blinds.big_bet || currentRow?.big_bet) > 0
               ? `${Number(blinds.small_bet || currentRow?.small_bet || blinds.big_blind || 0).toLocaleString()} / ${Number(blinds.big_bet || currentRow?.big_bet || 0).toLocaleString()} Limits`
               : `${(blinds.small_blind || 0).toLocaleString()} / ${(blinds.big_blind || 0).toLocaleString()}`}
-            ante={formatAnteLabel(blinds)} onTimerClick={toggleControls}
+            blindsTitle={breakBlinds ? breakBlinds.title : undefined}
+            ante={formatAnteLabel(breakBlinds ? breakBlinds.row : blinds)} onTimerClick={toggleControls}
             progress={(currentRow?.duration || currentRow?.duration_minutes) > 0 ? 100 * (1 - displaySeconds / ((currentRow.duration || currentRow.duration_minutes) * 60)) : 0}
             nextRoundTitle={nextBlinds.is_break ? tr('Next Round') : tr('Next Level')}
-            nextRound={displayOpts.show_next_round !== false && Object.keys(nextBlinds).length > 0 ? (nextBlinds.is_break
+            nextRound={screenOpts.show_next_round !== false && clockShowsNextRoundLine(breakBlinds, nextBlinds) ? (nextBlinds.is_break
               ? <>{tr('Break')} ({nextBlinds.duration ?? nextBlinds.duration_minutes ?? 0} Min){afterBreakBlinds && <div>After Break: {(afterBreakBlinds.small_blind || 0).toLocaleString()} / {(afterBreakBlinds.big_blind || 0).toLocaleString()} · {formatAnteLabel(afterBreakBlinds)}</div>}</>
               : <>{(nextBlinds.small_blind || 0).toLocaleString()} / {(nextBlinds.big_blind || 0).toLocaleString()} · {formatAnteLabel(nextBlinds)}</>) : null}
-            prizePool={prizePool} showPrizePool={displayOpts.show_prize_pool !== false} showPayouts={displayOpts.show_payouts !== false}
+            prizePool={prizePool} showPrizePool={screenOpts.show_prize_pool !== false} showPayouts={screenOpts.show_payouts !== false}
             payouts={remainingPayouts.map((p, i) => ({ place: p.place || i + 1, amount: resolvePayoutAmount(p, prizePool) }))}
             nextBreak={nextBreakSec ? formatClock(nextBreakSec) : '--:--'} colorUp={nextColorUpLabel}
             leaders={chipLeaders} payoutPage={payoutPage}
-            tr={tr} layout={displayOpts.layout} facts={clockFacts}
-            denominations={displayOpts.show_chip_colors && chipDenoms.length > 0 ? <div style={{ display: 'flex', gap: 8, fontSize: '1cqw' }}>{chipDenoms.map((ch, i) => <span key={i}><i style={{ display: 'inline-block', width: '.7em', height: '.7em', borderRadius: '50%', marginRight: 4, background: normalizeSdColor(ch.color, '#1054AE') }} />{ch.label || formatChipCount(ch.value)}</span>)}</div> : null}
-            qr={showQr && !previewParam && publicPageUrl ? <><ClockQr target={publicPageUrl} minModulePixels={3} label="Live Tournament Public Page QR Code" /><span>{tr('Live Updates')}</span></> : null}
+            tr={tr} layout={screenOpts.layout} facts={clockFacts} screen={screenPick?.screen.id} bilingual={bilingual}
+            denominations={screenOpts.show_chip_colors && chipDenoms.length > 0 ? <div style={{ display: 'flex', gap: 8, fontSize: '1cqw' }}>{chipDenoms.map((ch, i) => <span key={i}><i style={{ display: 'inline-block', width: '.7em', height: '.7em', borderRadius: '50%', marginRight: 4, background: normalizeSdColor(ch.color, '#1054AE') }} />{ch.label || formatChipCount(ch.value)}</span>)}</div> : null}
+            qr={showQr && !previewParam && phonePageUrl ? <><ClockQr target={phonePageUrl} minModulePixels={3} label="Live Tournament Phone View QR Code" /><span>{tr('Live Updates')}</span></> : null}
           />
 
         )}

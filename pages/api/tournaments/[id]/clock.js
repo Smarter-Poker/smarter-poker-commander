@@ -39,7 +39,8 @@ import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEnt
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
-import { normalizeClockLayout } from '../../../../src/lib/commander/clockLayout';
+import { CLOCK_SCREEN_MAIN_ID, cleanClockPortraits, cleanClockScreens, normalizeClockLayout } from '../../../../src/lib/commander/clockLayout';
+import { cleanClockMoments } from '../../../../src/lib/commander/clockMoments';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import {
   getActiveMixedGame,
@@ -59,6 +60,7 @@ import { summarizeMysteryBountyPool } from '../../../../src/lib/commander/myster
 import { sanitizePauseReason } from '../../../../src/lib/commander/announcementVoices';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 import { lateRegistrationFeed, loadClockExtras, requestedClockExtras } from '../../../../src/lib/commander/clockExtras';
+import { loadScreenClockPreset } from '../../../../src/lib/commander/screenClockPreset';
 
 /**
  * Whether the caller of the public clock may see full player names on the
@@ -302,7 +304,7 @@ const CLOCK_TOURNAMENT_COLUMNS = [
   'final_payouts', 'tournament_type', 'bounty_amount',
   'variant', 'is_multi_day', 'total_days', 'current_day', 'flight_label',
   'resume_time', 'late_registration_levels', 'late_reg_open', 'starting_chips',
-  'poker_venues(id,name,logo_url)'
+  'allows_rebuys', 'poker_venues(id,name,logo_url)'
 ].join(', ');
 
 // See floor-view.js: the same clock_state backfill used to fire from this
@@ -855,17 +857,30 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
 
     // Null means the assignment was cleared or its row is gone. On
     // store failure, omit the field so TVs retain the last preset.
+    // Null means no preset applies (built-in board). On store failure, omit
+    // the field so TVs retain the last preset. Scheduled Layouts (2026-12-13):
+    // the tournament's own preset, then the room schedule, then the room default.
     let screenPreset;
-    const wantsPreset = include.includes('preset');
-    const presetId = wantsPreset ? tournament.settings?.clock_preset_id : null;
-    if (wantsPreset && !presetId) screenPreset = null;
-    if (presetId) {
-      const { data, error } = await getSupabase().from('commander_clock_presets')
-        .select('id,theme,display_options').eq('venue_id', tournament.venue_id)
-        .eq('id', presetId).maybeSingle();
-      if (error) console.warn('[clock] Could not load screen preset:', error.message);
-      else if (!data) screenPreset = null;
-      else {
+    let presetRule;
+    if (include.includes('preset')) {
+      // ?preset_id= lets a stream overlay show another of this room's presets (Phase 5, 2026-12-13);
+      // the lookup is scoped to the event's own room, so another room's preset reads as none.
+      const askedPreset = typeof req.query.preset_id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.query.preset_id)
+        ? req.query.preset_id : null;
+      let loaded;
+      if (askedPreset) {
+        const { data: asked, error: askedError } = await getSupabase().from('commander_clock_presets')
+          .select('id,theme,display_options,is_default').eq('venue_id', tournament.venue_id).eq('id', askedPreset).maybeSingle();
+        if (askedError) console.warn('[clock] Could not load the asked preset:', askedError.message);
+        loaded = { row: askedError ? undefined : (asked || null), rule: undefined };
+      } else {
+        // A paired TV's own preset (2026-12-14, clockTvView.js) comes first in the usual order.
+        loaded = await loadScreenClockPreset(getSupabase(), tournament, { nowMs: serverNowMs, columns: 'id,theme,display_options,is_default', tvPresetId: typeof req.query.tv_preset === 'string' ? req.query.tv_preset : null });
+      }
+      const data = loaded.row;
+      presetRule = loaded.rule;
+      if (data === null) screenPreset = null;
+      else if (data) {
         // This endpoint is public. Only expose the selected TV's rendering options.
         const pick = (source, keys) => Object.fromEntries(keys.filter(key => source?.[key] !== undefined).map(key => [key, source[key]]));
         screenPreset = {
@@ -879,6 +894,14 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         // Only a validated custom layout is published: tile ids from the registry, nothing else.
         const screenLayout = normalizeClockLayout(data.display_options?.layout);
         if (screenLayout) screenPreset.display_options.layout = screenLayout;
+        // Clock Builder Phase 4: the preset's other screens, through the same validator (tile ids and settings only).
+        const presetScreens = cleanClockScreens(data.display_options?.screens);
+        if (presetScreens) screenPreset.display_options.screens = presetScreens;
+        // 2026-12-14: moment animation settings and edited portrait versions, validated, nothing else.
+        const presetMoments = cleanClockMoments(data.display_options?.moments);
+        if (presetMoments) screenPreset.display_options.moments = presetMoments;
+        const presetPortraits = cleanClockPortraits(data.display_options?.portraits, [CLOCK_SCREEN_MAIN_ID, ...(presetScreens?.list || []).map(screen => screen.id)]);
+        if (presetPortraits) screenPreset.display_options.portraits = presetPortraits;
       }
     }
 
@@ -999,6 +1022,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       success: true,
       data: {
         preset: screenPreset,
+        ...(presetRule ? { preset_rule: { source: presetRule.source, next_change_ms: presetRule.next_change_ms } } : {}),
         defaultAnnouncerVoice,
         server_now: new Date(serverNowMs).toISOString(),
         server_now_ms: serverNowMs,

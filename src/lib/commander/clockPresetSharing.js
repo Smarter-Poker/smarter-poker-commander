@@ -12,12 +12,14 @@
  * A client can never write either key directly; the API strips them from every
  * body and carries the stored values forward. Neither holds player data.
  */
-import { CLOCK_TILES, effectiveClockLayout, normalizeClockLayout } from './clockLayout';
+import { CLOCK_SCREEN_MAIN_ID, CLOCK_TILES, cleanClockPortraits, cleanClockScreens, effectiveClockLayout, factoryClockLayout, normalizeClockLayout } from './clockLayout';
+import { cleanClockMoments } from './clockMoments';
 import { normalizeSdColor } from './sdPaletteRuntime';
 
 export const CLOCK_PRESET_LOCK_ROLES = Object.freeze(['owner', 'manager', 'admin']);
 export const CLOCK_PRESET_SUPERVISOR_ROLES = Object.freeze(['owner', 'manager', 'admin', 'dualrate', 'floor']);
-export const CLOCK_PRESET_SERVER_KEYS = Object.freeze(['lock', 'usage']);
+// `schedule` (Scheduled Layouts, clockPresetSchedule.js) is written only through the API's own `schedule` field.
+export const CLOCK_PRESET_SERVER_KEYS = Object.freeze(['lock', 'usage', 'schedule']);
 export const CLOCK_PRESET_EXPORT_FORMAT = 'smarter-poker-clock-preset';
 export const CLOCK_PRESET_EXPORT_VERSION = 1;
 export const CLOCK_PRESET_IMPORT_MAX_BYTES = 64 * 1024;
@@ -82,6 +84,14 @@ export function readClockPresetUsage(preset) {
   };
 }
 
+// Every tile a preset places, once each: its Main Clock and (Phase 4) its other screens.
+function presetTileIds(displayOptions) {
+  const options = displayOptions || {};
+  const layouts = [effectiveClockLayout(options), ...(cleanClockScreens(options.screens)?.list || [])
+    .filter(screen => screen.kind !== 'main').map(screen => (screen.layout ? effectiveClockLayout({ layout: screen.layout, show_chip_colors: true }) : factoryClockLayout()))];
+  return new Set(layouts.flatMap(layout => Object.values(layout.zones).flat()));
+}
+
 /**
  * The next usage record. `save` counts an editor save; `load` counts a clock
  * screen loading the preset and adds one to every tile that screen shows.
@@ -94,8 +104,7 @@ export function nextClockPresetUsage(displayOptions, kind, nowIso = new Date().t
   } else if (kind === 'load') {
     usage.loads += 1;
     usage.last_loaded_at = nowIso;
-    const layout = effectiveClockLayout(displayOptions || {});
-    for (const ids of Object.values(layout.zones)) for (const id of ids) usage.tiles[id] = (usage.tiles[id] || 0) + 1;
+    for (const id of presetTileIds(displayOptions)) usage.tiles[id] = (usage.tiles[id] || 0) + 1;
   }
   return usage;
 }
@@ -132,8 +141,7 @@ export function summarizeClockTileUsage(presets) {
   for (const preset of presets || []) {
     const usage = readClockPresetUsage(preset);
     loads += usage.loads;
-    const layout = effectiveClockLayout(withoutServerKeys(preset?.display_options) || {});
-    for (const ids of Object.values(layout.zones)) for (const id of ids) rows.get(id).presets += 1;
+    for (const id of presetTileIds(withoutServerKeys(preset?.display_options))) rows.get(id).presets += 1;
     for (const [id, n] of Object.entries(usage.tiles)) rows.get(id).loads += n;
   }
   const tiles = [...rows.values()]
@@ -225,6 +233,15 @@ export function sanitizeForeignClockPreset(raw, targetVenueId) {
   if (chips && chips.length) display.chip_denominations = chips;
   const layout = normalizeClockLayout(options.layout);
   if (layout) display.layout = layout;
+  // Phase 4: the preset's other screens, through the same validator. The tournament types a
+  // preset is used for belong to its room, like being the default, and are not carried.
+  const screens = cleanClockScreens(options.screens);
+  if (screens) display.screens = screens;
+  // 2026-12-14: moment animation settings and edited portrait versions travel with the preset.
+  const moments = cleanClockMoments(options.moments);
+  if (moments) display.moments = moments;
+  const portraits = cleanClockPortraits(options.portraits, [CLOCK_SCREEN_MAIN_ID, ...(screens?.list || []).map(screen => screen.id)]);
+  if (portraits) display.portraits = portraits;
   return { name, theme, display_options: display };
 }
 

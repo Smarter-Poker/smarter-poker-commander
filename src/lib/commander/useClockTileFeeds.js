@@ -15,17 +15,22 @@ import { commanderFetch } from './commanderFetch';
 import { apiData, asArray } from './apiShape';
 import { clockLayoutFeeds } from './clockLayout';
 import { filterEligibleSponsorSlides } from './tvSlides';
+import { weightedSponsorOrder } from './sponsorSchedule';
 
 export const CLOCK_EXTRAS_POLL_MS = 20000;
 export const CLOCK_SLIDES_POLL_MS = 120000;
 export const CLOCK_ANNOUNCEMENTS_POLL_MS = 30000;
 
-/** Sponsor rows for the tile from the room's slides. Pure. */
+/**
+ * Sponsor rows for the tile from the room's slides, in rotation order: only
+ * sponsors inside their dates and time windows, each repeated by its share of
+ * the rotation (Phase 5 weight) and spread evenly. Pure.
+ */
 export function clockSponsorsFromSlides(slides, { onBreak = false, now = new Date() } = {}) {
-  return filterEligibleSponsorSlides(asArray(slides).filter(slide => slide && (slide.category === 'sponsor' || slide.sponsor_name)),
+  return weightedSponsorOrder(filterEligibleSponsorSlides(asArray(slides).filter(slide => slide && (slide.category === 'sponsor' || slide.sponsor_name)),
     { now, isTournamentBreak: onBreak, isIdle: false })
-    .map(slide => ({ id: slide.id, name: slide.sponsor_name || slide.title || '', image: slide.image_url || null, seconds: slide.duration_seconds }))
-    .filter(sponsor => sponsor.name || sponsor.image);
+    .map(slide => ({ id: slide.id, name: slide.sponsor_name || slide.title || '', image: slide.image_url || null, seconds: slide.duration_seconds, weight: slide.weight }))
+    .filter(sponsor => sponsor.name || sponsor.image));
 }
 
 /** Slide id to image address, for the Custom Image tile. Pure. */
@@ -72,10 +77,15 @@ const readExtras = json => { const extras = apiData(json).extras; return extras 
 const readSlides = json => asArray(apiData(json).slides);
 const readAnnouncements = json => asArray(json.data);
 
-export function useClockTileFeeds({ tournamentId, venueId, layout, onBreak = false, refreshKey = '' }) {
-  const layoutKey = JSON.stringify(layout || null);
+// `screens` (Clock Builder Phase 4): a multi-screen preset's other layouts, so a
+// screen's records are already read when the clock switches to it.
+export function useClockTileFeeds({ tournamentId, venueId, layout, screens = null, onBreak = false, refreshKey = '' }) {
+  const layoutKey = JSON.stringify([layout || null, screens || null]);
+  const need = useMemo(() => {
+    const all = [layout, ...(Array.isArray(screens?.list) ? screens.list.map(screen => screen?.layout) : [])].map(clockLayoutFeeds);
+    return Object.fromEntries(['extras', 'slides', 'announcements'].map(key => [key, [...new Set(all.flatMap(feed => feed[key]))]]));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const need = useMemo(() => clockLayoutFeeds(layout), [layoutKey]);
+  }, [layoutKey]);
   const venue = venueId === null || venueId === undefined || venueId === '' ? '' : encodeURIComponent(venueId);
   // refreshKey (players left) re-reads the entry records as soon as the field changes.
   const extras = usePolled(tournamentId && need.extras.length

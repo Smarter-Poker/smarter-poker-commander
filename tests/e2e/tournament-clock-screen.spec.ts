@@ -1,6 +1,6 @@
 import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
 // The fixture stores presets through the same validator the clock-presets API uses.
-import { normalizeClockDisplayOptions } from '../../src/lib/commander/clockLayout';
+import { cloneClockLayout, convertClockLayoutToGrid, normalizeClockDisplayOptions, setClockLook, setClockTileOptions } from '../../src/lib/commander/clockLayout';
 
 test.use({ serviceWorkers: 'block', video: 'off' });
 const a = 'a0000000-0000-4000-8000-000000000001';
@@ -217,7 +217,8 @@ test('a paired TV reports the rendered event and recovers pause, resume and brea
   await context.setOffline(false);
   await expect(tv.getByText('PAUSED',{exact:true})).toBeVisible();
   await expect(tv.getByText('0:43',{exact:true})).toBeVisible();
-  await expect(tv.getByText('100 / 200',{exact:true})).toBeVisible();
+  // The blinds panel itself: the level reached while offline also plays its Level Up moment once (2026-12-14).
+  await expect(tv.getByLabel('Clock And Current Blinds').getByText('100 / 200',{exact:true})).toBeVisible();
   await tv.reload();
   await expect(tv.getByText('0:43',{exact:true})).toBeVisible();
   state.offline = true;
@@ -553,7 +554,8 @@ test('clock gallery and editor preview both scenes without writing the event or 
   await expect(gallery.getByRole('button',{name:'Tournament Clock',exact:true})).toHaveAttribute('aria-pressed','false');
   await gallery.getByRole('button',{name:'Starter Themes'}).click();
   const artwork = gallery.locator('img[src$="/clock-studio.webp"]');
-  await expect(artwork).toHaveCount(6);
+  // Six colour themes and eight multi-screen templates (Clock Builder Phase 4).
+  await expect(artwork).toHaveCount(14);
   await expect(page.locator('[data-header-art="clock-studio"]')).toBeVisible();
   await expect.poll(() => artwork.evaluateAll(images => images.every(img => (img as HTMLImageElement).naturalWidth > 0))).toBe(true);
   await expect(gallery.getByRole('button',{name:'Royal Blue'})).toHaveAttribute('aria-pressed','true');
@@ -572,7 +574,7 @@ test('clock gallery and editor preview both scenes without writing the event or 
         fits: el.scrollWidth <= el.clientWidth + 1 && rects.every(r => r.left >= 0 && r.right <= window.innerWidth + 1),
       };
     });
-    expect(layout, 'Two columns of full-width artwork at ' + width).toEqual({columns:2, rows:3, covered:true, fullTabs:true, fits:true});
+    expect(layout, 'Two columns of full-width artwork at ' + width).toEqual({columns:2, rows:7, covered:true, fullTabs:true, fits:true});
   }
   // Allow the entire staff panel to fit under the fixed Commander navigation.
   await page.setViewportSize({width:850,height:1650});
@@ -1123,7 +1125,7 @@ test('Clock Elements sets Custom Text, a chosen image and Show When rules, previ
   const preview = editor.getByRole('group', { name: 'Clock Theme Preview' });
   const moments = editor.getByRole('group', { name: 'Sample Scene' });
   const tile = (id: string) => preview.locator('[data-clock-tile="' + id + '"]');
-  await expect(moments.getByRole('button')).toHaveText(['Level 1', 'Bubble', 'Break', 'Final Table', 'Large Numbers']);
+  await expect(moments.getByRole('button')).toHaveText(['Before Start', 'Level 1', 'Bubble', 'Break', 'Final Table', 'Large Numbers']);
   await expect(builder.locator('p')).toHaveCount(0);
 
   // Custom Text: the room's own line with a live value, cleaned and capped.
@@ -1206,4 +1208,266 @@ test('Clock Elements sets Custom Text, a chosen image and Show When rules, previ
   await editor.getByRole('button', { name: 'Save Preset', exact: true }).click();
   await expect(page.getByText('Preset Saved.', { exact: true })).toBeVisible();
   expect(state.presetDisplay).not.toHaveProperty('layout');
+});
+
+// ---------------------------------------------------------------------------
+// Clock Builder Phase 3: snap grid, per-tile styling, background and logo, readability, undo and versions.
+
+// Every grid frame sits inside the board, no two overlap, text stays in its frame, and the timer is the largest frame.
+async function expectGridFits(board: Locator) {
+  const report = await board.evaluate(node => {
+    const outer = node.getBoundingClientRect();
+    const frames = [...node.children].map(el => ({ id: el.getAttribute('data-clock-tile') || el.getAttribute('data-clock-section') || (el.hasAttribute('data-clock-qr-cell') ? 'qr' : '?'), box: el.getBoundingClientRect(), el }));
+    const inside = (el: Element, box: DOMRect) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const text = range.getBoundingClientRect();
+      return text.width === 0 || (text.left >= box.left - .5 && text.right <= box.right + .5 && text.top >= box.top - .5 && text.bottom <= box.bottom + .5);
+    };
+    return frames.map(({ id, box, el }) => ({ id, area: box.width * box.height,
+      inBoard: box.left >= outer.left - .5 && box.right <= outer.right + .5 && box.top >= outer.top - .5 && box.bottom <= outer.bottom + .5,
+      apart: frames.every(other => other.el === el || other.box.right <= box.left + .5 || box.right <= other.box.left + .5 || other.box.bottom <= box.top + .5 || box.bottom <= other.box.top + .5),
+      bad: [...el.querySelectorAll('h2, strong, span, small, b')].filter(t => t.children.length === 0 && t.textContent && !t.closest('[data-scrolling]')).filter(t => !inside(t, box)).map(t => t.outerHTML.slice(0, 120) + JSON.stringify(t.getBoundingClientRect()) + JSON.stringify(box)),
+      fits: [...el.querySelectorAll('h2, strong, span, small, b')].filter(t => t.children.length === 0 && t.textContent && !t.closest('[data-scrolling]')).every(t => inside(t, box)),
+      raised: getComputedStyle(el).boxShadow.includes('inset') && getComputedStyle(el).backgroundImage.includes('radial-gradient') }));
+  });
+  for (const frame of report) {
+    expect(frame.inBoard, frame.id + ' stays on the board').toBe(true);
+    expect(frame.apart, frame.id + ' overlaps no other frame').toBe(true);
+    expect(frame.fits, frame.id + ' text stays inside its frame ' + JSON.stringify((frame as any).bad)).toBe(true);
+    expect(frame.raised, frame.id + ' keeps the bevelled frame and glow').toBe(true);
+  }
+  const timer = report.find(frame => frame.id === 'timer')!;
+  expect(timer.area, 'the timer stays the hero').toBe(Math.max(...report.map(frame => frame.area)));
+  return report;
+}
+
+const styledGrid = () => {
+  let layout: any = convertClockLayoutToGrid({ version: 1, zones: { left: ['total_entries', 'players_remaining', 'custom_text', 'rebuys'], center: ['next_level'],
+    right: ['prize_pool', 'payouts', 'sponsor_logos'], bottom: ['chip_leaders'] } });
+  layout = setClockTileOptions(layout, 'total_entries', { size: 'large', finish: 'cobalt', label: 'Entries' });
+  layout = setClockTileOptions(layout, 'players_remaining', { hideLabel: true, finish: 'black_chrome' });
+  layout = setClockTileOptions(layout, 'custom_text', { text: 'Welcome To The Room', finish: 'teal_edge' });
+  layout = setClockTileOptions(layout, 'rebuys', { size: 'compact' });
+  return setClockLook(layout, { background: 'img-1', dim: 60, logo: 'center' });
+};
+
+for (const size of [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }, { width: 3840, height: 2160 }]) {
+  test('a snap grid clock with styled tiles, a background and a moved logo fits at ' + size.width, async ({ page, context, baseURL }) => {
+    await page.setViewportSize(size);
+    const { state } = await screens(context, baseURL);
+    state.presetDisplay = { layout: styledGrid() };
+    await page.route('**/tournaments/' + a + '/floor-view?*', route => route.fulfill(richFloor({ preset: { id: 'navy', theme: {}, display_options: state.presetDisplay } })));
+    await roomRecords(page, a);
+    await page.goto('/commander/tournaments/' + a + '/clock-display');
+    const board = page.locator('[data-clock-layout="grid"]');
+    await expect(board).toBeVisible();
+    await expect(page.locator('[data-clock-layout="custom"]')).toHaveCount(0);
+    const tile = (id: string) => board.locator('[data-clock-tile="' + id + '"]');
+    await expect(tile('total_entries')).toHaveText('Entries1,280');
+    await expect(tile('players_remaining')).toHaveText('640');
+    await expect(tile('custom_text')).toHaveText('Welcome To The Room');
+    await expect(tile('total_entries')).toHaveAttribute('data-clock-finish', 'cobalt');
+    await expect(tile('players_remaining')).toHaveAttribute('data-clock-finish', 'black_chrome');
+    await expect(tile('custom_text')).toHaveAttribute('data-clock-finish', 'teal_edge');
+    await expect(tile('rebuys')).not.toHaveAttribute('data-clock-finish');
+    // Each finish keeps the frame and changes only its edge and glow.
+    const edges = await board.evaluate(node => Object.fromEntries([...node.querySelectorAll('[data-clock-tile]')].map(el => [el.getAttribute('data-clock-tile'), getComputedStyle(el).backgroundImage])));
+    expect(new Set([edges.total_entries, edges.players_remaining, edges.custom_text, edges.rebuys]).size).toBe(4);
+    // Size emphasis: Large draws its number bigger than Compact in the same rail width.
+    const px = (id: string) => tile(id).locator('strong').evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    expect(await px('total_entries')).toBeGreaterThan(await px('rebuys'));
+    // The cells follow the saved grid exactly.
+    const cells = state.presetDisplay.layout.grid.cells;
+    const placed = await board.evaluate(node => Object.fromEntries([...node.children].map(el => [el.getAttribute('data-clock-tile') || el.getAttribute('data-clock-section'), [getComputedStyle(el).gridColumnStart, getComputedStyle(el).gridRowStart]])));
+    expect(placed.timer).toEqual([String(cells.timer[0] + 1), String(cells.timer[1] + 1)]);
+    expect(placed.payouts).toEqual([String(cells.payouts[0] + 1), String(cells.payouts[1] + 1)]);
+    // Background from the room's image library, dimmed, with the tiles letting a little of it through.
+    const backdrop = () => board.evaluate(el => getComputedStyle(el.closest('[style*="--clock-bg"]')!).backgroundImage);
+    await expect.poll(backdrop).toContain('data:image/png');
+    expect(await backdrop()).toContain('rgba(0, 0, 0, 0.6)');
+    // The room logo moved beside the event title.
+    await expect(page.locator('[data-clock-logo="center"]')).toHaveCount(1);
+    await expectGridFits(board);
+    const footer = await page.locator('[data-tv-bottom-bar]').boundingBox();
+    expect(footer!.y + footer!.height).toBeLessThanOrEqual(size.height + 1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight)).toBe(true);
+    await page.screenshot({ path: 'test-results/clock-grid-' + size.width + '.png' });
+  });
+}
+
+test('Clock Elements places the board on a snap grid by keyboard, styles tiles, sets the background, checks readability, undoes and restores', async ({ page, context, baseURL }) => {
+  const { state } = await screens(context, baseURL);
+  await page.route('**/displays/slides*', route => route.fulfill({ json: { success: true, data: { slides: roomSlides } } }));
+  const clock = await context.newPage();
+  await clock.route('**/tournaments/' + a + '/floor-view?*', route => route.fulfill(richFloor({ preset: { id: 'navy', theme: { text: state.presetColor }, display_options: state.presetDisplay } })));
+  await clock.clock.install();
+  await clock.goto('/commander/tournaments/' + a + '/clock-display');
+  await expect(clock.locator('[data-clock-layout="grid"]')).toHaveCount(0);
+  await expect(clock.locator('[data-clock-board="premium"]')).toBeVisible();
+  await clock.clock.pauseAt(new Date(Date.now() + 1000));
+
+  await page.setViewportSize({ width: 1100, height: 1500 });
+  await page.goto('/commander/displays?filter=clock');
+  const editor = page.getByRole('region', { name: 'Preset Editor' });
+  const openBuilder = async () => {
+    const gallery = page.getByRole('region', { name: 'Preset Gallery' });
+    await gallery.getByRole('button', { name: /My Presets/ }).click();
+    await gallery.getByRole('button', { name: 'Screen Theme', exact: true }).click();
+    await gallery.getByRole('button', { name: 'Customize Preset' }).click();
+    await editor.getByRole('button', { name: 'Elements', exact: true }).click();
+  };
+  await openBuilder();
+  const builder = editor.getByRole('region', { name: 'Clock Elements' });
+  const preview = editor.getByRole('group', { name: 'Clock Theme Preview' });
+  const mode = builder.getByRole('group', { name: 'Layout Mode' });
+  await expect(mode.getByRole('button', { name: 'Four Zones' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(builder.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
+
+  // One step converts the four zones to the grid; the preview draws the same tiles on it.
+  await mode.getByRole('button', { name: 'Snap Grid' }).click();
+  const canvas = builder.getByRole('group', { name: 'Grid Placement' });
+  const item = (id: string) => canvas.locator('[data-grid-item="' + id + '"]');
+  await expect(item('timer')).toHaveAttribute('data-grid-cell', '3,0,6,5');
+  await expect(item('total_entries')).toHaveAttribute('data-grid-cell', '0,0,3,2');
+  await expect(item('qr')).toHaveAttribute('data-grid-cell', '9,7,3,1');
+  const gridBoard = preview.locator('[data-clock-layout="grid"]');
+  await expect(gridBoard).toBeVisible();
+  // Seven rail tiles, the chip leaders strip and the blinds panel's Next Level.
+  await expect(gridBoard.locator('[data-clock-tile]')).toHaveCount(9);
+
+  // Keyboard: arrows move, Shift with an arrow resizes; a refused change says why.
+  const status = builder.getByRole('region', { name: 'Snap Grid' }).getByRole('status');
+  await item('total_entries').focus();
+  await page.keyboard.press('Shift+ArrowDown');
+  await expect(status).toHaveText('That Space Is Taken');
+  await page.keyboard.press('ArrowLeft');
+  await expect(status).toHaveText('That Is The Edge Of The Board');
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press('ArrowRight');
+  await expect(item('total_entries')).toHaveAttribute('data-grid-cell', '1,0,2,2');
+  await expect(status).toHaveText('');
+  await expect(gridBoard.locator('[data-clock-tile="total_entries"]')).toHaveCSS('grid-column-start', '2');
+  await item('timer').focus();
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press('Shift+ArrowLeft');
+  await expect(status).toHaveText('Timer Is At Its Smallest Size');
+  await expect(item('timer')).toHaveAttribute('data-grid-cell', '3,0,5,5');
+  // The buttons do the same for the chosen frame.
+  await builder.getByRole('button', { name: 'Shorter Timer' }).click();
+  await builder.getByRole('button', { name: 'Shorter Timer' }).click();
+  await expect(item('timer')).toHaveAttribute('data-grid-cell', '3,0,5,3');
+  await builder.getByRole('button', { name: 'Shorter Timer' }).click();
+  await expect(status).toHaveText('Timer Is At Its Smallest Size');
+
+  // Undo and redo: shortcuts and buttons, one step each.
+  await item('timer').focus();
+  await page.keyboard.press('Control+z');
+  await expect(item('timer')).toHaveAttribute('data-grid-cell', '3,0,5,4');
+  await page.keyboard.press('Control+Shift+z');
+  await expect(item('timer')).toHaveAttribute('data-grid-cell', '3,0,5,3');
+  await builder.getByRole('button', { name: 'Undo', exact: true }).click();
+  await builder.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(item('timer')).toHaveAttribute('data-grid-cell', '3,0,5,5');
+  await builder.getByRole('button', { name: 'Redo', exact: true }).click();
+  await expect(item('timer')).toHaveAttribute('data-grid-cell', '3,0,5,4');
+  await builder.getByRole('button', { name: 'Taller Timer' }).click();
+  await expect(builder.getByRole('button', { name: 'Redo', exact: true })).toBeDisabled();
+
+  // Per-tile styling: label, hidden label, size and frame.
+  const left = builder.getByRole('region', { name: 'Left Rail', exact: true });
+  const entries = left.getByRole('group', { name: 'Total Entries Settings' });
+  await entries.getByLabel('Label', { exact: true }).pressSequentially('Entries');
+  await entries.getByLabel('Total Entries Size').selectOption({ label: 'Large' });
+  await entries.getByLabel('Total Entries Frame').selectOption({ label: 'Cobalt' });
+  await left.getByRole('group', { name: 'Players Remaining Settings' }).getByLabel('Hide Players Remaining Label').check();
+  await expect(gridBoard.locator('[data-clock-tile="total_entries"]')).toHaveText('Entries128');
+  await expect(gridBoard.locator('[data-clock-tile="total_entries"]')).toHaveAttribute('data-clock-finish', 'cobalt');
+  await expect(gridBoard.locator('[data-clock-tile="players_remaining"]')).toHaveText('64');
+  // Typing a label is one undo step: four undos take back the label, size, frame and hidden label.
+  for (let i = 0; i < 4; i++) await builder.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(gridBoard.locator('[data-clock-tile="total_entries"]')).toHaveText('Total Entries128');
+  await expect(entries.getByLabel('Label', { exact: true })).toHaveValue('');
+  await expect(gridBoard.locator('[data-clock-tile="players_remaining"]')).toHaveText('Players Remaining64');
+  for (let i = 0; i < 4; i++) await builder.getByRole('button', { name: 'Redo', exact: true }).click();
+  await expect(entries.getByLabel('Label', { exact: true })).toHaveValue('Entries');
+  await expect(gridBoard.locator('[data-clock-tile="total_entries"]')).toHaveText('Entries128');
+
+  // Sample moments work on the grid too.
+  const moments = editor.getByRole('group', { name: 'Sample Scene' });
+  for (const moment of ['Bubble', 'Break', 'Final Table', 'Large Numbers', 'Level 1']) {
+    await moments.getByRole('button', { name: moment, exact: true }).click();
+    await expect(gridBoard).toBeVisible();
+    await expectGridFits(gridBoard);
+  }
+
+  // Background from the room's image library, with its dim, and the logo moved.
+  await editor.getByRole('button', { name: 'Brand', exact: true }).click();
+  const look = editor.getByRole('region', { name: 'Clock Look' });
+  await look.getByLabel('Background Image', { exact: true }).selectOption({ label: 'Series Poster' });
+  await look.getByLabel('Background Dim').selectOption({ label: 'Heavy' });
+  await look.getByRole('group', { name: 'Room Logo Position' }).getByRole('button', { name: 'Right Side', exact: true }).click();
+  await expect.poll(() => preview.evaluate(el => getComputedStyle(el).backgroundImage)).toContain('rgba(0, 0, 0, 0.8)');
+  expect(await preview.evaluate(el => getComputedStyle(el).backgroundImage)).toContain('data:image/png');
+  await expect(preview.locator('[data-clock-logo="right"]')).toHaveCount(1);
+
+  // Readability: judged at the room's TV; a far viewing distance flags small tiles next to each one.
+  await editor.getByRole('button', { name: 'Elements', exact: true }).click();
+  const check = builder.getByRole('region', { name: 'Readability Check' });
+  await expect(check.locator('[data-readability-count]')).toHaveText('All Readable');
+  await check.getByLabel('Check Viewing Distance').selectOption({ label: '50 Ft' });
+  await expect(check.locator('[data-readability-count]')).not.toHaveText('All Readable');
+  const flagged = await builder.locator('[data-readability-warning]').evaluateAll(list => list.map(el => el.getAttribute('data-readability-warning')));
+  expect(flagged.length).toBeGreaterThan(0);
+  await expect(builder.locator('[data-readability-warning]').first()).toHaveText('Hard To Read From 50 Ft On A 65 In TV');
+  // The flag carries the size the words would have on that TV and the size they need.
+  const sizes = await builder.locator('[data-readability-warning]').first().evaluate(el => [Number(el.getAttribute('data-tv-px')), Number(el.getAttribute('data-need-px'))]);
+  expect(sizes[0]).toBeLessThan(sizes[1]);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: 'test-results/clock-builder-phase-3-editor.png', fullPage: true });
+
+  // Saving shows the warning and lets the room save anyway.
+  await editor.getByRole('button', { name: 'Save Preset', exact: true }).click();
+  const warning = editor.getByRole('alert', { name: 'Readability Warning' });
+  await expect(warning).toContainText('Hard To Read On The TV');
+  await expect(page.getByText('Preset Saved.', { exact: true })).toHaveCount(0);
+  await warning.getByRole('button', { name: 'Save Anyway' }).click();
+  await expect(page.getByText('Preset Saved.', { exact: true })).toBeVisible();
+  const saved = state.presetDisplay;
+  expect(saved.layout.version).toBe(3);
+  expect(saved.layout.grid.cells.timer).toEqual([3, 0, 5, 5]);
+  expect(saved.layout.grid.cells.total_entries).toEqual([1, 0, 2, 2]);
+  expect(saved.layout.options).toEqual({ total_entries: { label: 'Entries', size: 'large', finish: 'cobalt' }, players_remaining: { hideLabel: true } });
+  expect(saved.layout.look).toEqual({ background: 'img-1', dim: 80, logo: 'right', distance: 50 });
+  expect(saved.layout_history.map((entry: any) => Boolean(entry.layout))).toEqual([true, false]);
+
+  // The already open clock receives the saved grid.
+  await expect(clock.locator('[data-clock-layout="grid"]')).toBeVisible();
+  await expect(clock.locator('[data-clock-tile="total_entries"]')).toHaveText('Entries1,280');
+  await expect(clock.locator('[data-clock-logo="right"]')).toHaveCount(1);
+
+  // Reload: the grid, styling and versions are what the editor starts from.
+  await page.reload();
+  await openBuilder();
+  await expect(mode.getByRole('button', { name: 'Snap Grid' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(item('timer')).toHaveAttribute('data-grid-cell', '3,0,5,5');
+  await expect(left.getByRole('group', { name: 'Total Entries Settings' }).getByLabel('Total Entries Frame')).toHaveValue('cobalt');
+  const versions = builder.getByRole('region', { name: 'Saved Versions' });
+  await expect(versions.getByRole('listitem')).toHaveCount(2);
+  await expect(versions.getByRole('listitem').nth(1)).toContainText('Default Board');
+  // Restore the earlier version, then undo the restore.
+  await versions.getByRole('button', { name: 'Restore Version 2' }).click();
+  await expect(preview.locator('[data-clock-layout]')).toHaveCount(0);
+  await expect(mode.getByRole('button', { name: 'Four Zones' })).toHaveAttribute('aria-pressed', 'true');
+  await builder.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(preview.locator('[data-clock-layout="grid"]')).toBeVisible();
+  await versions.getByRole('button', { name: 'Restore Version 2' }).click();
+  await editor.getByRole('button', { name: 'Save Preset', exact: true }).click();
+  await expect(page.getByText('Preset Saved.', { exact: true })).toBeVisible();
+  expect(state.presetDisplay).not.toHaveProperty('layout');
+  expect(state.presetDisplay.layout_history).toHaveLength(3);
+  // The open clock's sync allows one refresh per 500ms and runs a second one on a timer; this page's clock is frozen, so let it pass.
+  await clock.clock.runFor(600);
+  await expect(clock.locator('[data-clock-layout="grid"]')).toHaveCount(0);
+  await expect(clock.locator('[data-clock-board="premium"]')).toBeVisible();
 });

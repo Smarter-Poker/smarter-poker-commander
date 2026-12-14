@@ -31,6 +31,7 @@ import { sanitizeDisplaySlides } from '../../../../src/lib/commander/tvSlides';
 import { sanitizeWallZoneName, normalizeStaggerIndex } from '../../../../src/lib/commander/tvWallZones';
 import { normalizeTvZone } from '../../../../src/lib/commander/tvZones';
 import { logAction } from '../../../../src/lib/commander/audit';
+import { cleanTvClockView } from '../../../../src/lib/commander/clockTvView';
 import {
   readExpectedUpdatedAt,
   timestampsMatch,
@@ -565,7 +566,7 @@ async function handlePatch(req, res, deviceId, staff) {
         'orientation', 'rotation_deg', 'overscan_pct', 'text_scale', 'zone', 'dim_mode',
         'wall_slice', 'fallback_screen', 'theme_override', 'tv_schedule', 'standard',
         'audio_chimes', 'voice_callouts', 'audio_profile', 'sync_playlist',
-        'playlist_offset', 'stream_overlay', 'custom_slides',
+        'playlist_offset', 'stream_overlay', 'custom_slides', 'clock_view',
       ];
       const merged = { ...(nextConfig || baseConfig) };
       for (const k of CLONEABLE_KEYS) {
@@ -638,6 +639,20 @@ async function handlePatch(req, res, deviceId, staff) {
           clock_tournament_id: existing.clock_tournament_id || null,
         },
       };
+    }
+    // 2026-12-14: this TV's own clock preset, screen and portrait choice (clockTvView.js).
+    if (body.clock_view !== undefined) {
+      if (body.clock_view !== null && (typeof body.clock_view !== 'object' || Array.isArray(body.clock_view))) return bad('Invalid Clock Layout');
+      const view = cleanTvClockView(body.clock_view);
+      if (view?.preset_id) {
+        const { data: presetRow, error: presetErr } = await getSupabase().from('commander_clock_presets')
+          .select('id').eq('id', view.preset_id).eq('venue_id', existing.venue_id).maybeSingle();
+        if (presetErr) throw presetErr;
+        if (!presetRow) return bad('That Clock Preset Is Not In This Room');
+      }
+      nextConfig = { ...(nextConfig || baseConfig) };
+      if (view) nextConfig.clock_view = view;
+      else delete nextConfig.clock_view;
     }
     if (body.custom_slides !== undefined) {
       if (body.custom_slides === null) {

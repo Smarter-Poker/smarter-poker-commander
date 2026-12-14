@@ -1075,6 +1075,9 @@ export default function MembersPage() {
   // ScanMemberModal real action callbacks
   const handleScanCheckIn = useCallback(async (m) => {
     if (!m?.id) return;
+    // A new check-in starts clean: the previous member's league strip must
+    // never sit under someone else's check-in (or a failed one).
+    setCheckinLeague(null);
     // Offline desk (2026-12-13): a check-in made while the internet is down is
     // saved on this device and replays with the same operation ID, which the
     // server dedupes, so the visit is counted once.
@@ -1788,7 +1791,11 @@ export default function MembersPage() {
 
               {checkinLeague && (
                 <div role="status" data-testid="checkin-league-badges" className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-semibold text-[#F2F7FF]">Checked In: {checkinLeague.name}</span>
                   <MemberLeagueBadges key={checkinLeague.memberId} memberId={checkinLeague.memberId} userId={checkinLeague.userId} name={checkinLeague.name} />
+                  <button type="button" onClick={() => setCheckinLeague(null)} aria-label="Dismiss Check-In League Standing" className="text-[#9FB3C8] hover:text-white p-1">
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
                 </div>
               )}
               {checkinRewardBanner && (

@@ -13,7 +13,7 @@
 }
 .frame *, .preview * { box-sizing: border-box; }
 .blindsFrame h2, .nextRound h3, .payouts h2 { font-family: inherit !important; }
-.header { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.35fr) minmax(0, 1fr); align-items: center; gap: .75%; flex: none; min-height: 0; padding: .53% 1%; border-bottom: 1px solid #bdcbd9; background: linear-gradient(180deg, #03284c55, #00102088), var(--clock-header); box-shadow: inset 0 1px 1px #ffffff38, 0 2px 4px #000b; }
+.header { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.35fr) minmax(0, 1fr); align-items: center; gap: .75%; flex: none; min-height: 0; padding: .53% 1%; border-bottom: 1px solid #bdcbd9; background: var(--clock-header-face, linear-gradient(180deg, #03284c55, #00102088)), var(--clock-header); box-shadow: inset 0 1px 1px #ffffff38, 0 2px 4px #000b; }
 .identity { display: flex; align-items: center; gap: .4em; flex: 0 1 25%; min-width: 0; font-size: 2.63cqw; font-weight: 800; line-height: 1.1; }
 .identity svg, .identity img { width: 3.1cqw; height: 3.1cqw; object-fit: contain; flex: none; color: #dce8f5; filter: drop-shadow(0 1px 1px #000); }
 .identity > span { border-left: 1px solid #b8c5d4; padding-left: .4em; }
@@ -25,9 +25,39 @@
 .stat, .timeFrame, .blindsFrame, .compact, .payouts, .leaders, .qr, .note, .media { border: 2px solid transparent; border-radius: 9px;
   background: radial-gradient(ellipse at 50% 16%, color-mix(in srgb, var(--clock-accent) 29%, transparent), transparent 78%) padding-box,
     linear-gradient(180deg, #0004, #000a) padding-box,
-    linear-gradient(var(--clock-bg), var(--clock-bg)) padding-box,
+    linear-gradient(var(--clock-tile-base, var(--clock-bg)), var(--clock-tile-base, var(--clock-bg))) padding-box,
     linear-gradient(145deg, #f2f7ff, #8291a3 18%, #d5deea 42%, #5b6876 72%, #e3efff) border-box;
   box-shadow: inset 0 1px 1px #ffffffb0, inset 0 -2px 3px #000d, 0 2px 4px #000c; overflow: hidden; }
+/* Frame finishes a room can pick per tile (Clock Builder Phase 3). Each keeps the same frame:
+   bevelled border, accent glow, inset highlight, cast shadow, one thin frame. Black, blue, teal, silver and white only. */
+.finish[data-clock-finish="black_chrome"] {
+  background: radial-gradient(ellipse at 50% 16%, color-mix(in srgb, var(--clock-accent) 18%, transparent), transparent 74%) padding-box,
+    linear-gradient(180deg, #0006, #000d) padding-box,
+    linear-gradient(#05080c, #05080c) padding-box,
+    linear-gradient(145deg, #e4ebf2, #2a3139 18%, #a9b4c0 42%, #0c1014 72%, #d3dce6) border-box;
+  box-shadow: inset 0 1px 1px #ffffff8c, inset 0 -2px 3px #000, 0 2px 5px #000e; }
+.finish[data-clock-finish="teal_edge"] {
+  background: radial-gradient(ellipse at 50% 16%, #0e8fa066, transparent 78%) padding-box,
+    linear-gradient(180deg, #0004, #000a) padding-box,
+    linear-gradient(var(--clock-tile-base, var(--clock-bg)), var(--clock-tile-base, var(--clock-bg))) padding-box,
+    linear-gradient(145deg, #d4fbff, #0e8fa0 18%, #9fd0d8 42%, #0b5866 72%, #c6f8ff) border-box;
+  box-shadow: inset 0 1px 1px #d4fbffb0, inset 0 -2px 3px #000d, 0 2px 4px #000c, 0 0 6px #0e8fa04d; }
+.finish[data-clock-finish="cobalt"] {
+  background: radial-gradient(ellipse at 50% 16%, #1054ae80, transparent 80%) padding-box,
+    linear-gradient(180deg, #0003, #0009) padding-box,
+    linear-gradient(var(--clock-tile-base, var(--clock-bg)), var(--clock-tile-base, var(--clock-bg))) padding-box,
+    linear-gradient(145deg, #dbe9ff, #1054ae 18%, #8db8ff 42%, #062a66 72%, #cfe0ff) border-box;
+  box-shadow: inset 0 1px 1px #dbe9ffb8, inset 0 -2px 3px #000d, 0 2px 4px #000c, 0 0 6px #1054ae40; }
+/* Snap grid: one grid of fixed cells; each frame fills its own cell. */
+.gridBoard { gap: .9cqw .75%; }
+.gridBoard > .stat, .gridBoard > .payouts, .gridBoard > .note, .gridBoard > .media, .gridBoard > .compact, .gridBoard > .leaders { flex: none; }
+.qrCell { justify-content: center; }
+/* A one-row strip cell is shorter than the default bottom strip: its band sits on one line. */
+.gridBoard > .leaders h2 { flex-direction: row; gap: .35em; }
+.movedLogo { display: inline-flex; vertical-align: middle; margin-inline-end: .35em; }
+.movedLogo svg, .movedLogo img { width: 3.1cqw; height: 3.1cqw; object-fit: contain; color: #dce8f5; filter: drop-shadow(0 1px 1px #000); }
+.headerRight .movedLogo { margin: 0 0 0 auto; }
+.identity > .identityPlain { border-left: 0; padding-left: 0; }
 /* Reserve the actual 1.9em label at 1.2 line height before sizing its value. */
 .stat { font-size: 1cqw; container-type: size; flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 2%; }
 .stat > span { font-size: 1.9em; font-weight: 750; line-height: 1.2; }
@@ -119,3 +149,50 @@
 }
 .previewFooter { border-top: 1px solid #aebdcd; background: linear-gradient(180deg, #ffffff0c, #0006); display: flex; justify-content: space-between; padding: .5% 1%; font-size: 1.25cqw; }
 @media (prefers-reduced-motion: reduce) { .payoutScroll, .leaderScroll { will-change: auto; } }
+/* Clock Builder Phase 6: accessibility. Values match CLOCK_HIGH_CONTRAST in clockAccessibility.js. */
+/* A state the clock shows by colour also carries a shape (CLOCK_STATE_CUES). */
+.cueIcon { display: inline-block; width: 1em; height: 1em; flex: none; vertical-align: -.14em; margin-inline-end: .35em; }
+/* High Contrast: pure black field, white words, a silver bevel with stronger edges, inset highlight and cast shadow. */
+.finish[data-clock-finish="high_contrast"],
+.main[data-clock-contrast="high"] :is(.stat, .timeFrame, .blindsFrame, .compact, .payouts, .note, .media, .qr, .leaders),
+.bottom[data-clock-contrast="high"] :is(.leaders, .qr) {
+  border-width: 3px;
+  background: linear-gradient(#000000, #000000) padding-box,
+    linear-gradient(145deg, #ffffff, #9aa6b2 16%, #f4f8fc 38%, #6d7884 62%, #ffffff 82%, #aeb8c3) border-box;
+  box-shadow: inset 0 1px 0 #ffffffe6, inset 0 0 0 1px #000000, inset 0 -2px 3px #000000, 0 3px 6px #000000, 0 0 0 1px #ffffff47;
+  color: #ffffff; text-shadow: none;
+}
+.finish[data-clock-finish="high_contrast"] h2, .compact.finish[data-clock-finish="high_contrast"] > span,
+.main[data-clock-contrast="high"] :is(.payouts h2, .note h2, .compact > span, .leaders h2),
+.bottom[data-clock-contrast="high"] .leaders h2 {
+  background: linear-gradient(180deg, #2b3138, #0a0c0f, #000000); color: #ffffff;
+  box-shadow: inset 0 1px 0 #ffffffb3, inset 0 -1px 0 #f4f8fc; border-color: #f4f8fc;
+}
+.finish[data-clock-finish="high_contrast"] :is(span, small, b, strong),
+.main[data-clock-contrast="high"] :is(.payoutRow > span, .leader > span, .noteBody span, .mediaBody small, .pending),
+.bottom[data-clock-contrast="high"] :is(.leader > span, .pending) { color: #ffffff; }
+.main[data-clock-contrast="high"] .payoutRow { border-bottom-color: #9aa6b2; }
+.main[data-clock-contrast="high"] .timer { color: #ffffff; text-shadow: none; }
+.main[data-clock-contrast="high"] .blinds { color: #ffffff; }
+.main[data-clock-contrast="high"] .status { background: #000000; color: #ffffff; border: 2px solid #f4f8fc; border-radius: 999px; }
+.main[data-clock-contrast="high"] .registration { color: #ffffff; border: 2px solid #f4f8fc; box-shadow: inset 0 1px 0 #ffffffb3, 0 2px 3px #000000; }
+.main[data-clock-contrast="high"] .progress { background: #2b3138; box-shadow: inset 0 0 0 1px #9aa6b2; }
+.main[data-clock-contrast="high"] .level::after { box-shadow: inset 0 1px 0 #ffffffb3; }
+.main[data-clock-contrast="high"] .blindsFrame h2::before, .main[data-clock-contrast="high"] .blindsFrame h2::after,
+.main[data-clock-contrast="high"] .nextRound > h3::before, .main[data-clock-contrast="high"] .nextRound > h3::after { background: #f4f8fc; }
+/* The TV's own bottom bar (floor status and Powered By) on a High Contrast clock: black field, white words, silver edge. */
+.frame[data-clock-contrast="high"] [data-tv-bottom-bar] { background: #000000 !important; border-top-color: #f4f8fc !important; box-shadow: inset 0 1px 0 #ffffffb3; }
+.frame[data-clock-contrast="high"] :is([data-tv-bottom-bar], [data-tv-bottom-bar] span, [data-tv-bottom-bar] svg) { color: #ffffff; }
+/* Larger Text: lists, strips and bands a step larger; the stat and text tiles grow through the board's own fitter. */
+.main[data-clock-large-text] .payoutRow { font-size: min(2.24em, calc((100cqh / var(--clock-list-rows, 10) - 1.2px) / 1.26)); }
+.main[data-clock-large-text] .compact > span { font-size: 2.05cqw; }
+.main[data-clock-large-text] .compact > strong { font-size: 3.3cqw; }
+.main[data-clock-large-text] :is(.payouts h2, .note h2) { font-size: 2.2cqw; }
+.main[data-clock-large-text] .note h2 { font-size: min(9cqw, 32cqh); }
+.main[data-clock-large-text] .registration, .main[data-clock-large-text] .status { font-size: 2.1cqw; }
+.main[data-clock-large-text] .ante { font-size: min(2.6em, 15cqh); }
+.main[data-clock-large-text] .nextRound { font-size: min(2.4em, 12cqh); }
+.main[data-clock-large-text] .mediaBody small { font-size: clamp(1em, 28cqh, 1.45em); }
+.bottom[data-clock-large-text] { min-height: 6.4cqw; }
+.bottom[data-clock-large-text] .leader { font-size: 2.5cqw; }
+.bottom[data-clock-large-text] .leaders h2 { font-size: 2.4cqw; }

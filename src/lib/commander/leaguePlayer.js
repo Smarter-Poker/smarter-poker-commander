@@ -23,7 +23,9 @@ export function rankHistory(rows, configInput, playerKey, { adjustments = [], na
         tournament_id: m?.tournament_id || null,
         tournament_name: m ? (names.get(m.tournament_id) || 'Tournament') : null,
         finish_position: m?.finish_position ?? null,
-        points: m ? Number(m.points) || 0 : 0,
+        // A week the player sat out is marked, not shown as a "+0" result.
+        played: Boolean(m),
+        points: m ? Number(m.points) || 0 : null,
         rank_after: idx >= 0 ? idx + 1 : null,
       });
     }
@@ -144,7 +146,9 @@ export function projectSeason(ranked, rows, { cutN = null, eventsHeld = 0, event
     out.set(ranked[i].player_key, {
       make_final_pct: cutN ? Math.round((counts[i].final / sims) * 100) : null,
       win_season_pct: Math.round((counts[i].win / sims) * 100),
-      simulations: sims,
+      // No events left: the result is the current order, not a simulation.
+      simulations: eventsRemaining > 0 ? sims : 0,
+      settled: !(eventsRemaining > 0),
     });
   }
   return out;
