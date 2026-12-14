@@ -15,6 +15,7 @@ const MANAGER_ONLY = [
   'reports/table-utilization', 'reports/revenue', 'reports/waitlist-metrics', 'reports/staff-sla',
   'reports/summary', 'reports/daily', 'reports/close-day-toke-summary',
   'reports/audit-logs', 'reports/title31', 'reports/scheduled-email',
+  'reports/memberships-rewards',
 ];
 
 // Unified Export RBAC (R5): export & compliance packet routes authenticate with

@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 142,
+  "tableCount": 143,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -1123,6 +1123,16 @@
       "reason": "string | null",
       "type": "string",
       "venue_id": "number"
+    },
+    "commander_member_events": {
+      "id": "number",
+      "venue_id": "number",
+      "event_type": "string",
+      "member_id": "string | null",
+      "subject_id": "string | null",
+      "dedupe_key": "string | null",
+      "payload": "Json",
+      "created_at": "string"
     },
     "commander_member_invites": {
       "claimed_at": "string | null",
@@ -3253,6 +3263,14 @@
       ],
       "sourceMigration": "20261214044512_commander_reward_staff_tools.sql"
     },
+    "commander_membership_economics": {
+      "params": [
+        "p_from",
+        "p_to",
+        "p_venue"
+      ],
+      "sourceMigration": "20261214051500_commander_rewards_economics_and_member_events.sql"
+    },
     "commander_membership_hold_end": {
       "params": [
         "p_venue",
@@ -3420,6 +3438,12 @@
         "p_cooldown_minutes"
       ],
       "sourceMigration": "20261214042730_commander_reward_kiosk_vouchers.sql"
+    },
+    "commander_reward_points_outstanding": {
+      "params": [
+        "p_venue"
+      ],
+      "sourceMigration": "20261214051500_commander_rewards_economics_and_member_events.sql"
     },
     "commander_reward_redeem": {
       "params": [
@@ -3907,5 +3931,5 @@
       ]
     }
   },
-  "rpcCount": 112
+  "rpcCount": 114
 }

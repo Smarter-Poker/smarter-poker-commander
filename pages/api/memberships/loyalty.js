@@ -23,6 +23,7 @@ import { logAction } from '../../../src/lib/commander/audit';
 import { parseLoyaltySettings, parseStoreItem } from '../../../src/lib/commander/loyaltyRules';
 import { awardReferral } from '../../../src/lib/commander/loyaltyAwards';
 import { ruleChangeAuthor } from '../../../src/lib/commander/rewardRuleHistory';
+import { emitMemberEvent } from '../../../src/lib/commander/memberEvents';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DESK_ROLES = [...new Set([...CASHIER_ROLES, ...SUPERVISOR_ROLES])];
@@ -157,6 +158,11 @@ async function post(req, res, staff, venueId) {
     if (!data?.replayed) await logAction({ action: 'rewards_store_redeem', category: 'members' }, {
       venueId, staffId: staff.id, targetType: 'commander_members', targetId: memberId,
       metadata: { item_id: body.item_id, cost_points: data?.redemption?.cost_points }, req,
+    });
+    const red = data?.redemption;
+    if (red?.id) await emitMemberEvent(db(), {
+      venueId, type: 'reward.redeemed', memberId, subjectId: red.id, dedupeKey: `reward.redeemed:${red.id}`,
+      payload: { item_id: red.item_id, item_name: red.item_name, cost_points: red.cost_points, cadence_bucket: red.cadence_bucket },
     });
     return sendOk(res, data);
   }

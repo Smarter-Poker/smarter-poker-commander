@@ -11,6 +11,7 @@ import { isEarnedRewardPlan, tierRank } from './venueRewards';
 import { isPendingKioskMembership } from './kioskMembership';
 import { readGraceHours } from './membershipLifecycle';
 import { applySisterTierFloor } from './sisterClubs';
+import { emitMemberEvent } from './memberEvents';
 
 /**
  * Authoritative active paid-membership check: a paid plan's perks (seat fee
@@ -70,6 +71,7 @@ export function __resetGraceCache() { graceCache.clear(); }
 
 const TIER_BY_RANK = { 1: 'Standard', 2: 'Gold', 3: 'Platinum', 4: 'VIP', 5: 'Tier5' };
 const RECENT_MILESTONE_MS = 7 * 24 * 60 * 60 * 1000;
+const ANNOUNCE_WINDOW_MS = 10 * 60 * 1000;
 
 /**
  * Record a deduplicated tier-up milestone when a member reaches a tier above
@@ -127,7 +129,21 @@ export async function syncMemberTierMilestone(db, { venueId, memberId, earned, o
       console.warn('[rewardTierEvents] read warning:', readErr.message || readErr);
       return null;
     }
-    return Array.isArray(events) && events.length > 0 ? events[0] : null;
+    const latest = Array.isArray(events) && events.length > 0 ? events[0] : null;
+    // A milestone recorded in the last few minutes is announced on the member
+    // event stream once (its id is the dedupe key); older ones were announced
+    // when they were recorded.
+    if (latest?.id && Date.now() - Date.parse(latest.created_at) < ANNOUNCE_WINDOW_MS) {
+      await emitMemberEvent(db, {
+        venueId, type: 'member.tier_upgraded', memberId, subjectId: latest.id,
+        dedupeKey: `member.tier_upgraded:earned:${latest.id}`,
+        payload: {
+          source: 'earned', previous_tier: latest.previous_tier, new_tier: latest.new_tier,
+          new_tier_label: latest.new_tier_label, points: latest.points_at_event, cadence_bucket: latest.cadence_bucket,
+        },
+      });
+    }
+    return latest;
   } catch (err) {
     console.warn('[rewardTierEvents] sync warning:', err?.message || err);
     return null;

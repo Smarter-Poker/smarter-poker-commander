@@ -24,6 +24,7 @@ import { MANAGER_ROLES, SUPERVISOR_ROLES, CASHIER_ROLES } from '../../../src/lib
 import { logAction } from '../../../src/lib/commander/audit';
 import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import { emitMemberEvent } from '../../../src/lib/commander/memberEvents';
 import {
   GRACE_HOUR_CHOICES, readGraceHours, normalizePromoCode, membershipState, openHold, heldDaysThisYear,
   monthKeyIn, bucketExpiring,
@@ -179,6 +180,12 @@ async function post(req, res, staff, venueId) {
       if (error) return rpcRefusal(res, error, 'Hold Unconfirmed. Retry The Same Request.');
       if (!data?.replayed) await logAction({ action: 'membership_hold_start', category: 'members' }, {
         venueId, staffId: staff.id, targetType: 'commander_members', targetId: memberId, metadata: { days }, req,
+      });
+      // Written on a replay too: the dedupe key keeps it once, and a retry
+      // repairs an event whose first write failed.
+      if (data?.hold?.id) await emitMemberEvent(db(), {
+        venueId, type: 'membership.held', memberId, subjectId: data.hold.id, dedupeKey: `membership.held:${data.hold.id}`,
+        payload: { days: data.hold.days, ends_at: data.hold.ends_at, expires_after: data.hold.expires_after },
       });
       return sendOk(res, data);
     }
