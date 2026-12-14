@@ -327,11 +327,15 @@ jobs:
   # `verify`, start it on :3199 with the same session secret the probe uses,
   # and run shard N of 6 of both browser suites. Together the six shards run
   # every spec and every route; fail-fast is off so every shard reports.
+  # 2026-12-14: shard 6 completed all 102 Playwright tests in 13.6 minutes,
+  # then the 15-minute job ceiling canceled its mandatory API-resilience sweep.
+  # Allow both suites, startup and runner variance within a bounded 25 minutes.
+  # The test matrix, assertions and required aggregate build remain unchanged.
   browser:
     name: browser (${{ matrix.shard }}/6)
     needs: [verify]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -432,8 +436,8 @@ jobs:
   # scroll smoothness at 5x CPU. ubuntu-24.04 because Playwright has no WebKit
   # build for ubuntu-latest (26.04), the same pin as login-bridge-probe.yml.
   # Measured locally: about 14 single-worker minutes of tests on a loaded
-  # 2-core machine, so four shards keep each well inside the browser shards'
-  # time; timeout-minutes is 15 like every other job here.
+  # 2-core machine, split into four shards. Keep the device budget at 15 minutes;
+  # only the browser jobs need extra room for both suites and long TV soaks.
   device:
     name: device (${{ matrix.shard }}/4)
     needs: [verify]
