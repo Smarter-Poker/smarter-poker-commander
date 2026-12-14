@@ -4,6 +4,7 @@
  * PUT  /api/commander/settings - Update venue settings (security_gate_enabled is OWNER ONLY)
  * POST /api/commander/settings - Execute manager actions (e.g. action: 'test_sms')
  */
+import { tabletBackground } from '../../src/lib/commander/tabletBackground';
 import crypto from 'node:crypto';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../src/lib/commander/auth';
@@ -28,6 +29,7 @@ import {
   normalizeVenueProfilePatch,
   formatVenueProfile,
 } from '@smarter-poker/commander-shared/lib/commander/pokerVenuesSchema';
+import { validateDeskStations, normalizeDeskStations } from '../../src/lib/commander/deskStationProfiles';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { DESK_CONFLICT_BODY, setDeskKey, patchDeskKeyIfUnchanged } from '../../src/lib/commander/deskCustomizationWrite';
 import { hasPublicWaitlist } from '../../src/lib/commander/publicWaitlistAccess';
@@ -225,6 +227,9 @@ export function validateTabletOps(raw) {
         return `${label} Must Be An Integer Between ${min} And ${max}`;
       }
     }
+  }
+  if (raw.table_background !== undefined && tabletBackground(raw.table_background) !== raw.table_background) {
+    return 'Invalid Table Background';
   }
   if (raw.default_tablet_language !== undefined) {
     if (typeof raw.default_tablet_language !== 'string') {
@@ -677,6 +682,10 @@ function validateSettingsPayload(updates) {
       const idSecurityErr = validateIdSecurityConfig(updates.desk_customization.id_security);
       if (idSecurityErr) return idSecurityErr;
     }
+    if (updates.desk_customization && updates.desk_customization.desk_stations !== undefined) {
+      const stationsErr = validateDeskStations(updates.desk_customization.desk_stations);
+      if (stationsErr) return stationsErr;
+    }
   }
 
   return null;
@@ -861,7 +870,7 @@ export function settingsForRole(data, staff) {
     delete out.my_theme_preference;
     delete out.floor_role_permissions;
     if (out.desk_customization && typeof out.desk_customization === 'object') {
-      const { floor_alerts: _fa, staff_theme_prefs: _stp, id_security: _ids, ...tvDesk } = out.desk_customization;
+      const { floor_alerts: _fa, staff_theme_prefs: _stp, id_security: _ids, desk_stations: _ds, ...tvDesk } = out.desk_customization;
       out.desk_customization = tvDesk;
     }
   }
@@ -1247,6 +1256,11 @@ export default async function handler(req, res) {
             id_security: incomingIdSecurity,
             ...incomingDeskColors
           } = incomingDeskRaw;
+          // Desk station profiles (manager-only path): store the cleaned list,
+          // never the raw body. null / [] clears every station.
+          if (incomingDeskColors.desk_stations !== undefined) {
+            incomingDeskColors.desk_stations = normalizeDeskStations(incomingDeskColors.desk_stations);
+          }
 
           if (incomingTabletOps !== undefined && incomingTabletOps && typeof incomingTabletOps === 'object' && !Array.isArray(incomingTabletOps)) {
             const existingTabletOps =
@@ -1254,6 +1268,9 @@ export default async function handler(req, res) {
                 ? currentDesk.tablet_ops
                 : {};
             const normalizedIncomingTabletOps = {};
+            if (incomingTabletOps.table_background !== undefined) {
+              normalizedIncomingTabletOps.table_background = tabletBackground(incomingTabletOps.table_background);
+            }
             if (incomingTabletOps.allow_freeroll_tablet_walkup_reg !== undefined) {
               normalizedIncomingTabletOps.allow_freeroll_tablet_walkup_reg = Boolean(incomingTabletOps.allow_freeroll_tablet_walkup_reg);
             }
