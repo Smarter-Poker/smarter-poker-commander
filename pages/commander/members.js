@@ -724,12 +724,6 @@ export default function MembersPage() {
     }
   }, [serialSupported, anyScannerConnected, canCreateMember]);
 
-  // Lazily register cross-browser zxing-wasm camera QR fallback when ScanMemberModal opens
-  useEffect(() => {
-    if (!showScanModal) return;
-    import('../../src/lib/commander/registerQrFallback').catch(() => {});
-  }, [showScanModal]);
-
   const [batchPrinting, setBatchPrinting] = useState(false);
 
   // Keep a fresh 15-minute brief-outage offline QR verification snapshot synced
