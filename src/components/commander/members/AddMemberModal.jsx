@@ -89,6 +89,10 @@ import {
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 import DeskDisplayPairControl from './DeskDisplayPairControl';
+import QuickRenewPanel from './QuickRenewPanel';
+import MemberBundleAddon, { MemberBundleSummary } from './MemberBundleAddon';
+import { toBundleAddonRequest, bundleAmountDue } from '../../../lib/commander/memberBundle';
+import { buildBundleReceiptTx, buildBundleEntryTicket, printBundleEntryTicket } from '../../../lib/commander/memberBundleReceipts';
 import useDeskDisplayLink from '../../../lib/commander/useDeskDisplayLink';
 import { makeDeskSessionNonce, counterSignatureToWaiverPayload } from '../../../lib/commander/deskDisplayMirror';
 
@@ -478,6 +482,8 @@ export default function AddMemberModal({
   // Step 4: Payment Collection & Employee PIN Confirmation
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [amountCollected, setAmountCollected] = useState('');
+  const [bundleAddon, setBundleAddon] = useState(null);
+  const [quickRenewMember, setQuickRenewMember] = useState(null);
   const [staffPin, setStaffPin] = useState('');
   const [sendSmsInvite, setSendSmsInvite] = useState(true);
   const [enrollmentComplete, setEnrollmentComplete] = useState(null);
@@ -504,15 +510,17 @@ export default function AddMemberModal({
   const [preCheckRetryNonce, setPreCheckRetryNonce] = useState(0);
 
   const selectedPlan = plans.find((p) => String(p.planId) === String(selectedPlanId)) || null;
+  // Membership plus the optional bundle add-on (seat time / tournament entry).
+  const amountDueTotal = selectedPlan ? bundleAmountDue(selectedPlan.price, bundleAddon) : 0;
   const parsedCollected = Number(amountCollected);
   const collectedValid = Boolean(
     selectedPlan &&
     Number.isFinite(parsedCollected) &&
-    parsedCollected >= selectedPlan.price &&
+    parsedCollected >= amountDueTotal &&
     parsedCollected <= 1000000
   );
   const changeDue = selectedPlan && collectedValid && paymentMethod === 'cash'
-    ? Math.max(0, Math.round((parsedCollected - selectedPlan.price) * 100) / 100)
+    ? Math.max(0, Math.round((parsedCollected - amountDueTotal) * 100) / 100)
     : 0;
 
   const emailReady = isValidEmail(form.email);
@@ -834,15 +842,15 @@ export default function AddMemberModal({
   // or when switching away from cash so non-cash never carries leftover cash tender.
   useEffect(() => {
     if (selectedPlan && selectedPlan.price > 0) {
-      setAmountCollected(selectedPlan.price.toFixed(2));
+      setAmountCollected(amountDueTotal.toFixed(2));
     }
-  }, [selectedPlan]);
+  }, [selectedPlan, amountDueTotal]);
 
   useEffect(() => {
     if (paymentMethod !== 'cash' && selectedPlan && selectedPlan.price > 0) {
-      setAmountCollected(selectedPlan.price.toFixed(2));
+      setAmountCollected(amountDueTotal.toFixed(2));
     }
-  }, [paymentMethod, selectedPlan]);
+  }, [paymentMethod, selectedPlan, amountDueTotal]);
 
   useEffect(() => {
     if (!isOpen || step !== 2) return undefined;
@@ -1179,6 +1187,8 @@ export default function AddMemberModal({
     setSelectedPlanId('');
     setPaymentMethod('cash');
     setAmountCollected('');
+    setBundleAddon(null);
+    setQuickRenewMember(null);
     setStaffPin('');
     setSendSmsInvite(true);
     setEnrollmentComplete(null);
@@ -1874,7 +1884,7 @@ export default function AddMemberModal({
     if (saving.current) return;
     if (!validateStep(1) || !validateStep(2) || !validateStep(3)) return;
     if (!collectedValid) {
-      setError(`Amount Collected Must Be At Least ${formatMoney(selectedPlan?.price || 0)}`);
+      setError(`Amount Collected Must Be At Least ${formatMoney(amountDueTotal)}`);
       return;
     }
     const cleanPin = staffPin.trim();
@@ -1900,6 +1910,7 @@ export default function AddMemberModal({
         selectedPlan.planId,
         paymentMethod,
         cleanPin,
+        JSON.stringify(toBundleAddonRequest(bundleAddon)),
       ].join('|');
       if (!requestId.current || requestFingerprint.current !== fingerprint) {
         requestId.current = generateOperationUuid();
@@ -1934,6 +1945,7 @@ export default function AddMemberModal({
           amount_collected: parsedCollected,
           staff_pin: cleanPin,
           operation_id: requestId.current,
+          ...(bundleAddon ? { bundle_addon: toBundleAddonRequest(bundleAddon) } : {}),
           send_sms: sendSmsInvite,
           ...(isIdExpired && expiredOverrideValid ? { expired_id_override_pin: expiredIdOverridePin.trim() } : {}),
           ...(requireFrontAndBack && !normalIdCaptureComplete && idExceptionValid ? {
@@ -1993,7 +2005,7 @@ export default function AddMemberModal({
       const expiresDateStr = payload.expires_at
         ? new Date(payload.expires_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
         : '';
-      const receiptTx = {
+      const membershipReceiptTx = {
         ...payload.transaction,
         type: 'membership',
         venue_name: resolvedVenue,
@@ -2006,6 +2018,14 @@ export default function AddMemberModal({
         change_due: payload.change_due,
         notes: `Member #${createdMember.member_number || ''}`,
       };
+      // A bundle prints ONE combined receipt for the one payment.
+      const receiptTx = payload.bundle
+        ? buildBundleReceiptTx(membershipReceiptTx, payload.bundle, {
+          planName: payload.plan_name || selectedPlan.label,
+          expires: expiresDateStr,
+          seatLabel: bundleAddon?.kind === 'seat_time' ? bundleAddon.label : '',
+        })
+        : membershipReceiptTx;
 
       const receiptHtml = buildThermalReceiptHtml(receiptTx, { venueName: resolvedVenue });
       const receiptThermal = buildCashierThermalPayload(receiptTx, { venueName: resolvedVenue });
@@ -2045,6 +2065,18 @@ export default function AddMemberModal({
       } catch (printErr) {
         console.warn('[AddMemberModal] Auto-print warning:', printErr?.message || printErr);
       }
+      let bundleSummary = payload.bundle || null;
+      if (bundleSummary?.kind === 'tournament') {
+        const ticket = await printBundleEntryTicket(buildBundleEntryTicket(bundleSummary, {
+          playerName: `${createdMember.first_name || ''} ${createdMember.last_name || ''}`.trim(),
+          memberNumber: createdMember.member_number,
+          venueName: resolvedVenue,
+          venueLogoUrl: venueReceiptLogo,
+          staffName: payload.cashier_name,
+          paymentMethod: payload.payment_method || paymentMethod,
+        }));
+        bundleSummary = { ...bundleSummary, ticketPrinted: Boolean(ticket?.printed) };
+      }
 
       setStaffPin('');
       setExpiredIdOverridePin('');
@@ -2063,6 +2095,7 @@ export default function AddMemberModal({
         cashierName: payload.cashier_name || 'Staff',
         digitalPassUrl: typeof payload.digital_pass_url === 'string' ? payload.digital_pass_url : '',
         accountLink: payload.account_link || null,
+        bundle: bundleSummary,
         printOutcome,
       });
     } catch (err) {
@@ -2439,7 +2472,7 @@ export default function AddMemberModal({
       phone: form.phone,
       plan_name: selectedPlan?.label || '',
       plan_price: selectedPlan ? selectedPlan.price : null,
-      total_due: selectedPlan ? selectedPlan.price : null,
+      total_due: selectedPlan ? amountDueTotal : null,
       require_waiver: requireWaiver,
       waiver_version: idSecurity.waiver_version || 'v1',
       waiver_text: deskWaiverText,
@@ -2449,7 +2482,7 @@ export default function AddMemberModal({
   }, [
     venueClubName, venueReceiptLogo, deskSessionNonce, enrollmentComplete, step, deskSelfieRequested,
     form.first_name, form.last_name, form.email, form.phone, form.photo_url, selectedPlan, requireWaiver,
-    idSecurity.waiver_version, deskWaiverText, waiverCapturedInMemory, waiverHasInk,
+    idSecurity.waiver_version, deskWaiverText, waiverCapturedInMemory, waiverHasInk, amountDueTotal,
   ]);
   const deskPublish = deskLink.publish;
   useEffect(() => {
@@ -2565,6 +2598,7 @@ export default function AddMemberModal({
                   <span>Confirmed By</span>
                   <span className="text-[#F2F7FF]">{enrollmentComplete.cashierName}</span>
                 </div>
+                <MemberBundleSummary bundle={enrollmentComplete.bundle} />
               </SatinPanel>
 
               <SatinPanel depth="inset" className="p-3.5 space-y-2 text-xs">
@@ -3373,15 +3407,26 @@ export default function AddMemberModal({
                           handleHandoffNavigation(`/commander/members/${encodeURIComponent(existing.id)}`);
                         }
                       };
+                      // Renewal happens right here (QuickRenewPanel), not in the Cashier.
                       const openOneTapRenewal = () => {
                         if (!existing?.id) {
                           openExistingProfile();
                           return;
                         }
-                        handleHandoffNavigation(
-                          `/commander/cashier?action=membership&member=${encodeURIComponent(existingFullName)}&member_id=${encodeURIComponent(existing.id)}`,
-                        );
+                        setQuickRenewMember(existing);
                       };
+                      if (quickRenewMember?.id && existing?.id && String(quickRenewMember.id) === String(existing.id)) {
+                        return (
+                          <QuickRenewPanel
+                            venueId={venueId}
+                            member={existing}
+                            scan={{ id_number: form.id_number, id_state: form.id_state, id_expiry: sanitizeDateField(form.id_expiry) }}
+                            venueLogoUrl={venueReceiptLogo}
+                            onClose={() => setQuickRenewMember(null)}
+                            onRenewed={(renewed) => { onMemberSynced?.(renewed); broadcastChange('members'); }}
+                          />
+                        );
+                      }
                       return (
                         <div
                           data-testid="precheck-duplicate-member-card"
@@ -4137,10 +4182,17 @@ export default function AddMemberModal({
                       <div className="text-right">
                         <p className="text-xs text-[#9FB3C8]">Amount Due</p>
                         <p className="text-xl font-bold text-[#F2F7FF]" data-testid="enrollment-amount-due">
-                          {formatMoney(selectedPlan?.price || 0)}
+                          {formatMoney(amountDueTotal)}
                         </p>
                       </div>
                     </div>
+
+                    <MemberBundleAddon
+                      venueId={venueId}
+                      value={bundleAddon}
+                      onChange={(next) => { setBundleAddon(next); setError(''); }}
+                      disabled={submitting}
+                    />
 
                     {/* Payment Method */}
                     <div>
@@ -4154,7 +4206,7 @@ export default function AddMemberModal({
                             onClick={() => {
                               setPaymentMethod(m.value);
                               if (m.value !== 'cash' && selectedPlan && selectedPlan.price > 0) {
-                                setAmountCollected(selectedPlan.price.toFixed(2));
+                                setAmountCollected(amountDueTotal.toFixed(2));
                               }
                               setError('');
                             }}
@@ -4175,7 +4227,7 @@ export default function AddMemberModal({
                         type="number"
                         inputMode="decimal"
                         step="0.01"
-                        min={selectedPlan?.price || 0}
+                        min={amountDueTotal}
                         value={amountCollected}
                         onChange={(e) => { setAmountCollected(e.target.value); setError(''); }}
                         aria-label="Payment Amount Collected"
@@ -4188,7 +4240,7 @@ export default function AddMemberModal({
                       )}
                       {amountCollected !== '' && !collectedValid && (
                         <p className="text-[11px] text-[#FCA5A5] mt-1">
-                          Payment Collected Must Be At Least {formatMoney(selectedPlan?.price || 0)}.
+                          Payment Collected Must Be At Least {formatMoney(amountDueTotal)}.
                         </p>
                       )}
                     </div>

@@ -57,6 +57,8 @@ import {
   sendMemberAccountConnectedEmail,
 } from '../../../src/lib/commander/memberInviteEmail';
 import { sendMemberInviteSms } from '../../../src/lib/commander/memberInviteSms';
+import { parseBundleAddon, bundleAmountDue } from '../../../src/lib/commander/memberBundle';
+import { registerPlayerForTournament } from '../tournaments/[id]/register';
 import {
   evaluateMemberExclusionRecord,
   checkPlayerSelfExclusion,
@@ -232,6 +234,7 @@ export default async function handler(req, res) {
       waiver_accepted,
       waiver_version,
       waiver_signer_name,
+      bundle_addon,
     } = body;
     const shouldSendSms = parseBooleanFlag(send_sms, true);
 
@@ -330,6 +333,14 @@ export default async function handler(req, res) {
     if (!Number.isFinite(parsedCollected) || parsedCollected <= 0 || parsedCollected > 1000000) {
       return res.status(400).json({ success: false, error: 'Enter The Payment Amount Collected' });
     }
+
+    // Optional bundle (2026-12-13): Membership + First Seat Time or + Open
+    // Tournament Entry, one payment, written by commander_enroll_member_bundle.
+    const bundleCheck = parseBundleAddon(bundle_addon);
+    if (!bundleCheck.ok) {
+      return res.status(400).json({ success: false, code: 'INVALID_BUNDLE', error: bundleCheck.error });
+    }
+    const bundleAddon = bundleCheck.value;
 
     const cleanPin = String(staff_pin || '').trim();
     if (!isEnterableStaffPin(cleanPin)) {
@@ -587,14 +598,17 @@ export default async function handler(req, res) {
     }
 
     const roundedCollected = roundMoney(parsedCollected);
-    if (roundedCollected < planPrice) {
+    const amountDue = bundleAmountDue(planPrice, bundleAddon);
+    if (roundedCollected < amountDue) {
       return res.status(400).json({
         success: false,
-        error: `Amount Collected ($${roundedCollected.toFixed(2)}) Must Be At Least The Membership Price ($${planPrice.toFixed(2)}).`,
+        error: bundleAddon
+          ? `Amount Collected ($${roundedCollected.toFixed(2)}) Must Be At Least The Amount Due ($${amountDue.toFixed(2)}).`
+          : `Amount Collected ($${roundedCollected.toFixed(2)}) Must Be At Least The Membership Price ($${planPrice.toFixed(2)}).`,
       });
     }
     const changeDue = normalizedMethod === 'cash'
-      ? roundMoney(Math.max(0, roundedCollected - planPrice))
+      ? roundMoney(Math.max(0, roundedCollected - amountDue))
       : 0;
 
     // 3. Check whether this exact operation_id already committed so genuine
@@ -875,6 +889,9 @@ export default async function handler(req, res) {
     };
 
     // 6. Execute ACID atomic enrollment + payment RPC (retries only on auto member_number 23505).
+    //    A bundle runs commander_enroll_member_bundle: the membership and the
+    //    seat-time sale or tournament buy-in commit together or not at all.
+    const runEnrollRpc = async () => {
     let rpcResult = null;
     for (let attempt = 0; attempt < 5; attempt++) {
       const memberNumber = attempt < 3
@@ -882,7 +899,7 @@ export default async function handler(req, res) {
         : `${prefix}-${crypto.randomUUID().split('-')[0].slice(0, 6).toUpperCase()}`;
       const qrCode = `CMD-${venueId}-${crypto.randomUUID().split('-')[0]}`;
 
-      rpcResult = await sb.rpc('commander_enroll_member_with_payment', {
+      rpcResult = await sb.rpc(bundleAddon ? 'commander_enroll_member_bundle' : 'commander_enroll_member_with_payment', {
         p_venue: Number(venueId),
         p_member: { ...memberPayloadBase, member_number: memberNumber, qr_code: qrCode },
         p_plan: plan.id,
@@ -893,6 +910,7 @@ export default async function handler(req, res) {
         p_operation: operation_id.trim(),
         p_day: bizDay,
         p_timezone: timeZone,
+        ...(bundleAddon ? { p_addon: bundleAddon } : {}),
       });
 
       if (!rpcResult.error) break;
@@ -901,6 +919,50 @@ export default async function handler(req, res) {
         continue;
       }
       break;
+    }
+    return rpcResult;
+    };
+
+    let rpcResult = null;
+    let bundleRegistration = null;
+    if (bundleAddon?.kind === 'tournament' && !isExistingOperationReplay) {
+      // Every cage registration gate (open registration, late-reg cutoff,
+      // venue, duplicate entry, field size, self-exclusion, spending limits)
+      // runs first; the membership + entry + buy-in are then written by one
+      // database call. A retry of a committed sale skips straight to the
+      // database replay below.
+      let committed = null;
+      const registration = await registerPlayerForTournament({
+        tournamentId: bundleAddon.tournament_id,
+        body: {
+          player_name: `${trimmedFirst} ${trimmedLast}`.trim(),
+          player_phone: trimmedPhone,
+          payment_method: normalizedMethod,
+          as_alternate: false,
+          ...(targetUserId ? { player_id: targetUserId } : {}),
+        },
+        staff: pinStaff,
+        req,
+        atomicWrite: async () => {
+          committed = await runEnrollRpc();
+          if (committed?.error) {
+            return { data: null, error: Object.assign(new Error('Bundle Not Posted'), { bundleResult: { status: 409, body: null } }) };
+          }
+          return { data: committed?.data?.addon?.entry || null, error: null };
+        },
+      });
+      if (!committed) {
+        const refusal = registration?.body?.error || {};
+        return res.status(registration?.status >= 400 ? registration.status : 409).json({
+          success: false,
+          code: refusal.code || 'TOURNAMENT_REGISTRATION_REFUSED',
+          error: refusal.message || 'Tournament Registration Was Refused. Nothing Was Charged.',
+        });
+      }
+      rpcResult = committed;
+      bundleRegistration = registration;
+    } else {
+      rpcResult = await runEnrollRpc();
     }
 
     if (rpcResult?.error) {
@@ -1022,17 +1084,39 @@ export default async function handler(req, res) {
           targetName: `${createdMember.first_name} ${createdMember.last_name}`.trim(),
           metadata: {
             amount: planPrice,
-            amountCollected: roundedCollected,
+            // A bundle records the membership's share of the tender, so the
+            // receipt reader's amountCollected >= amount rule still holds.
+            amountCollected: roundMoney(roundedCollected - (bundleAddon ? bundleAddon.price : 0)),
             changeDue,
             method: normalizedMethod,
             memberId: createdMember.id,
             planId: plan.id,
             enrollment: true,
+            ...(bundleAddon ? { bundle: bundleAddon.kind, bundleAmount: bundleAddon.price } : {}),
           },
           req,
         });
       } catch (auditErr) {
         console.warn('[members/enroll] cashier audit log warning:', auditErr?.message || 'unknown');
+      }
+
+      // The seat-time half is recorded exactly as the Cashier records a time
+      // purchase (the tournament half is logged by the registration itself).
+      const addonTx = payload.addon?.transaction;
+      if (bundleAddon?.kind === 'seat_time' && addonTx?.id) {
+        try {
+          await logAction({ action: 'cashier_time_purchase', category: 'cashier' }, {
+            venueId: Number(venueId),
+            staffId: pinStaff.id,
+            targetId: addonTx.id,
+            targetType: 'commander_cash_transactions',
+            targetName: addonTx.player_name || `${createdMember.first_name} ${createdMember.last_name}`.trim(),
+            metadata: { amount: addonTx.amount, method: addonTx.payment_method, bundle: 'membership' },
+            req,
+          });
+        } catch (auditErr) {
+          console.warn('[members/enroll] time purchase audit log warning:', auditErr?.message || 'unknown');
+        }
       }
 
       if (expiredOverrideStaff) {
@@ -1330,9 +1414,30 @@ export default async function handler(req, res) {
     const safeCreatedMember = memberRowFor(staff, createdMember);
     const effectivePhotoUrl = resolveEffectiveMemberPhoto(linkedProfile?.avatar_url, safeCreatedMember?.photo_url);
 
-    const tender = replayed
+    const recordedTender = replayed
       ? (await readCashierTenderDetails(sb, Number(venueId), [transaction])).get(transaction.id)
       : { amount_collected: roundedCollected, change_due: changeDue };
+    const tender = replayed && recordedTender && bundleAddon
+      ? { ...recordedTender, amount_collected: roundMoney(recordedTender.amount_collected + bundleAddon.price) }
+      : recordedTender;
+    const bundleResponse = bundleAddon ? {
+      kind: bundleAddon.kind,
+      amount: bundleAddon.price,
+      membership_amount: planPrice,
+      transaction: payload.addon?.transaction || null,
+      ...(bundleAddon.kind === 'seat_time' ? {
+        minutes: bundleAddon.minutes,
+        balance_minutes: Number.isFinite(Number(payload.addon?.balance)) ? Number(payload.addon.balance) : null,
+      } : {
+        entry: payload.addon?.entry || bundleRegistration?.body?.data?.entry || null,
+        tournament: payload.addon?.tournament || null,
+        seat_assignment: bundleRegistration?.body?.data?.seat_assignment || null,
+        registration_message: bundleRegistration?.body?.data?.message || null,
+        ...(bundleRegistration && bundleRegistration.status >= 400 ? {
+          warning: 'Entry And Payment Were Recorded, But Seating Did Not Finish. Ask The Floor To Seat This Player.',
+        } : {}),
+      }),
+    } : null;
 
     return res.status(replayed ? 200 : 201).json({
       success: true,
@@ -1346,7 +1451,7 @@ export default async function handler(req, res) {
         transaction,
         plan_name: payload.plan_name || plan.name || plan.tier,
         expires_at: payload.expires_at || createdMember.membership_expires,
-        amount_due: planPrice,
+        amount_due: amountDue,
         amount_collected: tender?.amount_collected ?? null,
         change_due: tender?.change_due ?? null,
         payment_method: normalizedMethod,
@@ -1358,6 +1463,7 @@ export default async function handler(req, res) {
         member_card_auto_print_on_enroll: memberCardAutoPrintOnEnroll,
         digital_pass_url: digitalPassUrl,
         account_link: accountLink,
+        ...(bundleResponse ? { bundle: bundleResponse } : {}),
         ...(compliancePatchWarning ? { compliance_patch_warning: true } : {}),
       },
     });

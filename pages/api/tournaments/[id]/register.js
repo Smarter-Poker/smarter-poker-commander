@@ -154,9 +154,15 @@ async function handleRegister(req, res, tournamentId, staff) {
  * @param {object}   args.body   - the register payload (player_id, payment_method, reentry_of, as_alternate, player_name)
  * @param {object}   args.staff  - the verified staff session
  * @param {object}   args.req    - the original request, for audit attribution
+ * @param {Function} [args.atomicWrite] - Add Member bundle checkout only
+ *   (2026-12-13). Called in place of the entry insert AND the buy-in cash row,
+ *   after every registration gate above has passed. It must write both rows in
+ *   one database transaction (commander_enroll_member_bundle) and resolve to
+ *   { data: entry, error }. An error carrying `bundleResult` is returned as is.
+ *   Re-entries, alternates, bonuses and client tickets are not offered there.
  * @returns {Promise<{ status: number, body: object }>}
  */
-export async function registerPlayerForTournament({ tournamentId, body = {}, staff, req }) {
+export async function registerPlayerForTournament({ tournamentId, body = {}, staff, req, atomicWrite = null }) {
   // The registration screen reuses one UUID for repeated submissions of the
   // same ticket. The entry primary key rejects the second insert before any
   // cash or seat side effects, including for a walk-in with no player_id.
@@ -213,6 +219,13 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
   const reentryOf = (typeof body?.reentry_of === 'string' && body.reentry_of.trim())
     ? body.reentry_of.trim()
     : null;
+
+  if (atomicWrite && (reentryOf || ticketId !== undefined || body?.dealer_bonus_paid === true || body?.early_bird_applied === true)) {
+    return _result(400, {
+      success: false,
+      error: { code: 'BUNDLE_UNSUPPORTED', message: 'This Registration Cannot Be Combined With A Membership Sale' }
+    });
+  }
 
   try {
     // Get tournament details
@@ -499,7 +512,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     const { count } = capacityResult;
     let registerAsAlternate = false;
     if (tournament.max_entries && count >= tournament.max_entries) {
-      if (body?.as_alternate === false) {
+      if (body?.as_alternate === false || atomicWrite) {
         return _result(400, {
           success: false,
           error: { code: 'TOURNAMENT_FULL', message: 'Tournament Is Full' }
@@ -727,7 +740,9 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     const cashierStaffId = await resolveCashierStaffId(staff);
 
     // Create entry (total_invested is auto-calculated by DB trigger)
-    const { data: entry, error } = await getSupabase()
+    const { data: entry, error } = atomicWrite
+      ? await atomicWrite({ tournament, cashierStaffId })
+      : await getSupabase()
       .from('commander_tournament_entries')
       .insert({
         ...(ticketId ? { id: ticketId } : {}),
@@ -774,6 +789,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       .maybeSingle();
 
     if (error) {
+      if (atomicWrite && error.bundleResult) return error.bundleResult;
       if (ticketId && isUniqueViolation(error)) {
         const { data: saved, error: lookupError } = await getSupabase().from('commander_tournament_entries')
           .select('id').eq('tournament_id', tournamentId).eq('id', ticketId).maybeSingle();
@@ -831,7 +847,8 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     const totalAmount = (tournament.buyin_amount || 0) + (tournament.buyin_fee || 0);
     // 2026-07-25 audit fix: hoist pName so the audit log below can also see it
     let pName = trimmedName || null;
-    if (totalAmount > 0) {
+    // A bundle checkout already wrote the buy-in row with the entry.
+    if (totalAmount > 0 && !atomicWrite) {
       let profile = null;
       if (player_id) {
         const { data: profileData, error: profileErr } = await getSupabase().from('profiles').select('display_name, first_name, last_name').eq('id', player_id).maybeSingle();
