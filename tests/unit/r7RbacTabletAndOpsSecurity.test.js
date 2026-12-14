@@ -26,6 +26,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
 import { resetWithExtras } from './helpers/cmdbHarness';
+import { clearVenueTimeZoneCache } from '../../src/lib/commander/venueTimeZone';
 import { resetCmdg } from './helpers/cmdgHarness';
 import { installCompLedger } from './helpers/cmdiHarness';
 
@@ -847,6 +848,10 @@ describe('5. P1-8 & P2-5 Tournament/Session RBAC, Closed-Day/Idempotency & Quiet
   });
 
   it('enforces denyTableStaff, refuseIfDayClosed, and idempotency_key deduplication on session-action add_time', async () => {
+    // The venue zone is memoised per process. Without this, an earlier test's
+    // default (Chicago) zone is reused and the UTC close_date below is tomorrow
+    // from 00:00 to 06:00 UTC, so the guard correctly does not see a closed day.
+    clearVenueTimeZoneCache();
     const todayKey = new Date().toISOString().slice(0, 10);
     let adjustSessionCalls = 0;
     let adjustMemberCalls = 0;

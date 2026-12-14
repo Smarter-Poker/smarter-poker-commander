@@ -31,3 +31,7 @@ Prize Pool, Payouts, Next Level and Chip Denominations already had Display Optio
 - `tests/e2e/tournament-clock-screen.spec.ts`: builder add, remove, reorder, save, delivery to an open clock, reload, reset; six and two tiles per rail at 1280x720, 1920x1080 and 3840x2160 with no overflow; unchanged default for presets without a layout or with a broken one. The existing 66/34, payouts, top ten and saved colour cases are unchanged.
 
 No migration, dependency, vendored file or financial path changed.
+
+## Blocker Repaired On The Way
+
+`tests/unit/r7RbacTabletAndOpsSecurity.test.js` (closed business day on session add time) failed on unchanged main every day from 00:00 to 06:00 UTC: the venue time zone is memoised per process, an earlier case left the default Chicago zone cached, and the case's UTC `close_date` was then tomorrow. It would have turned the required check red for this delivery. The case now clears that cache before seeding its UTC venue. Test only; no application code changed.
