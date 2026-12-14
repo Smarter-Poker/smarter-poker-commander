@@ -106,7 +106,7 @@ async function setupTabletRoom(context: BrowserContext, baseURL: string | undefi
   };
 
   const state = {
-    tabletOps: {} as {table_background?: string},
+    tabletOps: {} as {table_background?: string; table_theme?: string},
     t4Players: [makeCagePlayer(false)] as MockTournamentPlayer[],
     t5Players: [] as MockTournamentPlayer[],
     t2Players: [] as MockCashPlayer[],
@@ -977,12 +977,20 @@ test('Full-screen and paired tables can switch clocks and save a break stack aga
   expect(writes).toEqual(Array(2).fill({chips: 5000, expected_chips: 25000}));
 });
 
-test('club tablet design defaults to Cobalt Edge and saves a scoped background selection', async ({page, context, baseURL}, testInfo) => {
+test('club tablet design defaults to Cobalt Edge and saves scoped theme and background selections', async ({page, context, baseURL}, testInfo) => {
   const state = await setupTabletRoom(context, baseURL);
   await page.setViewportSize({width: 1024, height: 768});
   let saved: any = {};
+  const writes: object[] = [];
   await page.route('**/api/commander/settings*', async route => {
-    if (route.request().method() === 'PUT') saved = route.request().postDataJSON();
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON();
+      writes.push(body);
+      saved = {desk_customization:{tablet_ops:{
+        ...saved.desk_customization?.tablet_ops,
+        ...body.desk_customization.tablet_ops,
+      }}};
+    }
     await route.fulfill({json: {success:true, data:{venue_id:VENUE, ...saved}}});
   });
   await page.goto('/commander/table-tablets');
@@ -1016,6 +1024,43 @@ test('club tablet design defaults to Cobalt Edge and saves a scoped background s
     state.tabletOps = saved.desk_customization.tablet_ops;
     await page.reload();
     await expect(page.locator(selector)).toHaveCSS('background-image', /emerald\.webp/);
+  }
+
+  await page.goto('/commander/table-tablets');
+  await open.click();
+  await expect(page.locator('.tt-swatches [aria-pressed=true]')).toContainText('Emerald Baize');
+  await designs.getByRole('button', {name:'Arctic Steel', exact:true}).click();
+  const saveTheme = page.getByRole('button', {name:'Save Theme', exact:true});
+  await expect(saveTheme).toBeEnabled();
+  // The scanner status may overlap this button visually, but must not capture its click.
+  const scannerStatus = page.getByTestId('commander-scanner-armed-pill');
+  await expect(scannerStatus).toContainText('S740 Ready');
+  await expect(scannerStatus).toHaveCSS('pointer-events', 'none');
+  await testInfo.attach('Enabled Save Theme with scanner status', {
+    body: await page.screenshot(), contentType:'image/png',
+  });
+  await saveTheme.click();
+  await expect(page.locator('.tt-backgrounds').getByRole('status')).toHaveText('Table Design Saved');
+  expect(writes).toEqual([
+    {desk_customization:{tablet_ops:{table_background:'emerald'}}},
+    {desk_customization:{tablet_ops:{table_theme:'arctic-steel'}}},
+  ]);
+  expect(saved).toEqual({desk_customization:{tablet_ops:{
+    table_background:'emerald', table_theme:'arctic-steel',
+  }}});
+  state.tabletOps = saved.desk_customization.tablet_ops;
+  await page.reload();
+  await open.click();
+  await expect(designs.getByRole('button', {name:'Arctic Steel', exact:true})).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.tt-swatches [aria-pressed=true]')).toContainText('Emerald Baize');
+  await page.locator('.tt-backgrounds').getByRole('button', {name:'Cancel', exact:true}).click();
+  for (const [route,selector] of [['table-tablets','.tt-viewport'],['tablet/4','.tt-felt-area'],['dealer/4','.tt-dealer-map']]) {
+    await page.goto('/commander/' + route);
+    if (route === 'table-tablets') await page.getByText(/Table 4/i).first().click();
+    const surface = page.locator(route === 'table-tablets' ? '.tt-fullscreen.tt-premium' : '.tt-premium');
+    await expect(surface).toHaveAttribute('data-tablet-theme', 'arctic-steel');
+    await expect(surface.locator('[data-tablet-theme-art="arctic-steel"]')).toBeVisible();
+    await expect(surface.locator(selector)).toHaveCSS('background-image', /emerald\.webp/);
   }
 });
 

@@ -295,3 +295,18 @@ mirror was still downloading browser dependencies; no device assertion ran
 there. The other three device shards and four remaining browser shards
 passed. This is a provider download failure, not a passing device result;
 the unchanged required device job must execute on the next candidate.
+
+The corrected application/unit candidate `ab9c7590e38f0a09e9e9a6e69d04bfb34a1a1989`
+passed the complete isolated `npm test` again: 620 files / 7,306 unit tests,
+38 authentication/integrity tests and 12 security-floor tests; exit 0 in
+233.33 seconds. The same optional live-JWKS observation remains unavailable
+offline. Origin/main is still the original 773386dc revision. Normal
+pre-commit passed and the four-file correction is committed.
+
+A visible scanner status badge overlapped the Save Theme area in the picker
+screenshot. A targeted extension of the existing design test verified the
+badge is intentionally pointer-events:none and an ordinary enabled Save
+Theme click succeeds. The exact theme PUT preserves the saved background;
+fresh fleet, public and dealer views all retain the chosen Arctic Steel
+theme and Emerald background. This is test coverage of the existing save
+flow; no additional application or database change was needed.
