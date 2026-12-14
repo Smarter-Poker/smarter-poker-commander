@@ -70,7 +70,7 @@ export async function loadHeaderPortrait(supabase) {
  * ('profile-updated', the 'smarter_poker_avatar_sync' channel) and when the
  * platform session changes in another tab.
  */
-export function useHeaderPortrait(supabase) {
+export function useHeaderPortrait(supabaseOrLoader) {
   const [portrait, setPortrait] = useState(DEFAULT_HEADER_PORTRAIT);
 
   useEffect(() => {
@@ -78,8 +78,16 @@ export function useHeaderPortrait(supabase) {
     const cached = readCache();
     if (cached?.url) setPortrait(cached.url);
 
+    // Accepts the client itself or a loader that resolves to it (2026-12-14:
+    // CommanderLayout passes a loader so the client is not in the first load).
+    let client = typeof supabaseOrLoader === 'function' ? null : supabaseOrLoader;
+    const clientReady = client
+      ? Promise.resolve(client)
+      : Promise.resolve().then(() => supabaseOrLoader()).then((c) => { client = c; return c; });
+
     const reload = () => {
-      loadHeaderPortrait(supabase)
+      clientReady
+        .then((c) => (c ? loadHeaderPortrait(c) : DEFAULT_HEADER_PORTRAIT))
         .then((url) => { if (alive) setPortrait(url); })
         .catch(() => { /* keep what is painted */ });
     };
@@ -101,9 +109,14 @@ export function useHeaderPortrait(supabase) {
     reload();
     window.addEventListener('profile-updated', onProfileUpdated);
     window.addEventListener('storage', onStorage);
-    const { data: sub } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'USER_UPDATED') reload();
-    }) || { data: null };
+    let sub = null;
+    clientReady.then((c) => {
+      if (!alive || !c?.auth?.onAuthStateChange) return;
+      const { data } = c.auth.onAuthStateChange((event) => {
+        if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'USER_UPDATED') reload();
+      }) || { data: null };
+      sub = data;
+    }).catch(() => { /* header photo is optional */ });
 
     return () => {
       alive = false;
@@ -112,7 +125,7 @@ export function useHeaderPortrait(supabase) {
       try { channel?.close(); } catch { /* noop */ }
       try { sub?.subscription?.unsubscribe(); } catch { /* noop */ }
     };
-  }, [supabase]);
+  }, [supabaseOrLoader]);
 
   return portrait;
 }
