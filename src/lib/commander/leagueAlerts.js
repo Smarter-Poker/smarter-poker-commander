@@ -8,6 +8,7 @@
  * allows push); each is sent once per player per event (once per season for
  * clinched and dues). A failure here never fails the tournament.
  */
+import { leagueHomeVenue } from './leagueOps';
 import { loadLeagueBoard, maxPointsPerEvent } from './leagueBoard';
 import { readAllPages } from './pagedRead';
 import { sendPushNotification } from './pushNotifications';
@@ -49,12 +50,21 @@ export async function sendLeagueAlerts(supabase, league, tournamentId, { push = 
     })) candidates.push({ row, a, key: alertKey(league.id, row.player_id, a, tournamentId) });
   }
   if (!candidates.length) return { sent: 0 };
-  const { rows: prior } = await readAllPages(() => supabase.from('commander_notifications')
-    .select('id, metadata').eq('venue_id', Number(board.league.venue_id ?? (board.league.venues || [])[0]) || 0)
-    .eq('notification_type', 'custom').gte('created_at', new Date(now.getTime() - 200 * 86400000).toISOString()), { maxRows: 50000 });
-  const seen = new Set(prior.map(p => p.metadata?.alert_key).filter(Boolean));
+  // Already-sent alerts are looked up for THIS league and THESE players only,
+  // with no time window and no row cap that a busy room could outgrow: a
+  // season-once alert (clinched, dues) must stay once.
+  const seen = new Set();
+  const playerIds = [...new Set(candidates.map(c => c.row.player_id))];
+  for (let i = 0; i < playerIds.length; i += 200) {
+    const { rows: prior } = await readAllPages(() => supabase.from('commander_notifications')
+      .select('id, metadata')
+      .in('player_id', playerIds.slice(i, i + 200))
+      .eq('notification_type', 'custom')
+      .eq('metadata->>league_id', String(league.id)), { maxRows: 200000 });
+    for (const p of prior) if (p.metadata?.alert_key) seen.add(p.metadata.alert_key);
+  }
   const fresh = candidates.filter(c => !seen.has(c.key));
-  const venueId = Number(board.league.venue_id ?? (board.league.venues || [])[0]) || null;
+  const venueId = leagueHomeVenue(board.league);
   let prefsByPlayer = new Map();
   try {
     prefsByPlayer = await loadEffectivePlayerNotificationPrefs(supabase, venueId, [...new Set(fresh.map(c => c.row.player_id))]);

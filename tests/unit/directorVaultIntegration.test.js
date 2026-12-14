@@ -116,13 +116,14 @@ it('refuses to cancel an ordinary seat, a foreign venue seat or a seat already i
   const tid='00000000-0000-4000-a000-000000000002';
   for(const [venue_id,status,payment_method,league_qualifier_of,code] of [
     [13,'scheduled','comp',eventId,404], [12,'running','comp',eventId,409],
-    [12,'scheduled','cash',eventId,404], [12,'scheduled','comp',tid,404]
+    [12,'scheduled','cash',eventId,404], [12,'scheduled','comp',tid,409]
   ]){
     const db=harness.reset({commander_staff:[floor],commander_leagues:[{id:eventId,venue_id:13,venues:[12],scoring_system:{version:2,championship_enabled:true}}],
       commander_tournaments:[{id:tid,venue_id,buyin_amount:0,buyin_fee:0,status,settings:{league_championship_of:eventId}}],
       commander_tournament_entries:[{id:eventId,tournament_id:tid,status:'seated',payment_method,metadata:{league_qualifier_of}}]});
     const result=await post(season,{action:'championship_no_show',tournament_id:tid,entry_id:eventId});
     expect(result.statusCode).toBe(code);
+    if (league_qualifier_of !== eventId) expect(result.body?.error?.code).toBe('NOT_A_QUALIFIER');
     expect(db.writes).toEqual([]);
     expect(db.rpcCalls.some(r=>r.name==='commander_league_no_show')).toBe(false);
   }

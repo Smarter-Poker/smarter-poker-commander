@@ -25,12 +25,14 @@ const POSTER_TEXT = {
   en: {
     print: 'Print', close: 'Close', live: 'Live Standings', after: 'Standings After', events: 'Events', player: 'Player', pts: 'Pts', wins: 'Wins', itm: 'ITM', status: 'Status',
     clinched: 'Clinched', inn: 'In', back: 'Back', cut: 'Heavy Line Marks The Championship Cut (Top', rules: 'Official League Rules', table: 'Points Table', payouts: 'Season Payouts',
-    scan: '{T.scan}', presented: 'Presented By', loading: 'Loading...', failed: 'Could Not Load This League',
+    scan: 'Scan The QR Code For Live Standings, Your Points Breakdown And The Championship Cut Line.', presented: 'Presented By', loading: 'Loading...', failed: 'Could Not Load This League',
+    to: 'To', place: 'Place',
   },
   es: {
     print: 'Imprimir', close: 'Cerrar', live: 'Clasificación En Vivo', after: 'Clasificación Tras', events: 'Eventos', player: 'Jugador', pts: 'Ptos', wins: 'Victorias', itm: 'Premios', status: 'Estado',
     clinched: 'Asegurado', inn: 'Dentro', back: 'Atrás', cut: 'La Línea Gruesa Marca El Corte Del Campeonato (Mejores', rules: 'Reglas Oficiales De La Liga', table: 'Tabla De Puntos', payouts: 'Premios De Temporada',
     scan: 'Escanee El Código QR Para La Clasificación En Vivo, Su Desglose De Puntos Y La Línea De Corte.', presented: 'Presentado Por', loading: 'Cargando...', failed: 'No Se Pudo Cargar Esta Liga',
+    to: 'Hasta', place: 'Puesto',
   },
 };
 
@@ -95,7 +97,7 @@ export default function LeaguePrintPage() {
       <header className="flex items-start justify-between gap-4">
         <div>
           <h1>{league.name}</h1>
-          <p style={{ fontSize: '13pt' }}>{league.season ? `${league.season} · ` : ''}{league.season_start ? String(league.season_start).slice(0, 10) : ''}{league.season_end ? ` To ${String(league.season_end).slice(0, 10)}` : ''}</p>
+          <p style={{ fontSize: '13pt' }}>{league.season ? `${league.season} · ` : ''}{league.season_start ? String(league.season_start).slice(0, 10) : ''}{league.season_end ? ` ${T.to} ${String(league.season_end).slice(0, 10)}` : ''}</p>
           <p style={{ fontSize: '11pt' }}>{cfg.game_variant} · {cfg.planned_events} {T.events}{es ? '' : ` · ${formula}`}</p>
           {cfg.sponsor && <p style={{ fontSize: '11pt', fontWeight: 700 }}>{T.presented} {cfg.sponsor.name}{cfg.sponsor.tagline ? ` · ${cfg.sponsor.tagline}` : ''}</p>}
         </div>
@@ -149,12 +151,12 @@ export default function LeaguePrintPage() {
               <h2>{T.payouts}{es ? '' : ` (${FUNDING_SOURCES.find(f => f.value === cfg.funding_source)?.label || 'Season Pool'})`}</h2>
               <table><tbody>
                 {cfg.payout_structure.map(p => (
-                  <tr key={p.place}><td>{p.label || `Place ${p.place}`}</td><td>{p.pct}%</td><td>{board.summary?.prize_pool ? `$${Math.floor(board.summary.prize_pool * p.pct / 100).toLocaleString()}` : ''}</td></tr>
+                  <tr key={p.place}><td>{p.label || `${T.place} ${p.place}`}</td><td>{p.pct}%</td><td>{board.summary?.prize_pool ? `$${Math.floor(board.summary.prize_pool * p.pct / 100).toLocaleString()}` : ''}</td></tr>
                 ))}
               </tbody></table>
             </>
           )}
-          <p style={{ fontSize: '10pt', marginTop: '14pt' }}>Scan The QR Code For Live Standings, Your Points Breakdown And The Championship Cut Line.</p>
+          <p style={{ fontSize: '10pt', marginTop: '14pt' }}>{T.scan}</p>
         </>
       )}
     </main>
