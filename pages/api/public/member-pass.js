@@ -15,19 +15,11 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { verifyMemberPassToken } from '../../../src/lib/commander/memberPassToken';
 import { getMemberCardQrPayload } from '../../../src/lib/commander/memberCardQr';
-import { UUID_RE, checkMemberScanEligibility } from '../../../src/lib/commander/memberQrLookup';
+import { lookupPublicMemberPass, readPassTokenParam } from '../../../src/lib/commander/publicMemberPassLookup';
+import { getWalletCapabilities } from '../../../src/lib/commander/nativeWalletPass';
 import { mintMobilePassToken } from '../../../src/lib/commander/mobilePassToken';
 import { resolveEffectiveCardTheme } from '@smarter-poker/commander-shared/components/commander/members/MemberCard';
-
-function isLawfullyErasedMember(member) {
-  if (!member || typeof member !== 'object') return false;
-  return (
-    String(member.notes || '').includes('[LAWFUL-ERASURE-TOMBSTONE:') ||
-    (String(member.first_name || '') === 'REDACTED' && String(member.last_name || '') === 'ERASURE')
-  );
-}
 
 let _supabase = null;
 function getSupabase() {
@@ -49,93 +41,12 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const rawToken = Array.isArray(req.query.t) ? req.query.t[0] : (req.query.t || req.query.token || '');
-    const verified = verifyMemberPassToken(String(rawToken || ''));
-    if (!verified.valid) {
-      if (verified.reason === 'signing_unavailable') {
-        return res.status(503).json({
-          success: false,
-          code: 'PASS_VERIFICATION_UNAVAILABLE',
-          error: 'Pass Verification Temporarily Unavailable. Please Retry.',
-        });
-      }
-      return res.status(400).json({ success: false, code: 'INVALID_PASS_TOKEN', error: verified.error || 'Invalid Pass Token' });
+    const lookup = await lookupPublicMemberPass(getSupabase(), readPassTokenParam(req.query), { logTag: 'public/member-pass' });
+    if (!lookup.ok) {
+      return res.status(lookup.httpStatus).json(lookup.body);
     }
-    if (!UUID_RE.test(String(verified.memberId || ''))) {
-      return res.status(400).json({ success: false, code: 'INVALID_PASS_TOKEN', error: 'Invalid Pass Token' });
-    }
-
-    const sb = getSupabase();
-    let { data: member, error } = await sb
-      .from('commander_members')
-      .select('id, venue_id, user_id, first_name, last_name, member_number, membership_tier, membership_status, membership_active, qr_code, card_version, notes, venue:poker_venues(id, name)')
-      .eq('id', verified.memberId)
-      .eq('venue_id', verified.venueId)
-      .maybeSingle();
-
-    if (error && String(error.code || '') === '42703') {
-      const retry = await sb
-        .from('commander_members')
-        .select('id, venue_id, user_id, first_name, last_name, member_number, membership_tier, membership_status, membership_active, qr_code, notes, venue:poker_venues(id, name)')
-        .eq('id', verified.memberId)
-        .eq('venue_id', verified.venueId)
-        .maybeSingle();
-      member = retry.data;
-      error = retry.error;
-    }
-
-    if (error) {
-      return res.status(503).json({ success: false, code: 'PASS_LOOKUP_UNAVAILABLE', error: 'Unable To Verify Member Pass Right Now' });
-    }
-    if (!member || isLawfullyErasedMember(member)) {
-      return res.status(404).json({ success: false, code: 'PASS_NOT_FOUND', error: 'Member Pass Not Found' });
-    }
-
-    const liveVersion = Math.max(1, Number(member.card_version) || 1);
-    const liveStatus = String(member.membership_status || 'active').trim().toLowerCase();
-    const isReplaced = liveVersion !== verified.cardVersion;
-
-    // Fail-closed compliance check (bans, suspensions, self-exclusions in notes or DB, unpaid kiosk)
-    const elig = await checkMemberScanEligibility(sb, { member, venueId: member.venue_id });
-    if (!elig.ok && elig.status === 503) {
-      return res.status(503).json({
-        success: false,
-        code: elig.code || 'EXCLUSION_CHECK_UNAVAILABLE',
-        error: elig.error || 'Pass Verification Temporarily Unavailable. Please Retry.',
-      });
-    }
-    const isStatusInactive = liveStatus === 'banned' || liveStatus === 'suspended' || liveStatus === 'self_excluded' || liveStatus === 'expired' || liveStatus === 'inactive';
-    const isBlocked = isStatusInactive || !elig.ok;
-    const resolvedStatus = isReplaced
-      ? 'replaced'
-      : (!elig.ok && elig.code === 'SELF_EXCLUDED')
-        ? 'self_excluded'
-        : (!elig.ok && elig.code === 'MEMBER_BANNED')
-          ? 'banned'
-          : (!elig.ok && elig.code === 'MEMBER_SUSPENDED')
-            ? 'suspended'
-            : (!elig.ok && elig.code === 'MEMBERSHIP_PAYMENT_REQUIRED')
-              ? 'payment_required'
-              : isStatusInactive
-                ? liveStatus
-                : 'active';
-
-    const { data: settingsRow, error: settingsErr } = await sb
-      .from('commander_venue_settings')
-      .select('desk_customization')
-      .eq('venue_id', member.venue_id)
-      .maybeSingle();
-    if (settingsErr) {
-      console.warn('[public/member-pass] settings lookup warning:', settingsErr.message || settingsErr);
-    }
-
-    const themePref =
-      settingsRow?.desk_customization?.tc_config?.member_card_theme ||
-      settingsRow?.desk_customization?.member_card_theme ||
-      'light';
+    const { member, venueName, fullName, liveVersion, isReplaced, isBlocked, resolvedStatus, themePref } = lookup;
     const effectiveTheme = resolveEffectiveCardTheme(member, themePref);
-    const venueName = member.venue?.name || 'Club Commander';
-    const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';
     const staticQrPayload = (!isReplaced && !isBlocked) ? getMemberCardQrPayload(member) : '';
     let mobilePassQr = '';
     if (staticQrPayload && member.qr_code) {
@@ -149,12 +60,16 @@ export default async function handler(req, res) {
       } catch { /* fall back to staticQrPayload cleanly */ }
     }
     const qrPayload = mobilePassQr || staticQrPayload;
+    const passIsValid = !isReplaced && !isBlocked && Boolean(qrPayload);
+    // Native wallet buttons are offered only for a live pass AND only for a
+    // provider whose signing credentials are configured (fail closed).
+    const walletCaps = passIsValid && staticQrPayload ? getWalletCapabilities() : { appleConfigured: false, googleConfigured: false };
 
     return res.status(200).json({
       success: true,
       data: {
         status: resolvedStatus,
-        valid: !isReplaced && !isBlocked && Boolean(qrPayload),
+        valid: passIsValid,
         venue_name: venueName,
         member_name: fullName,
         member_number: member.member_number || '',
@@ -164,6 +79,10 @@ export default async function handler(req, res) {
         qr_code: qrPayload,
         rotating: Boolean(mobilePassQr),
         refresh_after_seconds: mobilePassQr ? 45 : null,
+        wallet: {
+          apple: Boolean(walletCaps.appleConfigured),
+          google: Boolean(walletCaps.googleConfigured),
+        },
         message: isReplaced
           ? 'This Digital Pass Was Replaced. Please Request Your New Pass At The Club Desk.'
           : resolvedStatus === 'payment_required'

@@ -246,7 +246,11 @@ describe('3. Digital Member Pass, Self-Exclusion & Offline Cache Security Laws',
   });
 
   it('enforces self-exclusion, lawful erasure, role checks, and proxy-safe URLs on public pass, wallet pass, kiosk, search, and erasure APIs', () => {
-    const pubPass = read('pages/api/public/member-pass.js');
+    // The token/eligibility checks live in the shared lookup that both public
+    // pass endpoints (web pass and native wallet pass) call.
+    const pubPass = read('pages/api/public/member-pass.js') + read('src/lib/commander/publicMemberPassLookup.js');
+    expect(read('pages/api/public/member-pass.js')).toContain('lookupPublicMemberPass');
+    expect(read('pages/api/public/member-pass-wallet.js')).toContain('lookupPublicMemberPass');
     expect(pubPass).toContain('checkMemberScanEligibility');
     expect(pubPass).toContain("verified.reason === 'signing_unavailable'");
     expect(pubPass).toContain('mintMobilePassToken');
