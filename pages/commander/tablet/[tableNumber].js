@@ -42,6 +42,15 @@ import {
     createGuardedTabletFetch,
 } from '../../../src/lib/commander/tabletDeviceHooks';
 
+// The paired tools require an authorized roster. Keep them off the public first load.
+const TabletDealerActions = dynamic(
+    () => import('../../../src/components/commander/tablets/DealerTools').then(m => m.TabletDealerActions),
+    { ssr: false }
+);
+const CashAlerts = dynamic(
+    () => import('../../../src/components/commander/tablets/DealerTools').then(m => m.CashAlerts),
+    { ssr: false }
+);
 const GlobalFloorCallOverlay = dynamic(
     () => import('../../../src/components/commander/shared/GlobalFloorCallOverlay'),
     { ssr: false }
@@ -1792,6 +1801,8 @@ export default function TabletDisplay() {
     }, [now]);
 
     const table = data?.table;
+    const toolScope = JSON.stringify([venueId, tableNumber, tournamentId, data?.access, preview]);
+    const canUseDealerTools = !preview && (data?.access === 'device' || data?.access === 'staff');
     const players = asArray(data?.players);
     const dealer = data?.dealer;
     const maxSeats = table?.max_seats || 9;
@@ -2002,6 +2013,12 @@ export default function TabletDisplay() {
                     >
                         <QrCode size={14} color="currentColor" /> {copy.sitPlayer}
                     </SatinButton>
+                    {canUseDealerTools && (
+                        <TabletDealerActions key={toolScope} players={players} tableNumber={tableNumber}
+                            tournamentId={isTournamentTable ? tournamentId : null}
+                            fetchFn={buildGuardedFetch()} stats={clockData?.stats}
+                            onSaved={() => { broadcastChange('tournaments'); broadcastChange('tables'); fetchData(); }} />
+                    )}
                     <SatinButton variant="secondary"
                         type="button"
                         disabled={preview}
@@ -2079,6 +2096,7 @@ export default function TabletDisplay() {
                 </div>
 
                 <div className="tt-game">
+                {!isTournamentTable && canUseDealerTools && <CashAlerts players={players} adjustTime={adjustTime} />}
                 {/* ── Tournament header (tournament tables only) ─────────── */}
                 {isTournamentTable && (
                     <div className="tt-level" style={{

@@ -22,6 +22,7 @@
  *     `pages/api/streaming/health.js`
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { clearVenueTimeZoneCache } from '../../src/lib/commander/venueTimeZone';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
@@ -847,6 +848,8 @@ describe('5. P1-8 & P2-5 Tournament/Session RBAC, Closed-Day/Idempotency & Quiet
   });
 
   it('enforces denyTableStaff, refuseIfDayClosed, and idempotency_key deduplication on session-action add_time', async () => {
+    // Earlier fixtures use the same venue ID with a Chicago fallback. This room uses UTC.
+    clearVenueTimeZoneCache();
     const todayKey = new Date().toISOString().slice(0, 10);
     let adjustSessionCalls = 0;
     let adjustMemberCalls = 0;

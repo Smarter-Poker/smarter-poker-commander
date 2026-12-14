@@ -903,3 +903,58 @@ test('Each pending seat keeps its own avatar and Verify control on a short table
     })), route).toBe(true);
   }
 });
+
+test('Cash alerts separate plan expiry from card time and Call Clock targets the selected seat', async ({page, context, baseURL}) => {
+  const state = await setupTabletRoom(context, baseURL);
+  state.t2Players = [900, 300, 0, 3600].map((seconds, i) => ({
+    session_id: 'session-' + i, id: 'cash-' + i, member_id: 'm-' + i, member_number: 'M' + i,
+    player_name: 'Cash Player ' + (i + 1), seat_number: i + 1, status: 'active', session_status: 'active',
+    time_remaining: seconds, time_balance_minutes: 10, membership_status: i === 3 ? 'expired' : 'active',
+    membership_tier: 'standard', membership_expired: i === 3,
+  }));
+  await page.setViewportSize({width: 1024, height: 768});
+  for (const route of ['table-tablets', 'tablet/2', 'dealer/2']) {
+    await page.goto('/commander/' + route);
+    if (route === 'table-tablets') {
+      await expect(page.getByRole('navigation', {name: 'Tablet Management'}).locator('svg')).toHaveCount(0);
+      await page.getByText(/Table 2/i).first().click();
+    }
+    const alerts = page.getByRole('region', {name: 'Player Alerts'});
+    await expect(alerts).toContainText('Membership Expired', {timeout: 10000});
+    await expect(alerts.getByText('Membership Expired')).toHaveCount(1);
+    await expect(alerts.locator('[data-urgent=true]')).toHaveCount(3);
+    await expect(alerts).toContainText('Time Expired');
+    await page.getByRole('button', {name: 'Call Clock', exact: true}).click();
+    const dialog = page.getByRole('dialog', {name: 'Call Clock'});
+    await dialog.getByLabel('Player').selectOption({index: 1});
+    await dialog.getByLabel('Duration').selectOption('90');
+    await dialog.getByRole('button', {name: 'Start Clock'}).click();
+    await expect(dialog.getByRole('heading')).toHaveText('Seat 1 · Cash Player 1');
+    await expect(dialog.getByRole('timer')).toContainText(/90|89/);
+    await dialog.getByRole('button', {name: 'End Clock'}).click();
+    await expect(dialog).toHaveCount(0);
+  }
+});
+
+test('Full-screen and paired tables can switch clocks and save a break stack against the original count', async ({page, context, baseURL}) => {
+  const state = await setupTabletRoom(context, baseURL);
+  state.t4Players = [makeCagePlayer(true), {...makeCagePlayer(true), entry_id: ENTRY_SCAN_ID, seat_number: 7, player_name: 'Next Player'}];
+  await page.setViewportSize({width: 1024, height: 768});
+  const writes: object[] = [];
+  await page.route('**/entries/' + ENTRY_CAGE_ID + '/chips', async route => {
+    writes.push(route.request().postDataJSON());
+    await route.fulfill({json: {success: true, data: {entry_id: ENTRY_CAGE_ID, current_chips: 5000}}});
+  });
+  for (const route of ['table-tablets', 'tablet/4']) {
+    await page.goto('/commander/' + route);
+    if (route === 'table-tablets') await page.getByText(/Table 4/i).first().click();
+    await page.getByRole('button', {name: 'Tournament Clock', exact: true}).click();
+    await expect(page.locator('iframe[title="Tournament Clock"]')).toHaveAttribute('src', '/commander/tournaments/' + TOURNAMENT_ID + '/clock-display');
+    await page.getByRole('button', {name: 'Back To Table'}).click();
+    await page.getByRole('button', {name: 'Update Stacks'}).click();
+    const sheet = page.getByRole('dialog', {name: /Break Chip Count/});
+    for (const key of ['Clear', '5', '000', 'Save & Next']) await sheet.getByRole('button', {name: key, exact: true}).click();
+    await expect(sheet.getByText('Seat 7 · Next Player')).toBeVisible();
+  }
+  expect(writes).toEqual(Array(2).fill({chips: 5000, expected_chips: 25000}));
+});
