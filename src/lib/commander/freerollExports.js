@@ -16,7 +16,10 @@ import {
   normalizeFreerollSettings,
 } from './freerollTemplates';
 import { playerStackSummary } from './freerollRoster';
-import { calculateDealerStaffingForecast } from './freerollOperations';
+import {
+  calculateDealerStaffingForecast,
+  buildOfficialHouseRulesSpec,
+} from './freerollOperations';
 
 export function escapeHtml(val) {
   return String(val ?? '')
@@ -821,4 +824,263 @@ export function downloadBrandedFreerollFlyer(freeroll, venueName = '') {
   } catch {
     return { ok: false, filename: spec.filename, spec };
   }
+}
+
+/**
+ * Builds an XSS-escaped 1-page Official Promotional House Rules & Regulatory Cage Posting Sheet
+ * directly from live freeroll settings so paper cage postings never contradict software rules.
+ */
+export function buildOfficialHouseRulesHtml(freeroll = {}, venueName = '') {
+  const spec = buildOfficialHouseRulesSpec(freeroll, venueName);
+  const { fullLabel: eventDateLabel } = formatEventDateParts(spec.scheduledDate);
+  const startLabel = spec.qualificationStart ? formatEventDateParts(spec.qualificationStart).fullLabel : 'Open Until Cutoff';
+  const endLabel = spec.qualificationEnd ? formatEventDateParts(spec.qualificationEnd).fullLabel : 'Event Start';
+  const qualMeta = qualificationTypeMeta(spec.qualificationType);
+  const qualSummary = buildQualificationSummaryLine(freeroll, normalizeFreerollSettings(freeroll?.settings));
+
+  const payoutRowsHtml = (spec.payouts || [])
+    .slice(0, 15)
+    .map(
+      (p) =>
+        `<tr><td>Place #${escapeHtml(p.place)}</td><td>${escapeHtml(p.percent)}%</td><td><strong>${escapeHtml(formatMoney(p.amount))}</strong></td></tr>`
+    )
+    .join('');
+
+  const taxNotice = spec.taxFlags?.hasW2g
+    ? 'IRS Form W-2G / 1099-MISC Reporting Applies To Prizes Of $600+ / $5,000+. Valid Government Photo ID And SSN/TIN Required Prior To Payout.'
+    : spec.taxFlags?.has1099
+      ? 'IRS Form 1099-MISC Reporting Applies To Promotional Prizes Of $600 Or More. Valid Government Photo ID Required Prior To Payout.'
+      : 'Valid Government Photo ID And Active Club Membership Card Required For Verification And Prize Claim.';
+
+  const reg = spec.registrationRules || {};
+  const bc = spec.bonusChips || {};
+  const tc = spec.tournamentConfig || {};
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Official Free Roll House Rules - ${escapeHtml(spec.eventName)}</title>
+  <style>
+    @page { size: letter portrait; margin: 0.45in; }
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0D192E; margin: 0; font-size: 11px; line-height: 1.4; }
+    .header { border-bottom: 3px solid #1054AE; padding-bottom: 8px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
+    .venue { font-size: 10px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #1054AE; }
+    h1 { margin: 2px 0 0; font-size: 18px; color: #0D192E; }
+    .gtd { background: #0D192E; color: #FFFFFF; padding: 6px 12px; border-radius: 6px; text-align: right; }
+    .gtd small { display: block; font-size: 9px; text-transform: uppercase; color: #BDD0E2; }
+    .gtd strong { font-size: 16px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+    .box { border: 1px solid #BDD0E2; border-radius: 6px; padding: 8px 10px; background: #F2F7FF; }
+    .box h2 { margin: 0 0 5px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #1054AE; border-bottom: 1px solid #BDD0E2; padding-bottom: 3px; }
+    .box ul { margin: 0; padding-left: 16px; }
+    .box li { margin: 2px 0; }
+    table { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 10.5px; }
+    th, td { border-bottom: 1px solid #BDD0E2; padding: 3px 6px; text-align: left; }
+    th { background: #EBF3FF; color: #0D192E; font-weight: 700; }
+    .legal { border: 1px solid #445E77; background: #F2F7FF; border-radius: 6px; padding: 8px 10px; font-size: 10px; margin-top: 8px; }
+    .footer { margin-top: 10px; display: flex; justify-content: space-between; font-size: 9.5px; color: #445E77; border-top: 1px solid #BDD0E2; padding-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="venue">${escapeHtml(spec.venueName)} - Official Promotional Rules</div>
+      <h1>${escapeHtml(spec.eventName)}</h1>
+      <div>Event Date: <strong>${escapeHtml(eventDateLabel)}</strong>${spec.sponsor ? ` &nbsp;|&nbsp; Presented By <strong>${escapeHtml(spec.sponsor.name)}</strong>` : ''}</div>
+    </div>
+    <div class="gtd">
+      <small>Promotional Prize Pool</small>
+      <strong>${escapeHtml(spec.prizePool > 0 ? `${formatMoney(spec.prizePool)} GTD` : 'FREE ENTRY')}</strong>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="box">
+      <h2>1. Qualification &amp; Eligibility</h2>
+      <ul>
+        <li><strong>Method:</strong> ${escapeHtml(qualMeta.label)} (${escapeHtml(qualSummary)})</li>
+        <li><strong>Window:</strong> ${escapeHtml(startLabel)} To ${escapeHtml(endLabel)}</li>
+        <li><strong>Eligible Games / Stakes:</strong> ${escapeHtml((spec.eligibleGames || []).join(', ').toUpperCase())} / ${escapeHtml(spec.minStakes)}</li>
+        ${spec.offPeakMultiplier > 1 ? `<li><strong>Off-Peak Bonus:</strong> ${escapeHtml(spec.offPeakMultiplier)}x Credit ${spec.offPeakSchedule ? `(${escapeHtml(spec.offPeakSchedule)})` : ''}</li>` : ''}
+        ${spec.excludedTables.length > 0 ? `<li><strong>Excluded Tables:</strong> Tables ${escapeHtml(spec.excludedTables.join(', '))}</li>` : ''}
+        ${spec.maxQualifiers > 0 ? `<li><strong>Field Cap:</strong> Maximum ${escapeHtml(spec.maxQualifiers)} Qualifying Seats${reg.alternates_allowed ? ' (Standby Alternates Permitted)' : ''}</li>` : ''}
+      </ul>
+    </div>
+
+    <div class="box">
+      <h2>2. Format, Stacks &amp; Bonuses</h2>
+      <ul>
+        <li><strong>Structure:</strong> ${escapeHtml(gameVariantLabel(tc.game_variant))} - ${escapeHtml(tournamentFormatLabel(tc.format))}</li>
+        <li><strong>Blinds / Levels:</strong> ${escapeHtml(tc.starting_blinds || '100/200')}${tc.big_blind_ante ? ' BBA' : ''}, ${escapeHtml(tc.blind_level_minutes || 15)}-Minute Levels</li>
+        <li><strong>Base Stack:</strong> ${escapeHtml(formatChips(spec.stackConfig?.base_chips || 15000))} Chips (${escapeHtml(spec.stackConfig?.mode || 'flat')})</li>
+        ${bc.early_bird_enabled && Number(bc.early_bird_chips) > 0 ? `<li><strong>Early Bird Bonus:</strong> +${escapeHtml(formatChips(bc.early_bird_chips))} Chips (${escapeHtml(bc.early_bird_minutes_before || 15)} Min Prior)</li>` : ''}
+        ${bc.dealer_addon_enabled && Number(bc.dealer_addon_chips) > 0 ? `<li><strong>Dealer Appreciation Add-On:</strong> ${escapeHtml(formatMoney(bc.dealer_addon_fee))} For +${escapeHtml(formatChips(bc.dealer_addon_chips))} Chips</li>` : ''}
+        <li><strong>Double-Qualifier Policy:</strong> ${escapeHtml(String(spec.doubleQualifierPolicy || 'bonus_chips').replace(/_/g, ' '))}</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="box">
+      <h2>3. Check-In, No-Show &amp; Fair Play</h2>
+      <ul>
+        <li><strong>Check-In Window:</strong> Opens ${escapeHtml(reg.checkin_opens_minutes ?? 60)} Min Prior, Closes ${escapeHtml(reg.checkin_closes_minutes ?? 15)} Min Prior To Start</li>
+        <li><strong>Unclaimed Seats:</strong> ${escapeHtml(String(reg.no_show_policy || 'forfeit_at_start').replace(/_/g, ' '))}</li>
+        <li><strong>Verification:</strong> ${reg.require_players_card ? 'Club Member Card Required. ' : ''}${reg.require_photo_id ? 'Government Photo ID Required. ' : ''}Minimum Age ${escapeHtml(reg.min_age || 21)}+.</li>
+        <li><strong>Seat Transferability:</strong> ${reg.non_transferable ? 'Seats Are Strictly Non-Transferable.' : 'Transfers Permitted Per Floor Approval.'}</li>
+        ${reg.anti_stalling_rule ? '<li><strong>Anti-Stalling Rule:</strong> Short micro-sessions and excessive away time are audited and may be disallowed by floor management.</li>' : ''}
+        <li><strong>Chop / Deal Policy:</strong> ${escapeHtml(String(spec.chopPolicy || 'icm_allowed').replace(/_/g, ' '))}</li>
+      </ul>
+    </div>
+
+    <div class="box">
+      <h2>4. Scheduled Prize Payouts</h2>
+      ${payoutRowsHtml ? `<table><thead><tr><th>Finish</th><th>Share</th><th>Est. Payout</th></tr></thead><tbody>${payoutRowsHtml}</tbody></table>` : '<p>Prize breakdown posted prior to start based on final verified entries.</p>'}
+    </div>
+  </div>
+
+  ${spec.customRulesText ? `<div class="box" style="margin-bottom:8px;"><h2>5. Additional House Rules</h2><p style="margin:0;">${escapeHtml(spec.customRulesText)}</p></div>` : ''}
+
+  <div class="legal">
+    <strong>Compliance, Tax &amp; Responsible Gaming Notice:</strong> ${escapeHtml(taxNotice)} Self-excluded, banned, or suspended patrons are strictly ineligible to qualify, check in, or receive promotional prizes. Management reserves the right to modify, cancel, or interpret rules in accordance with local gaming regulations; floor supervisor decisions are final.
+  </div>
+
+  <div class="footer">
+    <span>${escapeHtml(spec.venueName)} - Cage / Podium Posting Copy</span>
+    <span>Powered By Smarter.Poker Club Commander</span>
+  </div>
+</body>
+</html>`;
+}
+
+export function openOfficialHouseRulesSheet(freeroll, venueName = '') {
+  if (typeof window === 'undefined') return false;
+  const html = buildOfficialHouseRulesHtml(freeroll, venueName);
+  const win = typeof window.open === 'function' ? window.open('', '_blank', 'width=880,height=980') : null;
+  if (!win) {
+    throw new Error('Pop-Up Blocked. Allow Pop-Ups To Print Official House Rules.');
+  }
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+  if (typeof win.focus === 'function') win.focus();
+  if (typeof win.print === 'function') {
+    setTimeout(() => {
+      try {
+        win.print();
+      } catch {
+        /* ignore print dialog cancel */
+      }
+    }, 150);
+  }
+  return true;
+}
+
+/**
+ * Prints a Free Roll Seat & Chip Stack Voucher directly to a connected Star TSP100III / ESC-POS
+ * thermal printer via Commander's hardware print bridge, falling back cleanly to a thermal-sized
+ * print window if no hardware printer is connected.
+ */
+export async function printFreerollSeatVoucherThermal({
+  freeroll = {},
+  playerName = 'Verified Member',
+  tierLabel = 'Qualified',
+  startingChips = 0,
+  bonusChips = 0,
+  seatDrawTable = null,
+  seatDrawSeat = null,
+  venueName = 'Poker Room',
+} = {}) {
+  const totalChips = Math.max(0, Number(startingChips) || 0) + Math.max(0, Number(bonusChips) || 0);
+  const seatText =
+    seatDrawTable && seatDrawSeat
+      ? `Table ${seatDrawTable} / Seat ${seatDrawSeat}`
+      : 'See Podium For Seat Draw';
+  const eventName = String(freeroll?.name || 'Club Free Roll');
+  const clubTitle = String(venueName || freeroll?.venue_name || 'Club Commander Poker Room');
+
+  try {
+    const { printEscPosReceipt } = await import('./escposPrinter');
+    if (typeof printEscPosReceipt === 'function') {
+      const result = await printEscPosReceipt(
+        {
+          venueName: clubTitle,
+          title: 'FREE ROLL SEAT VOUCHER',
+          subtitle: eventName,
+          playerName: String(playerName || 'Verified Member'),
+          tableNumber: seatDrawTable || undefined,
+          seatNumber: seatDrawSeat || undefined,
+          lines: [
+            { label: 'Event', value: eventName },
+            { label: 'Player', value: String(playerName || 'Verified Member') },
+            { label: 'Tier', value: String(tierLabel || 'Qualified') },
+            { label: 'Seat Draw', value: seatText },
+            { label: 'Base Stack', value: `${formatChips(startingChips)} Chips` },
+            ...(Number(bonusChips) > 0
+              ? [{ label: 'Bonus Chips', value: `+${formatChips(bonusChips)} Chips` }]
+              : []),
+            { label: 'TOTAL STACK', value: `${formatChips(totalChips)} Chips`, bold: true },
+          ],
+          footer: 'Present At Podium For Chip Distribution - Smarter.Poker Club Commander',
+        },
+        { role: 'tournament', silent: true }
+      );
+      if (result?.ok || result?.printed || result?.method) {
+        return { ok: true, method: result.method || 'thermal' };
+      }
+    }
+  } catch {
+    /* fall back to browser thermal window below */
+  }
+
+  if (typeof window === 'undefined') return { ok: false, method: 'none' };
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Free Roll Seat Voucher</title>
+  <style>
+    body { font-family: 'Courier New', Courier, monospace; width: 300px; margin: 12px auto; color: #0D192E; font-size: 13px; }
+    h1 { font-size: 16px; text-align: center; margin: 0 0 4px; }
+    h2 { font-size: 13px; text-align: center; margin: 0 0 10px; border-bottom: 2px solid #0D192E; padding-bottom: 6px; }
+    .row { display: flex; justify-content: space-between; margin: 5px 0; gap: 8px; }
+    .total { border-top: 1px dashed #0D192E; margin-top: 8px; padding-top: 6px; font-weight: 700; display: flex; justify-content: space-between; font-size: 14px; }
+    .footer { text-align: center; margin-top: 12px; border-top: 1px dashed #0D192E; padding-top: 8px; font-size: 11px; }
+    @media print { body { margin: 0; } }
+  </style>
+</head>
+<body>
+  <h1>${escapeHtml(clubTitle)}</h1>
+  <h2>FREE ROLL SEAT VOUCHER</h2>
+  <div class="row"><span>Event</span><strong>${escapeHtml(eventName)}</strong></div>
+  <div class="row"><span>Player</span><strong>${escapeHtml(playerName)}</strong></div>
+  <div class="row"><span>Tier</span><strong>${escapeHtml(tierLabel)}</strong></div>
+  <div class="row"><span>Seat Draw</span><strong>${escapeHtml(seatText)}</strong></div>
+  <div class="row"><span>Base Stack</span><strong>${escapeHtml(formatChips(startingChips))}</strong></div>
+  ${Number(bonusChips) > 0 ? `<div class="row"><span>Bonus Chips</span><strong>+${escapeHtml(formatChips(bonusChips))}</strong></div>` : ''}
+  <div class="total"><span>TOTAL STACK</span><span>${escapeHtml(formatChips(totalChips))}</span></div>
+  <div class="footer">Present At Podium For Chip Distribution<br />Smarter.Poker Club Commander</div>
+</body>
+</html>`;
+
+  const win = typeof window.open === 'function' ? window.open('', '_blank', 'width=380,height=520') : null;
+  if (win) {
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+    if (typeof win.focus === 'function') win.focus();
+    if (typeof win.print === 'function') {
+      setTimeout(() => {
+        try {
+          win.print();
+        } catch {
+          /* ignore */
+        }
+      }, 120);
+    }
+    return { ok: true, method: 'browser_window' };
+  }
+  return { ok: false, method: 'blocked' };
 }

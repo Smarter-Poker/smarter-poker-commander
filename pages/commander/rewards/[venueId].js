@@ -10,11 +10,32 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
-import { Award, Loader2, QrCode, Search, Sparkles } from 'lucide-react';
+import { Award, Calendar, ExternalLink, Loader2, QrCode, Search, Sparkles, Trophy } from 'lucide-react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { SatinButton, SatinPanel } from '../../../src/components/commander/shared/Satin';
 import { getToken } from '../../../src/lib/commander/clientAuth';
-import { apiData, apiError } from '../../../src/lib/commander/apiShape';
+import { apiData, apiError, asArray } from '../../../src/lib/commander/apiShape';
+import { FREEROLL_QUALIFICATION_TYPES } from '../../../src/lib/commander/freerollTemplates';
+import { formatClientDateTime } from '../../../src/hooks/useClientNow';
+
+function formatFreerollMoney(val) {
+  const n = Math.max(0, Number(val) || 0);
+  return `$${Math.round(n).toLocaleString('en-US')}`;
+}
+
+function summarizeFreerollRule(fr) {
+  if (typeof fr?.qualification_rules_text === 'string' && fr.qualification_rules_text.trim()) {
+    return fr.qualification_rules_text.trim();
+  }
+  const qType = fr?.qualification_type || 'cash_hours';
+  const threshold = Number(fr?.qualification_threshold) || 0;
+  const meta = FREEROLL_QUALIFICATION_TYPES.find((t) => t.value === qType);
+  if (qType === 'open') return 'Open Entry For All Active Club Members';
+  if (qType === 'cash_hours' && threshold > 0) return `Log ${threshold}+ Live Cash Game Hours`;
+  if (qType === 'tournament_points' && threshold > 0) return `Earn ${threshold}+ Leaderboard Points`;
+  if (qType === 'high_hand' && threshold > 0) return `${threshold}+ Qualifying High Hand Hits`;
+  return meta?.label || 'Check Live Standings For Qualification Rules';
+}
 
 const CADENCE_LABELS = {
   lifetime: 'Lifetime Points',
@@ -32,6 +53,7 @@ export default function PublicVenueRewardsPage() {
   const [venue, setVenue] = useState(null);
   const [ladder, setLadder] = useState(null);
   const [enabled, setEnabled] = useState(false);
+  const [publicFreerolls, setPublicFreerolls] = useState([]);
 
   const [cardCode, setCardCode] = useState('');
   const [lookingUp, setLookingUp] = useState(false);
@@ -45,21 +67,33 @@ export default function PublicVenueRewardsPage() {
     setVenue(null);
     setLadder(null);
     setEnabled(false);
+    setPublicFreerolls([]);
     setMemberResult(null);
     setLookupError('');
     try {
       const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
-      const res = await fetch(`/api/commander/memberships/public-rewards?venue_id=${encodeURIComponent(String(venueId))}`, fetchOpts);
+      const encodedVenue = encodeURIComponent(String(venueId));
+      const [res, offeringsRes] = await Promise.all([
+        fetch(`/api/commander/memberships/public-rewards?venue_id=${encodedVenue}`, fetchOpts),
+        fetch(`/api/commander/public/venue-offerings?venue_id=${encodedVenue}`, fetchOpts).catch(() => null),
+      ]);
       const json = await res.json().catch(() => ({}));
+      const offeringsJson = offeringsRes?.ok ? await offeringsRes.json().catch(() => null) : null;
       if (signal?.aborted) return;
       if (!res.ok || !json.success) {
         setError(apiError(json, 'Could Not Load Venue Rewards'));
         return;
       }
       const d = apiData(json);
+      const od = offeringsJson && offeringsJson.success !== false ? apiData(offeringsJson) : {};
+      const freerollRows =
+        asArray(od.public_freerolls).length > 0
+          ? asArray(od.public_freerolls)
+          : asArray(d.public_freerolls);
       setVenue(d.venue || null);
       setEnabled(Boolean(d.enabled && d.ladder));
       setLadder(d.ladder || null);
+      setPublicFreerolls(freerollRows.filter((fr) => fr && fr.id));
     } catch (err) {
       if (err?.name !== 'AbortError' && !signal?.aborted) {
         setError('Network Error Loading Venue Rewards');
@@ -307,6 +341,86 @@ export default function PublicVenueRewardsPage() {
               )}
             </SatinPanel>
           </>
+        )}
+
+        {/* Upcoming Club Free Rolls (shown only when venue has public freerolls) */}
+        {!loading && !error && publicFreerolls.length > 0 && (
+          <SatinPanel className="p-5 space-y-4" data-testid="venue-rewards-public-freerolls">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Trophy className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
+                <h2 className="text-base font-bold text-white">Upcoming Club Free Rolls</h2>
+              </div>
+              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#132A42] border border-[#445E77] text-[#F2F7FF]">
+                {publicFreerolls.length} {publicFreerolls.length === 1 ? 'Event' : 'Events'}
+              </span>
+            </div>
+
+            <div className="space-y-3">
+              {publicFreerolls.map((fr) => {
+                const basePool = Math.max(0, Number(fr.prize_pool) || 0);
+                const progressiveAccrued = Math.max(0, Number(fr.progressive_pool_accrued) || 0);
+                const effectivePool = Math.max(
+                  0,
+                  Number(fr.effective_prize_pool) || basePool + progressiveAccrued
+                );
+                const scheduleText = fr.scheduled_date
+                  ? formatClientDateTime(fr.scheduled_date, {
+                      weekday: 'short',
+                      month: 'short',
+                      day: 'numeric',
+                      hour: 'numeric',
+                      minute: '2-digit',
+                    })
+                  : 'Schedule TBA';
+
+                return (
+                  <div
+                    key={fr.id}
+                    className="rounded-xl bg-[#071420] border border-[#35506B] p-3.5 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <h3 className="text-sm font-bold text-white [overflow-wrap:anywhere]">
+                          {fr.name || 'Club Free Roll'}
+                        </h3>
+                        <p className="text-xs text-[#9FB3C8] inline-flex items-center gap-1 mt-0.5">
+                          <Calendar className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
+                          <span>{scheduleText}</span>
+                        </p>
+                      </div>
+                      {effectivePool > 0 && (
+                        <div className="text-left sm:text-right flex-shrink-0">
+                          <p className="text-sm font-extrabold text-[#F2F7FF]">
+                            {formatFreerollMoney(effectivePool)} GTD
+                          </p>
+                          {progressiveAccrued > 0 && (
+                            <p className="text-[11px] font-semibold text-[#BDD0E2]">
+                              +{formatFreerollMoney(progressiveAccrued)} Progressive
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <p className="text-xs text-[#BDD0E2] [overflow-wrap:anywhere]">
+                      {summarizeFreerollRule(fr)}
+                    </p>
+
+                    <div className="pt-0.5">
+                      <Link
+                        href={`/commander/freerolls/public/${encodeURIComponent(String(fr.id))}`}
+                        className="inline-flex items-center gap-1.5 text-xs font-bold text-[#F2F7FF] underline hover:text-white"
+                      >
+                        <span>View Live Standings</span>
+                        <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                      </Link>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </SatinPanel>
         )}
       </div>
     </div>

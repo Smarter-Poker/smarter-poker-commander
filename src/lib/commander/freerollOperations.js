@@ -262,3 +262,203 @@ export function computeFreerollRoi(freeroll, rows = [], { estimatedHourlyRoomRev
     roiRatio,
   };
 }
+
+/**
+ * Computes progressive live prize pool accrued from logged cash hours.
+ */
+export function computeProgressivePool(freeroll, totalHoursLogged = 0) {
+  const settings = normalizeFreerollSettings(freeroll?.settings);
+  const basePool = Math.max(0, Number(freeroll?.prize_pool) || 0);
+  const cfg = settings.progressive_pool || {};
+  if (!cfg.enabled) {
+    return {
+      enabled: false,
+      basePool,
+      accruedAmount: Math.max(0, Number(freeroll?.progressive_pool_accrued) || 0),
+      effectivePrizePool: basePool,
+    };
+  }
+  const rate = Math.max(0, Number(cfg.rate_per_hour) || 0);
+  const cap = Math.max(0, Number(cfg.cap) || 0);
+  const rawAccrued = Math.round(Math.max(0, Number(totalHoursLogged) || 0) * rate * 100) / 100;
+  const accruedAmount = cap > 0 ? Math.min(cap, rawAccrued) : rawAccrued;
+  return {
+    enabled: true,
+    basePool,
+    accruedAmount,
+    effectivePrizePool: Math.round((basePool + accruedAmount) * 100) / 100,
+  };
+}
+
+/**
+ * Computes player show-up reliability and repeat no-show flags across freeroll history.
+ */
+export function computeNoShowReliability(historyRows = [], noShowConfig = {}) {
+  const rows = Array.isArray(historyRows) ? historyRows : [];
+  const qualifiedEvents = rows.filter((r) => Boolean(r.is_qualified || r.checked_in_at || r.rsvp_status === 'no_show'));
+  const checkedInEvents = rows.filter((r) => Boolean(r.checked_in_at || r.attendance?.checked_in_at));
+  const noShowEvents = rows.filter((r) => r.rsvp_status === 'no_show');
+
+  // Count consecutive no-shows from most recent event backward
+  let consecutiveNoShows = 0;
+  const ordered = [...rows].sort((a, b) => {
+    const ta = new Date(a.scheduled_date || a.created_at || 0).getTime();
+    const tb = new Date(b.scheduled_date || b.created_at || 0).getTime();
+    return tb - ta;
+  });
+  for (const r of ordered) {
+    if (r.rsvp_status === 'no_show') {
+      consecutiveNoShows += 1;
+    } else if (r.checked_in_at || r.attendance?.checked_in_at) {
+      break;
+    }
+  }
+
+  const showUpRatePct =
+    qualifiedEvents.length > 0 ? Math.round((checkedInEvents.length / qualifiedEvents.length) * 100) : 100;
+  const maxAllowed = Math.max(1, Number(noShowConfig?.max_consecutive_no_shows) || 2);
+  const flaggedRepeatNoShow = Boolean(noShowConfig?.enabled && consecutiveNoShows >= maxAllowed);
+
+  return {
+    totalQualified: qualifiedEvents.length,
+    totalCheckedIn: checkedInEvents.length,
+    totalNoShows: noShowEvents.length,
+    consecutiveNoShows,
+    showUpRatePct,
+    flaggedRepeatNoShow,
+  };
+}
+
+/**
+ * Computes series-over-series lift & benchmark trend across a parent_series_id chain.
+ */
+export function computeSeriesTrendMetrics(seriesEvents = []) {
+  const list = [...(Array.isArray(seriesEvents) ? seriesEvents : [])].sort((a, b) => {
+    const ta = new Date(a.scheduled_date || a.created_at || 0).getTime();
+    const tb = new Date(b.scheduled_date || b.created_at || 0).getTime();
+    return ta - tb;
+  });
+
+  const points = list.map((ev, idx) => {
+    const pool = Math.max(0, Number(ev.prize_pool) || 0) + Math.max(0, Number(ev.progressive_pool_accrued) || 0);
+    const hours = Math.round((Number(ev.total_hours_logged) || 0) * 10) / 10;
+    const qualified = Number(ev.qualified_count) || 0;
+    const checkedIn = Number(ev.checked_in_count) || 0;
+    const addonCollected = Number(ev.addon_collected) || 0;
+    const showUpRatePct = qualified > 0 ? Math.round((checkedIn / qualified) * 100) : 0;
+    const hoursPerDollar = pool > 0 ? Math.round((hours / pool) * 1000) / 1000 : 0;
+    return {
+      index: idx + 1,
+      id: ev.id,
+      name: ev.name || `Event ${idx + 1}`,
+      scheduled_date: ev.scheduled_date || null,
+      prize_pool: pool,
+      total_hours_logged: hours,
+      qualified_count: qualified,
+      checked_in_count: checkedIn,
+      show_up_rate_pct: showUpRatePct,
+      addon_collected: addonCollected,
+      hours_per_dollar: hoursPerDollar,
+    };
+  });
+
+  const latest = points.length > 0 ? points[points.length - 1] : null;
+  const previous = points.length > 1 ? points[points.length - 2] : null;
+  const hoursDeltaPct =
+    latest && previous && previous.total_hours_logged > 0
+      ? Math.round(((latest.total_hours_logged - previous.total_hours_logged) / previous.total_hours_logged) * 100)
+      : null;
+
+  return {
+    eventCount: points.length,
+    points,
+    latest,
+    previous,
+    hoursDeltaPct,
+  };
+}
+
+/**
+ * Consolidates Day 1A / 1B / 1C bagged stacks for multi-flight freeroll finales.
+ * Supports `best_stack_forward` (keeps highest bag) and `multi_bag_bonus` (tracks extra bags).
+ */
+export function computeMultiFlightBagMerge(flightRows = [], mode = 'best_stack_forward', multiBagBonusAmount = 0) {
+  const byPlayer = new Map();
+  for (const r of Array.isArray(flightRows) ? flightRows : []) {
+    const key = r.player_id ? `id:${r.player_id}` : `name:${String(r.player_name || '').trim().toLowerCase()}`;
+    if (!key || key === 'name:') continue;
+    const bag = Math.max(0, Number(r.bagged_chips ?? r.starting_chips) || 0);
+    if (bag <= 0) continue;
+    const existing = byPlayer.get(key);
+    if (!existing) {
+      byPlayer.set(key, {
+        player_id: r.player_id || null,
+        player_name: r.player_name || 'Flight Qualifier',
+        best_bag: bag,
+        bags_count: 1,
+        source_flight_id: r.freeroll_id || r.source_flight_id || null,
+        tier_label: r.tier_label || 'Day 2 Bag',
+        multi_bag_bonus: 0,
+      });
+    } else {
+      existing.bags_count += 1;
+      if (bag > existing.best_bag) {
+        existing.best_bag = bag;
+        existing.source_flight_id = r.freeroll_id || r.source_flight_id || existing.source_flight_id;
+      }
+      if (mode === 'multi_bag_bonus' && Number(multiBagBonusAmount) > 0) {
+        existing.multi_bag_bonus = (existing.bags_count - 1) * Number(multiBagBonusAmount);
+      }
+    }
+  }
+  return Array.from(byPlayer.values()).sort((a, b) => b.best_bag - a.best_bag);
+}
+
+/**
+ * Builds a structured Official Promotional House Rules spec from live freeroll settings
+ * for 1-page printable cage/podium regulatory posting.
+ */
+export function buildOfficialHouseRulesSpec(freeroll = {}, venueName = '') {
+  const settings = normalizeFreerollSettings(freeroll?.settings);
+  const reg = settings.registration_rules || {};
+  const tc = settings.tournament_config || {};
+  const bc = settings.bonus_chips || {};
+  const pc = settings.payout_config || {};
+  const prog = computeProgressivePool(freeroll, 0);
+  const payouts = computePayoutBreakdown(prog.effectivePrizePool, pc);
+  const taxFlags = computeTaxThresholdFlags(prog.effectivePrizePool, pc, settings.tax_reporting);
+
+  return {
+    venueName: String(venueName || freeroll?.venue_name || 'Poker Room').trim(),
+    eventName: String(freeroll?.name || 'Club Promotional Free Roll').trim(),
+    scheduledDate: freeroll?.scheduled_date || null,
+    qualificationStart: freeroll?.qualification_start || null,
+    qualificationEnd: freeroll?.qualification_end || null,
+    qualificationType: freeroll?.qualification_type || 'cash_hours',
+    qualificationThreshold: Number(freeroll?.qualification_threshold) || 0,
+    prizePool: prog.effectivePrizePool,
+    basePrizePool: prog.basePool,
+    progressiveEnabled: prog.enabled,
+    progressiveRatePerHour: Number(settings.progressive_pool?.rate_per_hour) || 0,
+    maxQualifiers: Number(freeroll?.max_qualifiers) || 0,
+    eligibleGames: Array.isArray(freeroll?.qualification_game_types) ? freeroll.qualification_game_types : ['nlhe'],
+    minStakes: freeroll?.qualification_min_stakes || 'All Eligible Cash Stakes',
+    excludedTables: Array.isArray(settings.table_eligibility?.excluded_table_numbers)
+      ? settings.table_eligibility.excluded_table_numbers
+      : [],
+    offPeakMultiplier: Number(settings.off_peak_multiplier) || 1,
+    offPeakSchedule: settings.off_peak_schedule || '',
+    stackConfig: settings.stack_config,
+    bonusChips: bc,
+    tournamentConfig: tc,
+    registrationRules: reg,
+    doubleQualifierPolicy: settings.double_qualifier_policy,
+    doubleQualifierBonusChips: Number(settings.double_qualifier_bonus_chips) || 0,
+    doubleQualifierVoucherValue: Number(settings.double_qualifier_voucher_value) || 0,
+    payouts,
+    chopPolicy: pc.chop_policy || 'icm_allowed',
+    taxFlags,
+    sponsor: settings.sponsor?.enabled && settings.sponsor?.name ? settings.sponsor : null,
+    customRulesText: freeroll?.qualification_rules_text || '',
+  };
+}

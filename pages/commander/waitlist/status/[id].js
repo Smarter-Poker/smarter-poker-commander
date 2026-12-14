@@ -35,6 +35,10 @@ import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 // The QR encoder is only needed when the player opens a real membership pass.
 const WaitlistQr = dynamic(() => import('../../../../src/components/commander/displays/WaitlistQr'), { ssr: false });
+const ActiveFreerollTicker = dynamic(
+  () => import('../../../../src/components/commander/freerolls/ActiveFreerollTicker'),
+  { ssr: false }
+);
 
 function formatGameHeader(gameType, stakes) {
   const g = String(gameType || 'Cash Game').toUpperCase();
@@ -820,6 +824,9 @@ function PersonalStatus({ router, id }) {
               </p>
             </div>
           )}
+
+          {/* Active Room Free Roll Ticker */}
+          {entry?.venue_id && <ActiveFreerollTicker venueId={entry.venue_id} variant="phone" />}
 
           {/* Player Promos & Comps Portal Link */}
           <Link

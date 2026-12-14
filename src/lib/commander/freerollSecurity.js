@@ -155,3 +155,30 @@ export async function verifyVenueOwnedFreerollRefs(
 
   return null;
 }
+
+/**
+ * Club voucher value is real comp money (claim_voucher credits commander_comp_balances).
+ * Only comp staff may switch a freeroll to club_voucher with a value, or change that value,
+ * matching the comp.issue rule in promotionRoles (owner, manager, dual rate).
+ */
+export const VOUCHER_CONFIG_ROLES = Object.freeze(['owner', 'manager', 'dualrate']);
+
+export function voucherConfigNeedsCompRole(prevSettings, nextSettings) {
+  const next = nextSettings || {};
+  const nextValue = Number(next.double_qualifier_voucher_value) || 0;
+  if (next.double_qualifier_policy !== 'club_voucher' || nextValue <= 0) return false;
+  const prev = prevSettings || null;
+  if (!prev) return true;
+  const prevValue = Number(prev.double_qualifier_voucher_value) || 0;
+  return prev.double_qualifier_policy !== 'club_voucher' || prevValue !== nextValue;
+}
+
+/**
+ * Freeroll promo fund keys live in commander_jackpot_ledger beside the regulated
+ * jackpot pools. A freeroll may not post into those pools or a progressive jackpot.
+ */
+const RESERVED_JACKPOT_POOL_KEYS = new Set(['primary_bbj', 'backup_bbj', 'high_hand_pool', 'splash_pot_pool']);
+export function isReservedJackpotPoolKey(key) {
+  const k = String(key || '').trim().toLowerCase();
+  return RESERVED_JACKPOT_POOL_KEYS.has(k) || k.startsWith('progressive:');
+}
