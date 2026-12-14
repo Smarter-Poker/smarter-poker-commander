@@ -25,9 +25,39 @@
 .stat, .timeFrame, .blindsFrame, .compact, .payouts, .leaders, .qr, .note, .media { border: 2px solid transparent; border-radius: 9px;
   background: radial-gradient(ellipse at 50% 16%, color-mix(in srgb, var(--clock-accent) 29%, transparent), transparent 78%) padding-box,
     linear-gradient(180deg, #0004, #000a) padding-box,
-    linear-gradient(var(--clock-bg), var(--clock-bg)) padding-box,
+    linear-gradient(var(--clock-tile-base, var(--clock-bg)), var(--clock-tile-base, var(--clock-bg))) padding-box,
     linear-gradient(145deg, #f2f7ff, #8291a3 18%, #d5deea 42%, #5b6876 72%, #e3efff) border-box;
   box-shadow: inset 0 1px 1px #ffffffb0, inset 0 -2px 3px #000d, 0 2px 4px #000c; overflow: hidden; }
+/* Frame finishes a room can pick per tile (Clock Builder Phase 3). Each keeps the same frame:
+   bevelled border, accent glow, inset highlight, cast shadow, one thin frame. Black, blue, teal, silver and white only. */
+.finish[data-clock-finish="black_chrome"] {
+  background: radial-gradient(ellipse at 50% 16%, color-mix(in srgb, var(--clock-accent) 18%, transparent), transparent 74%) padding-box,
+    linear-gradient(180deg, #0006, #000d) padding-box,
+    linear-gradient(#05080c, #05080c) padding-box,
+    linear-gradient(145deg, #e4ebf2, #2a3139 18%, #a9b4c0 42%, #0c1014 72%, #d3dce6) border-box;
+  box-shadow: inset 0 1px 1px #ffffff8c, inset 0 -2px 3px #000, 0 2px 5px #000e; }
+.finish[data-clock-finish="teal_edge"] {
+  background: radial-gradient(ellipse at 50% 16%, #14b8a64d, transparent 78%) padding-box,
+    linear-gradient(180deg, #0004, #000a) padding-box,
+    linear-gradient(var(--clock-tile-base, var(--clock-bg)), var(--clock-tile-base, var(--clock-bg))) padding-box,
+    linear-gradient(145deg, #d6fff9, #18a093 18%, #8debe0 42%, #0a5650 72%, #c4fff7) border-box;
+  box-shadow: inset 0 1px 1px #d6fff9b0, inset 0 -2px 3px #000d, 0 2px 4px #000c, 0 0 6px #14b8a633; }
+.finish[data-clock-finish="cobalt"] {
+  background: radial-gradient(ellipse at 50% 16%, #1054ae80, transparent 80%) padding-box,
+    linear-gradient(180deg, #0003, #0009) padding-box,
+    linear-gradient(var(--clock-tile-base, var(--clock-bg)), var(--clock-tile-base, var(--clock-bg))) padding-box,
+    linear-gradient(145deg, #dbe9ff, #1054ae 18%, #8db8ff 42%, #062a66 72%, #cfe0ff) border-box;
+  box-shadow: inset 0 1px 1px #dbe9ffb8, inset 0 -2px 3px #000d, 0 2px 4px #000c, 0 0 6px #1054ae40; }
+/* Snap grid: one grid of fixed cells; each frame fills its own cell. */
+.gridBoard { gap: .9cqw .75%; }
+.gridBoard > .stat, .gridBoard > .payouts, .gridBoard > .note, .gridBoard > .media, .gridBoard > .compact, .gridBoard > .leaders { flex: none; }
+.qrCell { justify-content: center; }
+/* A one-row strip cell is shorter than the default bottom strip: its band sits on one line. */
+.gridBoard > .leaders h2 { flex-direction: row; gap: .35em; }
+.movedLogo { display: inline-flex; vertical-align: middle; margin-inline-end: .35em; }
+.movedLogo svg, .movedLogo img { width: 3.1cqw; height: 3.1cqw; object-fit: contain; color: #dce8f5; filter: drop-shadow(0 1px 1px #000); }
+.headerRight .movedLogo { margin: 0 0 0 auto; }
+.identity > .identityPlain { border-left: 0; padding-left: 0; }
 /* Reserve the actual 1.9em label at 1.2 line height before sizing its value. */
 .stat { font-size: 1cqw; container-type: size; flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 2%; }
 .stat > span { font-size: 1.9em; font-weight: 750; line-height: 1.2; }
