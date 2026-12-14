@@ -150,6 +150,9 @@ export const SPANISH_COVERED_FILES = [
   'src/components/commander/displays/ClockBuildForMe.jsx',
   'src/components/commander/displays/ClockAccessibilityFields.jsx',
   'src/components/commander/displays/ClockElementsBuilder.jsx',
+  // Moment animations and per-TV clock layouts (2026-12-14).
+  'src/components/commander/displays/ClockMomentsFields.jsx',
+  'src/components/commander/displays/TvClockLayoutEditor.jsx',
   'vendor/commander-shared/src/components/commander/members/IdCaptureModal.jsx',
 ];
 

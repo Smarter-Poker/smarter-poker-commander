@@ -66,3 +66,4 @@ tests/e2e/clock-rehearsal-schedule-split.spec.ts
 tests/e2e/clock-phone-overlay.spec.ts
 tests/e2e/clock-screens.spec.ts
 tests/e2e/clock-accessibility-build.spec.ts
+tests/e2e/clock-moments-tv-layouts.spec.ts

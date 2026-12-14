@@ -443,7 +443,7 @@ export default async function handler(req, res) {
           : Promise.resolve({ data: null }),
         // Scheduled Layouts (2026-12-13): tournament preset, room schedule, room default.
         wantsPreset
-          ? loadScreenClockPreset(getSupabase(), tournament, { columns: 'id,theme,display_options' })
+          ? loadScreenClockPreset(getSupabase(), tournament, { columns: 'id,theme,display_options', tvPresetId: typeof req.query.tv_preset === 'string' ? req.query.tv_preset : null })
           : Promise.resolve({ row: undefined }),
       ]);
 

@@ -39,7 +39,8 @@ import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEnt
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
-import { cleanClockScreens, normalizeClockLayout } from '../../../../src/lib/commander/clockLayout';
+import { CLOCK_SCREEN_MAIN_ID, cleanClockPortraits, cleanClockScreens, normalizeClockLayout } from '../../../../src/lib/commander/clockLayout';
+import { cleanClockMoments } from '../../../../src/lib/commander/clockMoments';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import {
   getActiveMixedGame,
@@ -873,7 +874,8 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         if (askedError) console.warn('[clock] Could not load the asked preset:', askedError.message);
         loaded = { row: askedError ? undefined : (asked || null), rule: undefined };
       } else {
-        loaded = await loadScreenClockPreset(getSupabase(), tournament, { nowMs: serverNowMs, columns: 'id,theme,display_options,is_default' });
+        // A paired TV's own preset (2026-12-14, clockTvView.js) comes first in the usual order.
+        loaded = await loadScreenClockPreset(getSupabase(), tournament, { nowMs: serverNowMs, columns: 'id,theme,display_options,is_default', tvPresetId: typeof req.query.tv_preset === 'string' ? req.query.tv_preset : null });
       }
       const data = loaded.row;
       presetRule = loaded.rule;
@@ -895,6 +897,11 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         // Clock Builder Phase 4: the preset's other screens, through the same validator (tile ids and settings only).
         const presetScreens = cleanClockScreens(data.display_options?.screens);
         if (presetScreens) screenPreset.display_options.screens = presetScreens;
+        // 2026-12-14: moment animation settings and edited portrait versions, validated, nothing else.
+        const presetMoments = cleanClockMoments(data.display_options?.moments);
+        if (presetMoments) screenPreset.display_options.moments = presetMoments;
+        const presetPortraits = cleanClockPortraits(data.display_options?.portraits, [CLOCK_SCREEN_MAIN_ID, ...(presetScreens?.list || []).map(screen => screen.id)]);
+        if (presetPortraits) screenPreset.display_options.portraits = presetPortraits;
       }
     }
 

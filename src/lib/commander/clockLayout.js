@@ -37,6 +37,7 @@ import {
 } from './clockGrid';
 import { evaluateTvViewingLegibility } from './tvLegibility';
 import { CLOCK_LARGE_TEXT } from './clockAccessibility';
+import { cleanClockMoments } from './clockMoments';
 import {
   normalizeClockPreset as normalizePresetColors,
   normalizeClockDisplayOptions as normalizeDisplayColors,
@@ -644,6 +645,24 @@ export function cleanClockScreens(raw) {
   return { version: CLOCK_SCREENS_VERSION, list };
 }
 
+/**
+ * Portrait versions a room edited (2026-12-14, clockTvView.js):
+ * { version: 1, layouts: { <screen id>: layout } }. Only screens in `screenIds`
+ * and layouts that pass normalizeClockLayout are kept. Null when there are none
+ * (every screen then uses its generated portrait version).
+ */
+export function cleanClockPortraits(raw, screenIds = [CLOCK_SCREEN_MAIN_ID]) {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) && raw.layouts && typeof raw.layouts === 'object' && !Array.isArray(raw.layouts) ? raw.layouts : null;
+  if (!source) return null;
+  const layouts = {};
+  for (const id of screenIds) {
+    if (!Object.prototype.hasOwnProperty.call(source, id)) continue;
+    const layout = normalizeClockLayout(source[id]);
+    if (layout) layouts[id] = layout;
+  }
+  return Object.keys(layouts).length ? { version: 1, layouts } : null;
+}
+
 /*
  * LAYOUTS BY TOURNAMENT TYPE (Phase 4): the tournament types a preset is used
  * for when no tournament override or schedule applies, stored as
@@ -678,6 +697,19 @@ export function withNormalizedClockLayout(options) {
     const { tournament_types: rawTypes, ...rest } = next;
     const types = cleanClockTournamentTypes(rawTypes);
     next = types ? { ...rest, tournament_types: types } : rest;
+  }
+  // Moments (2026-12-14): which animations play and how strongly. Defaults are never stored.
+  if ('moments' in next) {
+    const { moments: rawMoments, ...rest } = next;
+    const moments = cleanClockMoments(rawMoments);
+    next = moments ? { ...rest, moments } : rest;
+  }
+  // Portrait versions the room edited, only for screens the preset still has.
+  if ('portraits' in next) {
+    const { portraits: rawPortraits, ...rest } = next;
+    const ids = [CLOCK_SCREEN_MAIN_ID, ...(cleanClockScreens(next.screens)?.list || []).map(screen => screen.id)];
+    const portraits = cleanClockPortraits(rawPortraits, ids);
+    next = portraits ? { ...rest, portraits } : rest;
   }
   if ('layout_history' in next) {
     const { layout_history: rawHistory, ...rest } = next;

@@ -58,6 +58,7 @@ import TvDistanceSimulatorModal from '../../../src/components/commander/displays
 import TvWallTemplatesModal from '../../../src/components/commander/displays/TvWallTemplatesModal';
 import TvCommissioningWizard from '../../../src/components/commander/displays/TvCommissioningWizard';
 import TvAudioProfileEditor from '../../../src/components/commander/displays/TvAudioProfileEditor';
+import TvClockLayoutEditor from '../../../src/components/commander/displays/TvClockLayoutEditor';
 import TvWallGridOverview from '../../../src/components/commander/displays/TvWallGridOverview';
 import TvCardPhaseBControls from '../../../src/components/commander/displays/TvCardPhaseBControls';
 import { degradedReasonLabel } from '../../../src/lib/commander/tvLiveProof';
@@ -1075,7 +1076,9 @@ export default function DisplayManagement() {
         setToast({ type: 'error', text: message });
         return { ok: false, message };
       }
-      const successMsg = updates.audio_profile
+      const successMsg = updates.clock_view !== undefined
+        ? 'TV Clock Layout Saved'
+        : updates.audio_profile
         ? 'TV Audio Profile Saved'
         : (updates.tv_schedule ? 'TV Schedule Saved' : 'TV Schedule Cleared');
       setToast({ type: 'success', text: successMsg });
@@ -2796,6 +2799,7 @@ export default function DisplayManagement() {
                       />
                     )}
                     {isTv && <TvAudioProfileEditor device={dev} disabled={isBusy} onSave={patchDeviceQuiet} />}
+                    {isTv && <TvClockLayoutEditor device={dev} disabled={isBusy} onSave={patchDeviceQuiet} />}
                     {isTv && <TvScheduleEditor device={dev} timeZone={timeZone} disabled={isBusy} onSave={patchDeviceQuiet} />}
                   </div>
                 );

@@ -175,7 +175,7 @@ export default function TournamentClockBoard({ layout, ...props }) {
 }
 
 function ClockBoard({ countdown, level, status, statusDetail, totalEntries, playersRemaining,
-  averageStack, totalChips, blinds, ante, nextRound, nextRoundTitle, registration, progress = 0,
+  averageStack, totalChips, blinds, blindsTitle = 'Current Blinds', ante, nextRound, nextRoundTitle, registration, progress = 0,
   prizePool, payouts = [], nextBreak, colorUp, leaders = [], qr, onTimerClick,
   showPrizePool = true, showPayouts = true, denominations, payoutPage = 0, tr = (s) => s, layout, facts, screen, bilingual = null }) {
   const custom = Boolean(layout);
@@ -362,7 +362,7 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
   const blindsText = String(blinds);
   const blindsFit = grid ? { fontSize: `min(${blindsText.length > 11 ? 68 / blindsText.length : 6.6}em, 38cqh, ${(92 / Math.max(1, textUnits(blindsText) * 1.08)).toFixed(2)}cqw)` } : null;
   const blindsFrame = place => <div className={styles.blindsFrame} data-clock-section="blinds" style={place || undefined}>
-    <h2>{tr('Current Blinds')}</h2><strong className={styles.blinds} style={blindsFit || (blindsText.length > 11 ? { fontSize: `min(${68 / blindsText.length}em, 38cqh)` } : undefined)}>{blinds}</strong>
+    <h2 data-clock-blinds-title={blindsTitle !== 'Current Blinds' ? blindsTitle : undefined}>{tr(blindsTitle)}</h2><strong className={styles.blinds} style={blindsFit || (blindsText.length > 11 ? { fontSize: `min(${68 / blindsText.length}em, 38cqh)` } : undefined)}>{blinds}</strong>
     {anteLabel && <div className={styles.ante}>{anteLabel}</div>}
     {zones.center.filter(allowed).map(id => (id === 'next_level'
       ? nextRound && <div className={styles.nextRound} key={id} {...tag(id)}>{nextRoundTitle && <h3>{nextRoundTitle}</h3>}{nextRound}</div>
