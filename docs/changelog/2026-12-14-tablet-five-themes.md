@@ -246,3 +246,52 @@ modules and the current-main merge comparison. Schema freshness passed
 passed A-D. The exact hook receipt is in the owned worktree Git metadata.
 Final production build, first-load budget, eleven tablet browser scenarios,
 required protected CI, merge, deployment and live census remain pending.
+
+## Protected build and browser correction
+
+PR #657 at head `b5d4ee1588c5d4ece7338c1141180dc567741db7` passed the
+`verify` and native PostgreSQL jobs in CI run `49395720957`. The production
+build compiled successfully and all unchanged first-load budgets passed;
+the public tablet measured 141.98 kB against a 142.91 kB limit. The real
+two-connection move/count race passed, including stale-seat refusal and
+duplicate receipt replay. Exact build artifact `16810654190` was restored
+with SHA-256 `a668eb8b0c0a9d2e3349da20a1f2971da51bcc712edd061365c5b3afa7c4e1e0`.
+
+Root reread the full four portable policies and required repository,
+publishing, Satin, login-bridge and checkpoint references at
+2026-12-14T21:33:00.247Z. Policy 2.9 and the manifest above are unchanged.
+Production readback at 21:34:33 UTC confirmed the installed columns,
+functions, identity triggers, migration uniqueness and preserved RLS.
+
+The first protected browser run identified five older fixture/selector
+mismatches and one new Call Clock label defect. Club cash fixtures lacked
+the API's explicit time/membership policy flags, and three background tests
+still selected the former Table Backgrounds label and default background.
+The tests now use the actual club contract and Table Designs control, assert
+all five designs and the approved Cobalt default, and retain scoped saving,
+wrong-club refusal, lost-reply recovery and manager-unlock checks.
+
+The exact production artifact independently passed 10 of the 11 focused
+tablet cases in a loopback-only namespace. The Call Clock's implicit label
+included the option text, so its exact Player label could not be selected.
+A real-component regression reproduced that label text. Stable React IDs
+now associate separate visible Player and Duration labels with their
+selects. The exact E2E selectors remain intact. Focused component, countdown
+and language checks passed 30/30 after the correction. Root inspected the
+actual tournament, cash and final-ten-second Shot Clock screenshots and
+confirmed readable geometry with unclipped controls.
+
+The new candidate still requires the full applicable local checks, its own
+protected build/browser results, merge, Vercel production and live census.
+The previous artifact is retained as diagnostic evidence, not as proof of
+the corrected candidate.
+
+All five corrected older tablet browser cases passed against the unchanged
+production artifact (21.1 seconds), including cash QR seating, membership
+alerts, design/background persistence, lost-save recovery and manager
+unlock. Their assertions now also cover all five visible designs. The first
+CI run's fourth device shard reached its 15-minute limit while the Ubuntu
+mirror was still downloading browser dependencies; no device assertion ran
+there. The other three device shards and four remaining browser shards
+passed. This is a provider download failure, not a passing device result;
+the unchanged required device job must execute on the next candidate.

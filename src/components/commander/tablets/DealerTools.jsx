@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
 import { Clock } from 'lucide-react';
@@ -21,6 +21,7 @@ function playerLabel(p) {
 // Keep the table and player fixed for a decision, independent of the hand
 // timer and tournament level. Use elapsed wall time across a suspended tab.
 export function CallClock({ players, tableNumber }) {
+  const fieldId = useId();
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState('');
   const [duration, setDuration] = useState(60);
@@ -57,18 +58,20 @@ export function CallClock({ players, tableNumber }) {
             <SatinButton variant="primary" size="lg" onClick={close}>{seconds ? 'End Clock' : 'Back To Table'}</SatinButton>
           </div>
         </> : <>
-          <label>Player
-            <select value={target} onChange={e => setTarget(e.target.value)}>
+          <div className="grid min-w-0 gap-1.5">
+            <label htmlFor={`${fieldId}-player`}>Player</label>
+            <select id={`${fieldId}-player`} value={target} onChange={e => setTarget(e.target.value)}>
               <option value="">Entire Table</option>
               {choices.map(p => <option key={playerKey(p)} value={playerKey(p)}>{playerLabel(p)}</option>)}
               {target && !selected && <option value={target} disabled>Seat Changed</option>}
             </select>
-          </label>
-          <label>Duration
-            <select value={duration} onChange={e => setDuration(Number(e.target.value))}>
+          </div>
+          <div className="grid min-w-0 gap-1.5">
+            <label htmlFor={`${fieldId}-duration`}>Duration</label>
+            <select id={`${fieldId}-duration`} value={duration} onChange={e => setDuration(Number(e.target.value))}>
               {[30, 60, 90, 120].map(s => <option key={s} value={s}>{s} Seconds</option>)}
             </select>
-          </label>
+          </div>
           <div className="tt-decision-buttons">
             <SatinButton variant="secondary" size="lg" onClick={close}>Cancel</SatinButton>
             <SatinButton variant="primary" size="lg" disabled={Boolean(target && !selected)} onClick={() => {

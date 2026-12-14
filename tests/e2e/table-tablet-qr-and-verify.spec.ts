@@ -54,6 +54,10 @@ type MockCashPlayer = {
   session_status: string;
   time_remaining: number;
   time_balance_minutes: number;
+  has_time_clock: boolean;
+  membership_required: boolean;
+  membership_check_status: 'checked' | 'unavailable';
+  membership_valid: boolean;
   membership_status: string;
   membership_tier: string;
 };
@@ -250,6 +254,10 @@ async function setupTabletRoom(context: BrowserContext, baseURL: string | undefi
         session_status: 'active',
         time_remaining: 7200,
         time_balance_minutes: 120,
+        has_time_clock: true,
+        membership_required: true,
+        membership_check_status: 'checked',
+        membership_valid: true,
         membership_status: 'active',
         membership_tier: 'gold',
       };
@@ -912,6 +920,7 @@ test('Cash alerts separate plan expiry from card time and Call Clock targets the
     session_id: 'session-' + i, id: 'cash-' + i, member_id: 'm-' + i, member_number: 'M' + i,
     player_name: 'Cash Player ' + (i + 1), seat_number: i + 1, status: 'active', session_status: 'active',
     time_remaining: seconds, time_balance_minutes: 10, membership_status: i === 3 ? 'expired' : 'active',
+    has_time_clock: true, membership_required: true, membership_check_status: 'checked' as const, membership_valid: i !== 3,
     membership_tier: 'standard', membership_expired: i === 3,
   }));
   await page.setViewportSize({width: 1024, height: 768});
@@ -968,18 +977,28 @@ test('Full-screen and paired tables can switch clocks and save a break stack aga
   expect(writes).toEqual(Array(2).fill({chips: 5000, expected_chips: 25000}));
 });
 
-test('club tablet backgrounds start on Black Diamond and save a scoped selection', async ({page, context, baseURL}) => {
+test('club tablet design defaults to Cobalt Edge and saves a scoped background selection', async ({page, context, baseURL}, testInfo) => {
   const state = await setupTabletRoom(context, baseURL);
+  await page.setViewportSize({width: 1024, height: 768});
   let saved: any = {};
   await page.route('**/api/commander/settings*', async route => {
     if (route.request().method() === 'PUT') saved = route.request().postDataJSON();
     await route.fulfill({json: {success:true, data:{venue_id:VENUE, ...saved}}});
   });
   await page.goto('/commander/table-tablets');
-  const open = page.getByRole('button', { name:'Table Backgrounds', exact:true });
+  const open = page.getByRole('button', { name:'Table Designs', exact:true });
   await open.click();
+  const designs = page.getByRole('group', {name:'Table Tablet Design'});
+  await expect(designs.getByRole('button')).toHaveCount(5);
+  for (const name of ['Cobalt Edge', 'Midnight Reserve', 'Arena Command', 'Emerald Club', 'Arctic Steel']) {
+    await expect(designs.getByRole('button', {name, exact:true})).toBeVisible();
+  }
+  await expect(designs.getByRole('button', {name:'Cobalt Edge', exact:true})).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.tt-swatches button')).toHaveCount(10);
   await expect(page.locator('.tt-swatches [aria-pressed=true]')).toContainText('Black Diamond');
+  await testInfo.attach('Table Designs picker at tablet size', {
+    body: await page.screenshot({fullPage:true}), contentType:'image/png',
+  });
   await page.getByRole('button', {name:'Emerald Baize'}).click();
   await page.getByRole('button', {name:'Save Background'}).click();
   await expect(page.locator('.tt-swatches')).toHaveCount(0);
@@ -990,7 +1009,10 @@ test('club tablet backgrounds start on Black Diamond and save a scoped selection
   for (const [route,selector] of [['tablet/4','.tt-felt-area'],['dealer/4','.tt-dealer-map']]) {
     state.tabletOps = {};
     await page.goto('/commander/' + route);
-    await expect(page.locator(selector)).toHaveCSS('background-image', /black-diamond\.webp/);
+    await expect(page.locator('.tt-premium')).toHaveAttribute('data-tablet-theme', 'cobalt-edge');
+    await expect(page.locator('[data-tablet-theme-art="cobalt-edge"]')).toBeVisible();
+    // The legacy default background preference leaves the approved design's quiet room visible.
+    await expect(page.locator(selector)).not.toHaveCSS('background-image', /black-diamond\.webp/);
     state.tabletOps = saved.desk_customization.tablet_ops;
     await page.reload();
     await expect(page.locator(selector)).toHaveCSS('background-image', /emerald\.webp/);
@@ -1013,13 +1035,14 @@ test('background recovery checks the active club and confirms a lost save reply 
     }}});
   });
   await page.goto('/commander/table-tablets');
-  await page.getByRole('button', {name:'Table Backgrounds', exact:true}).click();
+  await page.getByRole('button', {name:'Table Designs', exact:true}).click();
   const panel = page.locator('.tt-backgrounds');
   await expect(panel.getByText('Could Not Load Club Background')).toBeVisible();
   await expect(panel.getByRole('button', {name:'Save Background'})).toBeDisabled();
+  await expect(panel.getByRole('button', {name:'Save Theme'})).toBeDisabled();
   wrongClub = false;
   await panel.getByRole('button', {name:'Retry'}).click();
-  await expect(panel.locator('[aria-pressed=true]')).toContainText('Sapphire Stitch');
+  await expect(panel.locator('.tt-swatches [aria-pressed=true]')).toContainText('Sapphire Stitch');
   await panel.getByRole('button', {name:'Emerald Baize'}).click();
   await panel.getByRole('button', {name:'Save Background'}).click();
   await expect(panel).toHaveCount(0);
@@ -1039,7 +1062,7 @@ test('reusing a locked table number keeps the manager hidden until a same-club m
   }}));
   await page.goto('/commander/table-tablets');
   await expect(page.getByText('Table Is Unavailable In This Room')).toBeVisible();
-  const picker = page.getByRole('button', {name:'Table Backgrounds', exact:true});
+  const picker = page.getByRole('button', {name:'Table Designs', exact:true});
   await expect(picker).toHaveCount(0);
   await expect(page.locator('.tt-viewport')).toHaveCount(0);
   await page.getByRole('button', {name:'Unlock', exact:true}).click();

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { CashAlerts, CallClock } from '../../src/components/commander/tablets/DealerTools';
 
 afterEach(cleanup);
@@ -66,5 +66,26 @@ describe('Table tablet cash alerts respect venue requirements', () => {
   it('keeps the ordinary Call Clock available for non-club players', () => {
     render(React.createElement(CallClock, { tableNumber: 4, players: [{ seat_number: 1, membership_required: false, has_time_clock: false }] }));
     expect(screen.getByRole('button', { name: 'Call Clock' }).disabled).toBe(false);
+  });
+
+  it('labels the Call Clock player and duration fields independently of their options', () => {
+    render(React.createElement(CallClock, { tableNumber: 4, players: [
+      { seat_number: 1, entry_id: 'entry-hugh', player_name: 'Hugh Jennings', verified: true },
+      { seat_number: 2, entry_id: 'entry-pending', player_name: 'Pending Player', pending_verification: true },
+    ] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Call Clock' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Call Clock', exact: true }));
+    const player = dialog.getByLabelText('Player', { exact: true });
+    const duration = dialog.getByLabelText('Duration', { exact: true });
+    expect(dialog.getByRole('combobox', { name: 'Player', exact: true })).toBe(player);
+    expect(dialog.getByRole('combobox', { name: 'Duration', exact: true })).toBe(duration);
+    expect(Array.from(player.labels, label => label.textContent)).toEqual(['Player']);
+    expect(Array.from(duration.labels, label => label.textContent)).toEqual(['Duration']);
+    expect(within(player).queryByRole('option', { name: /Pending Player/ })).toBeNull();
+    fireEvent.change(player, { target: { value: '1/entry-hugh' } });
+    fireEvent.change(duration, { target: { value: '30' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Start Clock' }));
+    expect(dialog.getByRole('heading', { name: 'Seat 1 · Hugh Jennings', exact: true })).toBeTruthy();
+    expect(dialog.getByRole('timer', { name: 'Call Clock: 30 Seconds', exact: true })).toBeTruthy();
   });
 });
