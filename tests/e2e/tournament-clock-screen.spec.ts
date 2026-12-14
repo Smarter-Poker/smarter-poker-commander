@@ -217,7 +217,8 @@ test('a paired TV reports the rendered event and recovers pause, resume and brea
   await context.setOffline(false);
   await expect(tv.getByText('PAUSED',{exact:true})).toBeVisible();
   await expect(tv.getByText('0:43',{exact:true})).toBeVisible();
-  await expect(tv.getByText('100 / 200',{exact:true})).toBeVisible();
+  // The blinds panel itself: the level reached while offline also plays its Level Up moment once (2026-12-14).
+  await expect(tv.getByLabel('Clock And Current Blinds').getByText('100 / 200',{exact:true})).toBeVisible();
   await tv.reload();
   await expect(tv.getByText('0:43',{exact:true})).toBeVisible();
   state.offline = true;
