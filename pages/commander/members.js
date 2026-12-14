@@ -60,6 +60,7 @@ import {
 import { getMemberCardQrPayload } from '../../src/lib/commander/memberCardQr';
 import TestDataFilter from '../../src/components/commander/shared/TestDataFilter';
 import { identifyScannedMember, ID_LOOKUP_FAILED } from '../../src/lib/commander/identifyScannedMember';
+import MemberLeagueBadges from '../../src/components/commander/leagues/MemberLeagueBadges';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
@@ -231,6 +232,7 @@ export default function MembersPage() {
   const [wedgeScanning, setWedgeScanning] = useState(false);
   const [toast, setToast] = useState(null);
   const [checkinRewardBanner, setCheckinRewardBanner] = useState(null);
+  const [checkinLeague, setCheckinLeague] = useState(null);
   const [serialSupported, setSerialSupported] = useState(false);
   const [serialState, setSerialState] = useState({
     status: 'disconnected',
@@ -1081,6 +1083,7 @@ export default function MembersPage() {
       const milestonesAwarded = asArray(payload.milestones_awarded);
       const winbackRedeemed = payload.winback_redeemed || null;
       const name = `${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Member';
+      setCheckinLeague({ memberId: m.id, userId: m.user_id || null, name });
       if (milestonesAwarded.length > 0 || winbackRedeemed?.banner) {
         setCheckinRewardBanner({
           memberId: m.id,
@@ -1756,6 +1759,11 @@ export default function MembersPage() {
                 </SatinChip>
               </div>
 
+              {checkinLeague && (
+                <div role="status" data-testid="checkin-league-badges" className="flex items-center gap-2 flex-wrap">
+                  <MemberLeagueBadges key={checkinLeague.memberId} memberId={checkinLeague.memberId} userId={checkinLeague.userId} name={checkinLeague.name} />
+                </div>
+              )}
               {checkinRewardBanner && (
                 <div
                   role="status"
