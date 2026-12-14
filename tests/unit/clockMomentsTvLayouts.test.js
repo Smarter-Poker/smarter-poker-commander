@@ -7,6 +7,8 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { call, harness, staffHeader, staffRow } from './helpers/w2cHarness';
 import {
   CLOCK_MOMENT_KINDS, CLOCK_MOMENT_STALE_MS, CLOCK_MOMENT_TIMING, cleanClockMoments, clockMomentContent, clockMomentSettings,
@@ -21,7 +23,7 @@ import { addClockScreen } from '../../src/lib/commander/clockScreens';
 import { clockScreenKindLayout } from '../../src/lib/commander/clockScreens';
 import { gridCellsOverlap } from '../../src/lib/commander/clockGrid';
 import { sanitizeForeignClockPreset } from '../../src/lib/commander/clockPresetSharing';
-import { clockBlindsText, clockBreakBlinds } from '../../src/lib/commander/clockBreakBlinds';
+import { clockBlindsText, clockBreakBlinds, clockShowsNextRoundLine } from '../../src/lib/commander/clockBreakBlinds';
 import TournamentClockBoard from '../../src/components/commander/displays/TournamentClockBoard';
 import ClockMomentLayer from '../../src/components/commander/displays/ClockMomentLayer';
 
@@ -279,6 +281,21 @@ describe('the blinds panel on a break', () => {
     // Only the feed's next level known (public TV without the structure).
     expect(clockBreakBlinds({ onBreak: true, currentRow: null, blinds: { small_blind: 0, big_blind: 0, is_break: true }, nextBlinds: { small_blind: 300, big_blind: 600 } }).row.big_blind).toBe(600);
     expect(clockBlindsText({ small_bet: 400, big_bet: 800 })).toBe('400 / 800 Limits');
+  });
+
+  it('does not repeat the next level on the line under the panel during a break (integration pass)', () => {
+    const shown = clockBreakBlinds({ onBreak: true, currentRow: structure[1], blinds: structure[1], nextBlinds: structure[2], blindStructure: structure, levelIndex: 1 });
+    // The feed sends the next level as a fresh object; the same blinds are the same round.
+    expect(clockShowsNextRoundLine(shown, { ...structure[2] })).toBe(false);
+    // A different round, a break next, or no break at all keeps the line exactly as before.
+    expect(clockShowsNextRoundLine(shown, { small_blind: 300, big_blind: 600, ante: 600 })).toBe(true);
+    expect(clockShowsNextRoundLine(null, structure[1])).toBe(true);
+    expect(clockShowsNextRoundLine(null, structure[2])).toBe(true);
+    expect(clockShowsNextRoundLine(null, {})).toBe(false);
+    expect(clockShowsNextRoundLine(null, null)).toBe(false);
+    // The clock screen draws the line through this rule.
+    const src = readFileSync(resolve(__dirname, '../../pages/commander/tournaments/[id]/clock-display.js'), 'utf8');
+    expect(src).toContain('clockShowsNextRoundLine(breakBlinds, nextBlinds)');
   });
 });
 
