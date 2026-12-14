@@ -10,11 +10,17 @@
  */
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
-import { ShieldCheck, AlertTriangle, RefreshCw, Smartphone } from 'lucide-react';
+import { ShieldCheck, AlertTriangle, RefreshCw, Smartphone, Wallet } from 'lucide-react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { apiData, readJson } from '../../../src/lib/commander/apiShape';
 import { qrImageUrl } from '../../../src/lib/commander/qrSymbol';
+
+const WALLET_ENDPOINT = '/api/commander/public/member-pass-wallet';
+
+function walletHref(token, provider) {
+  return `${WALLET_ENDPOINT}?token=${encodeURIComponent(token)}&provider=${provider}`;
+}
 
 function splitClubLines(venueName) {
   const words = String(venueName || 'Club Commander').trim().split(/\s+/).filter(Boolean);
@@ -139,6 +145,10 @@ export default function DigitalMemberPassPage() {
   const isDark = passData?.card_theme === 'dark';
   const clubLines = splitClubLines(passData?.venue_name || 'Club Commander');
   const tierLabel = String(passData?.membership_tier || 'Member').replace(/_/g, ' ').toUpperCase();
+  // Native wallet buttons appear only when the server says that provider's
+  // signing is configured; an unconfigured provider never shows a button.
+  const showAppleWallet = Boolean(passData?.valid && passData?.wallet?.apple && token);
+  const showGoogleWallet = Boolean(passData?.valid && passData?.wallet?.google && token);
 
   return (
     <>
@@ -264,6 +274,32 @@ export default function DigitalMemberPassPage() {
               </div>
             </div>
           ) : null}
+
+          {(showAppleWallet || showGoogleWallet) && (
+            <div data-testid="digital-member-pass-wallet-buttons" className="flex flex-col gap-2">
+              {showAppleWallet && (
+                <a
+                  href={walletHref(token, 'apple')}
+                  data-testid="digital-member-pass-apple-wallet"
+                  className="min-h-[48px] w-full rounded-xl bg-black text-white border border-[#445E77] inline-flex items-center justify-center gap-2 text-sm font-bold"
+                >
+                  <Wallet className="w-5 h-5" aria-hidden="true" />
+                  <span>Add To Apple Wallet</span>
+                </a>
+              )}
+              {showGoogleWallet && (
+                <a
+                  href={walletHref(token, 'google')}
+                  rel="noopener noreferrer"
+                  data-testid="digital-member-pass-google-wallet"
+                  className="min-h-[48px] w-full rounded-xl bg-[#2D53D3] text-white border border-[#2D53D3] inline-flex items-center justify-center gap-2 text-sm font-bold"
+                >
+                  <Wallet className="w-5 h-5" aria-hidden="true" />
+                  <span>Save To Google Wallet</span>
+                </a>
+              )}
+            </div>
+          )}
 
           {passData?.valid && qrDataUrl && (
             <p className="text-center text-xs text-[#9FB3C8] px-2">
