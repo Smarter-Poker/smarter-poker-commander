@@ -29,7 +29,7 @@ loyalty mechanics change.
   toggle on Check My Rewards and the kiosk rewards view, remembered under the
   player language key. Staff language is never read.
 
-Database: `20261214042730_commander_reward_kiosk_vouchers.sql` (redemption
+Database: `20261214134001_commander_reward_kiosk_vouchers.sql` (redemption
 `channel`, `fulfilled_at`, `fulfilled_by`; the two functions above), proved by
 `scripts/ci/test-reward-kiosk-vouchers.sh`. Tests:
 `tests/unit/playerRewardsKiosk.test.js`.

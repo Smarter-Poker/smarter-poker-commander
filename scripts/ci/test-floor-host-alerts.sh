@@ -73,8 +73,8 @@ loyalty=supabase/migrations/20261214040446_commander_reward_loyalty_mechanics.sq
 "${psql[@]}" -f "$loyalty" -f supabase/migrations/20261214043643_commander_reward_session_bonus_window_dates.sql -f tests/fixtures/reward-loyalty-proof.sql >/dev/null
 predicate=$(sed -n '1s/^-- @live-proof: //p' "$loyalty")
 [[ -n "$predicate" && "$("${psql[@]}" -c "select $predicate")" = t ]]
-# Phase 4 floor host alerts and batched tier badges (20261214042317) on top of loyalty mechanics.
-floor_host=supabase/migrations/20261214042317_commander_floor_host_alerts_and_tier_badges.sql
+# Phase 4 floor host alerts and batched tier badges (20261214133941) on top of loyalty mechanics.
+floor_host=supabase/migrations/20261214133941_commander_floor_host_alerts_and_tier_badges.sql
 "${psql[@]}" -f "$floor_host" -f tests/fixtures/floor-host-alerts-proof.sql >/dev/null
 predicate=$(sed -n '1s/^-- @live-proof: //p' "$floor_host")
 [[ -n "$predicate" && "$("${psql[@]}" -c "select $predicate")" = t ]]

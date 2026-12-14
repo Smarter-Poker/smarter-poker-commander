@@ -42,6 +42,6 @@ loyalty mechanics change.
   tier, and does nothing when either program is off. The SQL evaluation is
   unchanged (`src/lib/commander/sisterClubs.js` applies the floor after it).
 
-Database: `20261214042317_commander_floor_host_alerts_and_tier_badges.sql`,
+Database: `20261214133941_commander_floor_host_alerts_and_tier_badges.sql`,
 proved by `scripts/ci/test-floor-host-alerts.sh`. Tests:
 `tests/unit/floorHostRewards.test.js`.

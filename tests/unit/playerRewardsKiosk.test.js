@@ -288,6 +288,6 @@ describe('kiosk wiring and database proof', () => {
   });
   it('the PostgreSQL proof runs in CI', () => {
     expect(read('.github/workflows/ci.yml')).toMatch(/bash scripts\/ci\/test-reward-kiosk-vouchers\.sh/);
-    expect(read('supabase/migrations/20261214042730_commander_reward_kiosk_vouchers.sql').split('\n')[0]).toMatch(/^-- @live-proof: /);
+    expect(read('supabase/migrations/20261214134001_commander_reward_kiosk_vouchers.sql').split('\n')[0]).toMatch(/^-- @live-proof: /);
   });
 });

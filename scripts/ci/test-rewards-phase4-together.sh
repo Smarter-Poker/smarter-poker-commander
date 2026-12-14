@@ -77,8 +77,8 @@ predicate=$(sed -n '1s/^-- @live-proof: //p' "$loyalty")
 # (floor host alerts, kiosk vouchers, staff tools), then every Phase 4 proof run
 # against that same database: the separate proofs each install only their own.
 phase4=(
-  supabase/migrations/20261214042317_commander_floor_host_alerts_and_tier_badges.sql
-  supabase/migrations/20261214042730_commander_reward_kiosk_vouchers.sql
+  supabase/migrations/20261214133941_commander_floor_host_alerts_and_tier_badges.sql
+  supabase/migrations/20261214134001_commander_reward_kiosk_vouchers.sql
   supabase/migrations/20261214044512_commander_reward_staff_tools.sql
 )
 for m in "${phase4[@]}"; do "${psql[@]}" -f "$m" >/dev/null; done

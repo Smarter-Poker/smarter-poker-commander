@@ -3225,7 +3225,7 @@
         "p_venue",
         "p_members"
       ],
-      "sourceMigration": "20261214042317_commander_floor_host_alerts_and_tier_badges.sql"
+      "sourceMigration": "20261214133941_commander_floor_host_alerts_and_tier_badges.sql"
     },
     "commander_member_message_claim": {
       "params": [
@@ -3235,7 +3235,7 @@
         "p_dedupe_key",
         "p_cooldown_hours"
       ],
-      "sourceMigration": "20261214052317_commander_member_message_log.sql"
+      "sourceMigration": "20261214134017_commander_member_message_log.sql"
     },
     "commander_member_play_rewards": {
       "params": [
@@ -3437,7 +3437,7 @@
         "p_operation",
         "p_cooldown_minutes"
       ],
-      "sourceMigration": "20261214042730_commander_reward_kiosk_vouchers.sql"
+      "sourceMigration": "20261214134001_commander_reward_kiosk_vouchers.sql"
     },
     "commander_reward_points_outstanding": {
       "params": [
@@ -3486,7 +3486,7 @@
         "p_redemption",
         "p_actor"
       ],
-      "sourceMigration": "20261214042730_commander_reward_kiosk_vouchers.sql"
+      "sourceMigration": "20261214134001_commander_reward_kiosk_vouchers.sql"
     },
     "commander_seat_waitlist_atomic": {
       "params": [

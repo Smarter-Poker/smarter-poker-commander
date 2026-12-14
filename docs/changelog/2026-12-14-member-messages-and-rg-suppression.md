@@ -51,7 +51,7 @@ Settings: Membership Plans > Member Texts (managers), stored in
 `desk_customization.tc_config.member_messages`, API
 `pages/api/memberships/member-messages.js`.
 
-Database: `20261214052317_commander_member_message_log.sql` (send log and claim
+Database: `20261214134017_commander_member_message_log.sql` (send log and claim
 RPC, service role only), proved by `scripts/ci/test-member-messages.sh`.
 
 ## Schedule: what the World Hub needs (not done here)

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Kiosk perk vouchers proof: rebuilds the rewards and loyalty schema the same
-# way scripts/ci/test-reward-loyalty.sh does, then installs and proves 20261214042730.
+# way scripts/ci/test-reward-loyalty.sh does, then installs and proves 20261214134001.
 : "${TMPDIR:?Use task-owned scratch}"
 pg="${PG_BIN:-/usr/lib/postgresql/17/bin}"
 scratch=$(mktemp -d "$TMPDIR/kiosk-vouchers.XXXXXX")
@@ -75,8 +75,8 @@ loyalty=supabase/migrations/20261214040446_commander_reward_loyalty_mechanics.sq
 "${psql[@]}" -f "$loyalty" -f supabase/migrations/20261214043643_commander_reward_session_bonus_window_dates.sql -f tests/fixtures/reward-loyalty-proof.sql >/dev/null
 predicate=$(sed -n '1s/^-- @live-proof: //p' "$loyalty")
 [[ -n "$predicate" && "$("${psql[@]}" -c "select $predicate")" = t ]]
-# Phase 4 kiosk perk vouchers (20261214042730) on top of the loyalty mechanics.
-vouchers=supabase/migrations/20261214042730_commander_reward_kiosk_vouchers.sql
+# Phase 4 kiosk perk vouchers (20261214134001) on top of the loyalty mechanics.
+vouchers=supabase/migrations/20261214134001_commander_reward_kiosk_vouchers.sql
 "${psql[@]}" -f "$vouchers" -f tests/fixtures/reward-kiosk-vouchers-proof.sql >/dev/null
 predicate=$(sed -n '1s/^-- @live-proof: //p' "$vouchers")
 [[ -n "$predicate" && "$("${psql[@]}" -c "select $predicate")" = t ]]

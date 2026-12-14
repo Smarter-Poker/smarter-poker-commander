@@ -1,4 +1,4 @@
--- Proof for 20261214042317_commander_floor_host_alerts_and_tier_badges.sql (scripts/ci/test-floor-host-alerts.sh).
+-- Proof for 20261214133941_commander_floor_host_alerts_and_tier_badges.sql (scripts/ci/test-floor-host-alerts.sh).
 \set ON_ERROR_STOP 1
 create or replace function pg_temp.check(ok boolean, what text) returns void language plpgsql as $$
 begin if ok is not true then raise exception 'FAILED: %', what; end if; end $$;

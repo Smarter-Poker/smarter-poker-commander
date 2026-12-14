@@ -1,4 +1,4 @@
--- Proof for 20261214042730_commander_reward_kiosk_vouchers.sql (scripts/ci/test-reward-kiosk-vouchers.sh).
+-- Proof for 20261214134001_commander_reward_kiosk_vouchers.sql (scripts/ci/test-reward-kiosk-vouchers.sh).
 -- Runs after reward-loyalty-proof.sql: member Mo (4...01) has spendable points and the store is on.
 \set ON_ERROR_STOP 1
 create or replace function pg_temp.check(ok boolean, what text) returns void language plpgsql as $$

@@ -1,4 +1,4 @@
--- Proof for 20261214052317_commander_member_message_log.sql (scripts/ci/test-member-messages.sh).
+-- Proof for 20261214134017_commander_member_message_log.sql (scripts/ci/test-member-messages.sh).
 \set ON_ERROR_STOP 1
 create or replace function pg_temp.check(ok boolean, what text) returns void language plpgsql as $$
 begin if ok is not true then raise exception 'FAILED: %', what; end if; end $$;
