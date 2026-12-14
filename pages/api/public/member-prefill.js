@@ -3,6 +3,13 @@
  * GET  /api/public/member-prefill?venue=<id> - Validate commander-enabled venue and return club name
  * POST /api/public/member-prefill            - Submit player's own contact info and mint 15-min single-use code
  *
+ * v2 (2026-12-13): the GET also returns the club's current Club Rules & Waiver
+ * (version + text, the same source Add Member uses) and the POST may carry a
+ * pre-signed waiver: { waiver_accepted: true, waiver_version, waiver_signature }.
+ * The signature is a PNG data URL bounded to the counter iPad's cap, stored only
+ * on the pre-fill row (service-role only) and deleted with it. It is never
+ * returned by this endpoint; only staff holding the code get it back.
+ *
  * Strictly zero existing-member PII is ever returned. Pre-fill records expire
  * after 15 minutes and are consumed atomically at the desk via `/api/members/prefill`.
  */
@@ -12,6 +19,10 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { validatePrefillSignature, publicWaiverFromSettings } from '../../../src/lib/commander/prefillWaiverServer';
+
+// A signature is at most 150,000 characters; nothing else in the body is large.
+export const config = { api: { bodyParser: { sizeLimit: '200kb' } } };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]+/g;
@@ -141,6 +152,39 @@ async function purgeStalePrefills(sb, venueId, nowMs) {
   }
 }
 
+async function loadVenueWaiver(sb, venueId) {
+  const { data, error } = await sb
+    .from('commander_venue_settings')
+    .select('desk_customization, house_rules')
+    .eq('venue_id', venueId)
+    .maybeSingle();
+  if (error) {
+    console.warn('[public/member-prefill] waiver settings warning:', error.message || error);
+    return null;
+  }
+  return publicWaiverFromSettings(data || null);
+}
+
+/** Parse the optional pre-signed waiver. { present: false } | { ok: true, ... } | { ok: false, status, code, error }. */
+export function parsePrefillWaiverInput(body) {
+  const touched = body.waiver_accepted !== undefined
+    || body.waiver_signature !== undefined
+    || body.waiver_version !== undefined;
+  if (!touched) return { present: false };
+  if (body.waiver_accepted !== true) {
+    return { present: true, ok: false, status: 400, code: 'WAIVER_AGREEMENT_REQUIRED', error: 'Tick I Agree To Pre-Sign The Club Waiver' };
+  }
+  const version = typeof body.waiver_version === 'string' ? body.waiver_version.trim() : '';
+  if (!version || version.length > 32) {
+    return { present: true, ok: false, status: 400, code: 'WAIVER_VERSION_REQUIRED', error: 'Waiver Version Is Missing. Reload The Page And Sign Again.' };
+  }
+  const sig = validatePrefillSignature(body.waiver_signature);
+  if (!sig.ok) {
+    return { present: true, ok: false, status: sig.code === 'WAIVER_SIGNATURE_TOO_LARGE' ? 413 : 400, code: sig.code, error: sig.error };
+  }
+  return { present: true, ok: true, version, signature: sig.value };
+}
+
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -206,11 +250,14 @@ export default async function handler(req, res) {
         return res.status(404).json({ success: false, error: 'Club Not Found Or Not Enabled' });
       }
 
+      const waiver = await loadVenueWaiver(sb, venueId);
       return res.status(200).json({
         success: true,
         data: {
           venue_id: venue.id,
           venue_name: venue.name || 'Club Commander',
+          // Only offer pre-signing when the club asks for a waiver at enrollment.
+          waiver: waiver && waiver.required ? { version: waiver.version, text: waiver.text } : null,
         },
       });
     }
@@ -259,6 +306,11 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'Names Must Be 80 Characters Or Fewer' });
       }
 
+      const waiverInput = parsePrefillWaiverInput(body);
+      if (waiverInput.present && !waiverInput.ok) {
+        return res.status(waiverInput.status).json({ success: false, code: waiverInput.code, error: waiverInput.error });
+      }
+
       const { data: venue, error: venueErr } = await sb
         .from('poker_venues')
         .select('id, name, commander_enabled, is_active, is_suppressed, canonical_venue_id')
@@ -272,6 +324,38 @@ export default async function handler(req, res) {
       }
       if (!isVenueEligibleForPublicPrefill(venue)) {
         return res.status(404).json({ success: false, error: 'Club Not Found Or Not Enabled' });
+      }
+
+      let waiverColumns = {};
+      if (waiverInput.present) {
+        const current = await loadVenueWaiver(sb, venueId);
+        if (!current) {
+          return res.status(503).json({
+            success: false,
+            code: 'WAIVER_UNAVAILABLE',
+            error: 'Club Waiver Is Temporarily Unavailable. Please Try Again Shortly.',
+          });
+        }
+        if (!current.required) {
+          return res.status(400).json({
+            success: false,
+            code: 'WAIVER_NOT_ENABLED',
+            error: 'This Club Does Not Collect A Waiver At Sign-Up',
+          });
+        }
+        if (current.version !== waiverInput.version) {
+          return res.status(409).json({
+            success: false,
+            code: 'WAIVER_VERSION_CHANGED',
+            error: 'The Club Updated Its Waiver. Please Read The New Version And Sign Again.',
+            data: { waiver: { version: current.version, text: current.text } },
+          });
+        }
+        waiverColumns = {
+          waiver_version: current.version,
+          waiver_signature: waiverInput.signature,
+          waiver_signed_at: new Date().toISOString(),
+        };
       }
 
       const nowMs = Date.now();
@@ -293,6 +377,7 @@ export default async function handler(req, res) {
             first_name: firstNameCheck.value,
             last_name: lastNameCheck.value,
             expires_at: expiresAt,
+            ...waiverColumns,
           })
           .select('code, expires_at')
           .maybeSingle();
@@ -322,6 +407,8 @@ export default async function handler(req, res) {
           expires_at: created.expires_at || expiresAt,
           venue_name: venueName,
           qr_payload: `PREFILL:${venueId}:${created.code}`,
+          waiver_presigned: Boolean(waiverColumns.waiver_signature),
+          ...(waiverColumns.waiver_version ? { waiver_version: waiverColumns.waiver_version } : {}),
         },
       });
     }
