@@ -4,6 +4,7 @@
  * PUT  /api/commander/settings - Update venue settings (security_gate_enabled is OWNER ONLY)
  * POST /api/commander/settings - Execute manager actions (e.g. action: 'test_sms')
  */
+import { tabletBackground } from '../../src/lib/commander/tabletBackground';
 import crypto from 'node:crypto';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../src/lib/commander/auth';
@@ -226,6 +227,9 @@ export function validateTabletOps(raw) {
         return `${label} Must Be An Integer Between ${min} And ${max}`;
       }
     }
+  }
+  if (raw.table_background !== undefined && tabletBackground(raw.table_background) !== raw.table_background) {
+    return 'Invalid Table Background';
   }
   if (raw.default_tablet_language !== undefined) {
     if (typeof raw.default_tablet_language !== 'string') {
@@ -1264,6 +1268,9 @@ export default async function handler(req, res) {
                 ? currentDesk.tablet_ops
                 : {};
             const normalizedIncomingTabletOps = {};
+            if (incomingTabletOps.table_background !== undefined) {
+              normalizedIncomingTabletOps.table_background = tabletBackground(incomingTabletOps.table_background);
+            }
             if (incomingTabletOps.allow_freeroll_tablet_walkup_reg !== undefined) {
               normalizedIncomingTabletOps.allow_freeroll_tablet_walkup_reg = Boolean(incomingTabletOps.allow_freeroll_tablet_walkup_reg);
             }

@@ -771,6 +771,7 @@ export function FullscreenTableChrome({
   setShowTournamentClock,
   adjustTime,
   onStacksSaved,
+  roomStyle,
   shotClockSeconds,
   setShotClockSeconds,
   shotClockCollapsed,
@@ -1171,7 +1172,7 @@ export function FullscreenTableChrome({
 
       {!isTournamentTable(fullscreenTable) && <CashAlerts players={fullscreenSeats} adjustTime={adjustTime} />}
       <div className="tt-workspace">
-        <div className="tt-viewport">
+        <div className="tt-viewport" style={roomStyle}>
           {renderTableVisual(fullscreenTable, true)}
         </div>
 

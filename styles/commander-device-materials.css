@@ -547,3 +547,23 @@
   .tt-tray { flex-wrap: wrap; }
   .tt-tray button { flex: 1 0 18%; }
 }
+
+.tt-backgrounds {
+  margin-bottom: 16px; padding: 16px; background: #0a1829; color: #f2f7ff;
+  border-radius: 14px; border: 1px solid #445e77; box-shadow: var(--sd-panel-depth);
+}
+.tt-backgrounds h2 { font-size: 20px; font-weight: 800; }
+.tt-backgrounds p { margin-top: 5px; font-size: 14px; color: #bdd0e2; }
+.tt-swatches { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 12px; margin: 16px 0; }
+.tt-swatches button {
+  position: relative; overflow: hidden; border-radius: 10px; padding: 0;
+  background: #040d18; color: #f2f7ff; border: 2px solid #445e77;
+}
+.tt-swatches button[aria-pressed="true"] { border-color: #f2f7ff; box-shadow: 0 0 0 3px #1054ae; background: #1054ae; }
+.tt-swatches button:focus-visible { outline: 3px solid #f2f7ff; outline-offset: 3px; }
+.tt-swatches span { display: block; width: 100%; aspect-ratio: 1.6; }
+.tt-swatches strong { display: block; font-size: 14px; padding: 8px 4px; }
+.tt-swatches small { position: absolute; top: 6px; left: 6px; padding: 3px 7px; border-radius: 6px; background: #0a1829; }
+.tt-backgrounds footer { display: flex; justify-content: flex-end; gap: 10px; }
+.tt-backgrounds footer button { min-height: 44px; }
+@media (max-width: 860px) { .tt-swatches { grid-template-columns: repeat(2,minmax(0,1fr)); } }

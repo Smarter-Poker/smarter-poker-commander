@@ -14,6 +14,7 @@
  * Designed for tablet mounted at dealer position
  */
 import { isToolOn } from '../../../src/lib/commander/tournamentToolSwitches';
+import { tabletRoomStyle } from '../../../src/lib/commander/tabletBackground';
 import { CallClock, CashAlerts, TournamentClockButton } from '../../../src/components/commander/tablets/DealerTools';
 import SeatPortrait from '../../../src/components/commander/tablets/SeatPortrait';
 import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
@@ -3883,7 +3884,7 @@ export default function DealerTablet() {
         })()}
 
         {/* SEAT MAP */}
-        <div className="tt-dealer-map" style={clubArenaRoomStyle()}>
+        <div className="tt-dealer-map" style={clubArenaRoomStyle(tabletRoomStyle(tabletOps?.table_background))}>
           <div className="tt-dealer-board">
             <ClubArenaTableFelt />
             <div className="tt-dealer-person" style={{ left: dealerPos.left }}>
