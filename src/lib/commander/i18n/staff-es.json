@@ -16826,5 +16826,19 @@
   "Invalid Clock Layout": "Diseño Del Reloj No Válido",
   "Clock Layout": "Diseño Del Reloj",
   "Color Up The {{1}} Chips": "Cambie Las Fichas De {{1}}",
-  "Sample Player {{1}}": "Jugador De Muestra {{1}}"
+  "Sample Player {{1}}": "Jugador De Muestra {{1}}",
+  "Online Pre-Registration Found For {{1}}. Take The Buy-In To Confirm Their Seat": "Preinscripción En Línea Encontrada Para {{1}}. Cobre La Entrada Para Confirmar Su Asiento",
+  "{{1}} Has Already Paid": "{{1}} Ya Pagó",
+  "{{1}} Has Already Paid. Table {{2}}, Seat {{3}}": "{{1}} Ya Pagó. Mesa {{2}}, Asiento {{3}}",
+  "Could Not Look Up That Check-In Code": "No Se Pudo Buscar Ese Código De Registro",
+  "That Is Not A Valid Check-In Code": "Ese No Es Un Código De Registro Válido",
+  "This Check-In Code Is For A Different Tournament": "Este Código De Registro Es De Otro Torneo",
+  "This Registration Was Cancelled": "Esta Inscripción Fue Cancelada",
+  "Tournament Check-In": "Registro De Torneo",
+  "Sign In To See Your Check-In Code": "Inicie Sesión Para Ver Su Código De Registro",
+  "You Are Not Registered For This Tournament": "No Está Inscrito En Este Torneo",
+  "Alerts Must Be On Or Off": "Las Alertas Deben Estar Activadas O Desactivadas",
+  "Your Registration Changed. Please Refresh And Try Again": "Su Inscripción Cambió. Actualice E Intente De Nuevo",
+  "Check-In Codes Are Not Available Right Now": "Los Códigos De Registro No Están Disponibles En Este Momento",
+  "Could Not Load Your Check-In Code": "No Se Pudo Cargar Su Código De Registro"
 }

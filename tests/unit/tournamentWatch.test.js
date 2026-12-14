@@ -83,4 +83,13 @@ describe('tournament watch', () => {
     const r = await runTournamentWatch(db, { mode: 'live', build: build({}) });
     expect(r).toMatchObject({ ok: true, checked: 1, problems: [] });
   });
+
+  it('says so when there are more events than one run reads', async () => {
+    const many = Array.from({ length: 200 }, (_, i) => T(`e${i}`, { status: 'running' }));
+    const db = fakeDb({ poker_venues: [{ id: 7, source: 'manual' }], commander_tournaments: many, commander_tournament_entries: [], commander_tournament_chip_history: [] });
+    const r = await runTournamentWatch(db, { mode: 'live', build: build({}) });
+    expect(r.truncated).toBe(true);
+    expect(r.ok).toBe(true);
+    expect(r.problems.find((p) => p.code === 'TOO_MANY_EVENTS')).toMatchObject({ severity: 'warning' });
+  });
 });

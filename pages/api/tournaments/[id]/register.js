@@ -28,6 +28,7 @@ import { displayPlayLevelNumber } from '../../../../src/lib/parseBlindStructure'
 import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../../src/lib/commander/selfExclusionGuard';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
+import { isUnpaidSelfRegistration } from '../../../../src/lib/commander/checkinCode';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { awardTournamentEntryComp, voidTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
 import { lookupVenueMemberByScan, checkMemberScanEligibility } from '../../../../src/lib/commander/memberQrLookup';
@@ -415,7 +416,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       player_id
         ? getSupabase()
             .from('commander_tournament_entries')
-            .select('id, status')
+            .select('id, status, player_id, payment_method, cashier_staff_id, metadata, notes')
             .eq('tournament_id', tournamentId)
             .eq('player_id', player_id)
             .not('status', 'in', '("eliminated","cancelled")')
@@ -485,7 +486,13 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     }
 
     const { data: existing } = existingResult;
-    if (existing) {
+    // 2026-12-14 (Phase 6): a player who pre-registered online (an app entry
+    // the cage has not taken money for) is not a duplicate. The cage taking
+    // the buy-in converts that entry: it is released just before the paid
+    // entry is written (claimSelfRegistration below) and restored if that
+    // write fails. Anything else already live is a duplicate, as before.
+    const convertingSelfRegistration = existing && isUnpaidSelfRegistration(existing) ? existing : null;
+    if (existing && !convertingSelfRegistration) {
       return _result(400, {
         success: false,
         error: { code: 'ALREADY_REGISTERED', message: 'Already Registered' }
@@ -496,7 +503,10 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     // (TableCaptain waitlist behavior). The alternate pays now and is seated
     // automatically as seats free up during registration. Pass
     // as_alternate: false to keep the old hard-reject behavior.
-    const { count } = capacityResult;
+    // The entry being converted is already counted in the field; it is the
+    // same player taking the same place, not an extra one.
+    const count = Math.max(0, (Number(capacityResult.count) || 0)
+      - (convertingSelfRegistration && LIVE_ENTRY_STATUSES.includes(convertingSelfRegistration.status) ? 1 : 0));
     let registerAsAlternate = false;
     if (tournament.max_entries && count >= tournament.max_entries) {
       if (body?.as_alternate === false) {
@@ -726,6 +736,34 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     // which would make the control forgeable.
     const cashierStaffId = await resolveCashierStaffId(staff);
 
+    // Release the unpaid online entry this registration converts. Conditional on
+    // it still being unpaid and live, so two cashiers (or the player cancelling
+    // online at the same moment) can never both win: the loser is a duplicate.
+    let releasedSelfRegistration = null;
+    if (convertingSelfRegistration) {
+      const releasedAt = new Date().toISOString();
+      const { data: released, error: releaseErr } = await getSupabase()
+        .from('commander_tournament_entries')
+        .update({
+          status: 'cancelled',
+          cancelled_at: releasedAt,
+          notes: 'Converted To A Paid Cage Registration',
+          metadata: { ...(convertingSelfRegistration.metadata || {}), converted_to_cage_at: releasedAt },
+        })
+        .eq('id', convertingSelfRegistration.id)
+        .eq('tournament_id', tournamentId)
+        .in('status', ['registered', 'alternate'])
+        .is('payment_method', null)
+        .is('cashier_staff_id', null)
+        .select('id, status')
+        .maybeSingle();
+      if (releaseErr) throw releaseErr;
+      if (!released) {
+        return _result(400, { success: false, error: { code: 'ALREADY_REGISTERED', message: 'Already Registered' } });
+      }
+      releasedSelfRegistration = convertingSelfRegistration;
+    }
+
     // Create entry (total_invested is auto-calculated by DB trigger)
     const { data: entry, error } = await getSupabase()
       .from('commander_tournament_entries')
@@ -752,6 +790,8 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         // Verify or scan the player's QR at the table to mark them 'active'.
         metadata: {
           cage_registered_at: new Date().toISOString(),
+          ...(releasedSelfRegistration ? { converted_from_entry_id: releasedSelfRegistration.id } : {}),
+          ...(releasedSelfRegistration?.metadata?.alerts_off === true ? { alerts_off: true } : {}),
           ...(venueMemberId ? { member_id: venueMemberId } : {}),
           ...(applyDealerBonus ? {
             dealer_bonus_paid: true,
@@ -772,6 +812,20 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       })
       .select()
       .maybeSingle();
+
+    if (error && releasedSelfRegistration) {
+      // The paid entry was not written: give the player their online entry back.
+      const { error: restoreErr } = await getSupabase()
+        .from('commander_tournament_entries')
+        .update({ status: releasedSelfRegistration.status, cancelled_at: null, notes: releasedSelfRegistration.notes ?? null, metadata: releasedSelfRegistration.metadata || {} })
+        .eq('id', releasedSelfRegistration.id)
+        .eq('status', 'cancelled');
+      if (restoreErr) {
+        console.error('[tournaments/register] could not restore the online entry after a failed conversion', {
+          tournamentId, entry_id: releasedSelfRegistration.id, code: restoreErr.code, message: restoreErr.message,
+        });
+      }
+    }
 
     if (error) {
       if (ticketId && isUniqueViolation(error)) {
