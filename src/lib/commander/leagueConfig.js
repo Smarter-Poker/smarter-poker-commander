@@ -595,6 +595,20 @@ export function resolvePlayerAlias(key, aliases) {
   return k;
 }
 
+/** A league sponsor shown on standings, the TV, the poster, the recap card and the widget. */
+export function readSponsor(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 80) : '';
+  if (!name) return null;
+  const safeUrl = (u) => (typeof u === 'string' && /^https:\/\/[^\s"'<>]{3,300}$/i.test(u.trim()) ? u.trim() : null);
+  return {
+    name,
+    tagline: typeof raw.tagline === 'string' ? raw.tagline.trim().slice(0, 120) : '',
+    logo_url: safeUrl(raw.logo_url),
+    url: safeUrl(raw.url),
+  };
+}
+
 function readSeasonExtensions(obj) {
   const o = obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
   const pick = (list, v, d) => (list.some(x => x.value === v) ? v : d);
@@ -604,8 +618,27 @@ function readSeasonExtensions(obj) {
       if (PLAYER_KEY_RE.test(from) && PLAYER_KEY_RE.test(String(to)) && from !== to) aliases[from] = String(to);
     }
   }
+  const cancelled = Array.isArray(o.cancelled_weeks)
+    ? o.cancelled_weeks
+      .filter(w => w && typeof w === 'object' && /^\d{4}-\d{2}-\d{2}$/.test(String(w.date || '')))
+      .slice(0, 60)
+      .map(w => ({ date: String(w.date), reason: typeof w.reason === 'string' ? w.reason.slice(0, 120) : '' }))
+    : [];
+  const movedOut = {};
+  if (o.moved_out && typeof o.moved_out === 'object' && !Array.isArray(o.moved_out)) {
+    for (const [k, v] of Object.entries(o.moved_out).slice(0, 2000)) {
+      if (PLAYER_KEY_RE.test(k) && /^[0-9a-f-]{36}$/i.test(String(v))) movedOut[k] = String(v);
+    }
+  }
   return {
     player_aliases: aliases,
+    cancelled_weeks: cancelled,
+    moved_out: movedOut,
+    dispute_window_hours: clampNum(o.dispute_window_hours, 48, 0, 336),
+    sponsor: readSponsor(o.sponsor),
+    dues_included_with_membership: Boolean(o.dues_included_with_membership),
+    practice: Boolean(o.practice),
+    rules_language: o.rules_language === 'es' ? 'es' : 'en',
     enrollment_mode: pick(ENROLLMENT_MODES, o.enrollment_mode, 'auto'),
     dues_required_for_championship: Boolean(o.dues_required_for_championship),
     deal_chop_rule: pick(DEAL_CHOP_RULES, o.deal_chop_rule, 'official_order'),
@@ -843,5 +876,48 @@ export function buildLeagueRulesSummary(league) {
     lines.push(`Championship Final: ${cfg.championship_name} · ${QUALIFY_MODES.find(q => q.value === cfg.championship_qualify_mode)?.label || 'Top Qualifiers'} (${cfg.championship_qualify_count}) · ${stackDesc}`);
   }
   lines.push(`Tiebreakers: ${cfg.tiebreakers.map(t => TIEBREAKER_OPTIONS.find(o => o.value === t)?.label || t).join(' > ')}`);
+  return lines.join('\n');
+}
+
+/**
+ * Spanish rules sheet for the printed poster (2026-12-13). Same content as
+ * buildLeagueRulesSummary, written in Spanish rather than machine-matched.
+ */
+const ES = {
+  formula: {
+    placement_table: 'Tabla De Puntos Por Posición',
+    field_linear: 'Lineal Por Tamaño Del Campo',
+    logarithmic_gpi: 'Fórmula GPI / POY (Campo + Entrada)',
+    bounty_ko: 'Híbrido De Eliminaciones / Recompensas',
+    itm_percentage: 'Escalera De Premios Y Mesa Final',
+  },
+  cadence: { weekly: 'Semanal', biweekly: 'Quincenal', monthly: 'Mensual', multi_day_series: 'Festival / Serie De Varios Días', custom: 'Calendario Personalizado' },
+  funding: { withholding: 'Retención De La Entrada', house_guaranteed: 'Garantizado Por La Casa', sponsor_bar: 'Patrocinado (Gratis Para Jugar)', dues: 'Cuotas De Temporada' },
+  qualify: { top_n_points: 'Mejores Jugadores De La Tabla', top_pct: 'Mejor Porcentaje Del Campo', min_points: 'Puntos Mínimos', weekly_winners_plus_top_n: 'Ganadores De Evento + Mejores Puntos' },
+  tiebreak: { wins: 'Más Victorias', cashes: 'Más Premios (ITM)', earnings: 'Ganancias De Temporada', events_played: 'Más Eventos Jugados', best_finish: 'Mejor Posición' },
+};
+
+export function buildLeagueRulesSummaryEs(league) {
+  const cfg = parseLeagueConfig(league?.scoring_system);
+  const n = (v) => Number(v || 0).toLocaleString('es-US');
+  const lines = [
+    `${league?.name || 'Liga De Póker'}${league?.season ? ` (${league.season})` : ''}`,
+    `Formato: ${cfg.game_variant} · ${ES.cadence[cfg.cadence] || 'Semanal'} (${cfg.planned_events} Eventos Planeados)`,
+    `Temporada: ${league?.season_start ? String(league.season_start).slice(0, 10) : 'Por Definir'} A ${league?.season_end ? String(league.season_end).slice(0, 10) : 'Por Definir'}`,
+    `Puntuación: ${ES.formula[cfg.formula_type] || ES.formula.placement_table} · ${cfg.participation} Ptos Por Asistencia${cfg.per_knockout > 0 ? ` · ${cfg.per_knockout} Ptos Por Eliminación` : ''}${cfg.final_table_bonus > 0 ? ` · +${cfg.final_table_bonus} Mesa Final` : ''}${cfg.itm_bonus > 0 ? ` · +${cfg.itm_bonus} En Premios` : ''}${cfg.early_bird_bonus > 0 ? ` · +${cfg.early_bird_bonus} Llegada Temprana` : ''}`,
+  ];
+  if (cfg.best_n_events > 0) lines.push(`Límite De Temporada: Cuentan Los Mejores ${cfg.best_n_events} Resultados`);
+  else if (cfg.drop_lowest_n > 0) lines.push(`Semanas Descartadas: Se Descarta${cfg.drop_lowest_n === 1 ? '' : 'n'} ${cfg.drop_lowest_n === 1 ? 'El Peor Resultado' : `Los ${cfg.drop_lowest_n} Peores Resultados`}`);
+  if (cfg.min_events_to_qualify > 0) lines.push(`Asistencia Mínima: ${cfg.min_events_to_qualify} Eventos Para Clasificar`);
+  if (Number(league?.prize_pool) > 0) lines.push(`Bolsa De Premios Proyectada: $${n(league.prize_pool)} (${ES.funding[cfg.funding_source] || 'Bolsa De Temporada'})`);
+  if (cfg.championship_enabled) {
+    const stack = cfg.championship_stack_mode === 'equal_stacks'
+      ? `${n(cfg.championship_base_stack)} Fichas Iguales`
+      : cfg.championship_stack_mode === 'points_to_chips'
+        ? `${n(cfg.championship_chips_per_point)} Fichas Por Punto`
+        : `${n(cfg.championship_base_stack)} Base + ${n(cfg.championship_chips_per_point)} Fichas Por Punto`;
+    lines.push(`Final Del Campeonato: ${cfg.championship_name} · ${ES.qualify[cfg.championship_qualify_mode] || 'Mejores Clasificados'} (${cfg.championship_qualify_count}) · ${stack}`);
+  }
+  lines.push(`Desempates: ${cfg.tiebreakers.map(t => ES.tiebreak[t] || t).join(' > ')}`);
   return lines.join('\n');
 }

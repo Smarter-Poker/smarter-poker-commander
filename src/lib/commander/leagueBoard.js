@@ -16,6 +16,8 @@ import {
   resolvePlayerAlias,
 } from './leagueConfig';
 import { sortStandingsByTiebreakers, syncLeagueWithFinishedEvents } from './leagueStandings';
+import { removedFromBoard, cutLineTie, finalizationState, disputesFromAudit } from './leagueIntegrity';
+import { getExcludedPlayerIdsForVenue } from './selfExclusionGuard';
 
 export const LEAGUE_BOARD_SELECT = 'id, name, description, season, status, venue_id, venues, prize_pool, scoring_system, season_start, season_end, start_date, end_date, created_at';
 
@@ -54,7 +56,8 @@ export function rankBoard(standings, cfgInput, { eventsHeld = 0, maxPerEvent = 0
   const sorted = sortStandingsByTiebreakers(standings || [], cfg.tiebreakers);
   const total = sorted.length;
   const cutN = cutLineCount(cfg, total);
-  const remaining = Math.max(0, (Number(cfg.planned_events) || 0) - (Number(eventsHeld) || 0));
+  const cancelled = Array.isArray(cfg.cancelled_weeks) ? cfg.cancelled_weeks.length : 0;
+  const remaining = Math.max(0, (Number(cfg.planned_events) || 0) - cancelled - (Number(eventsHeld) || 0));
   const reach = remaining * Math.max(0, Number(maxPerEvent) || 0);
   const memberByKey = new Map((memberships || []).map(m => [resolvePlayerAlias(m.player_key, cfg.player_aliases), m]));
   const cutPoints = cutN && cutN <= total ? Number(sorted[cutN - 1]?.points) || 0 : null;
@@ -250,7 +253,7 @@ export async function readHallOfFame(supabase, venueIds) {
     .order('created_at', { ascending: false })
     .limit(200);
   if (error) throw error;
-  return (data || []).map(r => {
+  return (data || []).filter(r => !r.payload?.practice).map(r => {
     const p = r.payload && typeof r.payload === 'object' ? r.payload : {};
     return {
       id: r.id,
@@ -278,7 +281,7 @@ export function titleCounts(hallOfFame) {
  * Read and assemble the full board for one league.
  * Options: sync (bring finished events in first), forceRecompute.
  */
-export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, forceRecompute = false, limit = 500, now = new Date() } = {}) {
+export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, forceRecompute = false, limit = 500, now = new Date(), includeIntegrity = true } = {}) {
   let league = leagueOrId;
   if (!league || typeof league !== 'object') {
     const { data, error } = await supabase.from('commander_leagues').select(LEAGUE_BOARD_SELECT).eq('id', leagueOrId).maybeSingle();
@@ -338,7 +341,49 @@ export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, force
   }
   const maxBuyin = Math.max(0, ...tournaments.map(t => Number(t.buyin_amount) || 0));
 
-  const live = standings.filter(s => (Number(s.events_played) || 0) > 0 || (Number(s.points) || 0) !== 0);
+  // Self-excluded or banned players and players moved to another division
+  // come off the board: they take no rank, no qualifying spot, no seat and no
+  // prize. A failed exclusion lookup fails closed for seating and payouts.
+  const venueList = [league.venue_id, ...(Array.isArray(league.venues) ? league.venues : [])].filter(v => v !== null && v !== undefined);
+  let excludedIds = [];
+  let exclusionCheckFailed = false;
+  try {
+    const lists = await Promise.all([...new Set(venueList.map(String))].map(v => getExcludedPlayerIdsForVenue(supabase, v)));
+    excludedIds = lists.flat();
+  } catch (err) {
+    exclusionCheckFailed = true;
+    console.error('[leagueBoard] self-exclusion lookup failed', err?.message || err);
+  }
+  const removed = removedFromBoard(standings, { excludedIds, movedOut: cfg.moved_out });
+
+  // Dues included with an active room membership: those players count as paid.
+  if (cfg.dues_included_with_membership) {
+    const memberIds = [...new Set(standings.map(s => s.member_id || (String(s.player_key).startsWith('m:') ? String(s.player_key).slice(2) : null)).filter(Boolean))];
+    const userIds = [...new Set(standings.map(s => s.player_id).filter(Boolean))];
+    const active = new Set();
+    for (const [col, ids] of [['id', memberIds], ['user_id', userIds]]) {
+      for (let i = 0; i < ids.length; i += 200) {
+        const { data, error } = await supabase.from('commander_members')
+          .select('id, user_id, membership_active')
+          .in(col, ids.slice(i, i + 200))
+          .eq('membership_active', true);
+        if (error) throw error;
+        for (const m of data || []) { active.add(`m:${m.id}`); if (m.user_id) active.add(`p:${m.user_id}`); }
+      }
+    }
+    const have = new Set(memberships.map(m => m.player_key));
+    for (const s of standings) {
+      const covered = active.has(s.player_key) || (s.member_id && active.has(`m:${s.member_id}`)) || (s.player_id && active.has(`p:${s.player_id}`));
+      if (!covered) continue;
+      if (have.has(s.player_key)) {
+        const m = memberships.find(x => x.player_key === s.player_key);
+        if (!m.dues_paid) Object.assign(m, { dues_paid: true, dues_via: 'membership' });
+      } else {
+        memberships.push({ player_key: s.player_key, player_id: s.player_id, player_name: s.player_name, enrolled: true, dues_paid: true, dues_amount: 0, dues_via: 'membership' });
+      }
+    }
+  }
+  const live = standings.filter(s => !removed.has(s.player_key) && ((Number(s.events_played) || 0) > 0 || (Number(s.points) || 0) !== 0));
   const ranked = rankBoard(live, cfg, {
     eventsHeld: tournamentIds.length,
     maxPerEvent: maxPointsPerEvent(cfg, { fieldSize: maxField, buyin: maxBuyin }),
@@ -362,6 +407,21 @@ export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, force
   const pool = cfg.funding_source === 'withholding' || cfg.funding_source === 'dues' ? Math.max(basePool, accrued) : basePool;
 
   const cutN = cutLineCount(cfg, ranked.length);
+
+  let auditRows = [];
+  if (includeIntegrity) {
+    const { data: aRows, error: aErr } = await supabase
+      .from('commander_league_audit_log')
+      .select('id, action, actor_name, summary, payload, created_at')
+      .eq('league_id', league.id)
+      .in('action', ['standings_finalized', 'standings_reopened', 'dispute_opened', 'dispute_resolved'])
+      .order('created_at', { ascending: false })
+      .limit(500);
+    if (aErr) throw aErr;
+    auditRows = aRows || [];
+  }
+  const finalization = finalizationState(auditRows, { now });
+  const disputes = disputesFromAudit(auditRows);
   const tById = new Map(tournaments.map(t => [t.id, t]));
   const events = tournamentIds
     .map(id => {
@@ -389,7 +449,15 @@ export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, force
     summary: {
       total_events: tournamentIds.length,
       planned_events: cfg.planned_events,
-      events_remaining: Math.max(0, cfg.planned_events - tournamentIds.length),
+      events_remaining: Math.max(0, cfg.planned_events - (cfg.cancelled_weeks?.length || 0) - tournamentIds.length),
+      cancelled_weeks: cfg.cancelled_weeks || [],
+      cut_line_tie: cutLineTie(ranked, cutN, cfg.tiebreakers),
+      exclusion_check_failed: exclusionCheckFailed,
+      removed_count: removed.size,
+      finalized: finalization.finalized,
+      review_until: finalization.review_until,
+      payable: finalization.payable,
+      open_disputes: disputes.filter(d => d.status === 'open').length,
       total_players: ranked.length,
       qualified_count: ranked.filter(s => s.qualified).length,
       clinched_count: ranked.filter(s => s.clinched).length,
@@ -409,5 +477,8 @@ export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, force
     payout_ladder: seasonPayoutLadder(ranked, pool, cfg),
     memberships,
     event_rows: eventRows,
+    removed: [...removed.entries()].map(([key, v]) => ({ player_key: key, player_name: standings.find(x => x.player_key === key)?.player_name || 'Player', ...v })),
+    finalization,
+    disputes,
   };
 }

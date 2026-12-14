@@ -13,6 +13,7 @@
  *
  * Response includes the full assignment list for printing seat cards.
  */
+import { fetchTournamentToolSwitches, isToolOn } from '../../../../src/lib/commander/tournamentToolSwitches';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { secureShuffle } from '../../../../src/lib/commander/secureShuffle';
 import { guardStaff } from '../../../../src/lib/commander/auth';
@@ -240,7 +241,9 @@ export default async function handler(req, res) {
     for (const [k, v] of seatsByTable) seatsByTable.set(k, shuffle(v));
     // Order tables by current occupancy (fewest players first) for the round robin,
     // while honoring tournament.settings.keep_apart_groups whenever another balanced table exists.
-    const keepApartGroups = Array.isArray(tournament.settings?.keep_apart_groups)
+    // Keep-apart is a per-room switch (Tournament Settings > Tournament Tools).
+    const keepApartOn = isToolOn(await fetchTournamentToolSwitches(getSupabase(), tournament.venue_id), 'keep_apart');
+    const keepApartGroups = keepApartOn && Array.isArray(tournament.settings?.keep_apart_groups)
       ? tournament.settings.keep_apart_groups
       : [];
     const occupancy = new Map();

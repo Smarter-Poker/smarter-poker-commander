@@ -56,8 +56,8 @@ export default [
       // interactively in CI) was deleted. Every rule below reported ZERO hits
       // across pages/, src/, vendor/ and scripts/ when it was added, so each
       // is free to keep green. Deliberately NOT here: no-unused-vars (1,642
-      // hits of style noise) and react-hooks/rules-of-hooks (the installed
-      // plugin predates ESLint 9's flat scope API and crashes).
+      // hits of style noise). react-hooks/rules-of-hooks joined on 2026-12-14
+      // (see below).
       'no-dupe-keys': 'error',
       'no-dupe-args': 'error',
       'no-duplicate-case': 'error',
@@ -78,6 +78,12 @@ export default [
       'no-redeclare': 'error',
       'no-sparse-arrays': 'error',
       'no-unsafe-finally': 'error',
+      // 2026-12-14: a hook placed after a loading early return crashed the TD
+      // Control Center and TD Tables the moment data arrived ("rendered more
+      // hooks than during the previous render"). eslint-plugin-react-hooks 7
+      // runs under ESLint 9 flat config, and the rule reported zero hits across
+      // pages/, src/ and vendor/ when it was enabled.
+      'react-hooks/rules-of-hooks': 'error',
     },
   },
 ];

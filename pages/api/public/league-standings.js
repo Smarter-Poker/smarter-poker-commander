@@ -45,8 +45,8 @@ export default async function handler(req, res) {
     if (!/^[0-9a-f-]{36}$/i.test(id)) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'League Not Found' } });
     }
-    const board = await loadLeagueBoard(getSupabase(), id, { sync: false, limit: 100 });
-    if (!board || !PUBLIC_LEAGUE_STATUSES.includes(String(board.league.status || '').toLowerCase()) || !board.config.public_standings) {
+    const board = await loadLeagueBoard(getSupabase(), id, { sync: false, limit: 100, includeIntegrity: false });
+    if (!board || board.config.practice || !PUBLIC_LEAGUE_STATUSES.includes(String(board.league.status || '').toLowerCase()) || !board.config.public_standings) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'League Not Found' } });
     }
     res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=120');
@@ -61,6 +61,7 @@ export default async function handler(req, res) {
           status: board.league.status,
           scoring_label: board.summary.scoring_label,
           championship_name: board.config.championship_enabled ? board.config.championship_name : null,
+          sponsor: board.config.sponsor,
         },
         summary: {
           total_events: board.summary.total_events,

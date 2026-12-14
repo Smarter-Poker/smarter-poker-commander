@@ -20,6 +20,8 @@
  * No response carries member_number, dealer employee id or skill rating;
  * member_id goes to staff sessions only.
  */
+import { normalizeToolSwitches } from '../../../src/lib/commander/tournamentToolSwitches';
+import { tabletBackground } from '../../../src/lib/commander/tabletBackground';
 import { membershipPlanStatus } from '../../../src/lib/commander/memberDefaults';
 import { tableProfileAvatars } from '../../../src/lib/commander/tableProfileAvatars';
 import { DEALER_REQUESTS, OPEN_REQUESTS } from '../../../src/lib/commander/dealerRequests';
@@ -132,6 +134,7 @@ export function normalizeTabletOps(deskCustomization) {
         : {};
     const lang = String(raw.default_tablet_language || '').trim().toLowerCase();
     return {
+        table_background: tabletBackground(raw.table_background),
         default_tablet_language: lang === 'es' ? 'es' : 'en',
         idle_tablet_dim_minutes: clampBoundedInt(raw.idle_tablet_dim_minutes, 5, 120, DEFAULT_TABLET_OPS.idle_tablet_dim_minutes),
         allow_freeroll_tablet_walkup_reg: raw.allow_freeroll_tablet_walkup_reg === true,
@@ -1265,6 +1268,8 @@ export default async function handler(req, res) {
                   incoming_holds: incomingHolds,
                   next_tournament: nextTournament,
                   tablet_ops: tabletOps,
+                  // Wave 3 per-room tool switches (only OFF tools listed).
+                  tournament_tools: normalizeToolSwitches(deskCustomization?.tournament_tools),
                   ping_requested_at: pingRequestedAt,
                   active_directives: activeDirectives,
               }

@@ -1,4 +1,5 @@
 import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBrand';
+import { isToolOn } from '../../../../src/lib/commander/tournamentToolSwitches';
 import useVenueDisplayBrand from '../../../../src/hooks/useVenueDisplayBrand';
 import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../../../src/lib/commander/clockDisplayDefaults';
 import TournamentClockBoard, { ClockDisplayHeader, clockThemeStyle } from '../../../../src/components/commander/displays/TournamentClockBoard';
@@ -305,6 +306,22 @@ export default function ClockDisplay() {
   const presetQueryParam = typeof router.query.preset === 'string' ? router.query.preset : null;
 
   const [data, setData] = useState(null);
+  // Room switches for Wave 3 tools (2026-12-14): read from the public tournament
+  // details on load and every 5 minutes; every tool stays on until read.
+  const [tvToolSwitches, setTvToolSwitches] = useState({});
+  useEffect(() => {
+    if (!router.isReady || !id) return undefined;
+    let alive = true;
+    const read = () => commanderFetchJSON(`/api/commander/tournaments/${id}`, {})
+      .then((json) => {
+        const sw = json?.success ? apiData(json)?.tool_switches : null;
+        if (alive && sw && typeof sw === 'object') setTvToolSwitches(sw);
+      })
+      .catch(() => {});
+    read();
+    const timer = setInterval(read, 5 * 60 * 1000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [router.isReady, id]);
   const [confirmed, setConfirmed] = useState(null);
   const lastConfirmed = confirmed?.eventId === id ? confirmed : null;
   const rememberClock = useCallback((payload, receivedAt) => {
@@ -1659,7 +1676,7 @@ export default function ClockDisplay() {
     return rem > 0 ? Math.max(max, Number(tier?.amount) || 0) : max;
   }, 0);
   const isClockRunningForEta = clockState.status === 'running' || t.status === 'running';
-  const estimatedFinish = isClockRunningForEta && totalChips > 0 && blindStructure.length > 0
+  const estimatedFinish = isToolOn(tvToolSwitches, 'finish_eta') && isClockRunningForEta && totalChips > 0 && blindStructure.length > 0
     ? estimateTournamentFinishTime({
         totalChipsInPlay: totalChips,
         blindStructure,

@@ -53,6 +53,7 @@ export const SPANISH_COVERED_FILES = [
   'pages/commander/responsible-gaming.js',
   'pages/commander/marketplace.js',
   'src/components/commander/settings/PlanBillingPanel.jsx',
+  'src/components/commander/settings/DeskStationsPanel.jsx',
   'src/components/commander/members/VenueRewards.jsx',
   'src/components/commander/members/RewardProgramCustomizer.jsx',
   'src/components/commander/security/StaffTwoFactorPanel.jsx',
@@ -152,6 +153,7 @@ export const SPANISH_COVERED_WHEN_PRESENT = [
   'src/components/commander/settings/ScheduledReportsPanel.jsx',
   'src/components/commander/exports/AccountingConnections.jsx',
   'src/components/commander/reports/CurrencyReportsPanel.jsx',
+  'src/components/commander/members/DeskDisplayPairControl.jsx',
 ];
 
 /**

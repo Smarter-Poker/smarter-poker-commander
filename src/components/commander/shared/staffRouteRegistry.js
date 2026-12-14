@@ -51,6 +51,7 @@ export const EXCLUDED_ROUTES = {
   '/commander/prefill': 'Public Player Mobile Lobby Counter Pre-Fill Page, Not A Staff Page',
   '/commander/waitlist/status/[id]': 'Public Player Waitlist Status On The Player Phone',
   '/commander/kiosk': 'Lobby Kiosk Device With Its Own Device Materials',
+  '/commander/desk-display': 'Customer-Facing Counter iPad Paired To One Staff Desk, Not A Staff Page',
   '/commander/lobby': 'Full-Screen Lobby TV Display',
   '/commander/tv': 'Zero-Touch TV Pairing Screen Alias (Re-Exports /tv)',
   '/commander/dealer/[tableNumber]': 'Dealer Table Tablet Device',

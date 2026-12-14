@@ -19,6 +19,8 @@ import { structureRejection, normalizeStructure } from '../../../src/lib/command
 // rule tightened on create would simply not apply on update.
 import { validateTournamentPayload } from '../../../src/lib/commander/tournamentPayload';
 import { denyNonDirector } from '../../../src/lib/commander/tournamentRoles';
+import { validateSettingsPatch, applyTournamentSettingsPatch } from '../../../src/lib/commander/tournamentSettingsPatch';
+import { fetchTournamentToolSwitches } from '../../../src/lib/commander/tournamentToolSwitches';
 import { hasRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { isPreStart, refundTournamentMoney } from '../../../src/lib/commander/tournamentRefunds';
 
@@ -126,7 +128,8 @@ async function getTournament(req, res, id) {
 
     if (isVenueStaff) {
       res.setHeader('Cache-Control', 'private, no-store');
-      return res.status(200).json({ success: true, data: { tournament } });
+      const toolSwitches = await fetchTournamentToolSwitches(getSupabase(), tournament.venue_id);
+      return res.status(200).json({ success: true, data: { tournament, tool_switches: toolSwitches } });
     }
 
     // Sanitized public payload - strip created_by and reduce entries to a
@@ -184,7 +187,9 @@ async function getTournament(req, res, id) {
 
     return res.status(200).json({
       success: true,
-      data: { tournament: { ...publicTournament, entries: publicEntries } }
+      // tool_switches: which Wave 3 tools the room switched off (no PII), so the
+      // TV clock and public page hide them too.
+      data: { tournament: { ...publicTournament, entries: publicEntries }, tool_switches: await fetchTournamentToolSwitches(getSupabase(), tournament.venue_id) }
     });
   } catch (error) {
     console.warn('Get tournament error:', error);
@@ -215,6 +220,37 @@ async function updateTournament(req, res, id, staff) {
 
     // Verify staff belongs to this venue (fail closed on missing/mismatched venue_id)
     if (denyCrossVenue(res, staff, existing)) return;
+
+    // Targeted settings save (2026-12-14): { settings_patch: { key: value } } changes only
+    // those keys, compare-and-set on updated_at, so it can never erase another save.
+    if (req.body && req.body.settings_patch !== undefined) {
+      const otherFields = Object.keys(req.body).filter((k) => k !== 'settings_patch');
+      if (otherFields.length > 0) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Send Settings Patch On Its Own' } });
+      }
+      const { patch, error: patchErr } = validateSettingsPatch(req.body.settings_patch);
+      if (patchErr) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: patchErr } });
+      }
+      const result = await applyTournamentSettingsPatch(getSupabase(), { tournamentId: id, venueId: existing.venue_id, patch });
+      if (result.notFound) {
+        return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+      }
+      if (result.conflict) {
+        return res.status(409).json({ success: false, error: { code: 'SETTINGS_CHANGED', message: 'The Tournament Kept Changing. Nothing Was Saved, Please Try Again' } });
+      }
+      if (result.error) throw result.error;
+      await logAction({ action: 'update_tournament_settings', category: 'tournament' }, {
+        venueId: existing.venue_id,
+        staffId: staff.id,
+        targetId: id,
+        targetType: 'commander_tournaments',
+        targetName: 'Tournament Settings',
+        changes: { settings_patch: patch },
+        req,
+      });
+      return res.status(200).json({ success: true, data: { id, settings: result.settings, updated_at: result.updated_at } });
+    }
 
     // Validate buyin_amount and buyin_fee allow $0 freerolls but reject negative numbers
     if (req.body.buyin_amount !== undefined && req.body.buyin_amount !== null) {
