@@ -20,6 +20,7 @@
  * No response carries member_number, dealer employee id or skill rating;
  * member_id goes to staff sessions only.
  */
+import { membershipPlanStatus } from '../../../src/lib/commander/memberDefaults';
 import { tableProfileAvatars } from '../../../src/lib/commander/tableProfileAvatars';
 import { DEALER_REQUESTS, OPEN_REQUESTS } from '../../../src/lib/commander/dealerRequests';
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -70,7 +71,7 @@ export function shapePlayerForView(player, view) {
     }
     const { member_id: _mid, member_number: _mn, ...deviceView } = player;
     if (view === VIEW_DEVICE) return deviceView;
-    const { avatar_url: _avatar, verified_by: _vb, entry_id: _eid, member_time_balance_minutes: _mtb, ...publicView } = deviceView;
+    const { membership_expired: _expired, avatar_url: _avatar, verified_by: _vb, entry_id: _eid, member_time_balance_minutes: _mtb, ...publicView } = deviceView;
     return {
         ...publicView,
         // No row id for a stranger: a stable per-seat key keeps list rendering steady.
@@ -781,18 +782,20 @@ export default async function handler(req, res) {
               (sessions || []).map((s) => s?.member_id).filter(Boolean)
           )];
           const memberBalanceMap = new Map();
+          const expiredMemberships = new Set();
           const linkedProfiles = new Map();
           if (trusted && resolvedVenueId && sessionMemberIds.length > 0) {
               try {
                   const { data: memberRows, error: memberBalErr } = await getSupabase()
                       .from('commander_members')
-                      .select('id, time_balance_minutes, user_id')
+                      .select('id, time_balance_minutes, user_id, membership_tier, membership_status, membership_expires')
                       .eq('venue_id', resolvedVenueId)
                       .in('id', sessionMemberIds);
                   if (memberBalErr) {
                       console.warn('[tablet-data] Member time balance lookup failed:', memberBalErr.message || memberBalErr);
                   } else if (Array.isArray(memberRows)) {
                       for (const row of memberRows) {
+                          if (membershipPlanStatus(row) === 'expired') expiredMemberships.add(row.id);
                           if (row?.user_id) linkedProfiles.set(row.id, row.user_id);
                           if (row?.id != null && typeof row.time_balance_minutes === 'number' && Number.isFinite(row.time_balance_minutes)) {
                               memberBalanceMap.set(String(row.id), row.time_balance_minutes);
@@ -834,6 +837,7 @@ export default async function handler(req, res) {
                   total_paused_minutes: s.total_paused_minutes || 0,
                   missed_blinds: s.missed_blinds || 0,
                   membership_tier: s.membership_tier,
+                  ...(isTableScopedCaller ? { membership_expired: expiredMemberships.has(s.member_id) } : {}),
                   member_number: s.member_number,
                   member_time_balance_minutes: s.member_id && memberBalanceMap.has(String(s.member_id))
                       ? memberBalanceMap.get(String(s.member_id))

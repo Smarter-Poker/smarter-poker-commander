@@ -8,7 +8,7 @@
  *  - Displays live Table Total Chips vs Expected Table Average / Total In Play
  *  - Saves each seat via PUT /api/commander/tournaments/${tournamentId}/entries/${entryId}/chips
  */
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { AlertTriangle, CheckCircle2, Coins, Delete, Loader2, SkipForward, X } from 'lucide-react';
 import { SatinButton, SatinChip, SatinDialog } from '../shared/Satin';
 import { apiError } from '../../../lib/commander/apiShape';
@@ -74,6 +74,13 @@ export default function DealerChipCountModal({
       .sort((a, b) => (Number(a.seat_number) || 0) - (Number(b.seat_number) || 0));
   }, [players]);
 
+  // Never carry a partially typed amount to another player after a live
+  // seat move. Keep the original chip value for the API's compare-and-set.
+  const roster = JSON.stringify([tournamentId, tableNumber, seats.map(p => [p.seat_number, p.entry_id || p.id])]);
+  const [initialRoster, setInitialRoster] = useState(roster);
+  const originalCounts = useRef({});
+  const inFlight = useRef(false);
+  const rosterChanged = roster !== initialRoster;
   const [seatIdx, setSeatIdx] = useState(0);
   const [draft, setDraft] = useState('');
   const [savedCounts, setSavedCounts] = useState({});
@@ -82,37 +89,18 @@ export default function DealerChipCountModal({
 
   useEffect(() => {
     if (!open) {
+      originalCounts.current = {};
       setErrorText('');
       return;
     }
+    setInitialRoster(roster);
+    originalCounts.current = Object.fromEntries(seats.map(p => [p.entry_id || p.id, p.current_chips ?? null]));
     setSeatIdx(0);
     setSavedCounts({});
     setErrorText('');
     const first = seats[0];
     setDraft(first && Number(first.current_chips) > 0 ? String(first.current_chips) : '');
-  }, [open]);
-
-  // Clamp seatIdx whenever seatedPlayers shrinks while modal is open so keypad never goes blank.
-  useEffect(() => {
-    if (!open) return;
-    if (seats.length === 0) {
-      if (seatIdx !== 0) setSeatIdx(0);
-      return;
-    }
-    if (seatIdx >= seats.length) {
-      const clampedIdx = Math.max(0, seats.length - 1);
-      setSeatIdx(clampedIdx);
-      const nextSeat = seats[clampedIdx];
-      const eid = String(nextSeat?.entry_id || nextSeat?.id || '');
-      if (eid && savedCounts[eid] !== undefined) {
-        setDraft(String(savedCounts[eid]));
-      } else if (nextSeat && Number(nextSeat.current_chips) > 0) {
-        setDraft(String(nextSeat.current_chips));
-      } else {
-        setDraft('');
-      }
-    }
-  }, [open, seats, seatIdx, savedCounts]);
+  }, [open, roster]);
 
   const safeSeatIdx = seats.length > 0 ? Math.min(seatIdx, seats.length - 1) : 0;
   const activeSeat = seats[safeSeatIdx] || null;
@@ -153,12 +141,14 @@ export default function DealerChipCountModal({
   const parsedValue = parseChipKeypadInput(draft);
 
   const handleSaveAndNext = async () => {
-    if (preview || saving || !activeSeat || !tournamentId || !activeEntryId) return;
+    if (preview || saving || inFlight.current || rosterChanged || !activeSeat || !tournamentId || !activeEntryId) return;
     if (parsedValue === null) {
       setErrorText('Enter A Valid Chip Count.');
       return;
     }
 
+    const submittedRoster = originalCounts.current;
+    inFlight.current = true;
     setSaving(true);
     setErrorText('');
     try {
@@ -168,11 +158,16 @@ export default function DealerChipCountModal({
         {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ chips: parsedValue }),
+          body: JSON.stringify({
+            chips: parsedValue,
+            expected_chips: savedCounts[activeEntryId] ?? originalCounts.current[activeEntryId],
+          }),
         }
       );
       const json = await res.json().catch(() => null);
-      if (!res.ok || json?.success === false) {
+      // A delayed response from a former lineup cannot advance the new one.
+      if (submittedRoster !== originalCounts.current) return;
+      if (!res.ok || json?.success !== true) {
         setErrorText(apiError(json, 'Failed To Save Chip Count.'));
         return;
       }
@@ -196,8 +191,9 @@ export default function DealerChipCountModal({
         onClose?.();
       }
     } catch {
-      setErrorText('Network Error - Failed To Save Chip Count.');
+      if (submittedRoster === originalCounts.current) setErrorText('Network Error - Failed To Save Chip Count.');
     } finally {
+      inFlight.current = false;
       setSaving(false);
     }
   };
@@ -267,6 +263,7 @@ export default function DealerChipCountModal({
             return (
               <SatinChip
                 key={eid || s.seat_number}
+                disabled={saving || rosterChanged}
                 selected={idx === safeSeatIdx}
                 onClick={() => selectSeatIndex(idx)}
                 style={{ minWidth: 44, minHeight: 44 }}
@@ -390,7 +387,7 @@ export default function DealerChipCountModal({
             )}
             <SatinButton
               variant="primary"
-              disabled={preview || saving || parsedValue === null}
+              disabled={preview || saving || rosterChanged || parsedValue === null}
               onClick={handleSaveAndNext}
               style={{ minHeight: 50, flex: 1 }}
               className="text-base font-extrabold inline-flex items-center justify-center gap-2"

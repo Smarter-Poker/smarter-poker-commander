@@ -13,6 +13,7 @@
  * 
  * Designed for tablet mounted at dealer position
  */
+import { CallClock, CashAlerts, TournamentClockButton } from '../../../src/components/commander/tablets/DealerTools';
 import SeatPortrait from '../../../src/components/commander/tablets/SeatPortrait';
 import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
 import ClubArenaTableFelt, { clubArenaRoomStyle } from '../../../src/components/commander/shared/ClubArenaTable';
@@ -3237,7 +3238,6 @@ export default function DealerTablet() {
   };
   const copy = getTabletCopy(tabletLang);
   const hasStaffSess = Boolean(typeof window !== 'undefined' && getStaffSession());
-  const lowTimePlayers = displayPlayers.filter(p => p.time_remaining !== null && p.time_remaining > 0 && p.time_remaining <= 900);
   const expiredSeatTimers = Object.entries(seatTimers)
     .map(([seatKey, info]) => {
       const remSec = timerNowMs && info?.expiresAt
@@ -3295,6 +3295,7 @@ export default function DealerTablet() {
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <CallClock key={requestScope + activeTournamentId} players={displayPlayers} tableNumber={tableNumber} />
             {table?.game?.is_must_move && (
               <div className="bg-[#1054AE]/15 border border-[#1054AE]/30 rounded-lg px-2.5 py-1.5">
                 <span className="text-xs font-bold text-[#F2F7FF]">MUST-MOVE</span>
@@ -3617,15 +3618,7 @@ export default function DealerTablet() {
           );
         })()}
 
-        {/* Low Time Alert Banner */}
-        {lowTimePlayers.length > 0 && (
-          <div className="bg-[#1054AE]/10 border-b border-[#1054AE]/30 px-4 py-2 flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-[#F2F7FF]" />
-            <p className="text-sm text-[#F2F7FF]">
-              {lowTimePlayers.map(p => `S${p.seat_number} ${p.player_name?.split(' ')[0]} (${formatCountdown(p.time_remaining)})`).join(' - ')}
-            </p>
-          </div>
-        )}
+        {!tournamentMode && <CashAlerts players={displayPlayers} />}
 
         {/* Automatic Red Escalation Alert — Away / TMW & Meal Lock Timer Expired (0:00) */}
         {expiredSeatTimers.length > 0 && (
@@ -3715,6 +3708,7 @@ export default function DealerTablet() {
                 >
                   <Coins className="w-3.5 h-3.5" aria-hidden="true" /> {copy.breakChipCount}
                 </SatinButton>
+                <TournamentClockButton key={requestScope + activeTournamentId} tournamentId={activeTournamentId} />
                 <SatinButton
                   variant="secondary"
                   size="sm"

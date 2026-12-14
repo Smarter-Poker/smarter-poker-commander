@@ -225,6 +225,11 @@ beforeEach(() => {
   logActionMock.mockClear();
   applyRateLimitMock.mockClear();
   origFetch = globalThis.fetch;
+  // Enrollment can send a welcome email. No unit fixture should contact
+  // the provider. Delivery-specific tests install their own detailed mock.
+  globalThis.fetch = vi.fn(async () => {
+    throw new Error('External delivery disabled in the member security suite');
+  });
   vi.stubEnv('SUPABASE_JWT_SECRET', 'id-security-suite-jwt-secret');
   vi.stubEnv('RESEND_API_KEY', 're_test_id_security');
 });

@@ -339,6 +339,45 @@ describe('4. A2-C2: TabletBatchVerifyModal preserves dealer checkboxes across 1H
 });
 
 describe('5. A2-M2/M6: DealerChipCountModal clamps seatIdx when seatedPlayers shrinks while open', () => {
+  it('keeps the original count on refresh and clears a draft if another entry takes that seat', async () => {
+    const fetchFn = vi.fn(async () => ({
+      ok: false, status: 409, json: async () => ({ success: false, error: { message: 'Stack Changed' } }),
+    }));
+    const onSaved = vi.fn();
+    const editor = (entry, chips) => React.createElement(DealerChipCountModal, {
+      open: true, tournamentId: 't1', tableNumber: 2, fetchFn, onSaved,
+      players: [{ entry_id: entry, seat_number: 1, player_name: entry, current_chips: chips }],
+    });
+    const { getByText, getByTestId, rerender } = render(editor('first', 15000));
+    fireEvent.click(getByText('Clear'));
+    fireEvent.click(getByText('5'));
+    fireEvent.click(getByText('000'));
+    rerender(editor('first', 17000));
+    expect(getByTestId('chip-count-draft-value').textContent).toBe('5,000');
+    await act(async () => { fireEvent.click(getByText('Save & Finish')); });
+    expect(JSON.parse(fetchFn.mock.calls[0][1].body)).toEqual({ chips: 5000, expected_chips: 15000 });
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(getByText('Stack Changed')).toBeTruthy();
+    rerender(editor('second', 24000));
+    expect(getByTestId('chip-count-draft-value').textContent).toBe('24,000');
+  });
+
+  it('ignores a late success for a player who has since left the lineup', async () => {
+    let complete;
+    const fetchFn = () => new Promise(resolve => { complete = resolve; });
+    const onClose = vi.fn();
+    const editor = (entry, chips) => React.createElement(DealerChipCountModal, {
+      open: true, tournamentId: 't1', tableNumber: 2, fetchFn, onClose,
+      players: [{ entry_id: entry, seat_number: 1, player_name: entry, current_chips: chips }],
+    });
+    const { getByText, getByTestId, rerender } = render(editor('first', 15000));
+    fireEvent.click(getByText('Save & Finish'));
+    rerender(editor('second', 24000));
+    await act(async () => { complete({ ok: true, json: async () => ({ success: true }) }); });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(getByTestId('chip-count-draft-value').textContent).toBe('24,000');
+  });
+
   it('never goes blank when seated players shrink below current seatIdx', () => {
     const threePlayers = [
       { entry_id: 'e1', seat_number: 1, player_name: 'Alice Ace', current_chips: 20000 },

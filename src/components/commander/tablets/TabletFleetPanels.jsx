@@ -16,6 +16,7 @@
  *     call clock overlay, shot clock overlay, and move-mode banner.
  */
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { CallClock, CashAlerts, StackButton } from './DealerTools';
 import { qrSymbol } from '../../../lib/commander/qrSymbol';
 import {
   AlertTriangle,
@@ -768,10 +769,8 @@ export function FullscreenTableChrome({
   lockedTournamentId,
   setLockedTournamentId,
   setShowTournamentClock,
-  callClockSeconds,
-  setCallClockSeconds,
-  callClockRef,
-  playClockWarning,
+  adjustTime,
+  onStacksSaved,
   shotClockSeconds,
   setShotClockSeconds,
   shotClockCollapsed,
@@ -1025,8 +1024,7 @@ export function FullscreenTableChrome({
   const n = fullscreenTable.table_number || fullscreenTable.number;
   const isA = Boolean(callFloorId);
   const pickedUp = ['acknowledged', 'en_route'].includes(callFloorStatus);
-  const clockActive = callClockSeconds !== null;
-  const clockDanger = clockActive && callClockSeconds <= 10;
+  const toolScope = JSON.stringify([venueId, n, fullscreenTable.tournament_id, lockedTable]);
   const tournamentCurrency = fullscreenTable._tournamentData?.settings?.currency || 'USD';
   const defaultBountyAmt = Number(fullscreenTable._tournamentData?.bounty_amount || 0);
   const isBountyMode = defaultBountyAmt > 0
@@ -1171,6 +1169,7 @@ export function FullscreenTableChrome({
         </div>
       )}
 
+      {!isTournamentTable(fullscreenTable) && <CashAlerts players={fullscreenSeats} adjustTime={adjustTime} />}
       <div className="tt-workspace">
         <div className="tt-viewport">
           {renderTableVisual(fullscreenTable, true)}
@@ -1281,35 +1280,12 @@ export function FullscreenTableChrome({
               </SatinButton>
             )}
 
-            <SatinButton
-              variant={clockActive ? (clockDanger ? 'danger' : 'primary') : 'secondary'}
-              size="md"
-              style={{ minHeight: 46 }}
-              onClick={() => {
-                if (clockActive) {
-                  haptic('light');
-                  clearInterval(callClockRef.current);
-                  setCallClockSeconds(null);
-                } else {
-                  haptic();
-                  setCallClockSeconds(60);
-                  if (callClockRef.current) clearInterval(callClockRef.current);
-                  callClockRef.current = setInterval(() => {
-                    setCallClockSeconds((p) => {
-                      if (p <= 1) {
-                        clearInterval(callClockRef.current);
-                        callClockRef.current = null;
-                        playClockWarning();
-                        return 0;
-                      }
-                      return p - 1;
-                    });
-                  }, 1000);
-                }
-              }}
-            >
-              <Timer size={18} aria-hidden="true" /> {clockActive ? `${callClockSeconds}s` : 'Call Clock'}
-            </SatinButton>
+            <CallClock key={toolScope} players={fullscreenSeats} tableNumber={n} />
+            {!lockedTable && isTournamentTable(fullscreenTable) && (
+              <StackButton key={'counts' + toolScope} tournamentId={fullscreenTable.tournament_id} tableNumber={n}
+                players={fullscreenSeats} stats={fullscreenTable._tournamentStats}
+                fetchFn={commanderFetchFn} onSaved={onStacksSaved} />
+            )}
           </div>
         </div>
 
@@ -1389,69 +1365,18 @@ export function FullscreenTableChrome({
               variant="secondary"
               size="md"
               onClick={() => { haptic(); setShowTournamentClock(false); setLockedTournamentId(null); }}
-              style={{ position: 'absolute', top: 12, left: 12, zIndex: 10002, minHeight: 44 }}
+              style={{ flex: 'none', alignSelf: 'flex-start', margin: '4px 10px', minHeight: 44 }}
             >
               <ArrowLeft size={18} color="#F2F7FF" aria-hidden="true" /> Back To Table
             </SatinButton>
             <iframe
               src={'/commander/tournaments/' + lockedTournamentId + '/clock-display'}
-              style={{ flex: 1, width: '100%', border: 'none', display: 'block' }}
+              style={{ flex: 1, minHeight: 0, width: '100%', border: 'none', display: 'block' }}
               allow="autoplay; fullscreen"
               title="Tournament Clock"
             />
           </div>
         )}
-
-      {/* Call Clock Fullscreen Overlay */}
-      {callClockSeconds !== null && (() => {
-        const secs = callClockSeconds;
-        const isUrgent = secs <= 10;
-        const isExpired = secs <= 0;
-        const pct = Math.max(0, secs / 60);
-        const radius = 120;
-        const circumference = 2 * Math.PI * radius;
-        const dashOffset = circumference * (1 - pct);
-        return (
-          <div
-            onClick={() => { haptic('light'); clearInterval(callClockRef.current); callClockRef.current = null; setCallClockSeconds(null); }}
-            style={{
-              position: 'absolute', inset: 0, zIndex: 10000,
-              background: isExpired ? 'rgba(239,68,68,0.92)' : isUrgent ? 'rgba(30,10,10,0.95)' : 'rgba(10,20,40,0.95)',
-              display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-              cursor: 'pointer', transition: 'background 0.5s',
-              animation: isUrgent && !isExpired ? 'pulse 0.5s infinite alternate' : 'none',
-            }}
-          >
-            <div style={{ fontSize: 22, fontWeight: 800, color: '#FFFFFF', letterSpacing: 3, textTransform: 'uppercase', marginBottom: 24, opacity: 0.9 }}>
-              {isExpired ? "TIME'S UP" : 'CALL CLOCK'}
-            </div>
-            <div style={{ position: 'relative', width: 280, height: 280, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <svg width="280" height="280" style={{ position: 'absolute', transform: 'rotate(-90deg)' }}>
-                <circle cx="140" cy="140" r={radius} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="10" />
-                <circle
-                  cx="140" cy="140" r={radius} fill="none"
-                  stroke={isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#1054AE'}
-                  strokeWidth="10" strokeLinecap="round"
-                  strokeDasharray={circumference} strokeDashoffset={dashOffset}
-                  style={{ transition: 'stroke-dashoffset 1s linear, stroke 0.5s' }}
-                />
-              </svg>
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                <span style={{
-                  fontSize: isExpired ? 72 : 96, fontWeight: 900, fontVariantNumeric: 'tabular-nums',
-                  color: isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#FFFFFF',
-                  textShadow: isUrgent ? '0 0 40px rgba(239,68,68,0.6)' : '0 0 20px rgba(16, 84, 174,0.3)',
-                  lineHeight: 1, transition: 'color 0.5s',
-                }}>{secs}</span>
-                <span style={{ fontSize: 18, fontWeight: 600, color: 'rgba(255,255,255,0.5)', marginTop: 4, letterSpacing: 2 }}>SECONDS</span>
-              </div>
-            </div>
-            <div style={{ marginTop: 32, fontSize: 14, fontWeight: 500, color: 'rgba(255,255,255,0.35)', letterSpacing: 1 }}>
-              TAP ANYWHERE TO CANCEL
-            </div>
-          </div>
-        );
-      })()}
 
       {/* Shot Clock Overlay (Table-Tablet Only, With Per-Seat Time-Bank Chips & PKO Bounty Values) */}
       {shotClockSeconds !== null && (() => {
