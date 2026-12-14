@@ -427,6 +427,20 @@ export default function ClockDisplay() {
     setPreset(next);
   }, []);
 
+  // Usage counts (2026-12-13): one load per preset per page, never in a
+  // rehearsal or preview. Counts only; a refused or failed count changes nothing on screen.
+  const usageCountedRef = useRef(null);
+  useEffect(() => {
+    const presetId = preset?.id;
+    if (!presetId || previewParam || rehearsalScene || usageCountedRef.current === presetId) return;
+    usageCountedRef.current = presetId;
+    commanderFetch('/api/commander/clock-preset-usage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ preset_id: presetId }),
+    }).catch(err => console.warn('[clock] Preset usage not recorded:', err?.message || err));
+  }, [preset?.id, previewParam, rehearsalScene]);
+
   useEffect(() => {
     if (!actionError) return;
     const t = setTimeout(() => setActionError(null), 5000);
