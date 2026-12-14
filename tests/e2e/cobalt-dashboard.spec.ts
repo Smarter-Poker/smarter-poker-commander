@@ -1989,7 +1989,7 @@ test.describe('shared Smarter.Poker header', () => {
 test('cashier full-screen forms carry the satin surface on phone and desktop', async ({ page, dashboard }) => {
   await dashboard.open();
   await page.goto('/commander/cashier');
-  await page.getByRole('button', { name: 'Cash Game Buy-In Receipt', exact: true }).click();
+  await page.getByRole('button', { name: 'Cash Game Buy In', exact: true }).click();
   const sheet = page.locator('.fixed.inset-0 > .w-full.h-full.overflow-y-auto');
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
@@ -2240,6 +2240,7 @@ test('cashier membership retries the same receipt intent after a lost response a
   }
 
   await dashboard.open();
+  await dashboard.updateProfile({ id: 990001, name: 'Cobalt Verified Room', venue_type: 'club' });
   await page.goto('/commander/cashier');
   await submit();
   await expect.poll(() => requests.length).toBe(1);
@@ -2391,6 +2392,7 @@ for (const entry of ['Floor Map', 'Tables'] as const) {
 
 test('cashier totals and game and leaderboard actions fit the phone and desktop', async ({ page, dashboard }, info) => {
   await dashboard.open();
+  await dashboard.updateProfile({ id: 990001, name: 'Cobalt Verified Room', venue_type: 'club' });
   const game = 'No Limit Hold’em Championship';
   const board = 'Weekly Tournament Points';
   await page.route('**/api/commander/game-types?include_inactive=true', route => route.fulfill({ json: {
