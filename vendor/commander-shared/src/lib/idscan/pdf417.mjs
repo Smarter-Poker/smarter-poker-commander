@@ -53,8 +53,15 @@ let detector = null;
 async function getDetector() {
     if (detector) return detector;
     if (!(await isPdf417Supported())) return null;
-    detector = new window.BarcodeDetector({ formats: [PDF417] });
-    return detector;
+    try {
+        detector = new window.BarcodeDetector({ formats: [PDF417] });
+        return detector;
+    } catch (_err) {
+        // A browser can advertise PDF417 yet refuse native initialization.
+        // Use the registered WASM decoder instead of throwing out of capture.
+        supportCache = false;
+        return null;
+    }
 }
 
 /**
