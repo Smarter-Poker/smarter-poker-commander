@@ -105,12 +105,17 @@ describe('StaffTwoFactorPrompt', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'No' }));
     await waitFor(() => expect(screen.queryByTestId('staff-two-factor-prompt')).toBeNull());
     expect(firstClient.auth.updateUser).toHaveBeenCalledTimes(1);
-    expect(firstClient.auth.updateUser).toHaveBeenCalledWith({ data: { [DECLINED_METADATA_KEY]: true } });
-    expect(account).toEqual({ unrelated: 'preserve', [DECLINED_METADATA_KEY]: true });
+    expect(firstClient.auth.updateUser).toHaveBeenCalledWith({ data: { [DECLINED_METADATA_KEY]: 'u1' } });
+    expect(account).toEqual({ unrelated: 'preserve', [DECLINED_METADATA_KEY]: 'u1' });
     const nextDay = () => new Date('2026-12-12T18:00:00Z');
     const fresh = { store: memoryStore(), now: nextDay, role: async () => 'owner', pathname: '/commander/dashboard' };
     expect((await shouldPrompt({ ...fresh, client: client({ account }) })).show).toBe(false);
     expect((await shouldPrompt({ ...fresh, client: client({ userId: 'u2' }) })).show).toBe(true);
+  });
+
+  it('ignores a dismissal marker belonging to a different account', async () => {
+    const c = client({ userId: 'u2', account: { [DECLINED_METADATA_KEY]: 'u1' } });
+    expect((await shouldPrompt({ client: c, store: memoryStore(), now: NOW, role: async () => 'cashier' })).show).toBe(true);
   });
 
   it('Later does not save an opt-out and prompts again the next Chicago day', async () => {
@@ -143,7 +148,7 @@ describe('StaffTwoFactorPrompt', () => {
   });
 
   it('a manual menu request still opens setup after the user declined', async () => {
-    const c = client({ account: { [DECLINED_METADATA_KEY]: true } });
+    const c = client({ account: { [DECLINED_METADATA_KEY]: 'u1' } });
     const props = { client: c, store: memoryStore(), now: NOW, role: async () => 'cashier', pathname: '/commander/cashier', delayMs: 0 };
     const view = render(h(StaffTwoFactorPrompt, props));
     await tick();
