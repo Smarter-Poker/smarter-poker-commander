@@ -1,0 +1,413 @@
+/**
+ * League board (2026-12-13, leagues phase 2): everything a standings screen,
+ * the player page, the TV, the embed widget, the recap card and the owner
+ * insights show, computed in one place from stored facts.
+ *
+ * Pure functions first (tested directly), then loadLeagueBoard() which reads
+ * the rows and returns the finished board.
+ */
+import { readAllPages } from './pagedRead';
+import {
+  parseLeagueConfig,
+  calculateEventPoints,
+  computeChampionshipStack,
+  isPlayerQualifiedForChampionship,
+  getScoringLabel,
+  resolvePlayerAlias,
+} from './leagueConfig';
+import { sortStandingsByTiebreakers, syncLeagueWithFinishedEvents } from './leagueStandings';
+
+export const LEAGUE_BOARD_SELECT = 'id, name, description, season, status, venue_id, venues, prize_pool, scoring_system, season_start, season_end, start_date, end_date, created_at';
+
+/** Most points one player can take from one more event under these rules. */
+export function maxPointsPerEvent(cfgInput, { fieldSize = 0, buyin = 0 } = {}) {
+  const cfg = parseLeagueConfig(cfgInput);
+  const field = Math.max(2, Number(fieldSize) || 0);
+  const kos = Math.max(0, field - 1);
+  const best = calculateEventPoints(
+    { finish_position: 1, knockouts: cfg.per_knockout > 0 ? kos : 0, cashed: true, early_bird: true, entries: 1 },
+    { ...cfg, version: cfg.version },
+    { fieldSize: field, buyin, multiplier: 1 }
+  );
+  return best;
+}
+
+/** How many players are inside the championship cut (null: no fixed cut). */
+export function cutLineCount(cfg, totalPlayers) {
+  if (!cfg.championship_enabled) return null;
+  if (cfg.championship_qualify_mode === 'top_pct') {
+    return Math.max(1, Math.ceil((totalPlayers || 1) * ((cfg.championship_qualify_pct || 20) / 100)));
+  }
+  if (cfg.championship_qualify_mode === 'top_n_points' || cfg.championship_qualify_mode === 'weekly_winners_plus_top_n') {
+    return cfg.championship_qualify_count || 18;
+  }
+  return null;
+}
+
+/**
+ * Rank, movement, qualification, cut-line distance and CLINCHED. Pure.
+ * A player is clinched when fewer players than the slots left below them
+ * could still pass them if every remaining event went the chaser's way.
+ */
+export function rankBoard(standings, cfgInput, { eventsHeld = 0, maxPerEvent = 0, memberships = [] } = {}) {
+  const cfg = parseLeagueConfig(cfgInput);
+  const sorted = sortStandingsByTiebreakers(standings || [], cfg.tiebreakers);
+  const total = sorted.length;
+  const cutN = cutLineCount(cfg, total);
+  const remaining = Math.max(0, (Number(cfg.planned_events) || 0) - (Number(eventsHeld) || 0));
+  const reach = remaining * Math.max(0, Number(maxPerEvent) || 0);
+  const memberByKey = new Map((memberships || []).map(m => [resolvePlayerAlias(m.player_key, cfg.player_aliases), m]));
+  const cutPoints = cutN && cutN <= total ? Number(sorted[cutN - 1]?.points) || 0 : null;
+
+  return sorted.map((entry, idx) => {
+    const rank = idx + 1;
+    const member = memberByKey.get(entry.player_key) || null;
+    const duesPaid = Boolean(member?.dues_paid);
+    let qualified = isPlayerQualifiedForChampionship(entry, rank, total, cfg);
+    if (qualified && cfg.dues_required_for_championship && Number(cfg.season_dues) > 0 && !duesPaid) qualified = false;
+    const points = Number(entry.points) || 0;
+    let clinched = false;
+    if (cutN && rank <= cutN && qualified) {
+      if (remaining === 0) {
+        clinched = true;
+      } else {
+        let couldPass = 0;
+        for (let j = idx + 1; j < sorted.length; j += 1) {
+          if ((Number(sorted[j].points) || 0) + reach >= points) couldPass += 1;
+        }
+        clinched = couldPass <= cutN - rank;
+      }
+    }
+    const prev = Number(entry.previous_rank);
+    const rankDelta = Number.isFinite(prev) && prev > 0 ? prev - rank : null;
+    return {
+      rank,
+      ...entry,
+      rank_delta: rankDelta,
+      qualified,
+      clinched,
+      points_from_cut: cutPoints !== null && rank > cutN ? Math.max(0, cutPoints - points) : null,
+      championship_chips: cfg.championship_enabled ? computeChampionshipStack(points, cfg) : null,
+      team_name: entry.team_name || member?.team_name || null,
+      enrolled: member ? Boolean(member.enrolled) : null,
+      dues_paid: member ? duesPaid : null,
+    };
+  });
+}
+
+function leaderBy(list, metric, extra = () => ({})) {
+  let best = null;
+  for (const s of list) {
+    const v = Number(metric(s)) || 0;
+    if (v <= 0) continue;
+    if (!best || v > best.value) best = { s, value: v };
+  }
+  return best ? { player_key: best.s.player_key, player_name: best.s.player_name || 'Player', value: best.value, ...extra(best.s) } : null;
+}
+
+/**
+ * Secondary awards from the same event rows: monthly mini-race, bounty
+ * hunter, iron man (with longest attendance streak), final-table machine and
+ * the week's biggest climber. Pure.
+ */
+export function secondaryAwards(eventRows, ranked, { now = new Date(), aliases = null } = {}) {
+  const rows = (eventRows || []).map(r => ({ ...r, player_key: aliases ? resolvePlayerAlias(r.player_key, aliases) : r.player_key }));
+  const month = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+  const names = new Map((ranked || []).map(s => [s.player_key, s.player_name]));
+  const monthly = new Map();
+  const dates = [...new Set(rows.map(r => r.event_date).filter(Boolean))].sort();
+  const attended = new Map();
+  for (const r of rows) {
+    if (r.event_date && String(r.event_date).slice(0, 7) === month) {
+      monthly.set(r.player_key, (monthly.get(r.player_key) || 0) + (Number(r.points) || 0));
+    }
+    if (r.event_date) {
+      if (!attended.has(r.player_key)) attended.set(r.player_key, new Set());
+      attended.get(r.player_key).add(r.event_date);
+      if (!names.has(r.player_key)) names.set(r.player_key, r.player_name);
+    }
+  }
+  const streak = (key) => {
+    const set = attended.get(key) || new Set();
+    let bestRun = 0; let run = 0;
+    for (const d of dates) { run = set.has(d) ? run + 1 : 0; bestRun = Math.max(bestRun, run); }
+    return bestRun;
+  };
+  const monthList = [...monthly.entries()].map(([player_key, points]) => ({ player_key, player_name: names.get(player_key), points }));
+  const monthlyLeader = leaderBy(monthList, s => s.points, () => ({ month }));
+  return {
+    monthly_leader: monthlyLeader ? { ...monthlyLeader, points: monthlyLeader.value } : null,
+    bounty_hunter: (() => { const w = leaderBy(ranked, s => s.knockouts); return w ? { ...w, knockouts: w.value } : null; })(),
+    iron_man: (() => {
+      const w = leaderBy(ranked, s => s.events_played, s => ({ streak: streak(s.player_key), perfect: dates.length > 0 && streak(s.player_key) === dates.length }));
+      return w ? { ...w, events_played: w.value } : null;
+    })(),
+    final_table_machine: (() => { const w = leaderBy(ranked, s => s.final_tables); return w ? { ...w, final_tables: w.value } : null; })(),
+    biggest_climber: (() => { const w = leaderBy(ranked, s => s.rank_delta); return w ? { ...w, rank_delta: w.value } : null; })(),
+  };
+}
+
+/** Team leaderboard: each team's points are its members' points (or its best N). Pure. */
+export function teamStandings(ranked, cfgInput) {
+  const cfg = parseLeagueConfig(cfgInput);
+  const teams = new Map();
+  for (const s of ranked || []) {
+    if (!s.team_name) continue;
+    const t = teams.get(s.team_name) || { team_name: s.team_name, members: 0, scores: [], wins: 0, cashes: 0, knockouts: 0 };
+    t.members += 1;
+    t.scores.push(Number(s.points) || 0);
+    t.wins += Number(s.wins) || 0;
+    t.cashes += Number(s.cashes) || 0;
+    t.knockouts += Number(s.knockouts) || 0;
+    teams.set(s.team_name, t);
+  }
+  const n = Number(cfg.team_counting_scores) || 0;
+  return [...teams.values()]
+    .map(t => {
+      const counted = n > 0 ? [...t.scores].sort((a, b) => b - a).slice(0, n) : t.scores;
+      const { scores: _s, ...rest } = t;
+      return { ...rest, points: counted.reduce((a, b) => a + b, 0) };
+    })
+    .sort((a, b) => b.points - a.points || b.wins - a.wins || a.team_name.localeCompare(b.team_name))
+    .map((t, i) => ({ rank: i + 1, ...t }));
+}
+
+/**
+ * Turnout and churn for the owner: per-event attendance, average field and
+ * "at-risk regulars" (played at least 3 of the first events, missed the last
+ * two). Pure.
+ */
+export function attendanceInsights(eventRows, { aliases = null } = {}) {
+  const byEvent = new Map();
+  for (const r of eventRows || []) {
+    if (!r.tournament_id) continue;
+    const key = aliases ? resolvePlayerAlias(r.player_key, aliases) : r.player_key;
+    const e = byEvent.get(r.tournament_id) || { tournament_id: r.tournament_id, event_date: r.event_date || null, players: new Set(), field_size: 0 };
+    e.players.add(key);
+    e.event_date = e.event_date || r.event_date || null;
+    byEvent.set(r.tournament_id, e);
+  }
+  const events = [...byEvent.values()]
+    .map(e => ({ tournament_id: e.tournament_id, event_date: e.event_date, players: e.players.size, _set: e.players }))
+    .sort((a, b) => String(a.event_date || '').localeCompare(String(b.event_date || '')));
+  const avg = events.length ? events.reduce((s, e) => s + e.players, 0) / events.length : 0;
+  const trend = events.map((e, i) => ({ ...e, change: i ? e.players - events[i - 1].players : 0 }));
+  const atRisk = [];
+  if (events.length >= 5) {
+    const lastTwo = events.slice(-2);
+    const earlier = events.slice(0, -2);
+    const counts = new Map();
+    for (const e of earlier) for (const k of e._set) counts.set(k, (counts.get(k) || 0) + 1);
+    const names = new Map((eventRows || []).map(r => [aliases ? resolvePlayerAlias(r.player_key, aliases) : r.player_key, r.player_name]));
+    for (const [k, c] of counts) {
+      if (c >= 3 && !lastTwo.some(e => e._set.has(k))) atRisk.push({ player_key: k, player_name: names.get(k) || 'Player', events_played: c });
+    }
+    atRisk.sort((a, b) => b.events_played - a.events_played);
+  }
+  const uniquePlayers = new Set();
+  for (const e of events) for (const k of e._set) uniquePlayers.add(k);
+  return {
+    events: trend.map(({ _set, ...e }) => e),
+    average_field: Math.round(avg * 10) / 10,
+    unique_players: uniquePlayers.size,
+    returning_rate: events.length >= 2 && uniquePlayers.size
+      ? Math.round((([...uniquePlayers].filter(k => events.filter(e => e._set.has(k)).length >= 2).length) / uniquePlayers.size) * 100)
+      : 0,
+    at_risk_regulars: atRisk.slice(0, 50),
+  };
+}
+
+/** Season prize ladder applied to the funded pool. Pure. */
+export function seasonPayoutLadder(ranked, pool, cfgInput) {
+  const cfg = parseLeagueConfig(cfgInput);
+  const ladder = Array.isArray(cfg.payout_structure) ? cfg.payout_structure : [];
+  const total = Math.max(0, Number(pool) || 0);
+  return ladder
+    .map((row, i) => {
+      const place = Number(row.place) || i + 1;
+      const pct = Number(row.pct ?? row.percent ?? row.percentage) || 0;
+      const player = ranked[place - 1] || null;
+      return {
+        place,
+        pct,
+        amount: Math.floor((total * pct) / 100),
+        player_key: player?.player_key || null,
+        player_name: player?.player_name || null,
+      };
+    })
+    .filter(r => r.pct > 0);
+}
+
+/** Hall of Fame rows (season archives) for a venue, newest first. */
+export async function readHallOfFame(supabase, venueIds) {
+  const ids = [...new Set((venueIds || []).map(Number).filter(Number.isFinite))];
+  if (!ids.length) return [];
+  const { data, error } = await supabase
+    .from('commander_league_audit_log')
+    .select('id, league_id, venue_id, payload, created_at')
+    .eq('action', 'season_archived')
+    .in('venue_id', ids)
+    .order('created_at', { ascending: false })
+    .limit(200);
+  if (error) throw error;
+  return (data || []).map(r => {
+    const p = r.payload && typeof r.payload === 'object' ? r.payload : {};
+    return {
+      id: r.id,
+      league_id: r.league_id,
+      league_name: p.league_name || 'League',
+      season_label: p.season || '',
+      champion_key: p.champion?.player_key || null,
+      champion_name: p.champion?.player_name || null,
+      points: Number(p.champion?.points) || 0,
+      prize_won: Number(p.champion?.prize) || 0,
+      podium: Array.isArray(p.podium) ? p.podium : [],
+      archived_at: r.created_at,
+    };
+  });
+}
+
+/** Championship titles per player key across a venue's archives. Pure. */
+export function titleCounts(hallOfFame) {
+  const counts = new Map();
+  for (const h of hallOfFame || []) if (h.champion_key) counts.set(h.champion_key, (counts.get(h.champion_key) || 0) + 1);
+  return counts;
+}
+
+/**
+ * Read and assemble the full board for one league.
+ * Options: sync (bring finished events in first), forceRecompute.
+ */
+export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, forceRecompute = false, limit = 500, now = new Date() } = {}) {
+  let league = leagueOrId;
+  if (!league || typeof league !== 'object') {
+    const { data, error } = await supabase.from('commander_leagues').select(LEAGUE_BOARD_SELECT).eq('id', leagueOrId).maybeSingle();
+    if (error) throw error;
+    league = data;
+  }
+  if (!league) return null;
+  const cfg = parseLeagueConfig(league.scoring_system);
+
+  let syncError = null;
+  if (sync) {
+    try {
+      await syncLeagueWithFinishedEvents(supabase, league, { forceRecompute });
+    } catch (err) {
+      syncError = err?.message || String(err);
+      console.error('[leagueBoard] sync with finished events failed', syncError);
+    }
+  }
+
+  const [{ rows: standings }, { rows: eventRows }, { rows: memberships }] = await Promise.all([
+    readAllPages(
+      () => supabase
+        .from('commander_league_standings')
+        .select('id, player_id, player_key, player_name, member_id, points, events_played, cashes, wins, earnings, knockouts, final_tables, previous_rank, best_finish, team_name, updated_at')
+        .eq('league_id', league.id),
+      { maxRows: 50000 }
+    ),
+    readAllPages(
+      () => supabase
+        .from('commander_league_event_results')
+        .select('id, tournament_id, player_key, player_name, finish_position, points, knockouts, event_date, multiplier, withheld_amount')
+        .eq('league_id', league.id),
+      { maxRows: 100000 }
+    ),
+    readAllPages(
+      () => supabase
+        .from('commander_league_memberships')
+        .select('id, player_key, player_id, player_name, team_name, enrolled, dues_paid, dues_amount, dues_paid_at')
+        .eq('league_id', league.id),
+      { maxRows: 50000 }
+    ),
+  ]);
+
+  const tournamentIds = [...new Set(eventRows.map(r => r.tournament_id).filter(Boolean))];
+  const fieldByEvent = new Map();
+  for (const r of eventRows) fieldByEvent.set(r.tournament_id, (fieldByEvent.get(r.tournament_id) || 0) + 1);
+  const maxField = Math.max(0, ...fieldByEvent.values());
+
+  let tournaments = [];
+  for (let i = 0; i < tournamentIds.length; i += 100) {
+    const { data, error } = await supabase
+      .from('commander_tournaments')
+      .select('id, name, scheduled_start, ended_at, buyin_amount, venue_id')
+      .in('id', tournamentIds.slice(i, i + 100));
+    if (error) throw error;
+    tournaments = tournaments.concat(data || []);
+  }
+  const maxBuyin = Math.max(0, ...tournaments.map(t => Number(t.buyin_amount) || 0));
+
+  const live = standings.filter(s => (Number(s.events_played) || 0) > 0 || (Number(s.points) || 0) !== 0);
+  const ranked = rankBoard(live, cfg, {
+    eventsHeld: tournamentIds.length,
+    maxPerEvent: maxPointsPerEvent(cfg, { fieldSize: maxField, buyin: maxBuyin }),
+    memberships,
+  }).slice(0, Math.max(1, Math.min(Number(limit) || 500, 5000)));
+
+  const venueIds = [league.venue_id, ...(Array.isArray(league.venues) ? league.venues : [])];
+  let hallOfFame = [];
+  try {
+    hallOfFame = await readHallOfFame(supabase, venueIds);
+  } catch (err) {
+    console.error('[leagueBoard] hall of fame read failed', err?.message || err);
+  }
+  const titles = titleCounts(hallOfFame);
+  for (const s of ranked) s.titles = titles.get(s.player_key) || 0;
+
+  const withheld = eventRows.reduce((sum, r) => sum + (Number(r.withheld_amount) || 0), 0);
+  const duesCollected = memberships.reduce((sum, m) => sum + (m.dues_paid ? Number(m.dues_amount) || 0 : 0), 0);
+  const basePool = Number(league.prize_pool) || 0;
+  const accrued = Math.round((withheld + (cfg.funding_source === 'dues' ? duesCollected : 0)) * 100) / 100;
+  const pool = cfg.funding_source === 'withholding' || cfg.funding_source === 'dues' ? Math.max(basePool, accrued) : basePool;
+
+  const cutN = cutLineCount(cfg, ranked.length);
+  const tById = new Map(tournaments.map(t => [t.id, t]));
+  const events = tournamentIds
+    .map(id => {
+      const t = tById.get(id) || {};
+      const evRows = eventRows.filter(r => r.tournament_id === id);
+      const winner = evRows.find(r => Number(r.finish_position) === 1);
+      return {
+        tournament_id: id,
+        status: 'completed',
+        name: t.name || 'Tournament',
+        date: evRows[0]?.event_date || (t.scheduled_start ? String(t.scheduled_start).slice(0, 10) : null),
+        players: evRows.length,
+        buyin: Number(t.buyin_amount) || 0,
+        multiplier: Number(evRows[0]?.multiplier) || 1,
+        winner_name: winner?.player_name || null,
+        points_awarded: evRows.reduce((s, r) => s + (Number(r.points) || 0), 0),
+      };
+    })
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+
+  return {
+    league,
+    config: cfg,
+    standings: ranked,
+    summary: {
+      total_events: tournamentIds.length,
+      planned_events: cfg.planned_events,
+      events_remaining: Math.max(0, cfg.planned_events - tournamentIds.length),
+      total_players: ranked.length,
+      qualified_count: ranked.filter(s => s.qualified).length,
+      clinched_count: ranked.filter(s => s.clinched).length,
+      cut_line_rank: cutN,
+      cut_line_points: cutN && cutN <= ranked.length ? Number(ranked[cutN - 1].points) || 0 : null,
+      scoring_label: getScoringLabel(league.scoring_system),
+      accrued_prize_pool: accrued,
+      prize_pool: pool,
+      dues_collected: duesCollected,
+      dues_paid_count: memberships.filter(m => m.dues_paid).length,
+      sync_error: syncError ? 'Some Finished Events Could Not Be Brought In. Showing Stored Standings' : null,
+    },
+    secondary_awards: cfg.awards_enabled ? secondaryAwards(eventRows, ranked, { now, aliases: cfg.player_aliases }) : null,
+    team_standings: cfg.teams_enabled ? teamStandings(ranked, cfg) : [],
+    hall_of_fame: hallOfFame,
+    events,
+    payout_ladder: seasonPayoutLadder(ranked, pool, cfg),
+    memberships,
+    event_rows: eventRows,
+  };
+}

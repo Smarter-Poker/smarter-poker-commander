@@ -12,7 +12,8 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { leagueBelongsToVenue } from '../index';
 import { PUBLIC_LEAGUE_COLUMNS, PUBLIC_LEAGUE_STATUSES } from '../active';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
-import { sanitizeScoringSystemInput } from '../../../../src/lib/commander/leagueConfig';
+import { sanitizeScoringSystemInput, parseLeagueConfig } from '../../../../src/lib/commander/leagueConfig';
+import { approveLockedChange, writeLeagueAudit } from '../../../../src/lib/commander/leagueOps';
 import { syncLeagueWithFinishedEvents } from '../../../../src/lib/commander/leagueStandings';
 
 let _supabase = null;
@@ -213,8 +214,20 @@ async function updateLeague(req, res, staff) {
         : String(updates.season).trim().slice(0, 80);
     }
 
+    let lockApprover = null;
     if (updates.scoring_system !== undefined) {
-      updates.scoring_system = sanitizeScoringSystemInput(updates.scoring_system);
+      const prevCfg = parseLeagueConfig(existing.scoring_system);
+      const incoming = sanitizeScoringSystemInput(updates.scoring_system);
+      // Merges and the lock live in the same JSON; an edit from the builder
+      // must never drop them.
+      updates.scoring_system = typeof incoming === 'object' && incoming
+        ? sanitizeScoringSystemInput({ ...incoming, player_aliases: prevCfg.player_aliases, rules_locked: prevCfg.rules_locked })
+        : incoming;
+      // Rules lock: changing a locked formula needs a manager (or a manager PIN).
+      if (prevCfg.rules_locked && JSON.stringify(sanitizeScoringSystemInput(existing.scoring_system)) !== JSON.stringify(updates.scoring_system)) {
+        lockApprover = await approveLockedChange(res, existing, staff, body.manager_pin);
+        if (!lockApprover) return;
+      }
     }
 
     if (updates.prize_pool !== undefined) {
@@ -240,6 +253,14 @@ async function updateLeague(req, res, staff) {
       .maybeSingle();
 
     if (updErr) throw updErr;
+
+    if (updated) {
+      const changed = Object.keys(updates);
+      const before = Object.fromEntries(changed.map(k => [k, existing[k] ?? null]));
+      await writeLeagueAudit(getSupabase(), updated, staff, updates.scoring_system !== undefined ? 'rules_edited' : 'league_edited',
+        `${updates.scoring_system !== undefined ? 'Scoring rules edited' : 'League details edited'}: ${changed.join(', ')}${lockApprover && lockApprover !== staff ? ` (approved by ${lockApprover.display_name || lockApprover.name || 'manager'} PIN)` : ''}`,
+        { before, after: updates });
+    }
 
     // If scoring rules or season window changed, recompute standings from finished events.
     if (updated && (updates.scoring_system !== undefined || updates.season_start !== undefined || updates.season_end !== undefined)) {
