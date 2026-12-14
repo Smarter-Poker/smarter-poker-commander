@@ -65,7 +65,7 @@ export default async function handler(req, res) {
     const rawProvider = Array.isArray(req.query?.provider) ? req.query.provider[0] : req.query?.provider;
     const provider = String(rawProvider || '').trim().toLowerCase();
     if (!PROVIDERS.has(provider)) {
-      return res.status(400).json({ success: false, code: 'INVALID_WALLET_PROVIDER', error: 'Provider Must Be apple Or google' });
+      return res.status(400).json({ success: false, code: 'INVALID_WALLET_PROVIDER', error: 'Choose Apple Or Google Wallet' });
     }
 
     const configured = provider === 'apple' ? Boolean(getAppleWalletConfig()) : Boolean(getGoogleWalletConfig());
