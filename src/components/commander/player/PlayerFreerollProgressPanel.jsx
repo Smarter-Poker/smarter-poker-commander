@@ -235,6 +235,7 @@ function normalizeMyFreerollItem(raw) {
     raffleTickets: Math.max(0, Number(qual.raffle_tickets ?? raw.raffle_tickets ?? 0) || 0),
     sessionBreakdown: rawSessions,
     doubleQualifierPolicy,
+    doubleQualCount: Math.max(1, Number(raw.double_qual_count ?? qual.double_qual_count) || 1),
     deferAllowed,
     deferTargets: rawDeferTargets,
     voucherValue,
@@ -854,6 +855,7 @@ export default function PlayerFreerollProgressPanel({
             !item.deferredToFreerollId &&
             item.voucherClaimedAmount <= 0 &&
             item.doubleQualifierPolicy === 'club_voucher' &&
+            item.doubleQualCount >= 2 &&
             item.voucherValue > 0;
 
           return (

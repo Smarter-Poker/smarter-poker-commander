@@ -362,6 +362,7 @@ async function handleGetMyFreerolls(req, res, supabase, { playerId, staff }) {
         settings.double_qualifier_policy === 'defer_next' ||
         settings.registration_rules?.no_show_policy === 'defer_allowed',
       double_qualifier_voucher_value: Number(settings.double_qualifier_voucher_value) || 0,
+      double_qual_count: Math.max(1, Number(qual?.double_qual_count) || 1),
       defer_targets: deferTargets,
       sponsor,
       settings: {
@@ -598,6 +599,15 @@ async function handlePostMyAction(req, res, supabase, { playerId, staff }) {
         400,
         'VOUCHER_NOT_ENABLED',
         'Club Voucher Conversion Is Not Enabled For This Freeroll'
+      );
+    }
+    // The voucher policy covers EXTRA qualifications only; a single-seat qualifier cannot cash out their seat.
+    if ((Number(qual.double_qual_count) || 1) < 2) {
+      return sendError(
+        res,
+        403,
+        'VOUCHER_NOT_ELIGIBLE',
+        'Club Vouchers Are Only For Players Who Qualified More Than Once'
       );
     }
 

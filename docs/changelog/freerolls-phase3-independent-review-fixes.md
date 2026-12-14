@@ -29,3 +29,12 @@ it, so a supervisor's manual add was refused whenever the PIN setting was on.
 It now sends the PIN for the server to check.
 
 Pinned by `tests/unit/freerollsOverrideHardening.law.test.js`.
+
+## Second independent review (2026-12-13, session dan-chat-indep-review-20261213)
+
+Head cd20972 was rejected for two money gaps; fixed here, pinned by `tests/unit/freerollsMoneyGates.law.test.js`:
+
+1. Club voucher: setting `club_voucher` with a value, or changing the value, now needs owner, manager or dual rate (the `comp.issue` rule), on create and update. `claim_voucher` refuses players who qualified only once (the policy covers extra qualifications).
+2. Freeroll promo fund: `link_promo_fund` and the payout debit in `sync_tournament_results` need owner, manager or admin (the `jackpot.ledger_post` rule), checked before any write, and the pool key may not be a jackpot pool (`primary_bbj`, `backup_bbj`, `high_hand_pool`, `splash_pot_pool`, `progressive:*`).
+
+Known and left as is: the freeroll promo ledger write is read-then-insert rather than the locked `fn_commander_jackpot_ledger_mutate` RPC; it is now manager-only and keyed off the regulated pools. A double qualifier who claims the voucher gives up their seat (the RPC marks the row unqualified).

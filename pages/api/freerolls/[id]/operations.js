@@ -17,6 +17,8 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { OWNER_MANAGER_ADMIN } from '../../../../src/lib/commander/promotionRoles';
+import { isReservedJackpotPoolKey } from '../../../../src/lib/commander/freerollSecurity';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -1179,6 +1181,15 @@ async function handleSyncTournamentResults(req, res, supabase, freeroll, guard) 
       withholding_required: w.payout_amount >= threshW2g,
     }));
 
+  const promoPoolKey =
+    String(freeroll.promo_fund_pool_key || settings.progressive_pool?.promo_fund_pool_key || '').trim();
+  // Debiting a promo fund is a ledger post: same rule as /promotions/jackpot-ledger (jackpot.ledger_post).
+  if (promoPoolKey && completedPayoutTotal > 0) {
+    if (isReservedJackpotPoolKey(promoPoolKey)) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Freeroll Promo Fund Cannot Be A Jackpot Pool');
+    }
+    if (denyUnlessRole(res, guard, OWNER_MANAGER_ADMIN, 'Posting A Freeroll Payout To The Promo Fund Ledger')) return;
+  }
   const nowIso = new Date().toISOString();
   const { error: updErr } = await supabase
     .from('commander_freerolls')
@@ -1192,8 +1203,6 @@ async function handleSyncTournamentResults(req, res, supabase, freeroll, guard) 
     .eq('venue_id', freeroll.venue_id);
   if (updErr) throw updErr;
 
-  const promoPoolKey =
-    String(freeroll.promo_fund_pool_key || settings.progressive_pool?.promo_fund_pool_key || '').trim();
   let promoLedgerDebited = false;
   if (promoPoolKey && completedPayoutTotal > 0) {
     const ledgerRes = await recordPromoLedgerEntry(supabase, {
@@ -1379,6 +1388,7 @@ async function handleMergeFlights(req, res, supabase, freeroll, guard) {
 }
 
 async function handleLinkPromoFund(req, res, supabase, freeroll, guard) {
+  if (denyUnlessRole(res, guard, OWNER_MANAGER_ADMIN, 'Linking Or Posting To A Freeroll Promo Fund')) return;
   const rawKey = req.body?.promo_fund_pool_key;
   const poolKey = rawKey === null || rawKey === undefined ? '' : String(rawKey).trim();
   if (poolKey.length > 80) {
@@ -1386,6 +1396,9 @@ async function handleLinkPromoFund(req, res, supabase, freeroll, guard) {
   }
   if (poolKey && !/^[a-zA-Z0-9_:-]{1,80}$/.test(poolKey)) {
     return sendError(res, 400, 'VALIDATION_ERROR', 'Promo Fund Pool Key Contains Invalid Characters');
+  }
+  if (poolKey && isReservedJackpotPoolKey(poolKey)) {
+    return sendError(res, 400, 'VALIDATION_ERROR', 'Freeroll Promo Fund Cannot Be A Jackpot Pool');
   }
 
   const rawAccrual = req.body?.accrual_amount;

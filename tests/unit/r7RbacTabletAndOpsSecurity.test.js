@@ -28,6 +28,7 @@ import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
 import { resetWithExtras } from './helpers/cmdbHarness';
 import { resetCmdg } from './helpers/cmdgHarness';
 import { installCompLedger } from './helpers/cmdiHarness';
+import { clearVenueTimeZoneCache, clearVenueRolloverCache } from '../../src/lib/commander/venueTimeZone';
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
@@ -847,6 +848,10 @@ describe('5. P1-8 & P2-5 Tournament/Session RBAC, Closed-Day/Idempotency & Quiet
   });
 
   it('enforces denyTableStaff, refuseIfDayClosed, and idempotency_key deduplication on session-action add_time', async () => {
+    // The venue time zone is cached per venue id; an earlier test's zone would
+    // shift the business day against this UTC todayKey between 00:00 and 06:00 UTC.
+    clearVenueTimeZoneCache();
+    clearVenueRolloverCache(VENUE_A);
     const todayKey = new Date().toISOString().slice(0, 10);
     let adjustSessionCalls = 0;
     let adjustMemberCalls = 0;
