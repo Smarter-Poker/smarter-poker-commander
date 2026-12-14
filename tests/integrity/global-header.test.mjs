@@ -87,7 +87,8 @@ test('Commander uses the World Hub global header everywhere and keeps the origin
   }
   assert.match(fallbackHeader, /<GlobalHeader profileAvatar=\{profileAvatar\} onOpenMenu=/);
   for (const source of [fallbackHeader, sharedLayout]) {
-    assert.match(source, /useHeaderPortrait\(supabase\)/);
+    // 2026-12-14: the layout passes a loader so the Supabase client is not in the first load.
+    assert.match(source, /useHeaderPortrait\((?:supabase|loadSupabase)\)/);
     assert.match(source, /<AccountSwitcher/);
     assert.doesNotMatch(source, /user_metadata\?\.avatar_url/);
   }
