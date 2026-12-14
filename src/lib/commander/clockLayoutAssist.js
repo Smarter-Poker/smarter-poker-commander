@@ -18,9 +18,11 @@ import {
 
 export const CLOCK_ASSIST_PROMPT_MAX = 500;
 export const CLOCK_ASSIST_RESPONSE_MAX = 16 * 1024;
-// The environment variable the server reads for the AI service. Never sent to a browser.
-export const CLOCK_ASSIST_KEY_ENV = 'OPENAI_API_KEY';
-export const CLOCK_ASSIST_MODEL = 'gpt-4o-mini';
+// The platform's AI service is Grok (xAI) through src/lib/grokClient.js; this is the
+// environment variable that client reads. Never sent to a browser.
+export const CLOCK_ASSIST_KEY_ENV = 'XAI_API_KEY';
+// grok-3 reads images as well as words (vendor/commander-shared/src/lib/grokModels.js).
+export const CLOCK_ASSIST_MODEL = 'grok-3';
 
 const ZONE_IDS = CLOCK_ZONES.map(zone => zone.id);
 const GRID_SYSTEM = ['timer', 'blinds', 'qr'];

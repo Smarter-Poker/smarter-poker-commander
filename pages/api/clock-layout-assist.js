@@ -10,13 +10,14 @@
  * never stored.
  *
  * Supervisors only (the Tournament Clocks editors), signed staff session, the AI
- * rate limit. The AI service is called from this server only, with the key in
- * OPENAI_API_KEY (never sent to a browser or written to a log). Its answer goes
+ * rate limit. The AI service is the platform's own Grok client (src/lib/grokClient.js,
+ * the `openai` package pointed at xAI), called from this server only, with the key
+ * in XAI_API_KEY (never sent to a browser or written to a log). Its answer goes
  * through clockLayoutFromAssist and the one layout validator; anything else it
  * says is dropped. Without the key, text mode uses the keyword reader and photo
  * mode answers 501 NOT_CONFIGURED.
  */
-import OpenAI from 'openai';
+import { getAIClient } from '../../src/lib/grokClient';
 import { guardStaff } from '../../src/lib/commander/auth';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
@@ -32,16 +33,20 @@ export const config = { api: { bodyParser: { sizeLimit: '512kb' } } };
 const fail = (res, status, code, message) => res.status(status).json({ success: false, error: { code, message } });
 const AI_TIMEOUT_MS = 20000;
 
-// One request to the AI service. Returns the raw JSON text, or throws.
+// One request to the AI service, bounded by a timeout. Returns the raw JSON text, or throws.
 async function askModel(messages, attempt) {
-  const client = new OpenAI({ apiKey: process.env[CLOCK_ASSIST_KEY_ENV], timeout: AI_TIMEOUT_MS, maxRetries: 0 });
-  const reply = await client.chat.completions.create({
+  let timer = null;
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('AI Service Timed Out'), { name: 'TimeoutError' })), AI_TIMEOUT_MS); });
+  const request = getAIClient().chat.completions.create({
     model: CLOCK_ASSIST_MODEL,
     messages,
     response_format: { type: 'json_object' },
     max_tokens: 1200,
     temperature: Math.min(1, 0.2 + attempt * 0.3),
   });
+  request.catch(() => {});
+  let reply;
+  try { reply = await Promise.race([request, timeout]); } finally { clearTimeout(timer); }
   const text = reply?.choices?.[0]?.message?.content;
   if (typeof text !== 'string' || !text.trim() || text.length > CLOCK_ASSIST_RESPONSE_MAX) throw new Error('Empty Or Oversized Reply');
   return text;

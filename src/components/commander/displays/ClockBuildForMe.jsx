@@ -89,7 +89,7 @@ export default function ClockBuildForMe({ displayOptions, theme, onUse }) {
       <SatinButton size="sm" disabled={busy} onClick={() => file.current?.click()}><Camera size={16} aria-hidden="true" /> Build From Photo</SatinButton>
       <input ref={file} type="file" accept={PHOTO_TYPES.join(',')} hidden aria-label="Photo Of Your Current Clock" onChange={fromPhoto} data-testid="clock-build-photo" />
     </div>
-    <p role="status" aria-live="polite" className={ui.gridNote}>{busy ? 'Building Your Layout' : status}</p>
+    <div role="status" aria-live="polite" className={ui.gridNote}>{busy ? 'Building Your Layout' : status}</div>
     {error && <p role="alert" className={ui.tileWarning} data-testid="clock-build-error">{error}</p>}
     {result && <div className={ui.assistPreview} role="region" aria-label="Suggested Layout" data-testid="clock-build-preview" data-source={result.source}>
       <strong className={ui.assistSource}>{result.source === 'ai' ? 'Suggested By The AI Service' : 'Built From Your Words'}</strong>

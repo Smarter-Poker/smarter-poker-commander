@@ -19,13 +19,12 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harne
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
 vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: (...args) => rateLimit(...args), LIMITS: { read: {}, write: {}, ai: { max: 5, windowMs: 60000, name: 'ai' } } }));
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
-vi.mock('openai', () => ({ default: class {
-  constructor(options) { ai.calls.push({ options }); this.chat = { completions: { create: async body => {
-    ai.calls.at(-1).body = body;
-    if (ai.error) throw ai.error;
-    return { choices: [{ message: { content: ai.reply } }] };
-  } } }; }
-} }));
+// The platform's Grok client, as the route uses it.
+vi.mock('../../src/lib/grokClient', () => ({ getAIClient: () => ({ chat: { completions: { create: async body => {
+  ai.calls.push({ body, key: process.env.XAI_API_KEY });
+  if (ai.error) throw ai.error;
+  return { choices: [{ message: { content: ai.reply } }] };
+} } } }) }));
 
 const { default: assist } = await import('../../pages/api/clock-layout-assist');
 
@@ -191,16 +190,16 @@ describe('POST /clock-layout-assist', () => {
   });
 
   it('with a key, the model answer is cleaned and validated; a failing service falls back to keywords for words', async () => {
-    process.env[CLOCK_ASSIST_KEY_ENV] = 'sk-test-not-real';
+    expect(CLOCK_ASSIST_KEY_ENV).toBe('XAI_API_KEY');
+    process.env[CLOCK_ASSIST_KEY_ENV] = 'xai-test-not-real';
     ai.reply = JSON.stringify({ zones: { left: ['rebuys', 'hacker_tile'], center: [], right: ['payouts'], bottom: [] },
       options: { rebuys: { label: '<script>steal()</script>', when: 'in_money' } } });
     const text = await post({ mode: 'text', prompt: SAMPLE, attempt: 2 });
     expect(text.body.data.source).toBe('ai');
     expect(text.body.data.layout.zones.left).toEqual(['rebuys']);
     expect(text.body.data.layout.options).toEqual({ rebuys: { when: 'in_money' } });
-    expect(ai.calls[0].options).toMatchObject({ apiKey: 'sk-test-not-real', maxRetries: 0 });
-    expect(ai.calls[0].body.response_format).toEqual({ type: 'json_object' });
-    expect(JSON.stringify(text.body)).not.toContain('sk-test-not-real');
+    expect(ai.calls[0].body).toMatchObject({ model: 'grok-3', response_format: { type: 'json_object' } });
+    expect(JSON.stringify(text.body)).not.toContain('xai-test-not-real');
 
     const photo = await post({ mode: 'photo', image: PNG });
     expect(photo.statusCode).toBe(200);
