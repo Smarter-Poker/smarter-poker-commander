@@ -79,6 +79,30 @@ beforeEach(() => {
 });
 
 describe('Complete tournament reads', () => {
+  it.each([['mystery_bounty', 20, false], ['bounty', 16, true], ['pko', 16, true]])(
+    'matches the drawer to the payment location for %s', async (format, total, atTable) => {
+      Object.assign(h.tournament, { tournament_type: format, bounty_amount: 2 });
+      h.rows[entries] = h.rows[entries].slice(0, 2);
+      Object.assign(h.rows[entries][0], { status: 'winner', finish_position: 1, payout_amount: 16, paid_at: timestamp });
+      Object.assign(h.rows[entries][1], { finish_position: 2, bounty_winnings: 4, paid_at: timestamp });
+      h.rows[ledger] = h.rows[ledger].slice(0, 2);
+      for (const [i, amount] of (atTable ? [16] : [16, 4]).entries()) {
+        h.rows[ledger].push({ ...h.rows[ledger][i], id: id(i + 2), type: 'cash_out',
+          amount, notes: 'Tournament Payout (ID: ' + id(i) + ')' });
+      }
+      const { data } = await buildReconciliation('fixture', staff);
+      expect(data.expected_out).toMatchObject({ total, total_including_bounties: 20, bounty_paid_at_table: atTable });
+      expect(data.variance.cash_out.variance).toBe(0);
+      expect(data.balanced).toBe(true);
+      if (!atTable) {
+        h.rows[ledger].pop();
+        const missing = await buildReconciliation('fixture', staff);
+        expect(missing.data.discrepancies).toContainEqual(expect.objectContaining({
+          code: 'PAID_ENTRY_NO_CASH_TX', entry_id: id(1), expected: 4
+        }));
+      }
+    });
+
   it('includes the final-page finisher and money even under a server cap below the requested count', async () => {
     h.pageCap = 357;
     const { data, error } = await buildReconciliation('fixture', staff, { includeStandings: true });

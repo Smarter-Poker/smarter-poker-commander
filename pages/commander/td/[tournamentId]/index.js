@@ -1,3 +1,4 @@
+import { floorAnnouncement } from '../../../../src/lib/commander/floorAnnouncement';
 import styles from '../../../../styles/Director.module.css';
 import useTournamentToolSwitches from '../../../../src/hooks/useTournamentToolSwitches';
 import { useToolShown } from '../../../../src/hooks/useToolShown';
@@ -13,6 +14,7 @@ import { DirectorNav, PhotoKey } from '../../../../src/components/commander/td/D
 import CommanderMetricCard from '../../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import dynamic from 'next/dynamic';
+const ChestStage = dynamic(() => import('../../../../src/components/commander/td/ChestStage'), { ssr: false });
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -134,23 +136,6 @@ function findNextColorUpLocal(structure, currentIndex, remainingSeconds) {
     }
   }
   return null;
-}
-
-function buildBlindsAnnouncement(row, displayLevel) {
-  if (!row) return 'Attention Players, Please Check The Tournament Clock For Current Blinds.';
-  if (row.is_break) {
-    return `Attention Players, The Tournament Is Currently On Break. ${row.label || 'Scheduled Break'}.`;
-  }
-  const sb = Number(row.small_blind || 0);
-  const bb = Number(row.big_blind || 0);
-  const ante = Number(row.ante || 0);
-  if (ante > 0 && bb > 0 && ante === bb) {
-    return `Attention Players, Level ${displayLevel}. Blinds Are ${sb.toLocaleString()} And ${bb.toLocaleString()} With A ${ante.toLocaleString()} Big Blind Ante.`;
-  }
-  if (ante > 0) {
-    return `Attention Players, Level ${displayLevel}. Blinds Are ${sb.toLocaleString()} And ${bb.toLocaleString()} With A ${ante.toLocaleString()} Ante.`;
-  }
-  return `Attention Players, Level ${displayLevel}. Blinds Are ${sb.toLocaleString()} And ${bb.toLocaleString()}.`;
 }
 
 const PUSH_ALERT_TYPES = [
@@ -756,6 +741,11 @@ export default function TDControlCenter() {
         });
         return;
       }
+      const minutes = apiData(json).clock?.break_minutes;
+      if (!onBreak && minutes) announceCustom(floorAnnouncement(null, null, minutes), {
+        force: true, preferClip: false, disablePreRecorded: true, playChime: false, delayMs: 0,
+        voiceId: hasSavedLocalAnnouncerVoice() ? getSelectedAnnouncerVoice() : venueDefaultVoice,
+      });
       setToast({
         type: 'success',
         text: onBreak ? 'Break Ended. Clock Resumed.' : 'Break Started. Clock Paused.'
@@ -995,18 +985,21 @@ export default function TDControlCenter() {
   const h4hRoundNumber = Math.max(1, Number(h4hState?.round_number) || 1);
 
   const handleAnnounceBlinds = () => {
-    const msg = buildBlindsAnnouncement(currentBlindRow, displayLevel);
+    const minutes = alerts.on_break && (clock?.clock_state?.break_minutes || tournament.settings?.clock_state?.break_minutes ||
+      (currentBlindRow?.is_break ? currentBlindRow.duration ?? currentBlindRow.duration_minutes : null));
+    const msg = alerts.on_break && !minutes ? null : floorAnnouncement(currentBlindRow, displayLevel, minutes, isBba);
+    if (!msg) return setToast({type:'error', text:'Refresh The Clock Before Announcing.'});
     const voiceId = hasSavedLocalAnnouncerVoice()
       ? getSelectedAnnouncerVoice()
       : (venueDefaultVoice || getSelectedAnnouncerVoice());
     const spoken = announceCustom(msg, {
       force: true,
-      clipKey: currentBlindRow?.is_break ? 'break_started' : 'level_up',
+      disablePreRecorded: true, preferClip: false, playChime: false, delayMs: 0,
       voiceId,
     });
     setToast({
       type: spoken ? 'success' : 'error',
-      text: spoken ? 'Current Blinds Announced Over Room PA.' : 'Voice PA Is Unavailable On This Browser.'
+      text: spoken ? msg : 'Voice PA Is Unavailable On This Browser.'
     });
   };
 
@@ -1019,7 +1012,17 @@ export default function TDControlCenter() {
       />
 
       <div className={styles.root}>
+      {tournament.tournament_type === 'mystery_bounty' && <ChestStage key={tournamentId} id={tournamentId} director />}
         <DirectorNav active="control" id={tournamentId} />
+        {alerts.imbalanced && (
+          <div role="alert">
+            <SatinButton variant="danger" className="w-full flex-wrap" onClick={() => navigateTo('tables')}>
+              <AlertTriangle size={20} /> Tables Are Imbalanced
+              <span>{tables.map(t => `Table ${t.table_number} · ${t.player_count} Players`).join('   /   ')}</span>
+              <b>Balance Tables</b><ChevronRight size={18} />
+            </SatinButton>
+          </div>
+        )}
         <SatinPanel className={styles.eventBar} data-page-bar="">
             <h2 className="sr-only">{tournament.name}</h2>
             <div className="flex-1 min-w-0" role="status">
@@ -1353,15 +1356,15 @@ export default function TDControlCenter() {
           </SatinPanel>
         </div>
         <div className={styles.quick}>
-          <PhotoKey title="Add Player" detail="Entry & Re-Entry" art="commander-waitlist-desk" onClick={() => navigateTo('register')} />
-          <PhotoKey title="Move Player" detail="Assign A Seat" art="players" disabled={!open} onClick={() => setTask({mode: 'move'})} />
+          <PhotoKey title="Players" detail="View Roster" art="players" onClick={() => navigateTo('players')} />
+          <PhotoKey title="Move Player" detail="Assign A Seat" art="training-multi-table" disabled={!open} onClick={() => setTask({mode: 'move'})} />
           <PhotoKey title="Break Table" detail="Review Seat Moves" art="commander-tables" disabled={!open} onClick={() => setTask({mode: 'break'})} />
-          <PhotoKey title="Print Receipt" detail="Find A Ticket" art="cashier" onClick={() => setTask({mode: 'print'})} />
+          <PhotoKey title="Print Receipt" detail="Find A Ticket" art="receipts" onClick={() => setTask({mode: 'print'})} />
         </div>
         {task && tournament && <FloorDesk key={tournamentId} tournament={tournament} task={task} Sheet={task.mode === 'assign' ? AssignTablesDialog : undefined}
           onClose={() => setTask(null)} onChange={() => Promise.all([fetchFloor(), fetchTables()])} />}
         {/* ===== ALERT BANNER ===== */}
-        {(alerts.seat_conflicts?.length > 0 || alerts.imbalanced || alerts.can_break_table || stats.late_reg_open) && (
+        {(alerts.seat_conflicts?.length > 0 || alerts.can_break_table || stats.late_reg_open) && (
           <div className="px-4 py-2 space-y-2">
             {/* Seat conflicts outrank every other alert: two players are sitting
                 in one chair right now and the floor has to move one of them. */}
@@ -1382,14 +1385,6 @@ export default function TDControlCenter() {
                   )}
                 </div>
                 <ChevronRight className="w-4 h-4 text-[#EF4444] flex-shrink-0 mt-0.5" />
-              </SatinButton>
-            )}
-            {alerts.imbalanced && (
-              <SatinButton variant="danger" onClick={() => navigateTo('tables')}
-                className="w-full flex items-center gap-3 px-4 py-3 border border-[#EF4444]/30 rounded-xl">
-                <AlertTriangle className="w-5 h-5 text-[#EF4444] flex-shrink-0" />
-                <span className="text-[#EF4444] text-sm font-medium flex-1 text-left">Tables Are Imbalanced</span>
-                <ChevronRight className="w-4 h-4 text-[#EF4444]" />
               </SatinButton>
             )}
             {alerts.can_break_table && (

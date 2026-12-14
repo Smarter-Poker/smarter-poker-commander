@@ -1,5 +1,5 @@
 /**
- * Kiosk Self-Service Tournament Registration API
+ * Tournament availability and cage-staff reservations
  * GET  /api/commander/kiosk/tournament-register?venue_id=...
  *   Lists open / late-reg tournaments accepting kiosk self-registration.
  * POST /api/commander/kiosk/tournament-register
@@ -12,6 +12,7 @@
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { CASHIER_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../src/lib/commander/selfExclusionGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -130,7 +131,8 @@ export default async function handler(req, res) {
       });
     }
 
-    // POST: Self-register member at kiosk
+    // A kiosk may list events. Only cage staff may create a reservation.
+    if (denyUnlessRole(res, staff, CASHIER_ROLES, 'Cage Registration')) return;
     const { tournament_id, member_id, player_name: rawName, player_phone: rawPhone } = body;
     if (!tournament_id) {
       return res.status(400).json({ success: false, error: 'Tournament ID Is Required' });

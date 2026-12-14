@@ -392,7 +392,7 @@ describe('Wave B — LoadError Banner Coverage Across Staff & TD Pages', () => {
     'pages/commander/leaderboard-builder.js',
     'pages/commander/td/[tournamentId]/clock.js',
     'pages/commander/td/[tournamentId]/players.js',
-    'pages/commander/td/[tournamentId]/register.js',
+    'pages/commander/cashier/[tournamentId]/register.js',
   ];
 
   it.each(LOAD_ERROR_PAGES)('%s mounts <LoadError with retry handling', (file) => {

@@ -36,7 +36,6 @@ import {
   normalizeShotClockConfig,
   computeLiveLateRegMetrics,
   estimateTournamentFinishTime,
-  summarizeMysteryBountyVault,
 } from '../../../../src/lib/commander/tournamentAnalytics';
 
 const parseBlinds = (raw) => {
@@ -261,6 +260,7 @@ export default function TournamentPublic() {
           : null;
         setClock({
           current_level: cb.level || ct.current_level || null,
+          mysteryCounts: cd.meta?.mystery_bounty_summary || null,
           is_break: Boolean(cb.isBreak || ck.onBreak),
           break_label: cb.label || null,
           break_ends_at: ck.breakEndsAt || null,
@@ -501,27 +501,7 @@ export default function TournamentPublic() {
     secondsRemainingInLevel: Number(clock?.time_remaining) || 0,
   });
 
-  const mysteryTiers = asArray(
-    tSettings.mystery_bounty?.tiers?.length ? tSettings.mystery_bounty.tiers : tSettings.mystery_bounty_envelopes
-  );
-  const isMysteryBountyPublic = String(t.tournament_type || '').toLowerCase() === 'mystery_bounty' || mysteryTiers.length > 0;
-  const mysteryVaultPublic = isMysteryBountyPublic
-    ? summarizeMysteryBountyVault(
-        mysteryTiers.map((tier) => ({
-          ...tier,
-          count: tier?.count ?? tier?.total_count ?? tier?.total ?? 0,
-          drawn: tier?.drawn ?? tier?.drawn_count ?? tier?.claimed ?? 0,
-        })),
-        asArray(tSettings.mystery_bounty?.drawn_history || tSettings.mystery_bounty?.pulls),
-        {
-          activationMode: tSettings.mystery_bounty?.activation_mode || 'itm',
-          activationLevel: Number(tSettings.mystery_bounty?.activation_level) || 0,
-          currentLevel: Number(clock?.current_level ?? t.current_level ?? 1) || 1,
-          isItm: Boolean(paidPlaces > 0 && remainingCount > 0 && remainingCount <= paidPlaces),
-          currentDay: Number(t.current_day) || 1,
-        }
-      )
-    : null;
+  const mysteryCounts = t.tournament_type === 'mystery_bounty' ? clock?.mysteryCounts : null;
 
   const nextPayJump = (() => {
     if (isCompleted || paidPlaces <= 0 || payoutStructure.length === 0 || remainingCount <= 0) return null;
@@ -848,64 +828,13 @@ export default function TournamentPublic() {
           </div>
         )}
 
-        {/* Mystery Bounty Remaining Vault + Live Pull EV */}
-        {!isCompleted && mysteryVaultPublic && (
+        {!isCompleted && mysteryCounts && (
           <div className="px-4 mt-3">
-            <div
-              data-testid="public-mystery-bounty-vault"
-              className="bg-[#0A1829] border border-[#1054AE]/70 rounded-2xl p-4 space-y-3"
-            >
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div>
-                  <h2 className="text-sm font-extrabold text-[#FFFFFF]">Mystery Bounty Remaining Vault</h2>
-                  <p className="text-xs text-[#A9BDD1]">Live Unclaimed Bounty Pool &amp; Envelope Expected Value</p>
-                </div>
-                <span
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold border ${
-                    mysteryVaultPublic.isActivated
-                      ? 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF]'
-                      : 'bg-[#132240] border-[#445E77] text-[#A9BDD1]'
-                  }`}
-                >
-                  {mysteryVaultPublic.activationLabel}
-                </span>
-              </div>
-              <div className="grid grid-cols-3 gap-2 text-center">
-                <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-2.5">
-                  <p className="text-[10px] uppercase tracking-wider text-[#A9BDD1] font-bold">Top Remaining</p>
-                  <p className="text-base font-black text-[#F2F7FF] tabular-nums">
-                    {formatTournamentCurrency(mysteryVaultPublic.topRemainingBounty, publicCurrency)}
-                  </p>
-                </div>
-                <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-2.5">
-                  <p className="text-[10px] uppercase tracking-wider text-[#A9BDD1] font-bold">Live Pull EV</p>
-                  <p className="text-base font-black text-[#F2F7FF] tabular-nums">
-                    {formatTournamentCurrency(mysteryVaultPublic.livePullEv, publicCurrency)}
-                  </p>
-                </div>
-                <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-2.5">
-                  <p className="text-[10px] uppercase tracking-wider text-[#A9BDD1] font-bold">Envelopes Left</p>
-                  <p className="text-base font-black text-[#F2F7FF] tabular-nums">
-                    {mysteryVaultPublic.totalRemainingEnvelopes} / {mysteryVaultPublic.totalEnvelopes}
-                  </p>
-                </div>
-              </div>
-              {mysteryVaultPublic.tiers.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {mysteryVaultPublic.tiers.map((tier) => (
-                    <span
-                      key={`${tier.index}-${tier.amount}`}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold border tabular-nums ${
-                        tier.remaining > 0
-                          ? 'bg-[#132240] border-[#1054AE] text-[#F2F7FF]'
-                          : 'bg-[#0D192E] border-[#1E3A5F] text-[#A9BDD1] line-through opacity-60'
-                      }`}
-                    >
-                      {formatTournamentCurrency(tier.amount, publicCurrency)}: {tier.remaining}/{tier.total}
-                    </span>
-                  ))}
-                </div>
-              )}
+            <div data-testid="public-mystery-bounty-vault" className="bg-[#0A1829] border border-[#1054AE]/70 rounded-2xl p-4">
+              <h2 className="text-sm font-extrabold text-[#FFFFFF]">Mystery Bounties Remaining</h2>
+              <p className="text-base font-black text-[#F2F7FF] tabular-nums">
+                {mysteryCounts.remaining_envelopes} / {mysteryCounts.total_envelopes}
+              </p>
             </div>
           </div>
         )}

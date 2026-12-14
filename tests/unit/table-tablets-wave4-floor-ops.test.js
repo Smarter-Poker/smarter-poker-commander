@@ -1444,7 +1444,7 @@ describe('6. SettingsTabletOpsPanel & pages/commander/settings.js', () => {
         settingsLoaded: true,
       })
     );
-    expect(html).toContain('Allow Free-Roll Walk-Up QR Registration On Paired Tablets ($0 Events Only)');
+    expect(html).not.toContain('Allow Free-Roll Walk-Up QR Registration On Paired Tablets ($0 Events Only)');
     expect(html).toContain('Unverified Tournament Seat Alert (Minutes)');
     expect(html).toContain('Auto-Print Seat Ticket On Cage Tournament Registration');
     expect(html).toContain('Idle Table Tablet Dim Delay (Minutes)');

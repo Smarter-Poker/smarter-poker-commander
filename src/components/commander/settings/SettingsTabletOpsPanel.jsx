@@ -33,7 +33,7 @@ export function normalizeTabletOpsConfig(raw) {
   };
   const lang = String(src.default_tablet_language || '').trim().toLowerCase();
   return {
-    allow_freeroll_tablet_walkup_reg: src.allow_freeroll_tablet_walkup_reg === true,
+    allow_freeroll_tablet_walkup_reg: false,
     unverified_alert_minutes: clamp(
       src.unverified_alert_minutes,
       3,
@@ -167,7 +167,7 @@ export default function SettingsTabletOpsPanel({
         <div>
           <h2 id="tablet-ops-heading" className="font-semibold text-white">Table Tablet Operations</h2>
           <p className="text-xs text-[#BDD0E2]">
-            Control Paired Tablet Walk-Up Registration, Verification Escalations, Ticket Printing, Idle Dimming, And Default Language
+            Tournament Registration Is At The Cage Only
           </p>
         </div>
         {canManageSettings && (
@@ -216,31 +216,6 @@ export default function SettingsTabletOpsPanel({
       )}
 
       <div className="divide-y divide-[#445E77]">
-        {/* 1. Free-Roll Walk-Up QR Registration */}
-        <div className={s.row}>
-          <div className={s.rowText}>
-            <p className={s.rowLabel}>
-              Allow Free-Roll Walk-Up QR Registration On Paired Tablets ($0 Events Only)
-            </p>
-            <p className={s.rowHint}>
-              Let Dealers Scan Unregistered Members Directly Into $0 Free-Roll Tournaments From A Paired Table Tablet
-            </p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={Boolean(ops.allow_freeroll_tablet_walkup_reg)}
-            aria-label="Allow Free-Roll Walk-Up QR Registration On Paired Tablets ($0 Events Only)"
-            disabled={disabled}
-            onClick={() => updateField('allow_freeroll_tablet_walkup_reg', !ops.allow_freeroll_tablet_walkup_reg)}
-            className={s.switch}
-          >
-            <span className={s.switchTrack} aria-hidden="true">
-              <span className={s.switchThumb} />
-            </span>
-          </button>
-        </div>
-
         {/* 2. Unverified Tournament Seat Alert (Minutes) */}
         <div className={s.row}>
           <div className={s.rowText}>

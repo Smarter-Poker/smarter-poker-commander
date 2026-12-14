@@ -23,7 +23,7 @@ import { isPreStart, refundTournamentMoney, findTournamentRefundRows } from '../
 import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../../src/lib/commander/dualCustody';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
-import { denyUnlessRole, hasRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { denyUnlessRole, hasRole, CASHIER_VIEW_ROLES, CASHIER_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
 import { awardTournamentEntryComp, voidTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
@@ -75,27 +75,12 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
-      // 2026-07-25 audit fix: staff session OR authenticated user (self-registration only).
-      // Identity is derived from the verified session, never from the request body.
       const sessionResult = await verifyStaffSession(req);
-      if (!sessionResult.error && sessionResult.staff) {
-        return registerPlayer(req, res, tournamentId, { staff: sessionResult.staff });
-      }
-      const user = await getUser(req, res);
-      if (!user) {
-        return res.status(401).json({
-          success: false,
-          error: { code: 'AUTH_REQUIRED', message: 'Authentication Required' }
-        });
-      }
-      const requestedPlayerId = req.body?.player_id;
-      if (requestedPlayerId && String(requestedPlayerId) !== String(user.id)) {
-        return res.status(401).json({
-          success: false,
-          error: { code: 'AUTH_REQUIRED', message: 'Only Staff Can Register Other Players' }
-        });
-      }
-      return registerPlayer(req, res, tournamentId, { user });
+      if (sessionResult.error || !sessionResult.staff) return res.status(403).json({
+        success:false, error:{code:'CAGE_REQUIRED',message:'Tournament Registration Is At The Cage Only'}
+      });
+      if (denyUnlessRole(res, sessionResult.staff, CASHIER_ROLES, 'Cage Registration')) return;
+      return registerPlayer(req, res, tournamentId, { staff: sessionResult.staff });
     }
 
     if (req.method === 'DELETE') {

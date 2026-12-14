@@ -53,6 +53,53 @@ describe('GET /api/tournaments/[id]/clock?include=chips', () => {
     expect(res.body.data.chips.players[0]).toMatchObject({ table_number: 1, seat_number: 4, chips: 52000 });
   });
 
+  it('publishes counts without exposing the draw history or prize inventory on the clock', async () => {
+    const event = harness.db.tables.commander_tournaments[0];
+    event.tournament_type = 'mystery_bounty';
+    const tiers = [{ amount: 250, total_count: 4, drawn_count: 1, label: 'Private tier' }];
+    const draws = [{ winner_name: 'Patricia Longname', drawn_by: 'private-staff', winner_entry_id: 'private-id' }];
+    for (const settings of [{ mystery_bounty: { tiers, draws } },
+      { mystery_bounty_envelopes: tiers, mystery_bounty_draws: draws }]) {
+      event.settings = settings;
+      const res = await get();
+      expect(res.statusCode).toBe(200);
+      expect(res.body.data.meta.mystery_bounty_summary).toEqual({
+        total_envelopes: 4, drawn_envelopes: 1, remaining_envelopes: 3
+      });
+      expect(res.body.data.wave3_telemetry.mystery_vault).toEqual(res.body.data.meta.mystery_bounty_summary);
+      expect(JSON.stringify(res.body)).not.toMatch(/Longname|private-staff|private-id|Private tier|topRemainingBounty|livePullEv/);
+    }
+  });
+
+  it('restricts operational telemetry to staff of the event venue', async () => {
+    harness.db.tables.commander_tournaments[0].settings = {
+      break_readiness_checks:{first:'private-check'}, global_time_bank_grants:[{granted_by:'private-staff'}]
+    };
+    for (const headers of [{},await staffHeader(TD_B),device(12,1),await staffHeader(TD_A)]) {
+      const r = await call(clock,{method:'GET',query:{id:'t-1',include:'telemetry'},headers});
+      const info = r.body.data.wave3_telemetry;
+      if (headers['x-staff-session'] && headers['x-staff-session'].includes(TD_A.id)) {
+        expect(info.fleet_shot_clock.time_bank_grants).toEqual([{granted_by:'private-staff'}]);
+      } else {
+        expect(info.exception_radar).toBeNull();
+        expect(JSON.stringify(info)).not.toMatch(/private-check|private-staff/);
+      }
+    }
+  });
+
+  it('shows only a recent committed chest amount and ignores a forged legacy reveal', async () => {
+    const event = harness.db.tables.commander_tournaments[0];
+    event.tournament_type = 'mystery_bounty';
+    const draw = {chest:2, amount_usd:70, drawn_at:new Date(Date.now()-3000).toISOString(), winner_name:'Private Winner', drawn_by:'Private Staff'};
+    event.settings = {mystery_bounty:{draws:[draw]},latest_mystery_reveal:{...draw,amount:9999,revealed_at:draw.drawn_at}};
+    const res = await get();
+    expect(res.body.data.meta.mystery_bounty_reveal).toEqual({amount:70,expires_at:new Date(Date.parse(draw.drawn_at)+12000).toISOString()});
+    expect(JSON.stringify(res.body)).not.toMatch(/Private Winner|Private Staff|"amount":9999/);
+    draw.drawn_at = new Date(Date.now()-14000).toISOString();
+    const expired = await get();
+    expect(expired.body.data.meta.mystery_bounty_reveal).toBeNull();
+  });
+
   it('restricted: staff of another room get aliases', async () => {
     const res = await get(await staffHeader(TD_B));
     expect(res.statusCode).toBe(200);

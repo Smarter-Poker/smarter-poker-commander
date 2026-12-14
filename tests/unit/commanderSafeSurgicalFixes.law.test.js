@@ -184,7 +184,7 @@ describe('Tier C — Safe AbortError and premature empty-state flash guards', ()
     'pages/commander/td/[tournamentId]/dealers.js',
     'pages/commander/td/[tournamentId]/index.js',
     'pages/commander/td/[tournamentId]/payouts.js',
-    'pages/commander/td/[tournamentId]/register.js',
+    'pages/commander/cashier/[tournamentId]/register.js',
     'pages/commander/td/[tournamentId]/results.js',
     'pages/commander/tournaments/[id]/public.js',
     'pages/commander/clock-setup.js',

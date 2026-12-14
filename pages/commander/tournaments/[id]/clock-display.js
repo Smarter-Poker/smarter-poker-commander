@@ -22,6 +22,7 @@ import FloorStatusStrip from '../../../../src/components/commander/displays/Floo
  */
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
+const ChestStage = dynamic(() => import('../../../../src/components/commander/td/ChestStage'), { ssr: false });
 // Three physical pixels/module survive the clock stage compositor at short Fire TV viewports.
 const ClockQr = dynamic(() => import('../../../../src/components/commander/displays/WaitlistQr'), { ssr: false });
 import { useRouter } from 'next/router';
@@ -1666,9 +1667,13 @@ export default function ClockDisplay() {
   const tableMax = tSettings.table_max || 9;
   const shotClockCfg = normalizeShotClockConfig(t);
   const mixedGameInfo = getActiveMixedGame(gameVariant, Math.max(0, (currentLevel || 1) - 1));
+  const rawMysteryReveal = clockMeta.mystery_bounty_reveal;
+  const mysteryRevealActive = Number(rawMysteryReveal?.amount) > 0 &&
+    Date.parse(rawMysteryReveal.expires_at) > effectiveNowMs;
+  const mysteryRemainingCount = Number(clockMeta.mystery_bounty_summary?.remaining_envelopes) || 0;
   const mysteryEnvelopes = asArray(tSettings.mystery_bounty?.tiers?.length ? tSettings.mystery_bounty.tiers : tSettings.mystery_bounty_envelopes);
   const isMysteryBountyEvent = String(t.tournament_type || '').toLowerCase() === 'mystery_bounty';
-  const mysteryVaultSummary = isMysteryBountyEvent
+  const mysteryVaultSummary = previewParam && isMysteryBountyEvent && mysteryEnvelopes.length > 0
     ? summarizeMysteryBountyVault(
         mysteryEnvelopes.map((tier) => ({
           ...tier,
@@ -1685,7 +1690,7 @@ export default function ClockDisplay() {
         }
       )
     : null;
-  const mysteryTopRemaining = mysteryVaultSummary?.topRemainingBounty || mysteryEnvelopes.reduce((max, tier) => {
+  const mysteryTopRemaining = !previewParam ? 0 : mysteryVaultSummary?.topRemainingBounty || mysteryEnvelopes.reduce((max, tier) => {
     const total = Number(tier?.total_count ?? tier?.count) || 0;
     const drawn = Number(tier?.drawn_count ?? tier?.drawn) || 0;
     const rem = Math.max(0, total - drawn);
@@ -1704,29 +1709,6 @@ export default function ClockDisplay() {
   const estimatedFinishLabel = estimatedFinish?.estimatedFinishIso
     ? new Date(estimatedFinish.estimatedFinishIso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
     : null;
-  const rawMysteryReveal = clockMeta?.mystery_bounty_reveal
-    || clock?.mystery_bounty_reveal
-    || data?.mystery_bounty_reveal
-    || tSettings.mystery_bounty?.latest_reveal
-    || null;
-  const mysteryRevealActive = Boolean(
-    rawMysteryReveal
-    && typeof rawMysteryReveal === 'object'
-    && (Number(rawMysteryReveal.amount ?? rawMysteryReveal.pulled_amount ?? 0) > 0 || rawMysteryReveal.winner_name || rawMysteryReveal.player_name)
-    && (!rawMysteryReveal.expires_at || !effectiveNowMs || new Date(rawMysteryReveal.expires_at).getTime() > effectiveNowMs)
-  );
-  const mysteryRevealAmount = mysteryRevealActive
-    ? Number(rawMysteryReveal.amount ?? rawMysteryReveal.pulled_amount ?? 0)
-    : 0;
-  const mysteryRevealTier = mysteryRevealActive
-    ? (rawMysteryReveal.tier_label || rawMysteryReveal.tier || 'Mystery Envelope')
-    : '';
-  const mysteryRevealWinner = mysteryRevealActive
-    ? (rawMysteryReveal.winner_name || rawMysteryReveal.player_name || 'Player')
-    : '';
-  const mysteryRevealTopRemaining = mysteryRevealActive
-    ? Number(rawMysteryReveal.top_bounty_remaining ?? rawMysteryReveal.top_remaining ?? mysteryTopRemaining)
-    : mysteryTopRemaining;
   const currentIsDinnerBreak = Boolean(currentRow?.is_dinner_break) || /dinner/i.test(String(currentRow?.label || ''));
   const currentIsDayBreak = Boolean(currentRow?.is_day_break) || /bag\s*&\s*tag|end\s+of\s+day/i.test(String(currentRow?.label || ''));
 
@@ -1761,12 +1743,14 @@ export default function ClockDisplay() {
     || tableMax !== 9
     || shotClockCfg.enabled
     || mixedGameInfo
+    || mysteryRemainingCount > 0
     || mysteryTopRemaining > 0
     || Boolean(estimatedFinishLabel)
   );
 
   return (
     <>
+      {!previewParam && t.tournament_type === 'mystery_bounty' && <ChestStage key={id} id={id} />}
       <SEOHead title="Commander - Clock Display" description="Club Commander Poker Room Management Tool." noindex={true} />
 
       <InlineStyle css={`
@@ -2097,6 +2081,7 @@ export default function ClockDisplay() {
             {shotClockCfg.enabled && (
               <span>· Table-Tablet Shot Clock: {shotClockCfg.seconds}s{shotClockCfg.time_bank_chips > 0 ? ` (${shotClockCfg.time_bank_chips} Time Banks)` : ''}</span>
             )}
+            {mysteryRemainingCount > 0 && <span>· Mystery Bounties Remaining: {mysteryRemainingCount}</span>}
             {mysteryTopRemaining > 0 && (
               <span>· Top Mystery Bounty Remaining: {formatTournamentCurrency(mysteryTopRemaining, clockCurrency)}</span>
             )}
@@ -2197,49 +2182,10 @@ export default function ClockDisplay() {
           </div>
         )}
 
-        {/* ===== MYSTERY BOUNTY ENVELOPE PULL REVEAL SPLASH ===== */}
-        {mysteryRevealActive && (
-          <div
-            role="status"
-            data-testid="mystery-bounty-reveal-splash"
-            style={{
-              flexShrink: 0,
-              background: 'linear-gradient(90deg, #0A1829 0%, #0C55C0 50%, #0A1829 100%)',
-              borderBottom: '2px solid #F2F7FF',
-              padding: '10px 24px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 18,
-              flexWrap: 'wrap',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-              <span style={{
-                padding: '4px 10px',
-                borderRadius: 6,
-                background: '#0A1829',
-                border: '1px solid #F2F7FF',
-                color: '#F2F7FF',
-                fontSize: 12,
-                fontWeight: 800,
-                textTransform: 'uppercase',
-                letterSpacing: '0.08em',
-              }}>
-                Mystery Bounty Pull · {mysteryRevealTier}
-              </span>
-              <span style={{ fontSize: 28, fontWeight: 900, color: '#FFFFFF', fontVariantNumeric: 'tabular-nums' }}>
-                {formatTournamentCurrency(mysteryRevealAmount, clockCurrency)}
-              </span>
-              <span style={{ fontSize: 20, fontWeight: 700, color: '#F2F7FF' }}>
-                Won By {mysteryRevealWinner}
-              </span>
-            </div>
-            {mysteryRevealTopRemaining > 0 && (
-              <div style={{ fontSize: 15, fontWeight: 700, color: '#F2F7FF' }}>
-                Top Bounty Remaining: <strong style={{ color: '#FFFFFF' }}>{formatTournamentCurrency(mysteryRevealTopRemaining, clockCurrency)}</strong>
-              </div>
-            )}
+        {/* The chest stage owns the live reveal. The compact readout is for preview only. */}
+        {previewParam && mysteryRevealActive && (
+          <div role="status" data-testid="mystery-bounty-reveal-splash">
+            Mystery Bounty · {formatTournamentCurrency(rawMysteryReveal.amount, clockCurrency)}
           </div>
         )}
 

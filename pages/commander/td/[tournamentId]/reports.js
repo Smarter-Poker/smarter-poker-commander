@@ -1,3 +1,4 @@
+import { DirectorNav } from '../../../../src/components/commander/td/DirectorUI';
 import { readActiveReceiptVenueBrand } from '../../../../src/lib/commander/receiptVenueBrand';
 /**
  * Tournament Director - Reports & Cash Drawer Reconciliation
@@ -45,17 +46,6 @@ function normaliseReport(d) {
     for (const k of REPORT_OBJECTS) if (k in d) out[k] = asObject(d[k]);
     return out;
 }
-
-const NAV_ITEMS = [
-    { key: 'control', label: 'Control', path: '' },
-    { key: 'tables', label: 'Tables', path: '/tables' },
-    { key: 'players', label: 'Players', path: '/players' },
-    { key: 'payouts', label: 'Payouts', path: '/payouts' },
-    { key: 'reports', label: 'Reports', path: '/reports' },
-    { key: 'clock', label: 'Clock', path: '/clock' },
-];
-
-const NAV_ICONS = { control: Trophy, tables: LayoutGrid, players: Users, payouts: DollarSign, reports: FileText, clock: Monitor };
 
 const REPORT_TABS = [
     { key: 'registration', label: 'Reg', icon: ClipboardList },
@@ -1059,21 +1049,7 @@ td.num, th.num { text-align: right; }
                 )}
 
                 {/* Bottom Nav */}
-                <nav className="fixed bottom-0 left-0 right-0 bg-[#0A1829] border-t border-[#445E77] z-40">
-                    <div className="flex items-center justify-around h-16 max-w-2xl mx-auto">
-                        {NAV_ITEMS.map(item => {
-                            const Icon = NAV_ICONS[item.key];
-                            const isActive = item.key === 'reports';
-                            return (
-                                <button key={item.key} onClick={() => navigateTo(item.path)}
-                                    className={`flex flex-col items-center justify-center gap-0.5 w-14 h-14 rounded-lg ${isActive ? 'text-[#F2F7FF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'}`}>
-                                    <Icon className="w-5 h-5" />
-                                    <span className="text-xs font-medium">{item.label}</span>
-                                </button>
-                            );
-                        })}
-                    </div>
-                </nav>
+                <DirectorNav id={tournamentId} active="reports" footer />
             </div>
         </CommanderLayout>
     );

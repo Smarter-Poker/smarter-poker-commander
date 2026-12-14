@@ -229,8 +229,12 @@ describe('wave 2 live findings: bounty money', () => {
 
   it('a mystery bounty draw credits the winning entry once', () => {
     const src = read('pages/api/tournaments/[id]/mystery-bounty.js');
-    expect(src).toMatch(/mystery_bounty_draw_ids/);
-    expect(src).toMatch(/bounty_winnings: next/);
+    expect(src).toContain("rpc('commander_chest_action'");
+    const sql = read('supabase/migrations/20261213195930_commander_director_live_floor.sql');
+    expect(sql).toContain('mystery_bounty_draw_ids');
+    expect(sql).toContain('bounty_winnings=coalesce(bounty_winnings,0)+');
+    expect(sql).toContain('unique(tournament_id, loser)');
+    expect(sql).toContain('if d.picked is not null then');
   });
 
   it('dealer pushes without a table say so instead of "Table undefined"', () => {

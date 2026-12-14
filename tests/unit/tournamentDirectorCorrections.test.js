@@ -97,7 +97,8 @@ describe('tournament Director corrections and registration', () => {
     expect(entry.metadata).toMatchObject({ticket_name:'Sam Floor',last_ticket_correction:{from:'Sam Flooor',to:'Sam Floor',by:staffId}});
   });
   it('two concurrent registrations create exactly one walk-in ticket and one buy-in', async () => {
-    const submit = () => call(register,{method:'POST',query:{id:eventId},body:{player_name:'Walk In',registration_id:ticket,payment_method:'cash'}});
+    expect((await call(register,{method:'POST',query:{id:eventId},body:{player_name:'Walk In'}})).statusCode).toBe(403);
+    const submit = () => call(register,{method:'POST',headers:{staff:{...floor,role:'cashier'}},query:{id:eventId},body:{player_name:'Walk In',registration_id:ticket,payment_method:'cash'}});
     const results = await Promise.all([submit(),submit()]);
     expect(results.map(r=>r.statusCode).sort()).toEqual([201,409]);
     expect(results.find(r=>r.statusCode===409).body.error.code).toBe('TICKET_ALREADY_SUBMITTED');

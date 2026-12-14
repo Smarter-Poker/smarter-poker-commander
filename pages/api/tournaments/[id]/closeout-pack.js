@@ -11,6 +11,7 @@
  *
  * Auth: STAFF (venue-scoped, cashier/director money roles).
  */
+import { tournamentCageGross, tournamentJournalPool } from '../../../../src/lib/commander/tournamentCageRows';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -163,7 +164,7 @@ export default async function handler(req, res) {
     const guarantee = money(Number(tournament.guaranteed_pool) || 0);
     const overlay = money(Math.max(0, guarantee - collectedPool));
     const netPrizePool = money(effectivePrizePool(tournament, collectedPool));
-    const totalPaid = money(liveEntries.reduce((sum, e) => sum + (Number(e.payout_amount) || 0), 0));
+    const totalPaid = money(liveEntries.reduce((sum, e) => sum + tournamentCageGross(tournament, e), 0));
 
     const nameOf = (e) => e?.profiles?.display_name
       || (e?.profiles?.first_name ? [e.profiles.first_name, e.profiles.last_name].filter(Boolean).join(' ') : '')
@@ -172,9 +173,9 @@ export default async function handler(req, res) {
 
     // W-2G Log: IRS net profit > $5,000 threshold
     const w2gLog = liveEntries
-      .filter((e) => Number(e.payout_amount) > 0)
+      .filter((e) => tournamentCageGross(tournament, e) > 0)
       .map((e) => {
-        const grossPayout = money(e.payout_amount);
+        const grossPayout = tournamentCageGross(tournament, e);
         const buyinCost = money(entryTotalInvested(tournament, e));
         const netProfit = money(grossPayout - buyinCost);
         return {
@@ -219,7 +220,7 @@ export default async function handler(req, res) {
         entry_id: e.id,
         player_id: e.player_id || null,
         player_name: nameOf(e),
-        payout_amount: money(e.payout_amount),
+        payout_amount: tournamentCageGross(tournament, e),
       }));
 
     const eventDateRaw = tournament.scheduled_start || tournament.actual_start || tournament.ended_at;
@@ -239,7 +240,7 @@ export default async function handler(req, res) {
         prize_pool: netPrizePool,
       },
       {
-        prize_pool_collected: collectedPool,
+        prize_pool_collected: tournamentJournalPool(tournament, collectedPool, bountyPool),
         house_fees_collected: fees,
         dealer_bonus_toke_pool: dealerBonusTokePool,
         overlay_amount: overlay,

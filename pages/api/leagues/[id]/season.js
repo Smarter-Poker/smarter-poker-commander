@@ -801,6 +801,18 @@ async function actLinkSchedule(req, res, league, staff, body) {
   return res.status(200).json({ success: true, data: { linked } });
 }
 
+function canSeatQualifier(t, res) {
+  if (!['scheduled', 'registration', 'registering'].includes(t.status)) {
+    sendError(res, 409, 'EVENT_STARTED', 'Seat Qualifiers Before The Final Starts');
+    return false;
+  }
+  if (t.buyin_amount !== 0 || t.buyin_fee !== 0) {
+    sendError(res, 409, 'CAGE_REQUIRED', 'Register Qualifiers At The Cage When The Final Has A Buy-In Or Fee');
+    return false;
+  }
+  return true;
+}
+
 /**
  * Seat the qualifiers in the Championship Final the director created:
  * one entry each with their earned stack, seated by rank-based snake
@@ -811,10 +823,10 @@ async function actSeedChampionship(req, res, league, staff, body) {
   const tid = String(body.tournament_id || '');
   if (!UUID_RE.test(tid)) return sendError(res, 400, 'VALIDATION_ERROR', 'Championship Event Required');
   const sb = getSupabase();
-  const { data: t, error } = await sb.from('commander_tournaments').select('id, venue_id, name, status, starting_chips, settings').eq('id', tid).maybeSingle();
+  const { data: t, error } = await sb.from('commander_tournaments').select('id, venue_id, name, status, starting_chips, settings, buyin_amount, buyin_fee').eq('id', tid).maybeSingle();
   if (error) throw error;
   if (!t || String(t.venue_id) !== String(staff.venue_id ?? league.venue_id)) return sendError(res, 404, 'NOT_FOUND', 'Championship Event Not Found');
-  if (['running', 'completed', 'cancelled'].includes(String(t.status))) return sendError(res, 409, 'EVENT_STARTED', 'Seat Qualifiers Before The Final Starts');
+  if (!canSeatQualifier(t, res)) return;
   const cfg = parseLeagueConfig(league.scoring_system);
   if (!cfg.championship_enabled) return sendError(res, 409, 'NO_CHAMPIONSHIP', 'Turn On The Championship Final In The League Rules First');
   const { rows: existing } = await readAllPages(() => sb.from('commander_tournament_entries').select('id, metadata, status').eq('tournament_id', tid), { maxRows: 5000 });
@@ -1262,16 +1274,18 @@ async function actNoShow(req, res, league, staff, body) {
   if (!requireRole(res, staff, LEAGUE_MANAGER_ROLES.concat(['td', 'floor']), 'Replacing A No-Show')) return;
   const tid = String(body.tournament_id || '');
   const entryId = String(body.entry_id || '');
-  if (!UUID_RE.test(tid) || !entryId) return sendError(res, 400, 'VALIDATION_ERROR', 'Choose The Event And The No-Show');
+  if (!UUID_RE.test(tid) || !UUID_RE.test(entryId)) return sendError(res, 400, 'VALIDATION_ERROR', 'Choose The Event And The No-Show');
   const sb = getSupabase();
-  const { data: t, error: tErr } = await sb.from('commander_tournaments').select('id, venue_id, name, status, starting_chips, settings').eq('id', tid).maybeSingle();
+  const { data: t, error: tErr } = await sb.from('commander_tournaments').select('id, venue_id, name, status, starting_chips, settings, buyin_amount, buyin_fee').eq('id', tid).maybeSingle();
   if (tErr) throw tErr;
-  if (!t || String(t.settings?.league_championship_of) !== String(league.id)) return sendError(res, 404, 'NOT_FOUND', 'That Event Is Not This League\'s Final');
-  if (['completed', 'cancelled'].includes(String(t.status))) return sendError(res, 409, 'EVENT_OVER', 'The Final Is Already Over');
+  if (!t || String(t.venue_id) !== String(staff.venue_id) || String(t.settings?.league_championship_of) !== String(league.id)) return sendError(res, 404, 'NOT_FOUND', 'That Event Is Not This League\'s Final');
+  if (!canSeatQualifier(t, res)) return;
+  const cfg = parseLeagueConfig(league.scoring_system);
+  if (!cfg.championship_enabled) return sendError(res, 409, 'NO_CHAMPIONSHIP', 'Turn On The Championship Final In The League Rules First');
   const { rows: entries } = await readAllPages(() => sb.from('commander_tournament_entries')
-    .select('id, player_id, player_name, metadata, status, table_number, seat_number, current_chips').eq('tournament_id', tid), { maxRows: 5000 });
+    .select('id, player_id, player_name, metadata, status, table_number, seat_number, current_chips, payment_method').eq('tournament_id', tid), { maxRows: 5000 });
   const gone = entries.find(e => String(e.id) === entryId);
-  if (!gone || gone.status === 'cancelled') return sendError(res, 404, 'NOT_FOUND', 'That Seat Is Not Active');
+  if (!gone || gone.status !== 'seated' || gone.payment_method !== 'comp') return sendError(res, 404, 'NOT_FOUND', 'That Seat Is Not Active');
   // Only a seat the league seated (a qualifier or an alternate) can be
   // marked a no-show: anyone else in the Final is not this action's to cancel.
   if (String(gone.metadata?.league_qualifier_of || '') !== String(league.id)) {
@@ -1279,22 +1293,20 @@ async function actNoShow(req, res, league, staff, body) {
   }
   const board = await loadLeagueBoard(sb, league, { sync: false });
   if (board.summary.exclusion_check_failed) return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', 'The Self-Exclusion Check Is Unavailable. Seating Is Held Until It Answers');
-  const seatedKeys = entries.filter(e => e.status !== 'cancelled').map(e => entryIdentity(e)?.player_key).filter(Boolean);
-  const alt = nextAlternate(board.standings, seatedKeys);
-  const { error: cErr } = await sb.from('commander_tournament_entries').update({ status: 'cancelled', cancelled_at: new Date().toISOString(), notes: 'League Final no-show; seat offered to the next alternate' }).eq('id', gone.id);
-  if (cErr) throw cErr;
-  let altRow = null;
-  if (alt) {
-    const { data: ins, error: iErr } = await sb.from('commander_tournament_entries').insert({
-      tournament_id: tid, player_id: alt.player_id || null, player_name: alt.player_name || 'Alternate',
-      registration_method: 'walk_in', payment_method: 'comp', status: 'seated',
-      table_number: gone.table_number, seat_number: gone.seat_number,
-      current_chips: Math.max(1, Number(alt.championship_chips) || Number(t.starting_chips) || 1),
-      metadata: { ...(alt.member_id ? { member_id: alt.member_id } : {}), league_qualifier_of: league.id, league_rank: alt.rank, league_points: alt.points, alternate_for: gone.id },
-    }).select('id, player_name, table_number, seat_number, current_chips').maybeSingle();
-    if (iErr) throw iErr;
-    altRow = ins;
-  }
+  const seatedKeys = entries.filter(e => e.status !== 'cancelled' || e.metadata?.league_qualifier_of === league.id).map(e => entryIdentity(e)?.player_key).filter(Boolean);
+  const alt = nextAlternate(board.standings, seatedKeys, cfg);
+  // The original seat and its replacement change in a single database transaction.
+  const { data: result, error: swapError } = await sb.rpc('commander_league_no_show', {
+    p_event: tid, p_venue: staff.venue_id, p_league: league.id, p_entry: gone.id,
+    p_alternate: alt ? {
+      player_id: alt.player_id || null, player_name: alt.player_name || 'Alternate',
+      member_id: alt.member_id || null, rank: alt.rank, points: alt.points,
+      chips: Math.max(1, Number(alt.championship_chips) || Number(t.starting_chips) || 1),
+    } : null,
+  });
+  if (swapError) throw swapError;
+  if (!result?.cancelled) return sendError(res, 409, 'SEAT_CHANGED', 'Refresh The Final And Check The Seat Before Trying Again');
+  const altRow = result.alternate;
   await writeLeagueAudit(sb, league, staff, 'championship_no_show', `${gone.player_name} did not show for ${t.name}${altRow ? `; seat went to ${altRow.player_name} (#${alt.rank})` : '; no alternate was eligible'}`, { tournament_id: tid, no_show_entry_id: gone.id, alternate: altRow });
   return res.status(200).json({ success: true, data: { no_show: gone.player_name, alternate: altRow ? { player_name: altRow.player_name, rank: alt.rank, table: altRow.table_number, seat: altRow.seat_number, chips: altRow.current_chips } : null } });
 }

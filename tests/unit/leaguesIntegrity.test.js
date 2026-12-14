@@ -84,8 +84,20 @@ describe('soft-play signals', () => {
 describe('championship alternates and cancelled weeks', () => {
   it('offers the empty seat to the first unseated player below the cut', () => {
     const ranked = [{ player_key: 'a', qualified: true, points: 9 }, { player_key: 'b', qualified: false, points: 5 }, { player_key: 'c', qualified: false, points: 4 }];
-    expect(nextAlternate(ranked, ['a']).player_key).toBe('b');
-    expect(nextAlternate(ranked, ['a', 'b']).player_key).toBe('c');
+    const rules = cfg({ championship_enabled: true, championship_qualify_count: 1 });
+    expect(nextAlternate(ranked, ['a'], rules).player_key).toBe('b');
+    expect(nextAlternate(ranked, ['a', 'b'], rules).player_key).toBe('c');
+  });
+  it('relaxes only the rank cutoff for a vacant seat', () => {
+    const rules = cfg({ championship_enabled:true, championship_qualify_count:1, min_events_to_qualify:3,
+      season_dues:10, dues_required_for_championship:true });
+    const players = [{player_key:'unpaid',points:10,events_played:3},
+      {player_key:'absent',points:8,events_played:2},{player_key:'eligible',points:5,events_played:3}];
+    const ranked = rankBoard(players, rules, {memberships:players.map(p => ({player_key:p.player_key, dues_paid:p.player_key !== 'unpaid'}))});
+    expect(nextAlternate(ranked, [], rules)?.player_key).toBe('eligible');
+    expect(nextAlternate(ranked, ['eligible'], rules)).toBeNull();
+    expect(nextAlternate(ranked, [], {...rules, championship_enabled:false})).toBeNull();
+    expect(nextAlternate(ranked, [], {...rules, championship_qualify_mode:'min_points', championship_min_points:7})).toBeNull();
   });
   it('a cancelled week shrinks the events left, so clinching comes sooner', () => {
     const base = { championship_enabled: true, championship_qualify_count: 1, planned_events: 3 };

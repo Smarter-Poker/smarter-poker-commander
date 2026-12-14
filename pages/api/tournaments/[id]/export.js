@@ -326,13 +326,14 @@ function buildStructurePlayed(tournament) {
 function buildPacket({ tournament, venue, entries, reconciliation, taxEvents }) {
   const live = entries.filter(e => e.status !== 'cancelled');
   const nameOf = (e) => e?.profiles?.display_name || e?.player_name || 'Player';
-  const bounties = hasBounties(tournament);
+  const bounties = (hasBounties(tournament) || tournament.tournament_type === 'mystery_bounty');
 
   const finishingOrder = live
     .filter(e => Number(e.finish_position) > 0)
     .sort((a, b) => Number(a.finish_position) - Number(b.finish_position))
     .map(e => {
-      const assessment = assessEntryW2G(tournament, e);
+      const assessment = assessEntryW2G(tournament, e, tournament.tournament_type === 'mystery_bounty'
+        ? money((Number(e.payout_amount) || 0) + entryBountyWinnings(e)) : undefined);
       return {
         finish_position: Number(e.finish_position),
         entry_id: e.id,

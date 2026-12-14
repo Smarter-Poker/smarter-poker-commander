@@ -134,7 +134,7 @@ describe('a switched-off tool is refused by the server and announced to screens'
       'pages/commander/td/[tournamentId]/tables.js': ['keep_apart'],
       'pages/commander/td/[tournamentId]/index.js': ['exception_radar'],
       'pages/commander/td/[tournamentId]/reports.js': ['exception_radar'],
-      'pages/commander/td/[tournamentId]/register.js': ['late_reg_stack'],
+      'pages/commander/cashier/[tournamentId]/register.js': ['late_reg_stack'],
       'pages/commander/td/[tournamentId]/color-up.js': ['color_up_raceoff'],
       'pages/commander/dealer/[tableNumber].js': ['color_up_raceoff'],
       'pages/commander/tournaments/index.js': ['finish_eta'],

@@ -1251,7 +1251,7 @@ export default function TDTablesMap() {
           onClose={() => setTask(null)} onChange={fetchFloor} />}
         <div className={styles.quick}>
           <PhotoKey art="commander-tables" title="Assign Tables" detail="Choose Open Tables" onClick={() => setTask({mode:'assign'})} />
-          <PhotoKey art="players" title="Move Player" detail="Assign A Seat" onClick={() => setTask({mode:'move'})} />
+          <PhotoKey art="training-multi-table" title="Move Player" detail="Assign A Seat" onClick={() => setTask({mode:'move'})} />
           <PhotoKey art="training-final-table-sim" title="Break Table" detail="Review Seat Moves" onClick={() => setTask({mode:'break'})} />
           <PhotoKey art="commander-floor-calls" title="Release Tables" detail="Empty Tables Only" onClick={() => setTask({mode:'release'})} />
         </div>

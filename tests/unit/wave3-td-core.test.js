@@ -10,7 +10,7 @@
  *   - pages/commander/td/[tournamentId]/index.js
  *   - pages/commander/td/[tournamentId]/clock.js
  *   - pages/commander/td/[tournamentId]/players.js
- *   - pages/commander/td/[tournamentId]/register.js
+ *   - pages/commander/cashier/[tournamentId]/register.js
  *   - pages/commander/td/[tournamentId]/tables.js
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -376,7 +376,7 @@ describe('P0-03, P0-13/14/15/17 & P1 UI contracts across TD Pages 8-12', () => {
     'pages/commander/td/[tournamentId]/index.js',
     'pages/commander/td/[tournamentId]/clock.js',
     'pages/commander/td/[tournamentId]/players.js',
-    'pages/commander/td/[tournamentId]/register.js',
+    'pages/commander/cashier/[tournamentId]/register.js',
     'pages/commander/td/[tournamentId]/tables.js',
   ];
 
@@ -411,7 +411,7 @@ describe('P0-03, P0-13/14/15/17 & P1 UI contracts across TD Pages 8-12', () => {
   });
 
   it('TD Register exposes P1 automatic re-entry detection, Late-Reg countdown, paymentMethods, and thermal ticket print', () => {
-    const src = read('pages/commander/td/[tournamentId]/register.js');
+    const src = read('pages/commander/cashier/[tournamentId]/register.js');
     expect(src).toContain('CASH_TX_PAYMENT_METHOD_OPTIONS');
     expect(src).toContain('Late-Reg Open');
     expect(src).toContain('Process Re-Entry #');

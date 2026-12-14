@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 133,
+  "tableCount": 134,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -2752,6 +2752,21 @@
       "updated_at": "string | null",
       "voluntary_straddle": "boolean | null",
       "wait_for_big_blind": "boolean"
+    },
+    "commander_chest_draws": {
+      "id": "string",
+      "tournament_id": "string",
+      "loser": "string",
+      "winner": "string",
+      "table_number": "number",
+      "seat_number": "number",
+      "created_at": "string",
+      "opened_at": "string | null",
+      "opened_by": "string | null",
+      "choices": "Json | null",
+      "picked": "number | null",
+      "revealed_at": "string | null",
+      "job_id": "string | null"
     }
   },
   "rpcs": {
@@ -3606,7 +3621,35 @@
         "p_batch_limit"
       ],
       "sourceMigration": "20261213200000_commander_phase4_pin_cardtime_hardening.sql"
+    },
+    "commander_chest_action": {
+      "params": [
+        "p_event",
+        "p_venue",
+        "p_draw",
+        "p_action",
+        "p_actor",
+        "p_pick",
+        "p_config",
+        "p_version"
+      ]
+    },
+    "commander_consolidate_tables": {
+      "params": [
+        "p_event",
+        "p_venue",
+        "p_vacated"
+      ]
+    },
+    "commander_league_no_show": {
+      "params": [
+        "p_event",
+        "p_venue",
+        "p_league",
+        "p_entry",
+        "p_alternate"
+      ]
     }
   },
-  "rpcCount": 95
+  "rpcCount": 98
 }

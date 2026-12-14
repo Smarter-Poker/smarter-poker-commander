@@ -815,7 +815,9 @@ export function buildClockFacts({ tournament = {}, stats = {}, blindStructure = 
     facts.leagueRows = standings.slice(0, 5).map((row, i) => ({ label: `${i + 1}. ${row.name.trim()}`, value: formatClockChips(row.points) }));
   }
   const tiers = Array.isArray(x.mystery_bounty?.tiers) ? x.mystery_bounty.tiers.filter(tier => positive(tier?.amount) && positive(tier?.remaining)) : [];
-  if (tiers.length) facts.mysteryRows = tiers.slice(0, 4).map(tier => ({ label: formatClockMoney(tier.amount), value: `${formatClockChips(tier.remaining)} Left` }));
+  if (positive(x.mystery_bounty?.remaining_envelopes)) {
+    facts.mysteryRows = [{ label: 'Remaining', value: formatClockChips(x.mystery_bounty.remaining_envelopes) }];
+  } else if (tiers.length) facts.mysteryRows = tiers.slice(0, 4).map(tier => ({ label: formatClockMoney(tier.amount), value: `${formatClockChips(tier.remaining)} Left` }));
   if (text(x.next_tournament?.name)) {
     const starts = Date.parse(x.next_tournament.scheduled_start || '');
     let when = null;

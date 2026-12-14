@@ -1,3 +1,7 @@
+import dynamic from 'next/dynamic';
+const ChestStage = dynamic(() => import('../../../../src/components/commander/td/ChestStage'), { ssr: false });
+import { floorAnnouncement } from '../../../../src/lib/commander/floorAnnouncement';
+import { DirectorNav } from '../../../../src/components/commander/td/DirectorUI';
 /**
  * Tournament Director - Clock & Broadcast
  * /commander/td/[tournamentId]/clock
@@ -14,6 +18,7 @@ import CommanderLayout from '../../../../src/components/commander/shared/Command
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import useClientNow from '../../../../src/hooks/useClientNow';
+import { mysteryGate } from '../../../../src/lib/commander/mysteryBounty';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { Trophy, LayoutGrid, Users, Monitor, Play, Pause, SkipForward, SkipBack, Loader2, RefreshCw, Maximize, Minimize, Coffee, Hand, Star, Volume2, VolumeX, Plus, Minus, DollarSign, FileText, Square, Timer, UserPlus, Coins, Megaphone, Clock, RotateCcw, Keyboard, Layers, CheckCircle2, TrendingUp, BookOpen, ShieldAlert, WifiOff, Bell, Gift, Shuffle, Search, X, Archive } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
@@ -130,24 +135,6 @@ function findNextColorUpLocal(structure, currentIndex, remainingSeconds) {
   return null;
 }
 
-function buildLevelAnnouncement(row, displayLevel) {
-  if (!row) return '';
-  if (row.is_break) {
-    const dur = Number(row.duration ?? row.duration_minutes ?? 0);
-    return `Attention Players, Break Has Started. ${row.label || 'Scheduled Break'}${dur > 0 ? `, ${dur} Minutes` : ''}.`;
-  }
-  const sb = Number(row.small_blind || 0);
-  const bb = Number(row.big_blind || 0);
-  const ante = Number(row.ante || 0);
-  if (ante > 0 && bb > 0 && ante === bb) {
-    return `Level ${displayLevel}, Blinds ${sb.toLocaleString()} And ${bb.toLocaleString()} With A ${ante.toLocaleString()} Big Blind Ante.`;
-  }
-  if (ante > 0) {
-    return `Level ${displayLevel}, Blinds ${sb.toLocaleString()} And ${bb.toLocaleString()} With A ${ante.toLocaleString()} Ante.`;
-  }
-  return `Level ${displayLevel}, Blinds ${sb.toLocaleString()} And ${bb.toLocaleString()}.`;
-}
-
 const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
   typeof err === 'string' ? err : err?.message || fallback;
 
@@ -166,13 +153,6 @@ function parseTimeInputToSeconds(raw) {
   if (!Number.isFinite(minsOnly) || minsOnly < 0) return null;
   return Math.round(minsOnly * 60);
 }
-
-const NAV_ITEMS = [
-  { key: 'control', path: '' }, { key: 'tables', path: '/tables' },
-  { key: 'players', path: '/players' }, { key: 'payouts', path: '/payouts' },
-  { key: 'reports', path: '/reports' }, { key: 'clock', path: '/clock' },
-];
-const NAV_ICONS = { control: Trophy, tables: LayoutGrid, players: Users, payouts: DollarSign, reports: FileText, clock: Monitor };
 
 function formatClock(seconds) {
   const s = Number(seconds);
@@ -373,7 +353,6 @@ export default function TDClock() {
     { id: 'b2', player_name: 'Seat B', table_number: '2', pre_hand_chips: '18000' },
   ]);
   const [breakRollCall, setBreakRollCall] = useState({});
-  const [mbManualOverride, setMbManualOverride] = useState(null);
   const [mbBusy, setMbBusy] = useState(false);
   const [presetBusyId, setPresetBusyId] = useState(null);
 
@@ -705,11 +684,11 @@ export default function TDClock() {
         for (let i = 0; i <= currentIdx && i < structure.length; i++) {
           if (!structure[i]?.is_break) displayNum += 1;
         }
-        const msg = buildLevelAnnouncement(row, displayNum || 1);
+        const msg = floorAnnouncement(row, displayNum || 1, null, row?.ante > 0 && Number(row.ante) === Number(row.big_blind));
         if (msg) {
           announceCustom(msg, {
             force: true,
-            clipKey: row?.is_break ? 'break_started' : 'level_up',
+            preferClip:false, disablePreRecorded:true,
             voiceId: announcerVoiceRef.current,
           });
         }
@@ -718,9 +697,9 @@ export default function TDClock() {
 
     if (manualBreakNow && !lastManualBreakRef.current) {
       if (paEnabledRef.current) {
-        announceCustom('Attention Players, Tournament Break Has Started.', {
-          force: true,
-          clipKey: 'break_started',
+        const minutes = floor?.clock?.clock_state?.break_minutes || floor?.tournament?.settings?.clock_state?.break_minutes;
+        if (minutes) announceCustom(floorAnnouncement(null, null, minutes), {
+          force: true, preferClip:false, disablePreRecorded:true,
           voiceId: announcerVoiceRef.current,
         });
       }
@@ -1550,51 +1529,34 @@ export default function TDClock() {
     }
   );
 
-  const mbTiersRaw = clockMeta?.mystery_bounty_summary?.tiers
-    || tournament.settings?.mystery_bounty?.tiers
-    || tournament.settings?.mystery_bounty_envelopes
-    || [];
-  const mbHistoryRaw = clockMeta?.mystery_bounty_summary?.draws
-    || tournament.settings?.mystery_bounty?.draws
-    || tournament.settings?.mystery_bounty_draws
-    || [];
-  const isMysteryBountyEvent = tournament.tournament_type === 'mystery_bounty' || mbTiersRaw.length > 0;
-  const mbVault = isMysteryBountyEvent
-    ? summarizeMysteryBountyVault(mbTiersRaw, mbHistoryRaw, {
-        activationMode: tournament.settings?.mystery_bounty_activation_gate || 'itm',
-        activationLevel: tournament.settings?.mystery_bounty_activation_level || 1,
-        currentLevel: Number(clock.display_level || (currentLevelIdx + 1)),
-        isItm: Boolean(stats.is_itm || (stats.paid_places > 0 && Number(stats.players_remaining) <= Number(stats.paid_places))),
-        currentDay: Number(tournament.current_day) || 1,
-      })
+  const pool = tournament.settings?.mystery_bounty;
+  const vaultLocked = pool?.vault_locked === true;
+  const mbVault = tournament.tournament_type === 'mystery_bounty' && pool?.enabled
+    ? summarizeMysteryBountyVault(asArray(pool.tiers).map(tier => ({
+        ...tier, total: tier.total_count, drawn: tier.drawn_count,
+      })), pool.draws, mysteryGate({
+        ...tournament, current_level:currentLevelIdx, players_remaining:stats.players_remaining
+      }))
     : null;
-  const mbActiveState = mbManualOverride !== null ? mbManualOverride : Boolean(mbVault?.isActivated);
-  const mbTokenQueue = asArray(floor?.entries).filter((e) => Number(e?.mystery_bounty_tokens ?? e?.metadata?.mystery_bounty_tokens ?? e?.bounties_won ?? 0) > 0);
-
+  const mbActiveState = !vaultLocked && Boolean(mbVault?.isActivated);
   const handleToggleMysteryActivation = async () => {
     if (!tournamentId || mbBusy) return;
-    const nextUnlocked = !mbActiveState;
     setMbBusy(true);
     try {
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/mystery-bounty`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: nextUnlocked ? 'unlock_vault' : 'lock_vault', activated: nextUnlocked }),
+        body: JSON.stringify({action: vaultLocked ? 'unlock_vault' : 'lock_vault'}),
       });
-      await readJson(res).catch(() => null);
-      setMbManualOverride(nextUnlocked);
-      setToast({
-        type: 'success',
-        text: nextUnlocked ? 'Mystery Bounty Vault UNLOCKED: Pulls Active.' : 'Mystery Bounty Vault LOCKED.',
-      });
-      fetchFloor();
-    } catch {
-      setMbManualOverride(nextUnlocked);
-      setToast({
-        type: 'success',
-        text: nextUnlocked ? 'Mystery Bounty Vault Unlocked Locally.' : 'Mystery Bounty Vault Locked Locally.',
-      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success || apiData(json)?.locked !== !vaultLocked) {
+        throw new Error(json?.error?.message || 'Refresh To Confirm Vault Status');
+      }
+      setToast({type:'success',text:vaultLocked ? 'Vault Unlocked' : 'Vault Locked. Pending Draws Are Saved.'});
+    } catch (err) {
+      setToast({type:'error',text:err?.message || 'Refresh To Confirm Vault Status'});
     } finally {
+      await fetchFloor();
       setMbBusy(false);
     }
   };
@@ -1624,15 +1586,11 @@ export default function TDClock() {
   const colorUpPrepAlert = runtimeMeta.color_up_prep_alert || null;
   const overlayForecast = runtimeMeta.overlay_forecast || null;
   const mysteryBountySummary = runtimeMeta.mystery_bounty_summary || null;
-  const mysteryTopRemaining = mysteryBountySummary
-    ? (mysteryBountySummary.top_remaining ?? mysteryBountySummary.topRemaining ?? mysteryBountySummary.highest_remaining ?? 0)
-    : 0;
-  const mysteryRemainingCount = mysteryBountySummary
-    ? (mysteryBountySummary.remaining_count ?? mysteryBountySummary.remainingCount ?? mysteryBountySummary.envelopes_remaining ?? 0)
-    : 0;
+  const mysteryRemainingCount = Number(mysteryBountySummary?.remaining_envelopes ?? mysteryBountySummary?.remaining_count) || 0;
 
   return (
     <CommanderLayout title="Commander - Clock" backHref={`/commander/td/${tournamentId}`}>
+      {tournament.tournament_type === 'mystery_bounty' && <ChestStage key={tournamentId} id={tournamentId} />}
       <SEOHead
         title="Commander - Clock"
         description="Club Commander Poker Room Management Tool."
@@ -1690,8 +1648,7 @@ export default function TDClock() {
                 {mysteryBountySummary && (
                   <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#1054AE]/20 border border-[#1054AE]/50 text-[#F2F7FF] flex items-center gap-1">
                     <Gift className="w-3 h-3" />
-                    Top Mystery Bounty: {formatTournamentCurrency(mysteryTopRemaining, metaCurrency)}
-                    {mysteryRemainingCount > 0 ? ` (${mysteryRemainingCount} Left)` : ''}
+                    Mystery Bounties Remaining: {mysteryRemainingCount}
                   </span>
                 )}
                 {overlayRadar && overlayBadge && (
@@ -2767,17 +2724,17 @@ export default function TDClock() {
                     <div>
                       <h3 className="text-sm font-bold text-[#F2F7FF] uppercase tracking-wider">Mystery Bounty Live Vault</h3>
                       <p className="text-xs" style={{ color: mbActiveState ? '#F2F7FF' : '#A9BDD1' }}>
-                        {mbActiveState ? 'ACTIVE: Pulls Unlocked' : mbVault.activationLabel}
+                        {vaultLocked ? 'Locked By Tournament Director' : mbVault.activationLabel}
                       </p>
                     </div>
                   </div>
                   <SatinButton
                     size="sm"
-                    variant={mbActiveState ? 'danger' : 'primary'}
+                    variant={vaultLocked ? 'primary' : 'danger'}
                     disabled={mbBusy}
                     onClick={handleToggleMysteryActivation}
                   >
-                    {mbActiveState ? 'Lock Vault' : 'Unlock Vault'}
+                    {vaultLocked ? 'Unlock Vault' : 'Lock Vault'}
                   </SatinButton>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
@@ -2817,20 +2774,9 @@ export default function TDClock() {
                     ))}
                   </div>
                 )}
-                {mbTokenQueue.length > 0 && (
-                  <div className="pt-2 border-t border-[#1E3A5F] space-y-1">
-                    <div className="text-[11px] font-bold uppercase text-[#A9BDD1]">
-                      Earned Pull Token Queue ({mbTokenQueue.length})
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {mbTokenQueue.slice(0, 8).map((entry) => (
-                        <span key={entry.id} className="px-2 py-0.5 rounded bg-[#132240] text-xs text-[#F2F7FF]">
-                          {entry.player_name} ({Number(entry.mystery_bounty_tokens ?? entry.metadata?.mystery_bounty_tokens ?? entry.bounties_won ?? 0)})
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                <SatinButton size="sm" onClick={() => router.push(`/commander/td/${tournamentId}`)}>
+                  View Verified Draw Queue
+                </SatinButton>
               </div>
             )}
 
@@ -2972,22 +2918,7 @@ export default function TDClock() {
 
         {/* Bottom Nav (hidden in fullscreen) */}
         {!isFullscreen && (
-          <nav className="fixed bottom-0 left-0 right-0 bg-[#0A1829] border-t border-[#445E77] z-40">
-            <div className="flex items-center justify-around h-16 max-w-2xl mx-auto">
-              {NAV_ITEMS.map(item => {
-                const Icon = NAV_ICONS[item.key];
-                const isActive = item.key === 'clock';
-                return (
-                  <button key={item.key} onClick={() => navigateTo(item.path)}
-                    className={`flex flex-col items-center justify-center gap-0.5 w-16 h-14 rounded-lg ${isActive ? 'text-[#F2F7FF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'
-                      }`}>
-                    <Icon className="w-5 h-5" />
-                    <span className="text-[10px] font-medium capitalize">{item.key}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </nav>
+          <DirectorNav id={tournamentId} active="clock" footer />
         )}
       </div>
     

@@ -775,7 +775,7 @@ describe('Source contracts: Members framed-box click & Universal Auto-Print Stan
   });
 
   it('every receipt-producing Commander screen routes through universal autoPrintReceipt / autoPrintThermalReceipt / autoPrintSeatChangeCards', () => {
-    expect(read('pages/commander/td/[tournamentId]/register.js')).toContain('autoPrintReceipt');
+    expect(read('pages/commander/cashier/[tournamentId]/register.js')).toContain('autoPrintReceipt');
     expect(read('pages/commander/td/[tournamentId]/players.js')).toContain('autoPrintReceipt');
     expect(read('pages/commander/td/[tournamentId]/players.js')).toContain('autoPrintSeatChangeCards');
     expect(read('pages/commander/td/[tournamentId]/results.js')).toContain('autoPrintReceipt');
@@ -1431,7 +1431,7 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
     expect(read('src/components/commander/members/AddMemberModal.jsx')).toContain('isReprint: true');
     expect(read('src/components/commander/td/TdQrActionBar.jsx')).toContain("buildBuyinReceiptHtml(receiptData, 'PLAYER COPY', { isReprint: true })");
     expect(read('pages/commander/td/[tournamentId]/tables.js')).toContain("role: 'floor'");
-    expect(read('pages/commander/td/[tournamentId]/register.js')).toContain("receiptKind: 'seat_ticket'");
+    expect(read('pages/commander/cashier/[tournamentId]/register.js')).toContain("receiptKind: 'seat_ticket'");
     expect(read('pages/commander/time-billing.js')).toContain("role: 'cage'");
     expect(read('src/components/commander/comps/tabs/compsPrint.js')).toContain('openDrawer: false');
     expect(read('src/lib/commander/memberCardPrint.js')).toContain("role: 'cage'");
@@ -1839,8 +1839,8 @@ describe('Phase 7: Casino POS & Print Suite v2.0 Permanent Regression Suite', ()
     expect(read('pages/commander/print-station.js')).toContain('PrinterHealthBanner');
     expect(read('pages/commander/print-station.js')).toContain('isRemoteQueue: true');
     expect(read('pages/commander/print-station.js')).toContain('buildCalibrationCardHtml');
-    expect(read('pages/commander/td/[tournamentId]/register.js')).toContain('PrinterHealthBanner');
-    expect(read('pages/commander/td/[tournamentId]/register.js')).toContain('td-copy-receipt-link-btn');
+    expect(read('pages/commander/cashier/[tournamentId]/register.js')).toContain('PrinterHealthBanner');
+    expect(read('pages/commander/cashier/[tournamentId]/register.js')).toContain('td-copy-receipt-link-btn');
     expect(read('src/components/commander/cashier/ThermalReceiptModal.jsx')).toContain('copy-receipt-verify-link-btn');
     const posControls = read('src/components/commander/print/PrintStationPosControls.jsx');
     expect(posControls).toContain('Save As Venue Standard');

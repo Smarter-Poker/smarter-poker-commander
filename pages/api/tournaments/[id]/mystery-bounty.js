@@ -10,17 +10,11 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../../src/lib/commander/audit';
 import {
-  normalizeEnvelopeTiers,
+  normalizeEnvelopeTiers, mysteryGate,
   summarizeMysteryBountyPool,
-  drawMysteryBountyEnvelope,
 } from '../../../../src/lib/commander/mysteryBounty';
-import { summarizeMysteryBountyVault } from '../../../../src/lib/commander/tournamentAnalytics';
 import {
-  createServerTimer,
-  checkExpectedUpdatedAt,
-  extractIdempotencyKey,
-  lookupIdempotentResponse,
-  storeIdempotentResponse,
+  extractExpectedUpdatedAt,
 } from '../../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
@@ -34,430 +28,110 @@ function getSupabase() {
   return _supabase;
 }
 
-function buildVaultSummary(tournament, settings, config) {
-  const safeSettings = (settings && typeof settings === 'object' && !Array.isArray(settings)) ? settings : {};
-  const safeConfig = (config && typeof config === 'object' && !Array.isArray(config)) ? config : {};
-  const normalizedTiers = normalizeEnvelopeTiers(safeConfig.tiers || []);
-  const vaultTiers = normalizedTiers.map((t) => ({
-    label: t.label,
-    amount: t.amount,
-    total: t.total_count,
-    drawn: t.drawn_count,
-  }));
-  const payingPlaces = Number(tournament?.paying_places) || 0;
-  const playersRemaining = Number(tournament?.players_remaining) || 0;
-  const isItm = Boolean(
-    safeSettings.mystery_bounty_unlocked
-    || safeConfig.unlocked
-    || (payingPlaces > 0 && playersRemaining > 0 && playersRemaining <= payingPlaces)
-  );
-  const explicitMode = safeConfig.activation_mode
-    || safeSettings.mystery_bounty_activation_mode
-    || safeSettings.mystery_bounty_activation_gate
-    || safeSettings.mystery_bounty_activation
-    || null;
-  const activationMode = explicitMode
-    ? String(explicitMode).trim().toLowerCase()
-    : 'level';
-  const currentLevel = (Number(tournament?.current_level) || 0) + 1;
-  const activationLevel = Math.max(1, Math.floor(Number(safeConfig.active_from_level ?? safeSettings.mystery_bounty_activation_level) || 1));
+import { summarizeMysteryBountyVault } from '../../../../src/lib/commander/tournamentAnalytics';
+import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { publicChest } from '../../../../src/lib/commander/publicChest';
 
-  const rawVault = summarizeMysteryBountyVault(vaultTiers, safeConfig.draws || [], {
-    activationMode,
-    activationLevel,
-    currentLevel,
-    isItm,
-    currentDay: Math.max(1, Number(tournament?.current_day) || 1),
-  });
-
-  if (safeSettings.mystery_bounty_unlocked || safeConfig.unlocked) {
-    return {
-      ...rawVault,
-      isActivated: true,
-      activationLabel: 'Active (Unlocked By Tournament Director)',
-    };
-  }
-  return rawVault;
-}
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
-  const timer = createServerTimer(res);
-
+  const fail = (status, message, code = 'DRAW_UNAVAILABLE') => res.status(status).json({success:false,error:{code,message}});
+  const send = data => res.status(200).json({success:true,data});
+  const tournamentId = req.query.id;
+  const write = req.method === 'POST';
+  const display = !write && req.query.display === '1';
   try {
-    if (req.method !== 'GET' && req.method !== 'POST') {
-      res.setHeader('Allow', ['GET', 'POST']);
-      timer.flush();
-      return res.status(405).json({
-        success: false,
-        error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' },
-      });
+    if (!write && req.method !== 'GET') {
+      res.setHeader('Allow', ['GET','POST']);
+      return fail(405,'Method Not Allowed');
     }
-
-    if (req.method === 'POST') {
-      if (!applyRateLimit(req, res, LIMITS.write)) return;
-    } else if (!applyRateLimit(req, res, LIMITS.read)) {
-      return;
-    }
-
-    const staff = await timer.time('auth', () =>
-      req.method === 'POST' ? guardManager(req, res) : guardStaff(req, res)
-    );
-    if (!staff) return;
-
-    const tournamentId = typeof req.query?.id === 'string' ? req.query.id.trim() : '';
-    if (!tournamentId) {
-      timer.flush();
-      return res.status(400).json({
-        success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Tournament ID Is Required' },
-      });
-    }
-
-    const supabase = getSupabase();
-    const { data: tournament, error: readErr } = await timer.time('db', () =>
-      supabase
-        .from('commander_tournaments')
-        .select('id, venue_id, name, status, current_level, current_day, players_remaining, paying_places, settings, updated_at')
-        .eq('id', tournamentId)
-        .maybeSingle()
-    );
-
-    if (readErr) {
-      console.error('[mystery-bounty] read failed', { tournamentId, code: readErr.code });
-      timer.flush();
-      return res.status(500).json({
-        success: false,
-        error: { code: 'DB_ERROR', message: 'Failed To Load Tournament' },
-      });
-    }
-    if (!tournament) {
-      timer.flush();
-      return res.status(404).json({
-        success: false,
-        error: { code: 'NOT_FOUND', message: 'Tournament Not Found' },
-      });
-    }
-    if (denyCrossVenue(res, staff, tournament, 'Tournament')) return;
-
-    const existingSettings =
-      tournament.settings && typeof tournament.settings === 'object' && !Array.isArray(tournament.settings)
-        ? tournament.settings
-        : {};
-    const currentConfig =
-      existingSettings.mystery_bounty && typeof existingSettings.mystery_bounty === 'object'
-        ? existingSettings.mystery_bounty
-        : { enabled: false, active_from_level: 1, tiers: [], draws: [] };
-
-    const currentPullQueue = Array.isArray(existingSettings.mystery_bounty_pull_queue)
-      ? existingSettings.mystery_bounty_pull_queue
-      : [];
-
-    if (req.method === 'GET') {
-      timer.flush();
-      return res.status(200).json({
-        success: true,
-        data: {
-          tournament_id: tournament.id,
-          tournament_name: tournament.name,
-          updated_at: tournament.updated_at || currentConfig.updated_at || null,
-          mystery_bounty: summarizeMysteryBountyPool(currentConfig),
-          vault: buildVaultSummary(tournament, existingSettings, currentConfig),
-          pull_queue: currentPullQueue,
-        },
-      });
-    }
-
-    // POST — check idempotency key & optimistic concurrency
-    const idempotencyKey = extractIdempotencyKey(req);
-    const idempScope = `mystery_bounty:${tournament.id}`;
-    if (idempotencyKey) {
-      const cached = lookupIdempotentResponse(idempScope, idempotencyKey);
-      if (cached) {
-        res.setHeader('X-Idempotent-Replay', 'true');
-        timer.flush();
-        return res.status(cached.status).json(cached.payload);
+    // Wall displays share a public IP. They receive no staff fields, names or unrevealed amounts.
+    if (!applyRateLimit(req,res,write ? LIMITS.write : display ? {max:3600,windowMs:60000} : LIMITS.read)) return;
+    const body = req.body || {};
+    const action = body.action;
+    const toggle = action === 'lock_vault' || action === 'unlock_vault';
+    const staff = display ? null : write && (action === 'configure' || toggle) ? await guardManager(req, res) : await guardStaff(req, res);
+    if (!display && !staff) return;
+    if (write && !toggle && !['open','pick','configure'].includes(action)) return fail(409,'Use A Recorded Knockout','CONFLICT');
+    if (!display && denyNonDirector(res,staff)) return;
+    if (!uuid.test(tournamentId)) return fail(400,'Invalid Tournament');
+    const db = getSupabase();
+    const stage = async () => {
+      const {data,error} = await db.from('commander_chest_draws')
+        .select('id,opened_at,revealed_at,table_number,seat_number,picked,choices')
+        .eq('tournament_id',tournamentId).gte('opened_at',new Date(Date.now()-195000).toISOString())
+        .order('opened_at',{ascending:false}).limit(1).maybeSingle();
+      if (error) throw error;
+      return publicChest(data);
+    };
+    if (display) return send({stage:await stage()});
+    const {data:t,error} = await db.from('commander_tournaments')
+      .select('id,name,venue_id,tournament_type,settings,updated_at,current_level,blind_structure,current_day,players_remaining,paying_places').eq('id',tournamentId).maybeSingle();
+    if (error) throw error;
+    if (!t || t.tournament_type !== 'mystery_bounty') return fail(404,'Mystery Bounty Event Required');
+    if (denyCrossVenue(res, staff, t, 'Tournament')) return;
+    const pool = t.settings?.mystery_bounty || {};
+    const gate = mysteryGate(t);
+    if (!write) {
+      const summary = summarizeMysteryBountyPool(pool);
+      if (req.query.floor !== '1') {
+        const vault = summarizeMysteryBountyVault(summary.tiers.map(tier => ({
+          ...tier, total:tier.total_count, drawn:tier.drawn_count
+        })), summary.draws, gate);
+        if (pool.vault_locked || !pool.enabled) {
+          vault.isActivated=false;
+          vault.activationLabel=pool.vault_locked ? 'Locked By Tournament Director' : 'Configure Prizes In Payouts';
+        }
+        return send({tournament_id:t.id,tournament_name:t.name,mystery_bounty:summary,vault,gate,updated_at:t.updated_at});
       }
+      const [show,q] = await Promise.all([stage(), db.from('commander_chest_draws')
+        .select('id,loser,winner,table_number,seat_number,opened_at').eq('tournament_id',tournamentId)
+        .is('picked',null).order('opened_at',{ascending:true,nullsFirst:false}).order('created_at').limit(20)]);
+      if (q.error) throw q.error;
+      const names = new Map();
+      if (q.data.length) {
+        const players = await db.from('commander_tournament_entries').select('id,player_name')
+          .eq('tournament_id',tournamentId).in('id',q.data.flatMap(d=>[d.winner,d.loser]));
+        if (players.error) throw players.error;
+        for (const e of players.data) names.set(e.id,e.player_name);
+      }
+      return send({stage:show,locked:pool.vault_locked===true,remaining:summary.remaining_envelopes,queue:q.data.map(d=>({
+        id:d.id,winner:names.get(d.winner),loser:names.get(d.loser),table:d.table_number,seat:d.seat_number
+      }))});
     }
-
-    if (!checkExpectedUpdatedAt(req, tournament.updated_at || currentConfig.updated_at, res, summarizeMysteryBountyPool(currentConfig))) {
-      timer.flush();
-      return;
-    }
-
-    const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const action = String(body.action || '').trim().toLowerCase();
-
-    let nextConfig = null;
-    let drawRecord = null;
-    let latestMysteryReveal = null;
-    let nextPullQueue = currentPullQueue;
-    let nextUnlocked = Boolean(existingSettings.mystery_bounty_unlocked);
-    let nextAnnouncement = null;
-    const actorName = staff?.display_name || staff?.name || 'Tournament Director';
-    const nowIso = new Date().toISOString();
-
+    let config = null;
+    const version = extractExpectedUpdatedAt(req)?.replace(/^"|"$/g, '');
     if (action === 'configure') {
-      const tiers = normalizeEnvelopeTiers(body.tiers || []);
-      if (tiers.length === 0) {
-        timer.flush();
-        return res.status(400).json({
-          success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'At Least One Valid Envelope Tier Is Required' },
-        });
+      if (!version || version !== t.updated_at) return fail(409,'Refresh Before Saving','CONFLICT');
+      const level = gate.managed ? gate.activationLevel : Number(body.active_from_level ?? pool.active_from_level ?? 1);
+      if (!Number.isSafeInteger(level) || level < 1 || level > 10000 || !Array.isArray(body.tiers) ||
+          !body.tiers.length || body.tiers.length > 500 || body.tiers.some(x => !Number.isSafeInteger(x?.amount) ||
+            x.amount < 1 || x.amount > 100000000 || !Number.isInteger(x.total_count) || x.total_count < 1 || x.total_count > 10000)) {
+        return fail(400,'Enter Positive Whole Dollar Prizes And Counts');
       }
-      const validActivationModes = new Set(['itm', 'day2', 'level', 'always']);
-      const reqActivationMode = typeof body.activation_mode === 'string' && validActivationModes.has(body.activation_mode.trim().toLowerCase())
-        ? body.activation_mode.trim().toLowerCase()
-        : (currentConfig.activation_mode || null);
-      nextConfig = {
-        enabled: body.enabled !== false,
-        active_from_level: Math.max(1, Math.floor(Number(body.active_from_level) || 1)),
-        ...(reqActivationMode ? { activation_mode: reqActivationMode } : {}),
-        tiers,
-        draws: body.preserve_draws === true && Array.isArray(currentConfig.draws) ? currentConfig.draws : [],
-        updated_at: nowIso,
-        updated_by: actorName,
-      };
-    } else if (action === 'draw') {
-      const currentVault = buildVaultSummary(tournament, existingSettings, currentConfig);
-      if (!currentVault.isActivated && body.override_activation !== true) {
-        timer.flush();
-        return res.status(409).json({
-          success: false,
-          error: {
-            code: 'VAULT_LOCKED',
-            message: currentVault.activationLabel || 'Mystery Bounty Vault Is Locked Until Activation',
-          },
-          vault: currentVault,
-        });
-      }
-      const winnerName = typeof body.winner_name === 'string' ? body.winner_name.trim() : '';
-      if (!winnerName) {
-        timer.flush();
-        return res.status(400).json({
-          success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'Winner Name Is Required For Mystery Bounty Draw' },
-        });
-      }
-      const result = drawMysteryBountyEnvelope(currentConfig, {
-        winnerName,
-        winnerEntryId: body.winner_entry_id || null,
-        eliminatedPlayerName: body.eliminated_player_name || '',
-        tierId: typeof body.tier_id === 'string' && body.tier_id.trim() ? body.tier_id.trim() : null,
-        tableNumber: body.table_number ?? null,
-        drawnBy: actorName,
-      });
-      if (!result.ok) {
-        timer.flush();
-        return res.status(409).json({
-          success: false,
-          error: { code: 'POOL_EMPTY', message: result.error },
-        });
-      }
-      nextConfig = result.config;
-      drawRecord = result.draw;
-      const drawSummary = result.summary || summarizeMysteryBountyPool(nextConfig);
-      latestMysteryReveal = {
-        amount: drawRecord.amount_usd,
-        label: drawRecord.label,
-        player_name: drawRecord.winner_name,
-        remaining_envelopes: drawSummary.remaining_envelopes,
-        top_remaining: drawSummary.top_remaining_usd,
-        revealed_at: drawRecord.drawn_at || nowIso,
-      };
-      if (body.winner_entry_id && currentPullQueue.length > 0) {
-        const idx = currentPullQueue.findIndex((t) => String(t?.entry_id || '') === String(body.winner_entry_id));
-        if (idx >= 0) {
-          nextPullQueue = [...currentPullQueue.slice(0, idx), ...currentPullQueue.slice(idx + 1)];
-        }
-      }
-    } else if (action === 'earn_token') {
-      const tokenEntryId = body.entry_id ? String(body.entry_id).trim() : null;
-      const tokenPlayerName = typeof body.player_name === 'string' ? body.player_name.trim().slice(0, 120) : '';
-      if (!tokenEntryId && !tokenPlayerName) {
-        timer.flush();
-        return res.status(400).json({
-          success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'entry_id Or player_name Is Required To Earn A Mystery Bounty Token' },
-        });
-      }
-      const tokenEntry = {
-        entry_id: tokenEntryId,
-        player_name: tokenPlayerName || 'Player',
-        earned_at: nowIso,
-      };
-      nextPullQueue = [...currentPullQueue, tokenEntry].slice(-500);
-      nextConfig = { ...currentConfig, updated_at: nowIso };
-    } else if (action === 'unlock_vault') {
-      nextUnlocked = true;
-      nextConfig = {
-        ...currentConfig,
-        enabled: true,
-        unlocked: true,
-        unlocked_at: nowIso,
-        unlocked_by: actorName,
-        updated_at: nowIso,
-      };
-      const unlockMsgText = (typeof body.message === 'string' && body.message.trim())
-        ? body.message.trim().slice(0, 300)
-        : 'Mystery Bounties are now LIVE! Bring your knockout bounty chips to the Mystery Vault stage on break.';
-      nextAnnouncement = {
-        id: `mb_unlock_${Date.now()}`,
-        type: 'announcement',
-        text: unlockMsgText,
-        message: unlockMsgText,
-        updated_at: nowIso,
-        created_at: nowIso,
-        expires_at: new Date(Date.now() + 120 * 1000).toISOString(),
-      };
-    } else {
-      timer.flush();
-      return res.status(400).json({
-        success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Invalid Mystery Bounty Action' },
-      });
+      const tiers = normalizeEnvelopeTiers(body.tiers.map(({amount,total_count,label}) =>
+        ({amount,total_count,label:String(label || '').slice(0,80)})));
+      config = {enabled:true,tiers,draws:[],active_from_level:level};
+    } else if (!toggle && (!uuid.test(body.draw_id) || (action === 'pick' && ![1,2,3].includes(body.pick)))) {
+      return fail(400,'Choose A Verified Knockout And A Valid Chest');
     }
-
-    const updatedAt = new Date().toISOString();
-    const nextSettings = {
-      ...existingSettings,
-      mystery_bounty: nextConfig,
-      mystery_bounty_pull_queue: nextPullQueue,
-      ...(nextUnlocked ? { mystery_bounty_unlocked: true } : {}),
-      ...(latestMysteryReveal ? { latest_mystery_reveal: latestMysteryReveal } : {}),
-      ...(nextAnnouncement ? {
-        current_message: nextAnnouncement,
-        ...(existingSettings.clock_state && typeof existingSettings.clock_state === 'object'
-          ? { clock_state: { ...existingSettings.clock_state, current_message: nextAnnouncement } }
-          : {}),
-      } : {}),
-    };
-    const { data: updatedRow, error: writeErr } = await timer.time('db_write', () => {
-      let query = supabase
-        .from('commander_tournaments')
-        .update({
-          settings: nextSettings,
-          updated_at: updatedAt,
-        })
-        .eq('id', tournament.id)
-        .eq('venue_id', tournament.venue_id);
-
-      // Atomic SQL Compare-And-Swap prevents concurrent TDs from double-drawing
-      // the same envelope snapshot when two requests pass JS checkExpectedUpdatedAt together.
-      if (tournament.updated_at) {
-        query = query.eq('updated_at', tournament.updated_at);
-      }
-
-      return query.select('id, updated_at').maybeSingle();
+    const result = await db.rpc('commander_chest_action',{
+      p_event:t.id,p_venue:t.venue_id,p_actor:String(staff.id),p_action:action,
+      p_draw:config || toggle ? null : body.draw_id,p_pick:action === 'pick' ? body.pick : null,
+      p_config:config,p_version:config ? version : toggle ? t.updated_at : null
     });
-
-    if (writeErr) {
-      console.error('[mystery-bounty] update failed', { tournamentId, code: writeErr.code });
-      timer.flush();
-      return res.status(500).json({
-        success: false,
-        error: { code: 'DB_ERROR', message: 'Failed To Save Mystery Bounty State' },
-      });
-    }
-
-    if (!updatedRow) {
-      timer.flush();
-      return res.status(409).json({
-        success: false,
-        error: {
-          code: 'CONFLICT',
-          message: 'Mystery Bounty Pool Was Updated By Another Device — Please Refresh And Retry',
-        },
-        server_state: summarizeMysteryBountyPool(currentConfig),
-      });
-    }
-
-    // 2026-12-07 wave 2: a draw only wrote the envelope into the tournament
-    // settings. The winner's entry never got the money, so the cage's Pay
-    // (which pays payout_amount plus bounty_winnings) could not pay it and the
-    // reconciliation never saw it. The envelope is now credited to the
-    // winning entry's bounty_winnings once (keyed on the draw id).
-    let credited = null;
-    if (drawRecord?.winner_entry_id && Number(drawRecord.amount_usd) > 0) {
-      try {
-        const { data: winner, error: wErr } = await supabase
-          .from('commander_tournament_entries')
-          .select('id, bounty_winnings, metadata')
-          .eq('id', drawRecord.winner_entry_id)
-          .eq('tournament_id', tournament.id)
-          .maybeSingle();
-        if (wErr) throw wErr;
-        const meta = (winner?.metadata && typeof winner.metadata === 'object') ? winner.metadata : {};
-        const seen = Array.isArray(meta.mystery_bounty_draw_ids) ? meta.mystery_bounty_draw_ids : [];
-        if (winner && !seen.includes(drawRecord.id)) {
-          const next = Math.round(((Number(winner.bounty_winnings) || 0) + Number(drawRecord.amount_usd)) * 100) / 100;
-          const { error: cErr } = await supabase
-            .from('commander_tournament_entries')
-            .update({
-              bounty_winnings: next,
-              metadata: { ...meta, mystery_bounty_draw_ids: [...seen, drawRecord.id] },
-            })
-            .eq('id', winner.id)
-            .eq('tournament_id', tournament.id);
-          if (cErr) throw cErr;
-          credited = { entry_id: winner.id, amount: Number(drawRecord.amount_usd), bounty_winnings: next };
-        }
-      } catch (creditErr) {
-        console.error('[mystery-bounty] crediting the winner failed', { tournamentId, code: creditErr?.code, message: creditErr?.message });
-      }
-    }
-
-    try {
-      await logAction(
-        {
-          action: action === 'draw'
-            ? 'mystery_bounty_draw'
-            : (action === 'earn_token'
-              ? 'mystery_bounty_earn_token'
-              : (action === 'unlock_vault' ? 'mystery_bounty_unlock_vault' : 'mystery_bounty_configure')),
-          category: 'tournament',
-        },
-        {
-          venueId: tournament.venue_id,
-          staffId: staff.id,
-          targetType: 'commander_tournaments',
-          targetId: String(tournament.id),
-          targetName: tournament.name || 'Tournament',
-          metadata: drawRecord
-            ? { winner_name: drawRecord.winner_name, amount_usd: drawRecord.amount_usd, tier_id: drawRecord.tier_id }
-            : { tier_count: Array.isArray(nextConfig.tiers) ? nextConfig.tiers.length : 0, pull_queue_size: nextPullQueue.length, unlocked: nextUnlocked },
-          req,
-        }
-      );
-    } catch (auditErr) {
-      console.warn('[mystery-bounty] audit log warning:', auditErr?.message || auditErr);
-    }
-
-    const payload = {
-      success: true,
-      data: {
-        tournament_id: tournament.id,
-        updated_at: updatedAt,
-        draw: drawRecord,
-        credited,
-        mystery_bounty: summarizeMysteryBountyPool(nextConfig),
-        vault: buildVaultSummary(tournament, nextSettings, nextConfig),
-        pull_queue: nextPullQueue,
-      },
-    };
-    if (idempotencyKey) {
-      storeIdempotentResponse(idempScope, idempotencyKey, 200, payload);
-    }
-
-    timer.flush();
-    return res.status(200).json(payload);
+    if (result.error?.code === 'P0001') return fail(409,result.error.message,'CONFLICT');
+    if (result.error) throw result.error;
+    if (!result.data.replayed) await logAction('mystery_bounty_'+action,{
+      staffId:staff.id,venueId:t.venue_id,entityType:'tournament',entityId:t.id,
+      details:{draw_id:result.data.id,job_id:result.data.job_id},req
+    }).catch(err=>reportApiError(err,req));
+    if (toggle) return send(result.data);
+    if (config) return send({mystery_bounty:summarizeMysteryBountyPool(config),updated_at:result.data.updated_at});
+    return send({...result.data,stage:await stage()});
   } catch (err) {
-    reportApiError(err, req);
-    timer.flush();
-    return res.status(500).json({
-      success: false,
-      error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' },
-    });
+    reportApiError(err,req);
+    return fail(500,'Refresh To Confirm Draw Status');
   }
 }

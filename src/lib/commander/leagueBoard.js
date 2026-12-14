@@ -7,6 +7,7 @@
  * the rows and returns the finished board.
  */
 import { readAllPages } from './pagedRead';
+import { isActivePaidMembership } from './rewardTierEvents';
 import {
   parseLeagueConfig,
   calculateEventPoints,
@@ -362,18 +363,24 @@ export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, force
   const removed = removedFromBoard(standings, { excludedIds, movedOut: cfg.moved_out });
 
   // Dues included with an active room membership: those players count as paid.
-  if (cfg.dues_included_with_membership) {
+  if (cfg.dues_included_with_membership && venueList.length) {
+    const asOf = new Date(now).getTime();
     const memberIds = [...new Set(standings.map(s => s.member_id || (String(s.player_key).startsWith('m:') ? String(s.player_key).slice(2) : null)).filter(Boolean))];
     const userIds = [...new Set(standings.map(s => s.player_id).filter(Boolean))];
     const active = new Set();
     for (const [col, ids] of [['id', memberIds], ['user_id', userIds]]) {
       for (let i = 0; i < ids.length; i += 200) {
         const { data, error } = await supabase.from('commander_members')
-          .select('id, user_id, membership_active')
+          .select('id, user_id, venue_id, membership_active, membership_status, membership_tier, membership_expires')
+          .in('venue_id', venueList)
           .in(col, ids.slice(i, i + 200))
           .eq('membership_active', true);
         if (error) throw error;
-        for (const m of data || []) { active.add(`m:${m.id}`); if (m.user_id) active.add(`p:${m.user_id}`); }
+        for (const m of data || []) {
+          if (!Number.isFinite(asOf) || !isActivePaidMembership(m, asOf)) continue;
+          active.add(`m:${m.id}`);
+          if (m.user_id) active.add(`p:${m.user_id}`);
+        }
       }
     }
     const have = new Set(memberships.map(m => m.player_key));

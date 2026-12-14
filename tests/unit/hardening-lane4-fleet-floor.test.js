@@ -409,7 +409,7 @@ describe('4. Cage, TD & Settings Tablet Ops Hardening', () => {
     expect(tdTables).toContain("variant={confirmAction.type === 'eliminate' || confirmAction.color === '#EF4444' ? 'danger' : 'primary'}");
     expect(tdTables).not.toMatch(/type:\s*'seat_draw'[\s\S]{0,200}color:\s*'#F2F7FF'/);
 
-    const tdReg = read('pages/commander/td/[tournamentId]/register.js');
+    const tdReg = read('pages/commander/cashier/[tournamentId]/register.js');
     expect(tdReg).toContain('autoPrintTicket && tableNumber && seatNumber');
     expect(tdReg).toContain("buyinPrintRes?.method !== 'browser'");
     expect(tdReg).toContain("color: selectedWaitlist.length > 0 ? '#FFFFFF' : '#BDD0E2'");

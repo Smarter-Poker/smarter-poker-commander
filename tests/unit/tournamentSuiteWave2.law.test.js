@@ -170,7 +170,8 @@ describe('Wave 2 End-to-End Wiring Verification', () => {
     expect(readSrc('pages/api/tournaments/[id]/notify-alternates.js')).toContain('alternate_eta');
     expect(readSrc('pages/api/tournaments/templates.js')).toContain('import_pack');
     expect(readSrc('pages/api/tournaments/templates/[id].js')).toContain('rollback_version');
-    expect(readSrc('pages/api/tournaments/[id]/mystery-bounty.js')).toContain('latest_mystery_reveal');
+    expect(readSrc('pages/api/tournaments/[id]/mystery-bounty.js')).toContain('commander_chest_action');
+    expect(readSrc('pages/api/tournaments/[id]/clock.js')).toContain('mystery_bounty_reveal: mysteryBountyReveal');
     expect(readSrc('pages/api/tournaments/[id]/closeout-pack.js')).toContain('hendon_mob_csv');
   });
 
@@ -183,7 +184,7 @@ describe('Wave 2 End-to-End Wiring Verification', () => {
     expect(readSrc('pages/commander/td/[tournamentId]/tables.js')).toContain('breaking_order');
     expect(readSrc('pages/commander/td/[tournamentId]/payouts.js')).toContain('calculateIcmDeal');
     expect(readSrc('pages/commander/td/[tournamentId]/results.js')).toContain('closeout-pack');
-    expect(readSrc('pages/commander/td/[tournamentId]/register.js')).toContain('dealer_bonus_paid');
+    expect(readSrc('pages/commander/cashier/[tournamentId]/register.js')).toContain('dealer_bonus_paid');
     expect(readSrc('pages/commander/td/[tournamentId]/chips.js')).toContain('auditChipsInPlay');
     expect(readSrc('pages/commander/td/[tournamentId]/color-up.js')).toContain('calculateChipsetBreakdown');
     expect(readSrc('pages/commander/td/[tournamentId]/dealers.js')).toContain('dealer_bonus');
@@ -192,6 +193,7 @@ describe('Wave 2 End-to-End Wiring Verification', () => {
     expect(readSrc('pages/commander/tournaments/[id]/structure-display.js')).toContain('qrSvg');
     const clockDisplaySrc = readSrc('pages/commander/tournaments/[id]/clock-display.js');
     expect(clockDisplaySrc).toContain('mystery_bounty_reveal');
+    expect(clockDisplaySrc).toContain('<ChestStage');
     expect(clockDisplaySrc).toContain('const displaySeconds = loadError && lastConfirmed ? lastConfirmed.seconds : liveSeconds;');
     expect(clockDisplaySrc).not.toContain('loadError && !isOffline');
     expect(readSrc('pages/commander/tournaments/[id]/public.js')).toContain('Seat Card');

@@ -162,7 +162,7 @@ async function registrationReport(req, res, tournamentId, staff) {
         // Bounty winnings per player, for the cage sheet. In a PKO this is the
         // cash half of every head that player knocked out; in a standard
         // bounty event it is knockouts * bounty_amount.
-        const bountyLeaderboard = hasBounties(tournament)
+        const bountyLeaderboard = (hasBounties(tournament) || tournament.tournament_type === 'mystery_bounty')
             ? nonCancelled
                 .map(e => ({
                     player_name: e.profiles?.display_name || e.player_name || 'Player',

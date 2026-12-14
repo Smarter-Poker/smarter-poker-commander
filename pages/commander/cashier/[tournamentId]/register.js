@@ -1,13 +1,13 @@
 import styles from '../../../../styles/Director.module.css';
 import useTournamentToolSwitches from '../../../../src/hooks/useTournamentToolSwitches';
 import { useToolShown } from '../../../../src/hooks/useToolShown';
-import { DirectorNav, Scene, money } from '../../../../src/components/commander/td/DirectorUI';
+import { Scene, money } from '../../../../src/components/commander/td/DirectorUI';
 import { CLUB_CHANGED, useConfirmationClub } from '../../../../src/lib/commander/clubConfirmation';
 /**
  * Tournament Director - Add Player / Re-Entry
- * /commander/td/[tournamentId]/register
- * Lets the TD register a new entrant or process a re-entry for the
- * tournament directly from the floor. Posts to the shared register
+ * /commander/cashier/[tournamentId]/register
+ * Lets the cage register a new entrant or process a re-entry for the
+ * tournament at the cage. Posts to the shared register
  * endpoint used by the cashier flow.
  */
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
@@ -20,6 +20,7 @@ import { HARDWARE_SCAN_EVENT, classifyHardwareScan } from '../../../../src/lib/c
 import { SatinPanel, SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { busEmit } from '../../../../src/engine/EventBus';
 import useDebounce from '../../../../src/hooks/useDebounce';
+import { hasRole, CASHIER_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
@@ -90,7 +91,7 @@ export default function TDRegisterPlayer() {
   // Tool usage for Tournament Settings (once per device per day while the tool is on).
   useToolShown('late_reg_stack', toolSwitches.isOn('late_reg_stack'));
     const { tournamentId, reentry, member_id: queryMemberId } = router.query;
-    useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-register'); }, []);
+    useEffect(() => { busEmit.sessionStart('commander-cashier-tournamentId-register'); }, []);
 
     const [venueId, setVenueId] = useState(null);
     const [tournament, setTournament] = useState(null);
@@ -153,6 +154,7 @@ export default function TDRegisterPlayer() {
     useEffect(() => {
         try {
             const s = getStaffData();
+            if (!hasRole(s, CASHIER_ROLES)) { router.replace('/commander/cashier'); return; }
             if (s?.venue_id) setVenueId(s.venue_id);
             const savedAutoPrint = localStorage.getItem(AUTO_PRINT_STORAGE_KEY);
             if (savedAutoPrint === 'false') setAutoPrintTicket(false);
@@ -169,7 +171,7 @@ export default function TDRegisterPlayer() {
 
     // Load tournament header, late-reg clock/stats, and entries for automatic re-entry detection
     const fetchTournament = useCallback(async (signal) => {
-        if (!router.isReady || !tournamentId) return;
+        if (!router.isReady || !tournamentId || !hasRole(getStaffData(), CASHIER_ROLES)) return;
         try {
             const res = await commanderFetch(
                 `/api/commander/tournaments/${tournamentId}/floor-view?include=tournament,clock,stats,entries`,
@@ -664,12 +666,12 @@ export default function TDRegisterPlayer() {
             });
             const json = await readJson(res);
             if (!res.ok || !json?.success) {
-                console.warn('[td/register] print job failed:', extractErrorMessage(json?.error, 'Unknown Error'));
+                console.warn('[cashier/register] print job failed:', extractErrorMessage(json?.error, 'Unknown Error'));
                 return false;
             }
             return true;
         } catch (err) {
-            console.warn('[td/register] print job failed:', err?.message || err);
+            console.warn('[cashier/register] print job failed:', err?.message || err);
             return false;
         }
     };
@@ -940,7 +942,7 @@ export default function TDRegisterPlayer() {
             const list = Array.isArray(json?.data) ? json.data : asArray(apiData(json).waitlist);
             setWaitlist(list);
         } catch (err) {
-            console.warn('[td/register] waitlist load failed:', err?.message || err);
+            console.warn('[cashier/register] waitlist load failed:', err?.message || err);
             setWaitlist([]);
         } finally { setWaitlistLoading(false); }
     }, [venueId, tournament]);
@@ -1010,7 +1012,7 @@ export default function TDRegisterPlayer() {
             broadcastChange('tables');
             await fetchWaitlist();
         } catch (err) {
-            console.warn('[td/register] conversion failed:', err?.message || err);
+            console.warn('[cashier/register] conversion failed:', err?.message || err);
             setMessage({ type: 'error', text: 'Network Error. Try Again.' });
         } finally { setConverting(false); }
     };
@@ -1042,7 +1044,7 @@ export default function TDRegisterPlayer() {
 
     if (loading) {
         return (
-            <CommanderLayout title="Commander - Register Player" backHref={`/commander/td/${tournamentId}`}>
+            <CommanderLayout title="Commander - Register Player" backHref="/commander/cashier">
                 <div style={{ minHeight: '50vh', background: '#040D18', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                     <Loader2 size={32} color="#F2F7FF" style={{ animation: 'spin 1s linear infinite' }} />
                 </div>
@@ -1052,7 +1054,7 @@ export default function TDRegisterPlayer() {
 
     if (loadError && !tournament) {
         return (
-            <CommanderLayout title="Commander - Register Player" backHref={`/commander/td/${tournamentId}`}>
+            <CommanderLayout title="Commander - Register Player" backHref="/commander/cashier">
                 <SEOHead title="Commander - Register Player" description="Club Commander Poker Room Management Tool." noindex={true} />
                 <div style={{ minHeight: '50vh', background: '#040D18', padding: '16px' }}>
                     <PageBar
@@ -1101,10 +1103,9 @@ export default function TDRegisterPlayer() {
         !['scheduled','registration','registering','running'].includes(tournament?.status) ||
         (tournament?.status === 'running' && Number(tournament.late_registration_levels) === 0 && tournament.late_registration_levels != null);
     return (
-        <CommanderLayout title="Commander - Register Player"  backHref={`/commander/td/${tournamentId}`}>
+        <CommanderLayout title="Commander - Register Player"  backHref="/commander/cashier">
             <SEOHead title="Commander - Register Player" description="Club Commander Poker Room Management Tool." noindex={true} />
             <div className={styles.root}>
-                <DirectorNav id={tournamentId} active="register" />
                 {/* Header */}
                 <PageBar
                     title={reentryName ? 'Re-Entry' : 'Add Player'}

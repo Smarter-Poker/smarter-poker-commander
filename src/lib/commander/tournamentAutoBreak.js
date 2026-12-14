@@ -32,13 +32,28 @@ export function isWithinConfiguredRebuyWindow(tournament) {
   return playLevel <= endLevel;
 }
 
-export async function checkAndExecuteAutoBreak(tournamentId, tournament) {
+export async function checkAndExecuteAutoBreak(tournamentId, tournament, db, vacated = null) {
   try {
     requireServiceRoleKey('tournamentAutoBreak');
   } catch {
     return null;
   }
   if (!tournament) return null;
+  // A bust can release capacity during late registration. The server first
+  // promotes waiting alternates, then locks and rechecks every seat in SQL.
+  if (db) {
+    try {
+      const { data, error } = await db.rpc('commander_consolidate_tables', {
+        p_event: tournamentId, p_venue: tournament.venue_id, p_vacated: vacated
+      });
+      if (error) throw error;
+      return data;
+    } catch (err) {
+      // Never repeat the already committed knockout or try a partial fallback.
+      console.error('[auto-break] Seat review required', tournamentId, err.code);
+      return {executed:false,review_required:true};
+    }
+  }
   // The shared module's rebuy/late-reg rule uses the raw clock index (which counts
   // interleaved break rows). Both late_registration_levels and rebuy_end_level
   // are expressed in playing levels, so enforce both break-aware cutoffs here

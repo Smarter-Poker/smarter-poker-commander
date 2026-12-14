@@ -6,6 +6,24 @@
  * client bundles never pull `crypto-browserify`).
  */
 
+import { displayPlayLevelNumber } from '../parseBlindStructure';
+
+// Use the tournament setting when present. Older pools carry their own opening level.
+export function mysteryGate(event) {
+  const settings = event?.settings || {};
+  const pool = settings.mystery_bounty || {};
+  const mode = settings.mystery_bounty_activation_mode ?? settings.mystery_bounty_activation_gate
+    ?? settings.mystery_bounty_activation ?? pool.activation_mode;
+  const activationMode = mode ?? 'level';
+  const activationLevel = Math.max(1, Number(settings.mystery_bounty_activation_level ?? pool.active_from_level) || 1);
+  const currentLevel = Math.max(1,displayPlayLevelNumber(event?.blind_structure, event?.current_level));
+  const currentDay = Number(event?.current_day) || 1;
+  const isItm = Number(event?.players_remaining) > 0 && Number(event?.players_remaining) <= Number(event?.paying_places);
+  const eligible = activationMode === 'immediate' || (activationMode === 'day2' && currentDay >= 2)
+    || (activationMode === 'itm' && isItm) || (activationMode === 'level' && currentLevel >= activationLevel);
+  return {activationMode,activationLevel,currentLevel,currentDay,isItm,eligible,managed:mode != null};
+}
+
 export const W2G_NET_THRESHOLD_USD = 5000;
 
 function secureRandomInt(maxExclusive) {
@@ -56,6 +74,13 @@ export function normalizeEnvelopeTiers(rawTiers = []) {
     tiers[0].is_top_prize = true;
   }
   return tiers;
+}
+
+// Keep player and staff identifiers, history and prize inventory off the public clock.
+export function publicMysteryCounts(tiers) {
+  if (!Array.isArray(tiers) || !tiers.length) return null;
+  const { total_envelopes, drawn_envelopes, remaining_envelopes } = summarizeMysteryBountyPool({ tiers });
+  return { total_envelopes, drawn_envelopes, remaining_envelopes };
 }
 
 export function summarizeMysteryBountyPool(config = {}) {

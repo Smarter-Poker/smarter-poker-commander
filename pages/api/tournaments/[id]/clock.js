@@ -52,10 +52,9 @@ import {
   computeLiveLateRegMetrics,
   estimateTournamentFinishTime,
   evaluateFloorCageExceptions,
-  summarizeMysteryBountyVault,
   PRESET_FLOOR_ANNOUNCEMENTS,
 } from '../../../../src/lib/commander/tournamentAnalytics';
-import { summarizeMysteryBountyPool } from '../../../../src/lib/commander/mysteryBounty';
+import { publicMysteryCounts } from '../../../../src/lib/commander/mysteryBounty';
 import { sanitizePauseReason } from '../../../../src/lib/commander/announcementVoices';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 import { lateRegistrationFeed, loadClockExtras, requestedClockExtras } from '../../../../src/lib/commander/clockExtras';
@@ -68,18 +67,22 @@ import { lateRegistrationFeed, loadClockExtras, requestedClockExtras } from '../
  * "First L." alias the entries list and the chip history give a stranger.
  * "Could not tell" (a refused or unverifiable credential) is a stranger.
  */
-export async function clockCallerSeesFullNames(req, supabase, tournamentVenueId) {
-  if (tournamentVenueId === undefined || tournamentVenueId === null) return false;
+async function clockVenueCaller(req, supabase, tournamentVenueId) {
+  if (tournamentVenueId === undefined || tournamentVenueId === null) return null;
   let caller;
   try {
     caller = await resolveFloorCaller(req, supabase);
   } catch (err) {
     console.warn('[clock.js] caller check failed:', err?.message || err);
-    return false;
+    return null;
   }
-  if (!caller || (caller.kind !== 'staff' && caller.kind !== 'device')) return false;
+  if (!caller || (caller.kind !== 'staff' && caller.kind !== 'device')) return null;
   return caller.venue_id !== undefined && caller.venue_id !== null
-    && String(caller.venue_id) === String(tournamentVenueId);
+    && String(caller.venue_id) === String(tournamentVenueId) ? caller : null;
+}
+
+export async function clockCallerSeesFullNames(req, supabase, tournamentVenueId) {
+  return Boolean(await clockVenueCaller(req, supabase, tournamentVenueId));
 }
 
 // Inlined to avoid a broken CJS re-export shim (src/lib/parseBlindStructure ->
@@ -733,14 +736,14 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         })
       : null;
 
-    // Mystery bounty reveal splash (visible on TVs for < 5 minutes)
-    let mysteryBountyReveal = null;
-    if (settings.latest_mystery_reveal && typeof settings.latest_mystery_reveal === 'object') {
-      const revealedMs = Date.parse(settings.latest_mystery_reveal.revealed_at || '');
-      if (Number.isFinite(revealedMs) && (serverNowMs - revealedMs) < 5 * 60 * 1000 && (serverNowMs - revealedMs) >= -60 * 1000) {
-        mysteryBountyReveal = settings.latest_mystery_reveal;
-      }
-    }
+    // Publish only the committed award during the same short reveal as the paired screens.
+    // A generic settings update must never be able to display a staff-supplied winner or prize.
+    const latestDraw = tournament.tournament_type === 'mystery_bounty' ? settings.mystery_bounty?.draws?.[0] : null;
+    const drawnAt = Date.parse(latestDraw?.drawn_at);
+    const mysteryBountyReveal = latestDraw?.chest && Number(latestDraw.amount_usd) > 0 &&
+      drawnAt <= serverNowMs && serverNowMs < drawnAt + 12000
+      ? { amount: Number(latestDraw.amount_usd), expires_at: new Date(drawnAt + 12000).toISOString() }
+      : null;
 
     // Structure preflight check before shuffle-up (scheduled / registration)
     const preflight = ['scheduled', 'registration', 'registering'].includes(tournament.status)
@@ -752,7 +755,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           tournamentType: tournament.tournament_type || 'freezeout',
           bountyAmount: Number(tournament.bounty_amount) || 0,
           expectedEntries: Number(tournament.current_entries) || 50,
-          mysteryBountyEnvelopes: settings.mystery_bounty?.tiers || settings.mystery_bounty_envelopes || null,
+          // Private envelope totals belong in the staff preflight only.
         })
       : null;
 
@@ -764,6 +767,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
     let publicChips;
     let publicPayouts;
     let fullNamesResolved = null;
+    let privateTelemetry = false;
     let loadedEntries = [];
 
     if (wantsEntries) {
@@ -774,7 +778,9 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       if (include.includes('chips') || include.includes('telemetry')) {
         // 2026-12-09: full names only for the room's own staff or paired
         // devices; everyone else gets the public alias (the clock GET is open).
-        fullNamesResolved = await clockCallerSeesFullNames(req, getSupabase(), tournament.venue_id);
+        const verifiedCaller = await clockVenueCaller(req, getSupabase(), tournament.venue_id);
+        fullNamesResolved = Boolean(verifiedCaller);
+        privateTelemetry = verifiedCaller?.kind === 'staff' && include.includes('telemetry');
       }
 
       if (include.includes('chips')) {
@@ -933,40 +939,11 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       entries: toFloorCageRadarEntries(radarEntries),
       nowMs: serverNowMs,
     });
-    let mysteryVaultTelemetry = null;
-    if (String(tournament.tournament_type || '').toLowerCase() === 'mystery_bounty') {
-      const mbConfig = (settings.mystery_bounty && typeof settings.mystery_bounty === 'object') ? settings.mystery_bounty : {};
-      const rawTiers = Array.isArray(mbConfig.tiers) && mbConfig.tiers.length > 0
-        ? mbConfig.tiers
-        : (Array.isArray(settings.mystery_bounty_envelopes) ? settings.mystery_bounty_envelopes : []);
-      const mappedTiers = rawTiers.map((t) => ({
-        label: t?.label,
-        amount: t?.amount ?? t?.value ?? 0,
-        total: t?.total_count ?? t?.count ?? t?.total ?? 0,
-        drawn: t?.drawn_count ?? t?.drawn ?? t?.claimed ?? 0,
-      }));
-      const payingPlaces = Number(tournament.paying_places) || 0;
-      const playersRem = Number(tournament.players_remaining) || 0;
-      const isItm = Boolean(
-        settings.mystery_bounty_unlocked
-        || mbConfig.unlocked
-        || (payingPlaces > 0 && playersRem > 0 && playersRem <= payingPlaces)
-      );
-      const rawVault = summarizeMysteryBountyVault(mappedTiers, mbConfig.draws || settings.mystery_bounty_draws || [], {
-        activationMode: mbConfig.activation_mode
-          || settings.mystery_bounty_activation_mode
-          || settings.mystery_bounty_activation_gate
-          || settings.mystery_bounty_activation
-          || 'itm',
-        activationLevel: Number(mbConfig.active_from_level ?? settings.mystery_bounty_activation_level) || 1,
-        currentLevel: currentPlayLevel,
-        isItm,
-        currentDay: Number(tournament.current_day) || 1,
-      });
-      mysteryVaultTelemetry = (settings.mystery_bounty_unlocked || mbConfig.unlocked)
-        ? { ...rawVault, isActivated: true, activationLabel: 'Active (Unlocked By Tournament Director)' }
-        : rawVault;
-    }
+    // Public feeds carry counts only. The director-only API supplies inventory and EV.
+    const mysteryVaultTelemetry = tournament.tournament_type === 'mystery_bounty'
+      ? publicMysteryCounts(settings.mystery_bounty?.tiers?.length
+          ? settings.mystery_bounty.tiers : settings.mystery_bounty_envelopes)
+      : null;
     // Clock Builder Phase 2: records the optional tiles read, only for a TV that
     // asks (?include=extras&tiles=...) and only the tiles it named.
     let clockExtras;
@@ -984,14 +961,14 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       final_table_adjustment: finalTableAdjustment,
       late_reg_metrics: lateRegMetrics,
       finish_eta: finishEta,
-      exception_radar: exceptionRadar,
+      exception_radar: privateTelemetry ? exceptionRadar : null,
       mystery_vault: mysteryVaultTelemetry,
-      break_readiness: (settings.break_readiness_checks && typeof settings.break_readiness_checks === 'object' && !Array.isArray(settings.break_readiness_checks))
+      break_readiness: privateTelemetry && (settings.break_readiness_checks && typeof settings.break_readiness_checks === 'object' && !Array.isArray(settings.break_readiness_checks))
         ? settings.break_readiness_checks
         : {},
       fleet_shot_clock: {
         active: Boolean(settings.fleet_shot_clock_active),
-        time_bank_grants: Array.isArray(settings.global_time_bank_grants) ? settings.global_time_bank_grants : [],
+        time_bank_grants: privateTelemetry && Array.isArray(settings.global_time_bank_grants) ? settings.global_time_bank_grants : [],
       },
     };
 
@@ -1010,6 +987,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           venue_name: venueDisplayBrand(tournament.poker_venues, tournament.venue_id).name,
             venue_logo_url: venueDisplayBrand(tournament.poker_venues, tournament.venue_id).logo_url,
           name: tournament.name,
+          tournament_type: tournament.tournament_type,
           status: tournament.status,
           current_level: currentLevel,
           current_entries: tournament.current_entries,
@@ -1113,13 +1091,8 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
             settings.game_variant || tournament.variant || 'nlh',
             Math.max(0, (displayLevelNumber(blindStructure, currentLevel) || 1) - 1)
           ),
-          mystery_bounty_summary: (settings.mystery_bounty?.tiers?.length || settings.mystery_bounty_envelopes?.length)
-            ? summarizeMysteryBountyPool(
-              settings.mystery_bounty?.tiers?.length
-                ? settings.mystery_bounty
-                : { tiers: settings.mystery_bounty_envelopes, draws: settings.mystery_bounty_draws || [] }
-            )
-            : null,
+          mystery_bounty_summary: publicMysteryCounts(settings.mystery_bounty?.tiers?.length
+            ? settings.mystery_bounty.tiers : settings.mystery_bounty_envelopes),
           milestone_cue: getMilestoneAnnouncement({
             currentRow: currentBlind,
             nextRow: nextBlind,
@@ -2318,7 +2291,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
     ) {
       // checkAndExecuteAutoBreak internally checks if re-entry period is over.
       // If it is and a table can break, it executes the break and returns receipt data.
-      autoBreakResult = await checkAndExecuteAutoBreak(tournamentId, updated);
+      autoBreakResult = await checkAndExecuteAutoBreak(tournamentId, updated, getSupabase());
     }
 
     // Non-blocking social feed milestone auto-publish on final_table / end

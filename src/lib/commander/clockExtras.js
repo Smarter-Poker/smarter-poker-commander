@@ -96,8 +96,12 @@ export function entryClockExtras(entries, { tiles = CLOCK_EXTRA_TILES, fullNames
   return out;
 }
 
-/** Top remaining mystery bounty prizes from the vault summary the clock already computes. Pure. */
+/** Public clock feeds carry envelope counts only. */
 export function mysteryClockExtras(vault) {
+  if (vault?.remaining_envelopes != null) {
+    const remaining = num(vault.remaining_envelopes);
+    return remaining > 0 ? { remaining_envelopes: remaining } : null;
+  }
   const tiers = (Array.isArray(vault?.tiers) ? vault.tiers : [])
     .filter(tier => num(tier?.amount) > 0 && num(tier?.remaining) > 0)
     .sort((a, b) => num(b.amount) - num(a.amount))

@@ -4,6 +4,7 @@
  * POST /api/commander/tournaments/:id/payout - Save individual payout or final overrides
  * PUT /api/commander/tournaments/:id/payout - Save bulk final payouts (override mode)
  */
+import { tournamentCageGross } from '../../../../src/lib/commander/tournamentCageRows';
 import crypto from 'crypto';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
@@ -73,7 +74,7 @@ export async function dispatchPayoutSlips(supabase, { tournament, tournamentId, 
     for (const e of list) {
       const entryKey = e.id || `${e.player_id || e.player_name || 'entry'}-${e.finish_position || e.payout_position}`;
       const place = Number(e.finish_position || e.payout_position);
-      const amount = Math.round(Number(e.payout_amount) || 0);
+      const amount = tournamentCageGross(tournament, e);
       const title = `ITM Payout Ready — Place #${place}`;
       const message = `Place #${place} — $${amount.toLocaleString()} Ready At Cage Window (${tournamentName}).`;
 
@@ -438,7 +439,7 @@ export function calculateSatellitePayouts(pool, seatValue, seatsAwarded) {
  */
 export function bountyPortionPerEntry(tournament) {
   const type = tournamentType(tournament);
-  if (type !== 'bounty' && type !== 'pko') return 0;
+  if (type !== 'bounty' && type !== 'pko' && type !== 'mystery_bounty') return 0;
 
   const settings = tournamentSettings(tournament);
   if (settings.bounty && settings.bounty.on_top === true) return 0;
@@ -485,6 +486,7 @@ export function pkoSplit(bountyValue) {
  * Returns null when the tournament pays no bounties.
  */
 export function bountyAwardFor(tournament, bustedBountyValue) {
+  if (tournamentType(tournament) === 'mystery_bounty') return null;
   const type = tournamentType(tournament);
   if (type === 'pko') {
     const head = Math.max(0, Number(bustedBountyValue) || 0);
@@ -735,7 +737,7 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
       calculated.forEach((slot) => {
         const matchedEntry = slot.entry_id ? entryById.get(String(slot.entry_id)) : null;
         const totalBuyin = matchedEntry ? entryBuyinCost(tournament, matchedEntry) : defaultBuyinCost;
-        slot.w2g_required = (Number(slot.amount || 0) - totalBuyin) > 5000;
+        slot.w2g_required = (tournamentCageGross(tournament, matchedEntry, slot.amount) - totalBuyin) > 5000;
       });
 
       return res.status(200).json({
@@ -776,7 +778,9 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
     }
 
     // Default: return saved payouts
-    const { rows: rawPayouts } = await readAllPages(
+    const { rows: rawPayouts } = tournament.tournament_type === 'mystery_bounty'
+      ? { rows: (entries || []).filter(e => e.payout_amount != null || tournamentCageGross(tournament, e) > 0) }
+      : await readAllPages(
       () => getSupabase()
         .from('commander_tournament_entries')
         .select('*, profiles(id, display_name, avatar_url)')
@@ -788,7 +792,8 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
       const totalBuyin = entryBuyinCost(tournament, p);
       return {
         ...p,
-        w2g_required: (Number(p.payout_amount || 0) - totalBuyin) > 5000,
+        cage_gross: tournamentCageGross(tournament, p),
+        w2g_required: (tournamentCageGross(tournament, p) - totalBuyin) > 5000,
       };
     });
 
@@ -1332,44 +1337,38 @@ async function handleClaimMilestoneSeat(req, res, tournamentId, staff) {
     }
 
     const settings = tournamentSettings(tournament);
-    const targetEventId = req.body?.target_event_id
-      || settings.target_event_id
-      || settings.satellite?.target_event_id
-      || null;
-    let targetEventName = String(
-      req.body?.target_event_name
-      || settings.target_event_name
-      || settings.satellite?.target_event_name
-      || 'Target Event'
-    ).trim();
-    const seatValue = Math.max(
-      0,
-      Number(
-        req.body?.seat_value
-        ?? req.body?.target_seat_cost
-        ?? settings.satellite?.seat_value
-        ?? settings.target_seat_cost
-        ?? 0
-      ) || 0
-    );
+    // Only a verified milestone in a satellite can issue a voucher. Never use
+    // a caller-supplied event, chip threshold or face value to create an entry.
+    const threshold = Number(settings.milestone_chip_target ?? settings.satellite?.milestone_chips ?? settings.milestone_chips);
+    if (tournamentType(tournament) !== 'satellite' || !['running','paused','break','final_table'].includes(tournament.status) ||
+        !['active','seated','playing'].includes(entry.status) || entry.metadata?.payment_pending_at_cage ||
+        !Number.isSafeInteger(threshold) || threshold < 1 || !(Number(entry.current_chips) >= threshold)) {
+      return res.status(409).json({ success: false, error: { code: 'NOT_QUALIFIED', message: 'Verify The Satellite And Qualifying Stack' } });
+    }
+    const targetEventId = settings.target_event_id || settings.satellite?.target_event_id || null;
+    let targetEventName = String(settings.target_event_name || settings.satellite?.target_event_name || 'Target Event').trim();
+    const seatValue = Math.max(0, Number(settings.satellite?.seat_value ?? settings.target_seat_cost ?? settings.satellite_target_seat_cost) || 0);
 
     let targetTournament = null;
     if (targetEventId && String(targetEventId) !== String(tournamentId)) {
       const { data: targetRow, error: targetLookupErr } = await getSupabase()
         .from('commander_tournaments')
-        .select('id, venue_id, name, status, starting_chips')
+        .select('id, venue_id, name, status, starting_chips, buyin_amount, buyin_fee, tournament_type')
         .eq('id', targetEventId)
         .maybeSingle();
       if (targetLookupErr) {
         console.warn('[payout] target event lookup warning:', targetLookupErr.message || targetLookupErr);
       } else if (targetRow && String(targetRow.venue_id) === String(tournament.venue_id)) {
         targetTournament = targetRow;
-        if (!req.body?.target_event_name && targetRow.name) {
+        if (targetRow.name) {
           targetEventName = targetRow.name;
         }
       }
     }
 
+    if (targetEventId && !targetTournament) {
+      return res.status(409).json({success:false,error:{code:'INVALID_TARGET',message:'Verify The Target Event At This Venue'}});
+    }
     const claimedAt = new Date().toISOString();
     const voucherCode = `SAT-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
     const prevMeta = (entry.metadata && typeof entry.metadata === 'object' && !Array.isArray(entry.metadata))
@@ -1398,15 +1397,23 @@ async function handleClaimMilestoneSeat(req, res, tournamentId, staff) {
       })
       .eq('id', entry.id)
       .eq('tournament_id', tournamentId)
+      .eq('status', entry.status)
+      .eq('current_chips', entry.current_chips)
+      .is('metadata->>milestone_claimed_at', null)
       .select('*')
       .maybeSingle();
 
     if (updErr) throw updErr;
+    if (!updatedEntry) return res.status(409).json({success:false,error:{code:'STALE_ENTRY',message:'Refresh The Qualifying Stack'}});
 
     let autoRegistered = false;
     let targetEntryId = null;
 
-    if (targetTournament && !['completed', 'cancelled'].includes(targetTournament.status)) {
+    // A voucher for a paid event must go through normal cage settlement.
+    if (targetTournament && ['scheduled','registration','registering'].includes(targetTournament.status)
+        && targetTournament.tournament_type !== 'mystery_bounty'
+        && targetTournament.buyin_amount != null && Number(targetTournament.buyin_amount) === 0
+        && targetTournament.buyin_fee != null && Number(targetTournament.buyin_fee) === 0) {
       let existingQuery = getSupabase()
         .from('commander_tournament_entries')
         .select('id')
@@ -1470,7 +1477,8 @@ async function handleClaimMilestoneSeat(req, res, tournamentId, staff) {
     return res.status(200).json({
       success: true,
       data: {
-        entry: updatedEntry || entry,
+        entry: updatedEntry,
+        voucher_code: voucherCode,
         auto_registered: autoRegistered,
         target_entry_id: targetEntryId,
         voucher,
@@ -1515,7 +1523,7 @@ async function handlePayout(req, res, tournamentId, staff) {
       // rebuy_amount/addon_amount/ended_at are needed by the W-2G assessment:
       // the wager it subtracts is the entry's total investment, which falls
       // back to deriving from these prices when total_invested is missing.
-      .select('id, name, venue_id, buyin_amount, buyin_fee, rebuy_amount, addon_amount, ended_at, leaderboard_id, scheduled_start, actual_start')
+      .select('id, name, venue_id, buyin_amount, buyin_fee, rebuy_amount, addon_amount, tournament_type, ended_at, leaderboard_id, scheduled_start, actual_start')
       .eq('id', tournamentId)
       .maybeSingle();
 
@@ -1592,7 +1600,7 @@ async function handlePayout(req, res, tournamentId, staff) {
     let taxResult = null;
     if (tournament && entry) {
       taxResult = await recordTournamentTaxEvent(getSupabase(), {
-        tournament, tournamentId, entry, grossPayout: amount, playerId: player_id,
+        tournament, tournamentId, entry, grossPayout: tournamentCageGross(tournament, entry, amount), playerId: player_id,
         venueId: tournament.venue_id
       });
     }
@@ -1613,7 +1621,7 @@ async function handlePayout(req, res, tournamentId, staff) {
     }
 
     const singleCompliance = evaluateW2GTournamentPayout({
-      grossPayout: amount,
+      grossPayout: tournamentCageGross(tournament, entry, amount),
       buyIn: entry?.total_invested ?? tournament?.buyin_amount ?? 0,
       playerName: entry?.player_name || 'Player',
       playerId: player_id,
@@ -1941,7 +1949,7 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
               tournament,
               tournamentId,
               entry,
-              grossPayout: paidAmount,
+              grossPayout: tournamentCageGross(tournament, entry, paidAmount),
               playerId: entry.player_id || p.player_id || null,
               venueId: tournament.venue_id
             });
@@ -2064,7 +2072,7 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
     }
 
     const bulkCompliance = evaluateTournamentPayoutCompliance(
-      results,
+      results.map(entry => ({ ...entry, payout_amount: tournamentCageGross(tournament, entry) })),
       Number(tournament?.buyin_amount) || 0
     );
 

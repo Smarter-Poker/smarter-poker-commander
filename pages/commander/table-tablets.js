@@ -1932,13 +1932,13 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
     };
 
     // ── Tournament-specific actions ──
-    const bustTournamentPlayer = async (tournamentId, entryId, playerName) => {
+    const bustTournamentPlayer = async (tournamentId, entryId, playerName, knockout = {}) => {
         setPlayerActionLoading(true);
 const headers = { 'Content-Type': 'application/json' };
         try {
             const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/eliminate`, {
                 method: 'POST', headers,
-                body: JSON.stringify({ entry_id: entryId }) });
+                body: JSON.stringify({ entry_id: entryId, ...knockout }) });
             const json = await parseApiResponse(res);
             if (json.success) {
                 // 2026-08-20 fix: eliminate answers { success, data: {...} }. These

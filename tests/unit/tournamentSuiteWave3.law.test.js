@@ -182,7 +182,7 @@ describe('Wave 3 End-to-End Wiring Verification', () => {
     expect(readSrc('src/components/commander/td/FlightMergeModal.jsx')).toContain('reconcileMultiFlightBags');
     expect(readSrc('pages/commander/td/[tournamentId]/payouts.js')).toContain('calculateSatellitePayouts');
     expect(readSrc('pages/commander/td/[tournamentId]/results.js')).toContain('buildAccountingGlJournalCsv');
-    expect(readSrc('pages/commander/td/[tournamentId]/register.js')).toContain('computeLiveLateRegMetrics');
+    expect(readSrc('pages/commander/cashier/[tournamentId]/register.js')).toContain('computeLiveLateRegMetrics');
     expect(readSrc('pages/commander/td/[tournamentId]/players.js')).toContain('detectMilestoneQualifiers');
     expect(readSrc('pages/commander/td/[tournamentId]/chips.js')).toContain('detectMilestoneQualifiers');
     expect(readSrc('pages/commander/td/[tournamentId]/color-up.js')).toContain('computeColorUpRaceOff');

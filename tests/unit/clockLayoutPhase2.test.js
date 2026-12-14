@@ -327,6 +327,19 @@ describe('the public clock feed', () => {
     expect(ownRoom.body.data.extras.last_eliminated.name).toBe('Jordan Patel');
   });
 
+  it('shows the live mystery count on a wall tile without revealing sealed prize amounts', async () => {
+    const event = harness.db.tables.commander_tournaments[0];
+    event.tournament_type = 'mystery_bounty';
+    event.settings.mystery_bounty = { enabled: true, tiers: [{ amount: 987654, total_count: 5, drawn_count: 2 }] };
+    const res = await get({ include: 'extras', tiles: 'mystery_bounties' });
+    expect(res.statusCode).toBe(200);
+    const extras = res.body.data.extras;
+    expect(extras.mystery_bounty).toEqual({ remaining_envelopes: 3 });
+    expect(select('mystery_bounties', buildClockFacts({ extras }))).toEqual([{ label: 'Remaining', value: '3' }]);
+    expect(JSON.stringify(res.body)).not.toContain('987654');
+    expect(mysteryClockExtras({remaining_envelopes:0})).toBeNull();
+  });
+
   it('leaves a record that does not exist out instead of inventing one', async () => {
     const res = await get({ include: 'extras', tiles: 'mystery_bounties,next_tournament,league_standings' });
     expect(res.statusCode).toBe(200);

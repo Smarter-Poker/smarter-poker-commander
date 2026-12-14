@@ -1,3 +1,5 @@
+import styles from '../../../../styles/Director.module.css';
+import { DirectorNav, Scene } from '../../../../src/components/commander/td/DirectorUI';
 /**
  * Tournament Director - Payouts Calculator & Manager
  * /commander/td/[tournamentId]/payouts
@@ -33,7 +35,7 @@ import { calculateIcmDeal } from '../../../../src/lib/commander/tournamentAnalyt
 import { calculateSatellitePayouts } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import { roundPayoutsToDenomination } from '../../../../src/lib/commander/payoutRounding';
 import CagePayoutsCard from '../../../../src/components/commander/tournaments/CagePayoutsCard';
-import { isEntryPaid, entryPayoutStatus } from '../../../../src/lib/commander/payoutPayments';
+import { tournamentCageRows } from '../../../../src/lib/commander/tournamentCageRows';
 import { assessW2G, entryTotalInvested, W2G_NET_THRESHOLD } from '../../../../src/lib/commander/taxEvents';
 import { ordinal } from '../../../../src/lib/commander/ordinal';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
@@ -41,17 +43,6 @@ import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../..
 import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
 import { getVenueId } from '../../../../src/lib/commander/clientAuth';
-
-const NAV_ITEMS = [
-    { key: 'control', label: 'Control', path: '' },
-    { key: 'tables', label: 'Tables', path: '/tables' },
-    { key: 'players', label: 'Players', path: '/players' },
-    { key: 'payouts', label: 'Payouts', path: '/payouts' },
-    { key: 'reports', label: 'Reports', path: '/reports' },
-    { key: 'clock', label: 'Clock', path: '/clock' },
-];
-
-const NAV_ICONS = { control: Trophy, tables: LayoutGrid, players: Users, payouts: DollarSign, reports: FileText, clock: Monitor };
 
 function formatMoney(n) {
     const num = Number(n);
@@ -318,23 +309,7 @@ export default function TDPayouts() {
         return map;
     }, [entries]);
 
-    const cageRows = useMemo(() => (entries || [])
-        .filter(e => e.status !== 'cancelled' && Number(e.payout_amount) > 0)
-        .map(e => ({
-            entry_id: e.id,
-            player_id: e.player_id || null,
-            member_id: e.member_id || null,
-            tournament_name: tournamentInfo?.name || 'Tournament',
-            player_name: e.profiles?.display_name || e.player_name || 'Player',
-            position: Number(e.payout_position) || Number(e.finish_position) || null,
-            amount: Number(e.payout_amount) || 0,
-            invested: entryTotalInvested(tournamentInfo, e),
-            paid: isEntryPaid(e),
-            paid_at: e.paid_at || null,
-            payout_status: entryPayoutStatus(e),
-            projected: false
-        }))
-        .sort((a, b) => (a.position || 9999) - (b.position || 9999)), [entries, tournamentInfo]);
+    const cageRows = useMemo(() => tournamentCageRows(tournamentInfo, entries), [entries, tournamentInfo]);
 
     const cageRowsRef = useRef(cageRows);
     cageRowsRef.current = cageRows;
@@ -516,9 +491,13 @@ export default function TDPayouts() {
                     title="Payout Calculator"
                     summary="Work Out The Prize Split For This Tournament. Payouts Auto-Calculate From The Prize Pool And Places Paid, Or Override Any Place For A Deal. Once The Tournament Is Completed, Finalize Saves The Final Result."
                     className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
-                    innerClassName="max-w-2xl mx-auto"
+                    innerClassName="max-w-7xl mx-auto"
                     sticky
                 >
+                    <div className="min-w-0 flex-1">
+                        <b className="block truncate text-lg">{tournamentInfo?.name || 'Payouts'}</b>
+                        <span className="text-xs">{Math.abs(diff) ? 'Review Allocation' : 'Pool Fully Allocated'} · {formatMoney(totalOverridden)}</span>
+                    </div>
                     <div className="flex items-center gap-2 ml-auto">
                         {Math.abs(diff) > 0 && (
                             <span
@@ -541,21 +520,17 @@ export default function TDPayouts() {
                     </div>
                 </PageBar>
 
-                <div className="max-w-2xl mx-auto px-4 py-4 space-y-4">
-                    {/* Prize Pool Summary */}
-                    <div className="grid grid-cols-3 gap-3">
-                        <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3 text-center">
-                            <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Prize Pool</p>
-                            <p className="text-xl font-bold text-[#F2F7FF]">{formatMoney(prizePool)}</p>
-                        </div>
-                        <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3 text-center">
-                            <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Entries</p>
-                            <p className="text-xl font-bold text-white">{calcData.total_entries || 0}</p>
-                        </div>
-                        <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3 text-center">
-                            <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">House Fees</p>
-                            <p className="text-xl font-bold text-[#F2F7FF]">{formatMoney(calcData.house_fees)}</p>
-                        </div>
+                <div className="max-w-7xl mx-auto px-4 py-4 space-y-4">
+                    <div className={styles.payoutMetrics}>
+                        {[
+                            ['Prize Pool', formatMoney(prizePool), 'training-rake-solutions'],
+                            ['Entries', calcData.total_entries || 0, 'players'],
+                            ['House Fees', formatMoney(calcData.house_fees), 'cashier'],
+                        ].map(([label, value, art]) => (
+                            <div key={label} className={styles.banner}>
+                                <Scene art={art} /><b>{label}</b><strong>{value}</strong>
+                            </div>
+                        ))}
                     </div>
 
                     {calcData.seats_underfunded && (
@@ -694,6 +669,7 @@ export default function TDPayouts() {
                         </div>
                     )}
 
+                    <div className={styles.payoutGrid}>
                     {/* Denomination Rounding */}
                     <div className="bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3">
                         <div className="flex items-center justify-between mb-2">
@@ -703,7 +679,7 @@ export default function TDPayouts() {
                             </div>
                             {savingDenom && <Loader2 className="w-4 h-4 text-[#F2F7FF] animate-spin" />}
                         </div>
-                        <div className="flex gap-2">
+                        <div className={styles.rounding}>
                             {DENOMINATIONS.map(d => (
                                 <SatinButton variant={activeDenom === d.value ? 'primary' : 'secondary'} key={d.value}
                                     onClick={() => applyDenomination(d.value)}
@@ -826,6 +802,7 @@ export default function TDPayouts() {
                         </div>
                     </div>
 
+                    </div>
                     {/* P1-18: Inline W-2G Compliance Alert & Direct W-2G Link */}
                     {w2gAlerts.length > 0 && (
                         <div className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 overflow-hidden">
@@ -964,8 +941,8 @@ export default function TDPayouts() {
 
                 {/* Mystery Bounty Pool, Atomic Draw & Live Chip-Count Color-Up Auditor */}
                 {tournamentId && (
-                    <div className="max-w-4xl mx-auto px-4 pb-24">
-                        <MysteryBountyDrawer
+                    <div className="max-w-7xl mx-auto px-4 pb-24">
+                        <MysteryBountyDrawer enabled={isMysteryBounty}
                             tournamentId={tournamentId}
                             tournament={tournamentInfo}
                             entries={entries}
@@ -974,21 +951,7 @@ export default function TDPayouts() {
                 )}
 
                 {/* Bottom Nav */}
-                <nav className="fixed bottom-0 left-0 right-0 bg-[#0A1829] border-t border-[#445E77] z-40">
-                    <div className="flex items-center justify-around h-16 max-w-2xl mx-auto">
-                        {NAV_ITEMS.map(item => {
-                            const Icon = NAV_ICONS[item.key];
-                            const isActive = item.key === 'payouts';
-                            return (
-                                <button key={item.key} onClick={() => navigateTo(item.path)}
-                                    className={`flex flex-col items-center justify-center gap-0.5 w-14 h-14 rounded-lg ${isActive ? 'text-[#F2F7FF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'}`}>
-                                    <Icon className="w-5 h-5" />
-                                    <span className="text-xs font-medium">{item.label}</span>
-                                </button>
-                            );
-                        })}
-                    </div>
-                </nav>
+                <DirectorNav id={tournamentId} active="payouts" footer />
             </div>
 
             {/* TOAST */}

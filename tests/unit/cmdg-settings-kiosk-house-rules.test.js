@@ -64,7 +64,7 @@ beforeEach(() => {
 const settings = () => db.tables.commander_venue_settings.find((r) => String(r.venue_id) === '12');
 const upload = async (data, contentType) => call(logo, { method: 'POST', body: { data, contentType }, headers: await staffHeader(S.manager) });
 const adminPatch = async (body) => call(adminSettings, { method: 'PATCH', query: { id: '12' }, body, headers: await staffHeader(S.manager) });
-const register = async (player_name) => call(kioskRegister, { method: 'POST', body: { venue_id: 12, tournament_id: 't-1', player_name }, headers: await staffHeader(S.brush) });
+const register = async (player_name, staff = S.cashier) => call(kioskRegister, { method: 'POST', body: { venue_id: 12, tournament_id: 't-1', player_name }, headers: await staffHeader(staff) });
 const setRule = async (row) => call(houseRules, { method: 'POST', body: { venue_id: 12, table_number: 4, rules: { straddle: true, bomb_pots: true } }, headers: await staffHeader(row) });
 
 describe('POST /api/settings/logo stores raster images only', () => {
@@ -123,6 +123,14 @@ describe('PATCH /api/admin/venues/[id]/settings checks the fields PUT /api/setti
 });
 
 describe('POST /api/kiosk/tournament-register matches the typed name as text', () => {
+  for (const who of ['brush', 'dealer', 'floor', 'security']) {
+    it('refuses a kiosk reservation outside the cage for ' + who, async () => {
+      const res = await register('Other Player', S[who]);
+      expect(res.statusCode).toBe(403);
+      expect(db.tables.commander_tournament_entries).toHaveLength(1);
+    });
+  }
+
   for (const name of ['%', 'J%', 'John_Smith']) {
     it(`restricted: "${name}" is not read as a pattern that matches an existing entry`, async () => {
       const res = await register(name);

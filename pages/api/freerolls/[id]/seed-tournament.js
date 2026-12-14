@@ -91,7 +91,7 @@ export default async function handler(req, res) {
     // Verify linked tournament belongs to this same venue before writing entries.
     const { data: tournament, error: tourneyErr } = await supabase
       .from('commander_tournaments')
-      .select('id, venue_id, name, status')
+      .select('id, venue_id, name, status, buyin_amount, buyin_fee')
       .eq('id', tournamentId)
       .maybeSingle();
     if (tourneyErr) throw tourneyErr;
@@ -99,6 +99,9 @@ export default async function handler(req, res) {
       return sendError(res, 404, 'TOURNAMENT_NOT_FOUND', 'Linked Tournament Not Found');
     }
     if (denyCrossVenue(res, guard, tournament, 'Tournament')) return;
+    if (![tournament.buyin_amount, tournament.buyin_fee].every(value => value != null && Number(value) === 0)) {
+      return sendError(res, 409, 'CAGE_REQUIRED', 'Only Zero Buy-In, Zero Fee Tournaments Can Receive Freeroll Qualifiers');
+    }
 
     // Fail-closed self-exclusion lookup before seating any player in the tournament.
     let excludedSet;

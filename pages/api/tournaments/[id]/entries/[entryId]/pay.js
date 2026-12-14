@@ -160,12 +160,12 @@ export default async function handler(req, res) {
       });
     }
 
-    const loaded = await loadContext(tournamentId, entryId, staff);
+    const action = String(req.body?.action || 'pay').toLowerCase();
+    const loaded = await loadContext(tournamentId, entryId, staff, action);
     if (loaded.error) {
       return res.status(loaded.status).json({ success: false, error: loaded.error });
     }
 
-    const action = String(req.body?.action || 'pay').toLowerCase();
     if (action === 'receipt') return readPaidReceipt(res, loaded);
     if (action === 'void') {
       return voidPayment(req, res, loaded, staff);
@@ -194,10 +194,10 @@ export default async function handler(req, res) {
  * Load the tournament and the entry, venue-scoped.
  * Returns { tournament, entry } or { status, error }.
  */
-async function loadContext(tournamentId, entryId, staff) {
+async function loadContext(tournamentId, entryId, staff, action) {
   const { data: tournament, error: tErr } = await getSupabase()
     .from('commander_tournaments')
-    .select('id, venue_id, name, status, parent_tournament_id, settings')
+    .select('id, venue_id, name, status, parent_tournament_id, settings, tournament_type')
     .eq('id', tournamentId)
     .maybeSingle();
 
@@ -218,6 +218,17 @@ async function loadContext(tournamentId, entryId, staff) {
     return { status: 403, error: { code: 'WRONG_VENUE', message: 'Tournament Belongs To A Different Venue' } };
   }
 
+  // A draw settles both the queue row and the credit in a single commit.
+  // Check the queue first so the entry read cannot predate that last credit.
+  if (action === 'pay' && tournament.tournament_type === 'mystery_bounty') {
+    const pending = await getSupabase().from('commander_chest_draws').select('id')
+      .eq('tournament_id', tournament.id).eq('winner', entryId).is('picked', null).limit(1);
+    if (pending.error) throw pending.error;
+    if (pending.data?.length) return { status: 409, error: {
+      code: 'PENDING_DRAW', message: 'Finish Pending Mystery Bounties Before Payment'
+    } };
+  }
+
   // bounty_winnings arrived in a later migration; fall back so a deploy that
   // lands before it still pays people.
   const columns = `id, tournament_id, player_id, player_name, status, finish_position,
@@ -231,7 +242,7 @@ async function loadContext(tournamentId, entryId, staff) {
     .eq('tournament_id', tournamentId)
     .maybeSingle();
 
-  if (eErr && (eErr.code === '42703' || eErr.code === 'PGRST204' ||
+  if (tournament.tournament_type !== 'mystery_bounty' && eErr && (eErr.code === '42703' || eErr.code === 'PGRST204' ||
     /column .* does not exist/i.test(String(eErr.message || '')))) {
     ({ data: entry, error: eErr } = await getSupabase()
       .from('commander_tournament_entries')
@@ -361,7 +372,14 @@ async function readPaidReceipt(res, { tournament, entry }) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 async function payEntry(req, res, { tournament, entry }, staff) {
-  const owed = money(entry.payout_amount);
+  const mystery = tournament.tournament_type === 'mystery_bounty';
+  const bounty = money(entryBountyWinnings(entry));
+  if (mystery) {
+    if (!['eliminated','winner','cashed'].includes(entry.status)) {
+      return res.status(409).json({success:false,error:{code:'STILL_PLAYING',message:'Settle After The Player Finishes'}});
+    }
+  }
+  const owed = money((Number(entry.payout_amount) || 0) + (mystery ? bounty : 0));
 
   // A payout that was never recorded is not a payout. The TD records the money
   // on the payouts screen first; the cage then hands it over here. Paying an
@@ -382,8 +400,7 @@ async function payEntry(req, res, { tournament, entry }, staff) {
   // legitimately be owed (the recorded payout plus any bounty winnings that are
   // being handed over at the same window). A fat-fingered extra zero is a cash
   // discrepancy nobody finds until the drawer is counted.
-  const bounty = money(entryBountyWinnings(entry));
-  const ceiling = money(owed + bounty);
+  const ceiling = mystery ? owed : money(owed + bounty);
   let amount = owed;
   if (req.body?.amount !== undefined && req.body?.amount !== null && req.body?.amount !== '') {
     const requested = money(req.body.amount);
@@ -402,6 +419,9 @@ async function payEntry(req, res, { tournament, entry }, staff) {
         }
       });
     }
+    if (mystery && requested !== owed) return res.status(409).json({
+      success:false,error:{code:'PRIZE_CHANGED',message:'Refresh To Pay The Full Prize And Bounty Together'}
+    });
     amount = requested;
   }
 

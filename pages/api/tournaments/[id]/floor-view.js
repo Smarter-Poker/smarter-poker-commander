@@ -599,10 +599,10 @@ export default async function handler(req, res) {
       // Imbalance check. Occupancy question: activeEntries only. A bagged
       // field would otherwise look like it needed a table broken.
       const imbalanced = tableNumbers.length >= 2 && (maxCount - minCount >= 2);
-      const avgMaxSeats = tableNumbers.length > 0
-        ? Math.round(tableNumbers.reduce((sum, tn) => sum + (tableConfigs[tn] || 9), 0) / tableNumbers.length)
-        : 9;
-      const canBreakTable = tableNumbers.length > Math.ceil(activeEntries.length / avgMaxSeats);
+
+      const capacity = tableNumbers.reduce((sum, tn) => sum + (tableConfigs[tn] || 0), 0);
+      const canBreakTable = tableNumbers.length > 1 && tableNumbers.some(tn =>
+        tableConfigs[tn] && capacity - tableConfigs[tn] >= activeEntries.length);
 
       // Clock info
       const blindStructure = parseBlindStructure(tournament.blind_structure);
@@ -827,6 +827,7 @@ export default async function handler(req, res) {
             next_blinds: nextBlinds,
             after_break_blinds: afterBreakBlinds,
             clock_state: {
+              break_minutes: clockState?.break_minutes ?? null,
               ...(clockState || {}),
               remaining_seconds,
               pause_reason: tournament.status === 'paused' ? (clockState?.pause_reason || null) : null,

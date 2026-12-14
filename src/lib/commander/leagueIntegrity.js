@@ -192,7 +192,13 @@ export function collusionSignals(events, { names = new Map(), minDeals = 3, minA
 }
 
 /** Next eligible alternate below the cut for an empty Championship seat. Pure. */
-export function nextAlternate(ranked, seatedKeys) {
+export function nextAlternate(ranked, seatedKeys, cfg) {
+  if (!cfg?.championship_enabled) return null;
+  const requiresDues = cfg.dues_required_for_championship && Number(cfg.season_dues) > 0;
   const seated = new Set(seatedKeys || []);
-  return (ranked || []).find(r => !r.qualified && !seated.has(r.player_key) && (Number(r.points) || 0) > 0) || null;
+  // A vacancy relaxes the rank cutoff only. Attendance, points and dues still apply.
+  return (ranked || []).find(r => !r.qualified && !seated.has(r.player_key) && Number(r.points) > 0
+    && (!requiresDues || r.dues_paid === true)
+    && (Number(r.events_played) || 0) >= (Number(cfg.min_events_to_qualify) || 0)
+    && (cfg.championship_qualify_mode !== 'min_points' || Number(r.points) >= (Number(cfg.championship_min_points) || 0))) || null;
 }

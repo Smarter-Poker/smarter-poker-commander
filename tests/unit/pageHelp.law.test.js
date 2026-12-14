@@ -41,7 +41,7 @@ const SIMPLIFIED_PAGES = [
   'reports/waitlist-metrics.js', 'tournaments/[id]/settings.js',
   'td/[tournamentId]/index.js', 'td/[tournamentId]/clock.js', 'td/[tournamentId]/players.js',
   'td/[tournamentId]/tables.js', 'td/[tournamentId]/chips.js', 'td/[tournamentId]/dealers.js',
-  'td/[tournamentId]/payouts.js', 'td/[tournamentId]/results.js', 'td/[tournamentId]/register.js',
+  'td/[tournamentId]/payouts.js', 'td/[tournamentId]/results.js', 'cashier/[tournamentId]/register.js',
   'td/[tournamentId]/color-up.js', 'td/[tournamentId]/reports.js',
   'admin/leads.js', 'reports/tournament-results.js', 'reports/staff-activity.js',
   'reports/player-activity.js', 'reports/daily-summary.js', 'reports/tax-compliance.js',

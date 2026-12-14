@@ -704,7 +704,7 @@ function ChampionshipTab({ league, cfg, board, revision, act, busy, staff }) {
     <div className="space-y-3">
       <SatinPanel depth="inset" className="p-3 space-y-2">
         <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Launch {cfg.championship_name}</p>
-        <p className="text-[11px] text-[#9FB3C8]">Create The Final On The Tournament Calendar (Use Generate Schedule With 1 Week Or Tournament Settings), Then Seat Every Qualifier Here With Their Earned Starting Stack.</p>
+        <p className="text-[11px] text-[#9FB3C8]">Create A Zero Buy-In, Zero Fee Final On The Tournament Calendar To Seat Qualifiers Here With Their Earned Stacks. Register Paid Entries At The Cage.</p>
         <div className="grid sm:grid-cols-[1fr_170px_110px_auto] gap-2 items-end">
           <label className="text-[11px] text-[#9FB3C8]">Championship Event
             <SatinSelect value={tid} onChange={e => setTid(e.target.value)}>
