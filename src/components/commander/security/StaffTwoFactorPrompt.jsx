@@ -79,7 +79,7 @@ export async function shouldPrompt({ client, store, now, role, pathname = '' }) 
   // server is authoritative for permanent opt-out. If it cannot be read,
   // suppress this optional prompt rather than nagging an opted-out account.
   const { data: fresh, error } = await client.auth.getUser();
-  if (error || fresh?.user?.id !== userId || fresh.user.user_metadata?.[DECLINED_METADATA_KEY] === true) return { show: false };
+  if (error || fresh?.user?.id !== userId || fresh.user.user_metadata?.[DECLINED_METADATA_KEY] === userId) return { show: false };
   if (await findVerifiedTotpFactor(client.auth.mfa)) return { show: false };
   if (!PROMPTED_ROLES.includes(await role())) return { show: false };
   try { store?.setItem(key, day); } catch { /* private mode */ }
@@ -90,9 +90,9 @@ export async function shouldPrompt({ client, store, now, role, pathname = '' }) 
 export async function declinePrompt(client, userId) {
   const { data, error } = await client.auth.getUser();
   if (error || !userId || data?.user?.id !== userId) throw new Error('Account Changed Or Could Not Be Verified');
-  if (data.user.user_metadata?.[DECLINED_METADATA_KEY] === true) return;
-  const result = await client.auth.updateUser({ data: { [DECLINED_METADATA_KEY]: true } });
-  if (result.error || result.data?.user?.id !== userId || result.data.user.user_metadata?.[DECLINED_METADATA_KEY] !== true) {
+  if (data.user.user_metadata?.[DECLINED_METADATA_KEY] === userId) return;
+  const result = await client.auth.updateUser({ data: { [DECLINED_METADATA_KEY]: userId } });
+  if (result.error || result.data?.user?.id !== userId || result.data.user.user_metadata?.[DECLINED_METADATA_KEY] !== userId) {
     throw new Error('Two-Factor Reminder Preference Could Not Be Saved');
   }
 }
