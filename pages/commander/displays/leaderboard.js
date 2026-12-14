@@ -23,7 +23,8 @@ import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { getScoringLabel, parseLeagueConfig } from '../../../src/lib/commander/leagueConfig';
 import { prizePlaceTitle, prizeTextOf } from '../../../src/lib/commander/leaderboardPrizes';
-import { leagueTvFunding, leagueTvStandingsUrl } from '../../../src/lib/commander/seasonUi';
+import { leagueTvStandingsUrl } from '../../../src/lib/commander/seasonUi';
+import { buildLeagueTvBoard, formatLeagueSecondaryAwardLeader } from '../../../src/lib/commander/leagueEscrow';
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
@@ -115,10 +116,15 @@ function normalizePrizes(prizes) {
     .filter(Boolean);
 }
 
+export { buildLeagueTvBoard, formatLeagueSecondaryAwardLeader };
+
 export default function LeaderboardDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-displays-leaderboard'); }, []);
   const router = useRouter();
   const isPreview = router.query.preview === '1';
+  const pinnedLeagueId = typeof router.query.league_id === 'string' && /^[0-9a-f-]{36}$/i.test(router.query.league_id.trim())
+    ? router.query.league_id.trim()
+    : '';
 
   const [boards, setBoards] = useState([]);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -174,7 +180,11 @@ export default function LeaderboardDisplay() {
   // Hydrate immediately from reboot-resilient offline snapshot during brief Wi-Fi drops.
   useEffect(() => {
     if (!venueId) return;
-    const snapKey = displayMode === 'poy' ? 'leaderboard_poy' : 'leaderboard';
+    const snapKey = pinnedLeagueId
+      ? `leaderboard_league_${pinnedLeagueId}`
+      : displayMode === 'poy'
+        ? 'leaderboard_poy'
+        : 'leaderboard';
     const cached = loadTvBoardSnapshot(venueId, snapKey);
     if (cached?.data && Array.isArray(cached.data.boards) && cached.data.boards.length > 0) {
       setBoards((prev) => (prev.length > 0 ? prev : cached.data.boards));
@@ -183,7 +193,7 @@ export default function LeaderboardDisplay() {
       }
       setLoading(false);
     }
-  }, [venueId, displayMode]);
+  }, [venueId, displayMode, pinnedLeagueId]);
 
   // Fetch full-field member roster (paginated beyond 200 so veteran regulars/VIPs are never dropped)
   const fetchFullRoster = async (vid, fetchOpts) => {
@@ -213,6 +223,24 @@ export default function LeaderboardDisplay() {
     }
     const fetchOpts = signal ? { signal } : {};
     try {
+      // Pinned Single-League TV Mode (?league_id=<uuid>): never rotates through visits/hours boards.
+      if (pinnedLeagueId) {
+        const stRes = await commanderFetch(leagueTvStandingsUrl(pinnedLeagueId, venueId), fetchOpts);
+        if (!stRes.ok) return;
+        const stJson = await stRes.json().catch(() => null);
+        if (!stJson?.success) return;
+        const payload = apiData(stJson);
+        const pinnedBoard = buildLeagueTvBoard(payload, payload?.league || null, { pinned: true });
+        setBoards([pinnedBoard]);
+        setActiveIdx(0);
+        markGood();
+        saveTvBoardSnapshot(venueId, `leaderboard_league_${pinnedLeagueId}`, {
+          boards: [pinnedBoard],
+          totalMembers: Number(payload?.summary?.total_players || pinnedBoard.entries.length) || 0,
+        });
+        return;
+      }
+
       if (displayMode === 'poy') {
         const poyRes = await commanderFetch(
           `/api/commander/tournaments/series-poy?venue_id=${encodeURIComponent(venueId)}&formula=${encodeURIComponent(poyFormula)}&limit=12`,
@@ -360,36 +388,10 @@ export default function LeaderboardDisplay() {
               const stRes = await commanderFetch(leagueTvStandingsUrl(lg.id, venueId), fetchOpts);
               if (!stRes.ok) { standingsFailed = true; continue; }
               const stJson = await stRes.json().catch(() => null);
-              const standings = asArray(apiData(stJson).standings).length > 0
-                ? asArray(apiData(stJson).standings)
-                : asArray(stJson?.standings);
-              const stSummary = apiData(stJson)?.summary || {};
-              const cutRank = Number(stSummary.cut_line_rank) || null;
-              const sponsor = parseLeagueConfig(lg.scoring_system).sponsor;
-              const funding = leagueTvFunding(apiData(stJson), lg);
+              const stData = apiData(stJson) || stJson || {};
+              const standings = asArray(stData.standings);
               if (standings.length > 0) {
-                const maxPts = Math.max(...standings.map(s => Number(s.points || 0)), 1);
-                leagueBuilt.push({
-                  id: `league-${lg.id}`,
-                  title: lg.name,
-                  subtitle: `${standings.length} Players · ${getScoringLabel(lg.scoring_system)}${funding.pool ? ` · $${Number(funding.pool).toLocaleString()} Prize Pool` : ''}${sponsor?.name ? ` · Presented By ${sponsor.name}` : ''}`,
-                  scoreHeader: 'POINTS',
-                  source: 'league',
-                  prizePoolTotal: funding.pool,
-                  prizes: funding.ladder || normalizePrizes(lg.prizes),
-                  entries: standings.slice(0, 12).map((s, i) => ({
-                    rank: i + 1,
-                    name: s.player_name || 'Player',
-                    avatar: s.avatar_url,
-                    score: Number(s.points || 0),
-                    scoreDisplay: Number(s.points || 0).toLocaleString(),
-                    detail: [s.events_played ? `${s.events_played} ${Number(s.events_played) === 1 ? 'Event' : 'Events'}` : null, s.wins ? `${s.wins} ${Number(s.wins) === 1 ? 'Win' : 'Wins'}` : null, s.cashes ? `${s.cashes} ${Number(s.cashes) === 1 ? 'Cash' : 'Cashes'}` : null, s.earnings ? `$${Number(s.earnings).toLocaleString()}` : null].filter(Boolean).join(' · '),
-                    barPct: Math.round((Number(s.points || 0) / maxPts) * 100),
-                    clinched: Boolean(s.clinched),
-                    rankDelta: Number(s.rank_delta) || 0,
-                    cutAfter: Boolean(cutRank) && i + 1 === cutRank && standings.length > cutRank,
-                  })),
-                });
+                leagueBuilt.push(buildLeagueTvBoard(stData, lg, { pinned: false }));
               }
             } catch (e) { standingsFailed = true; console.warn('[leaderboard.js]', e); }
           }
@@ -563,7 +565,7 @@ export default function LeaderboardDisplay() {
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [venueId, period, displayMode, poyFormula, markGood]);
+  }, [venueId, period, displayMode, poyFormula, pinnedLeagueId, markGood]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -639,12 +641,26 @@ export default function LeaderboardDisplay() {
                 </span>
               )}
               {board?.source === 'custom' && <span className="text-lg bg-[#040D18]/60 border border-white/30 px-2.5 py-0.5 rounded-full font-bold">{tr('CUSTOM')}</span>}
-              {board?.source === 'league' && <span className="text-lg bg-[#1054AE]/30 text-[#F2F7FF] px-2.5 py-0.5 rounded-full font-bold">{tr('LEAGUE')}</span>}
+              {board?.source === 'league' && <span className="text-lg bg-[#1054AE]/30 text-[#F2F7FF] px-2.5 py-0.5 rounded-full font-bold">{board.pinned ? tr('PINNED LEAGUE') : tr('LEAGUE')}</span>}
               {board?.source === 'poy' && <span className="text-lg bg-[#040D18]/45 text-[#F2F7FF] border border-[#1054AE]/50 px-2.5 py-0.5 rounded-full font-bold">{tr('POY STANDINGS')}</span>}
             </div>
             <p className="text-lg text-[#DCE8F5] mt-0.5 truncate">
               {venueName ? `${venueName} · ` : ''}{board?.subtitle}
             </p>
+            {(board?.cutLineLabel || board?.secondaryAwardLabel) && (
+              <div className="flex flex-wrap items-center gap-2 mt-1.5" data-testid="tv-league-header-highlights">
+                {board.cutLineLabel && (
+                  <span className="px-2.5 py-0.5 rounded-full text-sm font-bold bg-[#040D18]/50 border border-white/25 text-[#F2F7FF]">
+                    {board.cutLineLabel}
+                  </span>
+                )}
+                {board.secondaryAwardLabel && (
+                  <span className="px-2.5 py-0.5 rounded-full text-sm font-bold bg-[#040D18]/50 border border-white/25 text-[#DCE8F5]">
+                    {board.secondaryAwardLabel}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-4 min-w-0">

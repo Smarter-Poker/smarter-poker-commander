@@ -16,6 +16,10 @@ const MysteryBountyDrawer = dynamic(
     () => import('../../../../src/components/commander/td/MysteryBountyDrawer'),
     { ssr: false }
 );
+const TdLeagueContextStrip = dynamic(
+    () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
+    { ssr: false }
+);
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
@@ -542,6 +546,18 @@ export default function TDPayouts() {
                 </PageBar>
 
                 <div className="max-w-2xl mx-auto px-4 py-4 space-y-4">
+                    {tournamentInfo && (
+                        <TdLeagueContextStrip
+                            tournament={tournamentInfo}
+                            mode="payouts"
+                            fieldSize={calcData?.total_entries || entries.length}
+                            payingPlaces={asArray(calcData?.calculated_payouts).length || 3}
+                            playersRemaining={
+                                entries.filter((e) => ['seated', 'active', 'bagged'].includes(e?.status) && !e?.finish_position).length
+                            }
+                        />
+                    )}
+
                     {/* Prize Pool Summary */}
                     <div className="grid grid-cols-3 gap-3">
                         <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3 text-center">
