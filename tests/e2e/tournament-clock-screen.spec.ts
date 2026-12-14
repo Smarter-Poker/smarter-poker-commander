@@ -1,4 +1,6 @@
-import { test, expect, type BrowserContext } from '@playwright/test';
+import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
+// The fixture stores presets through the same validator the clock-presets API uses.
+import { normalizeClockDisplayOptions } from '../../src/lib/commander/clockLayout';
 
 test.use({ serviceWorkers: 'block', video: 'off' });
 const a = 'a0000000-0000-4000-8000-000000000001';
@@ -15,7 +17,7 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw new Error('Synthetic screen fixtures require a local server.');
   const device = { device_id: 'rail-tv', device_type: 'tv', device_name: 'Rail TV', venue_id: 990001, display_mode: 'clock', clock_tournament_id: a, reported_screen: 'clock', reported_tournament_id: b as string | null, reported_at: new Date().toISOString(), is_online: true, last_heartbeat: new Date().toISOString() };
   const observedEvents: string[] = [];
-  const state = { offline: false, feedUnavailable: false, floorUnavailable: false, status: 'running', seconds: 105, level: 0, breakEnd: null as string | null, presetId: 'navy', presetColor: '#86DAFF', presetTheme: {} as Record<string, string>, cycle: false, floor: { dealer_rotation_tables: [] as number[], table_breaks: [] as number[] } };
+  const state = { offline: false, feedUnavailable: false, floorUnavailable: false, status: 'running', seconds: 105, level: 0, breakEnd: null as string | null, presetId: 'navy', presetColor: '#86DAFF', presetTheme: {} as Record<string, string>, presetDisplay: {} as Record<string, any>, cycle: false, floor: { dealer_rotation_tables: [] as number[], table_breaks: [] as number[] } };
   const writes: string[] = [];
   await context.routeWebSocket('**/*', socket => socket.close());
   await context.addInitScript(({ origin, publicScreen }) => {
@@ -35,12 +37,16 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
       let data: unknown = {};
       if (req.method() !== 'GET') writes.push(path);
       if (path === '/tournaments') data = { tournaments: events };
-      const currentPreset = { id: state.presetId, name: 'Screen Theme', is_default: true, theme: { ...state.presetTheme, text: state.presetColor }, display_options: { screen_cycle_enabled: state.cycle, screen_cycle_interval: 5 } };
+      const currentPreset = { id: state.presetId, name: 'Screen Theme', is_default: true, theme: { ...state.presetTheme, text: state.presetColor }, display_options: { screen_cycle_enabled: state.cycle, screen_cycle_interval: 5, ...state.presetDisplay } };
       if (path === '/clock-presets') {
         if (req.method() === 'PUT') {
-          state.presetTheme = req.postDataJSON().theme;
-          state.presetColor = state.presetTheme.text;
-          data = { ...currentPreset, theme: state.presetTheme };
+          const body = req.postDataJSON();
+          if (body.theme) {
+            state.presetTheme = body.theme;
+            state.presetColor = state.presetTheme.text;
+          }
+          if (body.display_options) state.presetDisplay = normalizeClockDisplayOptions(body.display_options);
+          data = { ...currentPreset, theme: { ...state.presetTheme, text: state.presetColor }, display_options: { ...currentPreset.display_options, ...state.presetDisplay } };
         } else data = [currentPreset];
       }
       if (state.feedUnavailable && (path === '/displays' || path === '/displays/status')) {
@@ -647,4 +653,237 @@ test('Displays colors persist through the existing preset API and are used by th
   await page.goto('/commander/tournaments/'+a+'/clock-display');
   await expect(page.locator('[data-clock-board="premium"]')).toBeVisible();
   await expect.poll(()=>page.locator('[data-clock-section="timer"]').evaluate(el=>getComputedStyle(el).getPropertyValue('--clock-bg').trim())).toBe('#2A0A0A');
+});
+
+// ---- Clock Builder Phase 1: a room builds what its clock shows ----
+const richFloor = (extra: Record<string, unknown> = {}) => ({ json: { success: true, data: {
+  server_now_ms: Date.now(),
+  tournament: { ...events[0], status: 'running', starting_chips: 15000, allows_rebuys: true, allows_addon: true, buyin_amount: 100, buyin_fee: 20,
+    guaranteed_pool: 1500000, bounty_amount: 25, late_registration_levels: 2, actual_start: new Date(Date.now() - 3723000).toISOString(),
+    settings: { clock_preset_id: 'navy', game_variant: 'plo' },
+    payout_structure: Array.from({ length: 30 }, (_, i) => ({ place: i + 1, amount: 1000000 - i * 20000 })) },
+  clock: { current_level: 0, current_blinds: blinds[0], next_blinds: blinds[1], clock_state: { status: 'paused', remaining_seconds: 600 } },
+  stats: { total_entries: 1280, players_remaining: 640, total_chips: 19200000, prize_pool: 12345678, players_eliminated: 640, total_rebuys: 312,
+    total_addons: 208, tables_active: 71, overlay_amount: 0, bounty_pool: 32000, late_reg_open: true,
+    player_stacks: Array.from({ length: 12 }, (_, i) => ({ name: 'Stack ' + (i + 1), chips: 100000 - i * 1000 })) },
+  alerts: {}, tables: [], ...extra } } });
+
+// Every tile sits inside its rail, its label and value sit inside the tile, and nothing is clipped.
+async function expectTilesFit(page: Page, rail: Locator, count: number) {
+  const tiles = rail.locator(':scope > [data-clock-tile]');
+  await expect(tiles).toHaveCount(count);
+  const report = await rail.evaluate(node => {
+    const outer = node.getBoundingClientRect();
+    return [...node.querySelectorAll(':scope > [data-clock-tile]')].map(tile => {
+      const box = tile.getBoundingClientRect();
+      const inside = (el: Element) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const text = range.getBoundingClientRect();
+        return text.width > 0 && text.left >= box.left - .5 && text.right <= box.right + .5 && text.top >= box.top - .5 && text.bottom <= box.bottom + .5;
+      };
+      const parts = [...tile.querySelectorAll(':scope > span, :scope > strong, :scope > h2')];
+      const value = tile.querySelector(':scope > strong');
+      return { id: tile.getAttribute('data-clock-tile'), height: box.height, stat: Boolean(value && tile.querySelector(':scope > span') && !tile.querySelector(':scope > small') && getComputedStyle(tile).flexGrow === '1'),
+        inRail: box.top >= outer.top - .5 && box.bottom <= outer.bottom + .5 && box.left >= outer.left - .5 && box.right <= outer.right + .5,
+        fits: parts.length > 0 && parts.every(inside), valuePx: value ? parseFloat(getComputedStyle(value).fontSize) : null,
+        labelPx: parseFloat(getComputedStyle(tile.querySelector(':scope > span, :scope > h2')!).fontSize),
+        raised: getComputedStyle(tile).boxShadow.includes('inset') && getComputedStyle(tile).backgroundImage.includes('radial-gradient') };
+    });
+  });
+  // The board (TV frame or editor preview) sets the scale; type is measured against its
+  // layout width, because a 4K TV stage is the 1080p layout under a transform.
+  const node = { width: await rail.evaluate(el => (el.closest('[data-clock-board]') as HTMLElement).offsetWidth) };
+  for (const tile of report) {
+    expect(tile.inRail, tile.id + ' stays inside its rail').toBe(true);
+    expect(tile.fits, tile.id + ' text stays inside its frame').toBe(true);
+    expect(tile.raised, tile.id + ' keeps the bevelled frame and glow').toBe(true);
+    // A full tile leads with its number: never smaller than its own label, and readable from the rail.
+    if (tile.stat) {
+      expect(tile.valuePx!, tile.id + ' value leads its label').toBeGreaterThanOrEqual(tile.labelPx);
+      expect(tile.valuePx!, tile.id + ' value is readable').toBeGreaterThanOrEqual(node.width * .015);
+      expect(tile.labelPx, tile.id + ' label is readable').toBeGreaterThanOrEqual(node.width * .008);
+    }
+  }
+  const stats = report.filter(tile => tile.stat).map(tile => tile.height);
+  if (stats.length > 1) expect(Math.max(...stats) - Math.min(...stats), 'equal tiles share the rail evenly').toBeLessThan(2);
+  return report;
+}
+
+const sixAndSix = { version: 1, zones: {
+  left: ['total_entries', 'players_remaining', 'players_eliminated', 'rebuys', 'add_ons', 'chips_in_play'],
+  center: ['next_level'],
+  right: ['prize_pool', 'payouts', 'first_place', 'guarantee', 'late_registration', 'game_type'],
+  bottom: ['chip_leaders'] } };
+const twoAndTwo = { version: 1, zones: { left: ['chips_in_play', 'average_big_blinds'], center: ['next_level'], right: ['prize_pool', 'buy_in'], bottom: ['chip_leaders'] } };
+
+for (const size of [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }, { width: 3840, height: 2160 }]) {
+  test('custom clock layouts with six and two tiles per rail fit at ' + size.width, async ({ page, context, baseURL }) => {
+    await page.setViewportSize(size);
+    const { state } = await screens(context, baseURL);
+    await page.route('**/tournaments/' + a + '/floor-view?*', route => route.fulfill(richFloor({ preset: { id: 'navy', theme: {}, display_options: state.presetDisplay } })));
+    const left = page.getByRole('complementary', { name: 'Tournament Statistics' });
+    const right = page.getByRole('complementary', { name: 'Tournament Payouts And Break' });
+    const frameFits = async () => {
+      const timer = await page.locator('[data-clock-section="timer"]').boundingBox();
+      const blind = await page.locator('[data-clock-section="blinds"]').boundingBox();
+      expect(timer!.height / (timer!.height + blind!.height)).toBeCloseTo(.66, 1);
+      const footer = await page.locator('[data-tv-bottom-bar]').boundingBox();
+      expect(footer!.y + footer!.height).toBeLessThanOrEqual(size.height + 1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight)).toBe(true);
+    };
+
+    state.presetDisplay = { layout: sixAndSix };
+    await page.goto('/commander/tournaments/' + a + '/clock-display');
+    await expect(page.locator('[data-clock-layout="custom"]')).toBeVisible();
+    await expect(left).toContainText('Total Entries1,280Players Remaining640Players Eliminated640Rebuys312Add-Ons208Chips In Play19,200,000');
+    await expectTilesFit(page, left, 6);
+    const six = await expectTilesFit(page, right, 6);
+    expect(six.map(tile => tile.id)).toEqual(sixAndSix.zones.right);
+    await expect(right.locator('[data-clock-tile="prize_pool"]')).toContainText('$12,345,678');
+    await expect(right.locator('[data-clock-tile="first_place"]')).toHaveText('First Place$1,000,000');
+    await expect(right.locator('[data-clock-tile="guarantee"]')).toHaveText('Guarantee$1,500,000');
+    await expect(right.locator('[data-clock-tile="late_registration"]')).toContainText('Late Registration');
+    await expect(right.locator('[data-clock-tile="game_type"]')).toContainText('Game Type');
+    await expect(right.getByRole('region', { name: 'Remaining Payouts' }).locator('[data-scrolling="true"]')).toHaveCount(1);
+    await frameFits();
+    await page.screenshot({ path: 'test-results/clock-builder-six-' + size.width + '.png' });
+
+    state.presetDisplay = { layout: twoAndTwo };
+    await page.reload();
+    await expect(left.locator('[data-clock-tile="average_big_blinds"]')).toHaveText('Average Big Blinds200');
+    await expectTilesFit(page, left, 2);
+    const two = await expectTilesFit(page, right, 2);
+    // Without a list beside them, Prize Pool stands as a full tile instead of a slim band.
+    expect(two.every(tile => tile.stat)).toBe(true);
+    await expect(right.locator('[data-clock-tile="buy_in"]')).toHaveText('Buy-In$100 + $20');
+    await frameFits();
+    await page.screenshot({ path: 'test-results/clock-builder-two-' + size.width + '.png' });
+  });
+}
+
+test('a preset without a layout, and one with a broken layout, draw the unchanged default board', async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const { state } = await screens(context, baseURL);
+  await page.route('**/tournaments/' + a + '/floor-view?*', route => route.fulfill(richFloor({ preset: { id: 'navy', theme: {}, display_options: state.presetDisplay } })));
+  const board = page.locator('[data-clock-board="premium"]');
+  const signature = () => board.evaluate(node => ({
+    layout: node.getAttribute('data-clock-layout'), columns: (node as HTMLElement).style.gridTemplateColumns, tagged: node.parentElement!.querySelectorAll('[data-clock-tile]').length,
+    left: node.querySelector('aside')!.outerHTML,
+    right: [...node.querySelectorAll('aside')[1].children].map(el => el.tagName + '.' + el.className + '|' + (el.getAttribute('style') || '')),
+    rails: [...node.querySelectorAll('aside')].map(el => Math.round(el.getBoundingClientRect().width)),
+  }));
+  await page.goto('/commander/tournaments/' + a + '/clock-display');
+  await expect(board).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Tournament Statistics' })).toContainText('Total Entries1,280Players Remaining640Average Stack30,000Chips In Play19,200,000');
+  const original = await signature();
+  expect(original).toMatchObject({ layout: null, columns: '', tagged: 0 });
+  expect(original.right).toHaveLength(3);
+  for (const layout of ['not-a-layout', { zones: { left: ['rebuys'] } }, { version: 1, zones: { left: 'x', center: [], right: [], bottom: [] } }]) {
+    state.presetDisplay = { layout };
+    await page.reload();
+    await expect(board).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Remaining Payouts' })).toBeVisible();
+    expect(await signature(), JSON.stringify(layout)).toEqual(original);
+    await expect(page.locator('[data-tv-error-boundary]')).toHaveCount(0);
+  }
+});
+
+test('Clock Elements builds a layout, saves it through the preset API, reaches open clocks and persists', async ({ page, context, baseURL }) => {
+  const { state, writes } = await screens(context, baseURL);
+  const clock = await context.newPage();
+  await clock.route('**/tournaments/' + a + '/floor-view?*', route => route.fulfill(richFloor({ preset: { id: 'navy', theme: { text: state.presetColor }, display_options: state.presetDisplay } })));
+  await clock.clock.install();
+  await clock.goto('/commander/tournaments/' + a + '/clock-display');
+  await expect(clock.getByRole('complementary', { name: 'Tournament Statistics' })).toContainText('Total Entries1,280Players Remaining640Average Stack30,000Chips In Play19,200,000');
+  // Stop polling timers so only the real cross-tab notification can update this clock.
+  await clock.clock.pauseAt(new Date(Date.now() + 1000));
+
+  await page.setViewportSize({ width: 1100, height: 1400 });
+  await page.goto('/commander/displays?filter=clock');
+  const editor = page.getByRole('region', { name: 'Preset Editor' });
+  const openBuilder = async () => {
+    const gallery = page.getByRole('region', { name: 'Preset Gallery' });
+    await gallery.getByRole('button', { name: /My Presets/ }).click();
+    await gallery.getByRole('button', { name: 'Screen Theme', exact: true }).click();
+    await gallery.getByRole('button', { name: 'Customize Preset' }).click();
+    await editor.getByRole('button', { name: 'Elements', exact: true }).click();
+  };
+  await openBuilder();
+  const builder = editor.getByRole('region', { name: 'Clock Elements' });
+  const zone = (name: string) => builder.getByRole('region', { name, exact: true });
+  const listed = (name: string) => zone(name).getByRole('listitem').allInnerTexts().then(rows => rows.map(row => row.trim()));
+  const preview = editor.getByRole('group', { name: 'Clock Theme Preview' });
+  const previewLeft = preview.getByRole('complementary', { name: 'Tournament Statistics' });
+  expect(await listed('Left Rail')).toEqual(['Total Entries', 'Players Remaining', 'Average Stack', 'Chips In Play']);
+  expect(await listed('Blinds Panel')).toEqual(['Next Level']);
+  expect(await listed('Right Rail')).toEqual(['Prize Pool', 'Payouts', 'Next Break']);
+  expect(await listed('Bottom Strip')).toEqual(['Chip Leaders']);
+  await expect(builder.getByRole('button', { name: 'Reset To Default Layout' })).toBeDisabled();
+  await expect(builder.locator('p')).toHaveCount(0);
+
+  // Add: the picker is grouped by category and offers only tiles not already placed.
+  await zone('Left Rail').getByRole('button', { name: 'Add Element To Left Rail' }).click();
+  const picker = zone('Left Rail').getByRole('group', { name: 'Elements For Left Rail' });
+  for (const category of ['Time', 'Blinds', 'Players', 'Chips', 'Prizes', 'Room']) await expect(picker.getByRole('group', { name: category, exact: true })).toBeVisible();
+  await expect(picker.getByRole('button', { name: 'Total Entries', exact: true })).toHaveCount(0);
+  await expect(picker.getByRole('button', { name: 'Chip Leaders', exact: true })).toHaveCount(0);
+  await picker.getByRole('group', { name: 'Players', exact: true }).getByRole('button', { name: 'Rebuys', exact: true }).click();
+  await expect(previewLeft.locator('[data-clock-tile="rebuys"]')).toHaveText('Rebuys12');
+  // Reorder and remove.
+  await zone('Left Rail').getByRole('button', { name: 'Move Rebuys Up' }).click();
+  await zone('Left Rail').getByRole('button', { name: 'Move Rebuys Up' }).click();
+  await zone('Left Rail').getByRole('button', { name: 'Move Total Entries Down' }).click();
+  await zone('Left Rail').getByRole('button', { name: 'Remove Chips In Play' }).click();
+  expect(await listed('Left Rail')).toEqual(['Players Remaining', 'Total Entries', 'Rebuys', 'Average Stack']);
+  await expect(previewLeft).toHaveText('Players Remaining64Total Entries128Rebuys12Average Stack30,000');
+  await zone('Right Rail').getByRole('button', { name: 'Add Element To Right Rail' }).click();
+  await zone('Right Rail').getByRole('button', { name: 'First Place', exact: true }).click();
+  await zone('Right Rail').getByRole('button', { name: 'Upcoming Levels', exact: true }).click();
+  await zone('Right Rail').getByRole('button', { name: 'Remove Payouts' }).click();
+  await expect(preview.getByRole('region', { name: 'Remaining Payouts' })).toHaveCount(0);
+  await expect(preview.locator('[data-clock-tile="first_place"]')).toHaveText('First Place$2,500');
+  await expect(preview.getByRole('region', { name: 'Upcoming Levels' })).toContainText('Level 2150 / 300');
+  await zone('Bottom Strip').getByRole('button', { name: 'Remove Chip Leaders' }).click();
+  await expect(preview.getByRole('region', { name: 'Top 10 Chip Leaders' })).toHaveCount(0);
+  await expect(zone('Bottom Strip').getByRole('button', { name: 'Add Element To Bottom Strip' })).toBeEnabled();
+  await expectTilesFit(page, previewLeft, 4);
+  await page.screenshot({ path: 'test-results/clock-builder-editor.png', fullPage: true });
+
+  await editor.getByRole('button', { name: 'Save Preset', exact: true }).click();
+  await expect(page.getByText('Preset Saved.', { exact: true })).toBeVisible();
+  const expected = { version: 1, zones: {
+    left: ['players_remaining', 'total_entries', 'rebuys', 'average_stack'], center: ['next_level'],
+    right: ['prize_pool', 'next_break', 'first_place', 'upcoming_levels'], bottom: [] } };
+  expect(state.presetDisplay.layout).toEqual(expected);
+  expect(state.presetDisplay).toMatchObject({ show_payouts: false, show_prize_pool: true, show_next_round: true });
+  expect(writes.filter(path => path === '/clock-presets')).toHaveLength(1);
+
+  // The already open clock receives the layout through the same broadcast saved colours use.
+  const liveLeft = clock.getByRole('complementary', { name: 'Tournament Statistics' });
+  await expect(liveLeft).toHaveText('Players Remaining640Total Entries1,280Rebuys312Average Stack30,000');
+  await expect(clock.locator('[data-clock-tile="first_place"]')).toHaveText('First Place$1,000,000');
+  await expect(clock.getByRole('region', { name: 'Upcoming Levels' })).toContainText('Break7 Min');
+  await expect(clock.getByRole('region', { name: 'Remaining Payouts' })).toHaveCount(0);
+  await expect(clock.getByRole('region', { name: 'Top 10 Chip Leaders' })).toHaveCount(0);
+  await clock.close();
+
+  // Reload: the saved layout is what the editor and a fresh clock start from.
+  await page.reload();
+  await openBuilder();
+  expect(await listed('Left Rail')).toEqual(['Players Remaining', 'Total Entries', 'Rebuys', 'Average Stack']);
+  expect(await listed('Right Rail')).toEqual(['Prize Pool', 'Next Break', 'First Place', 'Upcoming Levels']);
+  expect(await listed('Bottom Strip')).toEqual([]);
+  await expect(previewLeft).toHaveText('Players Remaining64Total Entries128Rebuys12Average Stack30,000');
+
+  // Reset To Default Layout returns the approved board and stores no layout at all.
+  await builder.getByRole('button', { name: 'Reset To Default Layout' }).click();
+  expect(await listed('Left Rail')).toEqual(['Total Entries', 'Players Remaining', 'Average Stack', 'Chips In Play']);
+  await expect(preview.locator('[data-clock-tile]')).toHaveCount(0);
+  await expect(previewLeft).toHaveText('Total Entries128Players Remaining64Average Stack30,000Chips In Play1,920,000');
+  await expect(preview.getByRole('region', { name: 'Remaining Payouts' })).toBeVisible();
+  await editor.getByRole('button', { name: 'Save Preset', exact: true }).click();
+  await expect(page.getByText('Preset Saved.', { exact: true })).toBeVisible();
+  expect(state.presetDisplay).not.toHaveProperty('layout');
+  expect(state.presetDisplay).toMatchObject({ show_payouts: true, show_prize_pool: true });
 });

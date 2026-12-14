@@ -16160,5 +16160,9 @@
   "· {{1}} Absent": "· {{1}} Ausentes",
   "× Voucher": "× Vale",
   "← Back To Dashboard": "← Volver Al Panel",
-  "★ Featured": "★ Destacado"
+  "★ Featured": "★ Destacado",
+  "Elements": "Elementos",
+  "Clock Elements": "Elementos Del Reloj",
+  "Add Element": "Agregar Elemento",
+  "Reset To Default Layout": "Restablecer Diseño Predeterminado"
 }

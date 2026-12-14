@@ -11,7 +11,9 @@ import { guardStaffOrTvRead } from '../../src/lib/commander/deviceCredential';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
-import { normalizeSdColors, normalizeClockDisplayOptions, CLOCK_THEME_KEYS } from '../../src/lib/commander/sdPalette';
+import { normalizeSdColors, CLOCK_THEME_KEYS } from '../../src/lib/commander/sdPalette';
+// Colours and the clock layout are validated together on every write.
+import { normalizeClockDisplayOptions } from '../../src/lib/commander/clockLayout';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../src/lib/commander/clockDisplayDefaults';
 

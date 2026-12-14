@@ -35,6 +35,7 @@ import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEnt
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
+import { normalizeClockLayout } from '../../../../src/lib/commander/clockLayout';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import {
   getActiveMixedGame,
@@ -824,6 +825,12 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           tournament_type: tournament.tournament_type || null,
           bounty_pool: collectedBountyPool(tournament, { entries: entries.length, rebuys: totalRebuys }),
           bounty_per_entry: bountyPortionPerEntry(tournament),
+          // Room totals for the wall clock's optional tiles. Counts only, the
+          // same definitions the staff floor view reports.
+          total_rebuys: totalRebuys,
+          total_addons: totalAddons,
+          players_eliminated: entries.filter(e => e.status === 'eliminated').length,
+          tables_active: new Set(entries.filter(e => ['registered', 'seated', 'active'].includes(e.status)).map(e => e.table_number).filter(Boolean)).size,
           places: table
         };
       }
@@ -852,6 +859,9 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         if (Array.isArray(data.display_options?.chip_denominations)) {
           screenPreset.display_options.chip_denominations = data.display_options.chip_denominations.map(chip => pick(chip, ['value','color','label']));
         }
+        // Only a validated custom layout is published: tile ids from the registry, nothing else.
+        const screenLayout = normalizeClockLayout(data.display_options?.layout);
+        if (screenLayout) screenPreset.display_options.layout = screenLayout;
       }
     }
 
