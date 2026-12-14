@@ -158,6 +158,8 @@ export const SPANISH_COVERED_WHEN_PRESENT = [
   'src/components/commander/exports/AccountingConnections.jsx',
   'src/components/commander/reports/CurrencyReportsPanel.jsx',
   'src/components/commander/members/DeskDisplayPairControl.jsx',
+  // Tournament Clock Builder Phase 5 (2026-12-13): the clock tiles overlay link builder.
+  'src/components/commander/streaming/ClockOverlayLinkPanel.jsx',
 ];
 
 /**

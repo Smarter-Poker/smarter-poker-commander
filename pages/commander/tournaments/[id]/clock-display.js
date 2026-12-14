@@ -1481,6 +1481,10 @@ export default function ClockDisplay() {
   const publicPageUrl = publicOrigin && id
     ? `${publicOrigin}/commander/tournaments/${id}/public`
     : '';
+  // Phase 5 (2026-12-13): the clock QR opens the phone view; the public page stays reachable from it and elsewhere.
+  const phonePageUrl = publicOrigin && id
+    ? `${publicOrigin}/commander/tournaments/${id}/phone`
+    : '';
 
   if (loadError && (!data || data.tournament?.id !== id)) {
     return (
@@ -2382,7 +2386,7 @@ export default function ClockDisplay() {
             leaders={chipLeaders} payoutPage={payoutPage}
             tr={tr} layout={displayOpts.layout} facts={clockFacts}
             denominations={displayOpts.show_chip_colors && chipDenoms.length > 0 ? <div style={{ display: 'flex', gap: 8, fontSize: '1cqw' }}>{chipDenoms.map((ch, i) => <span key={i}><i style={{ display: 'inline-block', width: '.7em', height: '.7em', borderRadius: '50%', marginRight: 4, background: normalizeSdColor(ch.color, '#1054AE') }} />{ch.label || formatChipCount(ch.value)}</span>)}</div> : null}
-            qr={showQr && !previewParam && publicPageUrl ? <><ClockQr target={publicPageUrl} minModulePixels={3} label="Live Tournament Public Page QR Code" /><span>{tr('Live Updates')}</span></> : null}
+            qr={showQr && !previewParam && phonePageUrl ? <><ClockQr target={phonePageUrl} minModulePixels={3} label="Live Tournament Phone View QR Code" /><span>{tr('Live Updates')}</span></> : null}
           />
 
         )}
