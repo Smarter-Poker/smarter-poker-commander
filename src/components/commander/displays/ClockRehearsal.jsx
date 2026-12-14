@@ -1,0 +1,88 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Pause, Play, RotateCcw, X } from 'lucide-react';
+import TournamentClockBoard, { ClockChipDenominations, ClockDisplayHeader, clockThemeStyle } from './TournamentClockBoard';
+import { SatinButton, SatinChip, SatinDialog } from '../shared/Satin';
+import board from '../../../../styles/TournamentClockBoard.module.css';
+import rh from '../../../../styles/ClockRehearsal.module.css';
+import {
+  REHEARSAL_MOMENTS, REHEARSAL_SPEEDS, REHEARSAL_TOTAL_SECONDS, advanceRehearsal, rehearsalBoardProps, simulateRehearsal,
+} from '../../../lib/commander/clockRehearsalSim';
+
+const hms = s => {
+  const v = Math.floor(s), h = Math.floor(v / 3600), m = Math.floor((v % 3600) / 60);
+  return `${h}:${String(m).padStart(2, '0')}`;
+};
+
+/**
+ * Rehearsal Mode (2026-12-13): plays a preset against a whole sample
+ * tournament in the browser at 1x, 10x or 60x. Every tile and Show When rule
+ * reacts through the live clock's own board. Nothing is read or written, no
+ * sound plays and no usage is counted: this component makes no requests.
+ */
+export default function ClockRehearsal({ preset, venueName, venueLogo, venueFallbackLogo, onClose }) {
+  const [elapsed, setElapsed] = useState(0);
+  const [playing, setPlaying] = useState(true);
+  const [speed, setSpeed] = useState(60);
+  const last = useRef(null);
+  const theme = preset?.theme || {};
+  const options = useMemo(() => preset?.display_options || {}, [preset]);
+
+  useEffect(() => {
+    if (!playing) { last.current = null; return undefined; }
+    const timer = setInterval(() => {
+      const now = performance.now();
+      const real = last.current === null ? 0 : now - last.current;
+      last.current = now;
+      setElapsed(prev => {
+        const next = advanceRehearsal(prev, real, speed);
+        if (next >= REHEARSAL_TOTAL_SECONDS) setPlaying(false);
+        return next;
+      });
+    }, 100);
+    return () => clearInterval(timer);
+  }, [playing, speed]);
+
+  const state = simulateRehearsal(elapsed);
+  const { board: props, facts } = rehearsalBoardProps(state, options, Date.now());
+  const jump = moment => { last.current = null; setElapsed(moment.at); };
+  const reached = REHEARSAL_MOMENTS.filter(m => m.at <= state.elapsed).pop();
+  const image = options.background_image_url;
+
+  return createPortal(
+    <SatinDialog id="clock-rehearsal" label="Rehearsal Mode" onDismiss={onClose} className={rh.scrim} sheetClassName={rh.sheet}>
+      <div className={rh.bar}>
+        <h2 className={rh.title}>Rehearsal · {preset?.name || 'Original Clock'}</h2>
+        <span className={rh.sample} data-testid="rehearsal-sample-badge">Sample Data</span>
+        <SatinButton size="sm" onClick={onClose} aria-label="Close Rehearsal"><X size={16} /> Close</SatinButton>
+      </div>
+      <div className={rh.stage}>
+        <div className={board.preview} role="group" aria-label="Rehearsal Clock" data-rehearsal-moment={reached?.id}
+          style={{ ...clockThemeStyle(theme), ...(image ? { backgroundImage: `url(${image})`, backgroundSize: 'cover' } : {}) }}>
+          <ClockDisplayHeader venueName={venueName} title="Sample Tournament" logo={venueLogo} fallbackLogo={venueFallbackLogo} />
+          <TournamentClockBoard {...props} facts={facts}
+            denominations={options.show_chip_colors === true && Array.isArray(options.chip_denominations) && options.chip_denominations.length
+              ? <ClockChipDenominations chips={options.chip_denominations} /> : null} />
+          <div className={board.previewFooter}>Sample Data · Rehearsal <span>Powered By Smarter Poker</span></div>
+        </div>
+      </div>
+      <div className={rh.controls} role="group" aria-label="Rehearsal Controls">
+        <div className={rh.row}>
+          <SatinButton variant="primary" data-testid="rehearsal-play" onClick={() => {
+            if (!playing && elapsed >= REHEARSAL_TOTAL_SECONDS) setElapsed(0);
+            setPlaying(p => !p);
+          }}>
+            {playing ? <><Pause size={16} /> Pause</> : <><Play size={16} /> Play</>}
+          </SatinButton>
+          <SatinButton onClick={() => { last.current = null; setElapsed(0); }}><RotateCcw size={16} /> Restart</SatinButton>
+          <div className={rh.speeds} role="group" aria-label="Speed">
+            {REHEARSAL_SPEEDS.map(s => <SatinChip key={s} className={rh.chip} selected={speed === s} onClick={() => setSpeed(s)}>{s}x</SatinChip>)}
+          </div>
+          <span className={rh.elapsed} data-testid="rehearsal-elapsed" aria-label="Sample Time Elapsed">{hms(state.elapsed)} / {hms(REHEARSAL_TOTAL_SECONDS)}</span>
+        </div>
+        <div className={rh.row} role="group" aria-label="Jump To Moment">
+          {REHEARSAL_MOMENTS.map(m => <SatinChip key={m.id} className={rh.chip} selected={reached?.id === m.id} onClick={() => jump(m)}>{m.label}</SatinChip>)}
+        </div>
+      </div>
+    </SatinDialog>, document.body);
+}

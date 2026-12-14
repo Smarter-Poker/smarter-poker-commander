@@ -58,6 +58,7 @@ import { summarizeMysteryBountyPool } from '../../../../src/lib/commander/myster
 import { sanitizePauseReason } from '../../../../src/lib/commander/announcementVoices';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 import { lateRegistrationFeed, loadClockExtras, requestedClockExtras } from '../../../../src/lib/commander/clockExtras';
+import { loadScreenClockPreset } from '../../../../src/lib/commander/screenClockPreset';
 
 /**
  * Whether the caller of the public clock may see full player names on the
@@ -854,17 +855,17 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
 
     // Null means the assignment was cleared or its row is gone. On
     // store failure, omit the field so TVs retain the last preset.
+    // Null means no preset applies (built-in board). On store failure, omit
+    // the field so TVs retain the last preset. Scheduled Layouts (2026-12-13):
+    // the tournament's own preset, then the room schedule, then the room default.
     let screenPreset;
-    const wantsPreset = include.includes('preset');
-    const presetId = wantsPreset ? tournament.settings?.clock_preset_id : null;
-    if (wantsPreset && !presetId) screenPreset = null;
-    if (presetId) {
-      const { data, error } = await getSupabase().from('commander_clock_presets')
-        .select('id,theme,display_options').eq('venue_id', tournament.venue_id)
-        .eq('id', presetId).maybeSingle();
-      if (error) console.warn('[clock] Could not load screen preset:', error.message);
-      else if (!data) screenPreset = null;
-      else {
+    let presetRule;
+    if (include.includes('preset')) {
+      const loaded = await loadScreenClockPreset(getSupabase(), tournament, { nowMs: serverNowMs, columns: 'id,theme,display_options,is_default' });
+      const data = loaded.row;
+      presetRule = loaded.rule;
+      if (data === null) screenPreset = null;
+      else if (data) {
         // This endpoint is public. Only expose the selected TV's rendering options.
         const pick = (source, keys) => Object.fromEntries(keys.filter(key => source?.[key] !== undefined).map(key => [key, source[key]]));
         screenPreset = {
@@ -998,6 +999,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       success: true,
       data: {
         preset: screenPreset,
+        ...(presetRule ? { preset_rule: { source: presetRule.source, next_change_ms: presetRule.next_change_ms } } : {}),
         defaultAnnouncerVoice,
         server_now: new Date(serverNowMs).toISOString(),
         server_now_ms: serverNowMs,

@@ -17,6 +17,9 @@ import { normalizeClockDisplayOptions } from '../../src/lib/commander/clockLayou
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../src/lib/commander/clockDisplayDefaults';
 // Locking and usage (2026-12-13): server-owned keys inside display_options.
+// Scheduled Layouts (2026-12-13): day and time windows stored on each preset.
+import { CLOCK_SCHEDULE_MAX_WINDOWS, normalizeClockSchedule } from '../../src/lib/commander/clockPresetSchedule';
+import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
 import {
     CLOCK_PRESET_LOCKED_MESSAGE, isClockPresetLocked, lockedDisplayOptions, mayManageClockPresetLocks,
     nextClockPresetUsage, withServerKeys, withoutServerKeys,
@@ -84,7 +87,9 @@ export default async function handler(req, res) {
 
               if (error) throw error;
 
-              return res.status(200).json({ success: true, data: data || [] });
+              // The venue's time zone lets the editor show which preset the schedule picks now.
+              const timeZone = await fetchVenueTimeZone(getSupabase(), resolvedVenueId);
+              return res.status(200).json({ success: true, data: data || [], time_zone: timeZone });
           } catch (err) {
               try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
               console.error('[clock-presets] GET error:', err);
@@ -143,8 +148,14 @@ export default async function handler(req, res) {
               const presetId = req.query.id || req.body?.id;
               if (!presetId) return res.status(400).json({ success: false, error: { code: 'VALIDATION', message: 'Preset ID Required' } });
 
-              const { name, theme, display_options: rawOptions, is_default, locked } = req.body || {};
+              const { name, theme, display_options: rawOptions, is_default, locked, schedule } = req.body || {};
               const display_options = withoutServerKeys(rawOptions);
+              // A schedule is a list of windows (or { windows }); null or an empty list clears it.
+              const scheduleWindows = schedule === undefined || schedule === null ? [] : Array.isArray(schedule) ? schedule : schedule?.windows;
+              if (schedule !== undefined && (!Array.isArray(scheduleWindows) || scheduleWindows.length > CLOCK_SCHEDULE_MAX_WINDOWS
+                  || (scheduleWindows.length > 0 && (normalizeClockSchedule(scheduleWindows)?.windows.length || 0) !== scheduleWindows.length))) {
+                  return res.status(400).json({ success: false, error: { code: 'VALIDATION', message: 'Each Schedule Window Needs Days, A Start And An End' } });
+              }
 
               if (name !== undefined && !String(name).trim()) {
                   return res.status(400).json({ success: false, error: { code: 'VALIDATION', message: 'Name Is Required' } });
@@ -190,6 +201,13 @@ export default async function handler(req, res) {
               if (changesContent) {
                   nextOptions = nextOptions || { ...stored };
                   nextOptions.usage = nextClockPresetUsage(stored, 'save', updates.updated_at);
+              }
+              // Choosing when a preset runs is like choosing the default: open to
+              // every supervisor, even on a locked preset, and not a content save.
+              if (schedule !== undefined) {
+                  const clean = normalizeClockSchedule(scheduleWindows);
+                  nextOptions = { ...(nextOptions || stored) };
+                  if (clean) nextOptions.schedule = clean; else delete nextOptions.schedule;
               }
               if (locked !== undefined) {
                   nextOptions = lockedDisplayOptions(nextOptions || stored, locked, String(staff.role || '').toLowerCase(), updates.updated_at);

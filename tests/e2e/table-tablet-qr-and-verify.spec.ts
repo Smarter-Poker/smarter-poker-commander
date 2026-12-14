@@ -950,7 +950,7 @@ test('Full-screen and paired tables can switch clocks and save a break stack aga
     if (route === 'table-tablets') await page.getByText(/Table 4/i).first().click();
     await page.getByRole('button', {name: 'Tournament Clock', exact: true}).click();
     const clock = page.locator('iframe[title="Tournament Clock"]');
-    await expect(clock).toHaveAttribute('src', '/commander/tournaments/' + TOURNAMENT_ID + '/clock-display');
+    await expect(clock).toHaveAttribute('src', '/commander/tournaments/' + TOURNAMENT_ID + '/clock-display?view=dealer');
     await expect(clock.contentFrame().locator('body')).toContainText(/Evening Deepstack/i, { timeout: 15000 });
     const back = page.getByRole('button', {name: 'Back To Table'});
     const button = await back.boundingBox();
