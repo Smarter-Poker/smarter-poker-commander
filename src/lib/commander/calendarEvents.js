@@ -10,6 +10,29 @@ export function weekFor(day) {
   return Array.from({ length: 7 }, (_, index) => addDaysToKey(day, index - offset));
 }
 
+// The clock controls registration after play starts. Before play, count the
+// scheduled minutes including breaks, but never count a break as a play level.
+export function scheduledRegistrationClose(t) {
+  if (!['scheduled', 'registration'].includes(t.status) || t.late_reg_open === false || t.actual_start) return null;
+  const start = Date.parse(t.scheduled_start);
+  const levels = Number(t.late_registration_levels);
+  if (!Number.isFinite(start) || !Number.isInteger(levels) || levels < 0 || t.late_registration_levels == null) return null;
+  if (!levels) return t.scheduled_start;
+  if (!Array.isArray(t.blind_structure)) return null;
+  let minutes = 0;
+  let played = 0;
+  for (const row of t.blind_structure) {
+    const duration = Number(row?.duration ?? row?.duration_minutes);
+    if (!Number.isFinite(duration) || duration <= 0) return null;
+    minutes += duration;
+    if (!row.is_break && ++played === levels) {
+      const close = new Date(start + minutes * 60000);
+      return Number.isFinite(close.getTime()) ? close.toISOString() : null;
+    }
+  }
+  return null;
+}
+
 export function published(event, now = Date.now()) {
   return !!event && event.broadcast_to_smarter === true && event.settings?.test_batch == null &&
     (ACTIVE_STATES.includes(event.status) ||

@@ -38,6 +38,8 @@ import {
   hasSavedLocalAnnouncerVoice,
 } from '../../../../src/lib/commander/announcementVoices';
 import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
+import { evaluateFloorCageExceptions } from '../../../../src/lib/commander/tournamentOperationsWave3';
+import { toFloorCageRadarEntries } from '../../../../src/lib/commander/floorCageRadarEntries';
 import { SatinPanel, SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
 const TdQrActionBar = dynamic(() => import('../../../../src/components/commander/td/TdQrActionBar'), { ssr: false });
@@ -971,6 +973,8 @@ export default function TDControlCenter() {
   const overlayBadge = overlayRadar
     ? getOverlayRadarBadge(overlayRadar.status, overlayRadar.overlayAmount)
     : null;
+  // Plain value, not a hook: this runs after the loading/error early returns above.
+  const floorCageRadar = evaluateFloorCageExceptions({ entries: toFloorCageRadarEntries(floor?.entries) });
 
   const h4hActive = Boolean(alerts.hand_for_hand || h4hState?.active);
   const h4hActiveTables = asArray(h4hState?.active_tables).length > 0
@@ -1143,6 +1147,83 @@ export default function TDControlCenter() {
             </div>
           </div>
         )}
+
+        {/* ===== REAL-TIME FLOOR-VS-CAGE EXCEPTION RADAR ===== */}
+        <div
+          role="region"
+          aria-label="Floor Vs Cage Exception Radar"
+          className="rounded-xl px-4 py-3 border"
+          style={{
+            background: '#0D192E',
+            borderColor: floorCageRadar.healthy ? '#1E3A5F' : '#EF4444',
+          }}
+        >
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              {floorCageRadar.healthy
+                ? <CheckCircle2 className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                : <AlertTriangle className="w-4 h-4 text-[#EF4444] flex-shrink-0" />}
+              <span className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
+                Floor-Vs-Cage Exception Radar
+              </span>
+              <span
+                className="px-2 py-0.5 rounded-full text-[11px] font-bold"
+                style={{
+                  background: floorCageRadar.healthy ? '#132240' : '#EF4444',
+                  color: floorCageRadar.healthy ? '#F2F7FF' : '#F2F7FF',
+                }}
+              >
+                {floorCageRadar.healthy ? 'All Clear' : `${floorCageRadar.totalCount} Exception${floorCageRadar.totalCount === 1 ? '' : 's'}`}
+              </span>
+            </div>
+            <SatinButton size="sm" onClick={() => navigateTo('reports')}>
+              Open Reconciliation
+            </SatinButton>
+          </div>
+          {!floorCageRadar.healthy && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mt-2.5">
+              {floorCageRadar.unseatedPaid.length > 0 && (
+                <div className="p-2.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F] flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#EF4444]">
+                      {floorCageRadar.unseatedPaid.length} Unseated Paid &gt; 5m
+                    </div>
+                    <div className="text-[11px] text-[#A9BDD1] truncate">
+                      {floorCageRadar.unseatedPaid.slice(0, 2).map((u) => `${u.player_name} (${u.minutes_waiting}m)`).join(', ')}
+                    </div>
+                  </div>
+                  <SatinButton size="sm" variant="primary" onClick={() => navigateTo('tables')}>Seat</SatinButton>
+                </div>
+              )}
+              {floorCageRadar.unpaidItm.length > 0 && (
+                <div className="p-2.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F] flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#EF4444]">
+                      {floorCageRadar.unpaidItm.length} Unpaid ITM Bust{floorCageRadar.unpaidItm.length === 1 ? '' : 's'}
+                    </div>
+                    <div className="text-[11px] text-[#A9BDD1] truncate">
+                      {floorCageRadar.unpaidItm.slice(0, 2).map((u) => `${u.player_name} ($${u.payout_amount.toLocaleString()})`).join(', ')}
+                    </div>
+                  </div>
+                  <SatinButton size="sm" variant="primary" onClick={() => navigateTo('payouts')}>Pay</SatinButton>
+                </div>
+              )}
+              {floorCageRadar.zeroChipActive.length > 0 && (
+                <div className="p-2.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F] flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#EF4444]">
+                      {floorCageRadar.zeroChipActive.length} Zero-Chip Active Seat{floorCageRadar.zeroChipActive.length === 1 ? '' : 's'}
+                    </div>
+                    <div className="text-[11px] text-[#A9BDD1] truncate">
+                      {floorCageRadar.zeroChipActive.slice(0, 2).map((u) => `${u.player_name} (T${u.table_number})`).join(', ')}
+                    </div>
+                  </div>
+                  <SatinButton size="sm" variant="primary" onClick={() => navigateTo('players')}>Fix</SatinButton>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
         <div className={styles.metrics}>
             <StatCard icon={Users} label="Remaining" value={stats.players_remaining} color="#F2F7FF" />

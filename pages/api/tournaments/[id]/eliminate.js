@@ -35,6 +35,10 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 import { resolveAuditActor } from '../../../../src/lib/commander/auditActor';
+import {
+  resolveSimultaneousBubbleBusts,
+  detectMilestoneQualifiers,
+} from '../../../../src/lib/commander/tournamentAnalytics';
 
 
 let _supabase = null;
@@ -106,6 +110,7 @@ export default async function handler(req, res) {
       // Staff is already validated by guardWriteStaff at the handler level
 
       const {
+        action,
         entry_id,
         eliminated_by_id,
         eliminated_by_entry_id,
@@ -113,6 +118,152 @@ export default async function handler(req, res) {
         retry_payout_receipt,
         expected_seat,
       } = req.body || {};
+
+      // Wave 3: TDA Rule #17 simultaneous Hand-For-Hand multi-table bubble bust resolution
+      if (typeof action === 'string' && action.trim().toLowerCase() === 'resolve_h4h_busts') {
+        const {
+          busted_players,
+          payout_slots,
+          next_paid_position,
+          tie_break_mode,
+        } = req.body || {};
+
+        if (!Array.isArray(busted_players) || busted_players.length === 0) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'busted_players Array Is Required' },
+          });
+        }
+
+        const { data: h4hTournament, error: h4hTErr } = await getSupabase()
+          .from('commander_tournaments')
+          .select('*')
+          .eq('id', tournamentId)
+          .maybeSingle();
+
+        if (h4hTErr || !h4hTournament) {
+          return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+        }
+        if (denyCrossVenue(res, _g, h4hTournament)) return;
+
+        const resolution = resolveSimultaneousBubbleBusts(busted_players, {
+          payoutSlots: Array.isArray(payout_slots) ? payout_slots : [],
+          nextPaidPosition: next_paid_position ?? 1,
+          tieBreakMode: tie_break_mode || 'starting_stack',
+        });
+
+        const placementEntryIds = resolution.placements
+          .map((p) => p.entry_id)
+          .filter(Boolean)
+          .map(String);
+
+        let persistedCount = 0;
+        let payoutWriteFailure = null;
+
+        if (placementEntryIds.length > 0) {
+          const { data: matchedEntries, error: matchErr } = await getSupabase()
+            .from('commander_tournament_entries')
+            .select('id, tournament_id, status, current_chips, metadata')
+            .eq('tournament_id', tournamentId)
+            .in('id', placementEntryIds);
+
+          if (matchErr) {
+            console.error('[eliminate.js] h4h entries lookup failed:', matchErr.message || matchErr);
+            return res.status(500).json({
+              success: false,
+              error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Simultaneous Bust Entries' },
+            });
+          }
+
+          const matchedById = new Map((matchedEntries || []).map((e) => [String(e.id), e]));
+          const validPlacements = resolution.placements.filter((p) => p.entry_id && matchedById.has(String(p.entry_id)));
+
+          if (validPlacements.length > 0) {
+            const payoutRows = validPlacements.map((p) => ({
+              entry_id: String(p.entry_id),
+              finish_position: p.finish_position,
+              payout_amount: p.payout_amount,
+              payout_position: p.payout_amount > 0 ? p.finish_position : null,
+              status: 'eliminated',
+            }));
+
+            const lockedOut = await recordPayoutsLocked(getSupabase(), tournamentId, payoutRows);
+            if (lockedOut.refused) {
+              return res.status(lockedOut.refused.status).json(lockedOut.refused.body);
+            }
+
+            const resolvedAt = new Date().toISOString();
+            for (const p of validPlacements) {
+              const baseEntry = matchedById.get(String(p.entry_id));
+              const prevMeta = (baseEntry?.metadata && typeof baseEntry.metadata === 'object' && !Array.isArray(baseEntry.metadata))
+                ? baseEntry.metadata
+                : {};
+              const { error: metaErr } = await getSupabase()
+                .from('commander_tournament_entries')
+                .update({
+                  current_chips: 0,
+                  table_number: null,
+                  seat_number: null,
+                  eliminated_at: resolvedAt,
+                  metadata: {
+                    ...prevMeta,
+                    h4h_simultaneous_bust: true,
+                    h4h_rule_note: p.rule_note,
+                    pre_hand_chips: p.pre_hand_chips,
+                    resolved_at: resolvedAt,
+                  },
+                })
+                .eq('id', p.entry_id)
+                .eq('tournament_id', tournamentId);
+              if (metaErr) {
+                console.warn('[eliminate.js] h4h metadata update warning:', metaErr.message || metaErr);
+                payoutWriteFailure = 'One Or More Entry Metadata Updates Failed';
+              } else {
+                persistedCount += 1;
+              }
+            }
+
+            broadcastTableSync({
+              venueId: h4hTournament.venue_id,
+              tournamentId,
+              tableNumber: null,
+              reason: 'h4h_busts_resolved',
+            });
+          }
+        }
+
+        let milestoneQualifiers;
+        if (
+          String(h4hTournament.tournament_type || '').toLowerCase() === 'satellite'
+          && Number(h4hTournament.settings?.milestone_chip_target) > 0
+        ) {
+          const { rows: liveSatEntries } = await readAllPages(
+            () => getSupabase()
+              .from('commander_tournament_entries')
+              .select('id, player_id, player_name, status, table_number, seat_number, current_chips, metadata')
+              .eq('tournament_id', tournamentId)
+              .in('status', LIVE_ENTRY_STATUSES),
+            { maxRows: 50000 }
+          );
+          milestoneQualifiers = detectMilestoneQualifiers(
+            liveSatEntries || [],
+            Number(h4hTournament.settings.milestone_chip_target)
+          );
+        }
+
+        return res.status(200).json({
+          success: true,
+          data: {
+            resolution,
+            placements: resolution.placements,
+            mode: resolution.mode,
+            total_pool_distributed: resolution.totalPoolDistributed,
+            persisted_count: persistedCount,
+            payoutWriteFailure,
+            ...(milestoneQualifiers !== undefined ? { milestone_qualifiers: milestoneQualifiers } : {}),
+          },
+        });
+      }
 
       if (!entry_id) {
         return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Entry ID Required' } });
@@ -878,6 +1029,30 @@ export default async function handler(req, res) {
       }
 
 
+      let milestoneQualifiers;
+      const activeTourney = freshTournament || tournament;
+      if (
+        String(activeTourney?.tournament_type || '').toLowerCase() === 'satellite'
+        && Number(activeTourney?.settings?.milestone_chip_target) > 0
+      ) {
+        try {
+          const { rows: liveSatEntries } = await readAllPages(
+            () => getSupabase()
+              .from('commander_tournament_entries')
+              .select('id, player_id, player_name, status, table_number, seat_number, current_chips, metadata')
+              .eq('tournament_id', tournamentId)
+              .in('status', LIVE_ENTRY_STATUSES),
+            { maxRows: 50000 }
+          );
+          milestoneQualifiers = detectMilestoneQualifiers(
+            liveSatEntries || [],
+            Number(activeTourney.settings.milestone_chip_target)
+          );
+        } catch (msErr) {
+          console.warn('[eliminate.js] milestone qualifiers lookup warning:', msErr?.message || msErr);
+        }
+      }
+
       return res.status(200).json({
         success: true,
         data: {
@@ -924,7 +1099,8 @@ export default async function handler(req, res) {
             seat_number: promotedAlternate.seat_number
           } : undefined,
           // Included when a table was automatically broken - frontend uses this to print receipts
-          auto_break: autoBreakResult || undefined
+          auto_break: autoBreakResult || undefined,
+          ...(milestoneQualifiers !== undefined ? { milestone_qualifiers: milestoneQualifiers } : {})
         }
       });
     } catch (error) {

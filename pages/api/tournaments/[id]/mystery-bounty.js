@@ -14,6 +14,7 @@ import {
   summarizeMysteryBountyPool,
   drawMysteryBountyEnvelope,
 } from '../../../../src/lib/commander/mysteryBounty';
+import { summarizeMysteryBountyVault } from '../../../../src/lib/commander/tournamentAnalytics';
 import {
   createServerTimer,
   checkExpectedUpdatedAt,
@@ -31,6 +32,52 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+function buildVaultSummary(tournament, settings, config) {
+  const safeSettings = (settings && typeof settings === 'object' && !Array.isArray(settings)) ? settings : {};
+  const safeConfig = (config && typeof config === 'object' && !Array.isArray(config)) ? config : {};
+  const normalizedTiers = normalizeEnvelopeTiers(safeConfig.tiers || []);
+  const vaultTiers = normalizedTiers.map((t) => ({
+    label: t.label,
+    amount: t.amount,
+    total: t.total_count,
+    drawn: t.drawn_count,
+  }));
+  const payingPlaces = Number(tournament?.paying_places) || 0;
+  const playersRemaining = Number(tournament?.players_remaining) || 0;
+  const isItm = Boolean(
+    safeSettings.mystery_bounty_unlocked
+    || safeConfig.unlocked
+    || (payingPlaces > 0 && playersRemaining > 0 && playersRemaining <= payingPlaces)
+  );
+  const explicitMode = safeConfig.activation_mode
+    || safeSettings.mystery_bounty_activation_mode
+    || safeSettings.mystery_bounty_activation_gate
+    || safeSettings.mystery_bounty_activation
+    || null;
+  const activationMode = explicitMode
+    ? String(explicitMode).trim().toLowerCase()
+    : 'level';
+  const currentLevel = (Number(tournament?.current_level) || 0) + 1;
+  const activationLevel = Math.max(1, Math.floor(Number(safeConfig.active_from_level ?? safeSettings.mystery_bounty_activation_level) || 1));
+
+  const rawVault = summarizeMysteryBountyVault(vaultTiers, safeConfig.draws || [], {
+    activationMode,
+    activationLevel,
+    currentLevel,
+    isItm,
+    currentDay: Math.max(1, Number(tournament?.current_day) || 1),
+  });
+
+  if (safeSettings.mystery_bounty_unlocked || safeConfig.unlocked) {
+    return {
+      ...rawVault,
+      isActivated: true,
+      activationLabel: 'Active (Unlocked By Tournament Director)',
+    };
+  }
+  return rawVault;
 }
 
 export default async function handler(req, res) {
@@ -71,7 +118,7 @@ export default async function handler(req, res) {
     const { data: tournament, error: readErr } = await timer.time('db', () =>
       supabase
         .from('commander_tournaments')
-        .select('id, venue_id, name, settings, updated_at')
+        .select('id, venue_id, name, status, current_level, current_day, players_remaining, paying_places, settings, updated_at')
         .eq('id', tournamentId)
         .maybeSingle()
     );
@@ -102,6 +149,10 @@ export default async function handler(req, res) {
         ? existingSettings.mystery_bounty
         : { enabled: false, active_from_level: 1, tiers: [], draws: [] };
 
+    const currentPullQueue = Array.isArray(existingSettings.mystery_bounty_pull_queue)
+      ? existingSettings.mystery_bounty_pull_queue
+      : [];
+
     if (req.method === 'GET') {
       timer.flush();
       return res.status(200).json({
@@ -111,6 +162,8 @@ export default async function handler(req, res) {
           tournament_name: tournament.name,
           updated_at: tournament.updated_at || currentConfig.updated_at || null,
           mystery_bounty: summarizeMysteryBountyPool(currentConfig),
+          vault: buildVaultSummary(tournament, existingSettings, currentConfig),
+          pull_queue: currentPullQueue,
         },
       });
     }
@@ -138,7 +191,11 @@ export default async function handler(req, res) {
     let nextConfig = null;
     let drawRecord = null;
     let latestMysteryReveal = null;
+    let nextPullQueue = currentPullQueue;
+    let nextUnlocked = Boolean(existingSettings.mystery_bounty_unlocked);
+    let nextAnnouncement = null;
     const actorName = staff?.display_name || staff?.name || 'Tournament Director';
+    const nowIso = new Date().toISOString();
 
     if (action === 'configure') {
       const tiers = normalizeEnvelopeTiers(body.tiers || []);
@@ -149,15 +206,32 @@ export default async function handler(req, res) {
           error: { code: 'VALIDATION_ERROR', message: 'At Least One Valid Envelope Tier Is Required' },
         });
       }
+      const validActivationModes = new Set(['itm', 'day2', 'level', 'always']);
+      const reqActivationMode = typeof body.activation_mode === 'string' && validActivationModes.has(body.activation_mode.trim().toLowerCase())
+        ? body.activation_mode.trim().toLowerCase()
+        : (currentConfig.activation_mode || null);
       nextConfig = {
         enabled: body.enabled !== false,
         active_from_level: Math.max(1, Math.floor(Number(body.active_from_level) || 1)),
+        ...(reqActivationMode ? { activation_mode: reqActivationMode } : {}),
         tiers,
         draws: body.preserve_draws === true && Array.isArray(currentConfig.draws) ? currentConfig.draws : [],
-        updated_at: new Date().toISOString(),
+        updated_at: nowIso,
         updated_by: actorName,
       };
     } else if (action === 'draw') {
+      const currentVault = buildVaultSummary(tournament, existingSettings, currentConfig);
+      if (!currentVault.isActivated && body.override_activation !== true) {
+        timer.flush();
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'VAULT_LOCKED',
+            message: currentVault.activationLabel || 'Mystery Bounty Vault Is Locked Until Activation',
+          },
+          vault: currentVault,
+        });
+      }
       const winnerName = typeof body.winner_name === 'string' ? body.winner_name.trim() : '';
       if (!winnerName) {
         timer.flush();
@@ -190,7 +264,52 @@ export default async function handler(req, res) {
         player_name: drawRecord.winner_name,
         remaining_envelopes: drawSummary.remaining_envelopes,
         top_remaining: drawSummary.top_remaining_usd,
-        revealed_at: drawRecord.drawn_at || new Date().toISOString(),
+        revealed_at: drawRecord.drawn_at || nowIso,
+      };
+      if (body.winner_entry_id && currentPullQueue.length > 0) {
+        const idx = currentPullQueue.findIndex((t) => String(t?.entry_id || '') === String(body.winner_entry_id));
+        if (idx >= 0) {
+          nextPullQueue = [...currentPullQueue.slice(0, idx), ...currentPullQueue.slice(idx + 1)];
+        }
+      }
+    } else if (action === 'earn_token') {
+      const tokenEntryId = body.entry_id ? String(body.entry_id).trim() : null;
+      const tokenPlayerName = typeof body.player_name === 'string' ? body.player_name.trim().slice(0, 120) : '';
+      if (!tokenEntryId && !tokenPlayerName) {
+        timer.flush();
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'entry_id Or player_name Is Required To Earn A Mystery Bounty Token' },
+        });
+      }
+      const tokenEntry = {
+        entry_id: tokenEntryId,
+        player_name: tokenPlayerName || 'Player',
+        earned_at: nowIso,
+      };
+      nextPullQueue = [...currentPullQueue, tokenEntry].slice(-500);
+      nextConfig = { ...currentConfig, updated_at: nowIso };
+    } else if (action === 'unlock_vault') {
+      nextUnlocked = true;
+      nextConfig = {
+        ...currentConfig,
+        enabled: true,
+        unlocked: true,
+        unlocked_at: nowIso,
+        unlocked_by: actorName,
+        updated_at: nowIso,
+      };
+      const unlockMsgText = (typeof body.message === 'string' && body.message.trim())
+        ? body.message.trim().slice(0, 300)
+        : 'Mystery Bounties are now LIVE! Bring your knockout bounty chips to the Mystery Vault stage on break.';
+      nextAnnouncement = {
+        id: `mb_unlock_${Date.now()}`,
+        type: 'announcement',
+        text: unlockMsgText,
+        message: unlockMsgText,
+        updated_at: nowIso,
+        created_at: nowIso,
+        expires_at: new Date(Date.now() + 120 * 1000).toISOString(),
       };
     } else {
       timer.flush();
@@ -201,15 +320,24 @@ export default async function handler(req, res) {
     }
 
     const updatedAt = new Date().toISOString();
+    const nextSettings = {
+      ...existingSettings,
+      mystery_bounty: nextConfig,
+      mystery_bounty_pull_queue: nextPullQueue,
+      ...(nextUnlocked ? { mystery_bounty_unlocked: true } : {}),
+      ...(latestMysteryReveal ? { latest_mystery_reveal: latestMysteryReveal } : {}),
+      ...(nextAnnouncement ? {
+        current_message: nextAnnouncement,
+        ...(existingSettings.clock_state && typeof existingSettings.clock_state === 'object'
+          ? { clock_state: { ...existingSettings.clock_state, current_message: nextAnnouncement } }
+          : {}),
+      } : {}),
+    };
     const { data: updatedRow, error: writeErr } = await timer.time('db_write', () => {
       let query = supabase
         .from('commander_tournaments')
         .update({
-          settings: {
-            ...existingSettings,
-            mystery_bounty: nextConfig,
-            ...(latestMysteryReveal ? { latest_mystery_reveal: latestMysteryReveal } : {}),
-          },
+          settings: nextSettings,
           updated_at: updatedAt,
         })
         .eq('id', tournament.id)
@@ -283,7 +411,11 @@ export default async function handler(req, res) {
     try {
       await logAction(
         {
-          action: action === 'draw' ? 'mystery_bounty_draw' : 'mystery_bounty_configure',
+          action: action === 'draw'
+            ? 'mystery_bounty_draw'
+            : (action === 'earn_token'
+              ? 'mystery_bounty_earn_token'
+              : (action === 'unlock_vault' ? 'mystery_bounty_unlock_vault' : 'mystery_bounty_configure')),
           category: 'tournament',
         },
         {
@@ -294,7 +426,7 @@ export default async function handler(req, res) {
           targetName: tournament.name || 'Tournament',
           metadata: drawRecord
             ? { winner_name: drawRecord.winner_name, amount_usd: drawRecord.amount_usd, tier_id: drawRecord.tier_id }
-            : { tier_count: nextConfig.tiers.length },
+            : { tier_count: Array.isArray(nextConfig.tiers) ? nextConfig.tiers.length : 0, pull_queue_size: nextPullQueue.length, unlocked: nextUnlocked },
           req,
         }
       );
@@ -310,6 +442,8 @@ export default async function handler(req, res) {
         draw: drawRecord,
         credited,
         mystery_bounty: summarizeMysteryBountyPool(nextConfig),
+        vault: buildVaultSummary(tournament, nextSettings, nextConfig),
+        pull_queue: nextPullQueue,
       },
     };
     if (idempotencyKey) {

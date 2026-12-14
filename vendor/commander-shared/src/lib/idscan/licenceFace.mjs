@@ -71,24 +71,113 @@ export function toLines(text) {
         .filter(Boolean);
 }
 
+const MONTH_ABBR = Object.freeze({
+    JAN: 1, JANUARY: 1,
+    FEB: 2, FEBRUARY: 2,
+    MAR: 3, MARCH: 3,
+    APR: 4, APRIL: 4,
+    MAY: 5,
+    JUN: 6, JUNE: 6,
+    JUL: 7, JULY: 7,
+    AUG: 8, AUGUST: 8,
+    SEP: 9, SEPT: 9, SEPTEMBER: 9,
+    OCT: 10, OCTOBER: 10,
+    NOV: 11, NOVEMBER: 11,
+    DEC: 12, DECEMBER: 12,
+});
+
+const MILITARY_ID_HEADER_RE = /\b(?:UNIFORMED\s+SERVICES|DEPARTMENT\s+OF\s+DEFENSE|USID|GENEVA\s+CONVENTIONS|DOD\s+ID(?:\s+NUMBER)?|EDIPI)\b/i;
+
+function formatValidatedIsoDate(year, month, day) {
+    if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return null;
+    if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+    const dt = new Date(Date.UTC(year, month - 1, day));
+    if (
+        dt.getUTCFullYear() !== year
+        || dt.getUTCMonth() !== month - 1
+        || dt.getUTCDate() !== day
+    ) {
+        return null;
+    }
+    return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
 /**
  * A date printed on a card, as ISO, or null.
  *
- * US cards print MM/DD/YYYY. A two-digit year is refused outright rather than
- * guessed: on a licence the same two digits could be a birth year or an expiry
- * year a century apart, and being wrong about either is worse than being
- * absent.
+ * Supports US `MM/DD/YYYY` (tolerating a space inside OCR day digits),
+ * ISO / year-first `YYYY-MM-DD` / `YYYY/MM/DD` / `YYYY.MM.DD`,
+ * international & DoD month-name forms (`DD MMM YYYY`, `MMM DD YYYY`,
+ * `YYYY MMM DD`, and compact `YYYYMMMDD` such as `2028JAN15`), plus
+ * unambiguous `DD/MM/YYYY` when the first token is `13..31` and the second
+ * is `1..12`.
+ *
+ * A two-digit year is refused outright rather than guessed: on a licence the
+ * same two digits could be a birth year or an expiry year a century apart,
+ * and being wrong about either is worse than being absent.
  */
 export function faceDate(value) {
     const text = String(value || '');
+    if (!text.trim()) return null;
+
+    // 1. ISO / year-first numeric: YYYY-MM-DD, YYYY/MM/DD, YYYY.MM.DD
+    const isoNum = text.match(/\b((?:19|20|21)\d{2})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d{1,2})\b/);
+    if (isoNum) {
+        const parsed = formatValidatedIsoDate(Number(isoNum[1]), Number(isoNum[2]), Number(isoNum[3]));
+        if (parsed) return parsed;
+    }
+
+    // 2. Compact DoD / military / Canadian YYYYMMMDD (e.g. 2028JAN15)
+    const compactYmd = text.match(/\b((?:19|20|21)\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(\d{1,2})\b/i);
+    if (compactYmd) {
+        const month = MONTH_ABBR[compactYmd[2].toUpperCase()];
+        const parsed = formatValidatedIsoDate(Number(compactYmd[1]), month, Number(compactYmd[3]));
+        if (parsed) return parsed;
+    }
+
+    // 3. Year-first named month: YYYY MMM DD (e.g. 2028 JAN 15)
+    const namedYmd = text.match(/\b((?:19|20|21)\d{2})[\s/\-.]+([A-Z]{3,9})[\s/\-.]+(\d{1,2})\b/i);
+    if (namedYmd) {
+        const month = MONTH_ABBR[namedYmd[2].toUpperCase()];
+        if (month) {
+            const parsed = formatValidatedIsoDate(Number(namedYmd[1]), month, Number(namedYmd[3]));
+            if (parsed) return parsed;
+        }
+    }
+
+    // 4. Day-first named month: DD MMM YYYY (e.g. 15 JAN 2028)
+    const namedDmy = text.match(/\b(\d{1,2})[\s/\-.]+([A-Z]{3,9})[\s/\-.,]+((?:19|20|21)\d{2})\b/i);
+    if (namedDmy) {
+        const month = MONTH_ABBR[namedDmy[2].toUpperCase()];
+        if (month) {
+            const parsed = formatValidatedIsoDate(Number(namedDmy[3]), month, Number(namedDmy[1]));
+            if (parsed) return parsed;
+        }
+    }
+
+    // 5. Month-first named month: MMM DD YYYY (e.g. JAN 15 2028 or JAN 15, 2028)
+    const namedMdy = text.match(/\b([A-Z]{3,9})[\s/\-.]+(\d{1,2})[\s/\-.,]+((?:19|20|21)\d{2})\b/i);
+    if (namedMdy) {
+        const month = MONTH_ABBR[namedMdy[1].toUpperCase()];
+        if (month) {
+            const parsed = formatValidatedIsoDate(Number(namedMdy[3]), month, Number(namedMdy[2]));
+            if (parsed) return parsed;
+        }
+    }
+
+    // 6. Numeric MM/DD/YYYY (US standard) or unambiguous DD/MM/YYYY (first in 13..31, second in 1..12)
     const m = text.match(/\b(\d{1,2})\s*[/\-.]\s*(\d\s?\d|\d)\s*[/\-.]\s*(\d{4})\b/);
     if (!m) return null;
-    const month = Number(m[1]);
-    const day = Number(m[2].replace(/\s+/g, ''));
+    const first = Number(m[1]);
+    const second = Number(m[2].replace(/\s+/g, ''));
     const year = Number(m[3]);
-    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-    if (year < 1900 || year > 2100) return null;
-    return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    if (first >= 1 && first <= 12 && second >= 1 && second <= 31) {
+        return formatValidatedIsoDate(year, first, second);
+    }
+    if (first >= 13 && first <= 31 && second >= 1 && second <= 12) {
+        return formatValidatedIsoDate(year, second, first);
+    }
+    return null;
 }
 
 /**
@@ -244,7 +333,7 @@ export function findState(lines) {
     return null;
 }
 
-const ID_DATE_STRIP_RE = /\b\d{1,2}\s*[/\-.]\s*(?:\d\s?\d|\d)\s*[/\-.]\s*\d{4}\b/g;
+const ID_DATE_STRIP_RE = /\b(?:\d{1,2}\s*[/\-.]\s*(?:\d\s?\d|\d)\s*[/\-.]\s*\d{4}|(?:19|20|21)\d{2}\s*[/\-.]\s*\d{1,2}\s*[/\-.]\s*\d{1,2}|(?:19|20|21)\d{2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\d{1,2}|(?:19|20|21)\d{2}[\s/\-.]+(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*[\s/\-.]+\d{1,2}|\d{1,2}[\s/\-.]+(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*[\s/\-.,]+(?:19|20|21)\d{2}|(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*[\s/\-.]+\d{1,2}[\s/\-.,]+(?:19|20|21)\d{2})\b/gi;
 const ID_TRAILING_MARKER_RE = /(?:^|\s)(?:4[ab](?=[\s:.#]|$|EXP\b|ISS\b)|3(?=[\s:.#]|$)|15(?=\s+SEX\b)|9(?=\s+(?:CLASS|END)\b)|12(?=\s+RESTR?\b)|(?:EXP|ISS|DOB|D0B|OOB|CLASS|SEX|HGT|WGT|EYES|END|RESTR?)(?=[\s:.#]|$)).*$/i;
 const ILLINOIS_DL_RE = /\b([A-Z]\d{3}[\s-]+\d{4}[\s-]+\d{4})(?![\s-]?\d|[A-Z0-9-])/i;
 const SPACED_ALPHA_DL_RE = /\b([A-Z]\d{2,4}(?:[\s-]+\d{1,5}){2,4})(?![A-Z0-9-])/i;
@@ -320,7 +409,27 @@ function extractIdToken(raw) {
  * ZIPs, dates, phone numbers, street addresses, or DL CLASS/RESTR lines) are
  * never accepted.
  */
+function extractDodIdToken(raw) {
+    const cleaned = stripIdNoise(raw);
+    const direct = cleaned.match(/\b(\d{10})\b/);
+    if (direct) return direct[1];
+    const grouped = cleaned.match(/\b(\d{3,4}[\s-]+\d{3,4}[\s-]+\d{2,4})\b/);
+    if (grouped) {
+        const digits = grouped[1].replace(/\D/g, '');
+        if (digits.length === 10) return digits;
+    }
+    return '';
+}
+
 export function findIdNumber(lines) {
+    // Dedicated 10-digit DoD ID / EDIPI extraction for US Military CAC / USID cards.
+    const dodLabels = ['DOD ID NUMBER', 'DOD ID NO', 'DOD ID#', 'DOD ID', 'DODID', 'EDIPI'];
+    const dodFound = valueFor(lines, dodLabels, (val) => Boolean(extractDodIdToken(val)));
+    if (dodFound) {
+        const dodNum = extractDodIdToken(dodFound.value);
+        if (dodNum) return dodNum;
+    }
+
     const acceptIdCandidate = (val, lineIdx, isNextLine = false) => {
         if (extractIdToken(val)) return true;
         if (isNextLine) return false;
@@ -430,6 +539,21 @@ function findNames(lines) {
         first = parts[0];
         middle = parts.slice(1).join(' ');
     }
+    // Support "NAME: LAST, FIRST [MIDDLE]" on military CAC / USID cards when
+    // numbered/split name labels are absent.
+    if (!last && !first) {
+        const combined = valueFor(lines, ['NAME'], (val) => /,/.test(val) && isPlausibleNameValue(val));
+        if (combined) {
+            const parts = combined.value.split(',').map((p) => cleanName(p)).filter(Boolean);
+            if (parts.length >= 2) {
+                last = parts[0];
+                const givenParts = parts[1].split(' ').filter(Boolean);
+                first = givenParts[0] || '';
+                if (!middle && givenParts.length > 1) middle = givenParts.slice(1).join(' ');
+            }
+        }
+    }
+
     if (!middle) middle = cleanName(valueFor(lines, ['MI', 'MIDDLE NAME'], isPlausibleNameValue)?.value);
     return { first, middle, last };
 }
@@ -517,7 +641,9 @@ export function parseLicenceFace(text) {
     const state = addr.state || findState(lines);
 
     const upper = lines.map((l) => l.toUpperCase()).join(' ');
-    const isIdCard = /\bIDENTIFICATION CARD\b/.test(upper) && !/\bDRIVER'?S? LICENSE\b/.test(upper);
+    const isMilitaryId = MILITARY_ID_HEADER_RE.test(upper);
+    const isIdCard = !isMilitaryId && /\bIDENTIFICATION CARD\b/.test(upper) && !/\bDRIVER'?S? LICENSE\b/.test(upper);
+    const resolvedState = isMilitaryId ? 'US' : (state || '');
 
     const fields = {
         first_name: titleCaseName(first),
@@ -525,9 +651,9 @@ export function parseLicenceFace(text) {
         middle_name: titleCaseName(middle),
         date_of_birth: dateOfBirth,
         id_number: idNumber,
-        id_state: state || '',
+        id_state: resolvedState,
         id_expiry: expiry,
-        id_type: isIdCard ? 'state_id' : 'drivers_license',
+        id_type: isMilitaryId ? 'military_id' : (isIdCard ? 'state_id' : 'drivers_license'),
         address_street: titleCaseName(addr.street),
         address_city: titleCaseName(addr.city),
         address_state: addr.state || '',
@@ -542,13 +668,17 @@ export function parseLicenceFace(text) {
 
     const confidence = scoreConfidence(fields);
     // Two identity fields at minimum. A card that yielded only an expiry date
-    // has not been read, and saying so is the point.
-    const ok = Boolean(fields.date_of_birth && (fields.last_name || fields.id_number));
+    // has not been read, and saying so is the point. Military CAC fronts often
+    // omit printed DOB, so accept Name + 10-digit DoD ID on recognized military IDs.
+    const ok = Boolean(
+        (fields.date_of_birth && (fields.last_name || fields.id_number))
+        || (isMilitaryId && fields.id_number && fields.last_name && fields.first_name)
+    );
 
     return {
         ok,
         fields,
-        meta: { source: 'face', issueDate: issued, state },
+        meta: { source: 'face', issueDate: issued, state: resolvedState || null },
         confidence,
         ...(ok ? {} : { reason: 'not-enough-identity' }),
     };
@@ -561,6 +691,7 @@ export function looksLikeLicenceFace(text) {
     if (lines.length < 2) return false;
     const upper = lines.join('\n').toUpperCase();
     if (/\bDRIVER'?S? LICEN[CS]E\b|\bIDENTIFICATION CARD\b|\bDRIVER LICEN[CS]E\b/.test(upper)) return true;
+    if (MILITARY_ID_HEADER_RE.test(upper)) return true;
     // Or the AAMVA face labels, which no other document prints together.
     const labels = [/\bDOB\b/, /\bEXP\b/, /\bDLN\b/, /(?:^|\s)4D\b/im, /(?:^|\s)4B\b/im];
     return labels.filter((re) => re.test(upper)).length >= 2;

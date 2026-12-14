@@ -121,12 +121,13 @@ function buildRotated180Canvas(sourceCanvas) {
     return rotated;
 }
 
-function encodeFrontCapture(front, rotated180) {
+function encodeFrontCapture(front, rotated180, idType = 'drivers_license') {
     if (!front) return { frontImg: null, portraitPhotoUrl: null, portraitQuality: null };
+    const effectiveIdType = idType || 'drivers_license';
     if (!rotated180 || typeof document === 'undefined') {
         return {
             frontImg: encodeEphemeralIdCrop(front),
-            portraitPhotoUrl: encodeIdPortraitPhoto(front),
+            portraitPhotoUrl: encodeIdPortraitPhoto(front, { idType: effectiveIdType }),
             portraitQuality: assessPortraitImageQuality(front, PORTRAIT_REGION),
         };
     }
@@ -145,13 +146,13 @@ function encodeFrontCapture(front, rotated180) {
         rotatedCanvas = buildRotated180Canvas(srcCanvas);
         return {
             frontImg: encodeEphemeralIdCanvas(rotatedCanvas),
-            portraitPhotoUrl: encodeIdPortraitPhoto(rotatedCanvas),
+            portraitPhotoUrl: encodeIdPortraitPhoto(rotatedCanvas, { idType: effectiveIdType }),
             portraitQuality: assessPortraitImageQuality(rotatedCanvas, PORTRAIT_REGION),
         };
     } catch (_err) {
         return {
             frontImg: encodeEphemeralIdCrop(front),
-            portraitPhotoUrl: encodeIdPortraitPhoto(front),
+            portraitPhotoUrl: encodeIdPortraitPhoto(front, { idType: effectiveIdType }),
             portraitQuality: assessPortraitImageQuality(front, PORTRAIT_REGION),
         };
     } finally {
@@ -1096,19 +1097,19 @@ export default function IdCaptureModal({
     }, []);
 
     const isPassportConfirm = isPassportFront(side, idType, parsed);
+    const activeIdType = parsed?.fields?.id_type || idType;
 
     const finish = useCallback(() => {
         const front = isPassportConfirm ? cropRef.current : frontCropRef.current;
-        const { frontImg, portraitPhotoUrl, portraitQuality } = encodeFrontCapture(front, frontOrientationRef.current === 'rotated180');
-        const backImg = !isPassportConfirm && cropRef.current ? encodeEphemeralIdCrop(cropRef.current) : null;
+        const { frontImg, portraitPhotoUrl, portraitQuality } = encodeFrontCapture(front, frontOrientationRef.current === 'rotated180', activeIdType);
+        const idImages = buildIdImages(frontImg, !isPassportConfirm && cropRef.current ? encodeEphemeralIdCrop(cropRef.current) : null);
         const frontFields = frontFieldsRef.current || (decodeState === 'face' || isPassportConfirm ? parsed?.fields : null);
         destroyImages();
         stopCamera();
-        const idImages = buildIdImages(frontImg, backImg);
         const payload = { fields: parsed ? parsed.fields : {}, meta: parsed ? parsed.meta : {}, source: 'camera', ...(idImages && { idImages }), ...(portraitPhotoUrl && { portraitPhotoUrl }), ...(portraitQuality && { portraitQuality }), ...(frontFields && { frontFields }) };
         onComplete(payload);
         handleClose();
-    }, [isPassportConfirm, parsed, decodeState, destroyImages, stopCamera, onComplete, handleClose]);
+    }, [isPassportConfirm, activeIdType, parsed, decodeState, destroyImages, stopCamera, onComplete, handleClose]);
 
     if (!isOpen) return null;
 

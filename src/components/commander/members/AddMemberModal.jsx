@@ -48,6 +48,7 @@ import {
   decodeM280FlatbedFrame,
   getSharedFlatbedScanner,
 } from '@smarter-poker/commander-shared/lib/idscan/m280Flatbed.mjs';
+import { applyFlatbedAutoTrigger, writeFlatbedAutoTrigger } from '../../../lib/commander/flatbedAutoTrigger';
 import {
   encodeEphemeralIdCanvas,
   encodeIdPortraitPhoto,
@@ -387,6 +388,7 @@ export default function AddMemberModal({
     cameraReady: false,
   });
   const [flatbedDecoding, setFlatbedDecoding] = useState(false);
+  const [flatbedHandsFree, setFlatbedHandsFree] = useState(true);
   const flatbedDecodingRef = useRef(false);
   const [flatbedError, setFlatbedError] = useState('');
   const [flatbedSidesScanned, setFlatbedSidesScanned] = useState({ front: false, back: false });
@@ -1432,7 +1434,13 @@ export default function AddMemberModal({
         if (enrollmentCompleteRef.current || stepRef.current !== 1) return;
         handleScanFlatbed();
       },
+      // Hands-free: an ID placed on the glass scans itself (front, then lift-flip-place for back).
+      onCardDetected: () => {
+        if (enrollmentCompleteRef.current || stepRef.current !== 1) return;
+        handleScanFlatbed();
+      },
     });
+    setFlatbedHandsFree(applyFlatbedAutoTrigger(flatbed));
     flatbed.reconnectAuthorized().catch(() => {});
 
     return () => {
@@ -2812,9 +2820,28 @@ export default function AddMemberModal({
                                     : <ScanLine className="w-4 h-4" />}
                                   {flatbedPrimaryButtonLabel}
                                 </SatinButton>
-                                <p className="text-xs text-[#9FB3C8]">
-                                  Place Front Or Back Of ID Face-Down On The Glass, Then Click Scan Or Press The Scanner Button.
+                                <p className="text-xs text-[#9FB3C8]" data-testid="flatbed-hint">
+                                  {flatbedHandsFree
+                                    ? 'Place The ID Face-Down On The Glass. It Scans By Itself. Lift, Flip And Place It Again For The Back.'
+                                    : 'Place Front Or Back Of ID Face-Down On The Glass, Then Click Scan Or Press The Scanner Button.'}
                                 </p>
+                                <label className="flex items-center justify-between gap-3 text-xs text-[#F2F7FF] cursor-pointer select-none">
+                                  <span>Hands-Free: Scan As Soon As An ID Is Placed</span>
+                                  <input
+                                    type="checkbox"
+                                    role="switch"
+                                    data-testid="flatbed-auto-trigger"
+                                    checked={flatbedHandsFree}
+                                    onChange={(e) => {
+                                      const next = e.target.checked;
+                                      writeFlatbedAutoTrigger(next);
+                                      setFlatbedHandsFree(next);
+                                      const flatbed = flatbedRef.current || getSharedFlatbedScanner();
+                                      if (flatbed && typeof flatbed.setAutoTrigger === 'function') flatbed.setAutoTrigger(next);
+                                    }}
+                                    className="h-4 w-4 accent-[#2D53D3]"
+                                  />
+                                </label>
                               </>
                             ) : (
                               <>

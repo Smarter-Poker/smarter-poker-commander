@@ -528,6 +528,15 @@ test.describe('signed-in staff pages', () => {
           await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
           await expectWholeHeaderScene(masthead, path + ' at ' + width);
           await masthead.screenshot({ path: shotFile(path + '-header-' + width) });
+          if (route === '/commander/tournament-maintenance') {
+            await expect(page.getByRole('button', { name: 'Week', exact: true })).toHaveAttribute('aria-pressed', 'true');
+            const nav = page.getByRole('region', { name: 'Calendar Navigation' });
+            await expect(nav.locator('button[data-variant="card"]')).toHaveCount(7);
+            await expect(nav.locator('[aria-current="date"]')).toHaveAttribute('aria-pressed', 'true');
+            await expect(nav.getByRole('searchbox')).toBeVisible();
+            await expect(page.getByRole('button', { name: 'Player View', exact: true })).toBeVisible();
+            await page.screenshot({ path: shotFile(path + '-week-' + width) });
+          }
           // Members and Desk already exercise the account picker and cold
           // mobile menu above. Every other unlocked page still opens its
           // own real navigation drawer at both widths.

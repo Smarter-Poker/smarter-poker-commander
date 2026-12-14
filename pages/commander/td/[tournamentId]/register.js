@@ -47,6 +47,7 @@ import { CASH_TX_PAYMENT_METHOD_OPTIONS, DEFAULT_PAYMENT_METHOD } from '../../..
 
 import { ticketNumber, registrationAttempt } from '../../../../src/lib/commander/tournamentTicket';
 import { estimateAlternateWaitMinutes, formatTournamentCurrency } from '../../../../src/lib/commander/tournamentAnalytics';
+import { computeLiveLateRegMetrics } from '../../../../src/lib/commander/tournamentOperationsWave3';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
 
 const AUTO_PRINT_STORAGE_KEY = 'commander_td_auto_print_ticket';
@@ -1072,6 +1073,18 @@ export default function TDRegisterPlayer() {
     const lateRegCloseAt = lateRegMins != null && lateRegMins > 0
         ? new Date(Date.now() + lateRegMins * 60 * 1000)
         : null;
+    const liveLateReg = computeLiveLateRegMetrics({
+        startingChips: Number(tournament?.starting_chips) || 0,
+        currentBigBlind: Number(floorClock?.current_blinds?.big_blind ?? floorClock?.big_blind) || 0,
+        blindStructure: Array.isArray(tournament?.blind_structure) ? tournament.blind_structure : [],
+        currentLevelIndex: Number(floorClock?.current_level) || 0,
+        secondsRemainingInLevel: Number(floorClock?.clock_state?.remaining_seconds) || 0,
+        lateRegLevels: Number(tournament?.late_registration_levels) || 0,
+        lowStackBbThreshold: Number(tournament?.settings?.low_stack_bb_warning) || 10,
+    });
+    const exactLateRegCutoffClock = liveLateReg.estimatedLateRegCloseIso
+        ? new Date(liveLateReg.estimatedLateRegCloseIso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+        : (lateRegCloseAt ? lateRegCloseAt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : null);
     const isTournamentEnded = ['completed', 'cancelled'].includes(tournament?.status);
     const isLateRegClosed = !isTournamentEnded &&
         ['running', 'paused', 'final_table', 'hand_for_hand'].includes(tournament?.status) &&
@@ -1129,6 +1142,69 @@ export default function TDRegisterPlayer() {
                                 {floorStats.total_entries} Entries
                             </span>
                         )}
+                    </div>
+                )}
+
+                {/* Live Starting Stack in BBs + Exact Wall-Clock Late-Reg Cutoff */}
+                {!isTournamentEnded && liveLateReg.startingStackBb > 0 && (
+                    <div style={{
+                        padding: '10px 14px',
+                        borderRadius: 12,
+                        marginBottom: 12,
+                        background: '#0D192E',
+                        border: `1px solid ${liveLateReg.isLowStackWarning ? '#EF4444' : '#1E3A5F'}`,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: 10,
+                    }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: 12, fontWeight: 700, color: '#A9BDD1', textTransform: 'uppercase' }}>
+                                Live Starting Stack:
+                            </span>
+                            <span style={{
+                                fontSize: 14,
+                                fontWeight: 800,
+                                color: liveLateReg.isLowStackWarning ? '#EF4444' : '#F2F7FF',
+                                background: '#0A1829',
+                                border: `1px solid ${liveLateReg.isLowStackWarning ? '#EF4444' : '#1E3A5F'}`,
+                                borderRadius: 8,
+                                padding: '2px 8px',
+                            }}>
+                                {liveLateReg.startingStackBb} BB
+                            </span>
+                            <span style={{ fontSize: 12, color: '#A9BDD1' }}>
+                                ({Number(tournament?.starting_chips || 0).toLocaleString()} Chips @ BB {liveLateReg.currentBigBlind.toLocaleString()})
+                            </span>
+                        </div>
+                        {liveLateReg.isLateRegOpen && exactLateRegCutoffClock && (
+                            <span style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}>
+                                Exact Late-Reg Cutoff: {exactLateRegCutoffClock}
+                            </span>
+                        )}
+                    </div>
+                )}
+
+                {/* Low-Stack Late-Reg Warning Banner */}
+                {!isTournamentEnded && liveLateReg.isLowStackWarning && (
+                    <div
+                        role="alert"
+                        style={{
+                            padding: '10px 14px',
+                            borderRadius: 12,
+                            marginBottom: 12,
+                            background: '#0D192E',
+                            border: '2px solid #EF4444',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 10,
+                        }}
+                    >
+                        <AlertTriangle size={18} color="#EF4444" style={{ flexShrink: 0 }} />
+                        <span style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}>
+                            Low-Stack Late-Reg Alert: New Entries Receive Only {liveLateReg.startingStackBb} BB (Below {Number(tournament?.settings?.low_stack_bb_warning) || 10} BB Threshold). Inform Player Before Collecting Buy-In.
+                        </span>
                     </div>
                 )}
 

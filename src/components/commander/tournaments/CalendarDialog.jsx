@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { X, CloudCheck, Share2, Download, Copy } from 'lucide-react';
+import { X, CloudCheck, Share2, Download, Copy, List, Settings } from 'lucide-react';
 import { SatinButton, SatinDialog } from '../shared/Satin';
 import { TOURNAMENT_TEMPLATES } from './tournamentTemplates';
 import { commanderFetchJSON } from '../../../lib/commander/commanderFetch';
@@ -8,7 +8,7 @@ import { formatDateKey } from '../../../lib/commander/businessDate';
 import { COVER_KEYS, clubSchedule, entryLabel, eventCover, published, shareCaption, shareLinks } from '../../../lib/commander/calendarEvents';
 import styles from '../../../../styles/TournamentCalendar.module.css';
 
-const titles = { player: 'Player View', tools: 'Calendar Tools', image: 'Change Image',
+const titles = { options: 'Event Options', zone: 'Calendar Time Zone', player: 'Player View', tools: 'Calendar Tools', image: 'Change Image',
   day: 'Share Day', share: 'Share Event', add: 'Add Event', edit: 'Edit Event' };
 const base = '/api/commander/tournaments';
 const presets = TOURNAMENT_TEMPLATES.filter(p => ['daily-deepstack','nightly-turbo'].includes(p.id));
@@ -42,7 +42,7 @@ async function attachment(src) {
   return new File([blob], 'tournament.jpg', { type: 'image/jpeg' });
 }
 
-export default function CalendarDialog({kind,event,day,events,club,venue,zone,url,close,done,advanced,print,csv,playerRows}) {
+export default function CalendarDialog({kind,event,day,events,club,venue,zone,url,close,done,advanced,print,csv,playerRows,agenda,clone,settings}) {
   const [pending,setPending] = useState(false);
   const [error,setError] = useState('');
   const [notice,setNotice] = useState('');
@@ -137,7 +137,20 @@ export default function CalendarDialog({kind,event,day,events,club,venue,zone,ur
       onDismiss={() => { if (!pending) close(); }} sheetClassName={styles.dialog}>
     <div className={styles.dialogHead}><h2 id="calendar-title">{titles[kind]}</h2>
       <SatinButton aria-label="Close" disabled={pending} onClick={close}><X /></SatinButton></div>
+    {kind === 'zone' && <>
+      <strong>{zone}</strong>
+      <p>Venue Time Applies To All Dates And Shared Schedules. Manage Hours &amp; Business Day In Settings.</p>
+      {event && <p>{event.name} Starts At {new Date(event.scheduled_start).toLocaleString('en-US', {
+        month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'
+      })} On This Device.</p>}
+    </>}
+    {kind === 'options' && <>
+      <strong>{event.name}</strong>
+      <SatinButton onClick={clone}><Copy />Clone</SatinButton>
+      <SatinButton onClick={settings}><Settings />Settings</SatinButton>
+    </>}
     {kind === 'tools' && <>
+      <SatinButton onClick={agenda}><List />Agenda</SatinButton>
       <SatinButton onClick={() => {close();csv();}}>Export Month To CSV</SatinButton>
       <SatinButton onClick={() => {close();print(false);}}>Print Month</SatinButton>
       <SatinButton onClick={advanced}>Advanced Tournament Setup</SatinButton>

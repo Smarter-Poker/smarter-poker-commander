@@ -1,9 +1,10 @@
 /**
  * ICAO DOC 9303 MACHINE READABLE ZONE (MRZ) PARSER
  *
- * Parses TD3 passports (2 lines x 44 chars) and TD1 travel IDs / passport
- * cards (3 lines x 30 chars) from OCR or MRZ-reader text with full weighted
- * mod-10 check-digit verification ([7, 3, 1], 0-9=0..9, A-Z=10..35, '<'=0).
+ * Parses TD3 passports (2 lines x 44 chars), TD2 travel/national IDs
+ * (2 lines x 36 chars), and TD1 travel IDs / passport cards (3 lines x 30 chars)
+ * from OCR or MRZ-reader text with full weighted mod-10 check-digit verification
+ * ([7, 3, 1], 0-9=0..9, A-Z=10..35, '<'=0).
  *
  * Tolerates common OCR confusables (O->0, I/L->1, S->5, B->8, Z->2) ONLY in
  * check-digit-validated numeric positions, and rejects any candidate whose
@@ -513,13 +514,133 @@ function parseTd1Triple(line1, line2, line3, now) {
     };
 }
 
+/** Parse and cryptographically verify a 2 x 36 TD2 Official Travel Document MRZ pair. */
+function parseTd2Pair(line1, line2, now) {
+    if (line1.length !== 36 || line2.length !== 36) return null;
+    if (!isPureMrzChars(line1) || !isPureMrzChars(line2)) return null;
+    if (!/^[IAC][A-Z0-9<]/.test(line1.slice(0, 2))) return null;
+
+    const issuingRaw = line1.slice(2, 5);
+    if (!/^[A-Z<]{3}$/.test(issuingRaw) || issuingRaw === '<<<') return null;
+
+    const nationalityRaw = line2.slice(10, 13);
+    if (!/^[A-Z<]{3}$/.test(nationalityRaw)) return null;
+
+    const sexRaw = line2[20];
+    if (sexRaw !== 'M' && sexRaw !== 'F' && sexRaw !== '<') return null;
+
+    // Validate DOB (line2[13..18] + check digit line2[19])
+    const dobDigits = normalizeNumericField(line2.slice(13, 19));
+    const dobCheck = normalizeCheckDigit(line2[19]);
+    if (!dobDigits || dobCheck < 0 || computeMrzCheckDigit(dobDigits) !== dobCheck) return null;
+    const dobIso = resolveMrzDate(dobDigits, 'dob', now);
+    if (!dobIso) return null;
+
+    // Validate Expiry (line2[21..26] + check digit line2[27])
+    const expDigits = normalizeNumericField(line2.slice(21, 27));
+    const expCheck = normalizeCheckDigit(line2[27]);
+    if (!expDigits || expCheck < 0 || computeMrzCheckDigit(expDigits) !== expCheck) return null;
+    const expIso = resolveMrzDate(expDigits, 'expiry', now);
+    if (!expIso) return null;
+
+    // Validate Composite check digit (line2[35]) over line2[0..9] + line2[13..19] + line2[21..34]
+    const compositeCheck = normalizeCheckDigit(line2[35]);
+    if (compositeCheck < 0) return null;
+
+    const optData = line2.slice(28, 35);
+
+    let verifiedIdNumber = '';
+    if (line2[9] === '<') {
+        // ICAO 9303 Part 6 extended (>9 char) document number continuing into optional data (28..34)
+        const extMatch = optData.match(/^([A-Z0-9]+)([0-9OILSBZ])(?:<|$)/);
+        if (!extMatch) return null;
+        const extendedBody = line2.slice(0, 9) + extMatch[1];
+        const extCheck = normalizeCheckDigit(extMatch[2]);
+        if (extCheck < 0) return null;
+        const optSuffix = optData.slice(extMatch[1].length + 1);
+        const verifyComposite = (candidateBody) => {
+            const docPart = `${candidateBody.slice(0, 9)}<`;
+            const optPart = `${candidateBody.slice(9)}${String(extCheck)}${optSuffix}`;
+            const compositeInput = (
+                docPart
+                + dobDigits
+                + String(dobCheck)
+                + expDigits
+                + String(expCheck)
+                + optPart
+            );
+            return computeMrzCheckDigit(compositeInput) === compositeCheck;
+        };
+        const resolvedExt = resolveDocumentNumber(extendedBody, extCheck, verifyComposite);
+        if (!resolvedExt) return null;
+        verifiedIdNumber = resolvedExt.replace(/</g, '');
+    } else {
+        const rawDocNum = line2.slice(0, 9);
+        const docCheck = normalizeCheckDigit(line2[9]);
+        if (docCheck < 0) return null;
+        const verifyComposite = (candidateDoc) => {
+            const compositeInput = (
+                candidateDoc
+                + String(docCheck)
+                + dobDigits
+                + String(dobCheck)
+                + expDigits
+                + String(expCheck)
+                + optData
+            );
+            return computeMrzCheckDigit(compositeInput) === compositeCheck;
+        };
+        const resolvedDoc = resolveDocumentNumber(rawDocNum, docCheck, verifyComposite);
+        if (!resolvedDoc) return null;
+        verifiedIdNumber = resolvedDoc.replace(/<+$/g, '').replace(/</g, '');
+    }
+
+    if (!verifiedIdNumber) return null;
+
+    const issuingCountry = issuingRaw.replace(/</g, '');
+    const nationality = nationalityRaw.replace(/</g, '') || null;
+    const names = parseMrzNameSection(line1.slice(5, 36));
+
+    const fields = {
+        id_type: 'id_card',
+        id_number: verifiedIdNumber,
+        id_state: issuingCountry,
+        first_name: names.first_name,
+        last_name: names.last_name,
+        middle_name: names.middle_name,
+        date_of_birth: dobIso,
+        id_expiry: expIso,
+    };
+
+    for (const key of Object.keys(fields)) {
+        if (fields[key] === '' || fields[key] === null || fields[key] === undefined) {
+            delete fields[key];
+        }
+    }
+
+    return {
+        ok: true,
+        fields,
+        meta: {
+            source: 'mrz',
+            format: 'TD2',
+            checkDigitsValid: true,
+            documentCode: line1.slice(0, 2).replace(/<+$/g, ''),
+            issuingCountry,
+            nationality,
+            sex: sexRaw === '<' ? null : sexRaw,
+        },
+        confidence: 100,
+    };
+}
+
 /**
- * Parse an ICAO 9303 TD3 (2x44 Passport) or TD1 (3x30 Travel ID) MRZ from
- * raw OCR or swipe-reader text.
+ * Parse an ICAO 9303 TD3 (2x44 Passport), TD2 (2x36 Travel ID), or TD1 (3x30 Travel ID)
+ * MRZ from raw OCR or swipe-reader text.
  *
  * @param {string} text
  * @param {{ now?: Date }} [options]
- * @returns {{ ok: boolean, fields: object, meta: { source: 'mrz', format: 'TD3'|'TD1'|null, checkDigitsValid: boolean }, confidence: number, reason?: string }}
+ * @returns {{ ok: boolean, fields: object, meta: { source: 'mrz', format: 'TD3'|'TD2'|'TD1'|null, checkDigitsValid: boolean }, confidence: number, reason?: string }}
  */
 export function parseMrz(text, options = {}) {
     const empty = {
@@ -538,11 +659,13 @@ export function parseMrz(text, options = {}) {
         .map(normalizeMrzLine)
         .filter(Boolean);
 
-    // Expand single concatenated MRZ strings (88-char TD3 or 90-char TD1 swipe output)
+    // Expand single concatenated MRZ strings (88-char TD3, 72-char TD2, or 90-char TD1 swipe output)
     const lines = [];
     for (const line of rawLines) {
         if (line.length === 88 && line[0] === 'P' && isPureMrzChars(line)) {
             lines.push(line.slice(0, 44), line.slice(44, 88));
+        } else if (line.length === 72 && /^[IAC]/.test(line[0]) && isPureMrzChars(line)) {
+            lines.push(line.slice(0, 36), line.slice(36, 72));
         } else if (line.length === 90 && /^[IAC]/.test(line[0]) && isPureMrzChars(line)) {
             lines.push(line.slice(0, 30), line.slice(30, 60), line.slice(60, 90));
         } else {
@@ -580,6 +703,45 @@ export function parseMrz(text, options = {}) {
             if (normL1) {
                 sawMrzShape = true;
                 const parsed = parseTd3Pair(normL1, l2, now);
+                if (parsed) return parsed;
+            }
+        }
+    }
+
+    // Scan for exact TD2 (2 x 36) adjacent pairs.
+    for (let i = 0; i + 1 < lines.length; i += 1) {
+        const l1 = lines[i];
+        const l2 = lines[i + 1];
+        if (
+            l1.length === 36
+            && l2.length === 36
+            && /^[IAC]/.test(l1[0])
+            && isPureMrzChars(l1)
+            && isPureMrzChars(l2)
+        ) {
+            sawMrzShape = true;
+            const parsed = parseTd2Pair(l1, l2, now);
+            if (parsed) return parsed;
+        }
+    }
+
+    // Tolerate 1-2 char trailing '<' filler drift on TD2 Line 1 (len 34-38)
+    // ONLY when paired with an exact 36-char Line 2 passing all check digits.
+    for (let i = 0; i + 1 < lines.length; i += 1) {
+        const l1 = lines[i];
+        const l2 = lines[i + 1];
+        if (
+            l1.length !== 36
+            && l1.length >= 34
+            && l1.length <= 38
+            && l2.length === 36
+            && /^[IAC]/.test(l1[0])
+            && isPureMrzChars(l2)
+        ) {
+            const normL1 = normalizeTrailingMrzFillers(l1, 36, 2);
+            if (normL1) {
+                sawMrzShape = true;
+                const parsed = parseTd2Pair(normL1, l2, now);
                 if (parsed) return parsed;
             }
         }

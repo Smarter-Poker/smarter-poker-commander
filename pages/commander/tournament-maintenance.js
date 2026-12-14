@@ -13,8 +13,8 @@ import { useConfirmAction } from '../../src/components/commander/shared/ConfirmM
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import {
     Calendar, ChevronLeft, ChevronRight, Edit2, Loader2, Clock, Users, LayoutGrid, CalendarDays,
-    List, Copy, Trash2, Plus, Play, Printer, CalendarClock, X, Cloud, CloudCheck,
-    MoreHorizontal, Eye, SlidersHorizontal, Search, Share2, Image as ImageIcon, Spade, Settings
+    ChevronDown, Copy, Trash2, Plus, Play, Printer, CalendarClock, X, Cloud, CloudCheck,
+    MoreHorizontal, Eye, SlidersHorizontal, Search, Share2, Image as ImageIcon, Spade
 } from 'lucide-react';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -29,7 +29,7 @@ import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import { nextVenueLocalStart, parseVenueLocalStart, venueLocalStart } from '../../src/lib/commander/tournamentSchedule';
 import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
 
-import { weekFor, zoneName, published, entryLabel, eventCover, eventsForDay } from '../../src/lib/commander/calendarEvents';
+import { scheduledRegistrationClose, weekFor, zoneName, published, entryLabel, eventCover, eventsForDay } from '../../src/lib/commander/calendarEvents';
 import CopyDayModal from '../../src/components/commander/tournaments/CopyDayModal';
 import CalendarDialog from '../../src/components/commander/tournaments/CalendarDialog';
 import styles from '../../styles/TournamentCalendar.module.css';
@@ -91,8 +91,15 @@ function gameLabel(t) {
     return ({ nlh: 'No-Limit Hold’em', nlhe: 'No-Limit Hold’em', plo: 'Pot-Limit Omaha' })[variant] || variant.toUpperCase();
 }
 
-function registrationLabel(t) {
+function registrationLabel(t, zone) {
     if (t.late_reg_open === false || ['cancelled','completed'].includes(t.status)) return 'Closed';
+    const cutoff = scheduledRegistrationClose(t);
+    if (cutoff && zone) {
+        const date = businessDateKey(cutoff, zone);
+        const day = date !== businessDateKey(t.scheduled_start, zone)
+            ? formatDateKey(date, { month: 'short', day: 'numeric' }) + ' · ' : '';
+        return day + formatVenueTime(cutoff, zone) + ' ' + zoneName(zone, date, true);
+    }
     return t.late_registration_levels ? 'After Level ' + t.late_registration_levels : 'At Start';
 }
 
@@ -303,8 +310,11 @@ export default function TournamentMaintenance() {
     const selectedTournaments = tournamentsByDateKey[selectedDateKey] || [];
     const agenda = viewMode === 'agenda';
     const rows = (agenda ? monthTournaments : selectedTournaments).filter(matches);
-    const selected = rows.find(t => t.id === picked) || rows[0];
+    const selected = rows.find(t => t.id === picked)
+        || (!agenda && rows.find(t => t.settings?.featured && !['completed','cancelled'].includes(t.status)))
+        || rows[0];
     const activeDay = selected && agenda ? businessDateKey(selected.scheduled_start, venueTz) : selectedDateKey;
+    const zoneShort = zoneName(venueTz, activeDay, true);
     const shareRows = eventsForDay(tournaments, activeDay, venueTz);
     function refreshed(message) {
         if (message) setToast({ type: 'success', text: message });
@@ -327,6 +337,8 @@ export default function TournamentMaintenance() {
             if (apiFailed(res, json) || apiData(json).tournament?.broadcast_to_smarter !== !t.broadcast_to_smarter) {
                 throw new Error(extractError(json, 'Could Not Confirm Publication'));
             }
+            setTournaments(rows => rows.map(row => row.id === t.id
+                ? { ...row, broadcast_to_smarter: !t.broadcast_to_smarter } : row));
             refreshed();
         } catch (err) {
             setToast({ type: 'error', text: err.message || 'Could Not Confirm Publication' });
@@ -537,7 +549,8 @@ export default function TournamentMaintenance() {
                             <SatinButton key={key} pressed={viewMode === key} variant={viewMode === key ? 'primary' : 'secondary'} onClick={() => setViewMode(key)}><Icon />{title}</SatinButton>)}
                         </div>
                         <div className={styles.connect}>
-                          {club ? <span className={styles.synced}><CloudCheck />Club Page Linked</span> :
+                          {club ? <span className={styles.synced} title={club.name}><CloudCheck />
+                            {busy || loading ? 'Syncing Club Page' : loadError ? 'Check Club Schedule' : 'Club Page Synced'}</span> :
                             <SatinButton variant="ghost" onClick={() => setRetry(n => n + 1)}><Cloud />{linkError ? 'Retry Club Link' : club === undefined ? 'Checking Page' : 'No Linked Page'}</SatinButton>}
                           <SatinButton onClick={() => open('player')}><Eye />Player View</SatinButton>
                           <SatinButton variant="primary" onClick={() => open('add', null)}><Plus />Add Event</SatinButton>
@@ -554,7 +567,9 @@ export default function TournamentMaintenance() {
                           <SatinButton onClick={jumpToToday}>Today</SatinButton>
                         </div>
                         <div className={styles.filters}>
-                          <span title={venueTz}><Clock />{zoneName(venueTz,activeDay)}</span>
+                          <SatinButton variant="ghost" className={styles.zone} title={venueTz} onClick={() => open('zone')}>
+                            <Clock />{zoneName(venueTz,activeDay)}<ChevronDown />
+                          </SatinButton>
                           <label><Search /><input type="search" placeholder="Search Tournaments" aria-label="Search Tournaments" value={search} onChange={e => setSearch(e.target.value)} /></label>
                           <SatinButton pressed={showFilter || filter !== 'all'} onClick={() => setShowFilter(v => !v)}><SlidersHorizontal />Filters</SatinButton>
                         </div>
@@ -587,13 +602,12 @@ export default function TournamentMaintenance() {
                           <strong>{agenda ? 'Agenda' : formatDateKey(selectedDateKey,{weekday:'long',month:'short',day:'numeric'})}</strong>
                           <small>{countText(rows.length)}</small>
                           <div>
-                            <SatinButton variant="ghost" aria-label="Agenda" title="Monthly Agenda" pressed={agenda} onClick={() => setViewMode(agenda ? 'week' : 'agenda')}><List /></SatinButton>
                             <SatinButton variant="ghost" onClick={() => printSchedule(!agenda)}><Printer />Print</SatinButton>
                             <SatinButton variant="ghost" onClick={() => open('copy')}><Copy />Copy Day</SatinButton>
                             <SatinButton onClick={() => open('day', null)} disabled={!shareRows.length}><Share2 />Share</SatinButton>
                           </div>
                         </div>
-                        {viewMode !== 'flyers' && <div className={styles.heading}><span>Start</span><span>Tournament</span><span>Buy-In + Fee</span><span>Entries</span><span>Status</span></div>}
+                        {viewMode !== 'flyers' && <div className={styles.heading}><span>Start{zoneShort && ` (${zoneShort})`}</span><span>Tournament</span><span>Buy-In + Fee</span><span>Entries</span><span>Status</span></div>}
                         {rows.length ? (
                         <div className={viewMode === 'flyers' ? styles.flyers : styles.rows}>
                           {rows.map(t => {
@@ -623,7 +637,7 @@ export default function TournamentMaintenance() {
                           <small>{selected.settings?.featured ? '★ Featured' : formatStatusLabel(selected.status)}</small>
                           <SatinButton aria-label="Change Cover" onClick={() => open('image')}><ImageIcon /></SatinButton>
                           <strong>{agenda && 'Selected · '}{selected.name || 'Tournament'}</strong>
-                          <b>{formatDateKey(activeDay,{month:'short',day:'numeric'})} • {formatVenueTime(selected.scheduled_start,venueTz)} {zoneName(venueTz,activeDay,true)}</b>
+                          <b>{formatDateKey(activeDay,{month:'short',day:'numeric'})} • {formatVenueTime(selected.scheduled_start,venueTz)} {zoneShort}</b>
                         </div>
                         <div className={styles.stats}>
                           <div>Buy-In + Fee<b>{entryLabel(selected)}</b></div>
@@ -631,12 +645,12 @@ export default function TournamentMaintenance() {
                           <div>Entries<b>{selected.current_entries || 0} / {selected.max_entries || '∞'}</b></div>
                         </div>
                         <div className={styles.facts}>
-                          <p><Spade />{gameLabel(selected)}<span>{formatStatusLabel(selected.tournament_type || 'Tournament')}</span></p>
-                          <p><Clock />Registration Closes<span>{registrationLabel(selected)}</span></p>
+                          <p><Spade fill="currentColor" />{gameLabel(selected)}<span>{formatStatusLabel(selected.tournament_type || 'Tournament')}</span></p>
+                          <p><Clock />Registration Closes<span title={scheduledRegistrationClose(selected) ? 'Scheduled Cutoff Based On The Blind Structure' : undefined}>{registrationLabel(selected,venueTz)}</span></p>
                         </div>
                         <div className={styles.visibility}>
                           <CloudCheck /><div><b>Show On Club Page</b><small>{selected.settings?.test_batch != null ? 'Test Events Stay Private' : !club ? 'No Verified Public Page' : published(selected) ? 'Changes Sync To Upcoming Events' : selected.broadcast_to_smarter ? 'Outside The Public Schedule' : 'Hidden From Upcoming Events'}</small></div>
-                          <SatinButton role="switch" aria-checked={!!selected.broadcast_to_smarter && selected.settings?.test_batch == null} aria-label="Show On Club Page" disabled={busy || selected.settings?.test_batch != null || (!club && !selected.broadcast_to_smarter) || ['completed','cancelled'].includes(selected.status)} onClick={() => setVisibility(selected)}><i /></SatinButton>
+                          <SatinButton role="switch" aria-checked={!!selected.broadcast_to_smarter && selected.settings?.test_batch == null} aria-label="Show On Club Page" disabled={busy || loading || selected.settings?.test_batch != null || (!club && !selected.broadcast_to_smarter) || ['completed','cancelled'].includes(selected.status)} onClick={() => setVisibility(selected)}><i /></SatinButton>
                         </div>
                         <div className={styles.actions}>
                           <SatinButton onClick={() => open('edit')}><Edit2 />Edit Event</SatinButton>
@@ -644,12 +658,11 @@ export default function TournamentMaintenance() {
                           <SatinButton disabled={!['scheduled','registration'].includes(selected.status)} onClick={() => openReschedule(selected)}><CalendarClock />Reschedule</SatinButton>
                           <div>
                             <SatinButton onClick={() => open('image')}><ImageIcon />Change Image</SatinButton>
-                            <SatinButton aria-label="Clone" title="Clone" onClick={() => openClone(selected)}><Copy /></SatinButton>
+                            <SatinButton aria-label="Event Options" title="Event Options" onClick={() => open('options')}><MoreHorizontal /></SatinButton>
                           </div>
                         </div>
                         <div className={styles.bottom}>
                           <SatinButton variant="ghost" onClick={() => router.push('/commander/td/' + selected.id)}><Play />TD Controls</SatinButton>
-                          <SatinButton variant="ghost" aria-label="Settings" title="Settings" onClick={() => router.push('/commander/tournaments/' + selected.id + '/settings')}><Settings /></SatinButton>
                           {!['completed','cancelled'].includes(selected.status) && <SatinButton variant="ghost" onClick={() => handleCancelEvent(selected)}><Trash2 />Remove Event</SatinButton>}
                         </div>
                       </aside> : <aside className={styles.detail}><div className={styles.empty}><Users />Select An Event To View Details</div></aside>}
@@ -660,6 +673,9 @@ export default function TournamentMaintenance() {
             {dialog?.kind === 'copy' ? <CopyDayModal today={dialog.day} onClose={() => setDialog(null)} onDone={msg => {setDialog(null);refreshed(msg);}} />
             : dialog && <CalendarDialog {...dialog} club={club} venue={staff} zone={venueTz} url={socialEndpoint}
                 close={() => setDialog(null)} done={(msg,created) => {setDialog(null);if(created?.id){ choose(businessDateKey(created.scheduled_start,venueTz));setPicked(created.id); } refreshed(msg);}}
+                agenda={() => {setDialog(null);setViewMode('agenda');}}
+                clone={() => {setDialog(null);openClone(dialog.event);}}
+                settings={() => router.push('/commander/tournaments/' + dialog.event.id + '/settings')}
                 advanced={() => {setDialog(null);setShowCreateModal(true);}} print={printSchedule} csv={exportScheduleCsv}
                 playerRows={(tournamentsByDateKey[activeDay] || []).filter(t => published(t))} />}
 

@@ -9,7 +9,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
     Trophy, ChevronRight, Settings, Clock, Loader2, Timer, Plus, Bookmark, X, Play, Layers,
-    Package, ArrowLeftRight, RotateCcw, Printer,
+    Package, ArrowLeftRight, RotateCcw, Printer, Calculator, Upload, Globe, BarChart3,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -21,6 +21,9 @@ import {
     buildShotClockSettingsPatch,
     detectCageChipsetOverlaps,
     diffTemplates,
+    validateStructurePreflight,
+    computeFinancialProForma,
+    parseImportedBlindStructure,
     STARTER_ROOM_PACKS,
 } from '../../src/lib/commander/tournamentAnalytics';
 import TemplateComparison from '../../src/components/commander/tournaments/TemplateComparison';
@@ -209,6 +212,143 @@ export default function TournamentSettingsPage() {
     const [diffOpen, setDiffOpen] = useState(false);
     const [diffLeftKey, setDiffLeftKey] = useState('');
     const [diffRightKey, setDiffRightKey] = useState('');
+
+    // Wave 3 Director Operations Tools state
+    const [proFormaOpen, setProFormaOpen] = useState(false);
+    const [proFormaInput, setProFormaInput] = useState({
+        buyinAmount: 200,
+        buyinFee: 40,
+        staffFee: 10,
+        bountyAmount: 0,
+        guarantee: 10000,
+        expectedEntries: 60,
+        dealerHourlyRate: 28,
+        tablesCount: 7,
+        estimatedHours: 7,
+        tableMax: 9,
+    });
+    const [importerOpen, setImporterOpen] = useState(false);
+    const [importName, setImportName] = useState('');
+    const [importBuyin, setImportBuyin] = useState('200');
+    const [importFee, setImportFee] = useState('40');
+    const [importStartingChips, setImportStartingChips] = useState('25000');
+    const [importRawText, setImportRawText] = useState('');
+    const [importingStructure, setImportingStructure] = useState(false);
+    const [syncingGroup, setSyncingGroup] = useState(false);
+    const [analyticsOpen, setAnalyticsOpen] = useState(false);
+    const [analyticsLoading, setAnalyticsLoading] = useState(false);
+    const [analyticsData, setAnalyticsData] = useState([]);
+    const [analyticsError, setAnalyticsError] = useState('');
+
+    const proFormaResult = useMemo(
+        () => computeFinancialProForma(proFormaInput),
+        [proFormaInput]
+    );
+
+    const parsedImport = useMemo(
+        () => (importRawText.trim() ? parseImportedBlindStructure(importRawText, { defaultDuration: 20 }) : null),
+        [importRawText]
+    );
+
+    const importPreflight = useMemo(() => {
+        if (!parsedImport?.ok) return null;
+        return validateStructurePreflight({
+            blindStructure: parsedImport.levels,
+            startingChips: Number(importStartingChips) || 25000,
+            lateRegLevels: 8,
+        });
+    }, [parsedImport, importStartingChips]);
+
+    const handleImportStructureSave = async () => {
+        if (!venue?.id || !parsedImport?.ok || importingStructure) return;
+        setImportingStructure(true);
+        try {
+            const res = await commanderFetch('/api/commander/tournaments/templates', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'import_structure',
+                    venue_id: venue.id,
+                    name: importName.trim() || 'Imported Blind Structure',
+                    buyin_amount: Number(importBuyin) || 0,
+                    buyin_fee: Number(importFee) || 0,
+                    starting_chips: Number(importStartingChips) || 25000,
+                    raw_structure: importRawText,
+                    blind_structure: parsedImport.levels,
+                }),
+            });
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setToast({ type: 'error', text: extractError(json, 'Could Not Import Blind Structure.') });
+            } else {
+                setToast({ type: 'success', text: `Imported "${importName.trim() || 'Imported Blind Structure'}" (${parsedImport.levels.length} Rows).` });
+                setImporterOpen(false);
+                setImportRawText('');
+                setImportName('');
+                fetchVenueTemplates(venue.id);
+            }
+        } catch {
+            setToast({ type: 'error', text: 'Could Not Import Blind Structure.' });
+        } finally {
+            setImportingStructure(false);
+        }
+    };
+
+    const handleSyncTemplatesToGroup = async () => {
+        if (!venue?.id || syncingGroup) return;
+        setSyncingGroup(true);
+        try {
+            const res = await commanderFetch('/api/commander/tournaments/templates', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'sync_to_group',
+                    venue_id: venue.id,
+                    template_ids: venueTemplates.map((t) => t.id).filter(Boolean),
+                }),
+            });
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setToast({ type: 'error', text: extractError(json, 'Could Not Sync Templates To Venue Group.') });
+            } else {
+                const d = apiData(json);
+                const synced = Number(d.synced_count ?? d.synced ?? venueTemplates.length);
+                const venues = Number(d.target_venues ?? d.venues_count ?? 0);
+                setToast({
+                    type: 'success',
+                    text: venues > 0
+                        ? `Synced ${synced} Templates Across ${venues} Group Venues.`
+                        : (d.message || `Synced ${synced} Templates To Venue Group.`),
+                });
+            }
+        } catch {
+            setToast({ type: 'error', text: 'Could Not Sync Templates To Venue Group.' });
+        } finally {
+            setSyncingGroup(false);
+        }
+    };
+
+    const handleOpenTemplateAnalytics = async () => {
+        setAnalyticsOpen(true);
+        if (!venue?.id) return;
+        setAnalyticsLoading(true);
+        setAnalyticsError('');
+        try {
+            const res = await commanderFetch(`/api/commander/tournaments/templates?venue_id=${encodeURIComponent(venue.id)}&analytics=1`);
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setAnalyticsError(extractError(json, 'Could Not Load Template Analytics.'));
+            } else {
+                const d = apiData(json);
+                const list = asArray(d.analytics || d.templates || d.rows);
+                setAnalyticsData(list);
+            }
+        } catch {
+            setAnalyticsError('Could Not Load Template Analytics.');
+        } finally {
+            setAnalyticsLoading(false);
+        }
+    };
 
     const allComparableTemplates = useMemo(() => {
         const saved = venueTemplates.map((t) => ({ ...t, _compareKey: `saved:${t.id}`, _compareLabel: `[Saved] ${t.name}` }));
@@ -918,9 +1058,42 @@ export default function TournamentSettingsPage() {
                     <details className="cmd-panel p-4 space-y-4">
                         <summary className="cursor-pointer font-semibold flex items-center justify-between gap-2">
                             <span>Director Operations Tools</span>
-                            <span className="text-xs text-[#9FB3C8]">Starter Packs · Cage Chipset Check · Rollback · Brochure</span>
+                            <span className="text-xs text-[#A9BDD1]">Pro-Forma · Structure Importer · Group Sync · Analytics · Starter Packs · Brochure</span>
                         </summary>
                         <div className="flex flex-wrap items-center gap-2">
+                            <SatinButton
+                                variant="secondary"
+                                type="button"
+                                onClick={() => setProFormaOpen(true)}
+                                className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                            >
+                                <Calculator className="w-3.5 h-3.5" /> Pro-Forma &amp; Overlay Simulator
+                            </SatinButton>
+                            <SatinButton
+                                variant="secondary"
+                                type="button"
+                                onClick={() => setImporterOpen(true)}
+                                className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                            >
+                                <Upload className="w-3.5 h-3.5" /> Import CSV / JSON Structure
+                            </SatinButton>
+                            <SatinButton
+                                variant="secondary"
+                                type="button"
+                                disabled={syncingGroup || venueTemplates.length === 0}
+                                onClick={handleSyncTemplatesToGroup}
+                                className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                            >
+                                <Globe className="w-3.5 h-3.5" /> {syncingGroup ? 'Syncing Group…' : 'Sync Templates To Group'}
+                            </SatinButton>
+                            <SatinButton
+                                variant="secondary"
+                                type="button"
+                                onClick={handleOpenTemplateAnalytics}
+                                className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                            >
+                                <BarChart3 className="w-3.5 h-3.5" /> Template Performance Analytics
+                            </SatinButton>
                             <SatinButton
                                 variant="secondary"
                                 type="button"
@@ -1071,6 +1244,269 @@ export default function TournamentSettingsPage() {
                                                 <td className="px-3 py-2.5 text-xs font-semibold text-[#9FB3C8]">{row.metric}</td>
                                                 <td className="px-3 py-2.5 text-xs text-[#F2F7FF] font-medium">{row.a}</td>
                                                 <td className="px-3 py-2.5 text-xs text-[#F2F7FF] font-medium">{row.b}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+                    </SatinDialog>
+
+                    {/* Wave 3 Dialog 1: Financial Pro-Forma & Overlay Simulator */}
+                    <SatinDialog
+                        id="tournament-pro-forma-simulator"
+                        open={proFormaOpen}
+                        onDismiss={() => setProFormaOpen(false)}
+                        labelledBy="pro-forma-title"
+                        sheetClassName="w-full max-w-4xl max-h-[90vh] overflow-y-auto p-5 space-y-4 border border-[#1E3A5F]"
+                    >
+                        <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                                <Calculator className="w-5 h-5 text-[#F2F7FF]" />
+                                <h2 id="pro-forma-title" className="text-base font-bold text-[#F2F7FF]">Financial Pro-Forma &amp; Overlay Simulator</h2>
+                            </div>
+                            <SatinButton variant="secondary" size="sm" onClick={() => setProFormaOpen(false)} aria-label="Close Pro-Forma Simulator">
+                                <X className="w-4 h-4" />
+                            </SatinButton>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                            {[
+                                ['buyinAmount', 'Buy-In ($)'],
+                                ['buyinFee', 'House Fee ($)'],
+                                ['staffFee', 'Staff / Toke ($)'],
+                                ['bountyAmount', 'Bounty ($)'],
+                                ['guarantee', 'Guarantee ($)'],
+                                ['expectedEntries', 'Target Entries'],
+                                ['dealerHourlyRate', 'Dealer $/Hr'],
+                                ['tablesCount', 'Peak Tables'],
+                                ['estimatedHours', 'Est. Hours'],
+                                ['tableMax', 'Table Max'],
+                            ].map(([field, label]) => (
+                                <label key={field} className="block space-y-1">
+                                    <span className="block text-[11px] font-semibold uppercase text-[#A9BDD1]">{label}</span>
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        value={proFormaInput[field]}
+                                        onChange={(e) => setProFormaInput((prev) => ({ ...prev, [field]: Number(e.target.value) || 0 }))}
+                                        className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-[#F2F7FF] text-sm"
+                                    />
+                                </label>
+                            ))}
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                            <div className="p-3 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
+                                <div className="text-[11px] uppercase text-[#A9BDD1]">Total Buy-In Charge</div>
+                                <div className="text-lg font-bold text-[#F2F7FF]">${proFormaResult.totalCostPerEntry.toLocaleString()}</div>
+                                <div className="text-[11px] text-[#A9BDD1]">Effective Rake: {proFormaResult.effectiveRakePct}%</div>
+                            </div>
+                            <div className="p-3 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
+                                <div className="text-[11px] uppercase text-[#A9BDD1]">Guarantee Break-Even</div>
+                                <div className="text-lg font-bold text-[#F2F7FF]">{proFormaResult.breakEvenForGuarantee} Entries</div>
+                                <div className="text-[11px] text-[#A9BDD1]">Zero-Overlay Threshold</div>
+                            </div>
+                            <div className="p-3 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
+                                <div className="text-[11px] uppercase text-[#A9BDD1]">Target Overlay</div>
+                                <div className="text-lg font-bold" style={{ color: proFormaResult.base.overlayAmount > 0 ? '#EF4444' : '#F2F7FF' }}>
+                                    ${proFormaResult.base.overlayAmount.toLocaleString()}
+                                </div>
+                                <div className="text-[11px] text-[#A9BDD1]">Dealer Labor: ${proFormaResult.base.dealerLaborCost.toLocaleString()}</div>
+                            </div>
+                            <div className="p-3 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
+                                <div className="text-[11px] uppercase text-[#A9BDD1]">Net House Profit (100%)</div>
+                                <div className="text-lg font-bold" style={{ color: proFormaResult.base.projectedNetHouseProfit >= 0 ? '#F2F7FF' : '#EF4444' }}>
+                                    {proFormaResult.base.projectedNetHouseProfit < 0 ? '-' : ''}${Math.abs(proFormaResult.base.projectedNetHouseProfit).toLocaleString()}
+                                </div>
+                                <div className="text-[11px] text-[#A9BDD1]">Staff Pool: ${proFormaResult.base.staffTokePool.toLocaleString()}</div>
+                            </div>
+                        </div>
+                        <div className="overflow-x-auto rounded-lg border border-[#1E3A5F]">
+                            <table className="w-full text-xs text-left">
+                                <thead>
+                                    <tr className="bg-[#0D192E] border-b border-[#1E3A5F] text-[#A9BDD1] uppercase">
+                                        <th className="px-3 py-2">Scenario</th>
+                                        <th className="px-3 py-2 text-right">Entries</th>
+                                        <th className="px-3 py-2 text-right">Prize Pool</th>
+                                        <th className="px-3 py-2 text-right">Overlay</th>
+                                        <th className="px-3 py-2 text-right">House Fees</th>
+                                        <th className="px-3 py-2 text-right">Dealer Labor</th>
+                                        <th className="px-3 py-2 text-right">Net House Profit</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {proFormaResult.sensitivity.map((row) => (
+                                        <tr key={row.label} className="border-b border-[#0D192E] last:border-0 bg-[#0A1829] text-[#F2F7FF]">
+                                            <td className="px-3 py-2 font-semibold">{row.label}</td>
+                                            <td className="px-3 py-2 text-right">{row.entries}</td>
+                                            <td className="px-3 py-2 text-right">${row.collectedPrizePool.toLocaleString()}</td>
+                                            <td className="px-3 py-2 text-right" style={{ color: row.overlayAmount > 0 ? '#EF4444' : '#F2F7FF' }}>
+                                                ${row.overlayAmount.toLocaleString()}
+                                            </td>
+                                            <td className="px-3 py-2 text-right">${row.houseFeeRevenue.toLocaleString()}</td>
+                                            <td className="px-3 py-2 text-right">${row.dealerLaborCost.toLocaleString()}</td>
+                                            <td className="px-3 py-2 text-right font-bold" style={{ color: row.projectedNetHouseProfit >= 0 ? '#F2F7FF' : '#EF4444' }}>
+                                                {row.projectedNetHouseProfit < 0 ? '-' : ''}${Math.abs(row.projectedNetHouseProfit).toLocaleString()}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </SatinDialog>
+
+                    {/* Wave 3 Dialog 2: CSV / Excel / JSON Structure Importer */}
+                    <SatinDialog
+                        id="tournament-structure-importer"
+                        open={importerOpen}
+                        onDismiss={() => setImporterOpen(false)}
+                        labelledBy="structure-importer-title"
+                        sheetClassName="w-full max-w-3xl max-h-[90vh] overflow-y-auto p-5 space-y-4 border border-[#1E3A5F]"
+                    >
+                        <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                                <Upload className="w-5 h-5 text-[#F2F7FF]" />
+                                <h2 id="structure-importer-title" className="text-base font-bold text-[#F2F7FF]">CSV / Excel / JSON Blind Structure Importer</h2>
+                            </div>
+                            <SatinButton variant="secondary" size="sm" onClick={() => setImporterOpen(false)} aria-label="Close Structure Importer">
+                                <X className="w-4 h-4" />
+                            </SatinButton>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                            <label className="sm:col-span-2 block space-y-1">
+                                <span className="block text-[11px] font-semibold uppercase text-[#A9BDD1]">Template Name</span>
+                                <input
+                                    type="text"
+                                    value={importName}
+                                    onChange={(e) => setImportName(e.target.value)}
+                                    placeholder="e.g. Saturday Deepstack 300"
+                                    className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-[#F2F7FF] text-sm"
+                                />
+                            </label>
+                            <label className="block space-y-1">
+                                <span className="block text-[11px] font-semibold uppercase text-[#A9BDD1]">Buy-In + Fee</span>
+                                <div className="flex gap-1.5">
+                                    <input
+                                        type="number"
+                                        value={importBuyin}
+                                        onChange={(e) => setImportBuyin(e.target.value)}
+                                        placeholder="200"
+                                        className="w-1/2 px-2 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-[#F2F7FF] text-sm"
+                                    />
+                                    <input
+                                        type="number"
+                                        value={importFee}
+                                        onChange={(e) => setImportFee(e.target.value)}
+                                        placeholder="40"
+                                        className="w-1/2 px-2 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-[#F2F7FF] text-sm"
+                                    />
+                                </div>
+                            </label>
+                            <label className="block space-y-1">
+                                <span className="block text-[11px] font-semibold uppercase text-[#A9BDD1]">Starting Chips</span>
+                                <input
+                                    type="number"
+                                    value={importStartingChips}
+                                    onChange={(e) => setImportStartingChips(e.target.value)}
+                                    className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-[#F2F7FF] text-sm"
+                                />
+                            </label>
+                        </div>
+                        <label className="block space-y-1">
+                            <span className="block text-[11px] font-semibold uppercase text-[#A9BDD1]">
+                                Paste CSV, Excel Tab-Separated Rows, Shorthand (`100/200 (200) 20m`), Or JSON
+                            </span>
+                            <textarea
+                                rows={7}
+                                value={importRawText}
+                                onChange={(e) => setImportRawText(e.target.value)}
+                                placeholder={"1,100,200,200,20\n2,200,400,400,20\nBreak 15m\n3,300,600,600,20"}
+                                className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-[#F2F7FF] text-xs font-mono"
+                            />
+                        </label>
+                        {parsedImport && (
+                            <div className="p-3 rounded-lg bg-[#0D192E] border border-[#1E3A5F] space-y-2 text-xs">
+                                <div className="flex items-center justify-between">
+                                    <span className="font-semibold text-[#F2F7FF]">
+                                        Parsed {parsedImport.levels.length} Rows ({parsedImport.levels.filter((l) => !l.is_break).length} Play Levels)
+                                    </span>
+                                    {importPreflight && (
+                                        <span className="font-bold" style={{ color: importPreflight.ok ? '#F2F7FF' : '#EF4444' }}>
+                                            Preflight: {importPreflight.ok ? 'PASS' : `${importPreflight.errors.length} Error(s)`}
+                                        </span>
+                                    )}
+                                </div>
+                                {parsedImport.warnings.length > 0 && (
+                                    <p className="text-[#A9BDD1]">{parsedImport.warnings.slice(0, 3).join(' · ')}</p>
+                                )}
+                                {importPreflight?.errors?.length > 0 && (
+                                    <p className="text-[#EF4444]">{importPreflight.errors.slice(0, 3).map((e) => e.message).join(' · ')}</p>
+                                )}
+                                {importPreflight?.warnings?.length > 0 && (
+                                    <p className="text-[#A9BDD1]">Warnings: {importPreflight.warnings.slice(0, 3).map((w) => w.message).join(' · ')}</p>
+                                )}
+                            </div>
+                        )}
+                        <div className="flex justify-end gap-2">
+                            <SatinButton variant="secondary" onClick={() => setImporterOpen(false)}>Cancel</SatinButton>
+                            <SatinButton
+                                variant="primary"
+                                disabled={!parsedImport?.ok || Boolean(importPreflight && !importPreflight.ok) || importingStructure}
+                                onClick={handleImportStructureSave}
+                            >
+                                {importingStructure ? 'Importing…' : 'Save Imported Venue Template'}
+                            </SatinButton>
+                        </div>
+                    </SatinDialog>
+
+                    {/* Wave 3 Dialog 3: Template Performance Analytics */}
+                    <SatinDialog
+                        id="tournament-template-analytics"
+                        open={analyticsOpen}
+                        onDismiss={() => setAnalyticsOpen(false)}
+                        labelledBy="template-analytics-title"
+                        sheetClassName="w-full max-w-4xl max-h-[90vh] overflow-y-auto p-5 space-y-4 border border-[#1E3A5F]"
+                    >
+                        <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                                <BarChart3 className="w-5 h-5 text-[#F2F7FF]" />
+                                <h2 id="template-analytics-title" className="text-base font-bold text-[#F2F7FF]">Template Performance Analytics</h2>
+                            </div>
+                            <SatinButton variant="secondary" size="sm" onClick={() => setAnalyticsOpen(false)} aria-label="Close Template Analytics">
+                                <X className="w-4 h-4" />
+                            </SatinButton>
+                        </div>
+                        {analyticsLoading ? (
+                            <div className="py-8 flex items-center justify-center gap-2 text-sm text-[#A9BDD1]">
+                                <Loader2 className="w-4 h-4 animate-spin" /> Loading Template Metrics…
+                            </div>
+                        ) : analyticsError ? (
+                            <p className="text-sm text-[#EF4444]">{analyticsError}</p>
+                        ) : analyticsData.length === 0 ? (
+                            <p className="text-sm text-[#A9BDD1]">No Historical Template Runs Found Yet. Run Events From Saved Templates To Track Turnout, Prize Pool, And Overlay Rate.</p>
+                        ) : (
+                            <div className="overflow-x-auto rounded-lg border border-[#1E3A5F]">
+                                <table className="w-full text-xs text-left">
+                                    <thead>
+                                        <tr className="bg-[#0D192E] border-b border-[#1E3A5F] text-[#A9BDD1] uppercase">
+                                            <th className="px-3 py-2">Template</th>
+                                            <th className="px-3 py-2 text-right">Runs</th>
+                                            <th className="px-3 py-2 text-right">Avg Entries</th>
+                                            <th className="px-3 py-2 text-right">Total Prize Pool</th>
+                                            <th className="px-3 py-2 text-right">House Fees</th>
+                                            <th className="px-3 py-2 text-right">Overlay Events</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {analyticsData.map((row, idx) => (
+                                            <tr key={row.template_id || row.id || idx} className="border-b border-[#0D192E] last:border-0 bg-[#0A1829] text-[#F2F7FF]">
+                                                <td className="px-3 py-2 font-semibold">{row.name || row.template_name || 'Template'}</td>
+                                                <td className="px-3 py-2 text-right">{Number(row.runs_count ?? row.events_run ?? 0)}</td>
+                                                <td className="px-3 py-2 text-right">{Number(row.avg_entries ?? 0).toFixed(1)}</td>
+                                                <td className="px-3 py-2 text-right">${Number(row.total_prize_pool ?? 0).toLocaleString()}</td>
+                                                <td className="px-3 py-2 text-right text-[#F2F7FF]">${Number(row.total_house_fees ?? row.house_fees ?? 0).toLocaleString()}</td>
+                                                <td className="px-3 py-2 text-right" style={{ color: Number(row.overlay_count ?? 0) > 0 ? '#EF4444' : '#A9BDD1' }}>
+                                                    {Number(row.overlay_count ?? 0)}
+                                                </td>
                                             </tr>
                                         ))}
                                     </tbody>

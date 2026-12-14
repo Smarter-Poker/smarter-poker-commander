@@ -852,7 +852,12 @@ describe('5. P1-8 & P2-5 Tournament/Session RBAC, Closed-Day/Idempotency & Quiet
     // shift the business day against this UTC todayKey between 00:00 and 06:00 UTC.
     clearVenueTimeZoneCache();
     clearVenueRolloverCache(VENUE_A);
+    // venueTimeZone caches a venue's zone for 10 minutes, and earlier tests in this file
+    // read VENUE_A with no zone (Chicago fallback). Close both candidate business dates
+    // so the result does not depend on the hour the suite runs (UTC and Chicago differ
+    // from 6 PM to midnight Central).
     const todayKey = new Date().toISOString().slice(0, 10);
+    const chicagoKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
     let adjustSessionCalls = 0;
     let adjustMemberCalls = 0;
 
@@ -860,7 +865,7 @@ describe('5. P1-8 & P2-5 Tournament/Session RBAC, Closed-Day/Idempotency & Quiet
       commander_staff: [DEALER, CASHIER, SECURITY],
       poker_venues: [{ id: VENUE_A, timezone: 'UTC' }],
       commander_venue_settings: [{ venue_id: VENUE_A, room_open: false }],
-      commander_day_closes: [{ id: 'dc-today', venue_id: VENUE_A, close_date: todayKey }],
+      commander_day_closes: [...new Set([todayKey, chicagoKey])].map((key, i) => ({ id: `dc-today-${i}`, venue_id: VENUE_A, close_date: key })),
       commander_tables: [{ id: 'tbl-2', venue_id: VENUE_A, table_number: 2, max_seats: 9, mode: 'cash' }],
       commander_table_sessions: [
         {
