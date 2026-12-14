@@ -253,7 +253,7 @@ export async function readHallOfFame(supabase, venueIds) {
     .order('created_at', { ascending: false })
     .limit(200);
   if (error) throw error;
-  return (data || []).map(r => {
+  return (data || []).filter(r => !r.payload?.practice).map(r => {
     const p = r.payload && typeof r.payload === 'object' ? r.payload : {};
     return {
       id: r.id,
@@ -355,6 +355,34 @@ export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, force
     console.error('[leagueBoard] self-exclusion lookup failed', err?.message || err);
   }
   const removed = removedFromBoard(standings, { excludedIds, movedOut: cfg.moved_out });
+
+  // Dues included with an active room membership: those players count as paid.
+  if (cfg.dues_included_with_membership) {
+    const memberIds = [...new Set(standings.map(s => s.member_id || (String(s.player_key).startsWith('m:') ? String(s.player_key).slice(2) : null)).filter(Boolean))];
+    const userIds = [...new Set(standings.map(s => s.player_id).filter(Boolean))];
+    const active = new Set();
+    for (const [col, ids] of [['id', memberIds], ['user_id', userIds]]) {
+      for (let i = 0; i < ids.length; i += 200) {
+        const { data, error } = await supabase.from('commander_members')
+          .select('id, user_id, membership_active')
+          .in(col, ids.slice(i, i + 200))
+          .eq('membership_active', true);
+        if (error) throw error;
+        for (const m of data || []) { active.add(`m:${m.id}`); if (m.user_id) active.add(`p:${m.user_id}`); }
+      }
+    }
+    const have = new Set(memberships.map(m => m.player_key));
+    for (const s of standings) {
+      const covered = active.has(s.player_key) || (s.member_id && active.has(`m:${s.member_id}`)) || (s.player_id && active.has(`p:${s.player_id}`));
+      if (!covered) continue;
+      if (have.has(s.player_key)) {
+        const m = memberships.find(x => x.player_key === s.player_key);
+        if (!m.dues_paid) Object.assign(m, { dues_paid: true, dues_via: 'membership' });
+      } else {
+        memberships.push({ player_key: s.player_key, player_id: s.player_id, player_name: s.player_name, enrolled: true, dues_paid: true, dues_amount: 0, dues_via: 'membership' });
+      }
+    }
+  }
   const live = standings.filter(s => !removed.has(s.player_key) && ((Number(s.events_played) || 0) > 0 || (Number(s.points) || 0) !== 0));
   const ranked = rankBoard(live, cfg, {
     eventsHeld: tournamentIds.length,

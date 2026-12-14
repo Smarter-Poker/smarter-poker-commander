@@ -5,6 +5,8 @@
  * (canvas); returns a PNG data URL.
  */
 
+import { parseLeagueConfig } from './leagueConfig';
+
 const W = 1080;
 const H = 1350;
 
@@ -34,6 +36,7 @@ export function recapCardContent({ league, board }) {
     subtitle: `${league?.season ? `${league.season} · ` : ''}Week ${week} Standings`,
     top: standings.slice(0, 10).map(s => ({ rank: s.rank, name: s.player_name || 'Player', points: Number(s.points) || 0, delta: s.rank_delta, clinched: Boolean(s.clinched) })),
     movers: movers.map(s => ({ name: s.player_name || 'Player', delta: s.rank_delta })),
+    sponsor: parseLeagueConfig(league?.scoring_system).sponsor?.name || null,
     footer: board?.summary?.events_remaining > 0 ? `${board.summary.events_remaining} Events Left · Cut Line Top ${board.summary.cut_line_rank || '-'}` : 'Final Standings',
   };
 }
@@ -99,6 +102,11 @@ export async function drawLeagueRecapCard({ league, board }) {
   ctx.fillStyle = '#9FB3C8';
   ctx.font = '30px Inter, Arial, sans-serif';
   ctx.fillText(fit(ctx, c.footer, W - 160), 80, H - 120);
+  if (c.sponsor) {
+    ctx.fillStyle = '#BDD0E2';
+    ctx.font = '28px Inter, Arial, sans-serif';
+    ctx.fillText(fit(ctx, `Presented By ${c.sponsor}`, W - 160), 80, H - 75);
+  }
   ctx.fillStyle = '#F2F7FF';
   ctx.font = 'bold 30px Inter, Arial, sans-serif';
   const brand = 'SMARTER.POKER';
