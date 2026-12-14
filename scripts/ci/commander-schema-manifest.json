@@ -2891,6 +2891,22 @@
         "p_ended_by"
       ]
     },
+    "commander_enroll_member_bundle": {
+      "params": [
+        "p_venue",
+        "p_member",
+        "p_plan",
+        "p_price",
+        "p_method",
+        "p_actor",
+        "p_actor_name",
+        "p_operation",
+        "p_day",
+        "p_timezone",
+        "p_addon"
+      ],
+      "sourceMigration": "20261214040354_commander_enroll_member_bundle_checkout.sql"
+    },
     "commander_enroll_member_with_payment": {
       "params": [
         "p_venue",
@@ -3608,5 +3624,5 @@
       "sourceMigration": "20261213200000_commander_phase4_pin_cardtime_hardening.sql"
     }
   },
-  "rpcCount": 95
+  "rpcCount": 96
 }

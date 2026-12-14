@@ -117,6 +117,15 @@ const TX_META = {
     sign: '+',
     tone: 'cobalt',
   },
+  // One combined receipt for a membership bundle (Add Member, 2026-12-13):
+  // the ledger keeps two rows; tx.line_items lists both on one slip.
+  member_bundle: {
+    title: 'Membership Bundle Receipt',
+    heading: 'MEMBERSHIP BUNDLE',
+    label: 'Membership Bundle',
+    sign: '+',
+    tone: 'cobalt',
+  },
   chip_fill: {
     title: 'Table Chip Fill Receipt',
     heading: 'CHIP FILL',
@@ -311,6 +320,13 @@ export function resolveCashierReceiptCopies(options = {}) {
  * Build 80mm or 58mm thermal receipt HTML for ANY transaction type.
  * Every dynamic value is HTML-escaped to prevent injection.
  */
+/** Itemised lines of a combined receipt: [{ label, amount, detail? }]. */
+export function receiptLineItems(tx) {
+  return (Array.isArray(tx?.line_items) ? tx.line_items : [])
+    .filter((item) => item && typeof item.label === 'string' && item.label && Number.isFinite(Number(item.amount)))
+    .map((item) => ({ label: item.label, amount: Number(item.amount), detail: typeof item.detail === 'string' ? item.detail : '' }));
+}
+
 export function buildThermalReceiptHtml(tx, options = {}) {
   const type = resolveTxType(tx);
   const meta = getTxDisplayMeta(tx);
@@ -355,6 +371,10 @@ export function buildThermalReceiptHtml(tx, options = {}) {
     if (tx?.expires) {
       extraRows.push(`<div class="row sm"><span>Expires:</span><span class="bold">${escapeHtml(tx.expires)}</span></div>`);
     }
+  }
+  for (const item of receiptLineItems(tx)) {
+    extraRows.push(`<div class="row sm"><span>${escapeHtml(item.label)}:</span><span class="bold">${escapeHtml(formatCurrency(item.amount))}</span></div>`);
+    if (item.detail) extraRows.push(`<div class="row sm"><span>Details:</span><span>${escapeHtml(item.detail)}</span></div>`);
   }
   if (displayTxNotes(tx?.notes)) {
     extraRows.push(`<div class="row sm"><span>Notes:</span><span class="bold">${escapeHtml(displayTxNotes(tx.notes))}</span></div>`);
@@ -462,6 +482,10 @@ export function buildCashierThermalPayload(tx, options = {}) {
   if (type === 'membership') {
     if (tx?.tier) lines.push({ label: 'Tier', value: tx.tier });
     if (tx?.expires) lines.push({ label: 'Expires', value: tx.expires });
+  }
+  for (const item of receiptLineItems(tx)) {
+    lines.push({ label: item.label, value: formatCurrency(item.amount) });
+    if (item.detail) lines.push({ label: 'Details', value: item.detail });
   }
   if (displayTxNotes(tx?.notes)) lines.push({ label: 'Notes', value: displayTxNotes(tx.notes) });
   if ((tx?.voided_at || type === 'void') && tx?.void_reason) lines.push({ label: 'Void Reason', value: tx.void_reason });
