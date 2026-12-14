@@ -191,6 +191,17 @@ export const TV_ES_DICTIONARY = Object.freeze({
   'bounty pool': 'Bolsa De Recompensas',
   'tables remaining': 'Mesas Restantes',
   'game type': 'Tipo De Juego',
+  // Clock Builder Phase 2 tiles
+  're-entries': 'Reentradas',
+  'last player eliminated': 'Ultimo Jugador Eliminado',
+  'mystery bounties': 'Recompensas Misteriosas',
+  seating: 'Asientos',
+  'seats filled': 'Asientos Ocupados',
+  'open seats': 'Asientos Libres',
+  'league standings': 'Clasificacion De La Liga',
+  'next tournament': 'Proximo Torneo',
+  'sponsored by': 'Patrocinado Por',
+  'custom image': 'Imagen',
 });
 
 function isAllCapsLabel(text) {

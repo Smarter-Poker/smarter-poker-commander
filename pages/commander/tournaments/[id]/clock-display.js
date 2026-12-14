@@ -36,6 +36,7 @@ import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch, commanderFetchJSON } from '../../../../src/lib/commander/commanderFetch';
 import { normalizeSdColor } from '../../../../src/lib/commander/sdPalette';
 import { normalizeClockPreset, buildClockFacts } from '../../../../src/lib/commander/clockLayout';
+import { useClockTileFeeds } from '../../../../src/lib/commander/useClockTileFeeds';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
 import { playSoundPack, playTone } from '../../../../src/lib/commander/soundEngine';
@@ -714,6 +715,7 @@ export default function ClockDisplay() {
               display_level: curBlind?.level,
               server_now_ms: cData.server_now_ms ?? clockInfo.server_now_ms ?? null,
               next_color_up: cData.next_color_up ?? clockInfo.next_color_up ?? null,
+              late_registration: clockInfo.lateRegistration ?? undefined,
               current_blinds: curBlind ? {
                 small_blind: curBlind.smallBlind,
                 big_blind: curBlind.bigBlind,
@@ -1431,6 +1433,15 @@ export default function ClockDisplay() {
     if (!previewParam) requestElementFullscreen(document.documentElement);
   };
 
+  // Room records for the tiles a saved layout places; nothing is read for a layout without them.
+  const tileFeeds = useClockTileFeeds({
+    tournamentId: id && data?.tournament?.id === id ? id : null,
+    venueId: data?.tournament?.venue_id ?? venueId,
+    layout: preset?.display_options?.layout,
+    onBreak: Boolean(data?.alerts?.on_break),
+    refreshKey: `${data?.stats?.players_remaining ?? ''}.${data?.stats?.total_entries ?? ''}`,
+  });
+
   const publicPageUrl = publicOrigin && id
     ? `${publicOrigin}/commander/tournaments/${id}/public`
     : '';
@@ -1720,6 +1731,8 @@ export default function ClockDisplay() {
     playersRemaining: playersIn, bigBlind: blinds.big_blind,
     gameType: explicitVariant ? getGameVariantLabel(explicitVariant) : null,
     started: !['scheduled', 'registration', 'registering'].includes(t.status),
+    extras: tileFeeds.extras, feeds: tileFeeds.feeds, lateRegistration: clock.late_registration,
+    alerts: { on_break: isBreak || Boolean(currentRow?.is_break), final_table: Boolean(alerts.final_table) || t.status === 'final_table', hand_for_hand: isH4H },
   });
   if (Object.keys(nextBlinds).length > 0) {
     clockFacts.nextBlindsText = nextBlinds.is_break ? tr('Break')
