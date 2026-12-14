@@ -16162,5 +16162,13 @@
   "← Back To Dashboard": "← Volver Al Panel",
   "★ Featured": "★ Destacado",
   "Hands-Free: Scan As Soon As An ID Is Placed": "Manos Libres: Escanear En Cuanto Se Coloque Una Identificación",
-  "Place The ID Face-Down On The Glass. It Scans By Itself. Lift, Flip And Place It Again For The Back": "Coloque La Identificación Boca Abajo Sobre El Cristal. Se Escanea Sola. Levántela, Gírela Y Vuelva A Colocarla Para El Reverso"
+  "Place The ID Face-Down On The Glass. It Scans By Itself. Lift, Flip And Place It Again For The Back": "Coloque La Identificación Boca Abajo Sobre El Cristal. Se Escanea Sola. Levántela, Gírela Y Vuelva A Colocarla Para El Reverso",
+  "The Leader Changes From {{1}} To {{2}}": "El Líder Cambia De {{1}} A {{2}}",
+  "Nobody": "Nadie",
+  "{{1}} Scored Event{{2}} Will Be Recalculated And {{3}} Player{{4}} Change Points Or Rank.{{5}} Save These Rules": "Se Recalcularán {{1}} Evento{{2}} Puntuado{{2}} Y {{3}} Jugador{{4}} Cambiarán Puntos O Posición.{{5}} ¿Guardar Estas Reglas",
+  "Season Console": "Consola De Temporada",
+  "Clinched": "Asegurado",
+  "Pts From Cut Line": "Ptos De La Línea De Corte",
+  "Championship Cut Line": "Línea De Corte Del Campeonato",
+  "Scoring Rules Are Locked. Enter A Manager PIN Under Season Operations To Save": "Las Reglas De Puntuación Están Bloqueadas. Ingrese Un PIN De Gerente En Operaciones De Temporada Para Guardar"
 }

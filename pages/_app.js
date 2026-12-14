@@ -186,6 +186,7 @@ export function isDisplayOrTvRoute(pathname) {
 
 const OUTPUT_ONLY_ROUTES = new Set([
   '/commander/displays/embed',
+  '/commander/displays/league-embed',
   '/commander/displays/stream-overlay',
 ]);
 export function isOutputOnlyScreen(pathname, query = {}) {
