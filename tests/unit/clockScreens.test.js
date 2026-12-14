@@ -12,6 +12,7 @@ import {
   deleteClockScreen, duplicateClockScreen, hasClockScreens, moveClockScreen, resolveClockScreen, updateClockScreen,
 } from '../../src/lib/commander/clockScreens';
 import { clockTournamentTypeIds, pickClockPresetForType } from '../../src/lib/commander/clockPresetTypes';
+import { REHEARSAL_MOMENTS, rehearsalBoardProps, simulateRehearsal } from '../../src/lib/commander/clockRehearsalSim';
 import { CLOCK_STARTERS, CLOCK_STARTER_TEMPLATES, STARTER_THEMES } from '../../src/lib/commander/clockStarterTemplates';
 import { sanitizeForeignClockPreset } from '../../src/lib/commander/clockPresetSharing';
 import TournamentClockBoard, { ClockThemePreview } from '../../src/components/commander/displays/TournamentClockBoard';
@@ -220,6 +221,18 @@ describe('Switching between screens', () => {
     expect(clockScreenForMoment(options, clockSampleFacts('break')).id).toBe(ids.break);
     expect(clockScreenForMoment(options, clockSampleFacts('final_table')).id).toBe(ids.final_table);
     expect(clockScreenForMoment(options, clockSampleFacts('level')).id).toBe('main');
+  });
+
+  it('switches screens through a rehearsal of the sample event by the same rules', () => {
+    const { options, ids } = preset();
+    const at = id => {
+      const state = simulateRehearsal(REHEARSAL_MOMENTS.find(m => m.id === id).at);
+      return resolveClockScreen(options, rehearsalBoardProps(state, options, 0).facts, { nowMs: 0 }).screen.id;
+    };
+    expect(at('start')).toBe('main');
+    expect(at('break')).toBe(ids.break);
+    expect(at('in_money')).toBe(ids.custom);
+    expect(at('final_table')).toBe(ids.final_table);
   });
 
   it('reads the moments from the live feed facts', () => {

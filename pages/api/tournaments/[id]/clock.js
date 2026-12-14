@@ -40,7 +40,6 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
 import { cleanClockScreens, normalizeClockLayout } from '../../../../src/lib/commander/clockLayout';
-import { loadTypeClockPreset } from '../../../../src/lib/commander/clockPresetTypes';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import {
   getActiveMixedGame,
@@ -60,6 +59,7 @@ import { summarizeMysteryBountyPool } from '../../../../src/lib/commander/myster
 import { sanitizePauseReason } from '../../../../src/lib/commander/announcementVoices';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 import { lateRegistrationFeed, loadClockExtras, requestedClockExtras } from '../../../../src/lib/commander/clockExtras';
+import { loadScreenClockPreset } from '../../../../src/lib/commander/screenClockPreset';
 
 /**
  * Whether the caller of the public clock may see full player names on the
@@ -856,39 +856,34 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
 
     // Null means the assignment was cleared or its row is gone. On
     // store failure, omit the field so TVs retain the last preset.
+    // Null means no preset applies (built-in board). On store failure, omit
+    // the field so TVs retain the last preset. Scheduled Layouts (2026-12-13):
+    // the tournament's own preset, then the room schedule, then the room default.
     let screenPreset;
-    const wantsPreset = include.includes('preset');
-    const presetId = wantsPreset ? tournament.settings?.clock_preset_id : null;
-    let presetRow = null;
-    if (presetId) {
-      const { data, error } = await getSupabase().from('commander_clock_presets')
-        .select('id,theme,display_options').eq('venue_id', tournament.venue_id)
-        .eq('id', presetId).maybeSingle();
-      if (error) { console.warn('[clock] Could not load screen preset:', error.message); presetRow = undefined; }
-      else presetRow = data || null;
-    }
-    // Clock Builder Phase 4: no preset of its own (or a removed one), so the room preset
-    // mapped to this tournament's type, if any (clockPresetTypes.js has the full order).
-    if (wantsPreset && presetRow === null) presetRow = (await loadTypeClockPreset(getSupabase(), tournament)).row;
-    if (wantsPreset && presetRow === null) screenPreset = null;
-    if (presetRow) {
-      const data = presetRow;
-      // This endpoint is public. Only expose the selected TV's rendering options.
-      const pick = (source, keys) => Object.fromEntries(keys.filter(key => source?.[key] !== undefined).map(key => [key, source[key]]));
-      screenPreset = {
-        id: data.id,
-        theme: pick(data.theme, ['background','text','accent','blinds','headerBg']),
-        display_options: pick(data.display_options, ['show_prize_pool','show_payouts','show_icm','show_chip_chop','show_chip_colors','show_next_round','show_schedule_preview','show_seating','screen_cycle_enabled','screen_cycle_interval','sound_level_change','sound_break','sound_final_table','voice_announcements','announcer_voice','burn_in_prevention','sound_pack','logo_url','background_image_url']),
-      };
-      if (Array.isArray(data.display_options?.chip_denominations)) {
-        screenPreset.display_options.chip_denominations = data.display_options.chip_denominations.map(chip => pick(chip, ['value','color','label']));
+    let presetRule;
+    if (include.includes('preset')) {
+      const loaded = await loadScreenClockPreset(getSupabase(), tournament, { nowMs: serverNowMs, columns: 'id,theme,display_options,is_default' });
+      const data = loaded.row;
+      presetRule = loaded.rule;
+      if (data === null) screenPreset = null;
+      else if (data) {
+        // This endpoint is public. Only expose the selected TV's rendering options.
+        const pick = (source, keys) => Object.fromEntries(keys.filter(key => source?.[key] !== undefined).map(key => [key, source[key]]));
+        screenPreset = {
+          id: data.id,
+          theme: pick(data.theme, ['background','text','accent','blinds','headerBg']),
+          display_options: pick(data.display_options, ['show_prize_pool','show_payouts','show_icm','show_chip_chop','show_chip_colors','show_next_round','show_schedule_preview','show_seating','screen_cycle_enabled','screen_cycle_interval','sound_level_change','sound_break','sound_final_table','voice_announcements','announcer_voice','burn_in_prevention','sound_pack','logo_url','background_image_url']),
+        };
+        if (Array.isArray(data.display_options?.chip_denominations)) {
+          screenPreset.display_options.chip_denominations = data.display_options.chip_denominations.map(chip => pick(chip, ['value','color','label']));
+        }
+        // Only a validated custom layout is published: tile ids from the registry, nothing else.
+        const screenLayout = normalizeClockLayout(data.display_options?.layout);
+        if (screenLayout) screenPreset.display_options.layout = screenLayout;
+        // Clock Builder Phase 4: the preset's other screens, through the same validator (tile ids and settings only).
+        const presetScreens = cleanClockScreens(data.display_options?.screens);
+        if (presetScreens) screenPreset.display_options.screens = presetScreens;
       }
-      // Only a validated custom layout is published: tile ids from the registry, nothing else.
-      const screenLayout = normalizeClockLayout(data.display_options?.layout);
-      if (screenLayout) screenPreset.display_options.layout = screenLayout;
-      // Clock Builder Phase 4: the preset's other screens, through the same validator (tile ids and settings only).
-      const presetScreens = cleanClockScreens(data.display_options?.screens);
-      if (presetScreens) screenPreset.display_options.screens = presetScreens;
     }
 
     const defaultAnnouncerVoice = await getVenueDefaultAnnouncerVoice(tournament.venue_id);
@@ -1008,6 +1003,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       success: true,
       data: {
         preset: screenPreset,
+        ...(presetRule ? { preset_rule: { source: presetRule.source, next_change_ms: presetRule.next_change_ms } } : {}),
         defaultAnnouncerVoice,
         server_now: new Date(serverNowMs).toISOString(),
         server_now_ms: serverNowMs,

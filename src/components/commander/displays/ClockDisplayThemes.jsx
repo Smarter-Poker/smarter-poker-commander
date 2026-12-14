@@ -1,4 +1,4 @@
-import { Check, Copy, Eye, Layers, Lock, Plus, Star, Trash2 } from 'lucide-react';
+import { Check, Copy, Eye, Layers, Lock, Plus, Star, Trash2, PlayCircle } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
 import { ClockPresetImportButton, ClockPresetShareTools, ClockTileUsagePanel } from './ClockPresetTools';
 import {
@@ -23,7 +23,7 @@ function material(theme) {
 
 export default function ClockDisplayThemes({
   starters, presets, saved, selected, original, pending, canEdit, busy, previewing, children,
-  onGroup, onSelect, onPreview, onCustomize, onNew, onDuplicate, onDefault, onDelete,
+  onGroup, onSelect, onPreview, onRehearse, onCustomize, onNew, onDuplicate, onDefault, onDelete,
   staff, onChanged, onImported, onToast,
 }) {
   const builtin = saved && selected === original;
@@ -37,6 +37,7 @@ export default function ClockDisplayThemes({
       <SatinButton pressed={previewing} onClick={onPreview}>
         <Eye size={21} /> {previewing ? 'Hide Preview' : 'Preview Clock'}
       </SatinButton>
+      {onRehearse && <SatinButton onClick={onRehearse} data-testid="clock-rehearse"><PlayCircle size={21} /> Rehearse</SatinButton>}
       {editable && <SatinButton variant="primary" disabled={busy} onClick={onCustomize}>Customize Preset</SatinButton>}
     </div>
     {saved && canEdit && (!builtin || !original.is_default) && <div className={styles.manage}>

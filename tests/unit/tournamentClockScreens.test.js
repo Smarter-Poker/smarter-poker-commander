@@ -112,20 +112,21 @@ it('distinguishes a cleared assignment from a missing preset read on both clock 
       expect(res.body.data.clock).toBeTruthy();
       expect(res.body.data.preset).toBeUndefined();
     }
-    // Clock Builder Phase 4: with no assignment the feeds look for a preset mapped to the
-    // event's type; while the store is unreadable that answer is unknown, so the TV keeps its last preset.
-    harness.db.tables.commander_tournaments[0].settings = {};
-    for (const res of await reads()) {
-      expect(res.statusCode).toBe(200);
-      expect(res.body.data.preset).toBeUndefined();
-    }
   } finally {
     warnings.mockRestore();
+  }
+  harness.db.tables.commander_tournaments[0].settings = {};
+  // Scheduled Layouts (2026-12-13): an event without its own preset follows the
+  // room schedule, its type (Clock Builder Phase 4) and the default, so an unreadable store still keeps the last preset.
+  for (const res of await reads()) {
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.preset).toBeUndefined();
   }
   harness.db.failTables.commander_clock_presets = false;
   for (const res of await reads()) {
     expect(res.statusCode).toBe(200);
     expect(res.body.data.preset).toBeNull();
+    expect(res.body.data.preset_rule).toMatchObject({ source: 'none' });
   }
 });
 

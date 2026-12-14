@@ -10,6 +10,9 @@ import { CLOCK_STARTERS, STARTER_THEMES } from '../../src/lib/commander/clockSta
 import { ClockScreensStrip, ClockTypeFields } from '../../src/components/commander/displays/ClockScreensStrip';
 import { clockSlideImages } from '../../src/lib/commander/useClockTileFeeds';
 import ClockDisplayThemes from '../../src/components/commander/displays/ClockDisplayThemes';
+// Rehearsal Mode and Scheduled Layouts (2026-12-13).
+import dynamic from 'next/dynamic';
+import ClockSchedulePanel, { ClockScheduleActive } from '../../src/components/commander/displays/ClockSchedulePanel';
 import { isClockPresetLocked, mayEditClockPreset } from '../../src/lib/commander/clockPresetSharing';
 import ui from '../../styles/ClockGallery.module.css';
 import Link from 'next/link';
@@ -36,6 +39,8 @@ import {
     preloadAnnouncerVoice,
     previewAnnouncerVoice,
 } from '../../src/lib/commander/announcementVoices';
+
+const ClockRehearsal = dynamic(() => import('../../src/components/commander/displays/ClockRehearsal'), { ssr: false });
 
 const DEFAULT_THEME = DEFAULT_CLOCK_THEME;
 
@@ -134,6 +139,8 @@ export function ClockPresetStudio({ staff, canEdit }) {
     const studio = useRef(null);
     const previewBrand = useVenueDisplayBrand(staff?.venue_id);
     const [presets, setPresets] = useState([]);
+    const [timeZone, setTimeZone] = useState('America/Chicago');
+    const [rehearsing, setRehearsing] = useState(null);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(null);
     const [saving, setSaving] = useState(false);
@@ -231,6 +238,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
             setLoadError(null);
             const rawPresets = Array.isArray(json?.data) ? json.data : asArray(apiData(json).presets);
             setPresets(rawPresets.map(normalizeClockPreset));
+            if (typeof json?.time_zone === 'string' && json.time_zone) setTimeZone(json.time_zone);
         } catch (err) {
             if (err?.name === 'AbortError' || request !== requestNumber.current) return;
             console.warn(err);
@@ -526,6 +534,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                         <label htmlFor="clock-preset-name">Preset Name{editingLocked && <span className={ui.badge} data-testid="clock-editor-locked"><Lock size={13} /> Locked</span>}</label>
                         <SatinButton size="sm" onClick={leaveEditor} disabled={saving}><ArrowLeft size={16} /> Gallery</SatinButton>
                     </div>
+                    <ClockScheduleActive presets={presets} timeZone={timeZone} presetId={editing.id} />
                     <input id="clock-preset-name" className={ui.name} type="text" value={formName}
                         maxLength={80} disabled={saving || !canEditDraft} onChange={e => setFormName(e.target.value)}
                         placeholder="Friday Night" />
@@ -843,6 +852,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                             : selected)}
                         onDuplicate={() => startEditing({ ...selected, id: undefined, name: `${selected.name.slice(0, 73)} (Copy)`, is_default: false })}
                         onPreview={() => setPreviewing(current => !current)}
+                        onRehearse={() => setRehearsing(selected)}
                         onDefault={() => handleSetDefault(selected)} onDelete={() => handleDelete(selected)}
                         staff={staff} onToast={setToast}
                         onChanged={() => { fetchPresets(); broadcastChange('tournaments'); }}
@@ -852,6 +862,11 @@ export function ClockPresetStudio({ staff, canEdit }) {
                     {previewing && selected && <p className={ui.note}>Sample Data Only.</p>}
                 </section>
             )}
+            {!editing && !loading && !loadError && <ClockSchedulePanel presets={presets} timeZone={timeZone} canEdit={canEdit} busy={busy}
+                onToast={setToast} onChanged={() => { fetchPresets(); broadcastChange('tournaments'); }} />}
+            {rehearsing && <ClockRehearsal preset={rehearsing} onClose={() => setRehearsing(null)} slideImages={sampleFacts?.slideImages}
+                venueName={previewBrand.name || staff?.venue_name || 'Club Commander'} venueLogo={previewBrand.logo_url}
+                venueFallbackLogo={previewBrand.custom_logo_url} />}
             <SatinPanel as="section" aria-label="Clock Preview" className="p-4">
                 <h2 className="font-semibold mb-2">Preview Tournament Clock</h2>
                 <p className="text-xs text-[#BDD0E2] mb-3">

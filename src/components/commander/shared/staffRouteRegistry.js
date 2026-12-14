@@ -128,6 +128,7 @@ export const SATIN_DIALOG_IDS = {
   'tablet-audit-drawer': 'src/components/commander/tablets/TabletAuditDrawer.jsx',
   'tablet-decision': 'src/components/commander/tablets/DealerTools.jsx',
   'tablet-clock': 'src/components/commander/tablets/DealerTools.jsx',
+  'clock-rehearsal': 'src/components/commander/displays/ClockRehearsal.jsx',
   'dealer-chip-count': 'src/components/commander/tablets/DealerChipCountModal.jsx',
   'fleet-pairing-qr-sheet': 'src/components/commander/tablets/FleetPairingQrSheetModal.jsx',
   'stream-configure': 'src/components/commander/streaming/StreamConfigureModal.jsx',

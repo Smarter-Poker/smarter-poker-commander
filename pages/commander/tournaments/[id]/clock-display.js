@@ -4,6 +4,9 @@ import useVenueDisplayBrand from '../../../../src/hooks/useVenueDisplayBrand';
 import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../../../src/lib/commander/clockDisplayDefaults';
 import TournamentClockBoard, { ClockDisplayHeader, clockBackdropStyle, clockLogoPosition, clockThemeStyle } from '../../../../src/components/commander/displays/TournamentClockBoard';
 import clockStyles from '../../../../styles/TournamentClockBoard.module.css';
+import CompactClock from '../../../../src/components/commander/displays/CompactClock';
+import compactStyles from '../../../../styles/ClockCompact.module.css';
+import { compactAnteText, compactBlindsText, compactNextText } from '../../../../src/lib/commander/compactClock';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
 import { isTournamentDirector } from '../../../../src/lib/commander/tournamentRoles';
 import FloorStatusStrip from '../../../../src/components/commander/displays/FloorStatusStrip';
@@ -302,7 +305,10 @@ export default function ClockDisplay() {
   const { id } = router.query;
   const previewParam = router.query.preview === '1' || router.query.preview === 'true';
   const rehearsalScene = previewParam && ['level', 'break'].includes(router.query.scene) ? router.query.scene : null;
-  const mutedParam = router.query.muted === '1' || router.query.muted === 'true';
+  // Dealer And Floor View (2026-12-13): level, time, current and next blinds
+  // and ante only, in the preset's colours, for dealer tablets and floor screens. Always silent.
+  const dealerView = router.query.view === 'dealer';
+  const mutedParam = dealerView || router.query.muted === '1' || router.query.muted === 'true';
   const voiceParam = router.query.voice === '1' || router.query.voice === 'true';
   const presetQueryParam = typeof router.query.preset === 'string' ? router.query.preset : null;
 
@@ -341,6 +347,8 @@ export default function ClockDisplay() {
   }, []);
   const [actionLoading, setActionLoading] = useState(false);
   const [preset, setPreset] = useState(null);
+  // Scheduled Layouts: when the room schedule next starts or ends a window.
+  const [presetChangeAt, setPresetChangeAt] = useState(null);
   const [activeScreen, setActiveScreen] = useState(SCREENS.CLOCK);
   // Clock Builder Phase 4: a screen of the preset staff forced from the clock controls (null: automatic).
   const [forcedScreenId, setForcedScreenId] = useState(null);
@@ -435,14 +443,15 @@ export default function ClockDisplay() {
   const usageCountedRef = useRef(null);
   useEffect(() => {
     const presetId = preset?.id;
-    if (!presetId || previewParam || rehearsalScene || usageCountedRef.current === presetId) return;
+    // The Dealer And Floor View shows no tiles, so it does not count toward tile usage.
+    if (!presetId || previewParam || rehearsalScene || dealerView || usageCountedRef.current === presetId) return;
     usageCountedRef.current = presetId;
     commanderFetch('/api/commander/clock-preset-usage', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ preset_id: presetId }),
     }).catch(err => console.warn('[clock] Preset usage not recorded:', err?.message || err));
-  }, [preset?.id, previewParam, rehearsalScene]);
+  }, [preset?.id, previewParam, rehearsalScene, dealerView]);
 
   useEffect(() => {
     if (!actionError) return;
@@ -796,6 +805,7 @@ export default function ClockDisplay() {
             currentMessage: cData.currentMessage || null,
             clock_meta: cData.clock_meta || cData.meta || (cData.mystery_bounty_reveal ? { mystery_bounty_reveal: cData.mystery_bounty_reveal } : null),
             preset: cData.preset,
+            preset_rule: cData.preset_rule,
             tables: [],
           };
         }
@@ -817,6 +827,7 @@ export default function ClockDisplay() {
         // last confirmed preset while its store is unavailable.
         loadingPresetRef.current = null;
         applyPreset(payload.preset);
+        setPresetChangeAt(Number(payload.preset_rule?.next_change_ms) || null);
       } else if (!publicFallbackUsed && presetQueryParam && presetRef.current?.id !== presetQueryParam && loadingPresetRef.current?.id !== presetQueryParam) {
         fetchPreset(presetQueryParam);
       }
@@ -1120,6 +1131,17 @@ export default function ClockDisplay() {
     entities: ['tournaments'],
     poll: { fastMs: CLOCK_SYNC_FAST_MS, slowMs: 15000 }
   });
+
+  // Scheduled Layouts (2026-12-13): read the feed again the moment a schedule
+  // window starts or ends, so the screen changes preset at the boundary
+  // without a reload. One timer per boundary; the regular sync still runs.
+  useEffect(() => {
+    if (!presetChangeAt || rehearsalScene || previewParam) return undefined;
+    const wait = presetChangeAt - (Date.now() + serverOffsetRef.current) + 750;
+    if (wait > 2 ** 31 - 1) return undefined;
+    const timer = setTimeout(() => { fetchData(); }, Math.max(250, wait));
+    return () => clearTimeout(timer);
+  }, [presetChangeAt, rehearsalScene, previewParam, fetchData]);
 
   // Millisecond lockstep countdown tick aligned to the server's wall-clock second
   // boundary so multiple wall TVs flip digits simultaneously while waking 1x/sec.
@@ -1774,6 +1796,28 @@ export default function ClockDisplay() {
   if (Object.keys(nextBlinds).length > 0) {
     clockFacts.nextBlindsText = nextBlinds.is_break ? tr('Break')
       : `${(nextBlinds.small_blind || 0).toLocaleString()} / ${(nextBlinds.big_blind || 0).toLocaleString()}`;
+  }
+
+  if (dealerView) {
+    const levelSeconds = (currentRow?.duration || currentRow?.duration_minutes || 0) * 60;
+    const nextKnown = Object.keys(nextBlinds).length > 0;
+    return (
+      <>
+        <SEOHead title="Commander - Dealer Clock" description="Club Commander Poker Room Management Tool." noindex={true} />
+        <TvDisplayShell screenName="Dealer Clock" venueId={resolvedVenueId} venueName={t.venue_name || ''} deviceId={deviceId}
+          deviceConfig={deviceConfig} queryOrientation={router.query.orientation} staleLabel={staleLabel} isPreview={previewParam} skipOverlays>
+          <main className={`${compactStyles.dealer} h-screen`}>
+            <CompactClock variant="dealer" testId="dealer-clock" theme={preset?.theme} title={t.name || tr('Tournament')}
+              level={currentLevel} countdown={formatClock(displaySeconds)}
+              status={isBreak || currentRow?.is_break ? 'Break' : isClockPausedNow ? (isH4H ? 'Paused · Hand For Hand' : 'Paused') : isH4H ? 'Hand For Hand' : null}
+              blinds={isBreak || currentRow?.is_break ? (currentRow?.label || tr('Break')) : compactBlindsText(blinds)}
+              ante={isBreak || currentRow?.is_break ? '' : compactAnteText(blinds)}
+              next={nextKnown ? compactNextText(nextBlinds) : ''} nextTitle={nextBlinds.is_break ? 'Next Round' : 'Next Level'}
+              progress={levelSeconds > 0 ? 100 * (1 - displaySeconds / levelSeconds) : 0} tr={tr} />
+          </main>
+        </TvDisplayShell>
+      </>
+    );
   }
 
   const showMetaStrip = Boolean(

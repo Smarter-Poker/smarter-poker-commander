@@ -5,15 +5,13 @@
  * each preset lists the types it is for in `display_options.tournament_types`
  * (validated by cleanClockTournamentTypes in clockLayout.js; jsonb, no migration).
  *
- * WHICH PRESET A CLOCK SHOWS (intended order, highest first):
+ * WHICH PRESET A CLOCK SHOWS (highest first), resolved for both clock feeds by
+ * resolveClockPresetChoice (clockPresetSchedule.js) through screenClockPreset.js:
  *  1. the tournament's own preset (its clock settings),
- *  2. the room schedule (Scheduled Layouts, when that slice is present),
+ *  2. the room schedule (Scheduled Layouts),
  *  3. the preset mapped to the tournament's type (this module),
  *  4. the room default,
  *  5. the built-in board.
- * Until the schedule and room default steps are wired into the clock feeds,
- * the feeds apply 1, then 3, then the built-in board, exactly as before for a
- * room that maps no types.
  *
  * The types come from fields the tournament record really has: its
  * `tournament_type` (a fixed list in the database), its `bounty_amount` and
@@ -56,26 +54,4 @@ export function pickClockPresetForType(presets, tournament) {
     if (preset) return { preset, type };
   }
   return null;
-}
-
-/**
- * Server read for the clock feeds: the room preset mapped to this tournament's
- * type. Returns { row } where row is undefined when the presets could not be
- * read (keep the last preset), null when none is mapped, or the preset row.
- */
-export async function loadTypeClockPreset(db, tournament, columns = 'id,theme,display_options') {
-  if (!tournament?.venue_id) return { row: null };
-  try {
-    const select = columns.split(',').includes('name') ? columns : `${columns},name`;
-    const { data, error } = await db.from('commander_clock_presets').select(select)
-      .eq('venue_id', tournament.venue_id).limit(50);
-    if (error) {
-      console.warn('[clock] Could not load type presets:', error.message);
-      return { row: undefined };
-    }
-    return { row: pickClockPresetForType(data || [], tournament)?.preset || null };
-  } catch (err) {
-    console.warn('[clock] Could not load type presets:', err?.message || err);
-    return { row: undefined };
-  }
 }
