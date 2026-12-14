@@ -7,6 +7,7 @@ import ClockElementsBuilder, { ClockLookFields } from '../../src/components/comm
 import { CLOCK_SAMPLE_MOMENTS, applyClockLayoutFlag, clockLook, clockReadabilityWarnings, normalizeClockPreset, recordClockLayoutHistory } from '../../src/lib/commander/clockLayout';
 import { clockSlideImages } from '../../src/lib/commander/useClockTileFeeds';
 import ClockDisplayThemes from '../../src/components/commander/displays/ClockDisplayThemes';
+import { isClockPresetLocked, mayEditClockPreset } from '../../src/lib/commander/clockPresetSharing';
 import ui from '../../styles/ClockGallery.module.css';
 import Link from 'next/link';
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
@@ -16,7 +17,7 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import {
     ArrowLeft, ChevronRight, Loader2, Plus, Trash2, Volume2, VolumeX,
-    MonitorPlay, ExternalLink, Palette, Image as ImageIcon, Layers, LayoutGrid, SlidersHorizontal,
+    MonitorPlay, ExternalLink, Palette, Image as ImageIcon, Layers, LayoutGrid, SlidersHorizontal, Lock,
 } from 'lucide-react';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
@@ -322,6 +323,9 @@ export function ClockPresetStudio({ staff, canEdit }) {
         studio.current?.scrollIntoView?.({ block: 'start' });
     };
 
+    // A locked preset opens read-only unless an owner or manager is editing.
+    const editingLocked = Boolean(editing?.id) && isClockPresetLocked(presets.find(p => p.id === editing.id));
+    const canEditDraft = canEdit && !(editingLocked && !mayEditClockPreset(staff, presets.find(p => p.id === editing.id)));
     const dirty = editing && (formName !== editing.name || formTheme !== editing.theme ||
         formDisplay !== editing.display_options || formDefault !== editing.is_default);
     const leaveEditor = () => {
@@ -356,7 +360,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
     }, [editing, formDisplay, sampleScene, slides]);
 
     const handleSave = async (anyway = false) => {
-        if (!canEdit || busy || !editing) return;
+        if (!canEditDraft || busy || !editing) return;
         if (!formName.trim()) {
             setToast({ type: 'error', text: 'Preset Name Is Required.' });
             return;
@@ -503,14 +507,14 @@ export function ClockPresetStudio({ staff, canEdit }) {
             {editing ? (
                 <section aria-label="Preset Editor" className={ui.frame} data-dark-surface="" onKeyDown={onEditorKey}>
                     <div className={ui.nameRow}>
-                        <label htmlFor="clock-preset-name">Preset Name</label>
+                        <label htmlFor="clock-preset-name">Preset Name{editingLocked && <span className={ui.badge} data-testid="clock-editor-locked"><Lock size={13} /> Locked</span>}</label>
                         <SatinButton size="sm" onClick={leaveEditor} disabled={saving}><ArrowLeft size={16} /> Gallery</SatinButton>
                     </div>
                     <input id="clock-preset-name" className={ui.name} type="text" value={formName}
-                        maxLength={80} disabled={saving || !canEdit} onChange={e => setFormName(e.target.value)}
+                        maxLength={80} disabled={saving || !canEditDraft} onChange={e => setFormName(e.target.value)}
                         placeholder="Friday Night" />
                     {sample}
-                    <fieldset className={ui.settings} disabled={saving || !canEdit}>
+                    <fieldset className={ui.settings} disabled={saving || !canEditDraft}>
                         <div className={ui.tabs} role="group" aria-label="Preset Settings">
                             {TABS.map(([name, Icon]) => (
                                 <SatinButton key={name} pressed={tab === name} onClick={() => setTab(name)}>
@@ -703,13 +707,13 @@ export function ClockPresetStudio({ staff, canEdit }) {
                         <strong>{Object.keys(readability).length === 1 ? '1 Tile Is Hard To Read On The TV' : `${Object.keys(readability).length} Tiles Are Hard To Read On The TV`}</strong>
                         <div>
                             <SatinButton onClick={() => setSaveCheck(false)}>Keep Editing</SatinButton>
-                            <SatinButton variant="primary" onClick={() => handleSave(true)} disabled={!canEdit || busy}>Save Anyway</SatinButton>
+                            <SatinButton variant="primary" onClick={() => handleSave(true)} disabled={!canEditDraft || busy}>Save Anyway</SatinButton>
                         </div>
                     </SatinPanel>}
                     <div className={ui.actions} data-tour="cs-save">
                         <SatinButton onClick={() => loadDraft(editing)} disabled={!dirty || saving}>Reset</SatinButton>
                         <SatinButton variant="primary" onClick={() => handleSave()}
-                            disabled={!canEdit || busy || !formName.trim() || (editing.id && !dirty)}>
+                            disabled={!canEditDraft || busy || !formName.trim() || (editing.id && !dirty)}>
                             {saving && <Loader2 size={16} className="animate-spin" />} Save Preset
                         </SatinButton>
                     </div>
@@ -818,7 +822,10 @@ export function ClockPresetStudio({ staff, canEdit }) {
                             : selected)}
                         onDuplicate={() => startEditing({ ...selected, id: undefined, name: `${selected.name.slice(0, 73)} (Copy)`, is_default: false })}
                         onPreview={() => setPreviewing(current => !current)}
-                        onDefault={() => handleSetDefault(selected)} onDelete={() => handleDelete(selected)}>
+                        onDefault={() => handleSetDefault(selected)} onDelete={() => handleDelete(selected)}
+                        staff={staff} onToast={setToast}
+                        onChanged={() => { fetchPresets(); broadcastChange('tournaments'); }}
+                        onImported={created => { if (created?.id) setChoice(created.id); fetchPresets(); broadcastChange('tournaments'); }}>
                         {previewing && selected && sample}
                     </ClockDisplayThemes>
                     {previewing && selected && <p className={ui.note}>Sample Data Only.</p>}
