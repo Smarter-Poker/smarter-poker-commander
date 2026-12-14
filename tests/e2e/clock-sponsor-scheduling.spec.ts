@@ -38,7 +38,7 @@ async function installDisplaysHub(context: BrowserContext, baseURL: string | und
   await context.route('**/*', async (route) => {
     const req = route.request();
     const url = new URL(req.url());
-    if (url.origin !== origin) return route.abort();
+    if (url.origin !== origin) return route.fulfill({ status: 204, body: '' });
     if (!url.pathname.startsWith('/api/')) return route.continue();
     const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
     const body = req.method() === 'GET' || req.method() === 'DELETE' ? null : req.postDataJSON();
