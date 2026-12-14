@@ -1,5 +1,9 @@
-import { Check, Copy, Eye, Plus, Star, Trash2 } from 'lucide-react';
+import { Check, Copy, Eye, Lock, Plus, Star, Trash2 } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
+import { ClockPresetImportButton, ClockPresetShareTools, ClockTileUsagePanel } from './ClockPresetTools';
+import {
+  clockPresetLastUsed, formatClockLastUsed, isClockPresetLocked, mayManageClockPresetLocks,
+} from '../../../lib/commander/clockPresetSharing';
 import { DEFAULT_CLOCK_THEME } from './TournamentClockBoard';
 import styles from '../../../../styles/ClockGallery.module.css';
 
@@ -19,8 +23,12 @@ function material(theme) {
 export default function ClockDisplayThemes({
   starters, presets, saved, selected, original, pending, canEdit, busy, previewing, children,
   onGroup, onSelect, onPreview, onCustomize, onNew, onDuplicate, onDefault, onDelete,
+  staff, onChanged, onImported, onToast,
 }) {
   const builtin = saved && selected === original;
+  // A locked preset is used by every supervisor and changed by owner or manager.
+  const editable = canEdit && (builtin || !saved || !isClockPresetLocked(selected) || mayManageClockPresetLocks(staff));
+  const tools = Boolean(staff && onChanged && onToast);
   const cards = saved ? presets : starters;
   const actions = <>
     {children}
@@ -28,13 +36,15 @@ export default function ClockDisplayThemes({
       <SatinButton pressed={previewing} onClick={onPreview}>
         <Eye size={21} /> {previewing ? 'Hide Preview' : 'Preview Clock'}
       </SatinButton>
-      {canEdit && <SatinButton variant="primary" disabled={busy} onClick={onCustomize}>Customize Preset</SatinButton>}
+      {editable && <SatinButton variant="primary" disabled={busy} onClick={onCustomize}>Customize Preset</SatinButton>}
     </div>
     {saved && canEdit && (!builtin || !original.is_default) && <div className={styles.manage}>
       {!builtin && <SatinButton disabled={busy} onClick={onDuplicate}><Copy size={15} /> Duplicate</SatinButton>}
       <SatinButton disabled={busy || selected.is_default} onClick={onDefault}><Star size={15} /> Set As Default</SatinButton>
-      {!builtin && <SatinButton variant="danger" disabled={busy} onClick={onDelete}><Trash2 size={15} /> Delete Preset</SatinButton>}
+      {!builtin && editable && <SatinButton variant="danger" disabled={busy} onClick={onDelete}><Trash2 size={15} /> Delete Preset</SatinButton>}
     </div>}
+    {saved && canEdit && tools && !builtin && selected?.id && <ClockPresetShareTools key={selected.id} staff={staff}
+      preset={selected} busy={busy} onChanged={onChanged} onToast={onToast} />}
   </>;
   return <>
     <div className={styles.segment} role="group" aria-label="Clock Templates">
@@ -50,7 +60,9 @@ export default function ClockDisplayThemes({
       {canEdit && <SatinButton onClick={onNew} disabled={busy} data-tour="cs-new">
         <Plus size={17} /> New Preset
       </SatinButton>}
+      {canEdit && tools && <ClockPresetImportButton busy={busy} onImported={onImported || onChanged} onToast={onToast} />}
     </div>}
+    {saved && tools && String(staff?.role || '').toLowerCase() === 'owner' && <ClockTileUsagePanel />}
     {builtin && actions}
     {cards.length > 0 && <div className={styles.grid} data-tour="cs-list">
       {cards.map(item => {
@@ -65,11 +77,16 @@ export default function ClockDisplayThemes({
             </picture>
             {active && <span className={styles.check}><Check size={18} strokeWidth={3.5} /></span>}
             {item.is_default && <span className={styles.default}><Star size={14} /> Default</span>}
+            {saved && isClockPresetLocked(item) && <span className={styles.locked}><Lock size={13} /> Locked</span>}
             <span className={styles.swatches}>
               {swatches.map(key => <span key={key} style={{ backgroundColor: colors[key] }} />)}
             </span>
           </span>
-          <span className={styles.caption}>{item.name}</span>
+          <span className={styles.caption}>
+            <span>{item.name}{saved && <span className={styles.lastUsed} data-testid="clock-preset-last-used">
+              Last Used {formatClockLastUsed(clockPresetLastUsed(item))}
+            </span>}</span>
+          </span>
         </SatinButton>;
       })}
     </div>}
