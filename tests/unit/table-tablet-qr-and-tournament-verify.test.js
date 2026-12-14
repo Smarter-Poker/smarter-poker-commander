@@ -334,6 +334,7 @@ function seedFullRoom(overrides = {}) {
         phone: '5125550155',
         membership_status: 'active',
         membership_tier: 'monthly',
+        membership_expires: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
         time_balance_minutes: 120,
         total_visits: 4,
       },

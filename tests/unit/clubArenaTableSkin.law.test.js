@@ -69,7 +69,7 @@ describe('Club Arena table skin', () => {
   it.each(TABLE_VIEWS)('%s draws the Club Arena felt, room and dealer puck', (file) => {
     const src = read(file);
     expect(src).toMatch(/from '[./]+\/(?:src\/components\/commander\/)?shared\/ClubArenaTable'/);
-    expect(src).toMatch(/<ClubArenaTableFelt\s*\/>/);
+    expect(src).toMatch(/<ClubArenaTableFelt(?:\s+tabletTheme=\{[^\n]+\})?\s*\/>/);
     expect(src).toMatch(/clubArenaRoomStyle\(/);
     expect(src).toMatch(/clubArenaDealerPuckStyle\(/);
   });

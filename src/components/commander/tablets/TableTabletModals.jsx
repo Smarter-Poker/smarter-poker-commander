@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { apiData, apiError } from '../../../lib/commander/apiShape';
 import { SatinButton } from '../shared/Satin';
+import CashChipCountEditor from './CashChipCountEditor';
 
 function isTournamentTable(table) {
     const mode = table?.mode || table?.table_purpose || 'cash';
@@ -49,6 +50,7 @@ export default function TableTabletModals({
     addonTournamentPlayer,
     restoreTournamentEntry,
     updateTournamentChipCount,
+    onUpdateCashChipCount,
     onVerifyTournamentPlayer,
     onMarkAbsentTournamentPlayer,
     runnerRequests = [],
@@ -154,7 +156,7 @@ export default function TableTabletModals({
                         style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.8)' }}
                     />
                     <div
-                        style={{ position: 'relative', background: '#0A1829', borderRadius: 20, padding: '24px', width: '90%', maxWidth: 340, border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }}
+                        style={{ position: 'relative', background: '#0A1829', borderRadius: 20, padding: '24px', width: '90%', maxWidth: 340, maxHeight: '90dvh', overflowY: 'auto', border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }}
                     >
                         <div style={{ textAlign: 'center', marginBottom: 20 }}>
                             <div style={{ width: 64, height: 64, borderRadius: '50%', margin: '0 auto 10px', background: 'var(--sd-cobalt, #1054AE)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, fontWeight: 900, color: '#F2F7FF' }}>
@@ -176,7 +178,7 @@ export default function TableTabletModals({
                                 );
                                 const incomingMove = Boolean(isTournHdr && taken.incoming_move);
                                 const blindedOff = Boolean(isTournHdr && taken.absent_marked);
-                                if (!isTournHdr) return null;
+                                if (!isTournHdr && taken.current_chips == null) return null;
                                 return (
                                     <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, flexWrap: 'wrap' }}>
                                         {taken.current_chips != null && (
@@ -211,6 +213,7 @@ export default function TableTabletModals({
                                 const entryId = taken.entry_id;
                                 const tournId = taken.tournament_id || menuTable?.tournament_id;
                                 const pName = taken.player_name || 'Player';
+                                const hasTimeClock = taken.has_time_clock === true;
                                 const needsVerify = Boolean(
                                     isTournMenu && (
                                         taken.pending_verification
@@ -256,12 +259,12 @@ export default function TableTabletModals({
                                     { label: 'Move To Another Table', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#F2F7FF', action: () => { setCrossTableMoveFor({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber, fromTable: showPlayerMenu.tableNumber, fromSeat: showPlayerMenu.number, isTourn: false }); setShowPlayerMenu(null); } },
                                     { label: 'Remove Player', icon: React.createElement(XCircle, { size: iconSize }), color: '#EF4444', action: () => removePlayer(showPlayerMenu.tableNumber, showPlayerMenu.number) },
                                     ...(showPlayerMenu.taken?.session_status === 'paused' || showPlayerMenu.taken?.session_status === 'meal_break'
-                                        ? [{ label: 'Resume Timer', icon: React.createElement(Clock, { size: iconSize }), color: '#F2F7FF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'resume'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name} Resumed` }); } else { setToast({ type: 'error', text: apiError(json, 'Resume Failed') }); } setShowPlayerMenu(null); fetchAll(); } }]
-                                        : [{ label: 'Pause Timer', icon: React.createElement(Timer, { size: iconSize }), color: '#F2F7FF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'pause'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name} Paused` }); } else { setToast({ type: 'error', text: apiError(json, 'Pause Failed') }); } setShowPlayerMenu(null); fetchAll(); } }]
+                                        ? [{ label: hasTimeClock ? 'Resume Timer' : 'Back In Play', icon: React.createElement(Clock, { size: iconSize }), color: '#F2F7FF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'resume'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name} ${hasTimeClock ? 'Resumed' : 'Back In Play'}` }); } else { setToast({ type: 'error', text: apiError(json, 'Resume Failed') }); } setShowPlayerMenu(null); fetchAll(); } }]
+                                        : [{ label: hasTimeClock ? 'Pause Timer' : 'Mark Away', icon: React.createElement(Timer, { size: iconSize }), color: '#F2F7FF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'pause'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name} ${hasTimeClock ? 'Paused' : 'Marked Away'}` }); } else { setToast({ type: 'error', text: apiError(json, 'Pause Failed') }); } setShowPlayerMenu(null); fetchAll(); } }]
                                     ),
                                     { label: 'Missed Blinds', icon: React.createElement(AlertTriangle, { size: iconSize }), color: '#EF4444', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'missed_blinds'); if (json.success) { const count = apiData(json).missed_blinds_count; if (count >= 3) { setToast({ type: 'error', text: `${apiData(json).player_name} Removed - 3 Missed Blinds` }); await removePlayer(showPlayerMenu.tableNumber, showPlayerMenu.number); } else { setToast({ type: 'success', text: `Missed Blind #${count} For ${apiData(json).player_name}` }); } fetchAll(); } else { setToast({ type: 'error', text: apiError(json, 'Failed') }); } setShowPlayerMenu(null); } },
-                                    { label: '30-Min Meal Break', icon: React.createElement(UtensilsCrossed, { size: iconSize }), color: '#F2F7FF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'meal_break'); if (json.success) { setToast({ type: 'success', text: `30-Min Meal Break For ${apiData(json).player_name}` }); } else { setToast({ type: 'error', text: apiError(json, 'Failed') }); } setShowPlayerMenu(null); fetchAll(); } },
-                                    { label: 'Add Time', icon: React.createElement(Plus, { size: iconSize }), color: '#F2F7FF', action: () => { setAddTimeMinutes('60'); setAddTimeModal({ tableNumber: showPlayerMenu.tableNumber, seatNumber: showPlayerMenu.number, playerName: pName }); setShowPlayerMenu(null); } },
+                                    { label: hasTimeClock ? '30-Min Meal Break' : 'Meal Break', icon: React.createElement(UtensilsCrossed, { size: iconSize }), color: '#F2F7FF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'meal_break'); if (json.success) { setToast({ type: 'success', text: `${hasTimeClock ? '30-Min Meal Break' : 'Meal Break'} For ${apiData(json).player_name}` }); } else { setToast({ type: 'error', text: apiError(json, 'Failed') }); } setShowPlayerMenu(null); fetchAll(); } },
+                                    ...(hasTimeClock ? [{ label: 'Add Time', icon: React.createElement(Plus, { size: iconSize }), color: '#F2F7FF', action: () => { setAddTimeMinutes('60'); setAddTimeModal({ tableNumber: showPlayerMenu.tableNumber, seatNumber: showPlayerMenu.number, playerName: pName }); setShowPlayerMenu(null); } }] : []),
                                 ];
                                 const openRunnerTickets = (Array.isArray(runnerRequests) ? runnerRequests : []).filter((req) => {
                                     if (!req || ['completed', 'cancelled'].includes(String(req.status || '').toLowerCase())) return false;
@@ -274,6 +277,22 @@ export default function TableTabletModals({
                                 });
                                 return (
                                     <>
+                                        {!isTournMenu && typeof onUpdateCashChipCount === 'function' && (
+                                            <CashChipCountEditor
+                                                player={taken}
+                                                disabled={playerActionLoading}
+                                                onSave={(count) => onUpdateCashChipCount(showPlayerMenu, count)}
+                                                onSaved={(saved) => setShowPlayerMenu((current) => (
+                                                    current?.tableNumber === showPlayerMenu.tableNumber
+                                                    && current?.number === showPlayerMenu.number
+                                                    && current?.taken?.session_id === taken.session_id
+                                                    && current?.taken?.occupancy_id === taken.occupancy_id
+                                                    && current?.taken?.member_id === taken.member_id
+                                                        ? { ...current, taken: { ...current.taken, current_chips: saved.current_chips } }
+                                                        : current
+                                                ))}
+                                            />
+                                        )}
                                         {openRunnerTickets.length > 0 && (
                                             <div
                                                 data-testid="open-runner-queue"

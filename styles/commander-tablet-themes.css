@@ -1,0 +1,195 @@
+/* Five physical table finishes. Data, controls and seat geometry stay live. */
+.tt-premium {
+  --tt-ground: #10151d;
+  --tt-frame: #a8bccd;
+  --tt-accent: #1054ae;
+  --tt-face: linear-gradient(168deg,#294563 0%,#102c4b 35%,#061321 88%);
+  --tt-radius: 18px;
+  --tt-felt-filter: brightness(1);
+  background-color: var(--tt-ground) !important;
+  color: #f2f7ff;
+}
+.tt-premium[data-tablet-theme="midnight-reserve"] {
+  --tt-ground: #12100f; --tt-frame: #b9a78b; --tt-accent: #bdd0e2;
+  --tt-face: linear-gradient(150deg,#253345,#111e2d 48%,#080e17);
+  --tt-radius: 26px; --tt-felt-filter: saturate(.65) brightness(.78);
+}
+.tt-premium[data-tablet-theme="arena-command"] {
+  --tt-ground: #101923; --tt-frame: #81a6c9; --tt-accent: #1054ae;
+  --tt-face: linear-gradient(160deg,#174b86,#052653 48%,#071426);
+  --tt-radius: 7px; --tt-felt-filter: saturate(1.25) contrast(1.08);
+}
+.tt-premium[data-tablet-theme="emerald-club"] {
+  --tt-ground: #040d18; --tt-frame: #bdd0e2; --tt-accent: #bdd0e2;
+  --tt-face: linear-gradient(160deg,#132a42,#0a1829 40%,#040d18);
+  --tt-radius: 20px; --tt-felt-filter: hue-rotate(-67deg) saturate(.8);
+}
+.tt-premium[data-tablet-theme="arctic-steel"] {
+  --tt-ground: #263747; --tt-frame: #d8e8f4; --tt-accent: #1054ae;
+  --tt-face: linear-gradient(160deg,#49647d,#213e59 40%,#122337);
+  --tt-radius: 14px; --tt-felt-filter: saturate(.35) brightness(1.5);
+}
+.tt-premium .tt-viewport, .tt-premium .tt-felt-area, .tt-premium .tt-dealer-map {
+  background-color: var(--tt-ground) !important;
+  background-image: radial-gradient(ellipse at 50% 44%,#ffffff0c,transparent 70%),
+    repeating-linear-gradient(115deg,#ffffff02 0 1px,transparent 1px 4px);
+}
+.tt-premium [data-tablet-theme-art] {
+  filter: var(--tt-felt-filter) drop-shadow(0 14px 16px #0009) !important;
+}
+.tt-premium .ca-seat-box > .ca-seat,
+.tt-premium .ca-seat__card,
+.tt-premium .tt-dealer-seat,
+.tt-premium .tt-dealer-person {
+  background: var(--tt-face) !important;
+  border: 2px solid var(--tt-seat-border,var(--tt-frame)) !important;
+  border-radius: var(--tt-radius) !important;
+  box-shadow: inset 0 2px 1px #ffffff75,inset 0 -3px 2px #000a,
+    0 3px 0 #020811,0 8px 12px #000b !important;
+  padding: .7cqw .55cqw !important;
+  gap: .35cqw !important;
+  backdrop-filter: none !important;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+.tt-premium .ca-seat-box > .ca-seat { width: 16% !important; }
+.tt-premium .ca-seat--dealer:has(.ca-seat__card) {
+  background: transparent !important; border: 0 !important; padding: 0 !important; box-shadow: none !important;
+}
+.tt-premium .ca-seat-box > .ca-seat--dealer { width: 24% !important; }
+.tt-premium .ca-seat--dealer .ca-seat__card { flex-direction: row !important; gap: 1cqw !important; padding: .85cqw !important; }
+.tt-premium .ca-seat--dealer .ca-seat__text { width: auto; flex: 1; text-align: left !important; }
+.tt-premium .ca-seat--dealer .ca-seat__name { text-align: left; }
+.tt-premium .ca-seat__avatar,
+.tt-premium .tt-dealer-seat > .tt-player-avatar,
+.tt-premium .tt-dealer-person > .tt-portrait {
+  width: clamp(34px,6.9cqw,96px) !important;
+  height: clamp(34px,6.9cqw,96px) !important;
+  border: 2px solid #c9dbe9 !important;
+  box-shadow: 0 2px 5px #0009,inset 0 1px 2px #fff9 !important;
+  padding: 0 !important;
+}
+.tt-premium .tt-dealer-seat { padding: .8cqw .5cqw !important; }
+.tt-premium .ca-seat__name,.tt-premium .tt-dealer-name {
+  color: #f5f9ff !important; font-size: clamp(10px,1.6cqw,23px) !important;
+  line-height: 1.15 !important; font-weight: 800 !important;
+  text-shadow: 0 2px 2px #0008; background: none; padding: 0;
+  max-width: 100% !important;
+}
+.tt-premium .ca-seat__meta { color: #d8e8f6; font-size: clamp(9px,1.3cqw,18px) !important; }
+.tt-premium .tt-seat-number {
+  position: absolute; top: .7cqw; right: .7cqw; z-index: 2;
+  min-width: 2.7cqw; height: 2.7cqw; display: grid; place-items: center;
+  padding: 0 3px; border-radius: 50%; color: #0b1725;
+  background: linear-gradient(155deg,#fff,#b7c9d9 75%,#8196aa);
+  border: 1px solid #e4eef7; box-shadow: 0 2px 4px #0009;
+  font: 900 clamp(10px,2cqw,26px)/1 Arial,sans-serif;
+}
+.tt-premium [data-seat] .tt-number { display: none; }
+.tt-premium [data-seat][data-empty="true"] { --tt-seat-border: #7798ae; }
+.tt-premium [data-seat][data-empty="true"] .ca-seat__avatar {
+  background: #071727 !important; border-color: var(--tt-accent) !important; color: #f2f7ff;
+}
+.tt-premium .tt-open-plus { font: 400 clamp(28px,5.5cqw,68px)/1 Arial,sans-serif; color: #f2f7ff; }
+.tt-premium .tt-open-hint { color: #d0e3f1 !important; }
+.tt-premium .tt-dealer-label {
+  display: inline-block; padding: .12em .7em; margin-bottom: .25em;
+  border-radius: 5px; color: #142337; font-weight: 900;
+  font-size: clamp(9px,1.35cqw,18px); letter-spacing: .07em;
+  background: linear-gradient(#f4f7fa,#b8cbdc); box-shadow: 0 2px 3px #0009;
+}
+.tt-premium .tt-felt-identity { text-align: center; max-width: 100%; color: #f2f7ff; }
+.tt-premium .tt-felt-wordmark {
+  font: italic 800 clamp(20px,4.1cqw,58px)/1.12 Arial,sans-serif;
+  letter-spacing: -.025em; color: #dcebf6;
+  text-shadow: 0 1px 0 #fff,0 3px 1px #243a51,0 5px 5px #0009;
+}
+.tt-premium .tt-felt-venue {
+  margin-top: .7cqw; font: 700 clamp(10px,1.65cqw,24px)/1.3 Arial,sans-serif;
+  letter-spacing: .16em; color: #d9eaf7;
+}
+.tt-premium .tt-felt-event {
+  display: inline-block; max-width: 100%; margin-top: .8cqw; padding: .28em .9em;
+  border: 1px solid #b9ccdc9c; border-radius: 8px; background: #061725b3;
+  box-shadow: inset 0 1px 0 #ffffff30,0 3px 5px #0006;
+  font-size: clamp(11px,1.8cqw,25px); font-weight: 800; line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.tt-premium .ca-seat-center { width: 48% !important; max-height: 34%; }
+.tt-premium .tt-header {
+  height: clamp(62px,9dvh,88px); padding-left: 2vw;
+  background: var(--tt-face); border: 1px solid var(--tt-frame); border-radius: 10px;
+  box-shadow: inset 0 2px 1px #ffffff60,0 4px 8px #0009;
+}
+.tt-premium .tt-header small { display: block; margin-top: 3px; font-size: 12px; font-weight: 600; color: #c9dce9; }
+.tt-premium .tt-header .tt-occupancy { margin-left: auto; color: #f2f7ff; font-size: clamp(13px,1.45vw,22px); }
+.tt-premium .tt-tray {
+  padding: clamp(6px,1vw,13px); gap: clamp(5px,.7vw,11px);
+  background: linear-gradient(#263442,#090f17 20%,#172433 95%,#030910);
+  border: 1px solid var(--tt-frame); border-radius: 14px 14px 0 0;
+  box-shadow: inset 0 2px 1px #ffffff45,0 -5px 10px #0008;
+}
+.tt-premium .tt-tray button {
+  min-height: clamp(68px,11dvh,116px) !important;
+  flex-direction: column; justify-content: center; gap: 7px;
+  border: 1px solid var(--tt-frame) !important; border-radius: var(--tt-radius) !important;
+  box-shadow: inset 0 2px 2px #ffffff70,inset 0 -3px 2px #0009,0 4px 1px #01050a,0 6px 7px #0008 !important;
+  font-size: clamp(11px,1.35vw,20px) !important; font-weight: 800;
+}
+.tt-premium .tt-tray button svg {
+  display: block !important; width: clamp(22px,3vw,43px); height: clamp(22px,3vw,43px);
+  color: #dceaf5; filter: drop-shadow(0 1px 0 #fff) drop-shadow(0 3px 2px #000a);
+}
+.tt-premium .tt-tray button:active { transform: translateY(2px); box-shadow: inset 0 3px 5px #0009 !important; }
+.tt-premium [role="button"]:focus-visible,.tt-premium button:focus-visible { outline: 3px solid #f2f7ff; outline-offset: 4px; }
+.tt-premium .tt-membership-alert { display: block; color: #ef4444; font-size: clamp(9px,1.1cqw,15px); font-weight: 800; }
+.tt-premium[data-tablet-theme="arena-command"] .tt-seat-number { border-radius: 5px; background: linear-gradient(#1054ae,#07377e); color: #fff; }
+.tt-premium[data-tablet-theme="arena-command"] .ca-seat__avatar,
+.tt-premium[data-tablet-theme="arena-command"] .tt-portrait,
+.tt-premium[data-tablet-theme="arena-command"] .tt-portrait img { border-radius: 16% !important; }
+.tt-premium[data-tablet-theme="midnight-reserve"] .tt-felt-wordmark { font-family: Georgia,serif; }
+.tt-premium[data-tablet-theme="arctic-steel"] .tt-tray { background: linear-gradient(#bccbda,#40576d 12%,#24394e 88%,#9eafc0); }
+@media (max-width: 760px) {
+  .tt-premium .tt-header { padding-right: 112px; gap: 8px; }
+  .tt-premium .tt-header .tt-occupancy { display: none; }
+  .tt-premium .tt-tray { flex-wrap: wrap; }
+  .tt-premium .tt-tray button { flex-basis: 20%; min-height: 54px !important; flex-direction: row; }
+  .tt-premium .tt-tray button svg { width: 18px; height: 18px; flex-shrink: 0; }
+  .tt-premium .tt-felt-wordmark { font-size: clamp(16px,4cqw,30px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tt-premium,.tt-premium * { animation: none !important; transition: none !important; }
+}
+.tt-feedback-controls { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.tt-feedback-controls button { min-width: 44px; min-height: 44px; padding: 8px; }
+.tt-clock-instrument { --clock-warning: #1054ae; display: grid; place-items: center; gap: 10px; margin: 14px auto; }
+.tt-clock-dial {
+  width: clamp(190px, 36vh, 340px); aspect-ratio: 1; border-radius: 50%; padding: 11px;
+  background: conic-gradient(from 0deg, var(--clock-warning) var(--clock-progress), #10233a var(--clock-progress));
+  border: 3px solid #bdd0e2;
+  box-shadow: inset 0 2px 3px #ffffff8c, inset 0 -4px 8px #000b, 0 5px 0 #35495c, 0 20px 40px #0009;
+  transition: background 120ms linear;
+}
+.tt-clock-dial__face {
+  width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center;
+  border-radius: 50%; border: 2px solid #50697f;
+  background: radial-gradient(ellipse at 35% 15%, #224366, #0b2037 52%, #050e19 100%);
+  box-shadow: inset 0 5px 18px #000b, inset 0 -1px 0 #c6e3ff55;
+  color: #f2f7ff; text-align: center;
+}
+.tt-clock-dial__label { font-size: clamp(10px, 1.6vh, 14px); font-weight: 800; letter-spacing: .15em; text-transform: uppercase; color: #b5c9dd; }
+.tt-clock-dial__digits { font-size: clamp(68px, 13vh, 124px); line-height: 1.18; font-weight: 900; font-variant-numeric: tabular-nums; letter-spacing: -.045em; text-shadow: 0 3px 0 #0008; }
+.tt-clock-dial__status { font-size: clamp(10px, 1.7vh, 14px); font-weight: 800; color: #d5e9fc; }
+.tt-clock-announcement { color: #f2f7ff; min-height: 1.4em; font-size: 13px; font-weight: 700; }
+.tt-clock-instrument[data-urgent="true"] { --clock-warning: #ef4444; }
+.tt-clock-instrument[data-urgent="true"] .tt-clock-dial { animation: tt-clock-warning 1s ease-in-out infinite; }
+.tt-clock-instrument[data-expired="true"] { --clock-warning: #ef4444; }
+.tt-clock-instrument[data-expired="true"] .tt-clock-dial { border-color: #ef4444; box-shadow: inset 0 2px 3px #ffffff8c, 0 5px 0 #5d252a, 0 0 0 6px #ef444433, 0 20px 40px #0009; }
+.tt-clock-instrument[data-paused="true"] { --clock-warning: #a9bdd1; }
+.tt-premium-clock .tt-decision { border-radius: 24px; border: 2px solid #9eb6ce; background: linear-gradient(160deg,#1d354f,#081525 65%); box-shadow: inset 0 2px 1px #ffffff60, 0 9px 0 #02070e, 0 24px 60px #000b; }
+.tt-premium-clock .tt-decision h2 { font-size: clamp(18px, 3vh, 28px); line-height: 1.25; }
+.tt-premium-clock .tt-feedback-controls { align-self: center; }
+.tt-cash-time[data-urgent="true"] { animation: tt-clock-warning 1s ease-in-out infinite; border-radius: 6px; }
+@keyframes tt-clock-warning { 0%, 100% { border-color: #ef4444; box-shadow: inset 0 2px 2px #ffffff55, 0 0 0 3px #ef444477, 0 8px 25px #0008; } 50% { border-color: #f2f7ff; box-shadow: inset 0 2px 2px #ffffffaa, 0 0 0 7px #ef444433, 0 8px 25px #0008; } }
+@media (prefers-reduced-motion: reduce) { .tt-clock-instrument[data-urgent="true"] .tt-clock-dial, .tt-cash-time[data-urgent="true"] { animation: none; border-color: #ef4444; } }

@@ -10,6 +10,7 @@
  * Used by dealer tablet when scanning player into a seat
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { loadTableVenuePolicy, tableMembershipFields, tablePolicyErrorResponse } from '../../../src/lib/commander/tableVenuePolicy';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -81,11 +82,13 @@ export default async function handler(req, res) {
         });
       }
       const member = lookup.member;
+      const policy = await loadTableVenuePolicy(supabase, caller.venueId);
 
       // Fail-closed compliance gate: banned, suspended, note-tag & DB self-exclusion
       const elig = await checkMemberScanEligibility(supabase, {
         member,
         venueId: caller.venueId,
+        membershipRequired: policy.membership_required,
       });
       if (!elig.ok) {
         return res.status(elig.status).json({
@@ -95,16 +98,7 @@ export default async function handler(req, res) {
         });
       }
 
-      // Check membership status
-      const membershipActive =
-        member.membership_status !== 'suspended' &&
-        member.membership_status !== 'banned' &&
-        member.membership_status !== 'expired' &&
-        member.membership_status !== 'inactive';
-
-      // Check if membership has expired by date
-      const isExpiredByDate = member.membership_expires &&
-        new Date(member.membership_expires) < new Date();
+      const membership = tableMembershipFields(member, policy);
 
       // Check if already seated at another table (include paused & meal_break, venue-scoped)
       const { data: existingSessions, error: sessErr } = await supabase
@@ -119,7 +113,7 @@ export default async function handler(req, res) {
       const alreadySeated = existingSessions?.[0] || null;
 
       // Time balance (minutes pre-paid on their card)
-      const timeBalance = member.time_balance_minutes || 0;
+      const timeBalance = policy.cash_time_billing_required ? (member.time_balance_minutes || 0) : null;
 
       return res.status(200).json({
         success: true,
@@ -135,13 +129,17 @@ export default async function handler(req, res) {
             total_visits: member.total_visits || 0,
             qr_code: member.qr_code
           },
-          membership_active: membershipActive && !isExpiredByDate,
-          membership_expires: member.membership_expires,
+          ...membership,
+          membership_active: !policy.membership_required || membership.membership_valid === true,
+          venue_type: policy.venue_type,
+          has_time_clock: policy.cash_time_billing_required,
           time_balance_minutes: timeBalance,
           already_seated: alreadySeated
         }
       });
     } catch (err) {
+      const policyError = tablePolicyErrorResponse(err);
+      if (policyError) return res.status(policyError.status).json(policyError.body);
       console.warn('Dealer scan error:', err?.message || err);
       return res.status(500).json({ success: false, error: 'Failed To Scan Member Card' });
     }

@@ -132,6 +132,11 @@ function evalPgImatch(cell, pattern) {
     if (kind === 'neq') return String(cell) !== String(val);
     if (kind === 'ilike') return typeof cell === 'string' && cell.toLowerCase() === String(val).toLowerCase();
     if (kind === 'in') return val.map(String).includes(String(cell));
+    if (kind === 'not') {
+      if (val === 'is') return extra === null ? cell != null : cell !== extra;
+      if (val === 'in') return cell != null && !String(extra).replace(/^\(|\)$/g, '').split(',').map(v => v.replace(/^"|"$/g, '')).includes(String(cell));
+      throw new Error(`Unsupported memory DB negation: ${val}`);
+    }
     if (kind === 'is') return val === null ? (cell === null || cell === undefined) : cell === val;
     if (kind === 'gt') return cell > val;
     if (kind === 'gte') return cell >= val;
@@ -229,6 +234,7 @@ function evalPgImatch(cell, pattern) {
       ilike(c, v) { ctx.filters.push(['ilike', c, v]); return b; },
       filter(c, op, v) { ctx.filters.push(['filter', c, op, v]); return b; },
       in(c, v) { ctx.filters.push(['in', c, v]); return b; },
+      not(c, op, v) { ctx.filters.push(['not', c, op, v]); return b; },
       is(c, v) { ctx.filters.push(['is', c, v]); return b; },
       or(v) { ctx.filters.push(['or', v]); return b; },
       gt(c, v) { ctx.filters.push(['gt', c, v]); return b; },

@@ -902,6 +902,7 @@ describe('2. pages/api/dealer/tablet-data.js (Wave 4 Feeds & VIEW_PUBLIC PII Str
       prize_amount: 500,
     });
     expect(d.tablet_ops).toEqual({
+      table_theme: 'cobalt-edge',
       table_background: 'black-diamond',
       default_tablet_language: 'es',
       idle_tablet_dim_minutes: 20,
@@ -1009,6 +1010,7 @@ describe('2. pages/api/dealer/tablet-data.js (Wave 4 Feeds & VIEW_PUBLIC PII Str
 
     // Helper defaults check
     expect(normalizeTabletOps(null)).toEqual({
+      table_theme: 'cobalt-edge',
       table_background: 'black-diamond',
       default_tablet_language: 'en',
       idle_tablet_dim_minutes: 15,
@@ -1453,6 +1455,7 @@ describe('6. SettingsTabletOpsPanel & pages/commander/settings.js', () => {
     expect(html).toContain('Español');
 
     expect(normalizeTabletOpsConfig({ unverified_alert_minutes: 2, idle_tablet_dim_minutes: 500, default_tablet_language: 'fr' })).toEqual({
+      table_theme: 'cobalt-edge',
       allow_freeroll_tablet_walkup_reg: false,
       unverified_alert_minutes: 10,
       auto_print_seat_ticket: false,
@@ -1549,5 +1552,55 @@ describe('Club tablet preference write isolation', () => {
     expect((await put({idle_tablet_dim_minutes: 40, default_tablet_language: 'en'})).statusCode).toBe(409);
     expect(db.tables.commander_venue_settings[0].desk_customization.tablet_ops)
       .toMatchObject({table_background: 'sapphire', default_tablet_language: 'es', idle_tablet_dim_minutes: 20});
+  });
+
+  it('persists all five table designs and rejects unsupported values without changing other settings', async () => {
+    const db = seedRoom();
+    const originalDesk = structuredClone(db.tables.commander_venue_settings[0].desk_customization);
+    const designs = ['cobalt-edge', 'midnight-reserve', 'arena-command', 'emerald-club', 'arctic-steel'];
+    for (const design of designs) {
+      const result = await put({ table_theme: design });
+      expect(result.statusCode).toBe(200);
+      expect(result.body.data.desk_customization.tablet_ops.table_theme).toBe(design);
+      expect(db.tables.commander_venue_settings[0].desk_customization).toEqual({
+        ...originalDesk,
+        tablet_ops: { ...originalDesk.tablet_ops, table_theme: design },
+      });
+    }
+    for (const value of ['old-theme', '../arena-command', 'toString', null, {}, ['cobalt-edge']]) {
+      expect((await put({ table_theme: value })).statusCode).toBe(400);
+      expect(db.tables.commander_venue_settings[0].desk_customization.tablet_ops.table_theme).toBe('arctic-steel');
+    }
+  });
+
+  it('preserves a concurrent background edit while saving the design and delivers the choice to tablet readers', async () => {
+    const db = seedRoom();
+    const rpc = db.rpcHandlers.fn_commander_desk_patch;
+    db.rpcHandlers.fn_commander_desk_patch = (args) => {
+      if (args.p_path[0] === 'tablet_ops') {
+        deskPatch(db, { p_venue_id: VENUE_A, p_path: ['tablet_ops', 'table_background'], p_value: 'walnut' });
+      }
+      return rpc(args);
+    };
+    const saved = await put({ table_theme: 'midnight-reserve' });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.body.data.desk_customization.tablet_ops).toMatchObject({ table_theme: 'midnight-reserve', table_background: 'walnut' });
+    const read = await call(tabletDataHandler, {
+      method: 'GET', headers: await staffHeader(MGR_A), query: { table: '1', venue_id: String(VENUE_A) },
+    });
+    expect(read.statusCode).toBe(200);
+    expect(read.body.data.tablet_ops).toMatchObject({ table_theme: 'midnight-reserve', table_background: 'walnut' });
+  });
+
+  it('keeps venue design changes manager-scoped and never writes defaults on an ordinary tablet read', async () => {
+    const db = seedRoom();
+    expect((await put({ table_theme: 'emerald-club' }, VENUE_B)).statusCode).toBe(409);
+    expect((await put({ table_theme: 'emerald-club' }, VENUE_A, DEALER_A)).statusCode).toBe(403);
+    const read = await call(tabletDataHandler, {
+      method: 'GET', headers: await staffHeader(MGR_A), query: { table: '1', venue_id: String(VENUE_A) },
+    });
+    expect(read.statusCode).toBe(200);
+    expect(read.body.data.tablet_ops.table_theme).toBe('cobalt-edge');
+    expect(db.tables.commander_venue_settings[0].desk_customization.tablet_ops.table_theme).toBeUndefined();
   });
 });
