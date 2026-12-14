@@ -23,7 +23,7 @@ import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { getScoringLabel, parseLeagueConfig } from '../../../src/lib/commander/leagueConfig';
 import { prizePlaceTitle, prizeTextOf } from '../../../src/lib/commander/leaderboardPrizes';
-import { leagueTvStandingsUrl } from '../../../src/lib/commander/seasonUi';
+import { leagueTvFunding, leagueTvStandingsUrl } from '../../../src/lib/commander/seasonUi';
 import { buildLeagueTvBoard, formatLeagueSecondaryAwardLeader } from '../../../src/lib/commander/leagueEscrow';
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
@@ -391,7 +391,11 @@ export default function LeaderboardDisplay() {
               const stData = apiData(stJson) || stJson || {};
               const standings = asArray(stData.standings);
               if (standings.length > 0) {
-                leagueBuilt.push(buildLeagueTvBoard(stData, lg, { pinned: false }));
+                const funding = leagueTvFunding(stData, lg);
+                leagueBuilt.push({
+                  ...buildLeagueTvBoard(stData, lg, { pinned: false }),
+                  prizePoolTotal: funding.pool,
+                });
               }
             } catch (e) { standingsFailed = true; console.warn('[leaderboard.js]', e); }
           }

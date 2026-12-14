@@ -2834,6 +2834,14 @@
         "p_delta"
       ]
     },
+    "commander_anonymize_league_member": {
+      "params": [
+        "p_venue_id",
+        "p_member_id",
+        "p_user_id",
+        "p_full_name"
+      ]
+    },
     "commander_audit_chain_nightly": {
       "params": []
     },
@@ -2895,6 +2903,17 @@
         "p_actor_id"
       ],
       "sourceMigration": "20261211023500_commander_commit_day2_seating.sql"
+    },
+    "commander_convert_tournament_preregistration": {
+      "params": [
+        "p_tournament_id",
+        "p_online_entry_id",
+        "p_player_id",
+        "p_venue_id",
+        "p_entry",
+        "p_cash"
+      ],
+      "sourceMigration": "20261214154707_commander_tournament_prereg_atomic.sql"
     },
     "commander_end_table_session": {
       "params": [
@@ -3028,6 +3047,17 @@
       ],
       "sourceMigration": "20261213220000_commander_freerolls_phase2_atomic_rpcs.sql"
     },
+    "commander_freeroll_defer_or_voucher": {
+      "params": [
+        "p_freeroll_id",
+        "p_mode",
+        "p_qualification_id",
+        "p_target_freeroll_id",
+        "p_venue_id",
+        "p_voucher_amount"
+      ],
+      "sourceMigration": "20261213230000_commander_freerolls_phase3_master_suite.sql"
+    },
     "commander_freeroll_mark_attendance": {
       "params": [
         "p_action",
@@ -3047,6 +3077,16 @@
       ],
       "sourceMigration": "20261213220000_commander_freerolls_phase2_atomic_rpcs.sql"
     },
+    "commander_freeroll_seed_batch": {
+      "params": [
+        "p_default_chips",
+        "p_freeroll_id",
+        "p_qualification_ids",
+        "p_tournament_id",
+        "p_venue_id"
+      ],
+      "sourceMigration": "20261213230000_commander_freerolls_phase3_master_suite.sql"
+    },
     "commander_freeroll_seed_entry": {
       "params": [
         "p_default_chips",
@@ -3056,6 +3096,11 @@
         "p_venue_id"
       ],
       "sourceMigration": "20261213220000_commander_freerolls_phase2_atomic_rpcs.sql"
+    },
+    "commander_league_summaries": {
+      "params": [
+        "p_league_ids"
+      ]
     },
     "commander_member_cashier_history": {
       "params": [
@@ -3091,6 +3136,13 @@
         "p_venue_id"
       ],
       "sourceMigration": "20261211012500_commander_merge_day2_stacks.sql"
+    },
+    "commander_prune_expired_rate_limits": {
+      "params": [
+        "p_older_than_hours",
+        "p_batch_limit"
+      ],
+      "sourceMigration": "20261213200000_commander_phase4_pin_cardtime_hardening.sql"
     },
     "commander_purchase_card_time": {
       "params": [
@@ -3610,46 +3662,7 @@
         "p_user_id",
         "p_pin_hash"
       ]
-    },
-    "commander_prune_expired_rate_limits": {
-      "params": [
-        "p_older_than_hours",
-        "p_batch_limit"
-      ],
-      "sourceMigration": "20261213200000_commander_phase4_pin_cardtime_hardening.sql"
-    },
-    "commander_convert_tournament_preregistration": {
-      "params": [
-        "p_tournament_id",
-        "p_online_entry_id",
-        "p_player_id",
-        "p_venue_id",
-        "p_entry",
-        "p_cash"
-      ],
-      "sourceMigration": "20261214154707_commander_tournament_prereg_atomic.sql"
-    },
-    "commander_freeroll_defer_or_voucher": {
-      "params": [
-        "p_freeroll_id",
-        "p_mode",
-        "p_qualification_id",
-        "p_target_freeroll_id",
-        "p_venue_id",
-        "p_voucher_amount"
-      ],
-      "sourceMigration": "20261213230000_commander_freerolls_phase3_master_suite.sql"
-    },
-    "commander_freeroll_seed_batch": {
-      "params": [
-        "p_default_chips",
-        "p_freeroll_id",
-        "p_qualification_ids",
-        "p_tournament_id",
-        "p_venue_id"
-      ],
-      "sourceMigration": "20261213230000_commander_freerolls_phase3_master_suite.sql"
     }
   },
-  "rpcCount": 98
+  "rpcCount": 100
 }
