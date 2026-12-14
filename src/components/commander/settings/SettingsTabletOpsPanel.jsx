@@ -52,6 +52,7 @@ export function normalizeTabletOpsConfig(raw) {
 }
 
 export default function SettingsTabletOpsPanel({
+  venueId,
   initialTabletOps = null,
   controlsDisabled = false,
   canManageSettings = true,
@@ -67,7 +68,9 @@ export default function SettingsTabletOpsPanel({
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
-  const isDirty = JSON.stringify(ops) !== JSON.stringify(savedOps);
+  const isDirty = JSON.stringify(ops) !== JSON.stringify(savedOps)
+    || String(ops.unverified_alert_minutes) !== unverifiedDraft
+    || String(ops.idle_tablet_dim_minutes) !== dimDraft;
   const isDirtyRef = useRef(false);
   isDirtyRef.current = isDirty;
 
@@ -82,16 +85,16 @@ export default function SettingsTabletOpsPanel({
   useEffect(() => {
     if (initialTabletOps === undefined || initialTabletOps === null) return;
     const normalized = normalizeTabletOpsConfig(initialTabletOps);
-    setSavedOps(normalized);
     if (isDirtyRef.current) return;
+    setSavedOps(normalized);
     setOps(normalized);
     setUnverifiedDraft(String(normalized.unverified_alert_minutes));
     setDimDraft(String(normalized.idle_tablet_dim_minutes));
   }, [initialTabletOps]);
 
-  const unverifiedNum = parseInt(unverifiedDraft, 10);
+  const unverifiedNum = Number(unverifiedDraft);
   const unverifiedInvalid = unverifiedDraft.trim() === '' || !Number.isInteger(unverifiedNum) || unverifiedNum < 3 || unverifiedNum > 60;
-  const dimNum = parseInt(dimDraft, 10);
+  const dimNum = Number(dimDraft);
   const dimInvalid = dimDraft.trim() === '' || !Number.isInteger(dimNum) || dimNum < 5 || dimNum > 120;
   const hasValidationError = unverifiedInvalid || dimInvalid;
 
@@ -120,13 +123,14 @@ export default function SettingsTabletOpsPanel({
       idle_tablet_dim_minutes: dimNum,
     });
 
+    const changes = Object.fromEntries(Object.entries(payloadOps).filter(([key, value]) => savedOps[key] !== value));
     try {
-      const res = await commanderFetch('/api/commander/settings', {
+      const res = await commanderFetch('/api/commander/settings?venue_id=' + encodeURIComponent(venueId), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           desk_customization: {
-            tablet_ops: payloadOps,
+            tablet_ops: changes,
           },
         }),
       });
@@ -136,7 +140,13 @@ export default function SettingsTabletOpsPanel({
         return;
       }
       const data = apiData(json);
-      const persisted = normalizeTabletOpsConfig(data?.desk_customization?.tablet_ops || payloadOps);
+      const confirmed = data.desk_customization?.tablet_ops;
+      if (json.success !== true || String(data.venue_id) !== String(venueId) || !isPlainObject(confirmed)
+          || !Object.entries(changes).every(([key, value]) => confirmed[key] === value)) {
+        setFeedback({ tone: 'error', text: 'Could Not Save Table Tablet Settings' });
+        return;
+      }
+      const persisted = normalizeTabletOpsConfig(confirmed);
       setOps(persisted);
       setSavedOps(persisted);
       setUnverifiedDraft(String(persisted.unverified_alert_minutes));
@@ -149,7 +159,7 @@ export default function SettingsTabletOpsPanel({
     } finally {
       setSaving(false);
     }
-  }, [disabled, hasValidationError, isDirty, ops, unverifiedNum, dimNum, onLocalSave, onSaved]);
+  }, [disabled, hasValidationError, isDirty, ops, savedOps, venueId, unverifiedNum, dimNum, onLocalSave, onSaved]);
 
   return (
     <section id="tablet-ops" className="cmd-panel scroll-mt-40" aria-labelledby="tablet-ops-heading">
@@ -232,18 +242,10 @@ export default function SettingsTabletOpsPanel({
             onChange={(e) => {
               const raw = e.target.value;
               setUnverifiedDraft(raw);
-              const parsed = parseInt(raw, 10);
+              const parsed = Number(raw);
               if (Number.isInteger(parsed) && parsed >= 3 && parsed <= 60) {
                 updateField('unverified_alert_minutes', parsed);
               }
-            }}
-            onBlur={() => {
-              const parsed = parseInt(unverifiedDraft, 10);
-              const clamped = Number.isFinite(parsed)
-                ? Math.max(3, Math.min(60, Math.round(parsed)))
-                : ops.unverified_alert_minutes;
-              setUnverifiedDraft(String(clamped));
-              updateField('unverified_alert_minutes', clamped);
             }}
             className="w-28 h-11 px-3 cmd-input text-center shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
           />
@@ -300,18 +302,10 @@ export default function SettingsTabletOpsPanel({
             onChange={(e) => {
               const raw = e.target.value;
               setDimDraft(raw);
-              const parsed = parseInt(raw, 10);
+              const parsed = Number(raw);
               if (Number.isInteger(parsed) && parsed >= 5 && parsed <= 120) {
                 updateField('idle_tablet_dim_minutes', parsed);
               }
-            }}
-            onBlur={() => {
-              const parsed = parseInt(dimDraft, 10);
-              const clamped = Number.isFinite(parsed)
-                ? Math.max(5, Math.min(120, Math.round(parsed)))
-                : ops.idle_tablet_dim_minutes;
-              setDimDraft(String(clamped));
-              updateField('idle_tablet_dim_minutes', clamped);
             }}
             className="w-28 h-11 px-3 cmd-input text-center shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
           />

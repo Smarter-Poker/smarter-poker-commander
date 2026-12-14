@@ -914,12 +914,15 @@ export default function TableTabletModals({
                         onKeyDown={(e) => handleBackdropKey(e, () => { haptic('light'); setShowPinModal(false); })}
                         style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.85)' }}
                     />
-                    <div style={{
+                    <div data-scrollable="true" style={{
                         position: 'relative',
                         background: '#0A1829',
                         borderRadius: 20,
                         width: '90%',
                         maxWidth: 360,
+                        maxHeight: '94dvh',
+                        overflowY: 'auto',
+                        boxSizing: 'border-box',
                         padding: 32,
                         border: '2px solid #2A4560',
                         boxShadow: '0 20px 60px rgba(0,0,0,0.6)',

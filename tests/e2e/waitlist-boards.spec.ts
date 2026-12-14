@@ -1423,7 +1423,7 @@ for (const width of [390, 1440]) {
   test('occupied dealer and tablet seat actions have sculpted material at ' + width, async ({ page, context, baseURL }) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
     await room(page, context, baseURL);
-    const table = { ...tables[0], mode: 'tournament', tournament_id: 'fixture-event' };
+    const table = { ...tables[0], venue_id: venueId, mode: 'tournament', tournament_id: 'fixture-event' };
     const players = [{ seat_number: 1, player_name: 'Rowan Fixture', entry_id: 'entry-a', current_chips: 24000, status: 'active', is_tournament_player: true }];
     const respond = (suffix: string, data: unknown) => page.route('**/api/commander/**' + suffix + '*', route =>
       route.request().method() === 'GET' ? route.fulfill({ json: { success: true, data } }) : route.abort());
@@ -2020,7 +2020,7 @@ test('the desk protects a running game and verifies a PIN before closing an inte
 test('tablet confirms the reviewed cash game and retries the same request after a lost reply', async ({ page, context, baseURL }) => {
   await room(page, context, baseURL);
   const gameId = 'face0000-0000-4000-8000-000000000006';
-  const table = { ...tables[0], mode: 'cash', current_game_id: gameId, game: { id: gameId, game_type: 'nlh', stakes: '1/2' } };
+  const table = { ...tables[0], venue_id: venueId, mode: 'cash', current_game_id: gameId, game: { id: gameId, game_type: 'nlh', stakes: '1/2' } };
   const respond = (suffix: string, data: unknown) => page.route('**/api/commander/**' + suffix + '*', route => route.fulfill({ json: { success: true, data } }));
   await respond('/tables/by-number', table);
   await respond('/tablet-data', { table, players: [], access: 'staff', venue_id: venueId });

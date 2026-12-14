@@ -21,11 +21,21 @@
  * tile id, { when, text, image }, and a layout that has any is written as
  * version 2. A layout with no settings is still written exactly as version 1,
  * so every preset saved before Phase 2 is read and stored unchanged.
+ * Phase 3: a layout can also carry a snap `grid` ({ cols, rows, cells }, see
+ * clockGrid.js), per-tile styling in `options` ({ label, hideLabel, size,
+ * finish }) and a board `look` ({ background, dim, logo, screen, distance }).
+ * A layout with any of these is written as version 3; one without is written
+ * exactly as version 1 or 2, so earlier presets are read and stored unchanged.
+ * `display_options.layout_history` keeps the last ten saved layouts.
  *
  * select() returns null to hide the tile, a string to show it (CLOCK_TILE_PENDING
  * is the neutral placeholder for a value that is not known yet), or an array
  * of { label, value } rows for a list tile.
  */
+import {
+  CLOCK_GRID_COLS, CLOCK_GRID_ROWS, CLOCK_GRID_SYSTEM, cleanClockGrid, clockGridMin, findGridSpace, gridFromZones, moveGridCell, resizeGridCell,
+} from './clockGrid';
+import { evaluateTvViewingLegibility } from './tvLegibility';
 import {
   normalizeClockPreset as normalizePresetColors,
   normalizeClockDisplayOptions as normalizeDisplayColors,
@@ -33,6 +43,45 @@ import {
 
 export const CLOCK_LAYOUT_VERSION = 1;
 export const CLOCK_LAYOUT_OPTIONS_VERSION = 2;
+export const CLOCK_LAYOUT_GRID_VERSION = 3;
+export const CLOCK_LABEL_MAX = 40;
+export const CLOCK_HISTORY_MAX = 10;
+
+// Per-tile styling. The first entry of each list is the default and is never stored.
+export const CLOCK_TILE_SIZES = Object.freeze([
+  Object.freeze({ id: 'standard', label: 'Standard', scale: 1, grow: 1 }),
+  Object.freeze({ id: 'compact', label: 'Compact', scale: 0.78, grow: 0.7 }),
+  Object.freeze({ id: 'large', label: 'Large', scale: 1.22, grow: 1.5 }),
+]);
+// Frame finishes from the approved brand set: black, blue, teal, silver and white only.
+export const CLOCK_TILE_FINISHES = Object.freeze([
+  Object.freeze({ id: 'steel', label: 'Steel' }),
+  Object.freeze({ id: 'black_chrome', label: 'Black Chrome' }),
+  Object.freeze({ id: 'teal_edge', label: 'Teal Edge' }),
+  Object.freeze({ id: 'cobalt', label: 'Cobalt' }),
+]);
+// How much the background picture is darkened so the frames and words stay readable.
+export const CLOCK_BACKDROP_DIMS = Object.freeze([
+  Object.freeze({ id: 20, label: 'Light' }),
+  Object.freeze({ id: 40, label: 'Medium' }),
+  Object.freeze({ id: 60, label: 'Strong' }),
+  Object.freeze({ id: 80, label: 'Heavy' }),
+]);
+export const CLOCK_BACKDROP_DIM_DEFAULT = 60;
+export const CLOCK_LOGO_POSITIONS = Object.freeze([
+  Object.freeze({ id: 'left', label: 'Left Side' }),
+  Object.freeze({ id: 'center', label: 'Center' }),
+  Object.freeze({ id: 'right', label: 'Right Side' }),
+  Object.freeze({ id: 'off', label: 'Off' }),
+]);
+// The TV the readability check judges against (sizes and distances of the TV distance simulator).
+export const CLOCK_CHECK_SCREENS = Object.freeze([65, 55, 75, 85]);
+export const CLOCK_CHECK_DISTANCES = Object.freeze([20, 30, 50]);
+const SIZE_IDS = new Set(CLOCK_TILE_SIZES.slice(1).map(item => item.id));
+const FINISH_IDS = new Set(CLOCK_TILE_FINISHES.slice(1).map(item => item.id));
+const DIM_IDS = new Set(CLOCK_BACKDROP_DIMS.map(item => item.id));
+const LOGO_IDS = new Set(CLOCK_LOGO_POSITIONS.slice(1).map(item => item.id));
+const STYLE_KEYS = ['label', 'hideLabel', 'size', 'finish'];
 export const CLOCK_TILE_PENDING = '--';
 export const CLOCK_TEXT_MAX = 120;
 
@@ -266,6 +315,14 @@ function cleanTileOptions(tile, raw) {
   if (typeof raw.when === 'string' && raw.when !== 'always' && SHOW_WHEN_IDS.has(raw.when)) clean.when = raw.when;
   if (tile.options.includes('text')) { const text = sanitizeClockText(raw.text); if (text) clean.text = text; }
   if (tile.options.includes('image') && typeof raw.image === 'string' && IMAGE_ID.test(raw.image)) clean.image = raw.image;
+  // Styling applies to tiles that draw their own frame; the blinds panel extras have none.
+  if (tile.zones.some(zone => zone !== 'center')) {
+    const label = sanitizeClockText(raw.label).slice(0, CLOCK_LABEL_MAX).trim();
+    if (raw.hideLabel === true) clean.hideLabel = true;
+    else if (label) clean.label = label;
+    if (SIZE_IDS.has(raw.size)) clean.size = raw.size;
+    if (FINISH_IDS.has(raw.finish)) clean.finish = raw.finish;
+  }
   return Object.keys(clean).length ? clean : null;
 }
 
@@ -280,19 +337,31 @@ export const DEFAULT_CLOCK_LAYOUT = Object.freeze({
 });
 
 const hasOptions = layout => Boolean(layout?.options) && Object.keys(layout.options).length > 0;
+const hasLook = layout => Boolean(layout?.look) && Object.keys(layout.look).length > 0;
+const usesPhase3 = layout => Boolean(layout?.grid) || hasLook(layout)
+  || Object.values(layout?.options || {}).some(value => STYLE_KEYS.some(key => key in value));
+const layoutVersion = layout => (usesPhase3(layout) ? CLOCK_LAYOUT_GRID_VERSION : hasOptions(layout) ? CLOCK_LAYOUT_OPTIONS_VERSION : CLOCK_LAYOUT_VERSION);
 
 export function cloneClockLayout(layout = DEFAULT_CLOCK_LAYOUT) {
   const zones = Object.fromEntries(CLOCK_ZONES.map(zone => [zone.id, [...layout.zones[zone.id]]]));
-  if (!hasOptions(layout)) return { version: CLOCK_LAYOUT_VERSION, zones };
-  return { version: CLOCK_LAYOUT_OPTIONS_VERSION, zones,
-    options: Object.fromEntries(Object.entries(layout.options).map(([id, value]) => [id, { ...value }])) };
+  const next = { version: CLOCK_LAYOUT_VERSION, zones };
+  if (hasOptions(layout)) next.options = Object.fromEntries(Object.entries(layout.options).map(([id, value]) => [id, { ...value }]));
+  if (layout.grid) next.grid = { ...layout.grid, cells: Object.fromEntries(Object.entries(layout.grid.cells).map(([id, cell]) => [id, [...cell]])) };
+  if (hasLook(layout)) next.look = { ...layout.look };
+  next.version = layoutVersion(next);
+  return next;
 }
+
+/** Is this layout placed on the snap grid? */
+export const isClockGridLayout = layout => Boolean(layout?.grid?.cells);
+/** The board look ({} when the room has not changed it). */
+export const clockLook = layout => layout?.look || {};
 
 /** The saved settings of one placed tile ({} when it has none). */
 export const clockTileOptions = (layout, id) => layout?.options?.[id] || {};
 
 export function isDefaultClockLayout(layout) {
-  return Boolean(layout?.zones) && !hasOptions(layout) && CLOCK_ZONES.every(zone => {
+  return Boolean(layout?.zones) && !hasOptions(layout) && !layout.grid && !hasLook(layout) && CLOCK_ZONES.every(zone => {
     const a = layout.zones[zone.id], b = DEFAULT_CLOCK_LAYOUT.zones[zone.id];
     return Array.isArray(a) && a.length === b.length && a.every((id, i) => id === b[i]);
   });
@@ -323,10 +392,103 @@ function cleanClockLayout(raw) {
     const value = cleanTileOptions(TILE_BY_ID.get(id), source[id]);
     if (value) options[id] = value;
   }
-  return Object.keys(options).length
-    ? { version: CLOCK_LAYOUT_OPTIONS_VERSION, zones: clean, options }
-    : { version: CLOCK_LAYOUT_VERSION, zones: clean };
+  const layout = { version: CLOCK_LAYOUT_VERSION, zones: clean };
+  if (Object.keys(options).length) layout.options = options;
+  // Grid placement: every placed frame needs a cell; one with no room left is taken off the board.
+  if (raw.grid !== undefined && raw.grid !== null) {
+    const placed = cleanClockGrid(raw.grid, clockGridItems(layout));
+    if (placed) {
+      layout.grid = placed.grid;
+      for (const id of placed.dropped) {
+        for (const zone of CLOCK_ZONES) clean[zone.id] = clean[zone.id].filter(item => item !== id);
+        if (layout.options) delete layout.options[id];
+      }
+      if (layout.options && !Object.keys(layout.options).length) delete layout.options;
+    }
+  }
+  const look = cleanClockLook(raw.look);
+  if (look) layout.look = look;
+  layout.version = layoutVersion(layout);
+  return layout;
 }
+
+/** Board look: a background from the room's image library, its dim, the logo position and the TV the readability check uses. */
+function cleanClockLook(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const look = {};
+  if (typeof raw.background === 'string' && IMAGE_ID.test(raw.background)) {
+    look.background = raw.background;
+    look.dim = DIM_IDS.has(raw.dim) ? raw.dim : CLOCK_BACKDROP_DIM_DEFAULT;
+  }
+  if (LOGO_IDS.has(raw.logo)) look.logo = raw.logo;
+  if (CLOCK_CHECK_SCREENS.includes(raw.screen) && raw.screen !== CLOCK_CHECK_SCREENS[0]) look.screen = raw.screen;
+  if (CLOCK_CHECK_DISTANCES.includes(raw.distance) && raw.distance !== CLOCK_CHECK_DISTANCES[0]) look.distance = raw.distance;
+  return Object.keys(look).length ? look : null;
+}
+
+// Frames on the grid: the timer, blinds and QR first, then the placed rail and strip tiles.
+function clockGridItems(layout) {
+  const tiles = ['left', 'right', 'bottom'].flatMap(zone => layout.zones[zone]);
+  return [...CLOCK_GRID_SYSTEM.map(id => ({ id, min: clockGridMin(id) })),
+    ...tiles.map(id => ({ id, min: clockGridMin(id, TILE_BY_ID.get(id).form) }))];
+}
+
+/** Ids that take a cell on the grid for this layout, in priority order. */
+export const clockGridIds = layout => clockGridItems(layout).map(item => item.id);
+/** The smallest cell a grid item may take. */
+export const clockGridItemMin = id => clockGridMin(id, TILE_BY_ID.get(id)?.form);
+
+/** Height a tile takes in a rail: lists more than one number, and Large more than Compact. */
+export function clockTileWeight(layout, id) {
+  const tile = TILE_BY_ID.get(id);
+  const form = tile?.form;
+  const base = form === 'payouts' ? 2.5 : ['levels', 'list'].includes(form) ? 2 : ['image', 'sponsors'].includes(form) ? 1.5 : 1;
+  const size = CLOCK_TILE_SIZES.find(item => item.id === layout?.options?.[id]?.size) || CLOCK_TILE_SIZES[0];
+  return base * size.grow;
+}
+
+/** The four-zone layout placed on the snap grid in one step. Tiles, settings and look are kept. */
+export function convertClockLayoutToGrid(layout) {
+  const next = cloneClockLayout(layout);
+  next.grid = gridFromZones(next.zones, id => clockTileWeight(next, id));
+  return cleanClockLayout(next);
+}
+
+/** Back to the four zones: the grid is dropped, tiles, settings and look are kept. */
+export function clockLayoutWithoutGrid(layout) {
+  const { grid: _grid, ...rest } = cloneClockLayout(layout);
+  return cleanClockLayout(rest);
+}
+
+const gridResult = (layout, result) => (result.ok ? { layout: { ...cloneClockLayout(layout), grid: result.grid }, ok: true } : { layout, ok: false, reason: result.reason });
+/** Move one frame by whole cells; refused off the board or onto another frame. */
+export const moveClockGridItem = (layout, id, dx, dy) => gridResult(layout, moveGridCell(layout.grid, id, dx, dy));
+/** Resize one frame by whole cells; refused below its minimum, off the board or onto another frame. */
+export const resizeClockGridItem = (layout, id, dw, dh) => gridResult(layout, resizeGridCell(layout.grid, id, dw, dh, clockGridItemMin(id)));
+
+/** Place a newly added tile on a grid layout. Returns null when the board has no room for it. */
+export function placeClockGridTile(layout, zoneId, id) {
+  const next = cloneClockLayout(layout);
+  const min = clockGridItemMin(id);
+  const cell = findGridSpace(next.grid.cells, min.w, min.h);
+  if (!cell) return null;
+  next.zones[zoneId] = [...next.zones[zoneId], id];
+  next.grid.cells[id] = cell;
+  return next;
+}
+
+/** Change the board look on an edited layout. Empty values clear the key. */
+export function setClockLook(layout, patch) {
+  const next = cloneClockLayout(layout);
+  const look = { ...(next.look || {}), ...patch };
+  for (const key of Object.keys(look)) if (look[key] === '' || look[key] === null || look[key] === undefined) delete look[key];
+  if (!look.background) delete look.dim;
+  if (Object.keys(look).length) next.look = look; else delete next.look;
+  next.version = layoutVersion(next);
+  return next;
+}
+
+export { CLOCK_GRID_COLS, CLOCK_GRID_ROWS };
 
 /** Change one placed tile's settings on an edited layout. Empty values clear the key. */
 export function setClockTileOptions(layout, id, patch) {
@@ -335,7 +497,9 @@ export function setClockTileOptions(layout, id, patch) {
   for (const key of Object.keys(merged)) if (merged[key] === '' || merged[key] === null || merged[key] === undefined || merged[key] === 'always') delete merged[key];
   const options = { ...(next.options || {}) };
   if (Object.keys(merged).length) options[id] = merged; else delete options[id];
-  return { ...next, options };
+  const result = { ...next, options };
+  result.version = layoutVersion(result);
+  return result;
 }
 
 /**
@@ -349,10 +513,85 @@ export function normalizeClockLayout(raw) {
 
 /** Display options with a validated layout; the key is removed when it resolves to the default. */
 export function withNormalizedClockLayout(options) {
-  if (!options || typeof options !== 'object' || !('layout' in options)) return options;
-  const { layout: raw, ...rest } = options;
+  if (!options || typeof options !== 'object') return options;
+  let next = options;
+  if ('layout_history' in next) {
+    const { layout_history: rawHistory, ...rest } = next;
+    const history = cleanClockLayoutHistory(rawHistory);
+    next = history.length ? { ...rest, layout_history: history } : rest;
+  }
+  if (!('layout' in next)) return next;
+  const { layout: raw, ...rest } = next;
   const layout = normalizeClockLayout(raw);
   return layout ? { ...rest, layout } : rest;
+}
+
+/**
+ * Saved versions, newest first, at most CLOCK_HISTORY_MAX. Each entry is
+ * { at, layout }: when it was saved (null when not known) and the layout,
+ * null meaning the default board. Anything malformed is dropped.
+ */
+export function cleanClockLayoutHistory(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(entry => entry && typeof entry === 'object' && !Array.isArray(entry)).map(entry => ({
+    at: typeof entry.at === 'string' && Number.isFinite(Date.parse(entry.at)) ? new Date(Date.parse(entry.at)).toISOString() : null,
+    layout: normalizeClockLayout(entry.layout),
+  })).slice(0, CLOCK_HISTORY_MAX);
+}
+
+const sameStoredLayout = (a, b) => JSON.stringify(a || null) === JSON.stringify(b || null);
+
+/**
+ * The history to store when a preset is saved: the new layout first, then the
+ * earlier versions. A preset that has no history yet keeps the layout it had
+ * before this save as its oldest version. A save that does not change the
+ * layout leaves the history as it was.
+ */
+export function recordClockLayoutHistory(previous, next, at = new Date().toISOString()) {
+  const before = normalizeClockLayout(previous?.layout), after = normalizeClockLayout(next?.layout);
+  const list = cleanClockLayoutHistory(previous?.layout_history);
+  if (sameStoredLayout(before, after)) return list;
+  const earlier = list.length ? list : [{ at: null, layout: before }];
+  return cleanClockLayoutHistory([{ at, layout: after }, ...earlier]);
+}
+
+/**
+ * Display options with one saved version restored as the layout being edited.
+ * Restoring the default board removes the layout; the Display Options switches are kept.
+ */
+export function restoreClockLayoutVersion(displayOptions, entry) {
+  const layout = normalizeClockLayout(entry?.layout);
+  const { layout: _current, ...rest } = displayOptions || {};
+  return layout ? applyClockLayout(rest, layout) : rest;
+}
+
+/**
+ * Readability on the room's TV: text drawn at `fontPx` on a board `boardWidthPx`
+ * wide is scaled to a 1920 by 1080 TV and judged with the TV distance
+ * simulator's own rule (tvLegibility). `look.screen` and `look.distance` pick
+ * the TV size and the viewing distance; the defaults are 65 inches at 20 feet.
+ */
+export function clockTextReadability(fontPx, boardWidthPx, look = {}) {
+  const screenInches = look.screen || CLOCK_CHECK_SCREENS[0], distanceFeet = look.distance || CLOCK_CHECK_DISTANCES[0];
+  const tvPx = (Number(fontPx) * 1920) / Math.max(1, Number(boardWidthPx));
+  const result = evaluateTvViewingLegibility({ screenInches, distanceFeet, fontPx: tvPx, stageHeightPx: 1080 });
+  return { tvPx: Math.round(tvPx), needPx: result.recommendedMinFontPx, readable: result.rating !== 'too_small', screenInches, distanceFeet };
+}
+
+/**
+ * Tiles whose words would be below readable size on the room's TV: { id: { tvPx, needPx } }.
+ * `textPx` is the size of the words a player reads in the tile (its value or list rows,
+ * not its heading band). Blinds panel extras belong to the approved blinds frame and are not judged.
+ */
+export function clockReadabilityWarnings(measures, boardWidthPx, look = {}) {
+  const warnings = {};
+  for (const { id, textPx } of Array.isArray(measures) ? measures : []) {
+    const tile = TILE_BY_ID.get(id);
+    if (!tile || !tile.zones.some(zone => zone !== 'center') || !(Number(textPx) > 0)) continue;
+    const check = clockTextReadability(textPx, boardWidthPx, look);
+    if (!check.readable) warnings[id] = { tvPx: check.tvPx, needPx: check.needPx };
+  }
+  return warnings;
 }
 
 // Same names as the colour normalisers they wrap, so every existing reader and
@@ -378,6 +617,11 @@ export function effectiveClockLayout(displayOptions = {}) {
       const flag = TILE_BY_ID.get(id).flag;
       return !flag || flagOn(displayOptions, flag);
     });
+  }
+  // A switched-off tile leaves the grid too, so its cell is free for the room to use.
+  if (layout.grid) {
+    const ids = new Set(clockGridIds(layout));
+    layout.grid.cells = Object.fromEntries(Object.entries(layout.grid.cells).filter(([id]) => ids.has(id)));
   }
   return layout;
 }
@@ -405,7 +649,7 @@ export function applyClockLayout(displayOptions, edited) {
     const expected = DEFAULT_CLOCK_LAYOUT.zones[zone.id].filter(id => placed.has(id));
     return expected.length === clean.zones[zone.id].length && expected.every((id, i) => id === clean.zones[zone.id][i]);
   });
-  return onlySwitchesDiffer && !hasOptions(clean) ? next : { ...next, layout: clean };
+  return onlySwitchesDiffer && !hasOptions(clean) && !clean.grid && !hasLook(clean) ? next : { ...next, layout: clean };
 }
 
 /** A Display Options switch changed: a saved custom layout that dropped the tile gets it back. */
@@ -447,6 +691,7 @@ export function clockLayoutFeeds(layout) {
     const feed = TILE_BY_ID.get(id).feed;
     if (feed) feeds[feed].push(id);
   }
+  if (clean?.look?.background) feeds.slides.push('background');
   return feeds;
 }
 

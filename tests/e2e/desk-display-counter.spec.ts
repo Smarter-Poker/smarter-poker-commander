@@ -83,10 +83,10 @@ test('counter iPad pairs by code, shows only the player, returns the signature, 
 
   await pad.getByTestId('desk-pair-code').fill('zzzzzz');
   await pad.getByTestId('desk-pair-submit').click();
-  // Keep the Next.js route announcer separate from the pairing form's error.
-  const pairError = pad.getByTestId('desk-pair-form').getByRole('alert');
-  await expect(pairError).toBeVisible();
-  await expect(pairError).toHaveText('That Code Is Not Valid Or Has Expired');
+  // Exclude Next's empty route announcer. The pairing form must show the invalid-code refusal.
+  const refusal = pad.getByTestId('desk-pair-form').getByRole('alert').filter({ hasText: /Not Valid/i });
+  await expect(refusal).toBeVisible();
+  await expect(refusal).toHaveText('That Code Is Not Valid Or Has Expired');
 
   await pad.getByTestId('desk-pair-code').fill('abc234');
   await pad.getByTestId('desk-pair-submit').click();

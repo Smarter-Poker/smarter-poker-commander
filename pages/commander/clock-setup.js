@@ -2,16 +2,15 @@ import VenueBrandMark from '../../src/components/commander/displays/VenueBrandMa
 import useVenueDisplayBrand from '../../src/hooks/useVenueDisplayBrand';
 import { clockDefaultChange, clockPresetOptions } from '../../src/lib/commander/clockPresetOptions';
 import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../src/lib/commander/clockDisplayDefaults';
-import { ClockSampleBoard, ClockThemePreview, ClockDisplayHeader, clockThemeStyle } from '../../src/components/commander/displays/TournamentClockBoard';
-import ClockElementsBuilder from '../../src/components/commander/displays/ClockElementsBuilder';
-import { CLOCK_SAMPLE_MOMENTS, applyClockLayoutFlag, normalizeClockPreset } from '../../src/lib/commander/clockLayout';
+import { ClockThemePreview } from '../../src/components/commander/displays/TournamentClockBoard';
+import ClockElementsBuilder, { ClockLookFields } from '../../src/components/commander/displays/ClockElementsBuilder';
+import { CLOCK_SAMPLE_MOMENTS, applyClockLayoutFlag, clockLook, clockReadabilityWarnings, normalizeClockPreset, recordClockLayoutHistory } from '../../src/lib/commander/clockLayout';
 import { clockSlideImages } from '../../src/lib/commander/useClockTileFeeds';
 import ClockDisplayThemes from '../../src/components/commander/displays/ClockDisplayThemes';
 import { isClockPresetLocked, mayEditClockPreset } from '../../src/lib/commander/clockPresetSharing';
 import ui from '../../styles/ClockGallery.module.css';
-import board from '../../styles/TournamentClockBoard.module.css';
 import Link from 'next/link';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -109,19 +108,8 @@ export default function ClockSetup() {
 
 // Sample data stays local. The TV board, header and stylesheet are shared unchanged.
 function SampleClock({ scene, theme, displayOptions, venueName, venueLogo, venueFallbackLogo, facts }) {
-    if (scene !== 'break') {
-        return <ClockThemePreview theme={theme} displayOptions={displayOptions} venueName={venueName}
-            venueLogo={venueLogo} venueFallbackLogo={venueFallbackLogo} scene={scene} facts={facts} />;
-    }
-    const image = displayOptions.background_image_url;
-    return (
-        <div className={board.preview} role="group" aria-label="Clock Theme Preview"
-            style={{ ...clockThemeStyle(theme), ...(image ? { backgroundImage: `url(${image})`, backgroundSize: 'cover' } : {}) }}>
-            <ClockDisplayHeader venueName={venueName} title="Tournament Preview" logo={venueLogo} fallbackLogo={venueFallbackLogo} />
-            <ClockSampleBoard displayOptions={displayOptions} scene="break" facts={facts} />
-            <div className={board.previewFooter}>Dealer Rotation <span>Powered By Smarter Poker</span></div>
-        </div>
-    );
+    return <ClockThemePreview theme={theme} displayOptions={displayOptions} venueName={venueName}
+        venueLogo={venueLogo} venueFallbackLogo={venueFallbackLogo} scene={scene} facts={facts} />;
 }
 
 function extractError(json, fallback) {
@@ -158,6 +146,48 @@ export function ClockPresetStudio({ staff, canEdit }) {
     const [formName, setFormName] = useState('');
     const [formTheme, setFormTheme] = useState({ ...DEFAULT_THEME });
     const [formDisplay, setFormDisplay] = useState({ ...DEFAULT_DISPLAY_OPTIONS });
+    // Undo and redo while editing: every display option change is one step; typing in a field is merged into one.
+    const undoStack = useRef({ past: [], future: [], typedAt: 0 });
+    const [, setUndoTick] = useState(0);
+    const changeDisplay = (next, meta = {}) => {
+        const stack = undoStack.current, now = Date.now();
+        if (!(meta.typing && now - stack.typedAt < 1200 && stack.past.length)) stack.past = [...stack.past, formDisplay].slice(-50);
+        stack.typedAt = meta.typing ? now : 0;
+        stack.future = [];
+        setFormDisplay(next);
+        setUndoTick(tick => tick + 1);
+    };
+    const undoDisplay = () => {
+        const stack = undoStack.current;
+        if (!stack.past.length) return;
+        stack.future = [formDisplay, ...stack.future];
+        setFormDisplay(stack.past[stack.past.length - 1]);
+        stack.past = stack.past.slice(0, -1);
+        stack.typedAt = 0;
+        setUndoTick(tick => tick + 1);
+    };
+    const redoDisplay = () => {
+        const stack = undoStack.current;
+        if (!stack.future.length) return;
+        stack.past = [...stack.past, formDisplay];
+        setFormDisplay(stack.future[0]);
+        stack.future = stack.future.slice(1);
+        stack.typedAt = 0;
+        setUndoTick(tick => tick + 1);
+    };
+    const onEditorKey = event => {
+        if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+        const key = event.key.toLowerCase();
+        if (key !== 'z' && key !== 'y') return;
+        // A text field keeps its own typing undo.
+        const target = event.target;
+        if (target?.isContentEditable || target?.tagName === 'TEXTAREA' || (target?.tagName === 'INPUT' && !['checkbox', 'radio', 'button'].includes(target.type))) return;
+        event.preventDefault();
+        if (key === 'y' || event.shiftKey) redoDisplay(); else undoDisplay();
+    };
+    // Readability on the room's TV: the preview's own text sizes, judged by the TV distance rule.
+    const [readability, setReadability] = useState({});
+    const [saveCheck, setSaveCheck] = useState(false);
     const [formDefault, setFormDefault] = useState(false);
     const [previewTournamentId, setPreviewTournamentId] = useState('');
     const [previewEvents, setPreviewEvents] = useState([]);
@@ -280,6 +310,9 @@ export function ClockPresetStudio({ staff, canEdit }) {
         setFormTheme(draft.theme);
         setFormDisplay(draft.display_options);
         setFormDefault(draft.is_default);
+        undoStack.current = { past: [], future: [], typedAt: 0 };
+        setUndoTick(tick => tick + 1);
+        setSaveCheck(false);
     };
 
     const startEditing = preset => {
@@ -303,12 +336,42 @@ export function ClockPresetStudio({ staff, canEdit }) {
         }
     };
 
-    const handleSave = async () => {
+    useLayoutEffect(() => {
+        const host = editing ? sampleRef.current : null;
+        const measure = () => {
+            const preview = host?.querySelector('[aria-label="Clock Theme Preview"]');
+            const width = preview?.getBoundingClientRect().width || 0;
+            // The words a player reads: values and list rows, not heading bands or the label above a number.
+            const isLabel = (el, tile) => Boolean(el.closest('h2, h3, h4, small')) || (el.parentElement === tile && el.tagName === 'SPAN');
+            const measures = width ? [...preview.querySelectorAll('[data-clock-tile]')].map(tile => {
+                const sizes = [...tile.querySelectorAll('*')].filter(el => !isLabel(el, tile) && el.getClientRects().length > 0
+                    && [...el.childNodes].some(node => node.nodeType === 3 && node.textContent.trim()))
+                    .map(el => parseFloat(getComputedStyle(el).fontSize)).filter(size => size > 0);
+                return { id: tile.getAttribute('data-clock-tile'), textPx: sizes.length ? Math.max(...sizes) : 0 };
+            }) : [];
+            const next = clockReadabilityWarnings(measures, width, clockLook(formDisplay.layout));
+            setReadability(current => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
+        };
+        measure();
+        if (!host || typeof ResizeObserver !== 'function') return undefined;
+        const resize = new ResizeObserver(measure);
+        resize.observe(host);
+        return () => resize.disconnect();
+    }, [editing, formDisplay, sampleScene, slides]);
+
+    const handleSave = async (anyway = false) => {
         if (!canEditDraft || busy || !editing) return;
         if (!formName.trim()) {
             setToast({ type: 'error', text: 'Preset Name Is Required.' });
             return;
         }
+        // Small text on the TV is flagged next to each tile; the room may still save.
+        if (anyway !== true && Object.keys(readability).length > 0) {
+            setSaveCheck(true);
+            setTab('Elements');
+            return;
+        }
+        setSaveCheck(false);
         setSaving(true);
         try {
             // Color-only edits must not reset a venue's saved audio, display or default settings.
@@ -316,7 +379,8 @@ export function ClockPresetStudio({ staff, canEdit }) {
             const body = {};
             if (isNew || formName !== editing.name) body.name = formName.trim();
             if (isNew || formTheme !== editing.theme) body.theme = formTheme;
-            if (isNew || formDisplay !== editing.display_options) body.display_options = formDisplay;
+            // The last ten saved layouts travel with the preset so an earlier one can be restored.
+            if (isNew || formDisplay !== editing.display_options) body.display_options = { ...formDisplay, layout_history: recordClockLayoutHistory(editing.display_options, formDisplay) };
             if (isNew || formDefault !== editing.is_default) body.is_default = formDefault;
             const url = isNew ? '/api/commander/clock-presets' : `/api/commander/clock-presets?id=${encodeURIComponent(editing.id)}`;
             const method = isNew ? 'POST' : 'PUT';
@@ -441,7 +505,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
             {loadError && <LoadError message={loadError} onRetry={() => fetchPresets()} />}
             {toast && <p className="font-semibold" role={toast.type === 'error' ? 'alert' : 'status'}>{toast.text}</p>}
             {editing ? (
-                <section aria-label="Preset Editor" className={ui.frame} data-dark-surface="">
+                <section aria-label="Preset Editor" className={ui.frame} data-dark-surface="" onKeyDown={onEditorKey}>
                     <div className={ui.nameRow}>
                         <label htmlFor="clock-preset-name">Preset Name{editingLocked && <span className={ui.badge} data-testid="clock-editor-locked"><Lock size={13} /> Locked</span>}</label>
                         <SatinButton size="sm" onClick={leaveEditor} disabled={saving}><ArrowLeft size={16} /> Gallery</SatinButton>
@@ -483,7 +547,8 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                 </div>
                             )}
                             {tab === 'Elements' && (
-                                <ClockElementsBuilder displayOptions={formDisplay} onChange={setFormDisplay}
+                                <ClockElementsBuilder displayOptions={formDisplay} onChange={changeDisplay} warnings={readability}
+                                    undo={{ canUndo: undoStack.current.past.length > 0, canRedo: undoStack.current.future.length > 0, onUndo: undoDisplay, onRedo: redoDisplay }}
                                     venueId={staff?.venue_id} slides={slides} onSlides={setSlides} />
                             )}
                             {tab === 'Audio' && (
@@ -494,7 +559,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                         <div style={{ display: 'flex', gap: 8 }}>
                                             <select
                                                 id="clock-sound-pack" value={formDisplay.sound_pack || 'classic'}
-                                                onChange={e => setFormDisplay({ ...formDisplay, sound_pack: e.target.value })}
+                                                onChange={e => changeDisplay({ ...formDisplay, sound_pack: e.target.value })}
                                                 style={{ ...inputStyle, cursor: 'pointer', flex: 1 }}
                                             >
                                                 {SOUND_PACKS.map(sp => (
@@ -521,7 +586,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                                 value={normalizeAnnouncerVoice(formDisplay.announcer_voice)}
                                                 onChange={e => {
                                                     const nextVoice = normalizeAnnouncerVoice(e.target.value);
-                                                    setFormDisplay({ ...formDisplay, announcer_voice: nextVoice });
+                                                    changeDisplay({ ...formDisplay, announcer_voice: nextVoice });
                                                     preloadAnnouncerVoice(nextVoice).catch(() => {});
                                                 }}
                                                 style={{ ...inputStyle, cursor: 'pointer', flex: 1 }}
@@ -551,7 +616,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                             { key: 'voice_announcements', label: 'Voice PA Announcements' },
                                         ].map(({ key, label }) => (
                                             <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
-                                                <input type="checkbox" checked={Boolean(formDisplay[key])} onChange={e => setFormDisplay({ ...formDisplay, [key]: e.target.checked })} style={{ accentColor: '#1054AE' }} />
+                                                <input type="checkbox" checked={Boolean(formDisplay[key])} onChange={e => changeDisplay({ ...formDisplay, [key]: e.target.checked })} style={{ accentColor: '#1054AE' }} />
                                                 {formDisplay[key] ? <Volume2 size={14} color="#F2F7FF" /> : <VolumeX size={14} color="#9FB3C8" />}
                                                 {label}
                                             </label>
@@ -573,7 +638,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                                         const updated = [...(formDisplay.chip_denominations || DEFAULT_DISPLAY_OPTIONS.chip_denominations)];
                                                         const val = parseInt(e.target.value, 10) || 0;
                                                         updated[idx] = { ...updated[idx], value: val, label: val.toLocaleString() };
-                                                        setFormDisplay({ ...formDisplay, chip_denominations: updated });
+                                                        changeDisplay({ ...formDisplay, chip_denominations: updated }, { typing: true });
                                                     }}
                                                     style={{ ...inputStyle, width: 100, padding: '6px 8px', fontSize: 13 }}
                                                     placeholder="Value"
@@ -583,7 +648,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                                     onClick={() => {
                                                         const updated = [...(formDisplay.chip_denominations || DEFAULT_DISPLAY_OPTIONS.chip_denominations)];
                                                         updated.splice(idx, 1);
-                                                        setFormDisplay({ ...formDisplay, chip_denominations: updated });
+                                                        changeDisplay({ ...formDisplay, chip_denominations: updated });
                                                     }}
                                                     size="sm" variant="danger"
                                                     title="Remove"
@@ -598,7 +663,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                                         onChange={hex => {
                                                             const updated = [...(formDisplay.chip_denominations || DEFAULT_DISPLAY_OPTIONS.chip_denominations)];
                                                             updated[idx] = { ...updated[idx], color: hex };
-                                                            setFormDisplay({ ...formDisplay, chip_denominations: updated });
+                                                            changeDisplay({ ...formDisplay, chip_denominations: updated });
                                                         }}
                                                         size={22}
                                                     />
@@ -613,7 +678,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                             const newVal = maxVal > 0 ? maxVal * 5 : 100;
                                             updated.push({ value: newVal, color: '#7F97B0', label: newVal.toLocaleString() });
                                             updated.sort((a, b) => a.value - b.value);
-                                            setFormDisplay({ ...formDisplay, chip_denominations: updated });
+                                            changeDisplay({ ...formDisplay, chip_denominations: updated });
                                         }}
                                         style={{ marginTop: 8, fontSize: 12, padding: '6px 12px' }}
                                     >
@@ -623,6 +688,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                             )}
                             {tab === 'Brand' && (
                                 <div className="min-w-0">
+                                    <ClockLookFields displayOptions={formDisplay} onChange={changeDisplay} venueId={staff?.venue_id} slides={slides} onSlides={setSlides} />
                                     <p style={sectionTitle}>Custom Branding</p>
                                     <p style={labelStyle}>Venue Logo</p>
                                     <div style={{display:'flex',alignItems:'center',gap:12}}>
@@ -631,15 +697,22 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                     </div>
                                     <p style={{fontSize:12,color:'#BDD0E2',marginTop:8}}>Your Venue Logo Is Shared Across Waiting Lists And Tournament Clocks.</p>
                                     <label style={{ ...labelStyle, marginTop: 12 }} htmlFor="clock-background">Background Image URL</label>
-                                    <input id="clock-background" type="text" value={formDisplay.background_image_url || ''} onChange={e => setFormDisplay({ ...formDisplay, background_image_url: e.target.value })} placeholder="https://your-venue.com/background.jpg" style={inputStyle} />
+                                    <input id="clock-background" type="text" value={formDisplay.background_image_url || ''} onChange={e => changeDisplay({ ...formDisplay, background_image_url: e.target.value }, { typing: true })} placeholder="https://your-venue.com/background.jpg" style={inputStyle} />
                                 </div>
                             )}
                         </div>
                     </fieldset>
                     {editing.id && <p className="text-sm mt-3">Saving Updates Every Clock Using This Preset.</p>}
+                    {saveCheck && Object.keys(readability).length > 0 && <SatinPanel role="alert" depth="inset" className={ui.readabilityAlert} aria-label="Readability Warning">
+                        <strong>{Object.keys(readability).length === 1 ? '1 Tile Is Hard To Read On The TV' : `${Object.keys(readability).length} Tiles Are Hard To Read On The TV`}</strong>
+                        <div>
+                            <SatinButton onClick={() => setSaveCheck(false)}>Keep Editing</SatinButton>
+                            <SatinButton variant="primary" onClick={() => handleSave(true)} disabled={!canEditDraft || busy}>Save Anyway</SatinButton>
+                        </div>
+                    </SatinPanel>}
                     <div className={ui.actions} data-tour="cs-save">
                         <SatinButton onClick={() => loadDraft(editing)} disabled={!dirty || saving}>Reset</SatinButton>
-                        <SatinButton variant="primary" onClick={handleSave}
+                        <SatinButton variant="primary" onClick={() => handleSave()}
                             disabled={!canEditDraft || busy || !formName.trim() || (editing.id && !dirty)}>
                             {saving && <Loader2 size={16} className="animate-spin" />} Save Preset
                         </SatinButton>
@@ -671,7 +744,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                                 border: `1px solid ${formDisplay[key] ? 'rgba(16, 84, 174,0.35)' : 'rgba(255,255,255,0.08)'}`,
                                                 cursor: 'pointer', transition: 'all 0.2s'
                                             }}>
-                                                <input type="checkbox" checked={Boolean(formDisplay[key])} onChange={e => setFormDisplay(applyClockLayoutFlag(formDisplay, key, e.target.checked))} style={{ accentColor: '#1054AE' }} />
+                                                <input type="checkbox" checked={Boolean(formDisplay[key])} onChange={e => changeDisplay(applyClockLayoutFlag(formDisplay, key, e.target.checked))} style={{ accentColor: '#1054AE' }} />
                                                 <span style={{ fontSize: 12, fontWeight: 500 }}>{label}</span>
                                             </label>
                                         ))}
@@ -682,7 +755,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                 <div className="min-w-0">
                                     <p style={sectionTitle}>Screen Cycling</p>
                                     <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, cursor: 'pointer' }}>
-                                        <input type="checkbox" checked={Boolean(formDisplay.screen_cycle_enabled)} onChange={e => setFormDisplay({ ...formDisplay, screen_cycle_enabled: e.target.checked })} style={{ accentColor: '#1054AE' }} />
+                                        <input type="checkbox" checked={Boolean(formDisplay.screen_cycle_enabled)} onChange={e => changeDisplay({ ...formDisplay, screen_cycle_enabled: e.target.checked })} style={{ accentColor: '#1054AE' }} />
                                         <span style={{ fontSize: 13, fontWeight: 500 }}>Auto-Rotate Between Display Screens</span>
                                     </label>
                                     {formDisplay.screen_cycle_enabled && (
@@ -690,7 +763,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                             <label style={{ fontSize: 12, color: '#9FB3C8' }}>Cycle Every</label>
                                             <input
                                                 aria-label="Cycle Every" type="number" min="5" max="120" value={formDisplay.screen_cycle_interval}
-                                                onChange={e => setFormDisplay({ ...formDisplay, screen_cycle_interval: parseInt(e.target.value, 10) || 15 })}
+                                                onChange={e => changeDisplay({ ...formDisplay, screen_cycle_interval: parseInt(e.target.value, 10) || 15 }, { typing: true })}
                                                 style={{ ...inputStyle, width: 80 }}
                                             />
                                             <label style={{ fontSize: 12, color: '#9FB3C8' }}>Seconds</label>
@@ -698,7 +771,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                     )}
                                     <p style={{ ...sectionTitle, marginTop: 16 }}>Display Protection</p>
                                     <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
-                                        <input type="checkbox" checked={Boolean(formDisplay.burn_in_prevention)} onChange={e => setFormDisplay({ ...formDisplay, burn_in_prevention: e.target.checked })} style={{ accentColor: '#1054AE' }} />
+                                        <input type="checkbox" checked={Boolean(formDisplay.burn_in_prevention)} onChange={e => changeDisplay({ ...formDisplay, burn_in_prevention: e.target.checked })} style={{ accentColor: '#1054AE' }} />
                                         <MonitorPlay size={14} color={formDisplay.burn_in_prevention ? '#1054AE' : '#9FB3C8'} />
                                         Burn-In Prevention (Subtle Pixel Shift For OLED/Plasma TVs)
                                     </label>
