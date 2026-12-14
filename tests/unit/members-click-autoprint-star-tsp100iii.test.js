@@ -1834,7 +1834,9 @@ describe('Phase 7: Casino POS & Print Suite v2.0 Permanent Regression Suite', ()
     expect(read('pages/commander/close-day.js')).toContain('printThermalZTape');
     expect(read('pages/commander/close-day.js').split('\n').length).toBeLessThan(850);
     expect(read('pages/commander/shift-handoff.js')).toContain('handlePrintThermalZTape');
-    expect(read('pages/commander/system-info.js')).toContain('SystemPrintFleetCard');
+    expect(read('pages/commander/system-info.js')).toContain("import('../../src/components/commander/system/SystemInfoDetails')");
+    expect(read('pages/commander/system-info.js')).toContain('<SystemInfoDetails');
+    expect(read('src/components/commander/system/SystemInfoDetails.jsx')).toContain('<SystemPrintFleetCard />');
     expect(read('pages/commander/members/[id].js')).toContain('MemberQuickReprintStrip');
     expect(read('pages/commander/print-station.js')).toContain('PrinterHealthBanner');
     expect(read('pages/commander/print-station.js')).toContain('isRemoteQueue: true');

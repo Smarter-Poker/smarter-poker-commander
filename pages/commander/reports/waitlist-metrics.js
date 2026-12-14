@@ -13,6 +13,7 @@ import {
   Loader2, RefreshCw, Clock, Download, Printer,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace, { CobaltSection } from '../../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
@@ -254,6 +255,7 @@ export default function WaitlistMetrics() {
 
   return (
     <CommanderLayout title="Waitlist Metrics" backHref="/commander/reports">
+      <CobaltWorkspace section="reports">
       <SEOHead
         title="Commander - Waitlist Metrics"
         description="Club Commander Waitlist Conversion, Abandonment, And 24-Hour Demand Metrics."
@@ -300,7 +302,8 @@ export default function WaitlistMetrics() {
         </PageBar>
 
         {/* Date Range Strip */}
-        <div className="px-4 py-3 space-y-2">
+        <CobaltSection title="Reporting Period" className="mx-4 my-3" data-report-filters="">
+          <div className="space-y-3">
           <div className="flex gap-2 overflow-x-auto pb-1">
             {RANGES.map((r) => (
               <SatinChip
@@ -342,6 +345,7 @@ export default function WaitlistMetrics() {
             boardPacketParams={{ range, start: customStart, end: customEnd, disabled: invalidDates }}
           />
         </div>
+        </CobaltSection>
 
         {loading ? (
           <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" /></div>
@@ -537,6 +541,7 @@ export default function WaitlistMetrics() {
           />
         )}
       </main>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

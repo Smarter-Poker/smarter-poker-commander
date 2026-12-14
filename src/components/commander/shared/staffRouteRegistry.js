@@ -179,6 +179,8 @@ export const SATIN_DIALOG_IDS = {
   'schedule-shift-form': 'pages/commander/schedule.js',
   'schedule-broadcast': 'pages/commander/schedule.js',
   'cashier-void-reason': 'pages/commander/cashier.js',
+  'cashier-tournament-cash-out': 'src/components/commander/cashier/CashierTournamentCashOutModal.jsx',
+  'tournament-payout-payment': 'src/components/commander/tournaments/PayoutPaySheet.jsx',
   'cashier-seat-and-tournament': 'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx',
   'tablet-seat-scan-modal': 'src/components/commander/tablets/TabletSeatScanModal.jsx',
   'tv-distance-simulator': 'src/components/commander/displays/TvDistanceSimulatorModal.jsx',

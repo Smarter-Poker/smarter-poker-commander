@@ -223,6 +223,7 @@ test('Chaos 2: Cashier Station QR Scan Mode selector switches default and displa
   });
 
   await page.goto('/commander/cashier', { waitUntil: 'domcontentloaded' });
+  await page.getByRole('button', { name: 'More Cashier Tools', exact: true }).click();
   const modeSelect = page.getByTestId('cashier-station-scan-mode');
   await expect(modeSelect).toBeVisible({ timeout: 15000 });
   await expect(modeSelect).toHaveValue('register_tournament');

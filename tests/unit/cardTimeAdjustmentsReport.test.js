@@ -16,6 +16,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
+import { REPORT_SHORTCUTS, reportToolHref } from '../../src/components/commander/reports/reportTools';
+import { REPORT_TOOLS } from '../../src/lib/commander/cobaltWorkspaceTools';
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
@@ -916,11 +918,24 @@ describe('CardTimeAdjustmentsSection CSV escaping & UI source contracts', () => 
     expect(dailySrc).toContain("window.addEventListener('focus', syncStaff)");
     expect(dailySrc).toContain("window.addEventListener('storage', syncStaff)");
 
-    // reports/index.js enables range forwarding safely and computes total report count dynamically.
-    expect(hubSrc).toContain('Manual Time Adjustments');
-    expect(hubSrc).toContain('/commander/reports/daily-summary?section=card-time');
-    expect(hubSrc).toContain("report.href.includes('?') ? '&' : '?'");
-    expect(hubSrc).toContain('const TOTAL_REPORTS = CORE_REPORTS.length + INTELLIGENCE_REPORTS.length;');
+    // The extracted catalog retains the card-time deep link and carries valid
+    // date context through the exact helper used by the hub's navigation handler.
+    const manualTime = REPORT_SHORTCUTS.find((tool) => tool.label === 'Manual Time Adjustments');
+    expect(manualTime).toMatchObject({
+      href: '/commander/reports/daily-summary?section=card-time', supportsRange: true,
+    });
+    expect(reportToolHref(manualTime, { range: 'month' }))
+      .toBe('/commander/reports/daily-summary?section=card-time&range=month');
+    expect(reportToolHref(manualTime, { range: 'custom', start: '2026-12-01', end: '2026-12-14' }))
+      .toBe('/commander/reports/daily-summary?section=card-time&range=custom&start=2026-12-01&end=2026-12-14');
+    expect(reportToolHref(manualTime, { range: 'custom', start: '', end: '2026-12-14' })).toBe(manualTime.href);
+    expect(hubSrc).toContain('<ReportToolCatalog onNavigate={navigateToReport} />');
+    expect(hubSrc).toContain('router.push(reportToolHref(report, { range: dateRange, start: customStart, end: customEnd }))');
+    const catalogSrc = readFileSync(join(ROOT, 'src/components/commander/reports/ReportToolCatalog.jsx'), 'utf8');
+    expect(catalogSrc).toContain('REPORT_SHORTCUTS.map');
+    expect(catalogSrc).toContain('onClick={() => onNavigate(tool)}');
+    expect(hubSrc).toContain('const TOTAL_REPORTS = REPORT_TOOLS.length;');
+    expect(REPORT_TOOLS).toHaveLength(20);
     expect(hubSrc).not.toContain('All 14 Club Commander Reports');
   });
 });

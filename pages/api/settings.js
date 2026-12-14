@@ -56,7 +56,9 @@ import {
 } from '../../src/lib/commander/posSettingsSchema';
 
 export { ALLOWED_VENUE_PROFILE_FIELDS };
-export const VENUE_PROFILE_SELECT = EDITABLE_PROFILE_SELECT + ', is_active, is_suppressed, canonical_venue_id, commander_tier';
+// The canonical venue type is read-only here. It controls the cashier's club
+// capabilities; commander_venue_settings.venue_type is the legacy billing mode.
+export const VENUE_PROFILE_SELECT = EDITABLE_PROFILE_SELECT + ', venue_type, is_active, is_suppressed, canonical_venue_id, commander_tier';
 
 function venueProfileForDesk(row, venueId) {
   const { is_active, is_suppressed, canonical_venue_id, commander_tier: _commanderTier, ...profile } = row || {};

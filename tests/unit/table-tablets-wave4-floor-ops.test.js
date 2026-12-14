@@ -1427,7 +1427,8 @@ describe('6. SettingsTabletOpsPanel & pages/commander/settings.js', () => {
   it('mounts SettingsTabletOpsPanel dynamically in settings.js, renders all 5 Title Case controls, and preserves desk_customization siblings on PUT', async () => {
     const settingsSrc = readFileSync(join(ROOT, 'pages/commander/settings.js'), 'utf8');
     expect(settingsSrc).toMatch(/dynamic\(\s*\(\)\s*=>\s*import\(['"]\.\.\/\.\.\/src\/components\/commander\/settings\/SettingsTabletOpsPanel['"]\)/);
-    expect(settingsSrc).toContain("<SettingsTabletOpsPanel");
+    expect(settingsSrc).toContain('SettingsTabletOpsPanel,');
+    expect(readFileSync(join(ROOT, 'src/components/commander/settings/SettingsSecondarySections.jsx'), 'utf8')).toContain('<SettingsTabletOpsPanel');
 
     const panelSrc = readFileSync(join(ROOT, 'src/components/commander/settings/SettingsTabletOpsPanel.jsx'), 'utf8');
     expect(panelSrc).not.toContain('\u2014'); // zero em-dashes
