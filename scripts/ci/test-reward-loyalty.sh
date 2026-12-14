@@ -5,7 +5,7 @@ pg="${PG_BIN:-/usr/lib/postgresql/17/bin}"
 scratch=$(mktemp -d "$TMPDIR/loyalty.XXXXXX")
 trap 'if test -r "$scratch/db/postmaster.pid"; then "$pg/pg_ctl" -D "$scratch/db" -m fast -w stop >/dev/null; fi' EXIT
 "$pg/initdb" -D "$scratch/db" -U postgres -A trust --no-sync --no-locale --encoding=UTF8 >/dev/null
-"$pg/pg_ctl" -D "$scratch/db" -l "$scratch/server.log" -o "-c listen_addresses='' -k '$scratch'" -w start >/dev/null
+"$pg/pg_ctl" -D "$scratch/db" -l "$scratch/server.log" -o "-c listen_addresses='' -k '$scratch' -c timezone=UTC" -w start >/dev/null
 psql=("$pg/psql" -XAtq -v ON_ERROR_STOP=1 -U postgres -h "$scratch")
 "${psql[@]}" -c 'create role anon; create role authenticated; create role service_role bypassrls'
 migration='supabase/migrations/20261211152000_commander_venue_membership_rewards.sql'
@@ -70,7 +70,13 @@ done
   create table if not exists public.commander_cashier_memberships (transaction_id uuid primary key, member_id uuid);
 "
 loyalty=supabase/migrations/20261214040446_commander_reward_loyalty_mechanics.sql
-"${psql[@]}" -f "$loyalty" -f tests/fixtures/reward-loyalty-proof.sql >/dev/null
-predicate=$(sed -n '1s/^-- @live-proof: //p' "$loyalty")
-[[ -n "$predicate" && "$("${psql[@]}" -c "select $predicate")" = t ]]
+# The server runs in UTC like production, so a window measured in the server's
+# time zone instead of the venue's fails here (20261214043643 fixes that).
+window_fix=supabase/migrations/20261214043643_commander_reward_session_bonus_window_dates.sql
+"${psql[@]}" -f "$loyalty" -f "$window_fix" -f tests/fixtures/reward-loyalty-proof.sql >/dev/null
+"${psql[@]}" -f "$window_fix" >/dev/null
+for installed in "$loyalty" "$window_fix"; do
+  predicate=$(sed -n '1s/^-- @live-proof: //p' "$installed")
+  [[ -n "$predicate" && "$("${psql[@]}" -c "select $predicate")" = t ]]
+done
 printf '%s\n' 'Passed bonus windows, game multipliers, streaks, referrals, birthdays, store redemptions and privileges.'

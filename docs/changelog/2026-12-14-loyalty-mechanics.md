@@ -32,3 +32,13 @@ Database: `20261214040446_commander_reward_loyalty_mechanics.sql`, proved by
 Moved to Phase 6: season soft landing and season archives need season-end
 snapshots, which arrive with the cached earned-tier snapshot. Sister-club
 reciprocity moved to Phase 4 with the other multi-room floor tools.
+
+## Fix: bonus windows use the venue's clock (2026-12-14)
+
+`commander_reward_session_bonus` walked a session's local days with
+`generate_series(date, date, interval)`, which Postgres runs as timestamptz in
+the server's time zone (UTC on Supabase). A 10:00-11:00 Chicago window was
+measured six hours off, so play inside it earned no window bonus. Migration
+`20261214043643_commander_reward_session_bonus_window_dates.sql` walks plain
+dates instead. The Postgres proof now runs its server in UTC, like production,
+which is what exposed it: it had passed on a machine set to Chicago time.
