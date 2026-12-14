@@ -753,11 +753,12 @@ for (const dpr of [1, 2]) {
     await installTournamentClockRoom(context, origin, { tournamentId: id, remainingSeconds: 386, defaultTheme: true });
     const page = await context.newPage();
     await page.goto(`${origin}/commander/tournaments/${id}/clock-display?venue_id=${TV_VENUE_ID}`);
-    const qr = page.getByRole('img', { name: 'Live Tournament Public Page QR Code', exact: true });
+    const qr = page.getByRole('img', { name: 'Live Tournament Phone View QR Code', exact: true });
     await expect(qr).toBeVisible();
     await expect.poll(() => qr.evaluate(el => el instanceof HTMLImageElement ? el.complete && el.naturalWidth > 0 : el.getAttribute('data-qr-grid-ready') === 'true')).toBe(true);
-    const target = `${origin}/commander/tournaments/${id}/public`;
-    const svgGrid = page.locator('svg[aria-label="Live Tournament Public Page QR Code"]');
+    // Phase 5 (2026-12-13): the clock QR opens the phone view.
+    const target = `${origin}/commander/tournaments/${id}/phone`;
+    const svgGrid = page.locator('svg[aria-label="Live Tournament Phone View QR Code"]');
     await page.evaluate(async () => { await document.fonts.ready; window.dispatchEvent(new Event('resize')); });
     await expect.poll(() => svgGrid.evaluate(el => {
       const r=el.getBoundingClientRect();
@@ -774,7 +775,7 @@ for (const dpr of [1, 2]) {
     expect(Math.abs(shiftedSize.height-priorSize.height)).toBeLessThan(.1);
     for (const viewport of [{ width: 960, height: 540 }, { width: 959, height: 539 }, { width: 960, height: 484 }, { width: 1280, height: 720 }]) {
       await page.setViewportSize(viewport);
-      const svg = page.locator('svg[aria-label="Live Tournament Public Page QR Code"]');
+      const svg = page.locator('svg[aria-label="Live Tournament Phone View QR Code"]');
       await expect.poll(() => svg.evaluate(el => {
         const r = el.getBoundingClientRect(), modules = (el as SVGSVGElement).viewBox.baseVal.width;
         const canvas = document.querySelector('[data-tv-stage-canvas]')!.getBoundingClientRect();
@@ -837,7 +838,7 @@ for (const dpr of [1, 2]) {
     }
     for (const rotation of [90, 270]) {
       await page.goto(`${origin}/commander/tournaments/${id}/clock-display?venue_id=${TV_VENUE_ID}&rotation=${rotation}&orientation=portrait`);
-      const svg = page.locator('svg[aria-label="Live Tournament Public Page QR Code"]');
+      const svg = page.locator('svg[aria-label="Live Tournament Phone View QR Code"]');
       await expect.poll(() => svg.evaluate((el, expectedRotation) => {
         const r=el.getBoundingClientRect(), modules=(el as SVGSVGElement).viewBox.baseVal.width;
         return document.querySelector('[data-tv-stage-canvas]')?.getAttribute('data-tv-stage-rotation') === String(expectedRotation) && r.width*devicePixelRatio/modules >= 2.99 && Math.abs(r.left*devicePixelRatio-Math.round(r.left*devicePixelRatio)) < .02 && Math.abs(r.top*devicePixelRatio-Math.round(r.top*devicePixelRatio)) < .02;

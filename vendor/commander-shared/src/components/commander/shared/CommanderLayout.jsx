@@ -9,6 +9,7 @@
  *   title       - page title for <Head> tag
  *   children    - page content
  *   renderGlobalHeader - optional renderer receiving { profileAvatar, onOpenMenu }
+ *   renderAccountMenu  - optional personal account menu actions receiving { role, closeMenu }
  */
 import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
@@ -26,7 +27,10 @@ import { canRoleAccessRoute, sensitiveRootFor } from '../../../lib/commander/rol
 import { resolveRouteGate, isPublicDocOrSetupRoute, SECURITY_GATE_STORAGE_KEY, SUBSCRIPTION_UPDATED_EVENT } from '../../../lib/commander/routeGate';
 import { pinGateOutcome } from '../../../lib/commander/pinGateResponse';
 import useClubBranding from '../../../lib/commander/useClubBranding';
-import { supabase } from '../../../lib/supabase';
+// The Supabase browser client (supabase-js + GoTrue + Realtime, ~50 kB gzip) is
+// only needed for the header photo and Sign Out, so it loads after the page has
+// painted instead of riding on every staff screen's first load (2026-12-14).
+const loadSupabase = () => import('../../../lib/supabase').then((m) => m.supabase);
 import { useHeaderPortrait } from '../../../lib/commander/headerPortrait';
 import CommanderEffectsProvider from './CommanderEffectsProvider';
 import PushNotificationProvider from './PushNotificationProvider';
@@ -111,7 +115,7 @@ function shouldOfferClubPageReminder({ role, pathname, lastDismissed, now }) {
 }
 // club-page-reminder:end
 
-export default function CommanderLayout({ children, title, renderGlobalHeader }) {
+export default function CommanderLayout({ children, title, renderGlobalHeader, renderAccountMenu }) {
   // ── Cross-tab EventBus bridge ──
   useBusBridge();
   const router = useRouter();
@@ -148,7 +152,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
   const [staff, setStaff] = useState(null);
   // Same profile row and rule as the hub header (2026-11-27) - see
   // lib/commander/headerPortrait.js for why the storage guesses were wrong.
-  const profileAvatar = useHeaderPortrait(supabase);
+  const profileAvatar = useHeaderPortrait(loadSupabase);
 
   const [showClubPagePopup, setShowClubPagePopup] = useState(false);
   const [clubPageId, setClubPageId] = useState(null); // Set when venue has an existing club page
@@ -631,7 +635,8 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
     } catch { /* best effort — the local clear below still runs */ }
 
     try {
-      const { error } = (await supabase.auth.signOut()) || {};
+      const supabase = await loadSupabase().catch(() => null);
+      const { error } = (await supabase?.auth?.signOut()) || {};
       if (error) console.warn('[CommanderLayout] signOut reported:', error?.message || error);
     } catch (e) {
       console.warn('[CommanderLayout] signOut threw:', e?.message || e);
@@ -1555,6 +1560,10 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
                     )}
                   </button>
                 );
+              })}
+              {staff?.role && typeof renderAccountMenu === 'function' && renderAccountMenu({
+                role: staff.role,
+                closeMenu: () => setMenuOpen(false),
               })}
               <div className="cmd-menu-divider" />
               <button type="button" className="cmd-menu-item" onClick={toggleEssentialsOnly}>

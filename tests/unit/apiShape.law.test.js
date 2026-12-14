@@ -110,6 +110,20 @@ describe('staff pages read API answers through apiShape', () => {
 });
 
 describe('CI opens every page against bad answers', () => {
+  it('allows the full browser suite and mandatory resilience sweep to finish within a bounded job budget', () => {
+    const ci = read('.github/workflows/ci.yml');
+    const browser = ci.slice(ci.indexOf('\n  browser:'), ci.indexOf('\n  device:'));
+    const timeout = Number(browser.match(/^    timeout-minutes: (\d+)$/m)?.[1]);
+    // Run 49338523923: 13.6 minutes for Playwright, then canceled during
+    // resilience at 15 minutes; successful equivalent resilience sweeps took
+    // about 80 seconds. Leave headroom for startup and runner variation.
+    expect(timeout).toBeGreaterThanOrEqual(20);
+    expect(timeout).toBeLessThanOrEqual(30);
+    expect(browser).toMatch(/shard: \[1, 2, 3, 4, 5, 6\]/);
+    expect(ci).toMatch(/needs: \[verify, postgres, browser, device\]/);
+    expect(ci).toContain('select(.value.result != "success")');
+  });
+
   it('the browser shards the required build check waits on run the resilience check on the shared verified build', () => {
     const ci = read('.github/workflows/ci.yml');
     const verify = ci.slice(ci.indexOf('\n  verify:'), ci.indexOf('\n  postgres:'));

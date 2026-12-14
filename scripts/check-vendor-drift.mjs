@@ -342,6 +342,63 @@ if (linkage.skipped) {
   console.log('[vendor-drift] CHECK C ok — vendor package is symlinked, not copied.');
 }
 
+// ── CHECK D: a shared file copied into src/ instead of re-exported ──────────
+// 2026-12-14: Wave 3 replaced the CreateTournamentModal and tournamentAnalytics
+// shims with full copies of the shared files. Nothing failed: CHECK B simply
+// treated them as overrides. A src/ twin of a vendor file must be a pure
+// re-export shim unless it is listed in scripts/ci/vendor-local-overrides.json.
+
+function walkModules(dir) {
+  const out = [];
+  if (!existsSync(dir)) return out;
+  for (const ent of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, ent.name);
+    if (ent.isDirectory()) {
+      if (ent.name === 'node_modules' || ent.name === '.next') continue;
+      out.push(...walkModules(p));
+    } else if (ent.isFile() && /\.(js|jsx|mjs)$/.test(ent.name)) {
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+function checkUnlistedCopies(root = ROOT) {
+  const listPath = join(root, 'scripts/ci/vendor-local-overrides.json');
+  const allowed = new Set(existsSync(listPath) ? JSON.parse(readFileSync(listPath, 'utf8')).overrides || [] : []);
+  const unlisted = [];
+  const stale = [];
+  const vendorSrc = join(root, VENDOR_SRC);
+  for (const vfile of walkModules(vendorSrc)) {
+    const rel = relative(vendorSrc, vfile).split(sep).join('/');
+    const srcTwin = `src/${rel}`;
+    const abs = join(root, srcTwin);
+    if (!existsSync(abs)) continue;
+    const shim = isPureShim(readFileSync(abs, 'utf8'));
+    if (!shim && !allowed.has(srcTwin)) unlisted.push(srcTwin);
+    if (shim && allowed.has(srcTwin)) stale.push(srcTwin);
+  }
+  return { unlisted, stale };
+}
+
+const copies = checkUnlistedCopies();
+if (copies.unlisted.length || copies.stale.length) {
+  failed = true;
+  console.error('');
+  if (copies.unlisted.length) {
+    console.error('[vendor-drift] Shared file copied into src/ instead of re-exported:');
+    for (const f of copies.unlisted) console.error(`    ${f}`);
+    console.error('  Make it a one-line re-export of @smarter-poker/commander-shared, or, if it must differ,');
+    console.error('  add it to scripts/ci/vendor-local-overrides.json with the reason in its header.');
+  }
+  if (copies.stale.length) {
+    console.error('[vendor-drift] Listed as a local override but now a shim (remove from vendor-local-overrides.json):');
+    for (const f of copies.stale) console.error(`    ${f}`);
+  }
+} else {
+  console.log('[vendor-drift] CHECK D ok — every src/ twin of a shared file is a shim or a listed override.');
+}
+
 if (failed) {
   console.error('');
   console.error('[vendor-drift] FAILED. See above. This class of drift ships green and breaks in prod.');

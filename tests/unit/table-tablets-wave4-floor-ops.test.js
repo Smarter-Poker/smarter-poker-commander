@@ -902,6 +902,7 @@ describe('2. pages/api/dealer/tablet-data.js (Wave 4 Feeds & VIEW_PUBLIC PII Str
       prize_amount: 500,
     });
     expect(d.tablet_ops).toEqual({
+      table_background: 'black-diamond',
       default_tablet_language: 'es',
       idle_tablet_dim_minutes: 20,
       allow_freeroll_tablet_walkup_reg: true,
@@ -1008,6 +1009,7 @@ describe('2. pages/api/dealer/tablet-data.js (Wave 4 Feeds & VIEW_PUBLIC PII Str
 
     // Helper defaults check
     expect(normalizeTabletOps(null)).toEqual({
+      table_background: 'black-diamond',
       default_tablet_language: 'en',
       idle_tablet_dim_minutes: 15,
       allow_freeroll_tablet_walkup_reg: false,
@@ -1458,6 +1460,8 @@ describe('6. SettingsTabletOpsPanel & pages/commander/settings.js', () => {
       default_tablet_language: 'en',
     });
 
+    expect(normalizeTabletOps({ tablet_ops: { table_background: '../bad' } }).table_background).toBe('black-diamond');
+    expect(normalizeTabletOps({ tablet_ops: { table_background: 'emerald' } }).table_background).toBe('emerald');
     // End-to-end PUT /api/settings preserves sibling keys in desk_customization!
     const db = seedRoom();
     const putRes = await call(settingsApiHandler, {
@@ -1487,5 +1491,63 @@ describe('6. SettingsTabletOpsPanel & pages/commander/settings.js', () => {
     expect(storedDesk.headerColor).toBe('#0A1829');
     expect(storedDesk.gameTypes).toEqual(['1/3 NLH']);
     expect(storedDesk.tc_config.device_credential_version).toBe(2);
+    for (const [value, status] of [['../bad', 400], ['emerald', 200]]) {
+      const saved = await call(settingsApiHandler, {
+        method: 'PUT', headers: await staffHeader(MGR_A),
+        body: { desk_customization: { tablet_ops: { table_background: value } } },
+      });
+      expect(saved.statusCode).toBe(status);
+    }
+    expect(db.tables.commander_venue_settings[0].desk_customization.tablet_ops)
+      .toEqual({ ...storedDesk.tablet_ops, table_background: 'emerald' });
+  });
+});
+
+describe('Club tablet preference write isolation', () => {
+  const put = async (ops, venue = VENUE_A, staff = MGR_A) => call(settingsApiHandler, {
+    method: 'PUT', headers: await staffHeader(staff), query: { venue_id: String(venue) },
+    body: { desk_customization: { tablet_ops: ops } },
+  });
+
+  it('prevents a stale tab from applying artwork to a different signed-in club', async () => {
+    const db = seedRoom();
+    expect((await put({table_background: 'emerald'}, VENUE_B)).statusCode).toBe(409);
+    expect(db.tables.commander_venue_settings[0].desk_customization.tablet_ops.table_background).toBeUndefined();
+    expect((await put({table_background: 'emerald'}, VENUE_A, DEALER_A)).statusCode).toBe(403);
+    expect((await put({idle_tablet_dim_minutes: [12]})).statusCode).toBe(400);
+  });
+
+  it('a single background change preserves a racing language preference and reaches the paired tablet', async () => {
+    const db = seedRoom();
+    const rpc = db.rpcHandlers.fn_commander_desk_patch;
+    db.rpcHandlers.fn_commander_desk_patch = (args) => {
+      if (args.p_path[0] === 'tablet_ops') {
+        deskPatch(db, {p_venue_id: VENUE_A, p_path: ['tablet_ops','default_tablet_language'], p_value: 'en'});
+      }
+      return rpc(args);
+    };
+    const res = await put({table_background: 'emerald'});
+    expect(res.statusCode).toBe(200);
+    expect(db.tables.commander_venue_settings[0].desk_customization.tablet_ops)
+      .toMatchObject({table_background: 'emerald', default_tablet_language: 'en'});
+    const read = await call(tabletDataHandler, {method: 'GET', headers: await staffHeader(MGR_A), query: {table: '1', venue_id: String(VENUE_A)}});
+    expect(read.statusCode).toBe(200);
+    expect(read.body.data.tablet_ops).toMatchObject({table_background: 'emerald', default_tablet_language: 'en'});
+  });
+
+  it('a multi-setting save reports a conflict instead of overwriting a competing artwork choice', async () => {
+    const db = seedRoom();
+    const rpc = db.rpcHandlers.fn_commander_desk_patch;
+    db.rpcHandlers.fn_commander_desk_patch = (args) => {
+      if (args.p_path[0] === 'tablet_ops') {
+        const row = db.tables.commander_venue_settings[0];
+        row.desk_customization.tablet_ops.table_background = 'sapphire';
+        row.updated_at = new Date(Date.now() + 1500).toISOString();
+      }
+      return rpc(args);
+    };
+    expect((await put({idle_tablet_dim_minutes: 40, default_tablet_language: 'en'})).statusCode).toBe(409);
+    expect(db.tables.commander_venue_settings[0].desk_customization.tablet_ops)
+      .toMatchObject({table_background: 'sapphire', default_tablet_language: 'es', idle_tablet_dim_minutes: 20});
   });
 });

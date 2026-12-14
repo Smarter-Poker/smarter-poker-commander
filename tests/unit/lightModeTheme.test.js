@@ -148,7 +148,9 @@ describe('Wiring, zero-FOUC boot, print isolation, and dual-drawer parity', () =
     // Keep exact parity with vendored buildThemeBootScript() for all shared boot logic beyond the
     // Commander-local /tv, /commander/tv, and /commander/pass/ route classifications.
     const sharedBoot = buildThemeBootScript();
-    const tailMarker = 'var kiosk=p==="/commander/kiosk";';
+    const tailMarker = 'var kiosk=';
+    expect(sharedBoot.indexOf(tailMarker)).toBeGreaterThan(0);
+    expect(staticBoot).toContain('var kiosk=p==="/commander/kiosk"||p==="/commander/desk-display";');
     expect(staticBoot.slice(staticBoot.indexOf(tailMarker))).toBe(sharedBoot.slice(sharedBoot.indexOf(tailMarker)));
     expect(staticBoot).toContain('dataset.sdTheme');
     expect(classifyThemeRoute('/commander/verify-receipt')).toBe('public');

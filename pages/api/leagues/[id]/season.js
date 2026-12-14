@@ -32,6 +32,7 @@ import {
   parseLeagueConfig,
   sanitizeScoringSystemInput,
   resolvePlayerAlias,
+  rulesWithSeasonState,
   EVENT_MULTIPLIERS,
 } from '../../../../src/lib/commander/leagueConfig';
 import {
@@ -42,6 +43,8 @@ import {
   sortStandingsByTiebreakers,
   readLeagueScoringInputs,
   seasonWindowIso,
+  readMemberKeys,
+  seasonTournamentIds,
 } from '../../../../src/lib/commander/leagueStandings';
 import { loadLeagueBoard, attendanceInsights } from '../../../../src/lib/commander/leagueBoard';
 import {
@@ -53,6 +56,7 @@ import {
   cleanText,
   staffName,
   staffUuid,
+  leagueHomeVenue,
   LEAGUE_MANAGER_ROLES,
   LEAGUE_SUPERVISOR_ROLES,
 } from '../../../../src/lib/commander/leagueOps';
@@ -61,8 +65,9 @@ import { isReportable } from '../../../../src/lib/commander/w2gRules';
 import { businessDateKey } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { snakeSeatOrder } from '../../../../src/lib/commander/leagueSeeding';
-import { collusionSignals, nextAlternate, disputesFromAudit } from '../../../../src/lib/commander/leagueIntegrity';
+import { collusionSignals, nextAlternate, disputesFromAudit, finalizationState, payoutPlan } from '../../../../src/lib/commander/leagueIntegrity';
 import { entryIdentity } from '../../../../src/lib/commander/playerIdentity';
+import { templateRules } from '../templates';
 import { normalizeCashTxPaymentMethod } from '../../../../src/lib/commander/paymentMethods';
 
 let _supabase = null;
@@ -200,6 +205,7 @@ async function handleView(req, res, league, staff) {
 
   if (view === 'payouts') {
     const board = await loadLeagueBoard(sb, league, { sync: false });
+    const plan = payoutPlan(board);
     const { data: paid, error } = await sb.from('commander_league_audit_log')
       .select('id, payload, created_at, actor_name')
       .eq('league_id', league.id)
@@ -213,10 +219,24 @@ async function handleView(req, res, league, staff) {
       data: {
         pool: board.summary.prize_pool,
         accrued: board.summary.accrued_prize_pool,
-        ladder: board.payout_ladder.map(r => ({ ...r, paid: paidByPlace.get(r.place) || null })),
+        // The same plan the cage pays from: after finalization these are the
+        // reviewed names and amounts, not today's live board.
+        ladder: plan.map(r => ({ ...r, paid: paidByPlace.get(r.place) || null })),
+        finalized: Boolean(board.finalization.finalized),
         season_completed: ['completed', 'closed'].includes(String(league.status)),
       },
     });
+  }
+
+  if (view === 'revenue') {
+    return res.status(200).json({ success: true, data: await revenueView(sb, league) });
+  }
+  if (view === 'checklist') {
+    return res.status(200).json({ success: true, data: await checklistView(sb, league) });
+  }
+  if (view === 'payout_export') {
+    if (!requireRole(res, staff, LEAGUE_MANAGER_ROLES, 'Exporting Season Payouts')) return;
+    return res.status(200).json({ success: true, data: await payoutExportView(sb, league) });
   }
 
   if (view === 'integrity') {
@@ -313,10 +333,37 @@ async function handleAction(req, res, league, staff) {
     restore_week: actRestoreWeek,
     move_player: actMovePlayer,
     championship_no_show: actNoShow,
+    start_next_season: actNextSeason,
+    collect_dues_bulk: actCollectDuesBulk,
+    recap_shared: actRecapShared,
   };
   const fn = handlers[action];
   if (!fn) return sendError(res, 400, 'VALIDATION_ERROR', 'Unknown League Action');
+  if (STANDINGS_CHANGING_ACTIONS.includes(action) && await standingsArePublished(league)) {
+    return sendError(res, 409, 'STANDINGS_FINALIZED', 'The Final Standings Are Published For Review. Reopen Them First To Change Points Or Players');
+  }
   return fn(req, res, league, staff, body, action);
+}
+
+/**
+ * Actions that move points, players or events on the board. Once the final
+ * standings are published for review they are refused until a manager
+ * reopens them (with a reason), so what players reviewed is what is paid.
+ */
+export const STANDINGS_CHANGING_ACTIONS = Object.freeze([
+  'adjust', 'void_adjustment', 'import_standings', 'merge_players', 'undo_merge',
+  'event_override', 'enroll', 'unenroll', 'cancel_week', 'restore_week', 'move_player',
+]);
+
+async function standingsArePublished(league) {
+  const { data, error } = await getSupabase().from('commander_league_audit_log')
+    .select('id, action, payload, created_at')
+    .eq('league_id', league.id)
+    .in('action', ['standings_finalized', 'standings_reopened'])
+    .order('created_at', { ascending: false })
+    .limit(50);
+  if (error) throw error;
+  return finalizationState(data || []).finalized;
 }
 
 async function rebuildAndReply(res, league, payload = {}) {
@@ -350,7 +397,7 @@ async function actAdjust(req, res, league, staff, body) {
   const kind = ['bonus', 'penalty', 'correction'].includes(body.adjustment_type) ? body.adjustment_type : (points > 0 ? 'bonus' : 'penalty');
   const row = {
     league_id: league.id,
-    venue_id: Number(staff.venue_id ?? league.venue_id) || 0,
+    venue_id: leagueHomeVenue(league, staff),
     ...p,
     adjustment_type: kind,
     points_delta: points,
@@ -431,7 +478,7 @@ async function actImport(req, res, league, staff, body) {
     const key = typeof r?.player_key === 'string' && KEY_RE.test(r.player_key) ? r.player_key : nameKey(name);
     clean.push({
       league_id: league.id,
-      venue_id: Number(staff.venue_id ?? league.venue_id) || 0,
+      venue_id: leagueHomeVenue(league, staff),
       player_key: resolvePlayerAlias(key, cfg.player_aliases),
       player_id: key.startsWith('p:') ? key.slice(2) : null,
       member_id: key.startsWith('m:') ? key.slice(2) : null,
@@ -506,7 +553,10 @@ async function actMerge(req, res, league, staff, body) {
   if (adjErr) throw adjErr;
   const { rows: mems } = await readAllPages(() => sb.from('commander_league_memberships')
     .select('id, player_key, dues_paid, dues_amount, team_name').eq('league_id', league.id).in('player_key', [to, ...fromKeys]), { maxRows: 1000 });
-  const keptMember = mems.find(m => m.player_key === to);
+  // The first duplicate becomes the kept roster row when the kept player has
+  // none; every further duplicate is folded into it (never left enrolled
+  // under its old key).
+  let keptMember = mems.find(m => m.player_key === to) || null;
   const memberChanges = mems.filter(m => m.player_key !== to).map(m => ({ id: m.id, player_key: m.player_key }));
   for (const m of mems.filter(m => m.player_key !== to)) {
     if (keptMember) {
@@ -523,7 +573,7 @@ async function actMerge(req, res, league, staff, body) {
     } else {
       const { error } = await sb.from('commander_league_memberships').update({ player_key: to, updated_at: new Date().toISOString() }).eq('id', m.id);
       if (error) throw error;
-      break;
+      keptMember = { ...m, player_key: to };
     }
   }
   const { error: stErr } = await sb.from('commander_league_standings').delete().eq('league_id', league.id).in('player_key', fromKeys);
@@ -571,8 +621,28 @@ async function actEventOverride(req, res, league, staff, body) {
   return rebuildAndReply(res, league, { tournament_id: tid, ...after });
 }
 
+async function memberFromCode(staff, code) {
+  const c = String(code || '').trim().slice(0, 120);
+  if (!c) return null;
+  const venueId = Number(staff.venue_id);
+  const sb = getSupabase();
+  for (const col of ['qr_code', 'member_number']) {
+    const { data, error } = await sb.from('commander_members')
+      .select('id, user_id, first_name, last_name').eq('venue_id', venueId).eq(col, c).limit(1);
+    if (error) throw error;
+    if (data && data[0]) return data[0];
+  }
+  return null;
+}
+
 async function actEnroll(req, res, league, staff, body) {
   if (!requireRole(res, staff, LEAGUE_SUPERVISOR_ROLES, 'Enrolling Players')) return;
+  if (body.member_code) {
+    // Scan a member card (QR) or type the member number at the desk.
+    const m = await memberFromCode(staff, body.member_code);
+    if (!m) return sendError(res, 404, 'MEMBER_NOT_FOUND', 'No Member With That Card Or Number At This Room');
+    body = { ...body, player_key: m.user_id ? `p:${m.user_id}` : `m:${m.id}`, player_id: m.user_id || undefined, member_id: m.id, player_name: [m.first_name, m.last_name].filter(Boolean).join(' ') };
+  }
   const p = playerFromBody(body);
   if (!p) return sendError(res, 400, 'VALIDATION_ERROR', 'Player Required');
   const cfg = parseLeagueConfig(league.scoring_system);
@@ -582,7 +652,7 @@ async function actEnroll(req, res, league, staff, body) {
     if (full) return sendError(res, 409, 'TEAM_FULL', `${team} Already Has ${cfg.team_max_size} Players`);
   }
   const { error } = await getSupabase().from('commander_league_memberships').upsert({
-    league_id: league.id, venue_id: Number(staff.venue_id ?? league.venue_id) || 0,
+    league_id: league.id, venue_id: leagueHomeVenue(league, staff),
     ...p, enrolled: true, ...(team ? { team_name: team } : {}), updated_at: new Date().toISOString(),
   }, { onConflict: 'league_id,player_key' });
   if (error) throw error;
@@ -628,7 +698,7 @@ async function actSetTeam(req, res, league, staff, body) {
     return sendError(res, 409, 'TEAM_FULL', `${team} Already Has ${cfg.team_max_size} Players`);
   }
   const { error } = await getSupabase().from('commander_league_memberships').upsert({
-    league_id: league.id, venue_id: Number(staff.venue_id ?? league.venue_id) || 0,
+    league_id: league.id, venue_id: leagueHomeVenue(league, staff),
     ...p, team_name: team, enrolled: true, updated_at: new Date().toISOString(),
   }, { onConflict: 'league_id,player_key' });
   if (error) throw error;
@@ -657,15 +727,21 @@ async function actLock(req, res, league, staff, body, action) {
  * memory, and say who moves. Nothing is written.
  */
 async function actPreview(req, res, league, staff, body) {
-  const proposed = sanitizeScoringSystemInput(body.scoring_system);
+  // The preview scores exactly what saving would score: the proposed rules
+  // with this league's merges and moves, its roster (opt-in and paid
+  // leagues score members only) and every season event, not only the ones
+  // already scored.
+  const proposed = rulesWithSeasonState(body.scoring_system, league.scoring_system);
   const sb = getSupabase();
   const current = await readLeagueScoringInputs(sb, league);
   const currentRanked = sortStandingsByTiebreakers(standingsFromResults(current.rows, current.cfg, { adjustments: current.adjustments }), current.cfg.tiebreakers);
-  const tIds = [...new Set(current.rows.map(r => r.tournament_id))];
+  const season = await seasonTournamentIds(sb, league);
+  const tIds = [...new Set([...current.rows.map(r => r.tournament_id), ...season.ids])];
   const nextCfg = parseLeagueConfig(proposed);
   const nextLeague = { ...league, scoring_system: proposed };
+  const nextMembers = await readMemberKeys(sb, nextLeague, nextCfg);
   const newRows = [];
-  const { timeZone, rolloverHour } = await fetchVenueBusinessContext(sb, league.venue_id);
+  const { timeZone, rolloverHour } = await fetchVenueBusinessContext(sb, leagueHomeVenue(league, staff));
   for (const tid of tIds) {
     const { data: t, error } = await sb.from('commander_tournaments')
       .select('id, venue_id, status, scheduled_start, actual_start, ended_at, buyin_amount, tournament_type, variant, name, settings')
@@ -678,7 +754,7 @@ async function actPreview(req, res, league, staff, body) {
     const { data: ov, error: ovErr } = await sb.from('commander_league_event_overrides').select('excluded, points_multiplier').eq('league_id', league.id).eq('tournament_id', tid).maybeSingle();
     if (ovErr) throw ovErr;
     const dateKey = businessDateKey(new Date(t.scheduled_start || t.actual_start || t.ended_at || Date.now()), timeZone, rolloverHour);
-    const scored = scoreEventForLeague({ league: nextLeague, cfg: nextCfg, tournament: t, entries, memberKeys: null, override: ov, dateKey });
+    const scored = scoreEventForLeague({ league: nextLeague, cfg: nextCfg, tournament: t, entries, memberKeys: nextMembers, override: ov, dateKey });
     if (scored) newRows.push(...scored);
   }
   const nextRanked = sortStandingsByTiebreakers(standingsFromResults(newRows, nextCfg, { adjustments: current.adjustments }), nextCfg.tiebreakers);
@@ -691,6 +767,7 @@ async function actPreview(req, res, league, staff, body) {
     success: true,
     data: {
       events_rescored: tIds.length,
+      events_scored_after: new Set(newRows.map(r => r.tournament_id)).size,
       players_changed: changes.length,
       leader_before: currentRanked[0]?.player_name || null,
       leader_after: nextRanked[0]?.player_name || null,
@@ -792,19 +869,31 @@ async function actArchive(req, res, league, staff) {
   if (prior && prior.length) return sendError(res, 409, 'ALREADY_ARCHIVED', 'This Season Is Already In The Hall Of Fame');
   const board = await loadLeagueBoard(sb, league, { sync: true });
   if (!board.standings.length) return sendError(res, 409, 'NO_STANDINGS', 'There Are No Standings To Archive');
-  const champ = board.standings[0];
-  const prizeFor = (place) => board.payout_ladder.find(p => p.place === place)?.amount || 0;
+  // The Hall of Fame records the standings players reviewed, so the champion
+  // it names is the champion the cage pays.
+  if (!board.finalization.finalized || !Array.isArray(board.finalization.snapshot) || !board.finalization.snapshot.length) {
+    return sendError(res, 409, 'NOT_FINALIZED', 'Publish The Final Standings Before Archiving The Season');
+  }
+  const finalRows = board.finalization.snapshot;
+  const liveByKey = new Map(board.standings.map(s => [s.player_key, s]));
+  const plan = payoutPlan(board);
+  const champ = finalRows[0];
+  const prizeFor = (place) => plan.find(p => p.place === place)?.amount || 0;
   const snapshot = {
     league_name: league.name,
     season: league.season || '',
     season_start: league.season_start,
     season_end: league.season_end,
     champion: { player_key: champ.player_key, player_name: champ.player_name, points: champ.points, prize: prizeFor(1) },
-    podium: board.standings.slice(0, 3).map(s => ({ rank: s.rank, player_key: s.player_key, player_name: s.player_name, points: s.points, prize: prizeFor(s.rank) })),
-    standings: board.standings.map(s => ({ rank: s.rank, player_key: s.player_key, player_name: s.player_name, points: s.points, events_played: s.events_played, wins: s.wins, cashes: s.cashes, knockouts: s.knockouts })),
-    payouts: board.payout_ladder,
+    podium: finalRows.slice(0, 3).map(s => ({ rank: s.rank, player_key: s.player_key, player_name: s.player_name, points: s.points, prize: prizeFor(Number(s.rank)) })),
+    standings: finalRows.map(s => {
+      const live = liveByKey.get(s.player_key) || {};
+      return { rank: s.rank, player_key: s.player_key, player_name: s.player_name, points: s.points, events_played: live.events_played ?? null, wins: live.wins ?? null, cashes: live.cashes ?? null, knockouts: live.knockouts ?? null };
+    }),
+    payouts: plan,
     summary: board.summary,
     awards: board.secondary_awards,
+    practice: Boolean(board.config.practice),
   };
   await writeLeagueAudit(sb, league, staff, 'season_archived', `Season archived: ${champ.player_name} champion with ${champ.points} pts`, snapshot);
   if (!['completed', 'closed'].includes(String(league.status))) {
@@ -815,19 +904,21 @@ async function actArchive(req, res, league, staff) {
 }
 
 /** Season dues at the cage: a ledger row, a receipt reference and a paid badge. */
-async function actCollectDues(req, res, league, staff, body) {
-  if (!requireRole(res, staff, ['owner', 'manager', 'admin', 'dualrate', 'floor', 'cashier', 'td'], 'Collecting League Dues')) return;
+const DUES_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor', 'cashier', 'td'];
+
+/** One player's dues at the cage. Returns { ok, receipt } or { ok: false, status, code, message }. */
+async function collectDuesFor(league, staff, body) {
   const p = playerFromBody(body);
-  if (!p) return sendError(res, 400, 'VALIDATION_ERROR', 'Player Required');
+  if (!p) return { ok: false, status: 400, code: 'VALIDATION_ERROR', message: 'Player Required' };
   const cfg = parseLeagueConfig(league.scoring_system);
   const amount = moneyOr(body.amount ?? cfg.season_dues, 0);
-  if (!(amount > 0) || amount > 100000) return sendError(res, 400, 'VALIDATION_ERROR', 'Enter The Dues Amount');
+  if (!(amount > 0) || amount > 100000) return { ok: false, status: 400, code: 'VALIDATION_ERROR', message: 'Enter The Dues Amount' };
   const method = normalizeCashTxPaymentMethod(body.payment_method);
   const sb = getSupabase();
   const { data: mem, error: mErr } = await sb.from('commander_league_memberships').select('id, dues_paid').eq('league_id', league.id).eq('player_key', p.player_key).maybeSingle();
   if (mErr) throw mErr;
-  if (mem?.dues_paid) return sendError(res, 409, 'DUES_PAID', 'Dues Are Already Paid For This Player');
-  const venueId = Number(staff.venue_id ?? league.venue_id);
+  if (mem?.dues_paid) return { ok: false, status: 409, code: 'DUES_PAID', message: 'Dues Are Already Paid For This Player' };
+  const venueId = leagueHomeVenue(league, staff);
   const { data: tx, error: txErr } = await sb.from('commander_cash_transactions').insert({
     venue_id: venueId,
     player_name: p.player_name || 'League Member',
@@ -838,36 +929,76 @@ async function actCollectDues(req, res, league, staff, body) {
     notes: `League dues: ${league.name}${league.season ? ` (${league.season})` : ''}`.slice(0, 500),
     idempotency_key: `league-dues:${league.id}:${p.player_key}`.slice(0, 200),
   }).select('id, created_at').maybeSingle();
-  if (txErr && String(txErr.code) === '23505') return sendError(res, 409, 'DUES_PAID', 'Dues Were Already Recorded At The Cage For This Player');
-  if (txErr) throw txErr;
+  let cageTx = tx;
+  let recovered = false;
+  if (txErr && String(txErr.code) === '23505') {
+    // The cage already holds these dues but the roster was never marked paid
+    // (checked above): an earlier attempt stopped part way. Finish it against
+    // the existing cage row, never take the money a second time.
+    const { data: prior, error: priorErr } = await sb.from('commander_cash_transactions').select('id, created_at, amount')
+      .eq('idempotency_key', `league-dues:${league.id}:${p.player_key}`.slice(0, 200)).limit(1);
+    if (priorErr) throw priorErr;
+    if (!prior || !prior.length) return { ok: false, status: 409, code: 'DUES_PAID', message: 'Dues Were Already Recorded At The Cage For This Player' };
+    cageTx = prior[0];
+    recovered = true;
+  } else if (txErr) {
+    throw txErr;
+  }
   const { error: upErr } = await sb.from('commander_league_memberships').upsert({
     league_id: league.id, venue_id: venueId, ...p, enrolled: true,
-    dues_paid: true, dues_amount: amount, dues_paid_at: new Date().toISOString(),
-    dues_receipt_ref: tx?.id || null, updated_at: new Date().toISOString(),
+    dues_paid: true, dues_amount: recovered ? Number(cageTx.amount) || amount : amount, dues_paid_at: new Date().toISOString(),
+    dues_receipt_ref: cageTx?.id || null, updated_at: new Date().toISOString(),
   }, { onConflict: 'league_id,player_key' });
   if (upErr) throw upErr;
-  await writeLeagueAudit(sb, league, staff, 'dues_collected', `Season dues $${amount.toFixed(2)} collected from ${p.player_name || p.player_key} (${method})`, { player_key: p.player_key, amount, payment_method: method, cash_transaction_id: tx?.id || null });
-  if (cfg.enrollment_mode === 'paid_only') {
+  await writeLeagueAudit(sb, league, staff, 'dues_collected', `Season dues $${amount.toFixed(2)} collected from ${p.player_name || p.player_key} (${method})`, { player_key: p.player_key, amount, payment_method: method, cash_transaction_id: cageTx?.id || null, recovered });
+  return {
+    ok: true,
+    receipt: {
+        transaction_id: cageTx?.id || null,
+        at: cageTx?.created_at || new Date().toISOString(),
+        league: league.name,
+        season: league.season || '',
+        player_name: p.player_name || 'League Member',
+        amount,
+      payment_method: method,
+      staff: staffName(staff),
+    },
+  };
+}
+
+async function refreshAfterDues(league) {
+  const sb = getSupabase();
+  if (parseLeagueConfig(league.scoring_system).enrollment_mode === 'paid_only') {
     const { syncLeagueWithFinishedEvents } = await import('../../../../src/lib/commander/leagueStandings');
     await syncLeagueWithFinishedEvents(sb, league, { forceRecompute: true });
   } else {
     await rebuildLeagueStandings(sb, league);
   }
-  return res.status(200).json({
-    success: true,
-    data: {
-      receipt: {
-        transaction_id: tx?.id || null,
-        at: tx?.created_at || new Date().toISOString(),
-        league: league.name,
-        season: league.season || '',
-        player_name: p.player_name || 'League Member',
-        amount,
-        payment_method: method,
-        staff: staffName(staff),
-      },
-    },
-  });
+}
+
+async function actCollectDues(req, res, league, staff, body) {
+  if (!requireRole(res, staff, DUES_ROLES, 'Collecting League Dues')) return;
+  if (parseLeagueConfig(league.scoring_system).practice) return sendError(res, 409, 'PRACTICE_LEAGUE', 'A Practice League Takes No Dues');
+  const r = await collectDuesFor(league, staff, body);
+  if (!r.ok) return sendError(res, r.status, r.code, r.message);
+  await refreshAfterDues(league);
+  return res.status(200).json({ success: true, data: { receipt: r.receipt } });
+}
+
+/** Dues for a whole table or a list at once; each player is its own cage row and receipt. */
+async function actCollectDuesBulk(req, res, league, staff, body) {
+  if (!requireRole(res, staff, DUES_ROLES, 'Collecting League Dues')) return;
+  if (parseLeagueConfig(league.scoring_system).practice) return sendError(res, 409, 'PRACTICE_LEAGUE', 'A Practice League Takes No Dues');
+  const players = (Array.isArray(body.players) ? body.players : []).slice(0, 60);
+  if (!players.length) return sendError(res, 400, 'VALIDATION_ERROR', 'Choose The Players Paying Dues');
+  const receipts = [];
+  const skipped = [];
+  for (const pl of players) {
+    const r = await collectDuesFor(league, staff, { ...pl, amount: body.amount, payment_method: body.payment_method });
+    if (r.ok) receipts.push(r.receipt); else skipped.push({ player_name: pl.player_name || pl.player_key, reason: r.message });
+  }
+  if (receipts.length) await refreshAfterDues(league);
+  return res.status(200).json({ success: true, data: { receipts, skipped } });
 }
 
 /**
@@ -877,6 +1008,7 @@ async function actCollectDues(req, res, league, staff, body) {
  */
 async function actPayPlace(req, res, league, staff, body) {
   if (!requireRole(res, staff, LEAGUE_MANAGER_ROLES, 'Paying Season Prizes')) return;
+  if (parseLeagueConfig(league.scoring_system).practice) return sendError(res, 409, 'PRACTICE_LEAGUE', 'A Practice League Pays No Prizes');
   if (!['completed', 'closed'].includes(String(league.status))) return sendError(res, 409, 'SEASON_OPEN', 'Complete The Season Before Paying Season Prizes');
   const place = intOr(body.place, 0, 1, 100);
   if (!place) return sendError(res, 400, 'VALIDATION_ERROR', 'Place Required');
@@ -889,19 +1021,12 @@ async function actPayPlace(req, res, league, staff, body) {
   if (!board.finalization.finalized) return sendError(res, 409, 'NOT_FINALIZED', 'Finalize The Standings First So Players Can Review Them');
   if (board.finalization.window_open) return sendError(res, 409, 'REVIEW_WINDOW_OPEN', `Players Can Review The Final Standings Until ${new Date(board.finalization.review_until).toLocaleString('en-US')}`);
   if (board.finalization.open_disputes > 0) return sendError(res, 409, 'OPEN_DISPUTES', 'Resolve Every Open Dispute Before Paying');
-  // Pay the finalized order, not whatever the live board says today.
-  const snap = board.finalization.snapshot;
-  if (Array.isArray(snap) && snap.length) {
-    const byRank = new Map(snap.map(r => [Number(r.rank), r]));
-    for (const r of board.payout_ladder) {
-      const fr = byRank.get(r.place);
-      r.player_key = fr?.player_key || null;
-      r.player_name = fr?.player_name || null;
-    }
-  }
-  const row = board.payout_ladder.find(r => r.place === place);
+  // Pay exactly what the players reviewed: the one prize plan the payouts
+  // view also shows, so the name on the button is the name the cage pays.
+  const row = payoutPlan(board).find(r => r.place === place);
   if (!row || !row.player_key || !(row.amount > 0)) return sendError(res, 409, 'NOTHING_TO_PAY', 'No Prize Is Owed For That Place');
-  const venueId = Number(staff.venue_id ?? league.venue_id);
+  if (row.withheld) return sendError(res, 409, 'PLAYER_REMOVED', `${row.player_name || 'This Player'} Has Come Off The Board (Self-Excluded, Banned Or Moved). This Prize Is Held For A Manager Decision`);
+  const venueId = leagueHomeVenue(league, staff);
   const ledger = await recordPromoPayout(sb, {
     venueId,
     amount: row.amount,
@@ -912,11 +1037,28 @@ async function actPayPlace(req, res, league, staff, body) {
     paymentMethod: normalizeCashTxPaymentMethod(body.payment_method),
   });
   if (ledger.error) throw ledger.error;
-  if (ledger.duplicate) return sendError(res, 409, 'ALREADY_PAID', `Place ${place} Is Already On The Cage Ledger`);
+  let cashTxId = ledger.row?.id || null;
+  if (ledger.duplicate) {
+    // The cage row exists but this place has no payout record (checked
+    // above), so an earlier attempt stopped part way. Finish it against the
+    // existing cage row instead of refusing forever.
+    const { data: tx, error: txErr } = await sb.from('commander_cash_transactions').select('id')
+      .eq('idempotency_key', `promo-payout:league:${league.id}:place:${place}`).limit(1);
+    if (txErr) throw txErr;
+    cashTxId = tx?.[0]?.id || null;
+  }
   const { timeZone, rolloverHour } = await fetchVenueBusinessContext(sb, venueId);
   const dateKey = businessDateKey(new Date(), timeZone, rolloverHour);
   let taxEventId = null;
+  const taxMarker = `[league-prize:${league.id}:${place}]`;
   if (isReportable('promotion', row.amount, dateKey)) {
+    const pid = row.player_key.startsWith('p:') ? row.player_key.slice(2) : null;
+    const { data: priorTax, error: ptErr } = await sb.from('commander_tax_events').select('id')
+      .eq('venue_id', venueId).like('notes', `${taxMarker}%`).limit(1);
+    if (ptErr) throw ptErr;
+    taxEventId = priorTax?.[0]?.id || null;
+  }
+  if (!taxEventId && isReportable('promotion', row.amount, dateKey)) {
     const pid = row.player_key.startsWith('p:') ? row.player_key.slice(2) : null;
     const { data: te, error: teErr } = await sb.from('commander_tax_events').insert({
       venue_id: venueId,
@@ -929,15 +1071,15 @@ async function actPayPlace(req, res, league, staff, body) {
       withholding_required: false,
       withholding_amount: 0,
       w2g_generated: false,
-      notes: `${pid ? '' : `[Player: ${String(row.player_name || 'Player').replace(/[\[\]\r\n]/g, ' ')}] `}League season prize: ${league.name}, place ${place}. Record the taxpayer ID on the Tax Compliance page.`.slice(0, 500),
+      notes: `${taxMarker} ${pid ? '' : `[Player: ${String(row.player_name || 'Player').replace(/[\[\]\r\n]/g, ' ')}] `}League season prize: ${league.name}, place ${place}. Record the taxpayer ID on the Tax Compliance page.`.slice(0, 500),
     }).select('id').maybeSingle();
     if (teErr) throw teErr;
     taxEventId = te?.id || null;
   }
   await writeLeagueAudit(sb, league, staff, 'season_payout', `Paid place ${place}: $${row.amount.toLocaleString()} to ${row.player_name}${taxEventId ? ' (tax event recorded)' : ''}`, {
-    place, player_key: row.player_key, player_name: row.player_name, amount: row.amount, cash_transaction_id: ledger.row?.id || null, tax_event_id: taxEventId,
+    place, player_key: row.player_key, player_name: row.player_name, amount: row.amount, cash_transaction_id: cashTxId, tax_event_id: taxEventId, recovered: Boolean(ledger.duplicate),
   });
-  return res.status(200).json({ success: true, data: { place, amount: row.amount, player_name: row.player_name, cash_transaction_id: ledger.row?.id || null, tax_event_id: taxEventId } });
+  return res.status(200).json({ success: true, data: { place, amount: row.amount, player_name: row.player_name, cash_transaction_id: cashTxId, tax_event_id: taxEventId } });
 }
 
 
@@ -994,6 +1136,10 @@ async function actFinalize(req, res, league, staff) {
   await writeLeagueAudit(sb, league, staff, 'standings_finalized', `Final standings published for review until ${new Date(reviewUntil).toLocaleString('en-US')}`, {
     review_until: reviewUntil,
     standings: board.standings.map(s => ({ rank: s.rank, player_key: s.player_key, player_name: s.player_name, points: s.points })),
+    // Amounts are frozen with the names: players review what each place
+    // pays, and a later pool or ladder edit cannot change it unseen.
+    payouts: board.payout_ladder.map(r => ({ place: r.place, pct: r.pct, amount: r.amount, player_key: r.player_key, player_name: r.player_name })),
+    prize_pool: board.summary.prize_pool,
     cut_line_tie: board.summary.cut_line_tie,
   });
   return res.status(200).json({ success: true, data: { review_until: reviewUntil } });
@@ -1061,27 +1207,53 @@ async function actMovePlayer(req, res, league, staff, body) {
   if (error) throw error;
   if (!st) return sendError(res, 404, 'NOT_FOUND', 'That Player Has No Standing In This League');
   const carry = body.carry_points === true;
-  if (carry && (Number(st.points) || 0) !== 0) {
+  // Only what was earned HERE is carried: points this player once brought in
+  // from the target division are still on the target's own records, so
+  // carrying them back would count them twice.
+  const { rows: cameFromTarget } = await readAllPages(() => sb.from('commander_league_adjustments')
+    .select('id, points_delta, events_delta, wins_delta, cashes_delta, earnings_delta, knockouts_delta, reason')
+    .eq('league_id', league.id).eq('player_key', key).eq('adjustment_type', 'carryover'), { maxRows: 1000 });
+  const fromTag = `[from:${target.id}]`;
+  const brought = carryoverTotals(cameFromTarget.filter(a => String(a.reason || '').includes(fromTag)));
+  const earned = {
+    points: (Number(st.points) || 0) - brought.points,
+    events: (Number(st.events_played) || 0) - brought.events,
+    wins: (Number(st.wins) || 0) - brought.wins,
+    cashes: (Number(st.cashes) || 0) - brought.cashes,
+    earnings: (Number(st.earnings) || 0) - brought.earnings,
+    knockouts: (Number(st.knockouts) || 0) - brought.knockouts,
+  };
+  if (carry && (earned.points !== 0 || earned.events !== 0)) {
     const { error: aErr } = await sb.from('commander_league_adjustments').insert({
-      league_id: target.id, venue_id: Number(staff.venue_id ?? target.venue_id) || 0,
+      league_id: target.id, venue_id: leagueHomeVenue(target, staff),
       player_key: key, player_id: st.player_id, member_id: st.member_id, player_name: st.player_name,
-      adjustment_type: 'import', points_delta: Number(st.points) || 0, events_delta: Number(st.events_played) || 0,
-      wins_delta: Number(st.wins) || 0, cashes_delta: Number(st.cashes) || 0, earnings_delta: Number(st.earnings) || 0,
-      knockouts_delta: Number(st.knockouts) || 0,
-      reason: `Carried over from ${league.name}`, staff_id: staffUuid(staff), staff_name: staffName(staff),
+      // Its own type: a "Replace" starting-standings import voids imports
+      // only, so it can never wipe points a player carried between divisions.
+      adjustment_type: 'carryover', points_delta: earned.points, events_delta: earned.events,
+      wins_delta: earned.wins, cashes_delta: earned.cashes, earnings_delta: earned.earnings,
+      knockouts_delta: earned.knockouts,
+      reason: `[from:${league.id}] Carried over from ${league.name}`.slice(0, 500), staff_id: staffUuid(staff), staff_name: staffName(staff),
     });
     if (aErr) throw aErr;
   }
   const { error: mErr } = await sb.from('commander_league_memberships').upsert({
-    league_id: target.id, venue_id: Number(staff.venue_id ?? target.venue_id) || 0,
+    league_id: target.id, venue_id: leagueHomeVenue(target, staff),
     player_key: key, player_id: st.player_id, member_id: st.member_id, player_name: st.player_name, enrolled: true, updated_at: new Date().toISOString(),
   }, { onConflict: 'league_id,player_key' });
   if (mErr) throw mErr;
   const cfg = parseLeagueConfig(league.scoring_system);
   await saveScoring(sb, league, { moved_out: { ...cfg.moved_out, [key]: target.id } });
+  // Moving back: the player is no longer "moved out" of the division they
+  // are returning to, or they would stay hidden there.
+  const targetCfg = parseLeagueConfig(target.scoring_system);
+  if (targetCfg.moved_out && Object.prototype.hasOwnProperty.call(targetCfg.moved_out, key)) {
+    const rest = { ...targetCfg.moved_out };
+    delete rest[key];
+    Object.assign(target, await saveScoring(sb, target, { moved_out: rest }));
+  }
   await rebuildLeagueStandings(sb, target);
-  await writeLeagueAudit(sb, league, staff, 'player_moved', `${st.player_name || key} moved to ${target.name}${carry ? ` with ${st.points} pts carried over` : ''}`, { player_key: key, to_league_id: target.id, carried_points: carry ? st.points : 0 });
-  await writeLeagueAudit(sb, target, staff, 'player_joined_division', `${st.player_name || key} joined from ${league.name}${carry ? ` with ${st.points} pts` : ''}`, { player_key: key, from_league_id: league.id });
+  await writeLeagueAudit(sb, league, staff, 'player_moved', `${st.player_name || key} moved to ${target.name}${carry ? ` with ${earned.points} pts carried over` : ''}`, { player_key: key, to_league_id: target.id, carried_points: carry ? earned.points : 0 });
+  await writeLeagueAudit(sb, target, staff, 'player_joined_division', `${st.player_name || key} joined from ${league.name}${carry ? ` with ${earned.points} pts` : ''}`, { player_key: key, from_league_id: league.id });
   return res.status(200).json({ success: true, data: { moved: key, to: target.id } });
 }
 
@@ -1100,6 +1272,11 @@ async function actNoShow(req, res, league, staff, body) {
     .select('id, player_id, player_name, metadata, status, table_number, seat_number, current_chips').eq('tournament_id', tid), { maxRows: 5000 });
   const gone = entries.find(e => String(e.id) === entryId);
   if (!gone || gone.status === 'cancelled') return sendError(res, 404, 'NOT_FOUND', 'That Seat Is Not Active');
+  // Only a seat the league seated (a qualifier or an alternate) can be
+  // marked a no-show: anyone else in the Final is not this action's to cancel.
+  if (String(gone.metadata?.league_qualifier_of || '') !== String(league.id)) {
+    return sendError(res, 409, 'NOT_A_QUALIFIER', 'Only A Seated League Qualifier Can Be Marked A No-Show');
+  }
   const board = await loadLeagueBoard(sb, league, { sync: false });
   if (board.summary.exclusion_check_failed) return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', 'The Self-Exclusion Check Is Unavailable. Seating Is Held Until It Answers');
   const seatedKeys = entries.filter(e => e.status !== 'cancelled').map(e => entryIdentity(e)?.player_key).filter(Boolean);
@@ -1164,4 +1341,160 @@ export async function integrityView(sb, league) {
     exclusion_check_failed: board.summary.exclusion_check_failed,
     merges: Object.entries(cfg.player_aliases).map(([from, to]) => ({ from_key: from, to_key: to, from_name: names.get(from) || null, to_name: names.get(to) || null })),
   };
+}
+
+
+// ─────────────────────────────────────────── owner tools (leagues phase 5) ──
+
+/**
+ * One click to the next season: same rules (minus season-only state), new
+ * dates, the roster and teams carried over, and an audit link both ways.
+ */
+async function actNextSeason(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_MANAGER_ROLES, 'Starting The Next Season')) return;
+  const sb = getSupabase();
+  const start = String(body.season_start || '');
+  const end = String(body.season_end || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end) || end < start) return sendError(res, 400, 'VALIDATION_ERROR', 'Enter The New Season Start And End Dates');
+  const { data: prior, error: pErr } = await sb.from('commander_league_audit_log').select('id, payload').eq('league_id', league.id).eq('action', 'next_season_created').limit(1);
+  if (pErr) throw pErr;
+  if (prior && prior.length && !body.again) return sendError(res, 409, 'NEXT_SEASON_EXISTS', 'The Next Season Was Already Created From This League');
+  const name = cleanText(body.name, 120) || league.name;
+  const { data: created, error } = await sb.from('commander_leagues').insert({
+    name,
+    description: league.description || null,
+    season: cleanText(body.season, 80) || null,
+    organizer_id: staff.user_id || null,
+    venue_id: league.venue_id ?? (staff.venue_id ?? null),
+    venues: Array.isArray(league.venues) ? league.venues : [],
+    scoring_system: templateRules(league.scoring_system),
+    season_start: start,
+    season_end: end,
+    prize_pool: body.prize_pool !== undefined && body.prize_pool !== '' ? Math.max(0, Number(body.prize_pool) || 0) : null,
+    status: 'active',
+  }).select('id, name, venue_id, venues').maybeSingle();
+  if (error) throw error;
+  let carried = 0;
+  if (body.carry_roster !== false) {
+    const { rows: mem } = await readAllPages(() => sb.from('commander_league_memberships')
+      .select('player_key, player_id, member_id, player_name, team_name, enrolled').eq('league_id', league.id).eq('enrolled', true), { maxRows: 20000 });
+    const rows = mem.map(m => ({
+      league_id: created.id, venue_id: leagueHomeVenue(created, staff),
+      player_key: m.player_key, player_id: m.player_id, member_id: m.member_id, player_name: m.player_name,
+      team_name: body.carry_teams === false ? null : m.team_name, enrolled: true,
+    }));
+    for (let i = 0; i < rows.length; i += 500) {
+      const { error: iErr } = await sb.from('commander_league_memberships').insert(rows.slice(i, i + 500));
+      if (iErr) throw iErr;
+    }
+    carried = rows.length;
+  }
+  await writeLeagueAudit(sb, league, staff, 'next_season_created', `Next season created: ${name}${body.season ? ` (${cleanText(body.season, 80)})` : ''}, ${carried} players carried over`, { new_league_id: created.id, carried });
+  await writeLeagueAudit(sb, created, staff, 'season_started_from', `Season started from ${league.name}`, { previous_league_id: league.id, carried });
+  return res.status(201).json({ success: true, data: { league: created, carried } });
+}
+
+/** Average room numbers on league nights versus other nights in the season. */
+export async function revenueView(sb, league) {
+  const venues = [...new Set([league.venue_id, ...(Array.isArray(league.venues) ? league.venues : [])].filter(v => v !== null && v !== undefined).map(Number))];
+  const start = String(league.season_start || league.start_date || '').slice(0, 10);
+  const end = String(league.season_end || league.end_date || '').slice(0, 10);
+  if (!venues.length || !start) return { league_nights: null, other_nights: null, nights: [] };
+  const { rows: evRows } = await readAllPages(() => sb.from('commander_league_event_results')
+    .select('id, event_date').eq('league_id', league.id), { maxRows: 100000 });
+  const leagueDates = new Set(evRows.map(r => r.event_date).filter(Boolean));
+  const { rows: days } = await readAllPages(() => {
+    let q = sb.from('commander_analytics_daily')
+      .select('id, venue_id, date, cash_in, time_revenue, membership_revenue, tournament_fees, unique_players, total_play_hours, net_drop')
+      .in('venue_id', venues).gte('date', start);
+    if (end) q = q.lte('date', end);
+    return q;
+  }, { maxRows: 20000 });
+  return summarizeLeagueNights(days, leagueDates);
+}
+
+/** Pure: league-night vs other-night averages. */
+export function summarizeLeagueNights(days, leagueDates) {
+  const pick = (d) => ({
+    revenue: (Number(d.time_revenue) || 0) + (Number(d.tournament_fees) || 0) + (Number(d.membership_revenue) || 0) + (Number(d.net_drop) || 0),
+    players: Number(d.unique_players) || 0,
+    hours: Number(d.total_play_hours) || 0,
+  });
+  const byDate = new Map();
+  for (const d of days || []) {
+    const k = String(d.date).slice(0, 10);
+    const cur = byDate.get(k) || { revenue: 0, players: 0, hours: 0 };
+    const v = pick(d);
+    byDate.set(k, { revenue: cur.revenue + v.revenue, players: cur.players + v.players, hours: cur.hours + v.hours });
+  }
+  const avg = (list) => {
+    if (!list.length) return null;
+    const sum = list.reduce((a, v) => ({ revenue: a.revenue + v.revenue, players: a.players + v.players, hours: a.hours + v.hours }), { revenue: 0, players: 0, hours: 0 });
+    return { nights: list.length, revenue: Math.round(sum.revenue / list.length), players: Math.round((sum.players / list.length) * 10) / 10, hours: Math.round((sum.hours / list.length) * 10) / 10 };
+  };
+  const league = []; const other = [];
+  for (const [k, v] of byDate) (leagueDates.has(k) ? league : other).push(v);
+  const L = avg(league); const O = avg(other);
+  return {
+    league_nights: L,
+    other_nights: O,
+    lift_pct: L && O && O.revenue > 0 ? Math.round(((L.revenue - O.revenue) / O.revenue) * 100) : null,
+    player_lift_pct: L && O && O.players > 0 ? Math.round(((L.players - O.players) / O.players) * 100) : null,
+  };
+}
+
+/** The end-of-season steps and whether each is done. */
+export async function checklistView(sb, league) {
+  const board = await loadLeagueBoard(sb, league, { sync: false });
+  const { data: rows, error } = await sb.from('commander_league_audit_log').select('id, action, payload, created_at')
+    .eq('league_id', league.id).in('action', ['season_archived', 'season_payout', 'next_season_created', 'recap_shared']).limit(500);
+  if (error) throw error;
+  const has = (a) => (rows || []).some(r => r.action === a);
+  const paid = new Set((rows || []).filter(r => r.action === 'season_payout').map(r => Number(r.payload?.place)));
+  const owed = board.payout_ladder.filter(r => r.amount > 0);
+  const fin = board.finalization;
+  return {
+    steps: [
+      { id: 'finalize', label: 'Publish Final Standings For Review', done: fin.finalized },
+      { id: 'review', label: 'Review Window Over And Every Question Answered', done: fin.finalized && fin.payable },
+      { id: 'archive', label: 'Archive The Season To The Hall Of Fame', done: has('season_archived') },
+      { id: 'pay', label: `Pay Every Prize Place Through The Cage (${paid.size} Of ${owed.length})`, done: owed.length > 0 && owed.every(r => paid.has(r.place)) },
+      { id: 'recap', label: 'Share The Final Recap Card', done: has('recap_shared') },
+      { id: 'next', label: 'Start The Next Season', done: has('next_season_created') },
+    ],
+  };
+}
+
+/** Season payouts as rows for the accounting / tax export. */
+export async function payoutExportView(sb, league) {
+  const { data, error } = await sb.from('commander_league_audit_log').select('id, actor_name, payload, created_at')
+    .eq('league_id', league.id).eq('action', 'season_payout').order('created_at', { ascending: true }).limit(200);
+  if (error) throw error;
+  return {
+    rows: (data || []).map(r => ({
+      paid_at: r.created_at, league: league.name, season: league.season || '', place: r.payload?.place ?? null,
+      player_name: r.payload?.player_name || '', amount: Number(r.payload?.amount) || 0,
+      cash_transaction_id: r.payload?.cash_transaction_id || '', tax_event_id: r.payload?.tax_event_id || '', paid_by: r.actor_name || '',
+    })),
+  };
+}
+
+async function actRecapShared(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_SUPERVISOR_ROLES, 'Recording The Recap Card')) return;
+  await writeLeagueAudit(getSupabase(), league, staff, 'recap_shared', `Recap card downloaded after ${Math.max(0, Number(body.week) || 0)} events`, { week: Math.max(0, Number(body.week) || 0) });
+  return res.status(200).json({ success: true, data: { recorded: true } });
+}
+
+/** Sum of carried-over deltas. Pure. */
+export function carryoverTotals(rows) {
+  const t = { points: 0, events: 0, wins: 0, cashes: 0, earnings: 0, knockouts: 0 };
+  for (const a of rows || []) {
+    t.points += Number(a.points_delta) || 0;
+    t.events += Number(a.events_delta) || 0;
+    t.wins += Number(a.wins_delta) || 0;
+    t.cashes += Number(a.cashes_delta) || 0;
+    t.earnings += Number(a.earnings_delta) || 0;
+    t.knockouts += Number(a.knockouts_delta) || 0;
+  }
+  return t;
 }

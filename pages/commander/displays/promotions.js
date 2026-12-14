@@ -20,6 +20,7 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime, formatClientDate } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
+import { useSponsorAirtime } from '../../../src/lib/commander/useSponsorAirtime';
 import { parseDateKey } from '../../../src/lib/commander/businessDate';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
@@ -83,6 +84,8 @@ export default function PromotionsDisplay() {
   const [venueId, setVenueId] = useState(null);
   useWakeLock();
   const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: highHandOnly ? 'high_hand' : 'promotions' });
+  // Sponsor screen time (Phase 5): paired room TVs only, never a preview.
+  useSponsorAirtime({ venueId, deviceId, enabled: !isPreview });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
   const bilingual = useVenueBilingualMode(venueId, router.query.bilingual || router.query.lang);
   const tr = bilingual.tr;
@@ -355,7 +358,8 @@ export default function PromotionsDisplay() {
     customSlides.forEach((slide, idx) => {
       deck.push({
         kind: 'custom_slide',
-        id: `custom-${slide.id || idx}`,
+        // A weighted sponsor can appear more than once per cycle; each turn keeps its own key.
+        id: `custom-${slide.id || 'slide'}-${idx}`,
         slide,
         durationMs: Math.max(5000, Math.min(120000, (Number(slide.duration_seconds) || 10) * 1000)),
       });

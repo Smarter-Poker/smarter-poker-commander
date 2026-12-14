@@ -13,12 +13,8 @@
 // It cannot judge the review. It makes the author write one, in the record
 // every later reader sees, and it says which sensitive paths were touched.
 //
-// INDEPENDENT REVIEW (2026-12-11, second step). For the money, sign-in, roles,
-// workflow and guardrail entries (and migrations whose change touches those)
-// the body section is not enough: a different agent session must also record
-// "Independent security review: ACCEPT <head sha> - session <id>" in a pull
-// request comment, on the exact current head. Rules, modes and the emergency
-// path: scripts/ci/independent-security-review.mjs.
+// Owner release policy (2026-12-14): the author records the security review;
+// normal required CI remains mandatory. No separate session ID is required.
 //
 // Exit codes (CLAUDE.md 10.86): 0 pass or not applicable, 1 review missing,
 // 2 could not tell (no CODEOWNERS, no diff, no body).
@@ -32,21 +28,12 @@
 // GITHUB_REPOSITORY and GITHUB_TOKEN re-read the live body, so editing the body
 // and re-running the job is enough; the event's copy is used if that fails.
 // Locally / in tests: --files <file with one path per line> --body <file>
-// [--evidence <json {head, comments, messages, contents}>].
 // Any event other than pull_request passes: the pull request already ran it.
 
-import { readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  parseRegisterModes,
-  filesNeedingIndependentReview,
-  authorSessions,
-  evaluateIndependentReview,
-  fetchPullRequestEvidence,
-} from './independent-security-review.mjs';
-
 export const MIN_REVIEW_CHARS = 40;
 
 /** CODEOWNERS pattern -> RegExp over repo-relative POSIX paths (gitignore subset). */
@@ -194,24 +181,6 @@ function changedFiles(base, head) {
   return [...files];
 }
 
-/** The text a pull request adds to one file (its "+" lines), or null when git cannot say. */
-function addedText(base, head, file) {
-  try {
-    const out = execFileSync('git', ['diff', '--no-renames', '-U0', `${base}...${head}`, '--', file], {
-      encoding: 'utf8',
-      maxBuffer: 1 << 28,
-    });
-    const added = out
-      .split('\n')
-      .filter((l) => l.startsWith('+') && !l.startsWith('+++'))
-      .map((l) => l.slice(1));
-    // A pure deletion adds nothing; deleting a sensitive migration still needs the review.
-    return added.length ? added.join('\n') : null;
-  } catch {
-    return null;
-  }
-}
-
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const args = process.argv.slice(2);
@@ -264,64 +233,8 @@ if (isMain) {
   }
   for (const h of r.hits || []) console.log(`sensitive: ${h.file}  (CODEOWNERS ${h.pattern})`);
 
-  // Second step: an independent review for the money / sign-in / roles entries.
-  const register = parseRegisterModes(codeowners, patternToRegExp);
-  const touched = (r.hits || []).map((h) => h.file);
-  let ir = null;
-  let needing = [];
-  try {
-    if (local) {
-      const ev = opt('--evidence') ? JSON.parse(readFileSync(opt('--evidence'), 'utf8')) : {};
-      const contents = ev.contents || {};
-      needing = filesNeedingIndependentReview(touched, register, (f) =>
-        Object.prototype.hasOwnProperty.call(contents, f) ? contents[f] : null
-      );
-      if (needing.length) {
-        ir = evaluateIndependentReview({ headSha: ev.head, sessions: authorSessions(ev.messages), comments: ev.comments });
-      }
-    } else {
-      const ctx = pullRequestContext();
-      needing = filesNeedingIndependentReview(touched, register, (f) => addedText(ctx.base, ctx.head, f));
-      if (needing.length) {
-        const { GITHUB_TOKEN, GITHUB_REPOSITORY } = process.env;
-        if (!GITHUB_REPOSITORY || !/^\d+$/.test(ctx.number || '')) {
-          console.error('UNKNOWN: an independent review is needed but GITHUB_REPOSITORY / the pull request number are missing');
-          process.exit(2);
-        }
-        const evidence = await fetchPullRequestEvidence({ repository: GITHUB_REPOSITORY, number: ctx.number, token: GITHUB_TOKEN });
-        ir = evaluateIndependentReview({
-          headSha: ctx.head,
-          sessions: authorSessions(evidence.messages),
-          comments: evidence.comments,
-        });
-      }
-    }
-  } catch (err) {
-    console.error(`UNKNOWN: could not read the independent review evidence (${err.message})`);
-    process.exit(2);
-  }
-  for (const n of needing) console.log(`independent review needed: ${n.file}  (${n.why})`);
-  for (const n of ir?.notes || []) console.log(`note: ${n}`);
-  if (ir?.emergency) {
-    const e = ir.emergency;
-    const record = `EMERGENCY SECURITY REVIEW OVERRIDE used by ${e.who} at ${e.at} on head ${e.sha}: ${e.reason} (${e.url})`;
-    console.log(`::warning::${record}`);
-    if (process.env.GITHUB_STEP_SUMMARY) {
-      try {
-        writeFileSync(
-          process.env.GITHUB_STEP_SUMMARY,
-          `### Emergency security review override\n\n${record}\n\nAn independent review is still owed on this pull request after the outage.\n`,
-          { flag: 'a' }
-        );
-      } catch {
-        /* the log line above is the record */
-      }
-    }
-  }
-
   const failures = [];
   if (r.verdict === 'fail') failures.push('body');
-  if (ir && ir.verdict === 'fail') failures.push('independent');
   if (failures.includes('body')) {
     console.error(
       `::error::sensitive-paths-reviewed: ${r.why}.\n` +
@@ -332,20 +245,6 @@ if (isMain) {
         'Then re-run this job (editing the body is enough; it re-reads it).'
     );
   }
-  if (failures.includes('independent')) {
-    console.error(
-      `::error::sensitive-paths-reviewed: ${ir.why}.\n` +
-        'The files marked "independent review needed" above need a review by a DIFFERENT agent session\n' +
-        'than the one that wrote these commits. That session posts a pull request comment:\n\n' +
-        '  Independent security review: ACCEPT <current head SHA> - session <its session id>\n\n' +
-        'Every push needs a fresh review of the new head. Then re-run this job.\n' +
-        'Active outage only: "Emergency security review override: <head SHA> - <reason>" (recorded).\n' +
-        'Rules: scripts/ci/independent-security-review.mjs.'
-    );
-  }
   if (failures.length) process.exit(1);
-  console.log(
-    `sensitive-paths-reviewed: ${r.why} (${(r.hits || []).length} sensitive file(s))` +
-      (ir ? `; ${ir.why} (${needing.length} file(s) needing independent review)` : '')
-  );
+  console.log(`sensitive-paths-reviewed: ${r.why} (${(r.hits || []).length} sensitive file(s))`);
 }

@@ -33,7 +33,6 @@ import { SatinButton, SatinDialog } from '../../src/components/commander/shared/
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
-import { supabase } from '../../src/lib/supabase';
 import useDebounce from '../../src/hooks/useDebounce';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
 import { hasRole, CASHIER_ROLES, MANAGER_ROLES } from '../../src/lib/commander/roleGuard';
@@ -286,17 +285,29 @@ export default function Cashier() {
     }
     mirrorBcRef.current = bc;
     let rt = null;
+    let supabase = null;
+    let alive = true;
+    // The Supabase client (~50 kB gzip) loads after first paint, not in the
+    // cashier's first load (2026-12-14). Same-browser mirroring above works at once.
     if (venueId) {
-      try {
-        rt = supabase.channel(`commander-cashier-mirror-${venueId}`);
-        rt.subscribe();
-      } catch { rt = null; }
+      import('../../src/lib/supabase')
+        .then((mod) => {
+          if (!alive || !mod?.supabase) return;
+          try {
+            supabase = mod.supabase;
+            rt = supabase.channel(`commander-cashier-mirror-${venueId}`);
+            rt.subscribe();
+            mirrorRtRef.current = rt;
+          } catch { rt = null; }
+        })
+        .catch(() => { /* cross-device mirror is optional */ });
     }
-    mirrorRtRef.current = rt;
+    mirrorRtRef.current = null;
     return () => {
+      alive = false;
       if (bc) { try { bc.close(); } catch { /* ignore */ } }
       mirrorBcRef.current = null;
-      if (rt) { try { supabase.removeChannel(rt); } catch { /* ignore */ } }
+      if (rt && supabase) { try { supabase.removeChannel(rt); } catch { /* ignore */ } }
       mirrorRtRef.current = null;
     };
   }, [venueId]);

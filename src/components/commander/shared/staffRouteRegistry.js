@@ -51,6 +51,7 @@ export const EXCLUDED_ROUTES = {
   '/commander/prefill': 'Public Player Mobile Lobby Counter Pre-Fill Page, Not A Staff Page',
   '/commander/waitlist/status/[id]': 'Public Player Waitlist Status On The Player Phone',
   '/commander/kiosk': 'Lobby Kiosk Device With Its Own Device Materials',
+  '/commander/desk-display': 'Customer-Facing Counter iPad Paired To One Staff Desk, Not A Staff Page',
   '/commander/lobby': 'Full-Screen Lobby TV Display',
   '/commander/tv': 'Zero-Touch TV Pairing Screen Alias (Re-Exports /tv)',
   '/commander/dealer/[tableNumber]': 'Dealer Table Tablet Device',
@@ -75,6 +76,7 @@ export const EXCLUDED_ROUTES = {
   '/commander/displays/waitlist': 'Room TV Wall Display, Not A Staff Page',
   '/commander/tournaments/[id]/clock-display': 'Tournament Clock TV Display',
   '/commander/tournaments/[id]/public': 'Public Tournament Page',
+  '/commander/tournaments/[id]/phone': 'Player Phone View Of The Tournament Clock, Opened From The Clock QR',
   '/commander/tournaments/[id]/seating-display': 'Tournament Seating TV Display',
   '/commander/tournaments/[id]/structure-display': 'Tournament Structure TV Display',
 };
@@ -127,6 +129,7 @@ export const SATIN_DIALOG_IDS = {
   'tablet-audit-drawer': 'src/components/commander/tablets/TabletAuditDrawer.jsx',
   'tablet-decision': 'src/components/commander/tablets/DealerTools.jsx',
   'tablet-clock': 'src/components/commander/tablets/DealerTools.jsx',
+  'clock-rehearsal': 'src/components/commander/displays/ClockRehearsal.jsx',
   'dealer-chip-count': 'src/components/commander/tablets/DealerChipCountModal.jsx',
   'fleet-pairing-qr-sheet': 'src/components/commander/tablets/FleetPairingQrSheetModal.jsx',
   'stream-configure': 'src/components/commander/streaming/StreamConfigureModal.jsx',

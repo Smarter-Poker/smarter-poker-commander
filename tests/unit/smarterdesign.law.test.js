@@ -38,7 +38,7 @@ const route = (file) => '/' + relative('pages', file).replace(/\.js$/, '').repla
 // tablets, public check-in / tournament screens, sign-in and onboarding.
 const HEADERLESS = new Set([
   '/commander', '/commander/login', '/commander/choose-club', '/commander/register', '/commander/onboarding',
-  '/commander/kiosk', '/commander/lobby', '/commander/tv', '/commander/check-in/[code]', '/commander/my-promos', '/commander/rewards/[venueId]', '/commander/verify-receipt', '/commander/pass/[token]', '/commander/prefill',
+  '/commander/kiosk', '/commander/desk-display', '/commander/lobby', '/commander/tv', '/commander/check-in/[code]', '/commander/my-promos', '/commander/rewards/[venueId]', '/commander/verify-receipt', '/commander/pass/[token]', '/commander/prefill',
   '/commander/dealer/[tableNumber]', '/commander/player/[tableNumber]',
   '/commander/tablet/[tableNumber]', '/commander/table/[id]',
   '/commander/waitlist/status/[id]',
@@ -55,7 +55,7 @@ const HEADERLESS = new Set([
   '/commander/displays/pair',
   '/commander/displays/promotions', '/commander/displays/stream-overlay', '/commander/displays/tables',
   '/commander/displays/waitlist',
-  '/commander/tournaments/[id]/clock-display', '/commander/tournaments/[id]/public',
+  '/commander/tournaments/[id]/clock-display', '/commander/tournaments/[id]/public', '/commander/tournaments/[id]/phone',
   '/commander/tournaments/[id]/seating-display', '/commander/tournaments/[id]/structure-display',
 ]);
 

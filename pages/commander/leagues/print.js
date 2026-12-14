@@ -16,10 +16,25 @@ import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { apiData, apiFailed, readJson } from '../../../src/lib/commander/apiShape';
 import {
-  parseLeagueConfig, buildLeagueRulesSummary, FORMULA_TYPES, FUNDING_SOURCES,
+  parseLeagueConfig, buildLeagueRulesSummary, buildLeagueRulesSummaryEs, FORMULA_TYPES, FUNDING_SOURCES,
 } from '../../../src/lib/commander/leagueConfig';
 
 const PLAYER_PAGE = 'https://smarter.poker/hub/commander/leagues';
+
+const POSTER_TEXT = {
+  en: {
+    print: 'Print', close: 'Close', live: 'Live Standings', after: 'Standings After', events: 'Events', player: 'Player', pts: 'Pts', wins: 'Wins', itm: 'ITM', status: 'Status',
+    clinched: 'Clinched', inn: 'In', back: 'Back', cut: 'Heavy Line Marks The Championship Cut (Top', rules: 'Official League Rules', table: 'Points Table', payouts: 'Season Payouts',
+    scan: 'Scan The QR Code For Live Standings, Your Points Breakdown And The Championship Cut Line.', presented: 'Presented By', loading: 'Loading...', failed: 'Could Not Load This League',
+    to: 'To', place: 'Place',
+  },
+  es: {
+    print: 'Imprimir', close: 'Cerrar', live: 'Clasificación En Vivo', after: 'Clasificación Tras', events: 'Eventos', player: 'Jugador', pts: 'Ptos', wins: 'Victorias', itm: 'Premios', status: 'Estado',
+    clinched: 'Asegurado', inn: 'Dentro', back: 'Atrás', cut: 'La Línea Gruesa Marca El Corte Del Campeonato (Mejores', rules: 'Reglas Oficiales De La Liga', table: 'Tabla De Puntos', payouts: 'Premios De Temporada',
+    scan: 'Escanee El Código QR Para La Clasificación En Vivo, Su Desglose De Puntos Y La Línea De Corte.', presented: 'Presentado Por', loading: 'Cargando...', failed: 'No Se Pudo Cargar Esta Liga',
+    to: 'Hasta', place: 'Puesto',
+  },
+};
 
 const PRINT_CSS = `        @page { size: letter; margin: 0.5in; }
         @media print { .no-print { display: none !important; } body { background: #fff; } }
@@ -34,7 +49,7 @@ const PRINT_CSS = `        @page { size: letter; margin: 0.5in; }
 
 export default function LeaguePrintPage() {
   const router = useRouter();
-  const { league_id: leagueId, sheet } = router.query;
+  const { league_id: leagueId, sheet, lang } = router.query;
   const [board, setBoard] = useState(null);
   const [qr, setQr] = useState('');
   const [error, setError] = useState('');
@@ -57,11 +72,14 @@ export default function LeaguePrintPage() {
     return () => { alive = false; };
   }, [router.isReady, leagueId]);
 
-  if (error) return <main className="p-8 text-black bg-white min-h-screen">{error}</main>;
-  if (!board) return <main className="p-8 text-black bg-white min-h-screen">Loading...</main>;
+  const cfg0 = parseLeagueConfig(board?.league?.scoring_system);
+  const T = POSTER_TEXT[(lang === 'es' || lang === 'en') ? lang : cfg0.rules_language] || POSTER_TEXT.en;
+  if (error) return <main className="p-8 text-black bg-white min-h-screen">{T.failed}</main>;
+  if (!board) return <main className="p-8 text-black bg-white min-h-screen">{T.loading}</main>;
 
   const league = board.league || {};
-  const cfg = parseLeagueConfig(league.scoring_system);
+  const cfg = cfg0;
+  const es = T === POSTER_TEXT.es;
   const formula = FORMULA_TYPES.find(f => f.value === cfg.formula_type)?.label || 'Placement Points';
   const places = Object.entries(cfg.points_by_place || {}).sort((a, b) => Number(a[0]) - Number(b[0])).slice(0, 12);
   const cutRank = board.summary?.cut_line_rank;
@@ -72,50 +90,55 @@ export default function LeaguePrintPage() {
       <SEOHead title={`${league.name || 'League'} ${standingsSheet ? 'Standings' : 'Rules'}`} />
       <InlineStyle css={PRINT_CSS} />
       <div className="no-print mb-4 flex gap-2">
-        <SatinButton variant="primary" onClick={() => window.print()}>Print</SatinButton>
-        <SatinButton onClick={() => window.close()}>Close</SatinButton>
+        <SatinButton variant="primary" onClick={() => window.print()}>{T.print}</SatinButton>
+        <SatinButton onClick={() => window.close()}>{T.close}</SatinButton>
       </div>
 
       <header className="flex items-start justify-between gap-4">
         <div>
           <h1>{league.name}</h1>
-          <p style={{ fontSize: '13pt' }}>{league.season ? `${league.season} · ` : ''}{league.season_start ? String(league.season_start).slice(0, 10) : ''}{league.season_end ? ` To ${String(league.season_end).slice(0, 10)}` : ''}</p>
-          <p style={{ fontSize: '11pt' }}>{cfg.game_variant} · {cfg.planned_events} Events · {formula}</p>
+          <p style={{ fontSize: '13pt' }}>{league.season ? `${league.season} · ` : ''}{league.season_start ? String(league.season_start).slice(0, 10) : ''}{league.season_end ? ` ${T.to} ${String(league.season_end).slice(0, 10)}` : ''}</p>
+          <p style={{ fontSize: '11pt' }}>{cfg.game_variant} · {cfg.planned_events} {T.events}{es ? '' : ` · ${formula}`}</p>
+          {cfg.sponsor && <p style={{ fontSize: '11pt', fontWeight: 700 }}>{T.presented} {cfg.sponsor.name}{cfg.sponsor.tagline ? ` · ${cfg.sponsor.tagline}` : ''}</p>}
         </div>
         {qr && (
           <figure style={{ textAlign: 'center', margin: 0 }}>
             <img src={qr} alt="QR Code To Live Standings" width={120} height={120} />
-            <figcaption style={{ fontSize: '9pt' }}>Live Standings</figcaption>
+            <figcaption style={{ fontSize: '9pt' }}>{T.live}</figcaption>
           </figure>
         )}
       </header>
 
       {standingsSheet ? (
         <>
-          <h2>Standings After {board.summary?.total_events || 0} Events</h2>
+          <h2>{T.after} {board.summary?.total_events || 0} {T.events}</h2>
           <table>
-            <thead><tr><th>#</th><th>Player</th><th>Pts</th><th>Events</th><th>Wins</th><th>ITM</th>{cfg.championship_enabled && <th>Status</th>}</tr></thead>
+            <thead><tr><th>#</th><th>{T.player}</th><th>{T.pts}</th><th>{T.events}</th><th>{T.wins}</th><th>{T.itm}</th>{cfg.championship_enabled && <th>{T.status}</th>}</tr></thead>
             <tbody>
               {(board.standings || []).slice(0, 60).map(s => (
                 <tr key={s.player_key} className={cutRank && s.rank === cutRank ? 'cut' : ''}>
                   <td>{s.rank}</td><td>{s.player_name}</td><td>{s.points}</td><td>{s.events_played}</td><td>{s.wins}</td><td>{s.cashes}</td>
-                  {cfg.championship_enabled && <td>{s.clinched ? 'Clinched' : s.qualified ? 'In' : s.points_from_cut ? `${s.points_from_cut} Back` : ''}</td>}
+                  {cfg.championship_enabled && <td>{s.clinched ? T.clinched : s.qualified ? T.inn : s.points_from_cut ? `${s.points_from_cut} ${T.back}` : ''}</td>}
                 </tr>
               ))}
             </tbody>
           </table>
-          {cutRank ? <p style={{ fontSize: '10pt', marginTop: '6pt' }}>Heavy Line Marks The Championship Cut (Top {cutRank}).</p> : null}
+          {cutRank ? <p style={{ fontSize: '10pt', marginTop: '6pt' }}>{T.cut} {cutRank}).</p> : null}
         </>
       ) : (
         <>
-          <h2>Official League Rules</h2>
-          <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: '11pt', margin: 0 }}>{buildLeagueRulesSummary(league)}</pre>
-          {cfg.deal_chop_rule !== 'official_order' && <p style={{ fontSize: '11pt' }}>Deals: {cfg.deal_chop_rule === 'split_equal' ? 'Chopping Players Split The Remaining Finish Points Equally' : 'The Chip Leader Takes 1st Place Points, The Rest Split The Remainder'}.</p>}
-          {cfg.enrollment_mode !== 'auto' && <p style={{ fontSize: '11pt' }}>Only {cfg.enrollment_mode === 'paid_only' ? 'Paid' : 'Registered'} League Members Earn Points{cfg.season_dues > 0 ? ` (Season Dues $${cfg.season_dues})` : ''}.</p>}
+          <h2>{T.rules}</h2>
+          <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: '11pt', margin: 0 }}>{es ? buildLeagueRulesSummaryEs(league) : buildLeagueRulesSummary(league)}</pre>
+          {cfg.deal_chop_rule !== 'official_order' && <p style={{ fontSize: '11pt' }}>{es
+            ? (cfg.deal_chop_rule === 'split_equal' ? 'Acuerdos: Los Jugadores Que Reparten Dividen Por Igual Los Puntos Restantes.' : 'Acuerdos: El Líder En Fichas Recibe Los Puntos Del 1er Lugar Y El Resto Se Divide.')
+            : (cfg.deal_chop_rule === 'split_equal' ? 'Deals: Chopping Players Split The Remaining Finish Points Equally.' : 'Deals: The Chip Leader Takes 1st Place Points, The Rest Split The Remainder.')}</p>}
+          {cfg.enrollment_mode !== 'auto' && <p style={{ fontSize: '11pt' }}>{es
+            ? `Solo Los Miembros ${cfg.enrollment_mode === 'paid_only' ? 'Que Pagaron' : 'Registrados'} De La Liga Ganan Puntos${cfg.season_dues > 0 ? ` (Cuota De Temporada $${cfg.season_dues})` : ''}.`
+            : `Only ${cfg.enrollment_mode === 'paid_only' ? 'Paid' : 'Registered'} League Members Earn Points${cfg.season_dues > 0 ? ` (Season Dues $${cfg.season_dues})` : ''}.`}</p>}
 
           {places.length > 0 && cfg.formula_type !== 'field_linear' && cfg.formula_type !== 'logarithmic_gpi' && (
             <>
-              <h2>Points Table</h2>
+              <h2>{T.table}</h2>
               <table><tbody>
                 <tr>{places.map(([p]) => <th key={p}>{p}</th>)}</tr>
                 <tr>{places.map(([p, v]) => <td key={p}>{v}</td>)}</tr>
@@ -125,15 +148,15 @@ export default function LeaguePrintPage() {
 
           {Array.isArray(cfg.payout_structure) && cfg.payout_structure.length > 0 && (
             <>
-              <h2>Season Payouts ({FUNDING_SOURCES.find(f => f.value === cfg.funding_source)?.label || 'Season Pool'})</h2>
+              <h2>{T.payouts}{es ? '' : ` (${FUNDING_SOURCES.find(f => f.value === cfg.funding_source)?.label || 'Season Pool'})`}</h2>
               <table><tbody>
                 {cfg.payout_structure.map(p => (
-                  <tr key={p.place}><td>{p.label || `Place ${p.place}`}</td><td>{p.pct}%</td><td>{board.summary?.prize_pool ? `$${Math.floor(board.summary.prize_pool * p.pct / 100).toLocaleString()}` : ''}</td></tr>
+                  <tr key={p.place}><td>{p.label || `${T.place} ${p.place}`}</td><td>{p.pct}%</td><td>{board.summary?.prize_pool ? `$${Math.floor(board.summary.prize_pool * p.pct / 100).toLocaleString()}` : ''}</td></tr>
                 ))}
               </tbody></table>
             </>
           )}
-          <p style={{ fontSize: '10pt', marginTop: '14pt' }}>Scan The QR Code For Live Standings, Your Points Breakdown And The Championship Cut Line.</p>
+          <p style={{ fontSize: '10pt', marginTop: '14pt' }}>{T.scan}</p>
         </>
       )}
     </main>

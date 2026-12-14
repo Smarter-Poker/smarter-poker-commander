@@ -464,7 +464,7 @@ export function RevokeConfirmModal({ target, busy, onConfirm, onClose }) {
       ? `Revoke Tablet ${target.pairing_label || ''}?`
       : `Revoke All Tablets On Table ${target.table_number}?`;
   const body = isAll
-    ? 'Every Paired Tablet And Kiosk In This Room Will Drop To Shortened Names Until Re-Paired With A Staff PIN.'
+    ? 'Every Paired Tablet, Kiosk And TV In This Room Will Need To Be Paired Again.'
     : isDevice
       ? `Only Tablet ${target.pairing_label || ''} At Table ${target.table_number} Will Be Revoked. Every Other Tablet In The Room Stays Connected.`
       : `Every Paired Tablet Bound To Table ${target.table_number} Will Be Revoked. Other Tables In The Room Stay Connected.`;
@@ -771,6 +771,7 @@ export function FullscreenTableChrome({
   setShowTournamentClock,
   adjustTime,
   onStacksSaved,
+  roomStyle,
   shotClockSeconds,
   setShotClockSeconds,
   shotClockCollapsed,
@@ -1171,7 +1172,7 @@ export function FullscreenTableChrome({
 
       {!isTournamentTable(fullscreenTable) && <CashAlerts players={fullscreenSeats} adjustTime={adjustTime} />}
       <div className="tt-workspace">
-        <div className="tt-viewport">
+        <div className="tt-viewport" style={roomStyle}>
           {renderTableVisual(fullscreenTable, true)}
         </div>
 
@@ -1370,7 +1371,7 @@ export function FullscreenTableChrome({
               <ArrowLeft size={18} color="#F2F7FF" aria-hidden="true" /> Back To Table
             </SatinButton>
             <iframe
-              src={'/commander/tournaments/' + lockedTournamentId + '/clock-display'}
+              src={'/commander/tournaments/' + lockedTournamentId + '/clock-display?view=dealer'}
               style={{ flex: 1, minHeight: 0, width: '100%', border: 'none', display: 'block' }}
               allow="autoplay; fullscreen"
               title="Tournament Clock"
@@ -1417,7 +1418,7 @@ export function FullscreenTableChrome({
         }
 
         return (
-          <div style={{
+          <div data-scrollable="true" style={{
             position: 'absolute', inset: 0, zIndex: 9999,
             background: isExpired ? 'rgba(239,68,68,0.94)' : isUrgent ? 'rgba(30,10,10,0.96)' : 'rgba(10,24,41,0.96)',
             display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',

@@ -12,6 +12,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { loadDisplayPrefs } from './displayPrefs';
 import { subscribeTvTakeoverStore, refreshTvTakeoverStore } from './tvTakeoverStore';
 import { useTvRealtime } from './tvRealtime';
+import { formatRoomBilingualText } from './clockAccessibility';
 
 export const BILINGUAL_TV_MODES = Object.freeze(['off', 'rotate', 'dual']);
 export const BILINGUAL_QUERY_MODES = Object.freeze(['off', 'rotate', 'dual', 'es', 'en', 'bilingual']);
@@ -165,6 +166,21 @@ export const TV_ES_DICTIONARY = Object.freeze({
   'chip leaders': 'Lideres En Fichas',
   'live updates': 'Actualizaciones En Vivo',
   'hand for hand': 'Mano Por Mano',
+  // Clock moment animations (2026-12-14, src/lib/commander/clockMoments.js)
+  level: 'Nivel',
+  'level up': 'Sube El Nivel',
+  'minute break': 'Minutos De Descanso',
+  'break time': 'Hora Del Descanso',
+  'play resumes': 'Se Reanuda El Juego',
+  'back in action': 'De Vuelta Al Juego',
+  'the bubble': 'La Burbuja',
+  paid: 'Pagados',
+  'bubble burst': 'Revento La Burbuja',
+  'in the money': 'En Los Premios',
+  'down to one table': 'Queda Una Mesa',
+  'player eliminated': 'Jugador Eliminado',
+  'player remains': 'Jugador Queda',
+  'players remain': 'Jugadores Quedan',
   'registration open': 'Registro Abierto',
   'late reg open': 'Registro Tardio Abierto',
   'late reg closed': 'Registro Tardio Cerrado',
@@ -191,6 +207,51 @@ export const TV_ES_DICTIONARY = Object.freeze({
   'bounty pool': 'Bolsa De Recompensas',
   'tables remaining': 'Mesas Restantes',
   'game type': 'Tipo De Juego',
+  // Clock Builder Phase 2 tiles
+  're-entries': 'Reentradas',
+  'last player eliminated': 'Ultimo Jugador Eliminado',
+  'mystery bounties': 'Recompensas Misteriosas',
+  seating: 'Asientos',
+  'seats filled': 'Asientos Ocupados',
+  'open seats': 'Asientos Libres',
+  'league standings': 'Clasificacion De La Liga',
+  'next tournament': 'Proximo Torneo',
+  'sponsored by': 'Patrocinado Por',
+  'custom image': 'Imagen',
+  // Split Clock and Dealer And Floor View (src/components/commander/displays/CompactClock.jsx)
+  'next round': 'Siguiente Ronda',
+  'paused · hand for hand': 'Pausado · Mano Por Mano',
+  'split clock': 'Reloj Dividido',
+  'dealer clock': 'Reloj Del Repartidor',
+  'clock unavailable': 'Reloj No Disponible',
+  'loading tournament clock': 'Cargando Reloj Del Torneo',
+  // Phase 5 phone view and clock overlay (2026-12-13).
+  'live': 'En Vivo',
+  'final table': 'Mesa Final',
+  'scheduled': 'Programado',
+  'completed': 'Finalizado',
+  'cancelled': 'Cancelado',
+  'clock paused': 'Reloj En Pausa',
+  'loading tournament': 'Cargando Torneo',
+  'tournament not found': 'Torneo No Encontrado',
+  'reconnecting': 'Reconectando',
+  'big blind ante': 'Ante De Ciega Grande',
+  'show all payouts': 'Ver Todos Los Premios',
+  'show fewer payouts': 'Ver Menos Premios',
+  'seat': 'Asiento',
+  'no live tournament': 'Sin Torneo En Vivo',
+  'add a tournament id to the overlay url': 'Agregue Un ID De Torneo A La URL',
+  // Clock Builder Phase 4 tiles and screen controls
+  'color up': 'Cambio De Fichas',
+  'chip counts': 'Conteo De Fichas',
+  'blind schedule': 'Estructura De Ciegas',
+  'start time': 'Hora De Inicio',
+  'starts in': 'Comienza En',
+  'seat map': 'Mapa De Asientos',
+  'this break': 'Este Descanso',
+  'starting soon': 'Comienza Pronto',
+  automatic: 'Automatico',
+  now: 'Ahora',
 });
 
 function isAllCapsLabel(text) {
@@ -274,6 +335,10 @@ export function formatBilingualTvText(en, mode = 'off', activeLocale = 'en') {
   if (!es || es.toLowerCase() === String(en || '').trim().toLowerCase()) return en;
   return `${en} / ${es}`;
 }
+
+// A room's own words with its typed Spanish version (Clock Builder Phase 6).
+// Pure and dependency free, so the clock board can use it without this module's hooks.
+export { formatRoomBilingualText };
 
 /**
  * Hook that manages the active display locale ('en' | 'es') for Wall TVs.
@@ -378,6 +443,7 @@ export default {
   normalizeBilingualTvMode,
   tvTranslate,
   formatBilingualTvText,
+  formatRoomBilingualText,
   useTvBilingualLocale,
   useVenueBilingualMode,
 };

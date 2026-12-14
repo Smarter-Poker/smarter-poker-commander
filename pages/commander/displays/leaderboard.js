@@ -6,7 +6,7 @@
  * Custom Leaderboards with Prize-Pool Payout Ladder right rail, League Standings,
  * Time-Period Selector, and crisp 10ft TV typography.
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { Fragment, useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { Trophy, Crown, Award, Loader2, DollarSign } from 'lucide-react';
 import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
@@ -21,8 +21,9 @@ import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
-import { getScoringLabel } from '../../../src/lib/commander/leagueConfig';
+import { getScoringLabel, parseLeagueConfig } from '../../../src/lib/commander/leagueConfig';
 import { prizePlaceTitle, prizeTextOf } from '../../../src/lib/commander/leaderboardPrizes';
+import { leagueTvFunding, leagueTvStandingsUrl } from '../../../src/lib/commander/seasonUi';
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
@@ -354,24 +355,28 @@ export default function LeaderboardDisplay() {
             ? asArray(apiData(lgJson).leagues)
             : asArray(lgJson?.leagues);
           let standingsFailed = false;
-          for (const lg of leagues.slice(0, 3)) {
+          for (const lg of leagues.filter(l => !parseLeagueConfig(l.scoring_system).practice).slice(0, 3)) {
             try {
-              const stRes = await commanderFetch(`/api/commander/leagues/${lg.id}/standings?venue_id=${venueId}`, fetchOpts);
+              const stRes = await commanderFetch(leagueTvStandingsUrl(lg.id, venueId), fetchOpts);
               if (!stRes.ok) { standingsFailed = true; continue; }
               const stJson = await stRes.json().catch(() => null);
               const standings = asArray(apiData(stJson).standings).length > 0
                 ? asArray(apiData(stJson).standings)
                 : asArray(stJson?.standings);
+              const stSummary = apiData(stJson)?.summary || {};
+              const cutRank = Number(stSummary.cut_line_rank) || null;
+              const sponsor = parseLeagueConfig(lg.scoring_system).sponsor;
+              const funding = leagueTvFunding(apiData(stJson), lg);
               if (standings.length > 0) {
                 const maxPts = Math.max(...standings.map(s => Number(s.points || 0)), 1);
                 leagueBuilt.push({
                   id: `league-${lg.id}`,
                   title: lg.name,
-                  subtitle: `${standings.length} Players · ${getScoringLabel(lg.scoring_system)}${lg.prize_pool ? ` · $${Number(lg.prize_pool).toLocaleString()} Prize Pool` : ''}`,
+                  subtitle: `${standings.length} Players · ${getScoringLabel(lg.scoring_system)}${funding.pool ? ` · $${Number(funding.pool).toLocaleString()} Prize Pool` : ''}${sponsor?.name ? ` · Presented By ${sponsor.name}` : ''}`,
                   scoreHeader: 'POINTS',
                   source: 'league',
-                  prizePoolTotal: Number(lg.prize_pool || 0) || null,
-                  prizes: normalizePrizes(lg.prizes),
+                  prizePoolTotal: funding.pool,
+                  prizes: funding.ladder || normalizePrizes(lg.prizes),
                   entries: standings.slice(0, 12).map((s, i) => ({
                     rank: i + 1,
                     name: s.player_name || 'Player',
@@ -380,6 +385,9 @@ export default function LeaderboardDisplay() {
                     scoreDisplay: Number(s.points || 0).toLocaleString(),
                     detail: [s.events_played ? `${s.events_played} ${Number(s.events_played) === 1 ? 'Event' : 'Events'}` : null, s.wins ? `${s.wins} ${Number(s.wins) === 1 ? 'Win' : 'Wins'}` : null, s.cashes ? `${s.cashes} ${Number(s.cashes) === 1 ? 'Cash' : 'Cashes'}` : null, s.earnings ? `$${Number(s.earnings).toLocaleString()}` : null].filter(Boolean).join(' · '),
                     barPct: Math.round((Number(s.points || 0) / maxPts) * 100),
+                    clinched: Boolean(s.clinched),
+                    rankDelta: Number(s.rank_delta) || 0,
+                    cutAfter: Boolean(cutRank) && i + 1 === cutRank && standings.length > cutRank,
                   })),
                 });
               }
@@ -730,8 +738,8 @@ export default function LeaderboardDisplay() {
                   const t = ti(entry.tier);
 
                   return (
+                    <Fragment key={`${board.id}-${i}`}>
                     <div
-                      key={`${board.id}-${i}`}
                       className="lb-row cmd-tv-row flex items-center px-4 py-3 rounded-xl mb-1.5"
                       data-rank={rank}
                       style={{
@@ -771,6 +779,12 @@ export default function LeaderboardDisplay() {
                                 {t.l}
                               </span>
                             )}
+                            {entry.clinched && (
+                              <span className="text-lg font-extrabold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#1054AE]/30 text-[#F2F7FF] border border-[#1054AE]/50">{tr('Clinched')}</span>
+                            )}
+                            {entry.rankDelta !== 0 && board?.source === 'league' && (
+                              <span className="text-lg font-bold text-[#BDD0E2] flex-shrink-0">{entry.rankDelta > 0 ? `${tr('Up')} ${entry.rankDelta}` : `${tr('Down')} ${Math.abs(entry.rankDelta)}`}</span>
+                            )}
                             {board?.source === 'poy' && entry.wins > 0 && (
                               <span className="inline-flex items-center gap-1 text-lg font-extrabold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#1054AE]/20 text-[#F2F7FF] border border-[#1054AE]/45">
                                 <Trophy className="w-3.5 h-3.5" />
@@ -807,6 +821,14 @@ export default function LeaderboardDisplay() {
                         </div>
                       </div>
                     </div>
+                    {entry.cutAfter && (
+                      <div className="flex items-center gap-3 px-4 my-2" role="separator" aria-label={tr('Championship Cut Line')}>
+                        <div className="flex-1 border-t-2 border-dashed border-[#1054AE]" />
+                        <span className="text-lg font-extrabold uppercase tracking-widest text-[#F2F7FF]">{tr('Championship Cut Line')}</span>
+                        <div className="flex-1 border-t-2 border-dashed border-[#1054AE]" />
+                      </div>
+                    )}
+                    </Fragment>
                   );
                 })}
               </div>

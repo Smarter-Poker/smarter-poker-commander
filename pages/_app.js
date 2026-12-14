@@ -59,7 +59,7 @@ const VenuePushBridge = dynamic(
   () => import('../src/components/commander/shared/VenuePushBridge'),
   { ssr: false }
 );
-const VENUE_PUSH_EXCLUDED_ROUTES = new Set(['/commander/choose-club', '/commander/login', '/commander/register', '/commander/install', '/commander/downloads', '/commander/verify-receipt', '/commander/pass/[token]', '/commander/prefill', '/commander/rewards/[venueId]']);
+const VENUE_PUSH_EXCLUDED_ROUTES = new Set(['/commander/choose-club', '/commander/login', '/commander/register', '/commander/install', '/commander/downloads', '/commander/verify-receipt', '/commander/pass/[token]', '/commander/prefill', '/commander/rewards/[venueId]', '/commander/desk-display']);
 function shouldMountVenuePush(pathname) {
   return Boolean(pathname) && pathname.startsWith('/commander/') && !VENUE_PUSH_EXCLUDED_ROUTES.has(pathname);
 }
@@ -94,6 +94,7 @@ export function isTvViewportRoute(pathname, query = {}) {
 }
 const STAFF_LANGUAGE_EXCLUDED_ROUTES = new Set([
   '/commander/kiosk',
+  '/commander/desk-display',
   '/commander/lobby',
   '/commander/my-promos',
   '/commander/rewards/[venueId]',
@@ -103,6 +104,7 @@ const STAFF_LANGUAGE_EXCLUDED_ROUTES = new Set([
   '/commander/check-in/[code]',
   '/commander/waitlist/status/[id]',
   '/commander/tournaments/[id]/public',
+  '/commander/tournaments/[id]/phone',
   '/commander/tournaments/[id]/clock-display',
   '/commander/tournaments/[id]/seating-display',
   '/commander/tournaments/[id]/structure-display',
@@ -142,6 +144,9 @@ const PUBLIC_SCREEN_ROUTES = new Set([
   '/tv',
   '/commander/tv',
   '/commander/kiosk',
+  // Counter-facing iPad paired to one staff desk: shows the player only their
+  // own enrollment details, the waiver pad and their member card.
+  '/commander/desk-display',
   '/commander/lobby',
   '/commander/my-promos',
   '/commander/rewards/[venueId]',
@@ -154,6 +159,7 @@ const PUBLIC_SCREEN_ROUTES = new Set([
   '/commander/tablet/[tableNumber]',
   '/commander/dealer/[tableNumber]',
   '/commander/tournaments/[id]/public',
+  '/commander/tournaments/[id]/phone',
   // Paper output: the league poster prints without the app header. Its data
   // still comes from staff-only routes.
   '/commander/leagues/print',
@@ -205,7 +211,9 @@ export function isOutputOnlyScreen(pathname, query = {}) {
 }
 export function shouldShowPublicHeader(pathname) {
   if (!isPublicScreenRoute(pathname) || OUTPUT_ONLY_ROUTES.has(pathname)) return false;
-  if (isDisplayOrTvRoute(pathname) || pathname === '/commander/kiosk') return false;
+  // Device-output screens (the kiosk and the counter iPad) own their venue
+  // header and never show the staff or public global header.
+  if (isDisplayOrTvRoute(pathname) || pathname === '/commander/kiosk' || pathname === '/commander/desk-display') return false;
   return true;
 }
 

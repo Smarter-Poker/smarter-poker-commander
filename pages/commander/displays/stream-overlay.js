@@ -3,7 +3,8 @@
  * /commander/displays/stream-overlay?tournamentId=...&venueId=... (or venue / venue_id, QA wave 2 A26)&bg=transparent|chroma&position=bottom|top
  *
  * 16:9 broadcast browser source with #SMARTERDESIGN lower-third ticker and
- * top-right compact prize-pool / chip-leader bug. Strictly zero sensitive PII
+ * top-right compact prize-pool / chip-leader bug. With ?mode=clock it draws
+ * the tournament clock's tiles instead (ClockTilesOverlay, Phase 5). Strictly zero sensitive PII
  * (chip leader shown as First Name + Last Initial only).
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
@@ -33,6 +34,12 @@ import {
 } from '../../../src/components/commander/streaming/streamOverlayUtils';
 
 export { formatPublicPlayerAlias, formatCashFeatureTableSummary };
+
+// Phase 5 (2026-12-13): ?mode=clock draws the tournament clock's own tiles for OBS / vMix.
+const ClockTilesOverlay = dynamic(
+  () => import('../../../src/components/commander/streaming/ClockTilesOverlay'),
+  { ssr: false }
+);
 
 const TvEmergencyOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
@@ -141,6 +148,12 @@ function formatStatusLabel(status, isRunning, isPaused, onBreak) {
 }
 
 export default function TournamentStreamOverlay() {
+  const router = useRouter();
+  if (firstQueryValue(router.query.mode).toLowerCase() === 'clock') return <ClockTilesOverlay />;
+  return <ClassicStreamOverlay />;
+}
+
+function ClassicStreamOverlay() {
   const router = useRouter();
   const queryTournamentId = firstQueryValue(router.query.tournamentId || router.query.tournament_id);
   const queryVenueId = firstQueryValue(router.query.venueId || router.query.venue_id || router.query.venue);

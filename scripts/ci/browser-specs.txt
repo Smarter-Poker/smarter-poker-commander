@@ -9,6 +9,7 @@ tests/e2e/waitlist-boards.spec.ts
 tests/e2e/tournament-director-operations.spec.ts
 tests/e2e/tournament-operations-review.spec.ts
 tests/e2e/tournament-setup.spec.ts
+tests/e2e/tournament-tool-switches.spec.ts
 tests/e2e/tournament-clock-screen.spec.ts
 tests/e2e/tv-hub-device-control.spec.ts
 tests/e2e/tournament-schedule.spec.ts
@@ -58,3 +59,11 @@ tests/e2e/tv-pair-device.spec.ts
 tests/e2e/phase4-money-roundtrip.spec.ts
 tests/e2e/member-card-time.spec.ts
 tests/e2e/qr-chaos-stress.spec.ts
+tests/e2e/desk-display-counter.spec.ts
+tests/e2e/clock-preset-sharing.spec.ts
+tests/e2e/clock-sponsor-scheduling.spec.ts
+tests/e2e/clock-rehearsal-schedule-split.spec.ts
+tests/e2e/clock-phone-overlay.spec.ts
+tests/e2e/clock-screens.spec.ts
+tests/e2e/clock-accessibility-build.spec.ts
+tests/e2e/clock-moments-tv-layouts.spec.ts

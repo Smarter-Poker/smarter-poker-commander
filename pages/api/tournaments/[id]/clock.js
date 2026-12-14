@@ -8,9 +8,12 @@ import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBra
  * Clock state is persisted in the tournament row (clock_state JSONB column)
  * so it survives server restarts and works across multiple instances.
  */
+import { fetchTournamentToolSwitches, isToolOn, TOOL_OFF_BODY } from '../../../../src/lib/commander/tournamentToolSwitches';
+import { applyTournamentSettingsPatch } from '../../../../src/lib/commander/tournamentSettingsPatch';
 import { toFloorCageRadarEntries } from '../../../../src/lib/commander/floorCageRadarEntries';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../src/lib/commander/auth';
+import { recordToolUse } from '../../../../src/lib/commander/toolUsage';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { releaseEventTables } from '../../../../src/lib/commander/releaseEventTables';
 import { applyTournamentToLeagues } from '../../../../src/lib/commander/leagueStandings';
@@ -36,7 +39,8 @@ import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEnt
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
-import { normalizeClockLayout } from '../../../../src/lib/commander/clockLayout';
+import { CLOCK_SCREEN_MAIN_ID, cleanClockPortraits, cleanClockScreens, normalizeClockLayout } from '../../../../src/lib/commander/clockLayout';
+import { cleanClockMoments } from '../../../../src/lib/commander/clockMoments';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import {
   getActiveMixedGame,
@@ -55,6 +59,8 @@ import {
 import { summarizeMysteryBountyPool } from '../../../../src/lib/commander/mysteryBounty';
 import { sanitizePauseReason } from '../../../../src/lib/commander/announcementVoices';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
+import { lateRegistrationFeed, loadClockExtras, requestedClockExtras } from '../../../../src/lib/commander/clockExtras';
+import { loadScreenClockPreset } from '../../../../src/lib/commander/screenClockPreset';
 
 /**
  * Whether the caller of the public clock may see full player names on the
@@ -298,7 +304,7 @@ const CLOCK_TOURNAMENT_COLUMNS = [
   'final_payouts', 'tournament_type', 'bounty_amount',
   'variant', 'is_multi_day', 'total_days', 'current_day', 'flight_label',
   'resume_time', 'late_registration_levels', 'late_reg_open', 'starting_chips',
-  'poker_venues(id,name,logo_url)'
+  'allows_rebuys', 'poker_venues(id,name,logo_url)'
 ].join(', ');
 
 // See floor-view.js: the same clock_state backfill used to fire from this
@@ -851,17 +857,30 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
 
     // Null means the assignment was cleared or its row is gone. On
     // store failure, omit the field so TVs retain the last preset.
+    // Null means no preset applies (built-in board). On store failure, omit
+    // the field so TVs retain the last preset. Scheduled Layouts (2026-12-13):
+    // the tournament's own preset, then the room schedule, then the room default.
     let screenPreset;
-    const wantsPreset = include.includes('preset');
-    const presetId = wantsPreset ? tournament.settings?.clock_preset_id : null;
-    if (wantsPreset && !presetId) screenPreset = null;
-    if (presetId) {
-      const { data, error } = await getSupabase().from('commander_clock_presets')
-        .select('id,theme,display_options').eq('venue_id', tournament.venue_id)
-        .eq('id', presetId).maybeSingle();
-      if (error) console.warn('[clock] Could not load screen preset:', error.message);
-      else if (!data) screenPreset = null;
-      else {
+    let presetRule;
+    if (include.includes('preset')) {
+      // ?preset_id= lets a stream overlay show another of this room's presets (Phase 5, 2026-12-13);
+      // the lookup is scoped to the event's own room, so another room's preset reads as none.
+      const askedPreset = typeof req.query.preset_id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.query.preset_id)
+        ? req.query.preset_id : null;
+      let loaded;
+      if (askedPreset) {
+        const { data: asked, error: askedError } = await getSupabase().from('commander_clock_presets')
+          .select('id,theme,display_options,is_default').eq('venue_id', tournament.venue_id).eq('id', askedPreset).maybeSingle();
+        if (askedError) console.warn('[clock] Could not load the asked preset:', askedError.message);
+        loaded = { row: askedError ? undefined : (asked || null), rule: undefined };
+      } else {
+        // A paired TV's own preset (2026-12-14, clockTvView.js) comes first in the usual order.
+        loaded = await loadScreenClockPreset(getSupabase(), tournament, { nowMs: serverNowMs, columns: 'id,theme,display_options,is_default', tvPresetId: typeof req.query.tv_preset === 'string' ? req.query.tv_preset : null });
+      }
+      const data = loaded.row;
+      presetRule = loaded.rule;
+      if (data === null) screenPreset = null;
+      else if (data) {
         // This endpoint is public. Only expose the selected TV's rendering options.
         const pick = (source, keys) => Object.fromEntries(keys.filter(key => source?.[key] !== undefined).map(key => [key, source[key]]));
         screenPreset = {
@@ -875,6 +894,14 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         // Only a validated custom layout is published: tile ids from the registry, nothing else.
         const screenLayout = normalizeClockLayout(data.display_options?.layout);
         if (screenLayout) screenPreset.display_options.layout = screenLayout;
+        // Clock Builder Phase 4: the preset's other screens, through the same validator (tile ids and settings only).
+        const presetScreens = cleanClockScreens(data.display_options?.screens);
+        if (presetScreens) screenPreset.display_options.screens = presetScreens;
+        // 2026-12-14: moment animation settings and edited portrait versions, validated, nothing else.
+        const presetMoments = cleanClockMoments(data.display_options?.moments);
+        if (presetMoments) screenPreset.display_options.moments = presetMoments;
+        const presetPortraits = cleanClockPortraits(data.display_options?.portraits, [CLOCK_SCREEN_MAIN_ID, ...(presetScreens?.list || []).map(screen => screen.id)]);
+        if (presetPortraits) screenPreset.display_options.portraits = presetPortraits;
       }
     }
 
@@ -963,6 +990,19 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         ? { ...rawVault, isActivated: true, activationLabel: 'Active (Unlocked By Tournament Director)' }
         : rawVault;
     }
+    // Clock Builder Phase 2: records the optional tiles read, only for a TV that
+    // asks (?include=extras&tiles=...) and only the tiles it named.
+    let clockExtras;
+    if (include.includes('extras')) {
+      const extraTiles = requestedClockExtras(req.query.tiles);
+      const namesNeeded = extraTiles.includes('last_eliminated') || extraTiles.includes('league_standings');
+      const extraFullNames = namesNeeded
+        ? (fullNamesResolved ?? await clockCallerSeesFullNames(req, getSupabase(), tournament.venue_id))
+        : false;
+      clockExtras = extraTiles.length
+        ? await loadClockExtras(getSupabase(), { tournament, tiles: extraTiles, fullNames: Boolean(extraFullNames), mysteryVault: mysteryVaultTelemetry, nowMs: serverNowMs })
+        : {};
+    }
     const wave3Telemetry = {
       final_table_adjustment: finalTableAdjustment,
       late_reg_metrics: lateRegMetrics,
@@ -982,6 +1022,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       success: true,
       data: {
         preset: screenPreset,
+        ...(presetRule ? { preset_rule: { source: presetRule.source, next_change_ms: presetRule.next_change_ms } } : {}),
         defaultAnnouncerVoice,
         server_now: new Date(serverNowMs).toISOString(),
         server_now_ms: serverNowMs,
@@ -1014,8 +1055,11 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           // B-30: manual break countdown for the displays.
           onBreak: Boolean(clockState?.on_break),
           breakEndsAt: clockState?.on_break ? (clockState.break_ends_at || null) : null,
-          breakSecondsLeft: breakSecondsLeft(clockState, serverNowMs)
+          breakSecondsLeft: breakSecondsLeft(clockState, serverNowMs),
+          // Late registration as this clock sees it, unscheduled breaks included (null when the event has none).
+          lateRegistration: lateRegistrationFeed({ tournament, blindStructure, currentLevelIndex: currentLevel, remainingSeconds, clockState, nowMs: serverNowMs })
         },
+        ...(clockExtras ? { extras: clockExtras } : {}),
         // 2026-07-25 audit fix: expose the floor message stored in settings.clock_state
         // message.js stamps expires_at on every floor announcement, and this
         // returned it regardless. The TD's own display filters on expiry, but
@@ -1180,40 +1224,58 @@ async function handleClockAction(req, res, tournamentId, staff) {
       || action === 'table_break_ready'
       || action === 'broadcast_preset_announcement'
     ) {
+      // Per-room switches (Tournament Settings > Tournament Tools).
+      const toolForAction = {
+        fleet_shot_clock_activate: 'shot_clock_fleet',
+        fleet_time_bank_grant: 'shot_clock_fleet',
+        apply_heads_up_halve: 'final_table_rollback',
+        table_break_ready: 'restart_gate',
+        broadcast_preset_announcement: 'floor_pa_deck',
+      }[action];
+      if (!isToolOn(await fetchTournamentToolSwitches(getSupabase(), tournament.venue_id), toolForAction)) {
+        return res.status(403).json(TOOL_OFF_BODY(toolForAction));
+      }
       const nowMs = Date.now();
       const nowIso = new Date(nowMs).toISOString();
       const nextSettings = { ...settings };
       let nextBlindStructure = null;
       let responseExtra = {};
       let syncReason = action;
+      // Actions that only change their own settings keys go through the
+      // compare-and-set patch (never touching clock_state); the two that move
+      // the clock itself write only if the row is unchanged since it was read.
+      let computePatch = null;
 
       if (action === 'fleet_shot_clock_activate') {
-        const baseShotClock = normalizeShotClockConfig(tournament);
-        const seconds = req.body?.seconds !== undefined
-          ? Math.max(10, Math.min(120, Number(req.body.seconds) || baseShotClock.seconds))
-          : baseShotClock.seconds;
-        const timeBankChips = req.body?.time_bank_chips !== undefined
-          ? Math.max(0, Math.min(20, Number(req.body.time_bank_chips) || 0))
-          : baseShotClock.time_bank_chips;
-        const nextShotClock = {
-          ...baseShotClock,
-          enabled: true,
-          seconds,
-          time_bank_chips: timeBankChips,
-          device_target: 'table_tablet',
+        computePatch = (fresh) => {
+          const baseShotClock = normalizeShotClockConfig({ ...tournament, settings: fresh });
+          const seconds = req.body?.seconds !== undefined
+            ? Math.max(10, Math.min(120, Number(req.body.seconds) || baseShotClock.seconds))
+            : baseShotClock.seconds;
+          const timeBankChips = req.body?.time_bank_chips !== undefined
+            ? Math.max(0, Math.min(20, Number(req.body.time_bank_chips) || 0))
+            : baseShotClock.time_bank_chips;
+          const nextShotClock = {
+            ...baseShotClock,
+            enabled: true,
+            seconds,
+            time_bank_chips: timeBankChips,
+            device_target: 'table_tablet',
+          };
+          responseExtra = { fleet_shot_clock: { active: true, shot_clock: nextShotClock } };
+          return {
+            fleet_shot_clock_active: true,
+            shot_clock_enabled: true,
+            shot_clock_seconds: nextShotClock.seconds,
+            shot_clock_time_banks: nextShotClock.time_bank_chips,
+            shot_clock: nextShotClock,
+          };
         };
-        nextSettings.fleet_shot_clock_active = true;
-        nextSettings.shot_clock_enabled = true;
-        nextSettings.shot_clock_seconds = nextShotClock.seconds;
-        nextSettings.shot_clock_time_banks = nextShotClock.time_bank_chips;
-        nextSettings.shot_clock = nextShotClock;
-        responseExtra = { fleet_shot_clock: { active: true, shot_clock: nextShotClock } };
       } else if (action === 'fleet_time_bank_grant') {
         const grantCount = Math.max(1, Math.min(20, Math.round(Number(req.body?.count) || 1)));
         const grantReason = (typeof req.body?.reason === 'string' && req.body.reason.trim())
           ? req.body.reason.trim().slice(0, 200)
           : 'Director Time Bank Grant';
-        const prevGrants = Array.isArray(settings.global_time_bank_grants) ? settings.global_time_bank_grants : [];
         const grant = {
           id: `tbg_${nowMs}`,
           count: grantCount,
@@ -1221,9 +1283,12 @@ async function handleClockAction(req, res, tournamentId, staff) {
           granted_at: nowIso,
           granted_by: staff.display_name || staff.name || null,
         };
-        const nextGrants = [...prevGrants, grant].slice(-100);
-        nextSettings.global_time_bank_grants = nextGrants;
-        responseExtra = { grant, time_bank_grants: nextGrants };
+        computePatch = (fresh) => {
+          const prevGrants = Array.isArray(fresh.global_time_bank_grants) ? fresh.global_time_bank_grants : [];
+          const nextGrants = [...prevGrants, grant].slice(-100);
+          responseExtra = { grant, time_bank_grants: nextGrants };
+          return { global_time_bank_grants: nextGrants };
+        };
       } else if (action === 'apply_heads_up_halve') {
         if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
@@ -1287,9 +1352,6 @@ async function handleClockAction(req, res, tournamentId, staff) {
             error: { code: 'VALIDATION_ERROR', message: 'Valid Positive table_number Required' },
           });
         }
-        const prevChecks = (settings.break_readiness_checks && typeof settings.break_readiness_checks === 'object' && !Array.isArray(settings.break_readiness_checks))
-          ? settings.break_readiness_checks
-          : {};
         const checkEntry = {
           dealer_seated: Boolean(req.body?.dealer_seated),
           color_up_verified: Boolean(req.body?.color_up_verified),
@@ -1297,9 +1359,14 @@ async function handleClockAction(req, res, tournamentId, staff) {
           updated_at: nowIso,
           updated_by: staff.display_name || staff.name || null,
         };
-        const nextChecks = { ...prevChecks, [String(tableNum)]: checkEntry };
-        nextSettings.break_readiness_checks = nextChecks;
-        responseExtra = { table_number: tableNum, break_readiness: nextChecks };
+        computePatch = (fresh) => {
+          const prevChecks = (fresh.break_readiness_checks && typeof fresh.break_readiness_checks === 'object' && !Array.isArray(fresh.break_readiness_checks))
+            ? fresh.break_readiness_checks
+            : {};
+          const nextChecks = { ...prevChecks, [String(tableNum)]: checkEntry };
+          responseExtra = { table_number: tableNum, break_readiness: nextChecks };
+          return { break_readiness_checks: nextChecks };
+        };
       } else if (action === 'broadcast_preset_announcement') {
         const presetId = typeof req.body?.preset_id === 'string' ? req.body.preset_id.trim() : '';
         const preset = presetId ? PRESET_FLOOR_ANNOUNCEMENTS.find((p) => p.id === presetId) : null;
@@ -1332,8 +1399,44 @@ async function handleClockAction(req, res, tournamentId, staff) {
         responseExtra = { current_message: announcement };
       }
 
+      if (computePatch) {
+        const patched = await applyTournamentSettingsPatch(getSupabase(), {
+          tournamentId,
+          venueId: tournament.venue_id,
+          computePatch,
+        });
+        if (patched.notFound) {
+          return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+        }
+        if (patched.conflict) {
+          return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'The Tournament Kept Changing. Nothing Was Saved, Please Try Again' } });
+        }
+        if (patched.error) {
+          console.warn(`[clock.js] ${action} update failed:`, patched.error.message || patched.error);
+          return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Save Tournament Clock Setting' } });
+        }
+        await recordToolUse(getSupabase(), tournament.venue_id, toolForAction, staff?.role);
+        broadcastTableSync({
+          venueId: tournament.venue_id,
+          tournamentId,
+          tableNumber: action === 'table_break_ready' ? Number(req.body?.table_number) : null,
+          reason: syncReason,
+        });
+        return res.status(200).json({
+          success: true,
+          data: {
+            server_now: nowIso,
+            server_now_ms: nowMs,
+            tournament: { ...tournament, settings: patched.settings, updated_at: patched.updated_at },
+            message: `Tournament ${action} Successful`,
+            ...responseExtra,
+          },
+        });
+      }
+
       const patchPayload = {
         settings: nextSettings,
+        updated_at: nowIso,
         ...(nextBlindStructure ? { blind_structure: nextBlindStructure } : {}),
       };
       const { data: updatedDirect, error: directErr } = await getSupabase()
@@ -1341,6 +1444,9 @@ async function handleClockAction(req, res, tournamentId, staff) {
         .update(patchPayload)
         .eq('id', tournamentId)
         .eq('venue_id', tournament.venue_id)
+        // Write only the version that was read, so the clock state and settings
+        // derived from it can never overwrite a newer change.
+        .eq('updated_at', tournament.updated_at)
         .select('*')
         .maybeSingle();
 
@@ -1351,7 +1457,14 @@ async function handleClockAction(req, res, tournamentId, staff) {
           error: { code: 'DB_ERROR', message: 'Failed To Save Tournament Clock Setting' },
         });
       }
+      if (!updatedDirect) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'TOURNAMENT_CHANGED', message: 'The Clock Changed While This Was Being Saved. Nothing Was Changed, Please Try Again' },
+        });
+      }
 
+      await recordToolUse(getSupabase(), tournament.venue_id, toolForAction, staff?.role);
       broadcastTableSync({
         venueId: tournament.venue_id,
         tournamentId,

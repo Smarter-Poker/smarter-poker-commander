@@ -2129,6 +2129,8 @@ export default function CommanderSettingsPage() {
             {/* Table Tablet Operations (lazy-loaded to keep Settings first-load JS flat) */}
             {currentTab.id === 'floor' && (
               <SettingsTabletOpsPanel
+                key={venueId}
+                venueId={venueId}
                 initialTabletOps={tabletOps}
                 controlsDisabled={controlsDisabled}
                 canManageSettings={canManageSettings}
