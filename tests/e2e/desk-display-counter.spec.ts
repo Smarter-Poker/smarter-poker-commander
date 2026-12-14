@@ -83,7 +83,10 @@ test('counter iPad pairs by code, shows only the player, returns the signature, 
 
   await pad.getByTestId('desk-pair-code').fill('zzzzzz');
   await pad.getByTestId('desk-pair-submit').click();
-  await expect(pad.getByRole('alert')).toBeVisible();
+  // Scoped to the pairing form: Next.js also mounts an (empty) role="alert"
+  // route announcer, so a page-wide getByRole('alert') matched two elements
+  // whenever the announcer had rendered and failed in strict mode.
+  await expect(pad.getByTestId('desk-pair-form').getByRole('alert')).toBeVisible();
 
   await pad.getByTestId('desk-pair-code').fill('abc234');
   await pad.getByTestId('desk-pair-submit').click();

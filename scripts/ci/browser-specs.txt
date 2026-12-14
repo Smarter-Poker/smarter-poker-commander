@@ -60,3 +60,4 @@ tests/e2e/phase4-money-roundtrip.spec.ts
 tests/e2e/member-card-time.spec.ts
 tests/e2e/qr-chaos-stress.spec.ts
 tests/e2e/desk-display-counter.spec.ts
+tests/e2e/clock-preset-sharing.spec.ts

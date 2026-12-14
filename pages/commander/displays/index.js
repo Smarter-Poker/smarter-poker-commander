@@ -68,7 +68,11 @@ const ClockPresetStudio = dynamic(
 );
 
 const CLOCK_STEPS = [
-  { title: 'Clock Presets', body: 'Pick A Starter Theme Or Saved Preset. Customize It And Check Both The Blind Level And Break Before Saving.', target: '#clock-templates' },
+  { title: 'Clock Presets', body: 'Pick A Starter Theme Or Saved Preset. Customize It And Check Each Sample Moment Before Saving.', target: '#clock-templates' },
+  { title: 'Build The Clock', body: 'Customize Preset Opens The Elements Tab. Each Zone Lists Its Tiles. Add Element Offers Every Tile That Fits The Zone, And The Arrows Reorder Them.', target: '[data-tour="cs-elements"]' },
+  { title: 'Room Tiles', body: 'Sponsor Logos, Announcements Ticker, Seating, League Standings, Mystery Bounties And Next Tournament Show Your Room\'s Own Records. A Tile With Nothing To Show Stays Hidden On The TV.', target: '[data-tour="cs-elements"]' },
+  { title: 'Custom Text And Image', body: 'Custom Text Shows Your Own Line. Insert Live Value Adds Numbers Such As Players Remaining That Update On The TV. Custom Image Uses A Picture From Your Display Images Or One You Upload.', target: '[data-tour="cs-elements"]' },
+  { title: 'Show When', body: 'Every Tile Has A Show When Rule: Always, Registration Open, Near The Bubble, In The Money, On Break, Final Table Or Level Before Color Up. Switch The Sample Moment Under The Preview To See Each One.', target: '[data-tour="cs-preview"]' },
   { title: 'Live Clocks', body: 'Preview An Event, Open Its Display Or Send It To A TV.', target: '#display-clocks' },
   { title: 'Paired Screens', body: 'Check What Each TV Reports And Assign Its Event.', target: '#clock-screens' },
 ];
