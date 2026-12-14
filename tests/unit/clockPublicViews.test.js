@@ -180,3 +180,19 @@ describe('browser bundle', () => {
     expect(read('src/lib/commander/clockPublicView.js')).not.toMatch(/from '\.\/clockExtras'/);
   });
 });
+
+describe('next break on the phone and the overlay', () => {
+  const withNextBreak = (rows) => {
+    const payload = clockPayload({ blindStructure: rows });
+    payload.preset.display_options.layout = { version: 1, zones: { left: ['next_break'], center: [], right: [], bottom: [] } };
+    return publicClockView(null, payload);
+  };
+  it('counts to the next scheduled break the way the TV does', () => {
+    const view = withNextBreak([{ level: 7, smallBlind: 400, bigBlind: 800, duration: 20 }, { level: 8, smallBlind: 500, bigBlind: 1000, duration: 20 }, { isBreak: true, duration: 10 }]);
+    // 754 seconds left in level 7, then 20 minutes of level 8.
+    expect(view.tiles).toEqual([{ id: 'next_break', label: 'Next Break', form: 'stat', value: '32:34' }]);
+  });
+  it('leaves the tile out when no break is ahead instead of showing a placeholder', () => {
+    expect(withNextBreak([{ level: 7, smallBlind: 400, bigBlind: 800, duration: 20 }, { level: 8, smallBlind: 500, bigBlind: 1000, duration: 20 }]).tiles).toEqual([]);
+  });
+});
