@@ -34,6 +34,7 @@ import {
   decodeM280FlatbedFrame,
   getSharedFlatbedScanner,
 } from '@smarter-poker/commander-shared/lib/idscan/m280Flatbed.mjs';
+import { applyFlatbedAutoTrigger } from '../../src/lib/commander/flatbedAutoTrigger';
 import {
   encodeEphemeralIdCanvas,
   encodeIdPortraitPhoto,
@@ -636,7 +637,12 @@ export default function MembersPage() {
       onCaptureButton: () => {
         handleFlatbedScanOnPageRef.current?.();
       },
+      // Hands-free member lookup: placing an ID on the glass scans it when no modal owns the scanner.
+      onCardDetected: () => {
+        handleFlatbedScanOnPageRef.current?.();
+      },
     });
+    applyFlatbedAutoTrigger(flatbed);
     flatbed.reconnectAuthorized().catch(() => {});
 
     return () => {
