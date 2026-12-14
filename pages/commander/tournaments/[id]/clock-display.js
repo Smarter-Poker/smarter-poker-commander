@@ -33,7 +33,8 @@ import useWakeLock from '../../../../src/hooks/useWakeLock';
 import useClientNow from '../../../../src/hooks/useClientNow';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch, commanderFetchJSON } from '../../../../src/lib/commander/commanderFetch';
-import { normalizeClockPreset, normalizeSdColor } from '../../../../src/lib/commander/sdPalette';
+import { normalizeSdColor } from '../../../../src/lib/commander/sdPalette';
+import { normalizeClockPreset, buildClockFacts } from '../../../../src/lib/commander/clockLayout';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
 import { playSoundPack, playTone } from '../../../../src/lib/commander/soundEngine';
@@ -728,6 +729,12 @@ export default function ClockDisplay() {
               total_chips: mergedTourney.total_chips_in_play ?? 0,
               prize_pool: pubPayouts.prize_pool ?? mergedTourney.actual_prizepool ?? 0,
               overlay_amount: pubPayouts.overlay_amount ?? 0,
+              // Room totals the optional clock tiles read; absent on an older feed.
+              bounty_pool: pubPayouts.bounty_pool,
+              total_rebuys: pubPayouts.total_rebuys,
+              total_addons: pubPayouts.total_addons,
+              players_eliminated: pubPayouts.players_eliminated,
+              tables_active: pubPayouts.tables_active,
               payouts: asArray(pubPayouts.places),
               player_stacks: asArray(pubChips.players).map(p => ({
                 name: p.player_name || 'Player',
@@ -1685,6 +1692,23 @@ export default function ClockDisplay() {
       ? 'DINNER BREAK'
       : (manualBreakSeconds != null ? 'BREAK - PLAY RESUMES IN' : tr('BREAK'));
 
+  // Values for the tiles a room can add. Only what the feed sent; nothing is assumed.
+  const explicitVariant = tSettings.game_variant || t.variant || null;
+  const levelSecondsLeft = loadError && lastConfirmed ? lastConfirmed.seconds
+    : manualBreakSeconds != null ? (seconds ?? clockState.remaining_seconds ?? null) : liveSeconds;
+  const clockFacts = buildClockFacts({
+    tournament: t, stats, blindStructure, levelIndex: currentLevelIdx, levelNumber: currentLevel,
+    levelSeconds: levelSecondsLeft, nowMs: effectiveNowMs,
+    payouts: payouts.map((p, i) => ({ place: p.place || i + 1, amount: resolvePayoutAmount(p, prizePool) })),
+    playersRemaining: playersIn, bigBlind: blinds.big_blind,
+    gameType: explicitVariant ? getGameVariantLabel(explicitVariant) : null,
+    started: !['scheduled', 'registration', 'registering'].includes(t.status),
+  });
+  if (Object.keys(nextBlinds).length > 0) {
+    clockFacts.nextBlindsText = nextBlinds.is_break ? tr('Break')
+      : `${(nextBlinds.small_blind || 0).toLocaleString()} / ${(nextBlinds.big_blind || 0).toLocaleString()}`;
+  }
+
   const showMetaStrip = Boolean(
     (gameVariant && gameVariant !== 'nlh')
     || flightLabel
@@ -2265,7 +2289,7 @@ export default function ClockDisplay() {
             payouts={remainingPayouts.map((p, i) => ({ place: p.place || i + 1, amount: resolvePayoutAmount(p, prizePool) }))}
             nextBreak={nextBreakSec ? formatClock(nextBreakSec) : '--:--'} colorUp={nextColorUpLabel}
             leaders={chipLeaders} payoutPage={payoutPage}
-            tr={tr}
+            tr={tr} layout={displayOpts.layout} facts={clockFacts}
             denominations={displayOpts.show_chip_colors && chipDenoms.length > 0 ? <div style={{ display: 'flex', gap: 8, fontSize: '1cqw' }}>{chipDenoms.map((ch, i) => <span key={i}><i style={{ display: 'inline-block', width: '.7em', height: '.7em', borderRadius: '50%', marginRight: 4, background: normalizeSdColor(ch.color, '#1054AE') }} />{ch.label || formatChipCount(ch.value)}</span>)}</div> : null}
             qr={showQr && !previewParam && publicPageUrl ? <><ClockQr target={publicPageUrl} minModulePixels={3} label="Live Tournament Public Page QR Code" /><span>{tr('Live Updates')}</span></> : null}
           />
