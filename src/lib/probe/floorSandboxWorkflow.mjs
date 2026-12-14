@@ -197,7 +197,9 @@ export async function restoreBaseline(api, venueId) {
     }
   }
   // Revoke any dangling sandbox device tokens left behind by an interrupted run.
-  const devRevokeRes = await api('DELETE', `/api/commander/dealer/device-token?venue_id=${venueId}`);
+  // Room-wide revoke must be explicit since the 2026-12-14 pairing hardening
+  // (pages/api/dealer/device-token.js): { unpair_all: true, venue_id } in the body.
+  const devRevokeRes = await api('DELETE', '/api/commander/dealer/device-token', { unpair_all: true, venue_id: Number(venueId) });
   if (devRevokeRes?.status !== 404) {
     expectOk(devRevokeRes, 'Revoke dangling sandbox device tokens');
   }

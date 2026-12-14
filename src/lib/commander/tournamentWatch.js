@@ -126,5 +126,8 @@ export async function runTournamentWatch(sb, { mode, build, now = Date.now(), lo
     }
   }
   const ok = !problems.some((p) => p.severity === 'error');
-  return { ok, mode, checked: events.length, skipped_sandbox: (data || []).length - events.length, problems };
+  // More events than one run reads: say so, so a busy night is never half-checked in silence.
+  const truncated = (data || []).length >= MAX_EVENTS;
+  if (truncated) problems.push({ tournament_id: null, venue_id: null, name: null, code: 'TOO_MANY_EVENTS', severity: 'warning', detail: `Only The First ${MAX_EVENTS} Events Were Checked` });
+  return { ok, mode, checked: events.length, skipped_sandbox: (data || []).length - events.length, truncated, problems };
 }

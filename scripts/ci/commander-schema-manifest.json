@@ -3606,7 +3606,18 @@
         "p_batch_limit"
       ],
       "sourceMigration": "20261213200000_commander_phase4_pin_cardtime_hardening.sql"
+    },
+    "commander_convert_tournament_preregistration": {
+      "params": [
+        "p_tournament_id",
+        "p_online_entry_id",
+        "p_player_id",
+        "p_venue_id",
+        "p_entry",
+        "p_cash"
+      ],
+      "sourceMigration": "20261214154707_commander_tournament_prereg_atomic.sql"
     }
   },
-  "rpcCount": 95
+  "rpcCount": 96
 }

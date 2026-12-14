@@ -28,6 +28,7 @@ import { displayPlayLevelNumber } from '../../../../src/lib/parseBlindStructure'
 import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../../src/lib/commander/selfExclusionGuard';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
+import { isUnpaidSelfRegistration } from '../../../../src/lib/commander/checkinCode';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { awardTournamentEntryComp, voidTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
 import { lookupVenueMemberByScan, checkMemberScanEligibility } from '../../../../src/lib/commander/memberQrLookup';
@@ -415,7 +416,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       player_id
         ? getSupabase()
             .from('commander_tournament_entries')
-            .select('id, status')
+            .select('id, status, player_id, payment_method, cashier_staff_id, metadata, notes')
             .eq('tournament_id', tournamentId)
             .eq('player_id', player_id)
             .not('status', 'in', '("eliminated","cancelled")')
@@ -485,7 +486,12 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     }
 
     const { data: existing } = existingResult;
-    if (existing) {
+    // 2026-12-14 (Phase 6): a player who pre-registered online (an app entry
+    // the cage has not taken money for) is not a duplicate. The cage taking
+    // the buy-in converts that entry inside one database transaction with the
+    // cash receipt. Anything else already live is a duplicate, as before.
+    const convertingSelfRegistration = existing && isUnpaidSelfRegistration(existing) ? existing : null;
+    if (existing && !convertingSelfRegistration) {
       return _result(400, {
         success: false,
         error: { code: 'ALREADY_REGISTERED', message: 'Already Registered' }
@@ -496,7 +502,10 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     // (TableCaptain waitlist behavior). The alternate pays now and is seated
     // automatically as seats free up during registration. Pass
     // as_alternate: false to keep the old hard-reject behavior.
-    const { count } = capacityResult;
+    // The entry being converted is already counted in the field; it is the
+    // same player taking the same place, not an extra one.
+    const count = Math.max(0, (Number(capacityResult.count) || 0)
+      - (convertingSelfRegistration && LIVE_ENTRY_STATUSES.includes(convertingSelfRegistration.status) ? 1 : 0));
     let registerAsAlternate = false;
     if (tournament.max_entries && count >= tournament.max_entries) {
       if (body?.as_alternate === false) {
@@ -543,7 +552,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
           },
         });
       }
-      if (existingByMember?.length > 0) {
+      if (existingByMember?.some((row) => row.id !== convertingSelfRegistration?.id)) {
         return _result(400, {
           success: false,
           error: { code: 'ALREADY_REGISTERED', message: 'Already Registered' },
@@ -613,7 +622,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       const today = businessDayStartISO(new Date(), timeZone, rolloverHour);
       const { data: todayEntries, error: todayEntriesErr } = await getSupabase()
         .from('commander_tournament_entries')
-        .select('total_invested')
+        .select('id, total_invested')
         .eq('player_id', player_id)
         .gte('registered_at', today)
         .neq('status', 'cancelled');
@@ -626,7 +635,8 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         });
       }
 
-      const todaySpend = (todayEntries || []).reduce((sum, e) => sum + (e.total_invested || 0), 0);
+      const todaySpend = (todayEntries || []).filter((e) => e.id !== convertingSelfRegistration?.id)
+        .reduce((sum, e) => sum + (Number(e.total_invested) || 0), 0);
 
       // The new charge is buy-in PLUS fee (total_invested on prior entries
       // includes the fee, so the comparison must too).
@@ -726,10 +736,25 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     // which would make the control forgeable.
     const cashierStaffId = await resolveCashierStaffId(staff);
 
+    // Resolve the receipt name before the atomic conversion. All existing
+    // account, exclusion, member and spending checks above still apply.
+    const totalAmount = (tournament.buyin_amount || 0) + (tournament.buyin_fee || 0);
+    let pName = trimmedName || null;
+    if (totalAmount > 0) {
+      let profile = null;
+      if (player_id) {
+        const { data: profileData, error: profileErr } = await getSupabase().from('profiles').select('display_name, first_name, last_name').eq('id', player_id).maybeSingle();
+        if (profileErr) {
+          console.error('[register.js] Profile lookup error:', profileErr.message || profileErr);
+        }
+        profile = profileData;
+      }
+      pName = trimmedName || profile?.display_name || `${profile?.first_name || ''} ${profile?.last_name || ''}`.trim() || 'Unknown Player';
+
+    }
+
     // Create entry (total_invested is auto-calculated by DB trigger)
-    const { data: entry, error } = await getSupabase()
-      .from('commander_tournament_entries')
-      .insert({
+    const entryPayload = {
         ...(ticketId ? { id: ticketId } : {}),
         tournament_id: tournamentId,
         player_id: player_id || null,
@@ -752,6 +777,8 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         // Verify or scan the player's QR at the table to mark them 'active'.
         metadata: {
           cage_registered_at: new Date().toISOString(),
+          ...(convertingSelfRegistration ? { converted_from_entry_id: convertingSelfRegistration.id } : {}),
+          ...(convertingSelfRegistration?.metadata?.alerts_off === true ? { alerts_off: true } : {}),
           ...(venueMemberId ? { member_id: venueMemberId } : {}),
           ...(applyDealerBonus ? {
             dealer_bonus_paid: true,
@@ -769,9 +796,30 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
             reentry_from_finish_position: priorEntry.finish_position ?? null
           } : {})
         }
-      })
-      .select()
-      .maybeSingle();
+      };
+
+    let entryResult;
+    if (convertingSelfRegistration) {
+      const { data, error: conversionError } = await getSupabase().rpc('commander_convert_tournament_preregistration', {
+        p_tournament_id: tournamentId,
+        p_online_entry_id: convertingSelfRegistration.id,
+        p_player_id: player_id,
+        p_venue_id: tournament.venue_id,
+        p_entry: entryPayload,
+        p_cash: { venue_id: tournament.venue_id, tournament_id: tournamentId, amount: totalAmount, player_name: pName, processed_by: staff.id || null },
+      });
+      if (conversionError?.code === 'P0001' && conversionError.message === 'PREREGISTRATION_CHANGED') {
+        return _result(400, { success: false, error: { code: 'ALREADY_REGISTERED', message: 'Already Registered' } });
+      }
+      if (conversionError?.code === 'P0001' && ['TOURNAMENT_CHANGED', 'REGISTRATION_CLOSED'].includes(conversionError.message)) {
+        return _result(409, { success: false, error: { code: conversionError.message, message: 'Tournament Registration Changed. Refresh Before Taking Payment.' } });
+      }
+      entryResult = { data: data?.entry || null, error: conversionError };
+    } else {
+      entryResult = await getSupabase().from('commander_tournament_entries').insert(entryPayload).select().maybeSingle();
+    }
+    const { data: entry, error } = entryResult;
+    if (!error && !entry) throw new Error('Registration Did Not Return An Entry');
 
     if (error) {
       if (ticketId && isUniqueViolation(error)) {
@@ -824,24 +872,8 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       }
     }
 
-    // --- FINANCIAL FRAUD PROTECTION ---
-    // Record the cash liability atomically with the registration.
-    // This prevents a split-brain vulnerability where the client tab closes after creating the registration
-    // but before logging the cash drawer transaction.
-    const totalAmount = (tournament.buyin_amount || 0) + (tournament.buyin_fee || 0);
-    // 2026-07-25 audit fix: hoist pName so the audit log below can also see it
-    let pName = trimmedName || null;
-    if (totalAmount > 0) {
-      let profile = null;
-      if (player_id) {
-        const { data: profileData, error: profileErr } = await getSupabase().from('profiles').select('display_name, first_name, last_name').eq('id', player_id).maybeSingle();
-        if (profileErr) {
-          console.error('[register.js] Profile lookup error:', profileErr.message || profileErr);
-        }
-        profile = profileData;
-      }
-      pName = trimmedName || profile?.display_name || `${profile?.first_name || ''} ${profile?.last_name || ''}`.trim() || 'Unknown Player';
-
+    // A converted online entry already committed its receipt in the RPC.
+    if (totalAmount > 0 && !convertingSelfRegistration) {
       // 2026-07-28 audit fix: link the cash-drawer row to the tournament
       // (commander_cash_transactions.tournament_id), and surface the insert
       // error - this write previously discarded it, so a rejected buy_in row
