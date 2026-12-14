@@ -9,6 +9,7 @@ tests/e2e/waitlist-boards.spec.ts
 tests/e2e/tournament-director-operations.spec.ts
 tests/e2e/tournament-operations-review.spec.ts
 tests/e2e/tournament-setup.spec.ts
+tests/e2e/tournament-tool-switches.spec.ts
 tests/e2e/tournament-clock-screen.spec.ts
 tests/e2e/tv-hub-device-control.spec.ts
 tests/e2e/tournament-schedule.spec.ts

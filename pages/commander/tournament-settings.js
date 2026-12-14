@@ -47,6 +47,8 @@ import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/a
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { addDaysToKey, businessDateKey, zonedTimeToDate, zonedParts } from '../../src/lib/commander/businessDate';
 import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
+import dynamic from 'next/dynamic';
+const TournamentToolsPanel = dynamic(() => import('../../src/components/commander/settings/TournamentToolsPanel'), { ssr: false });
 
 const DEFAULT_CUSTOM_BLINDS = [
     { level: 1, small_blind: 100, big_blind: 200, ante: 200, duration: 20 },
@@ -1634,6 +1636,9 @@ export default function TournamentSettingsPage() {
                             </div>
                         </div>
                     </details>
+
+                    {/* Per-room on/off switches for the Wave 3 tournament tools */}
+                    <TournamentToolsPanel />
 
                 </div>
             </div>

@@ -6,6 +6,7 @@ import { readActiveReceiptVenueBrand } from '../../../../src/lib/commander/recei
  * CSV export capability with full formula-injection-safe escaping.
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets
  */
+import useTournamentToolSwitches from '../../../../src/hooks/useTournamentToolSwitches';
 import CommanderMetricCard from '../../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
@@ -287,6 +288,7 @@ export default function TDReports() {
     const router = useRouter();
     const { tournamentId } = router.query;
     const [tab, setTab] = useState('registration');
+    const toolSwitches = useTournamentToolSwitches();
     const [loading, setLoading] = useState(true);
     const [reportData, setReportData] = useState(null);
     const [loadError, setLoadError] = useState('');
@@ -611,6 +613,7 @@ td.num, th.num { text-align: right; }
                     </SatinButton>
 
                     {/* Real-Time Floor-vs-Cage Exception Radar */}
+                    {toolSwitches.isOn('exception_radar') && (
                     <div
                         role="region"
                         aria-label="Floor Vs Cage Exception Radar"
@@ -677,6 +680,7 @@ td.num, th.num { text-align: right; }
                             </div>
                         )}
                     </div>
+                    )}
 
                     {/* Tabs */}
                     <div className="flex gap-1.5 overflow-x-auto pb-1">
