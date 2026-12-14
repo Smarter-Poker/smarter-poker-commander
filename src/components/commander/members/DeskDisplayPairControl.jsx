@@ -73,7 +73,7 @@ export default function DeskDisplayPairControl({
             )}
             {!paired && pending && (
               <div className="text-center space-y-1" data-testid="desk-display-pending">
-                <p className="text-[11px] text-[#BDD0E2]">On The Counter iPad Open /commander/desk-display And Enter This Code</p>
+                <p className="text-[11px] text-[#BDD0E2]">On The Counter iPad Open commander.smarter.poker/commander/desk-display And Enter This Code</p>
                 <p className="text-2xl font-mono font-bold tracking-[0.3em] text-[#F2F7FF]" data-testid="desk-display-code">
                   {pending.code}
                 </p>
