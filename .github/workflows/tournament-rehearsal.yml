@@ -1,0 +1,167 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# TOURNAMENT REHEARSAL - does a whole tournament still add up, every night?
+#
+# 2026-12-14 (Phase 3). Two checks, each with a "Run workflow" button:
+#
+#  1. Rehearsal: tests/unit/tournamentRehearsal.test.js plays a paid one-day
+#     event to a winner (register, late reg, rebuy, add-ons, a double-tapped
+#     charge, eliminations, payouts, cage pay, closeout to zero over/short) and
+#     two Day 1 flights bagged and merged into Day 2, through the real route
+#     handlers. It also runs with the unit suite on every change; nightly it
+#     proves the main branch still passes and prints the step log.
+#  2. Live check: tests/e2e/tournament-sandbox-probe.spec.ts signs into the
+#     production sandbox venue (SANDBOX_VENUE_ID, never a real room) and
+#     confirms the tournament screens and data load. It writes nothing.
+#     Skips with a notice until the sandbox and probe secrets are configured.
+#
+# A failure files ONE self-updating issue labelled tournament-rehearsal and a
+# later passing run closes it.
+# ─────────────────────────────────────────────────────────────────────────────
+name: Tournament Rehearsal
+
+on:
+  schedule:
+    - cron: '17 9 * * *'   # 03:17 Chicago (CST), off the :07/:37 login probe and the :47 floor probe
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: tournament-rehearsal
+  cancel-in-progress: false
+
+jobs:
+  rehearsal:
+    name: A full tournament plays and balances
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Install
+        run: npm install --legacy-peer-deps
+      - name: Rehearse
+        run: |
+          npx vitest run tests/unit/tournamentRehearsal.test.js 2>&1 | tee rehearsal.log
+          status=${PIPESTATUS[0]}
+          {
+            echo "### Tournament rehearsal: $([ "$status" -eq 0 ] && echo PASSED || echo FAILED)"
+            echo '```'
+            sed 's/\x1b\[[0-9;]*m//g' rehearsal.log | grep -E '^\[tournament-rehearsal\]|^[0-9]{2}\. ' | cut -c1-400
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: tournament-rehearsal-log
+          path: rehearsal.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  live:
+    name: Tournament screens load signed in on the live site (read-only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      ran: ${{ steps.live.outputs.ran }}
+    env:
+      SANDBOX_VENUE_ID: ${{ vars.SANDBOX_VENUE_ID }}
+    steps:
+      - name: Is the sandbox configured?
+        id: config
+        run: |
+          if [ -z "$SANDBOX_VENUE_ID" ]; then
+            echo "::notice title=Tournament live check skipped::SANDBOX_VENUE_ID is not set on this repository."
+            echo "### Tournament live check: SKIPPED (SANDBOX_VENUE_ID not set)" >> "$GITHUB_STEP_SUMMARY"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! [[ "$SANDBOX_VENUE_ID" =~ ^[1-9][0-9]{0,9}$ ]]; then
+            echo "::error title=Tournament live check cannot run::SANDBOX_VENUE_ID must be a venue id (a positive integer)."
+            exit 1
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.config.outputs.configured == 'true'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.config.outputs.configured == 'true'
+        with:
+          node-version: '22'
+      - name: Install
+        if: steps.config.outputs.configured == 'true'
+        run: npm install --legacy-peer-deps
+      - name: Install Chromium
+        if: steps.config.outputs.configured == 'true'
+        run: npx playwright install --with-deps chromium
+      - name: Playwright - tournament screens in the production sandbox (signed in, read-only)
+        id: live
+        if: steps.config.outputs.configured == 'true'
+        env:
+          CI: '1'
+          PLAYWRIGHT_BASE_URL: https://commander.smarter.poker
+          PLAYWRIGHT_TEST_EMAIL: ${{ secrets.PROBE_EMAIL }}
+          PLAYWRIGHT_TEST_PASSWORD: ${{ secrets.PROBE_PASSWORD }}
+          PROBE_SECRETS_REQUIRED: ${{ github.repository == 'Smarter-Poker/smarter-poker-commander' }}
+        run: |
+          if [ -z "$PLAYWRIGHT_TEST_EMAIL" ] || [ -z "$PLAYWRIGHT_TEST_PASSWORD" ]; then
+            if [ "$PROBE_SECRETS_REQUIRED" = "true" ]; then
+              echo "::error title=Tournament live check cannot run::PROBE_EMAIL / PROBE_PASSWORD are missing on the canonical repository."
+              echo "[tournament-live] FAILED: PROBE_EMAIL / PROBE_PASSWORD are missing." > tournament-live.log
+              exit 1
+            fi
+            echo "### Tournament live check: SKIPPED (PROBE_EMAIL / PROBE_PASSWORD not set)" >> "$GITHUB_STEP_SUMMARY"
+            echo "ran=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "ran=true" >> "$GITHUB_OUTPUT"
+          npx playwright test tests/e2e/tournament-sandbox-probe.spec.ts --project=chromium --retries=0 --reporter=line 2>&1 | tee tournament-live.log
+          status=${PIPESTATUS[0]}
+          grep -oE '\[tournament-live\].*' tournament-live.log | cut -c1-500 >> "$GITHUB_STEP_SUMMARY" || true
+          if [ "$status" -ne 0 ]; then echo "### Tournament live check: FAILED" >> "$GITHUB_STEP_SUMMARY"; exit "$status"; fi
+          echo "### Tournament live check: PASSED" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() && steps.live.outcome != 'skipped' }}
+        with:
+          name: tournament-live-screenshots
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  report:
+    name: File or close the incident issue
+    needs: [rehearsal, live]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        env:
+          REHEARSAL: ${{ needs.rehearsal.result }}
+          LIVE: ${{ needs.live.result }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${context.runId}`;
+            const failed = [process.env.REHEARSAL, process.env.LIVE].includes('failure');
+            const open = await github.rest.issues.listForRepo({ owner, repo, labels: 'tournament-rehearsal', state: 'open', per_page: 5 });
+            if (failed) {
+              const title = 'Tournament rehearsal FAILING - a tournament step may be broken';
+              const body = [
+                `**Run:** ${runUrl}`,
+                `**Rehearsal (in-memory full tournament):** ${process.env.REHEARSAL}`,
+                `**Live check (signed in, read-only):** ${process.env.LIVE}`,
+                '',
+                'The run summary names the step that broke. Auto-filed by `.github/workflows/tournament-rehearsal.yml`; it closes itself when a later run passes.',
+              ].join('\n');
+              if (open.data.length) await github.rest.issues.update({ owner, repo, issue_number: open.data[0].number, title, body });
+              else await github.rest.issues.create({ owner, repo, title, body, labels: ['tournament-rehearsal', 'incident'] });
+              return;
+            }
+            for (const issue of open.data) {
+              await github.rest.issues.createComment({ owner, repo, issue_number: issue.number, body: `Tournament rehearsal passed again (${runUrl}). Closing.` });
+              await github.rest.issues.update({ owner, repo, issue_number: issue.number, state: 'closed' });
+            }

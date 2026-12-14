@@ -13,6 +13,7 @@ import { applyTournamentSettingsPatch } from '../../../../src/lib/commander/tour
 import { toFloorCageRadarEntries } from '../../../../src/lib/commander/floorCageRadarEntries';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../src/lib/commander/auth';
+import { recordToolUse } from '../../../../src/lib/commander/toolUsage';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { releaseEventTables } from '../../../../src/lib/commander/releaseEventTables';
 import { applyTournamentToLeagues } from '../../../../src/lib/commander/leagueStandings';
@@ -1392,6 +1393,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
           console.warn(`[clock.js] ${action} update failed:`, patched.error.message || patched.error);
           return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Save Tournament Clock Setting' } });
         }
+        await recordToolUse(getSupabase(), tournament.venue_id, toolForAction, staff?.role);
         broadcastTableSync({
           venueId: tournament.venue_id,
           tournamentId,
@@ -1440,6 +1442,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
         });
       }
 
+      await recordToolUse(getSupabase(), tournament.venue_id, toolForAction, staff?.role);
       broadcastTableSync({
         venueId: tournament.venue_id,
         tournamentId,
