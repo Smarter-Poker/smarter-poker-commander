@@ -43,8 +43,8 @@ CREATE INDEX IF NOT EXISTS idx_commander_league_adjustments_player
   ON public.commander_league_adjustments (league_id, player_key);
 
 ALTER TABLE public.commander_league_adjustments ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE public.commander_league_adjustments FROM PUBLIC, anon, authenticated;
-GRANT ALL ON TABLE public.commander_league_adjustments TO service_role;
+REVOKE ALL ON TABLE public.commander_league_adjustments FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.commander_league_adjustments TO service_role;
 
 CREATE TABLE IF NOT EXISTS public.commander_league_event_overrides (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -63,8 +63,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_commander_league_event_overrides_once
   ON public.commander_league_event_overrides (league_id, tournament_id);
 
 ALTER TABLE public.commander_league_event_overrides ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE public.commander_league_event_overrides FROM PUBLIC, anon, authenticated;
-GRANT ALL ON TABLE public.commander_league_event_overrides TO service_role;
+REVOKE ALL ON TABLE public.commander_league_event_overrides FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.commander_league_event_overrides TO service_role;
 
 CREATE TABLE IF NOT EXISTS public.commander_league_memberships (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -90,8 +90,8 @@ CREATE INDEX IF NOT EXISTS idx_commander_league_memberships_league
   ON public.commander_league_memberships (league_id);
 
 ALTER TABLE public.commander_league_memberships ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE public.commander_league_memberships FROM PUBLIC, anon, authenticated;
-GRANT ALL ON TABLE public.commander_league_memberships TO service_role;
+REVOKE ALL ON TABLE public.commander_league_memberships FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.commander_league_memberships TO service_role;
 
 CREATE TABLE IF NOT EXISTS public.commander_league_templates (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -110,8 +110,8 @@ CREATE INDEX IF NOT EXISTS idx_commander_league_templates_venue
   ON public.commander_league_templates (venue_id, created_at DESC);
 
 ALTER TABLE public.commander_league_templates ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE public.commander_league_templates FROM PUBLIC, anon, authenticated;
-GRANT ALL ON TABLE public.commander_league_templates TO service_role;
+REVOKE ALL ON TABLE public.commander_league_templates FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.commander_league_templates TO service_role;
 
 CREATE TABLE IF NOT EXISTS public.commander_league_audit_log (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -129,8 +129,8 @@ CREATE INDEX IF NOT EXISTS idx_commander_league_audit_log_league
   ON public.commander_league_audit_log (league_id, created_at DESC);
 
 ALTER TABLE public.commander_league_audit_log ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE public.commander_league_audit_log FROM PUBLIC, anon, authenticated;
-GRANT ALL ON TABLE public.commander_league_audit_log TO service_role;
+REVOKE ALL ON TABLE public.commander_league_audit_log FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.commander_league_audit_log TO service_role;
 
 ALTER TABLE public.commander_league_event_results
   ADD COLUMN IF NOT EXISTS knockouts integer NOT NULL DEFAULT 0,
