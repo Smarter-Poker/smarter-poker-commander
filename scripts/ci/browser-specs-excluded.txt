@@ -12,3 +12,4 @@ tests/e2e/commander-full-lifecycle.spec.ts | needs the live backend (/api/health
 tests/e2e/device-coverage.spec.ts | its own job "Tablets, room TVs, accessibility and tablet scroll" in .github/workflows/ci.yml
 tests/e2e/staff-accessibility.spec.ts | its own job "Tablets, room TVs, accessibility and tablet scroll" in .github/workflows/ci.yml
 tests/e2e/tablet-scroll.spec.ts | its own job "Tablets, room TVs, accessibility and tablet scroll" in .github/workflows/ci.yml
+tests/e2e/tournament-sandbox-probe.spec.ts | read-only signed-in tournament screens check in .github/workflows/tournament-rehearsal.yml (needs SANDBOX_VENUE_ID)
