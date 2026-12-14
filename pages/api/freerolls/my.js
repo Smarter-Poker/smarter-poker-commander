@@ -1,9 +1,12 @@
 /**
  * Player Self-Service & Kiosk Freerolls API
- * GET  /api/commander/freerolls/my - Personal freeroll progress, stack tier, RSVP, Early Bird & attendance
+ * GET  /api/commander/freerolls/my - Personal freeroll progress, stack tier, session breakdown, RSVP, Early Bird, defer/voucher options & attendance
  * POST /api/commander/freerolls/my - Player or Kiosk actions:
  *   - action: 'rsvp'          -> confirm or decline RSVP (fail-closed self-exclusion check)
+ *   - action: 'rsvp_token'    -> 1-tap HMAC-signed RSVP link confirmation/decline (fail-closed self-exclusion)
  *   - action: 'kiosk_check_in'-> self-register & check in + auto Early Bird bonus chips (fail-closed self-exclusion)
+ *   - action: 'defer_seat'    -> atomic seat deferral to another upcoming/qualifying venue freeroll
+ *   - action: 'claim_voucher' -> atomic club voucher conversion for double-qualifier/voucher policy
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { verifyStaffSession, getUser } from '../../../src/lib/commander/auth';
@@ -21,6 +24,7 @@ import {
   evaluateQualification,
 } from '../../../src/lib/commander/freerollTemplates';
 import { sanitizeSafeLogoUrl } from '../../../src/lib/commander/freerollSecurity';
+import { verifySignedRsvpToken } from '../../../src/lib/commander/freerollDelivery';
 import { QUALIFICATION_COLUMNS } from '../../../src/lib/commander/rewardPointsRetirement';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -31,6 +35,18 @@ const ATTENDANCE_ERRORS = {
   unavailable: [409, 'ATTENDANCE_UNAVAILABLE', 'Attendance Cannot Be Recorded For This Event'],
   registration_required: [409, 'REGISTRATION_REQUIRED', 'Registration Required Before Check-In'],
   invalid_action: [400, 'INVALID_ACTION', 'Invalid Attendance Action'],
+};
+
+const DEFER_VOUCHER_ERRORS = {
+  invalid_mode: [400, 'INVALID_ACTION', 'Invalid Conversion Mode'],
+  not_found: [404, 'NOT_FOUND', 'Qualification Or Freeroll Not Found'],
+  unavailable: [409, 'UNAVAILABLE', 'Freeroll Is Already Running, Completed, Or Cancelled'],
+  not_qualified: [409, 'NOT_QUALIFIED', 'Only Qualified Players Can Defer Or Claim A Voucher'],
+  already_converted: [409, 'ALREADY_CONVERTED', 'Seat Was Already Deferred Or Converted To A Voucher'],
+  already_checked_in: [409, 'ALREADY_CHECKED_IN', 'Cannot Defer Or Convert After Check-In'],
+  invalid_target: [400, 'VALIDATION_ERROR', 'Valid Target Freeroll Required For Deferral'],
+  target_not_found: [404, 'NOT_FOUND', 'Target Freeroll Not Found Or Closed For Qualification'],
+  invalid_amount: [400, 'VALIDATION_ERROR', 'Voucher Value Must Be Positive And Within Limits'],
 };
 
 let _supabase = null;
@@ -150,6 +166,12 @@ export default async function handler(req, res) {
     }
 
     const supabase = getSupabase();
+
+    // Support 1-tap signed RSVP token POST links (still verifies authenticated caller if present).
+    if (req.method === 'POST' && req.body?.action === 'rsvp_token') {
+      return handlePostRsvpToken(req, res, supabase);
+    }
+
     const identity = await resolveCallerIdentity(req, res, supabase);
     if (!identity) return;
 
@@ -255,7 +277,8 @@ async function handleGetMyFreerolls(req, res, supabase, { playerId, staff }) {
   }
 
   const nowMs = Date.now();
-  const items = Array.from(freerollMap.values()).map((fr) => {
+  const allFreerolls = Array.from(freerollMap.values());
+  const items = allFreerolls.map((fr) => {
     const settings = normalizeFreerollSettings(fr.settings);
     const qual = qualByFreerollId.get(fr.id) || null;
     const evaluated = evaluateQualification(fr, qual || {});
@@ -277,6 +300,21 @@ async function handleGetMyFreerolls(req, res, supabase, { playerId, staff }) {
         }
       : null;
 
+    const deferTargets = allFreerolls
+      .filter(
+        (other) =>
+          other.id !== fr.id &&
+          Number(other.venue_id) === Number(fr.venue_id) &&
+          (other.status === 'upcoming' || other.status === 'qualifying')
+      )
+      .map((other) => ({
+        id: other.id,
+        name: other.name,
+        scheduled_date: other.scheduled_date || null,
+        status: other.status,
+        prize_pool: Number(other.prize_pool) || 0,
+      }));
+
     return {
       id: fr.id,
       freeroll_id: fr.id,
@@ -292,6 +330,7 @@ async function handleGetMyFreerolls(req, res, supabase, { playerId, staff }) {
       qualification_end: fr.qualification_end,
       scheduled_date: fr.scheduled_date,
       prize_pool: fr.prize_pool,
+      progressive_pool_accrued: Math.max(0, Number(fr.progressive_pool_accrued) || 0),
       prize_description: fr.prize_description,
       is_qualified: Boolean(qual?.is_qualified),
       is_alternate: Boolean(qual?.is_alternate),
@@ -315,6 +354,16 @@ async function handleGetMyFreerolls(req, res, supabase, { playerId, staff }) {
       seat_draw_table: qual?.seat_draw_table || null,
       seat_draw_seat: qual?.seat_draw_seat || null,
       raffle_tickets: Number(qual?.raffle_tickets) || 0,
+      session_breakdown: Array.isArray(qual?.session_breakdown) ? qual.session_breakdown : [],
+      deferred_to_freeroll_id: qual?.deferred_to_freeroll_id || null,
+      voucher_claimed_amount: Number(qual?.voucher_claimed_amount) || 0,
+      double_qualifier_policy: settings.double_qualifier_policy || 'bonus_chips',
+      defer_allowed:
+        settings.double_qualifier_policy === 'defer_next' ||
+        settings.registration_rules?.no_show_policy === 'defer_allowed',
+      double_qualifier_voucher_value: Number(settings.double_qualifier_voucher_value) || 0,
+      double_qual_count: Math.max(1, Number(qual?.double_qual_count) || 1),
+      defer_targets: deferTargets,
       sponsor,
       settings: {
         points_threshold: settings.points_threshold,
@@ -336,15 +385,94 @@ async function handleGetMyFreerolls(req, res, supabase, { playerId, staff }) {
   });
 }
 
+async function handlePostRsvpToken(req, res, supabase) {
+  const rawToken = req.body?.rsvp_token;
+  const verified = verifySignedRsvpToken(rawToken);
+  if (!verified) {
+    return sendError(res, 401, 'INVALID_TOKEN', 'Invalid Or Expired RSVP Link Token');
+  }
+
+  // If the caller is logged in, ensure the signed token matches the authenticated player (or venue staff).
+  if (req.headers?.['x-staff-session']) {
+    const staffRes = await verifyStaffSession(req);
+    if (staffRes?.staff) {
+      if (denyUnlessRole(res, staffRes.staff, KIOSK_FREEROLL_WRITE_ROLES, 'Updating Player Freeroll RSVP')) return;
+      if (Number(staffRes.staff.venue_id) !== Number(verified.venueId)) {
+        return sendError(res, 403, 'FORBIDDEN', 'RSVP Token Does Not Belong To This Venue');
+      }
+    }
+  } else {
+    const user = await getUser(req, res);
+    if (user && String(user.id) !== String(verified.playerId)) {
+      return sendError(res, 403, 'FORBIDDEN', 'RSVP Token Does Not Match Authenticated Player');
+    }
+  }
+
+  const { data: freeroll, error: frErr } = await supabase
+    .from('commander_freerolls')
+    .select('id, venue_id, status')
+    .eq('id', verified.freerollId)
+    .maybeSingle();
+  if (frErr) throw frErr;
+  if (!freeroll) {
+    return sendError(res, 404, 'NOT_FOUND', 'Freeroll Not Found');
+  }
+  if (verified.venueId && Number(freeroll.venue_id) !== Number(verified.venueId)) {
+    return sendError(res, 403, 'FORBIDDEN', 'RSVP Token Venue Mismatch');
+  }
+
+  // Fail-closed self-exclusion check before updating RSVP status.
+  const verdict = await checkPlayerSelfExclusion(supabase, {
+    playerId: verified.playerId,
+    venueId: freeroll.venue_id,
+  });
+  if (verdict?.unavailable) {
+    return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', EXCLUSION_CHECK_UNAVAILABLE_MESSAGE);
+  }
+  if (verdict?.excluded) {
+    return sendError(res, 403, 'SELF_EXCLUDED', 'Player Is Self-Excluded Or Banned From This Venue');
+  }
+
+  const requestedStatus = req.body?.rsvp_status;
+  const targetStatus =
+    requestedStatus === 'confirmed' || requestedStatus === 'declined'
+      ? requestedStatus
+      : verified.status;
+  const nowIso = new Date().toISOString();
+
+  const { data: updated, error: updErr } = await supabase
+    .from('commander_freeroll_qualifications')
+    .update({
+      rsvp_status: targetStatus,
+      rsvp_at: nowIso,
+      updated_at: nowIso,
+    })
+    .eq('id', verified.qualificationId)
+    .eq('freeroll_id', freeroll.id)
+    .eq('player_id', verified.playerId)
+    .select(QUALIFICATION_COLUMNS)
+    .maybeSingle();
+  if (updErr) throw updErr;
+  if (!updated) {
+    return sendError(res, 404, 'NOT_FOUND', 'Qualification Record Not Found');
+  }
+
+  return res.status(200).json({
+    success: true,
+    data: { qualification: updated, rsvp_status: targetStatus },
+  });
+}
+
 async function handlePostMyAction(req, res, supabase, { playerId, staff }) {
   if (staff) {
     if (denyUnlessRole(res, staff, KIOSK_FREEROLL_WRITE_ROLES, 'Updating Player Freeroll Check-In Or RSVP')) return;
   }
 
-  const { action, freeroll_id, rsvp_status } = req.body || {};
+  const { action, freeroll_id, rsvp_status, target_freeroll_id } = req.body || {};
 
-  if (action !== 'rsvp' && action !== 'kiosk_check_in') {
-    return sendError(res, 400, 'INVALID_ACTION', 'Supported Actions: rsvp, kiosk_check_in');
+  const supportedActions = ['rsvp', 'kiosk_check_in', 'defer_seat', 'claim_voucher'];
+  if (!supportedActions.includes(action)) {
+    return sendError(res, 400, 'INVALID_ACTION', 'Supported Actions: rsvp, rsvp_token, kiosk_check_in, defer_seat, claim_voucher');
   }
   if (!freeroll_id || typeof freeroll_id !== 'string' || !UUID_RE.test(freeroll_id)) {
     return sendError(res, 400, 'INVALID_ID', 'Valid freeroll_id UUID Required');
@@ -361,7 +489,7 @@ async function handlePostMyAction(req, res, supabase, { playerId, staff }) {
   }
   if (staff && denyCrossVenue(res, staff, freeroll, 'Freeroll')) return;
 
-  // Fail-closed self-exclusion check before any RSVP or kiosk check-in mutation.
+  // Fail-closed self-exclusion check before any RSVP, check-in, deferral, or voucher mutation.
   const verdict = await checkPlayerSelfExclusion(supabase, {
     playerId,
     venueId: freeroll.venue_id,
@@ -385,6 +513,7 @@ async function handlePostMyAction(req, res, supabase, { playerId, staff }) {
   }
 
   const nowIso = new Date().toISOString();
+  const settings = normalizeFreerollSettings(freeroll.settings);
 
   if (action === 'rsvp') {
     if (rsvp_status !== 'confirmed' && rsvp_status !== 'declined') {
@@ -406,6 +535,103 @@ async function handlePostMyAction(req, res, supabase, { playerId, staff }) {
     return res.status(200).json({
       success: true,
       data: { qualification: updated },
+    });
+  }
+
+  if (action === 'defer_seat') {
+    if (!target_freeroll_id || typeof target_freeroll_id !== 'string' || !UUID_RE.test(target_freeroll_id)) {
+      return sendError(res, 400, 'INVALID_ID', 'Valid target_freeroll_id UUID Required');
+    }
+    if (target_freeroll_id === freeroll.id) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Target Freeroll Must Be Different From Current Freeroll');
+    }
+
+    const { data: targetFr, error: targetErr } = await supabase
+      .from('commander_freerolls')
+      .select('id, venue_id, status')
+      .eq('id', target_freeroll_id)
+      .maybeSingle();
+    if (targetErr) throw targetErr;
+    if (!targetFr) {
+      return sendError(res, 404, 'NOT_FOUND', 'Target Freeroll Not Found');
+    }
+    const targetInSameVenue = Number(targetFr.venue_id) === Number(freeroll.venue_id);
+    if (!targetInSameVenue) {
+      return sendError(res, 403, 'FORBIDDEN', 'Target Freeroll Must Belong To The Same Venue');
+    }
+
+    const deferPolicyEnabled =
+      settings.double_qualifier_policy === 'defer_next' ||
+      settings.registration_rules?.no_show_policy === 'defer_allowed';
+    if (!deferPolicyEnabled) {
+      return sendError(res, 403, 'DEFERRAL_NOT_ALLOWED', 'Seat Deferral Is Not Enabled For This Freeroll');
+    }
+
+    const { data: rpcStatus, error: rpcErr } = await supabase.rpc('commander_freeroll_defer_or_voucher', {
+      p_venue_id: freeroll.venue_id,
+      p_freeroll_id: freeroll.id,
+      p_qualification_id: qual.id,
+      p_mode: 'defer',
+      p_target_freeroll_id: target_freeroll_id,
+      p_voucher_amount: 0,
+    });
+    if (rpcErr) throw rpcErr;
+    if (rpcStatus !== 'ok') {
+      const [status, code, message] = DEFER_VOUCHER_ERRORS[rpcStatus] || [400, 'INVALID_ACTION', 'Seat Deferral Failed'];
+      return sendError(res, status, code, message);
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        status: 'ok',
+        qualification_id: qual.id,
+        deferred_to_freeroll_id: target_freeroll_id,
+      },
+    });
+  }
+
+  if (action === 'claim_voucher') {
+    const voucherValue = Number(settings.double_qualifier_voucher_value) || 0;
+    if (settings.double_qualifier_policy !== 'club_voucher' || voucherValue <= 0) {
+      return sendError(
+        res,
+        400,
+        'VOUCHER_NOT_ENABLED',
+        'Club Voucher Conversion Is Not Enabled For This Freeroll'
+      );
+    }
+    // The voucher policy covers EXTRA qualifications only; a single-seat qualifier cannot cash out their seat.
+    if ((Number(qual.double_qual_count) || 1) < 2) {
+      return sendError(
+        res,
+        403,
+        'VOUCHER_NOT_ELIGIBLE',
+        'Club Vouchers Are Only For Players Who Qualified More Than Once'
+      );
+    }
+
+    const { data: rpcStatus, error: rpcErr } = await supabase.rpc('commander_freeroll_defer_or_voucher', {
+      p_venue_id: freeroll.venue_id,
+      p_freeroll_id: freeroll.id,
+      p_qualification_id: qual.id,
+      p_mode: 'voucher',
+      p_target_freeroll_id: null,
+      p_voucher_amount: voucherValue,
+    });
+    if (rpcErr) throw rpcErr;
+    if (rpcStatus !== 'ok') {
+      const [status, code, message] = DEFER_VOUCHER_ERRORS[rpcStatus] || [400, 'INVALID_ACTION', 'Voucher Claim Failed'];
+      return sendError(res, status, code, message);
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        status: 'ok',
+        qualification_id: qual.id,
+        voucher_claimed_amount: voucherValue,
+      },
     });
   }
 
@@ -438,7 +664,6 @@ async function handlePostMyAction(req, res, supabase, { playerId, staff }) {
     return sendError(res, status, code, message);
   }
 
-  const settings = normalizeFreerollSettings(freeroll.settings);
   const earlyBirdChips = Math.max(0, Number(settings.bonus_chips?.early_bird_chips) || 0);
   let awardedEarlyBird = false;
 

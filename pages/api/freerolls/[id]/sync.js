@@ -33,6 +33,7 @@ import {
   isWithinOffPeakWindow,
   detectAntiStallingFlag,
   computeConsolationTickets,
+  computeProgressivePool,
 } from '../../../../src/lib/commander/freerollOperations';
 import { verifySameOperatorSisterVenues } from '../../../../src/lib/commander/freerollSecurity';
 import { PLAYER_STATS_COLUMNS } from '../../../../src/lib/commander/rewardPointsRetirement';
@@ -224,6 +225,7 @@ export default async function handler(req, res) {
               player_id: s.player_id,
               player_name: s.player_name || null,
               sessions: [],
+              sessionDetails: [],
               totalMinutes: 0,
               offPeakMinutes: 0,
               stakePoints: 0,
@@ -238,12 +240,22 @@ export default async function handler(req, res) {
             if (isOffPeak) bucket.offPeakMinutes += mins;
             if (!bucket.player_name && s.player_name) bucket.player_name = s.player_name;
 
-            bucket.stakePoints += calculateCashHoursPoints({
+            const sessionPoints = calculateCashHoursPoints({
               hours: mins / 60,
               offPeakHours: isOffPeak ? mins / 60 : 0,
               stakeTier: inferStakeTier(s),
               offPeakMultiplier: settings.off_peak_multiplier || 1,
               config: settings.points_config,
+            });
+            bucket.stakePoints += sessionPoints;
+            bucket.sessionDetails.push({
+              check_in_at: s.check_in_at || null,
+              check_out_at: s.check_out_at || null,
+              minutes: Math.round(mins * 10) / 10,
+              off_peak: Boolean(isOffPeak),
+              table_number: tblNum !== undefined && tblNum !== null ? tblNum : null,
+              stakes: s.metadata?.stakes ? String(s.metadata.stakes).slice(0, 40) : null,
+              points: sessionPoints,
             });
             byPlayer.set(s.player_id, bucket);
           }
@@ -255,6 +267,13 @@ export default async function handler(req, res) {
             const auditFlag = settings.registration_rules?.anti_stalling_rule === false
               ? null
               : detectAntiStallingFlag(b.sessions);
+            const sessionBreakdown = [...b.sessionDetails]
+              .sort((a, z) => {
+                const ta = a.check_in_at ? new Date(a.check_in_at).getTime() : 0;
+                const tz = z.check_in_at ? new Date(z.check_in_at).getTime() : 0;
+                return tz - ta;
+              })
+              .slice(0, 40);
 
             candidates.set(b.player_id, {
               player_id: b.player_id,
@@ -263,6 +282,7 @@ export default async function handler(req, res) {
               points_earned: b.stakePoints,
               custom_value: null,
               audit_flag: auditFlag,
+              session_breakdown: sessionBreakdown,
               is_vip: false,
             });
           }
@@ -513,6 +533,7 @@ export default async function handler(req, res) {
     const maxSeats = Number(freeroll.max_qualifiers) > 0 ? Number(freeroll.max_qualifiers) : Infinity;
     let qualifiedSlots = 0;
     const upserts = [];
+    const newlyQualifiedMilestones = [];
     const nowIso = new Date().toISOString();
 
     for (let i = 0; i < sorted.length; i += 1) {
@@ -552,6 +573,26 @@ export default async function handler(req, res) {
           ? computeConsolationTickets(c.hours_logged, freeroll.qualification_threshold, settings.consolation_drawing)
           : 0;
 
+      if (existing && !existing.is_qualified && effectiveQualified && c.player_id) {
+        newlyQualifiedMilestones.push({
+          venue_id: venueId,
+          player_id: c.player_id,
+          notification_type: 'promotion',
+          channel: 'in_app',
+          title: `Qualified: ${freeroll.name}`,
+          message: `${c.player_name || 'Player'} Just Qualified For ${freeroll.name}!`,
+          status: 'sent',
+          sent_at: nowIso,
+          metadata: {
+            kind: 'freeroll_just_qualified',
+            freeroll_id: freerollId,
+            player_id: c.player_id,
+            player_name: c.player_name || 'Club Player',
+            tier_label: evalResult.tierLabel || null,
+          },
+        });
+      }
+
       upserts.push({
         freeroll_id: freerollId,
         player_id: c.player_id,
@@ -569,6 +610,7 @@ export default async function handler(req, res) {
         manually_added: preserveManual,
         raffle_tickets: raffleTickets,
         audit_flag: c.audit_flag || null,
+        session_breakdown: Array.isArray(c.session_breakdown) ? c.session_breakdown : null,
         updated_at: nowIso,
       });
     }
@@ -578,6 +620,36 @@ export default async function handler(req, res) {
         .from('commander_freeroll_qualifications')
         .upsert(upserts, { onConflict: 'freeroll_id,player_id', ignoreDuplicates: false });
       if (upsertErr) throw upsertErr;
+    }
+
+    // Persist progressive prize pool accrual when enabled.
+    let progressivePoolAccrued = Math.max(0, Number(freeroll.progressive_pool_accrued) || 0);
+    if (settings.progressive_pool?.enabled) {
+      const totalHoursLogged = upserts.reduce((sum, u) => sum + (Number(u.hours_logged) || 0), 0);
+      const prog = computeProgressivePool(freeroll, totalHoursLogged);
+      progressivePoolAccrued = prog.accruedAmount;
+      const { error: progErr } = await supabase
+        .from('commander_freerolls')
+        .update({ progressive_pool_accrued: progressivePoolAccrued, updated_at: nowIso })
+        .eq('id', freerollId)
+        .eq('venue_id', venueId);
+      if (progErr) throw progErr;
+    }
+
+    // Best-effort floor milestone notifications when previously unqualified players cross the threshold.
+    if (newlyQualifiedMilestones.length > 0) {
+      try {
+        const chunkSize = 200;
+        for (let i = 0; i < newlyQualifiedMilestones.length; i += chunkSize) {
+          const chunk = newlyQualifiedMilestones.slice(i, i + chunkSize);
+          const { error: notifErr } = await supabase.from('commander_notifications').insert(chunk);
+          if (notifErr) {
+            console.warn('[freerolls/sync] milestone notification warning:', notifErr?.message || notifErr);
+          }
+        }
+      } catch (notifCatchErr) {
+        console.warn('[freerolls/sync] milestone notification warning:', notifCatchErr?.message || notifCatchErr);
+      }
     }
 
     const qualifiedCount = upserts.filter((u) => u.is_qualified && !u.is_alternate).length;
@@ -592,6 +664,8 @@ export default async function handler(req, res) {
         alternate_count: alternateCount,
         excluded_blocked_count: excludedBlockedCount,
         flagged_count: flaggedCount,
+        newly_qualified_count: newlyQualifiedMilestones.length,
+        progressive_pool_accrued: progressivePoolAccrued,
       },
     });
   } catch (err) {

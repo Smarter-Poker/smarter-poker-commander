@@ -20,6 +20,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
+import { voucherConfigNeedsCompRole, VOUCHER_CONFIG_ROLES } from '../../../src/lib/commander/freerollSecurity';
 
 let _supabase = null;
 function getSupabase() {
@@ -232,6 +233,12 @@ async function createFreeroll(req, res, guard) {
   }
 
   const normalizedSettings = normalizeFreerollSettings(settings);
+  if (
+    voucherConfigNeedsCompRole(null, normalizedSettings) &&
+    denyUnlessRole(res, guard, VOUCHER_CONFIG_ROLES, 'Setting A Club Voucher Value')
+  ) {
+    return;
+  }
 
   try {
     const supabase = getSupabase();

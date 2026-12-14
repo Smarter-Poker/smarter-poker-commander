@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import {
-  CheckSquare, Award, Shuffle, AlertTriangle, Ticket, Coins, CalendarCheck,
+  CheckSquare, Award, Shuffle, AlertTriangle, Ticket, Coins, CalendarCheck, Printer, ChevronDown, ChevronUp, Clock,
 } from 'lucide-react';
 import { qualificationReason, rosterStatus, playerStackSummary } from '../../lib/commander/freerollRoster';
 import { normalizeFreerollSettings } from '../../lib/commander/freerollTemplates';
@@ -8,12 +8,33 @@ import { broadcastChange } from '../../lib/commander/useCommanderSync';
 import { commanderFetch } from '../../lib/commander/commanderFetch';
 import { SatinButton } from './shared/Satin';
 
-export default function FreerollRoster({ event, rows, onRefresh, onRemove, onToast }) {
+function formatSessionTimestamp(iso) {
+  if (!iso) return 'Recorded Session';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+export default function FreerollRoster({
+  event,
+  rows,
+  venueName = 'Poker Room',
+  onRefresh,
+  onRemove,
+  onToast,
+}) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('All');
   const [busyId, setBusyId] = useState(null);
   const [bulkBusy, setBulkBusy] = useState(null);
   const [error, setError] = useState('');
+  const [expandedSessions, setExpandedSessions] = useState({});
+  const [printingId, setPrintingId] = useState(null);
 
   const settings = useMemo(() => normalizeFreerollSettings(event?.settings), [event?.settings]);
 
@@ -97,6 +118,39 @@ export default function FreerollRoster({ event, rows, onRefresh, onRemove, onToa
     } finally {
       await onRefresh(event.id);
       setBulkBusy(null);
+    }
+  }
+
+  const toggleSessionBreakdown = (rowId) => {
+    setExpandedSessions((prev) => ({ ...prev, [rowId]: !prev[rowId] }));
+  };
+
+  async function handlePrintThermalTicket(row, stack) {
+    if (printingId) return;
+    setPrintingId(row.id);
+    try {
+      const { printFreerollSeatVoucherThermal } = await import('../../lib/commander/freerollExports');
+      const result = await printFreerollSeatVoucherThermal({
+        freeroll: event,
+        playerName: row.player_name || 'Verified Member',
+        tierLabel: stack.tierLabel,
+        startingChips: stack.startingChips,
+        bonusChips: stack.bonusChips,
+        seatDrawTable: row.seat_draw_table || null,
+        seatDrawSeat: row.seat_draw_seat || null,
+        venueName,
+      });
+      if (onToast) {
+        if (result?.ok) {
+          onToast('success', `Seat Ticket Sent For ${row.player_name || 'Player'}`);
+        } else {
+          onToast('error', 'Could Not Open Thermal Seat Ticket');
+        }
+      }
+    } catch {
+      if (onToast) onToast('error', 'Could Not Print Thermal Seat Ticket');
+    } finally {
+      setPrintingId(null);
     }
   }
 
@@ -199,7 +253,40 @@ export default function FreerollRoster({ event, rows, onRefresh, onRemove, onToa
             ? 'bg-[#1054AE]/20 text-[#F2F7FF] border-[#1054AE]/50'
             : 'bg-[#EF4444]/10 text-[#EF4444] border-[#EF4444]/40';
 
-        return (
+        const toggleSessionBreakdown = (rowId) => {
+    setExpandedSessions((prev) => ({ ...prev, [rowId]: !prev[rowId] }));
+  };
+
+  async function handlePrintThermalTicket(row, stack) {
+    if (printingId) return;
+    setPrintingId(row.id);
+    try {
+      const { printFreerollSeatVoucherThermal } = await import('../../lib/commander/freerollExports');
+      const result = await printFreerollSeatVoucherThermal({
+        freeroll: event,
+        playerName: row.player_name || 'Verified Member',
+        tierLabel: stack.tierLabel,
+        startingChips: stack.startingChips,
+        bonusChips: stack.bonusChips,
+        seatDrawTable: row.seat_draw_table || null,
+        seatDrawSeat: row.seat_draw_seat || null,
+        venueName,
+      });
+      if (onToast) {
+        if (result?.ok) {
+          onToast('success', `Seat Ticket Sent For ${row.player_name || 'Player'}`);
+        } else {
+          onToast('error', 'Could Not Open Thermal Seat Ticket');
+        }
+      }
+    } catch {
+      if (onToast) onToast('error', 'Could Not Print Thermal Seat Ticket');
+    } finally {
+      setPrintingId(null);
+    }
+  }
+
+  return (
           <div className="cmd-panel flex flex-wrap items-center gap-3 p-3" key={row.id}>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -250,6 +337,21 @@ export default function FreerollRoster({ event, rows, onRefresh, onRemove, onToa
                   <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[#EF4444]/10 text-[#EF4444] border border-[#EF4444]/40 inline-flex items-center gap-1">
                     <AlertTriangle className="w-3 h-3" />
                     {row.audit_flag}
+                  </span>
+                ) : null}
+                {Number(row.bagged_chips) > 0 ? (
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-[#2D53D3]/25 text-[#F2F7FF] border border-[#2D53D3]/50">
+                    Bag: {Number(row.bagged_chips).toLocaleString()}
+                  </span>
+                ) : null}
+                {row.deferred_to_freeroll_id ? (
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[#132240] text-[#BDD0E2] border border-[#1E3A5F]">
+                    Deferred
+                  </span>
+                ) : null}
+                {Number(row.voucher_claimed_amount) > 0 ? (
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[#1054AE]/25 text-[#F2F7FF] border border-[#1054AE]/50">
+                    Voucher: ${Number(row.voucher_claimed_amount).toLocaleString()}
                   </span>
                 ) : null}
               </div>
@@ -377,7 +479,99 @@ export default function FreerollRoster({ event, rows, onRefresh, onRemove, onToa
                   Remove
                 </button>
               )}
+
+              {status === 'Checked In' && (
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={isBusy || printingId === row.id}
+                  onClick={() => handlePrintThermalTicket(row, stack)}
+                  className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1"
+                >
+                  <Printer className="w-3 h-3" />
+                  {printingId === row.id ? 'Printing...' : 'Thermal Ticket'}
+                </SatinButton>
+              )}
+
+              {Array.isArray(row.session_breakdown) && row.session_breakdown.length > 0 && (
+                <SatinButton
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => toggleSessionBreakdown(row.id)}
+                  className="px-2 py-1 rounded-lg text-xs font-semibold flex items-center gap-1"
+                >
+                  <Clock className="w-3 h-3" />
+                  Session Breakdown ({row.session_breakdown.length})
+                  {expandedSessions[row.id] ? (
+                    <ChevronUp className="w-3 h-3" />
+                  ) : (
+                    <ChevronDown className="w-3 h-3" />
+                  )}
+                </SatinButton>
+              )}
             </div>
+
+            {Array.isArray(row.session_breakdown) &&
+              row.session_breakdown.length > 0 &&
+              expandedSessions[row.id] && (
+                <div
+                  data-testid={`session-breakdown-${row.id}`}
+                  className="w-full mt-2 pt-2.5 border-t border-[#1E3A5F] space-y-1.5"
+                >
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#A9BDD1]">
+                    Verified Contributing Sessions ({row.session_breakdown.length})
+                  </p>
+                  <div className="space-y-1 max-h-48 overflow-y-auto">
+                    {row.session_breakdown.map((sess, idx) => {
+                      const mins = Number(sess.duration_minutes ?? sess.minutes ?? 0);
+                      const offPeakMult = Number(sess.off_peak_multiplier ?? 1);
+                      const offPeakCredit = Number(sess.off_peak_credit ?? sess.bonus_minutes ?? 0);
+                      const isOffPeak = Boolean(sess.off_peak || sess.is_off_peak || offPeakMult > 1 || offPeakCredit > 0);
+                      const sessPoints = Number(sess.points ?? sess.points_earned ?? 0);
+                      const tableLabel = sess.table_number
+                        ? `Table ${sess.table_number}`
+                        : sess.table_name || 'Cash Table';
+                      return (
+                        <div
+                          key={sess.session_id || sess.id || idx}
+                          className="p-2 rounded-lg bg-[#0D192E] border border-[#1E3A5F] flex flex-wrap items-center justify-between gap-2 text-xs text-[#BDD0E2]"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-white">
+                              {formatSessionTimestamp(sess.check_in_at || sess.started_at || sess.date || sess.created_at)}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-[#132240] border border-[#1E3A5F] text-[11px]">
+                              {tableLabel}
+                            </span>
+                            {(sess.stakes || sess.game_type) && (
+                              <span className="text-[11px] text-[#9FB3C8]">
+                                {[sess.stakes, sess.game_type].filter(Boolean).join(' · ')}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                            <span className="font-semibold text-white">{mins} Min</span>
+                            {isOffPeak && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#1054AE]/25 border border-[#1054AE]/50 text-[#F2F7FF] font-semibold">
+                                {offPeakMult > 1
+                                  ? `Off-Peak ${offPeakMult}x`
+                                  : offPeakCredit > 0
+                                    ? `Off-Peak +${offPeakCredit}m`
+                                    : 'Off-Peak Credit'}
+                              </span>
+                            )}
+                            {sessPoints > 0 && (
+                              <span className="font-semibold text-[#F2F7FF]">
+                                {sessPoints.toLocaleString()} Pts
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
           </div>
         );
       })}
