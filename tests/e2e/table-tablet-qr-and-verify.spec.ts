@@ -965,3 +965,28 @@ test('Full-screen and paired tables can switch clocks and save a break stack aga
   }
   expect(writes).toEqual(Array(2).fill({chips: 5000, expected_chips: 25000}));
 });
+
+test('club tablet backgrounds start on Black Diamond and save a scoped selection', async ({page, context, baseURL}) => {
+  await setupTabletRoom(context, baseURL);
+  let saved: any = {};
+  await page.route('**/api/commander/settings*', async route => {
+    if (route.request().method() === 'PUT') saved = route.request().postDataJSON();
+    await route.fulfill({json: {success:true, data:{venue_id:VENUE, ...saved}}});
+  });
+  await page.goto('/commander/table-tablets');
+  const open = page.getByRole('button', { name:'Table Backgrounds', exact:true });
+  await open.click();
+  await expect(page.locator('.tt-swatches button')).toHaveCount(10);
+  await expect(page.locator('.tt-swatches [aria-pressed=true]')).toContainText('Black Diamond');
+  await page.getByRole('button', {name:'Emerald Baize'}).click();
+  await page.getByRole('button', {name:'Save Background'}).click();
+  await expect(page.locator('.tt-swatches')).toHaveCount(0);
+  expect(saved).toEqual({desk_customization:{tablet_ops:{table_background:'emerald'}}});
+  await page.reload();
+  await page.getByText(/Table 4/i).first().click();
+  await expect(page.locator('.tt-viewport')).toHaveCSS('background-image', /emerald\.webp/);
+  for (const [route,selector] of [['tablet/4','.tt-felt-area'],['dealer/4','.tt-dealer-map']]) {
+    await page.goto('/commander/' + route);
+    await expect(page.locator(selector)).toHaveCSS('background-image', /black-diamond\.webp/);
+  }
+});
