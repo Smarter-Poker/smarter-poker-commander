@@ -23,6 +23,7 @@ import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { getScoringLabel, parseLeagueConfig } from '../../../src/lib/commander/leagueConfig';
 import { prizePlaceTitle, prizeTextOf } from '../../../src/lib/commander/leaderboardPrizes';
+import { leagueTvFunding, leagueTvStandingsUrl } from '../../../src/lib/commander/seasonUi';
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
@@ -356,7 +357,7 @@ export default function LeaderboardDisplay() {
           let standingsFailed = false;
           for (const lg of leagues.filter(l => !parseLeagueConfig(l.scoring_system).practice).slice(0, 3)) {
             try {
-              const stRes = await commanderFetch(`/api/commander/leagues/${lg.id}/standings?venue_id=${venueId}`, fetchOpts);
+              const stRes = await commanderFetch(leagueTvStandingsUrl(lg.id, venueId), fetchOpts);
               if (!stRes.ok) { standingsFailed = true; continue; }
               const stJson = await stRes.json().catch(() => null);
               const standings = asArray(apiData(stJson).standings).length > 0
@@ -365,16 +366,17 @@ export default function LeaderboardDisplay() {
               const stSummary = apiData(stJson)?.summary || {};
               const cutRank = Number(stSummary.cut_line_rank) || null;
               const sponsor = parseLeagueConfig(lg.scoring_system).sponsor;
+              const funding = leagueTvFunding(apiData(stJson), lg);
               if (standings.length > 0) {
                 const maxPts = Math.max(...standings.map(s => Number(s.points || 0)), 1);
                 leagueBuilt.push({
                   id: `league-${lg.id}`,
                   title: lg.name,
-                  subtitle: `${standings.length} Players · ${getScoringLabel(lg.scoring_system)}${lg.prize_pool ? ` · $${Number(lg.prize_pool).toLocaleString()} Prize Pool` : ''}${sponsor?.name ? ` · Presented By ${sponsor.name}` : ''}`,
+                  subtitle: `${standings.length} Players · ${getScoringLabel(lg.scoring_system)}${funding.pool ? ` · $${Number(funding.pool).toLocaleString()} Prize Pool` : ''}${sponsor?.name ? ` · Presented By ${sponsor.name}` : ''}`,
                   scoreHeader: 'POINTS',
                   source: 'league',
-                  prizePoolTotal: Number(lg.prize_pool || 0) || null,
-                  prizes: normalizePrizes(lg.prizes),
+                  prizePoolTotal: funding.pool,
+                  prizes: funding.ladder || normalizePrizes(lg.prizes),
                   entries: standings.slice(0, 12).map((s, i) => ({
                     rank: i + 1,
                     name: s.player_name || 'Player',

@@ -14,7 +14,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { memberKey, profileKey, nameKey } from '../../../src/lib/commander/playerIdentity';
 import { parseLeagueConfig, resolvePlayerAlias } from '../../../src/lib/commander/leagueConfig';
-import { readHallOfFame, titleCounts, rankBoard } from '../../../src/lib/commander/leagueBoard';
+import { readHallOfFame, titleCounts, loadLeagueBoard } from '../../../src/lib/commander/leagueBoard';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
@@ -66,11 +66,16 @@ export default async function handler(req, res) {
       const { rows } = await readAllPages(() => sb.from('commander_league_standings')
         .select('id, player_key, player_id, member_id, player_name, points, events_played, wins, cashes, earnings, knockouts, final_tables, previous_rank, best_finish')
         .eq('league_id', lg.id), { maxRows: 20000 });
+      if (cfg.practice) continue;
       const live = rows.filter(r => (Number(r.events_played) || 0) > 0 || (Number(r.points) || 0) !== 0);
       if (!live.some(r => mine.has(r.player_key))) continue;
-      const ranked = rankBoard(live, cfg, {});
-      const me = ranked.find(r => mine.has(r.player_key));
-      out.push({ league_id: lg.id, league_name: lg.name, season: lg.season || '', rank: me.rank, of: ranked.length, points: me.points, qualified: me.qualified, clinched: me.clinched });
+      // The SAME board the console, TV and player page show (events left,
+      // points per event, roster and dues, exclusions and moves). A second,
+      // simplified ranking here is what called everyone "Clinched".
+      const board = await loadLeagueBoard(sb, lg.id, { sync: false, limit: 5000, includeIntegrity: false });
+      const me = board?.standings.find(r => mine.has(r.player_key));
+      if (!me) continue;
+      out.push({ league_id: lg.id, league_name: lg.name, season: lg.season || '', rank: me.rank, of: board.summary.total_players, points: me.points, qualified: me.qualified, clinched: me.clinched });
     }
     const titles = titleCounts(await readHallOfFame(sb, [venueId]));
     let count = 0;

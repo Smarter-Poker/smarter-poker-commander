@@ -26,6 +26,8 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, apiFailed, readJson } from '../../../lib/commander/apiShape';
 import { parseLeagueConfig, EVENT_MULTIPLIERS } from '../../../lib/commander/leagueConfig';
 import { zonedTimeToDate } from '../../../lib/commander/businessDate';
+import { weeklyOccurrences, skipDateSet } from '../../../lib/commander/weeklySchedule';
+import { formatMoney, duesReceiptPayload, championshipEventsUrl } from '../../../lib/commander/seasonUi';
 import { parseStandingsCsv } from '../../../lib/commander/leagueCsv';
 import { drawLeagueRecapCard } from '../../../lib/commander/leagueRecapCard';
 
@@ -45,10 +47,8 @@ function errText(json, fallback) {
   return json.error?.message || fallback;
 }
 
-function money(n) {
-  const v = Number(n) || 0;
-  return `$${v.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
-}
+// One money format for the console: two decimals whenever there are cents.
+const money = formatMoney;
 
 function Movement({ delta }) {
   if (delta === null || delta === undefined) return <span className="text-[#5E7591] w-10 inline-flex justify-center"><Minus className="w-3 h-3" aria-label="No Change" /></span>;
@@ -67,12 +67,16 @@ function Badge({ children, tone = 'blue' }) {
   return <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase border ${tones[tone] || tones.blue}`}>{children}</span>;
 }
 
-export default function LeagueSeasonConsole({ league, leagues = [], staff, timeZone, onClose, onChanged, showToast, confirm }) {
+export default function LeagueSeasonConsole({ league, leagues = [], staff, timeZone, onClose, onChanged, onTemplateSaved, showToast, confirm }) {
   const [tab, setTab] = useState('standings');
   const [board, setBoard] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  // Bumped after every board load and every saved action, so panels that read
+  // their own views (breakdown, checklist, revenue, insights, no-shows) reload.
+  const [revision, setRevision] = useState(0);
+  const bump = useCallback(() => setRevision(n => n + 1), []);
   const cfg = useMemo(() => parseLeagueConfig(league?.scoring_system), [league?.scoring_system]);
   const role = String(staff?.role || '').toLowerCase();
   const isManager = ['owner', 'manager', 'admin'].includes(role);
@@ -85,12 +89,13 @@ export default function LeagueSeasonConsole({ league, leagues = [], staff, timeZ
       const json = await readJson(res);
       if (apiFailed(res, json)) { setError(errText(json, 'Could Not Load Standings')); return; }
       setBoard(apiData(json));
+      bump();
     } catch {
       setError('Could Not Load Standings');
     } finally {
       setLoading(false);
     }
-  }, [league.id]);
+  }, [league.id, bump]);
 
   useEffect(() => { loadBoard(); }, [loadBoard]);
 
@@ -109,6 +114,7 @@ export default function LeagueSeasonConsole({ league, leagues = [], staff, timeZ
       }
       if (success) showToast?.('success', success);
       if (reload) await loadBoard();
+      else bump();
       onChanged?.();
       return { ok: true, data: apiData(json) };
     } catch {
@@ -117,7 +123,7 @@ export default function LeagueSeasonConsole({ league, leagues = [], staff, timeZ
     } finally {
       setBusy(false);
     }
-  }, [league.id, loadBoard, onChanged, showToast]);
+  }, [league.id, loadBoard, bump, onChanged, showToast]);
 
   const view = useCallback(async (name, extra = '') => {
     const res = await commanderFetch(`/api/commander/leagues/${league.id}/season?view=${name}${extra}`);
@@ -137,7 +143,7 @@ export default function LeagueSeasonConsole({ league, leagues = [], staff, timeZ
             </h2>
             <p className="text-xs text-[#9FB3C8]">
               {league.season ? `${league.season} · ` : ''}
-              {board?.summary ? `${board.summary.total_events} Of ${board.summary.planned_events} Events · ${board.summary.total_players} Players · Pool ${money(board.summary.prize_pool)}` : 'Loading Season'}
+              {board?.summary ? `${board.summary.total_events} Of ${board.summary.planned_events} Events · ${board.summary.total_players} Players · Pool ${money(board.summary.prize_pool)}` : error ? 'Season Did Not Load' : 'Loading Season'}
             </p>
           </div>
           <SatinButton variant="ghost" size="sm" onClick={onClose} aria-label="Close Season Console"><X className="w-4 h-4" /></SatinButton>
@@ -151,16 +157,21 @@ export default function LeagueSeasonConsole({ league, leagues = [], staff, timeZ
           ))}
         </div>
 
-        {error && <p className="text-sm text-[#F87171]">{error}</p>}
+        {error && (
+          <div className="flex items-center gap-3 flex-wrap" role="alert">
+            <p className="text-sm text-[#F87171]">{error}</p>
+            <SatinButton size="sm" disabled={loading} onClick={() => loadBoard()}>{loading ? 'Retrying...' : 'Retry'}</SatinButton>
+          </div>
+        )}
         {loading && !board ? (
           <div className="p-8 flex justify-center"><Loader2 className="w-6 h-6 animate-spin text-[#F2F7FF]" aria-label="Loading" /></div>
         ) : board ? (
           <>
-            {tab === 'standings' && <StandingsTab board={board} cfg={cfg} act={act} busy={busy} view={view} isManager={isManager} onRecalculate={() => loadBoard(true)} otherLeagues={leagues.filter(l => l.id !== league.id && l.status === 'active')} />}
+            {tab === 'standings' && <StandingsTab board={board} revision={revision} cfg={cfg} act={act} busy={busy} view={view} isManager={isManager} onRecalculate={() => loadBoard(true)} otherLeagues={leagues.filter(l => l.id !== league.id && l.status === 'active')} />}
             {tab === 'events' && <EventsTab league={league} cfg={cfg} act={act} busy={busy} view={view} staff={staff} timeZone={timeZone} showToast={showToast} />}
-            {tab === 'players' && <PlayersTab league={league} cfg={cfg} board={board} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} />}
-            {tab === 'championship' && <ChampionshipTab league={league} cfg={cfg} board={board} act={act} busy={busy} staff={staff} />}
-            {tab === 'season' && <SeasonTab league={league} cfg={cfg} board={board} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} showToast={showToast} staff={staff} />}
+            {tab === 'players' && <PlayersTab league={league} staff={staff} cfg={cfg} board={board} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} />}
+            {tab === 'championship' && <ChampionshipTab league={league} cfg={cfg} board={board} revision={revision} act={act} busy={busy} staff={staff} />}
+            {tab === 'season' && <SeasonTab league={league} cfg={cfg} board={board} revision={revision} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} showToast={showToast} staff={staff} onTemplateSaved={onTemplateSaved} />}
             {tab === 'integrity' && <IntegrityTab league={league} cfg={cfg} board={board} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} />}
             {tab === 'audit' && <AuditTab view={view} />}
           </>
@@ -172,7 +183,7 @@ export default function LeagueSeasonConsole({ league, leagues = [], staff, timeZ
 
 // ───────────────────────────────────────────────────────── Standings ──
 
-function StandingsTab({ board, cfg, act, busy, view, isManager, onRecalculate, otherLeagues = [] }) {
+function StandingsTab({ board, revision, cfg, act, busy, view, isManager, onRecalculate, otherLeagues = [] }) {
   const [openKey, setOpenKey] = useState(null);
   const rows = board.standings || [];
   const cutRank = board.summary?.cut_line_rank || null;
@@ -225,7 +236,7 @@ function StandingsTab({ board, cfg, act, busy, view, isManager, onRecalculate, o
                 </div>
               )}
               {openKey === s.player_key && open && (
-                <PlayerDrawer player={open} rows={rows} act={act} busy={busy} view={view} isManager={isManager} otherLeagues={otherLeagues} />
+                <PlayerDrawer player={open} revision={revision} rows={rows} act={act} busy={busy} view={view} isManager={isManager} otherLeagues={otherLeagues} />
               )}
             </div>
           ))}
@@ -235,7 +246,7 @@ function StandingsTab({ board, cfg, act, busy, view, isManager, onRecalculate, o
   );
 }
 
-function PlayerDrawer({ player, rows, act, busy, view, isManager, otherLeagues = [] }) {
+function PlayerDrawer({ player, revision, rows, act, busy, view, isManager, otherLeagues = [] }) {
   const [detail, setDetail] = useState(null);
   const [moveTo, setMoveTo] = useState('');
   const [carry, setCarry] = useState(true);
@@ -246,7 +257,7 @@ function PlayerDrawer({ player, rows, act, busy, view, isManager, otherLeagues =
     let alive = true;
     view('breakdown', `&player_key=${encodeURIComponent(player.player_key)}`).then(d => { if (alive) setDetail(d); }).catch(() => { if (alive) setDetail({ events: [], adjustments: [], failed: true }); });
     return () => { alive = false; };
-  }, [player.player_key, view]);
+  }, [player.player_key, view, revision]);
   const others = rows.filter(r => r.player_key !== player.player_key);
   return (
     <SatinPanel depth="inset" className="p-3 mt-1 space-y-3">
@@ -389,16 +400,27 @@ function ScheduleGenerator({ league, cfg, staff, timeZone, act, busy, showToast,
     const total = Math.round(Number(weeks));
     if (!tpl || !date || !time || !(total >= 1 && total <= 52)) { showToast?.('error', 'Choose A Template, Start Date, Time And 1 To 52 Weeks'); return; }
     const [h, m] = time.split(':').map(Number);
-    const first = zonedTimeToDate(date, timeZone || 'America/Chicago', h, m);
+    const tz = timeZone || 'America/Chicago';
+    const first = zonedTimeToDate(date, tz, h, m);
     if (!first) { showToast?.('error', 'Enter A Valid Start Date And Time'); return; }
+    const skipDates = [...skipDateSet(skip)];
+    // Every week is the same local time in the venue zone (DST safe) and skip
+    // dates match the local date: src/lib/commander/weeklySchedule.js, the same
+    // rule the tournaments API applies inside each block.
+    const weeksList = weeklyOccurrences({ start: first, timeZone: tz, weeks: total, skipDates });
+    if (!weeksList.some(w => !w.skipped)) { showToast?.('error', 'Every Week Is On The Skip List'); return; }
     setWorking(true);
     const created = [];
     const groupId = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : undefined;
     try {
       // The tournaments API repeats up to 12 weeks per request; longer seasons go in blocks.
       for (let offset = 0; offset < total; offset += 12) {
-        const n = Math.min(12, total - offset);
-        const start = new Date(first.getTime() + offset * 7 * 86400000);
+        const block = weeksList.slice(offset, offset + 12);
+        // A block whose every week is a skip date creates nothing; a one-week
+        // block used to ignore skip_dates entirely.
+        if (!block.length || block.every(w => w.skipped)) continue;
+        const n = block.length;
+        const start = block[0].start;
         const body = {
           venue_id: staff.venue_id,
           name: `${league.name} Week`,
@@ -422,7 +444,7 @@ function ScheduleGenerator({ league, cfg, staff, timeZone, act, busy, showToast,
           settings: { ...(tpl.settings && typeof tpl.settings === 'object' ? tpl.settings : {}), template_id: tpl.id, league_ids: [league.id] },
           ...(n > 1 ? { repeat_weeks: n } : {}),
           ...(groupId ? { schedule_group_id: groupId } : {}),
-          skip_dates: skip.split(/[\s,]+/).filter(Boolean),
+          skip_dates: skipDates,
         };
         const res = await commanderFetch('/api/commander/tournaments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         const json = await readJson(res);
@@ -473,7 +495,7 @@ function ScheduleGenerator({ league, cfg, staff, timeZone, act, busy, showToast,
 
 // ─────────────────────────────────────────────────────────── Players ──
 
-function PlayersTab({ league, cfg, board, act, busy, view, isManager, confirm }) {
+function PlayersTab({ league, staff, cfg, board, act, busy, view, isManager, confirm }) {
   const [members, setMembers] = useState(null);
   const [adjustments, setAdjustments] = useState([]);
   const [name, setName] = useState('');
@@ -585,7 +607,7 @@ function PlayersTab({ league, cfg, board, act, busy, view, isManager, confirm })
         )}
       </SatinPanel>
 
-      {receipt && <DuesReceipt receipt={receipt} onClose={() => setReceipt(null)} />}
+      {receipt && <DuesReceipt receipt={receipt} venueName={staff?.venue_name} onClose={() => setReceipt(null)} />}
 
       <SatinPanel depth="inset" className="p-3 space-y-2">
         <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Import Starting Standings (CSV)</p>
@@ -635,38 +657,32 @@ function PlayersTab({ league, cfg, board, act, busy, view, isManager, confirm })
   );
 }
 
-function DuesReceipt({ receipt, onClose }) {
-  const print = () => {
-    if (typeof window === 'undefined') return;
-    const w = window.open('', '_blank', 'width=380,height=600');
-    if (!w) return;
-    const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    w.document.write(`<!DOCTYPE html><html><head><title>League Dues Receipt</title><style>body{font-family:monospace;width:72mm;margin:0 auto;padding:8px;color:#000}h1{font-size:16px;text-align:center;margin:4px 0}p{margin:3px 0;font-size:12px}.row{display:flex;justify-content:space-between}hr{border:0;border-top:1px dashed #000}</style></head><body>
-      <h1>LEAGUE DUES RECEIPT</h1><hr/>
-      <p>${esc(receipt.league)}${receipt.season ? ` (${esc(receipt.season)})` : ''}</p>
-      <p class="row"><span>Player</span><span>${esc(receipt.player_name)}</span></p>
-      <p class="row"><span>Amount</span><span>$${Number(receipt.amount).toFixed(2)}</span></p>
-      <p class="row"><span>Paid By</span><span>${esc(String(receipt.payment_method).toUpperCase())}</span></p>
-      <p class="row"><span>Cashier</span><span>${esc(receipt.staff)}</span></p>
-      <p class="row"><span>Date</span><span>${esc(new Date(receipt.at).toLocaleString())}</span></p>
-      <hr/><p>Ref ${esc(String(receipt.transaction_id || '').slice(0, 8).toUpperCase())}</p>
-      </body></html>`);
-    w.document.close();
-    w.focus();
-    w.print();
+function DuesReceipt({ receipt, venueName, onClose }) {
+  const [printFailed, setPrintFailed] = useState(false);
+  // The shared 80mm cashier receipt (receiptTemplates), not a hand-written
+  // popup document with its own inline style block.
+  const print = async () => {
+    try {
+      const { buildCashierReceiptHtml, printHtml } = await import('../../../lib/commander/receiptTemplates');
+      const ok = printHtml(buildCashierReceiptHtml(duesReceiptPayload(receipt, venueName)), { title: 'League Dues Receipt' });
+      setPrintFailed(!ok);
+    } catch {
+      setPrintFailed(true);
+    }
   };
   return (
     <SatinPanel depth="raised" className="p-3 flex items-center gap-3 flex-wrap">
       <span className="flex-1 text-sm text-white">Dues Receipt: {receipt.player_name} · {money(receipt.amount)} · {String(receipt.payment_method).toUpperCase()}</span>
       <SatinButton size="sm" variant="primary" onClick={print}><span className="inline-flex items-center gap-1"><Printer className="w-3.5 h-3.5" aria-hidden="true" />Print Cage Receipt</span></SatinButton>
       <SatinButton size="sm" onClick={onClose}>Done</SatinButton>
+      {printFailed && <p className="w-full text-[11px] text-[#F87171]">The Receipt Did Not Print. Allow Pop-Ups For This Site And Try Again.</p>}
     </SatinPanel>
   );
 }
 
 // ────────────────────────────────────────────────────── Championship ──
 
-function ChampionshipTab({ league, cfg, board, act, busy, staff }) {
+function ChampionshipTab({ league, cfg, board, revision, act, busy, staff }) {
   const [events, setEvents] = useState([]);
   const [tid, setTid] = useState('');
   const [seeding, setSeeding] = useState('snake');
@@ -675,7 +691,10 @@ function ChampionshipTab({ league, cfg, board, act, busy, staff }) {
   const qualifiers = (board.standings || []).filter(s => s.qualified);
   useEffect(() => {
     if (!staff?.venue_id) return;
-    commanderFetch(`/api/commander/tournaments?venue_id=${encodeURIComponent(staff.venue_id)}&status=scheduled&limit=100`)
+    // Upcoming from today (scheduled or open for registration), soonest first.
+    // The old status=scheduled list started at the OLDEST stale event, so the
+    // real Final was often past the first 100 and could not be picked.
+    commanderFetch(championshipEventsUrl(staff.venue_id))
       .then(readJson).then(json => setEvents(asArray(apiData(json)?.tournaments))).catch(() => setEvents([]));
   }, [staff?.venue_id]);
   if (!cfg.championship_enabled) {
@@ -708,7 +727,7 @@ function ChampionshipTab({ league, cfg, board, act, busy, staff }) {
           }}>Seat {qualifiers.length} Qualifiers</SatinButton>
         </div>
       </SatinPanel>
-      {tid && <NoShowPanel tid={tid} act={act} busy={busy} />}
+      {tid && <NoShowPanel tid={tid} revision={revision} act={act} busy={busy} />}
       {result && (
         <SatinPanel depth="raised" className="p-3 text-xs space-y-1">
           <p className="font-semibold text-white">{result.seated} Seated By {result.seeding === 'snake' ? 'Snake Seeding' : 'Random Draw'}</p>
@@ -727,7 +746,7 @@ function ChampionshipTab({ league, cfg, board, act, busy, staff }) {
 
 // ──────────────────────────────────────────────────────────── Season ──
 
-function SeasonTab({ league, cfg, board, act, busy, view, isManager, confirm, showToast, staff }) {
+function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, confirm, showToast, staff, onTemplateSaved }) {
   const [insights, setInsights] = useState(null);
   const [payouts, setPayouts] = useState(null);
   const [pin, setPin] = useState('');
@@ -738,12 +757,12 @@ function SeasonTab({ league, cfg, board, act, busy, view, isManager, confirm, sh
   useEffect(() => {
     view('revenue').then(setRevenue).catch(() => setRevenue(null));
     view('checklist').then(setChecklist).catch(() => setChecklist(null));
-  }, [view]);
+  }, [view, revision]);
   const loadPayouts = useCallback(() => { view('payouts').then(setPayouts).catch(() => setPayouts(null)); }, [view]);
   useEffect(() => {
     view('insights').then(setInsights).catch(() => setInsights(null));
     loadPayouts();
-  }, [view, loadPayouts]);
+  }, [view, loadPayouts, revision]);
   const awards = board.secondary_awards || {};
   const awardList = [
     ['monthly_leader', 'Monthly Mini-Race', a => `${a.points} Pts This Month`],
@@ -924,7 +943,8 @@ function SeasonTab({ league, cfg, board, act, busy, view, isManager, confirm, sh
                   const res = await commanderFetch('/api/commander/leagues/templates', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ league_id: league.id }) });
                   const json = await readJson(res);
                   if (apiFailed(res, json)) { showToast?.('error', errText(json, 'Could Not Save The Template')); return; }
-                  showToast?.('success', 'Saved As One Of Your League Templates');
+                  showToast?.('success', 'Saved To Your League Templates On The Leagues Page');
+                  onTemplateSaved?.();
                 } catch { showToast?.('error', 'Could Not Save The Template'); }
               }}>Save As Template</SatinButton>
             </div>
@@ -940,7 +960,7 @@ function SeasonTab({ league, cfg, board, act, busy, view, isManager, confirm, sh
   );
 }
 
-function NoShowPanel({ tid, act, busy }) {
+function NoShowPanel({ tid, revision, act, busy }) {
   const [seats, setSeats] = useState(null);
   const [last, setLast] = useState(null);
   const load = useCallback(() => {
@@ -948,7 +968,8 @@ function NoShowPanel({ tid, act, busy }) {
       .then(json => setSeats(asArray(apiData(json)?.entries).filter(e => e.status !== 'cancelled' && e.metadata?.league_qualifier_of)))
       .catch(() => setSeats([]));
   }, [tid]);
-  useEffect(() => { load(); }, [load]);
+  // revision changes after Seat N Qualifiers, so newly seated players appear.
+  useEffect(() => { load(); }, [load, revision]);
   if (!seats || !seats.length) return null;
   return (
     <SatinPanel depth="inset" className="p-3 space-y-1 text-xs">

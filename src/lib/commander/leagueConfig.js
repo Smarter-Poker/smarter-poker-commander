@@ -921,3 +921,33 @@ export function buildLeagueRulesSummaryEs(league) {
   lines.push(`Desempates: ${cfg.tiebreakers.map(t => ES.tiebreak[t] || t).join(' > ')}`);
   return lines.join('\n');
 }
+
+/**
+ * Season state that lives in scoring_system but is owned by the server, not
+ * by the rules editor: merges, division moves, cancelled weeks and the lock.
+ * The builder edits RULES. These keys are only ever written by their own
+ * season actions, so a stale builder copy can never undo a merge, bring a
+ * moved player back or un-cancel a week, and a copy of a league (duplicate,
+ * template, next season) never inherits them.
+ */
+export const SEASON_STATE_KEYS = Object.freeze(['player_aliases', 'moved_out', 'cancelled_weeks', 'rules_locked']);
+
+/** The rules alone, with every season-state key removed. */
+export function rulesOnly(scoring) {
+  const s = sanitizeScoringSystemInput(scoring);
+  if (!s || typeof s !== 'object') return s;
+  const out = { ...s };
+  for (const k of SEASON_STATE_KEYS) delete out[k];
+  return out;
+}
+
+/** Incoming rules with the league's CURRENT season state carried over untouched. */
+export function rulesWithSeasonState(incoming, existingScoring) {
+  const rules = rulesOnly(incoming);
+  if (!rules || typeof rules !== 'object') return rules;
+  const prev = parseLeagueConfig(existingScoring);
+  const keep = {};
+  for (const k of SEASON_STATE_KEYS) if (prev[k] !== undefined) keep[k] = prev[k];
+  return sanitizeScoringSystemInput({ ...rules, ...keep });
+}
+
