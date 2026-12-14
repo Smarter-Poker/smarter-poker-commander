@@ -902,6 +902,7 @@ describe('2. pages/api/dealer/tablet-data.js (Wave 4 Feeds & VIEW_PUBLIC PII Str
       prize_amount: 500,
     });
     expect(d.tablet_ops).toEqual({
+      table_background: 'black-diamond',
       default_tablet_language: 'es',
       idle_tablet_dim_minutes: 20,
       allow_freeroll_tablet_walkup_reg: true,
@@ -1008,6 +1009,7 @@ describe('2. pages/api/dealer/tablet-data.js (Wave 4 Feeds & VIEW_PUBLIC PII Str
 
     // Helper defaults check
     expect(normalizeTabletOps(null)).toEqual({
+      table_background: 'black-diamond',
       default_tablet_language: 'en',
       idle_tablet_dim_minutes: 15,
       allow_freeroll_tablet_walkup_reg: false,
@@ -1458,6 +1460,8 @@ describe('6. SettingsTabletOpsPanel & pages/commander/settings.js', () => {
       default_tablet_language: 'en',
     });
 
+    expect(normalizeTabletOps({ tablet_ops: { table_background: '../bad' } }).table_background).toBe('black-diamond');
+    expect(normalizeTabletOps({ tablet_ops: { table_background: 'emerald' } }).table_background).toBe('emerald');
     // End-to-end PUT /api/settings preserves sibling keys in desk_customization!
     const db = seedRoom();
     const putRes = await call(settingsApiHandler, {
@@ -1487,5 +1491,14 @@ describe('6. SettingsTabletOpsPanel & pages/commander/settings.js', () => {
     expect(storedDesk.headerColor).toBe('#0A1829');
     expect(storedDesk.gameTypes).toEqual(['1/3 NLH']);
     expect(storedDesk.tc_config.device_credential_version).toBe(2);
+    for (const [value, status] of [['../bad', 400], ['emerald', 200]]) {
+      const saved = await call(settingsApiHandler, {
+        method: 'PUT', headers: await staffHeader(MGR_A),
+        body: { desk_customization: { tablet_ops: { table_background: value } } },
+      });
+      expect(saved.statusCode).toBe(status);
+    }
+    expect(db.tables.commander_venue_settings[0].desk_customization.tablet_ops)
+      .toEqual({ ...storedDesk.tablet_ops, table_background: 'emerald' });
   });
 });
