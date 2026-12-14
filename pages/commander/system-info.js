@@ -6,41 +6,22 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
-import Link from 'next/link';
 import SEOHead from '../../src/components/seo/SEOHead';
 
 const TestBatchReview = dynamic(() => import('../../src/components/commander/system/TestBatchReview'), { ssr: false });
 const DeviceActions = dynamic(() => import('../../src/components/commander/system/DeviceActions'), { ssr: false });
-const SystemSecurityOpsPanel = dynamic(
-  () => import('../../src/components/commander/ops/SystemSecurityOpsPanel'),
-  { ssr: false }
+const SystemInfoDetails = dynamic(
+  () => import('../../src/components/commander/system/SystemInfoDetails'),
+  {
+    ssr: false,
+    loading: ({ error, retry }) => error
+      ? <LoadError message="Could Not Load System Information" onRetry={retry} />
+      : <div className="py-16 text-center"><Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF] mx-auto" /></div>,
+  }
 );
-const GoLiveReadinessCard = dynamic(
-  () => import('../../src/components/commander/system/GoLiveReadinessCard'),
-  { ssr: false }
-);
-const SystemHealthOpsPanel = dynamic(
-  () => import('../../src/components/commander/system/SystemHealthOpsPanel'),
-  { ssr: false }
-);
-const SystemDiagnosticsPanels = dynamic(
-  () => import('../../src/components/commander/system/SystemDiagnosticsPanels'),
-  { ssr: false }
-);
-const DistributionHealthCard = dynamic(
-  () => import('../../src/components/commander/DistributionHealthCard'),
-  { ssr: false }
-);
-const SystemPrintFleetCard = dynamic(
-  () => import('../../src/components/commander/system/SystemPrintFleetCard'),
-  { ssr: false }
-);
-import {
-  Server, Clock, RefreshCw, Loader2, HelpCircle,
-  Layout, Gamepad2, ExternalLink, Copy, Check, Download,
-} from 'lucide-react';
+import { RefreshCw, Loader2 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
-import CobaltWorkspace, { CobaltSection, CobaltMetrics } from '../../src/components/commander/shared/CobaltWorkspace';
+import CobaltWorkspace from '../../src/components/commander/shared/CobaltWorkspace';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
@@ -73,20 +54,6 @@ function normaliseInfo(json) {
       last_printed_at: printObj.last_printed_at || null,
     },
   };
-}
-
-function safeFormatDateTime(raw, options) {
-  if (!raw) return 'Unavailable';
-  const d = new Date(raw);
-  if (Number.isNaN(d.getTime())) return 'Unavailable';
-  return d.toLocaleString('en-US', options);
-}
-
-function safeFormatDate(raw) {
-  if (!raw) return 'Unavailable';
-  const d = new Date(raw);
-  if (Number.isNaN(d.getTime())) return 'Unavailable';
-  return d.toLocaleDateString('en-US');
 }
 
 const DEFAULT_CHECKUP_SNAPSHOT = {
@@ -322,150 +289,18 @@ export default function SystemInfoPage() {
                 }}
               />
             ) : (
-              <>
-                {/* P1 #3: Support Diagnostics Export Bar */}
-                <CobaltSection title="Support Diagnostics Bundle">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="text-xs text-[#BDD0E2]">
-                      Redacted JSON Snapshot Of Version, SHA, Health Checks, And Hardware Fleet
-                    </p>
-                    {diagNotice && <p role="status" className="mt-1 text-xs font-semibold text-[#F2F7FF]">{diagNotice}</p>}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <SatinButton
-                      variant="primary"
-                      size="sm"
-                      onClick={handleCopyDiagnostics}
-                      className="min-h-[44px] px-3.5 text-xs font-semibold flex items-center gap-1.5"
-                    >
-                      {copiedDiag ? <Check className="w-4 h-4 text-[#F2F7FF]" /> : <Copy className="w-4 h-4" />}
-                      {copiedDiag ? 'Copied JSON' : 'Copy Support Diagnostics'}
-                    </SatinButton>
-                    <SatinButton
-                      variant="secondary"
-                      size="sm"
-                      onClick={handleDownloadDiagnostics}
-                      aria-label="Download Diagnostics JSON"
-                      className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
-                    >
-                      <Download className="w-4 h-4" />
-                      Export JSON
-                    </SatinButton>
-                  </div>
-                  </div>
-                </CobaltSection>
-
-                <GoLiveReadinessCard venueId={staff?.venue_id} />
-
-                <SystemHealthOpsPanel venueId={staff?.venue_id} />
-
-                <SystemPrintFleetCard />
-
-                {/* Lazy Hardware Checkup + Health Checks / Realtime Probe + Display/Print Fleet */}
-                <SystemDiagnosticsPanels
-                  info={info}
-                  venueId={staff?.venue_id}
-                  realtimeProbeSeq={realtimeProbeSeq}
-                  onRealtimeProbeChange={handleRealtimeProbeChange}
-                  onHardwareCheckupChange={handleHardwareCheckupChange}
-                  onRefreshInfo={() => fetchInfo({ showRefresh: true })}
-                >
-                  {/* Version & Platform */}
-                  <CobaltSection title="Platform & Build" icon={Server}>
-                    <div className="divide-y divide-[#445E77]">
-                      <InfoRow label="Platform" value={info.platform || 'Club Commander Cloud'} />
-                      <InfoRow label="Version" value={`v${info.version || '1.0.0'}`} mono />
-                      <InfoRow label="Commit SHA" value={info.commit_sha || 'Local Build'} mono />
-                      <InfoRow label="Build Date" value={safeFormatDate(info.build_date)} />
-                      <InfoRow label="Environment" value={info.environment || 'production'} badge />
-                      <InfoRow label="Server Time" value={safeFormatDateTime(info.server_time)} />
-                      <InfoRow label="Availability" value={info.uptime_note || 'Cloud-Hosted'} />
-                    </div>
-                  </CobaltSection>
-
-                  {/* Venue */}
-                  {info.venue && (
-                    <CobaltSection title="Venue" icon={Layout}>
-                      <div className="divide-y divide-[#445E77]">
-                        <InfoRow label="Name" value={info.venue.name} />
-                        <InfoRow label="Venue ID" value={String(info.venue.id)} mono />
-                        {info.venue.timezone && <InfoRow label="Timezone" value={info.venue.timezone} mono />}
-                        <InfoRow label="Created" value={safeFormatDate(info.venue.created_at)} />
-                      </div>
-                    </CobaltSection>
-                  )}
-                </SystemDiagnosticsPanels>
-
-                <CobaltSection title="Room Resources" icon={Gamepad2}>
-                  <CobaltMetrics items={[
-                    { label: 'Tables', value: info.counts.tables ?? 0 },
-                    { label: 'Active Staff', value: info.counts.active_staff ?? 0 },
-                    { label: 'Active Games', value: info.counts.active_games ?? 0 },
-                    { label: 'Members', value: info.counts.total_members ?? 0 },
-                  ]} />
-                </CobaltSection>
-
-                {/* Recent System Log (P0 #4: null-safe action & timestamp formatting) */}
-                {info.recent_log.length > 0 && (
-                  <CobaltSection title="Recent System Log" icon={Clock}>
-                    <div className="divide-y divide-[#445E77] max-h-80 overflow-y-auto">
-                      {info.recent_log.map((entry, idx) => (
-                        <div key={entry?.id || idx} className="p-3 px-4">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-sm text-white font-medium capitalize">
-                              {String(entry?.action || 'Unknown').replace(/_/g, ' ')}
-                            </span>
-                            <span className="text-xs text-[#BDD0E2]">
-                              {safeFormatDateTime(entry?.created_at, {
-                                month: 'short',
-                                day: 'numeric',
-                                hour: 'numeric',
-                                minute: '2-digit',
-                              })}
-                            </span>
-                          </div>
-                          {entry?.performed_by_name && (
-                            <p className="text-xs text-[#BDD0E2]">By {entry.performed_by_name}</p>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </CobaltSection>
-                )}
-
-                {/* Self-Serve Distribution Health, Atomic Sync & Fill-This-Table Broadcast */}
-                <DistributionHealthCard />
-
-                {/* First-Party Telemetry, Daily Regulatory Packet ZIP & Device Kill Switch */}
-                <SystemSecurityOpsPanel />
-
-                {/* Support */}
-                <CobaltSection title="Support & Troubleshooting" icon={HelpCircle}>
-                  <div className="divide-y divide-[#445E77]">
-                    <Link
-                      href="/commander/docs/troubleshooting"
-                      className="p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors"
-                    >
-                      <span className="text-sm text-white">Troubleshooting Guide</span>
-                      <ExternalLink className="w-4 h-4 text-[#F2F7FF]" />
-                    </Link>
-                    <a
-                      href="mailto:support@smarter.poker"
-                      className="p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors"
-                    >
-                      <span className="text-sm text-white">Email Support</span>
-                      <span className="text-xs text-[#BDD0E2]">support@smarter.poker</span>
-                    </a>
-                    <div className="p-4 flex items-center justify-between">
-                      <span className="text-sm text-white">Staff User</span>
-                      <span className="text-xs text-[#BDD0E2]">
-                        {staff?.display_name || staff?.name || 'Unknown'} (<span className="capitalize">{String(staff?.role || 'Staff').replace(/_/g, ' ')}</span>)
-                      </span>
-                    </div>
-                  </div>
-                </CobaltSection>
-              </>
+              <SystemInfoDetails
+                info={info}
+                staff={staff}
+                diagNotice={diagNotice}
+                copiedDiag={copiedDiag}
+                handleCopyDiagnostics={handleCopyDiagnostics}
+                handleDownloadDiagnostics={handleDownloadDiagnostics}
+                realtimeProbeSeq={realtimeProbeSeq}
+                handleRealtimeProbeChange={handleRealtimeProbeChange}
+                handleHardwareCheckupChange={handleHardwareCheckupChange}
+                fetchInfo={fetchInfo}
+              />
             )}
             {/* Device and owner tools sit below the room's health, and still show when it cannot load. */}
             {staff && <DeviceActions key={staff.venue_id} venueName={venueName} />}
@@ -475,20 +310,5 @@ export default function SystemInfoPage() {
       </>
     </CobaltWorkspace>
     </CommanderLayout>
-  );
-}
-
-function InfoRow({ label, value, badge, mono }) {
-  return (
-    <div className="p-4 flex items-center justify-between gap-4">
-      <span className="text-sm text-[#BDD0E2]">{label}</span>
-      {badge ? (
-        <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-[#1054AE]/10 text-[#F2F7FF] uppercase">
-          {value}
-        </span>
-      ) : (
-        <span className={`text-sm text-white ${mono ? 'font-mono' : ''}`}>{value}</span>
-      )}
-    </div>
   );
 }

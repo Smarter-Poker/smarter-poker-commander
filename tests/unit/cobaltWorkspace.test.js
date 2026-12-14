@@ -5,6 +5,8 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { COBALT_WORKSPACES, getWorkspaceTool, matchWorkspaceTool } from '../../src/lib/commander/cobaltWorkspaceTools.js';
+import { workspaceCurrentLabel } from '../../src/lib/commander/cobaltWorkspaceNavigation.js';
+import { translateString } from '../../src/lib/commander/staffTranslate.js';
 
 const router = vi.hoisted(() => ({ asPath: '/commander/staff', pathname: '/commander/staff' }));
 vi.mock('next/router', () => ({ useRouter: () => router }));
@@ -20,12 +22,12 @@ function Draft() {
 }
 
 describe('Cobalt workspace navigation', () => {
-  it('finds section tools, keeps the in-progress page mounted, and returns keyboard focus after Escape', () => {
+  it('finds section tools, keeps the in-progress page mounted, and returns keyboard focus after Escape', async () => {
     render(h(CobaltWorkspace, { section: 'staff' }, h(Draft)));
     const draft = screen.getByLabelText('Draft Note');
     fireEvent.change(draft, { target: { value: 'Keep This Draft' } });
     fireEvent.click(screen.getByRole('button', { name: 'Tools' }));
-    const search = screen.getByRole('searchbox', { name: 'Find A Tool In Staff & Operations' });
+    const search = await screen.findByRole('searchbox', { name: 'Find A Tool In Staff & Operations' });
     expect(document.activeElement).toBe(search);
     fireEvent.change(search, { target: { value: 'schedule' } });
     const palette = document.querySelector('[data-cobalt-tool-palette]');
@@ -39,14 +41,15 @@ describe('Cobalt workspace navigation', () => {
     expect(draft.value).toBe('Keep This Draft');
   });
 
-  it('omits inapplicable tools and preserves preview query parameters', () => {
+  it('omits inapplicable tools and preserves preview query parameters', async () => {
     const { rerender } = render(h(CobaltWorkspace, { section: 'staff', hideHrefs: ['/commander/time-billing'] }));
     fireEvent.click(screen.getByRole('button', { name: 'Tools' }));
+    await screen.findByRole('searchbox', { name: 'Find A Tool In Staff & Operations' });
     expect(within(document.querySelector('[data-cobalt-tool-palette]')).queryByRole('link', { name: 'Time Billing' })).toBeNull();
     router.asPath = '/commander/displays/promotions?preview=1';
     rerender(h(CobaltWorkspace, { section: 'displays' }));
     fireEvent.click(screen.getByRole('button', { name: 'Tools' }));
-    const display = screen.getByRole('link', { name: 'Display: Promotions' });
+    const display = await screen.findByRole('link', { name: 'Display: Promotions' });
     expect(display.getAttribute('href')).toBe('/commander/displays/promotions?preview=1');
     expect(display.getAttribute('aria-current')).toBe('page');
   });
@@ -82,6 +85,15 @@ describe('The approved 41-destination inventory', () => {
       const stem = resolve(__dirname, '../../pages', tool.href.split('?')[0].slice(1));
       expect(existsSync(`${stem}.js`) || existsSync(`${stem}/index.js`), tool.href).toBe(true);
       expect(getWorkspaceTool(tool.href)?.section).toBe(section);
+      expect(workspaceCurrentLabel(section, tool.href)).toBe(tool.label);
+    }
+  });
+  it('retains Spanish coverage of every shared title and route label', () => {
+    const dictionary = JSON.parse(readFileSync(resolve(__dirname, '../../src/lib/commander/i18n/staff-es.json'), 'utf8'));
+    for (const workspace of Object.values(COBALT_WORKSPACES)) {
+      for (const label of [workspace.title, ...workspace.tools.map((tool) => tool.label)]) {
+        expect(translateString(label, dictionary), label).toBeTruthy();
+      }
     }
   });
   it('matches routes exactly without confusing a report with its hub or losing display preview state', () => {

@@ -121,7 +121,14 @@ describe('analytics counts the member roster and says what it could not read', (
 
   it('metric boxes carry no glyph above the value', () => {
     const page = read('pages/commander/analytics.js');
-    const card = page.slice(page.indexOf('function StatCard('), page.indexOf('function SimpleBarChart('));
+    expect(page).toContain("import('../../src/components/commander/analytics/AnalyticsVisuals')");
+    expect(page).toContain('<AnalyticsReport');
+    const visuals = read('src/components/commander/analytics/AnalyticsVisuals.jsx');
+    const start = visuals.indexOf('export function StatCard(');
+    const end = visuals.indexOf('export function SimpleBarChart(');
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const card = visuals.slice(start, end);
     expect(card).not.toMatch(/header=/);
     expect(card).not.toMatch(/<(TrendingUp|TrendingDown|ArrowUpRight|Icon)\b/);
     expect(read('src/components/commander/analytics/RoomIntelligencePanel.jsx')).not.toContain('To Launch');
@@ -130,7 +137,8 @@ describe('analytics counts the member roster and says what it could not read', (
   it('the rollup button fills the period, not only today', () => {
     const page = read('pages/commander/analytics.js');
     expect(page).toContain('missingRollupDays(periodRange, currentPeriodDays)');
-    expect(page).toContain('Roll Up Missing Days');
+    expect(page).toContain('handleRunDailyRollup={handleRunDailyRollup}');
+    expect(read('src/components/commander/analytics/AnalyticsVisuals.jsx')).toContain('Roll Up Missing Days');
   });
 });
 

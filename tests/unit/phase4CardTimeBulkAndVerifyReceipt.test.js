@@ -854,7 +854,7 @@ describe('5. Source contracts for Lane P2 UI surfaces and strict 4-digit PIN enf
     expect(slip).not.toMatch(/[\u2013\u2014]/);
 
     // Settings UI field
-    expect(settingsPage).toContain('Manager PIN Threshold For Card Time (Minutes)');
+    expect(readRepo('src/components/commander/settings/SettingsSecondarySections.jsx')).toContain('Manager PIN Threshold For Card Time (Minutes)');
     expect(settingsPage).toContain('manual_time_manager_threshold_minutes');
   });
 });

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createElement as h } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
@@ -64,6 +64,73 @@ describe('Recorded cashier tournament payouts', () => {
     expect(writes[0][0]).toBe('/api/commander/tournaments/event-one/entries/entry-one/pay');
     expect(JSON.parse(writes[0][1].body)).toMatchObject({ amount: 400, payment_method: 'cash' });
     expect(onNotify).toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));
+    expect(autoPrintReceipt).toHaveBeenCalledOnce();
+  });
+
+  it('dismisses only the nested payment sheet on Escape and retains the selected tournament and trigger focus', async () => {
+    const onClose = vi.fn();
+    fixture();
+    render(h(CashierTournamentCashOutModal, { venueId: 12, onClose }));
+    await selectTournament();
+    const pay = await screen.findByRole('button', { name: 'Pay', exact: true });
+    pay.focus();
+    fireEvent.click(pay);
+    await screen.findByRole('button', { name: /Confirm Pay/ });
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: /Confirm Pay/ })).toBeNull();
+    expect(screen.getByRole('dialog', { name: 'Tournament Cash Out' })).toBeTruthy();
+    expect(screen.getByLabelText('Tournament').value).toBe(tournament.id);
+    expect(document.activeElement).toBe(pay);
+    expect(commanderFetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(0);
+  });
+
+  it('keeps keyboard focus inside the nested payment sheet while it is open', async () => {
+    fixture();
+    render(h(CashierTournamentCashOutModal, { venueId: 12, onClose: vi.fn() }));
+    await selectTournament();
+    const pay = await screen.findByRole('button', { name: 'Pay', exact: true });
+    pay.focus();
+    fireEvent.click(pay);
+    const sheet = screen.getByRole('dialog', { name: 'Alex Rivera' });
+    const close = within(sheet).getByRole('button', { name: 'Close', exact: true });
+    const confirm = within(sheet).getByRole('button', { name: /Confirm Pay/ });
+    expect(sheet.getAttribute('aria-modal')).toBe('true');
+    expect(document.activeElement).toBe(close);
+
+    confirm.focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(confirm);
+  });
+
+  it('retains the payment sheet while a payout is pending, then refreshes and closes after the authoritative response', async () => {
+    let finishPayment;
+    const onClose = vi.fn();
+    const onPaid = vi.fn();
+    fixture({ onPay: () => new Promise(resolve => { finishPayment = resolve; }) });
+    render(h(CashierTournamentCashOutModal, { venueId: 12, onClose, onPaid }));
+    await selectTournament();
+    fireEvent.click(await screen.findByRole('button', { name: 'Pay', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Pay/ }));
+    await waitFor(() => expect(finishPayment).toBeTypeOf('function'));
+    const sheet = screen.getByRole('dialog', { name: 'Alex Rivera' });
+    expect(within(sheet).getByRole('button', { name: 'Close', exact: true }).disabled).toBe(true);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(sheet.parentElement);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'Alex Rivera' })).toBeTruthy();
+    expect(onPaid).not.toHaveBeenCalled();
+
+    await act(async () => finishPayment(response({ transaction: { id: 'paid-row', amount: 400 },
+      paid_at: '2026-12-14T19:00:00Z', player_name: 'Alex Rivera', amount: 400 })));
+    await waitFor(() => expect(onPaid).toHaveBeenCalledOnce());
+    expect(screen.queryByRole('dialog', { name: 'Alex Rivera' })).toBeNull();
+    expect(screen.getByRole('dialog', { name: 'Tournament Cash Out' })).toBeTruthy();
     expect(autoPrintReceipt).toHaveBeenCalledOnce();
   });
 

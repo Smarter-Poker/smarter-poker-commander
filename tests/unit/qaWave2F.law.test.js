@@ -332,7 +332,8 @@ describe('D-14 .. D-19', () => {
     expect(src).not.toMatch(/d\.default_starting_chips \?\? DEFAULT_SETTINGS/);
   });
   it('D-16 Enter adds a floor call category', () => {
-    expect(read('pages/commander/settings.js')).toMatch(/e\.key === 'Enter'[\s\S]{0,80}addFloorCallType\(\)/);
+    expect(read('pages/commander/settings.js')).toContain('addFloorCallType,');
+    expect(read('src/components/commander/settings/SettingsSecondarySections.jsx')).toMatch(/e\.key === 'Enter'[\s\S]{0,80}addFloorCallType\(\)/);
   });
   it('D-17 one PIN rule (strictly 4 digits)', () => {
     expect(isSettableStaffPin('4829')).toBe(true);
