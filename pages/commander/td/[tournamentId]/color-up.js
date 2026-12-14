@@ -8,6 +8,7 @@ import { readActiveReceiptVenueBrand } from '../../../../src/lib/commander/recei
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets
  */
 import useTournamentToolSwitches from '../../../../src/hooks/useTournamentToolSwitches';
+import { useToolShown } from '../../../../src/hooks/useToolShown';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
@@ -88,6 +89,8 @@ export default function TDColorUp() {
 
   const [floor, setFloor] = useState(null);
   const toolSwitches = useTournamentToolSwitches();
+  // Tool usage for Tournament Settings (once per device per day while the tool is on).
+  useToolShown('color_up_raceoff', toolSwitches.isOn('color_up_raceoff'));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 

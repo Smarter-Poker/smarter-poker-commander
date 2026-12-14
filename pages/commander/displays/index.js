@@ -73,6 +73,11 @@ const CLOCK_STEPS = [
   { title: 'Room Tiles', body: 'Sponsor Logos, Announcements Ticker, Seating, League Standings, Mystery Bounties And Next Tournament Show Your Room\'s Own Records. A Tile With Nothing To Show Stays Hidden On The TV.', target: '[data-tour="cs-elements"]' },
   { title: 'Custom Text And Image', body: 'Custom Text Shows Your Own Line. Insert Live Value Adds Numbers Such As Players Remaining That Update On The TV. Custom Image Uses A Picture From Your Display Images Or One You Upload.', target: '[data-tour="cs-elements"]' },
   { title: 'Show When', body: 'Every Tile Has A Show When Rule: Always, Registration Open, Near The Bubble, In The Money, On Break, Final Table Or Level Before Color Up. Switch The Sample Moment Under The Preview To See Each One.', target: '[data-tour="cs-preview"]' },
+  { title: 'Snap Grid', body: 'Four Zones Or Snap Grid Changes The Layout In One Step. On The Grid, Pick A Frame, Then Use The Arrow Keys To Move It Or Shift And An Arrow To Resize It. The Timer Keeps Its Minimum Size And Frames Never Overlap.', target: '[data-tour="cs-layout-mode"]' },
+  { title: 'Tile Style', body: 'Each Tile Can Take Its Own Label Or Hide It, A Size Of Compact, Standard Or Large, And A Frame Of Steel, Black Chrome, Teal Edge Or Cobalt.', target: '[data-tour="cs-tile-style"]' },
+  { title: 'Background And Logo', body: 'The Brand Tab Sets A Background From Your Display Images With A Dim That Keeps Text Readable, And Puts The Room Logo On The Left Side, Center, Right Side Or Off.', target: '[data-tour="cs-look"]' },
+  { title: 'Readability Check', body: 'Choose The TV Size And Viewing Distance. A Tile Too Small To Read From There Is Flagged Beside It, And Saving Asks Before Keeping It.', target: '[data-tour="cs-readability"]' },
+  { title: 'Undo And Versions', body: 'Undo And Redo, Or Ctrl Z And Ctrl Y, Step Through Your Changes. Every Save Keeps A Version, And Restore Brings Back Any Of The Last Ten.', target: '[data-tour="cs-elements"]' },
   { title: 'Live Clocks', body: 'Preview An Event, Open Its Display Or Send It To A TV.', target: '#display-clocks' },
   { title: 'Paired Screens', body: 'Check What Each TV Reports And Assign Its Event.', target: '#clock-screens' },
 ];
