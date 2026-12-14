@@ -1,5 +1,6 @@
 import styles from '../../../../styles/Director.module.css';
 import useTournamentToolSwitches from '../../../../src/hooks/useTournamentToolSwitches';
+import { useToolShown } from '../../../../src/hooks/useToolShown';
 import { Scene, money } from '../../../../src/components/commander/td/DirectorUI';
 import { CLUB_CHANGED, useConfirmationClub } from '../../../../src/lib/commander/clubConfirmation';
 /**
@@ -87,6 +88,8 @@ export default function TDRegisterPlayer() {
     const router = useRouter();
   const [task, setTask] = useState(null);
   const toolSwitches = useTournamentToolSwitches();
+  // Tool usage for Tournament Settings (once per device per day while the tool is on).
+  useToolShown('late_reg_stack', toolSwitches.isOn('late_reg_stack'));
     const { tournamentId, reentry, member_id: queryMemberId } = router.query;
     useEffect(() => { busEmit.sessionStart('commander-cashier-tournamentId-register'); }, []);
 

@@ -10,6 +10,7 @@ import { DirectorNav } from '../../../../src/components/commander/td/DirectorUI'
  * Can open in fullscreen for projector display
  */
 import useTournamentToolSwitches from '../../../../src/hooks/useTournamentToolSwitches';
+import { useToolShown } from '../../../../src/hooks/useToolShown';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -299,6 +300,8 @@ export default function TDClock() {
   const { tournamentId } = router.query;
   const [floor, setFloor] = useState(null);
   const toolSwitches = useTournamentToolSwitches();
+  // Tool usage for Tournament Settings (once per device per day while the tool is on).
+  useToolShown('finish_eta', toolSwitches.isOn('finish_eta'));
   // B-30: ticks the manual break countdown once a second.
   const [nowMs] = useClientNow({ asNumber: true, intervalMs: 1000 });
   const [clockMeta, setClockMeta] = useState(null);
