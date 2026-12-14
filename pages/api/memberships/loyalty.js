@@ -21,6 +21,7 @@ import { MANAGER_ROLES, SUPERVISOR_ROLES, CASHIER_ROLES } from '../../../src/lib
 import { logAction } from '../../../src/lib/commander/audit';
 import { parseLoyaltySettings, parseStoreItem } from '../../../src/lib/commander/loyaltyRules';
 import { awardReferral } from '../../../src/lib/commander/loyaltyAwards';
+import { ruleChangeAuthor } from '../../../src/lib/commander/rewardRuleHistory';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DESK_ROLES = [...new Set([...CASHIER_ROLES, ...SUPERVISOR_ROLES])];
@@ -93,7 +94,7 @@ async function post(req, res, staff, venueId) {
     const parsed = parseLoyaltySettings(body);
     if (parsed.error) return res.status(400).json({ success: false, error: parsed.error });
     const { data, error } = await db().from('commander_venue_reward_rules')
-      .update({ ...parsed.changes, revision: randomUUID() })
+      .update({ ...parsed.changes, revision: randomUUID(), ...ruleChangeAuthor(staff, 'loyalty') })
       .eq('venue_id', venueId).eq('revision', expected).select(SETTINGS_COLUMNS).maybeSingle();
     if (error) throw error;
     if (!data) return res.status(409).json({ success: false, error: 'Rewards Rules Changed Since You Opened Them. Refresh And Try Again.' });

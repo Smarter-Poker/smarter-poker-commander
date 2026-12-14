@@ -171,6 +171,8 @@ export const SATIN_DIALOG_IDS = {
   'rewards-lobby-poster': 'src/components/commander/members/VenueRewardsModals.jsx',
   'rewards-impact-preview': 'src/components/commander/members/VenueRewardsModals.jsx',
   'member-reward-adjustment': 'src/components/commander/members/VenueRewardsModals.jsx',
+  'rewards-rule-history': 'src/components/commander/members/RewardRuleHistoryDrawer.jsx',
+  'members-bulk-bonus': 'src/components/commander/members/BulkBonusDialog.jsx',
   'schedule-copy-week': 'pages/commander/schedule.js',
   'schedule-shift-form': 'pages/commander/schedule.js',
   'schedule-broadcast': 'pages/commander/schedule.js',

@@ -16272,5 +16272,11 @@
   "Clinched": "Asegurado",
   "Pts From Cut Line": "Ptos De La Línea De Corte",
   "Championship Cut Line": "Línea De Corte Del Campeonato",
-  "Scoring Rules Are Locked. Enter A Manager PIN Under Season Operations To Save": "Las Reglas De Puntuación Están Bloqueadas. Ingrese Un PIN De Gerente En Operaciones De Temporada Para Guardar"
+  "Scoring Rules Are Locked. Enter A Manager PIN Under Season Operations To Save": "Las Reglas De Puntuación Están Bloqueadas. Ingrese Un PIN De Gerente En Operaciones De Temporada Para Guardar",
+  "All Earned Tiers": "Todos Los Niveles Ganados",
+  "Grant Bonus Points": "Otorgar Puntos De Bono",
+  "Granted {{1}} Points To {{2}} Members{{3}}": "Se Otorgaron {{1}} Puntos A {{2}} Miembros{{3}}",
+  "Reward Points": "Puntos De Recompensa",
+  "Almost Next Tier": "Casi En El Siguiente Nivel",
+  "{{1}} Restricted Skipped": "{{1}} Restringidos Omitidos"
 }

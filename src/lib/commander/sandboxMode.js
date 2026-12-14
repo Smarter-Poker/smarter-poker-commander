@@ -215,16 +215,72 @@ export function getSandboxSnapshot() {
  * PokerAtlas Table Captain, Bravo Poker Live, or a Standard Club CSV export.
  */
 export const MIGRATION_VENDOR_PRESETS = {
-  table_captain: {
-    id: 'table_captain',
-    label: 'PokerAtlas Table Captain CSV',
-    shortLabel: 'Table Captain',
-    description: 'Auto-Maps PokerAtlas Table Captain Player Roster & Membership Export Columns.',
+  poker_atlas: {
+    id: 'poker_atlas',
+    label: 'PokerAtlas CSV',
+    shortLabel: 'PokerAtlas',
+    description: 'Auto-Maps PokerAtlas Player, Membership And Rewards Points Export Columns.',
     sampleHeaders: [
-      'FirstName', 'LastName', 'MobilePhone', 'EmailAddress', 'MemberID',
-      'MembershipType', 'AccountStatus', 'BirthDate', 'TimeBankMinutes', 'CompBalance', 'StaffNotes',
+      'First Name', 'Last Name', 'Phone Number', 'Email', 'Player ID', 'Membership',
+      'Membership Status', 'Membership Expiration', 'Points Balance', 'Date Of Birth', 'Notes',
     ],
     headerMap: {
+      firstname: 'first_name',
+      playerfirstname: 'first_name',
+      lastname: 'last_name',
+      playerlastname: 'last_name',
+      phonenumber: 'phone',
+      phone: 'phone',
+      mobilephone: 'phone',
+      email: 'email',
+      emailaddress: 'email',
+      playerid: 'member_number',
+      pokeratlasid: 'member_number',
+      atlasid: 'member_number',
+      membernumber: 'member_number',
+      membership: 'membership_tier',
+      membershiplevel: 'membership_tier',
+      membershiptype: 'membership_tier',
+      membershipstatus: 'membership_status',
+      playerstatus: 'membership_status',
+      status: 'membership_status',
+      membershipexpiration: 'membership_expires',
+      membershipexpires: 'membership_expires',
+      expirationdate: 'membership_expires',
+      expires: 'membership_expires',
+      pointsbalance: 'starting_reward_points',
+      rewardspoints: 'starting_reward_points',
+      rewardpoints: 'starting_reward_points',
+      loyaltypoints: 'starting_reward_points',
+      points: 'starting_reward_points',
+      dateofbirth: 'date_of_birth',
+      birthdate: 'date_of_birth',
+      dob: 'date_of_birth',
+      notes: 'notes',
+      city: 'city',
+      state: 'state',
+      zip: 'zip',
+      zipcode: 'zip',
+    },
+  },
+  table_captain: {
+    id: 'table_captain',
+    label: 'TableCaptain CSV',
+    shortLabel: 'TableCaptain',
+    description: 'Auto-Maps TableCaptain Player Roster, Membership And Points Export Columns.',
+    sampleHeaders: [
+      'FirstName', 'LastName', 'MobilePhone', 'EmailAddress', 'MemberID',
+      'MembershipType', 'AccountStatus', 'MembershipExpires', 'PointsBalance', 'BirthDate', 'TimeBankMinutes', 'CompBalance', 'StaffNotes',
+    ],
+    headerMap: {
+      membershipexpires: 'membership_expires',
+      membershipexpiration: 'membership_expires',
+      expirationdate: 'membership_expires',
+      renewaldate: 'membership_expires',
+      pointsbalance: 'starting_reward_points',
+      playerpoints: 'starting_reward_points',
+      rewardpoints: 'starting_reward_points',
+      loyaltypoints: 'starting_reward_points',
       firstname: 'first_name',
       playerfirstname: 'first_name',
       fname: 'first_name',
@@ -280,12 +336,21 @@ export const MIGRATION_VENDOR_PRESETS = {
     id: 'bravo_poker',
     label: 'Bravo Poker Live CSV',
     shortLabel: 'Bravo Poker',
-    description: 'Auto-Maps Bravo Poker Live Patron Directory, Loyalty Card & Comp Export Columns.',
+    description: 'Auto-Maps Bravo Poker Live Patron Directory, Loyalty Card, Points & Comp Export Columns.',
     sampleHeaders: [
       'PatronFirstName', 'PatronLastName', 'SMSPhone', 'PatronEmail', 'BravoID',
-      'LoyaltyTier', 'PatronStatus', 'PatronDOB', 'TimeMinutes', 'CompAmt', 'PatronNotes',
+      'LoyaltyTier', 'PatronStatus', 'CardExpires', 'LoyaltyPoints', 'PatronDOB', 'TimeMinutes', 'CompAmt', 'PatronNotes',
     ],
     headerMap: {
+      cardexpires: 'membership_expires',
+      cardexpiration: 'membership_expires',
+      expirationdate: 'membership_expires',
+      loyaltyexpires: 'membership_expires',
+      loyaltypoints: 'starting_reward_points',
+      pointbalance: 'starting_reward_points',
+      pointsbalance: 'starting_reward_points',
+      bravopoints: 'starting_reward_points',
+      patronpoints: 'starting_reward_points',
       patronfirstname: 'first_name',
       firstname: 'first_name',
       first: 'first_name',
@@ -370,6 +435,10 @@ export const MIGRATION_VENDOR_PRESETS = {
       timebalance: 'time_balance_minutes',
       timebalanceminutes: 'time_balance_minutes',
       compbalance: 'comp_balance',
+      membershipexpires: 'membership_expires',
+      expirationdate: 'membership_expires',
+      startingrewardpoints: 'starting_reward_points',
+      rewardpoints: 'starting_reward_points',
       notes: 'notes',
       address: 'address',
       streetaddress: 'address',
@@ -408,8 +477,28 @@ function heuristicFallbackField(norm) {
 }
 
 /**
+ * Picks the competitor preset whose own column names match the most headers
+ * (at least three), so a PokerAtlas, Bravo or TableCaptain export maps itself
+ * on upload. Returns null when no preset is a clear match.
+ */
+export function detectVendorPreset(headers = []) {
+  if (!Array.isArray(headers) || headers.length === 0) return null;
+  const norms = headers.map(normalizeHeaderKey);
+  let best = null;
+  let bestScore = 0;
+  for (const preset of Object.values(MIGRATION_VENDOR_PRESETS)) {
+    if (preset.id === 'generic_csv') continue;
+    const sampleKeys = new Set(preset.sampleHeaders.map(normalizeHeaderKey));
+    // A header in the vendor's own sample counts double; a shared alias once.
+    const score = norms.reduce((n, h) => n + (sampleKeys.has(h) ? 2 : preset.headerMap[h] ? 1 : 0), 0);
+    if (score > bestScore) { best = preset.id; bestScore = score; }
+  }
+  return bestScore >= 6 ? best : null;
+}
+
+/**
  * Maps an array of CSV header strings to Commander member field keys using the
- * requested migration vendor preset (`table_captain`, `bravo_poker`, or `generic_csv`).
+ * requested migration vendor preset (`poker_atlas`, `table_captain`, `bravo_poker`, or `generic_csv`).
  */
 export function applyVendorPresetMapping(headers = [], presetId = 'generic_csv') {
   const preset = MIGRATION_VENDOR_PRESETS[presetId] || MIGRATION_VENDOR_PRESETS.generic_csv;

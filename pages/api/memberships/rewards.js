@@ -10,6 +10,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { DEFAULT_REWARD_RULES, parseRewardRules } from '../../../src/lib/commander/venueRewards';
 import { syncMemberTierMilestone } from '../../../src/lib/commander/rewardTierEvents';
+import { ruleChangeAuthor } from '../../../src/lib/commander/rewardRuleHistory';
 
 const RULES_TABLE = 'commander_venue_reward_rules';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -141,9 +142,11 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Enter A Valid Hourly Rate, Tier Names, And Increasing Tier Thresholds' });
     }
     const changes = { ...rules, revision: randomUUID() };
+    // Who made the change travels with the update; the version-history trigger
+    // records it with the replaced row and clears it (20261214044512).
     const write = revision === null
       ? db.from(RULES_TABLE).insert({ venue_id: Number(venue_id), ...changes })
-      : db.from(RULES_TABLE).update(changes).eq('venue_id', venue_id).eq('revision', revision);
+      : db.from(RULES_TABLE).update({ ...changes, ...ruleChangeAuthor(staff, 'rules') }).eq('venue_id', venue_id).eq('revision', revision);
     const { data, error } = await write.select('*').maybeSingle();
     if (error?.code !== '23505' && error) throw error;
     if (!data) return res.status(409).json({ success: false, error: 'Rewards Rules Changed. Reload Before Saving.' });
