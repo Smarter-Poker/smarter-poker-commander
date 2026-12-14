@@ -143,8 +143,17 @@ export function publicClockView(eventData, clockData, { nowMs = Date.now(), tile
     alerts: { on_break: onBreak, final_table: t.status === 'final_table', hand_for_hand: Boolean(clock.handForHand) },
   });
   const leaders = arr(obj(c.chips).players).slice(0, 10).map(p => ({ name: String(p?.player_name || 'Player'), chips: num(p?.chips) || 0 }));
+  // Time to the next scheduled break, as the TV board shows it (MM:SS); none ahead leaves it unset.
+  let nextBreakSeconds = null;
+  if (remaining !== null && !onBreak) {
+    let total = Math.max(0, remaining);
+    for (let i = levelIndex + 1; i < rows.length; i++) {
+      if (rows[i].is_break) { nextBreakSeconds = total; break; }
+      total += Math.max(0, Number(rows[i].duration) || 0) * 60;
+    }
+  }
   const data = {
-    ...facts, totalEntries, playersRemaining, averageStack, totalChips, prizePool, leaders, level: num(cur?.level),
+    ...facts, totalEntries, nextBreak: nextBreakSeconds === null ? null : formatPublicClock(nextBreakSeconds), playersRemaining, averageStack, totalChips, prizePool, leaders, level: num(cur?.level),
     blindsText: blindsText(cur), nextBlindsText: blindsText(nxt), hasNextRound: Boolean(nxt),
     payouts: ladder.map(p => ({ place: p.place, amount: p.amount })),
   };
@@ -160,6 +169,8 @@ export function publicClockView(eventData, clockData, { nowMs = Date.now(), tile
     if (!clockShowWhen(options.when, data)) continue;
     const value = tile.select(data, options);
     if (value === null || value === undefined || (Array.isArray(value) && !value.length)) continue;
+    // A placeholder the TV shows while it waits ('--:--', '--') is no answer on a phone or a stream.
+    if (typeof value === 'string' && /^[-:\s]+$/.test(value)) continue;
     const label = options.label || (tile.form === 'list' && tile.heading ? tile.heading(data) : null) || tile.label;
     if (tile.form === 'leaders') {
       tiles.push({ id, label: options.label || 'Chip Leaders', form: 'list', rows: value.map((p, i) => ({ label: `${i + 1}. ${p.name}`, value: formatClockChips(p.chips) })) });
