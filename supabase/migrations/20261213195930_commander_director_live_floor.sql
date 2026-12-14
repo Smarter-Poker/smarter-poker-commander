@@ -1,4 +1,4 @@
--- @live-proof: to_regclass('public.commander_chest_draws') is not null and to_regprocedure('public.commander_chest_action(uuid,integer,uuid,text,text,integer,jsonb,timestamp with time zone)') is not null and to_regprocedure('public.commander_consolidate_tables(uuid,integer,integer)') is not null
+-- @live-proof: to_regclass('public.commander_chest_draws') is not null and to_regprocedure('public.commander_chest_action(uuid,integer,uuid,text,text,integer,jsonb,timestamp with time zone)') is not null and to_regprocedure('public.commander_consolidate_tables(uuid,integer,integer)') is not null and to_regprocedure('public.commander_league_no_show(uuid,integer,uuid,uuid,jsonb)') is not null
 SET LOCAL lock_timeout = '2s';
 -- The TD may present a recorded knockout. Only the database knows the sealed choices.
 create table public.commander_chest_draws (
@@ -343,3 +343,49 @@ begin
 end $$;
 revoke all on function public.commander_consolidate_tables(uuid,integer,integer) from public,anon,authenticated;
 grant execute on function public.commander_consolidate_tables(uuid,integer,integer) to service_role;
+
+-- A league alternate must never leave a half-completed seat change. The server
+-- chooses the next eligible player. Recheck the event and original seat under lock.
+create function public.commander_league_no_show(p_event uuid,p_venue integer,p_league uuid,p_entry uuid,p_alternate jsonb)
+returns jsonb language plpgsql set search_path = pg_catalog, public as $$
+declare
+  gone public.commander_tournament_entries%rowtype;
+  replacement jsonb;
+  player uuid := (p_alternate->>'player_id')::uuid;
+  member text := p_alternate->>'member_id';
+  label text := btrim(p_alternate->>'player_name');
+begin
+  perform 1 from public.commander_tournaments
+    where id=p_event and venue_id=p_venue and settings->>'league_championship_of'=p_league::text
+      and buyin_amount=0 and buyin_fee=0 and status in ('scheduled','registration','registering') for update;
+  if not found then return null; end if;
+  select * into gone from public.commander_tournament_entries
+    where id=p_entry and tournament_id=p_event and metadata->>'league_qualifier_of'=p_league::text
+      and payment_method='comp' and status='seated' and paid_at is null and payout_status is distinct from 'paid'
+      and table_number>0 and seat_number>0 for update;
+  if not found then return null; end if;
+  if p_alternate is not null then
+    if nullif(label,'') is null or coalesce((p_alternate->>'chips')::integer,0)<1 or exists (
+      select 1 from public.commander_tournament_entries e where e.tournament_id=p_event
+        and (e.status<>'cancelled' or e.metadata->>'league_qualifier_of'=p_league::text)
+        and (e.player_id=player or e.metadata->>'member_id'=member
+          or (player is null and member is null and lower(btrim(e.player_name))=lower(label)))
+    ) then return null; end if;
+  end if;
+  update public.commander_tournament_entries set status='cancelled', cancelled_at=clock_timestamp(),
+    notes='League Final no-show' where id=gone.id;
+  if not found then return null; end if;
+  if p_alternate is not null then
+    insert into public.commander_tournament_entries(tournament_id,player_id,player_name,registration_method,payment_method,
+      status,table_number,seat_number,current_chips,metadata)
+    values(p_event,player,label,'walk_in','comp','seated',gone.table_number,gone.seat_number,
+      (p_alternate->>'chips')::integer,jsonb_strip_nulls(jsonb_build_object(
+        'member_id',p_alternate->'member_id','league_qualifier_of',p_league,'league_rank',p_alternate->'rank',
+        'league_points',p_alternate->'points','alternate_for',gone.id)))
+    returning jsonb_build_object('id',id,'player_name',player_name,'table_number',table_number,
+      'seat_number',seat_number,'current_chips',current_chips) into strict replacement;
+  end if;
+  return jsonb_build_object('cancelled',gone.id,'alternate',replacement);
+end $$;
+revoke all on function public.commander_league_no_show(uuid,integer,uuid,uuid,jsonb) from public,anon,authenticated;
+grant execute on function public.commander_league_no_show(uuid,integer,uuid,uuid,jsonb) to service_role;

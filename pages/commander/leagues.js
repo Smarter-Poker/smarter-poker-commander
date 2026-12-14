@@ -977,6 +977,7 @@ export default function LeaguesManagementPage() {
       {consoleLeagueId && leagues.find(l => l.id === consoleLeagueId) && (
         <LeagueSeasonConsole
           league={leagues.find(l => l.id === consoleLeagueId)}
+          leagues={leagues}
           staff={staff}
           timeZone={timeZone}
           onClose={() => setConsoleLeagueId(null)}

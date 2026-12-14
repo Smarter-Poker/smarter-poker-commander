@@ -101,9 +101,50 @@ it('keeps fee-only and buy-in league finals at the cage',async()=>{
   const tid='00000000-0000-4000-a000-000000000002';
   for (const [buyin_amount,buyin_fee] of [[0,10],[50,0],[null,0]]) {
     const db=harness.reset({commander_staff:[manager],commander_leagues:[{id:eventId,venue_id:12}],
-      commander_tournaments:[{id:tid,venue_id:12,buyin_amount,buyin_fee,status:'scheduled'}]});
-    const result=await post(season,{action:'seed_championship',tournament_id:tid},manager);
-    expect(result.body?.error?.code).toBe('CAGE_REQUIRED');
+      commander_tournaments:[{id:tid,venue_id:12,buyin_amount,buyin_fee,status:'scheduled',settings:{league_championship_of:eventId}}]});
+    for (const action of ['seed_championship','championship_no_show']) {
+      const result=await post(season,{action,tournament_id:tid,entry_id:eventId},manager);
+      expect(result.body?.error?.code).toBe('CAGE_REQUIRED');
+    }
+    expect(db.rpcCalls.some(r=>r.name==='commander_league_no_show')).toBe(false);
     expect(db.writes).toEqual([]);
   }
+});
+
+it('refuses to cancel an ordinary seat, a foreign venue seat or a seat already in play as a qualifier',async()=>{
+  const {default:season}=await import('../../pages/api/leagues/[id]/season');
+  const tid='00000000-0000-4000-a000-000000000002';
+  for(const [venue_id,status,payment_method,league_qualifier_of,code] of [
+    [13,'scheduled','comp',eventId,404], [12,'running','comp',eventId,409],
+    [12,'scheduled','cash',eventId,404], [12,'scheduled','comp',tid,404]
+  ]){
+    const db=harness.reset({commander_staff:[floor],commander_leagues:[{id:eventId,venue_id:13,venues:[12],scoring_system:{version:2,championship_enabled:true}}],
+      commander_tournaments:[{id:tid,venue_id,buyin_amount:0,buyin_fee:0,status,settings:{league_championship_of:eventId}}],
+      commander_tournament_entries:[{id:eventId,tournament_id:tid,status:'seated',payment_method,metadata:{league_qualifier_of}}]});
+    const result=await post(season,{action:'championship_no_show',tournament_id:tid,entry_id:eventId});
+    expect(result.statusCode).toBe(code);
+    expect(db.writes).toEqual([]);
+    expect(db.rpcCalls.some(r=>r.name==='commander_league_no_show')).toBe(false);
+  }
+});
+
+it('uses the signed-in venue for a participating club and offers only an eligible alternate',async()=>{
+  const {default:season}=await import('../../pages/api/leagues/[id]/season');
+  const tid='00000000-0000-4000-a000-000000000002';
+  const db=harness.reset({
+    commander_staff:[floor],
+    commander_leagues:[{id:eventId,venue_id:13,venues:[12],scoring_system:{version:2,championship_enabled:true,
+      championship_qualify_count:1,min_events_to_qualify:3,dues_required_for_championship:true,season_dues:10}}],
+    commander_tournaments:[{id:tid,venue_id:12,buyin_amount:0,buyin_fee:0,status:'scheduled',settings:{league_championship_of:eventId}}],
+    commander_tournament_entries:[{id:eventId,tournament_id:tid,player_name:'Original',status:'seated',payment_method:'comp',metadata:{league_qualifier_of:eventId}}],
+    commander_league_standings:['Original','Unpaid','Absent','Eligible'].map((player_name,i)=>({league_id:eventId,
+      player_name,player_key:'n:'+player_name.toLowerCase(),points:10-i,events_played:i===2?1:5})),
+    commander_league_memberships:['original','absent','eligible'].map(key=>({league_id:eventId,player_key:'n:'+key,dues_paid:true,enrolled:true})),
+  });
+  let called;
+  db.rpcHandlers.commander_league_no_show=(args)=>{called=args;return {data:null,error:null};};
+  const result=await post(season,{action:'championship_no_show',tournament_id:tid,entry_id:eventId,alternate:'Unpaid',venue_id:13});
+  expect(called).toMatchObject({p_venue:12,p_event:tid,p_league:eventId,p_entry:eventId,p_alternate:{player_name:'Eligible'}});
+  expect(result.body?.error?.code).toBe('SEAT_CHANGED');
+  expect(db.writes).toEqual([]);
 });

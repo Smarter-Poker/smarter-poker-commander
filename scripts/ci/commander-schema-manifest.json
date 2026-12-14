@@ -3640,7 +3640,16 @@
         "p_venue",
         "p_vacated"
       ]
+    },
+    "commander_league_no_show": {
+      "params": [
+        "p_event",
+        "p_venue",
+        "p_league",
+        "p_entry",
+        "p_alternate"
+      ]
     }
   },
-  "rpcCount": 97
+  "rpcCount": 98
 }

@@ -4,7 +4,8 @@ create role service_role bypassrls;
 create table public.commander_tournaments(id uuid primary key,venue_id integer,name text,tournament_type text,status text,
   current_level integer default 0,current_day integer default 1,players_remaining integer default 6,paying_places integer default 3,blind_structure jsonb,settings jsonb,updated_at timestamptz,bounty_amount integer,buyin_amount integer,buyin_fee integer default 20,rebuy_amount integer);
 create table public.commander_tournament_entries(id uuid primary key default gen_random_uuid(),tournament_id uuid,player_name text,
-  table_number int,seat_number int,current_chips int,status text,rebuy_count int default 0,payout_amount numeric,payout_position integer,payout_status text,paid_at timestamptz,
+  player_id uuid, payment_method text, registration_method text, cancelled_at timestamptz, notes text,
+  table_number int,seat_number int,current_chips int check(current_chips < 100000000),status text,rebuy_count int default 0,payout_amount numeric,payout_position integer,payout_status text,paid_at timestamptz,
   eliminated_by uuid references public.commander_tournament_entries(id),bounty_winnings numeric default 0,metadata jsonb);
 create unique index seats on commander_tournament_entries(tournament_id,table_number,seat_number) where status in ('seated','active','registered');
 create table public.commander_tables(venue_id int,tournament_id uuid,table_number int,max_seats int,mode text,table_purpose text,game_type text,
@@ -72,6 +73,38 @@ begin
     insert into commander_tournament_entries(tournament_id,status,metadata) values(event,'seated','{"league_qualifier_of":"league"}');
     assert found;
     raise exception 'rollback league seed' using errcode='ZX001';
+  exception when sqlstate 'ZX001' then null; end;
+  declare
+    league uuid:=gen_random_uuid(); seat uuid; replacement uuid;
+    alt jsonb:='{"player_name":"Next Qualifier","chips":5000,"rank":7,"points":4}';
+  begin
+    assert not has_function_privilege('authenticated','commander_league_no_show(uuid,int,uuid,uuid,jsonb)','execute');
+    update commander_tournaments set status='registration',buyin_amount=0,buyin_fee=0,
+      settings=jsonb_build_object('league_championship_of',league) where id=event;
+    insert into commander_tournament_entries(tournament_id,status,table_number,seat_number,payment_method,metadata)
+      values(event,'seated',3,1,'comp',jsonb_build_object('league_qualifier_of',league)) returning id into seat;
+    assert commander_league_no_show(event,8,league,seat,alt) is null;
+    assert commander_league_no_show(event,7,gen_random_uuid(),seat,alt) is null;
+    update commander_tournaments set buyin_fee=1 where id=event;
+    assert commander_league_no_show(event,7,league,seat,alt) is null;
+    update commander_tournaments set buyin_fee=0,status='running' where id=event;
+    assert commander_league_no_show(event,7,league,seat,alt) is null;
+    update commander_tournaments set status='registration' where id=event;
+    begin
+      -- Force an insertion failure after the cancellation.
+      perform commander_league_no_show(event,7,league,seat,alt || '{"chips":100000000}'::jsonb);
+      raise exception 'expected the alternate insert to fail';
+    exception when check_violation then null; end;
+    assert (select status='seated' and cancelled_at is null from commander_tournament_entries where id=seat);
+    result:=commander_league_no_show(event,7,league,seat,alt);
+    assert (result->>'cancelled')::uuid=seat;
+    replacement:=(result#>>'{alternate,id}')::uuid;
+    assert exists(select 1 from commander_tournament_entries where id=replacement and table_number=3 and seat_number=1
+      and metadata->>'alternate_for'=seat::text and current_chips=5000 and status='seated' and payment_method='comp');
+    assert commander_league_no_show(event,7,league,seat,alt) is null;
+    assert commander_league_no_show(event,7,league,replacement,alt) is null;
+    assert commander_league_no_show(event,7,league,replacement,null)->>'cancelled'=replacement::text;
+    raise exception 'rollback alternate fixture' using errcode='ZX001';
   exception when sqlstate 'ZX001' then null; end;
   assert commander_consolidate_tables(event,7) is null;
   select id into w from commander_tournament_entries where player_name='P1';

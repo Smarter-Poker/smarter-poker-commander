@@ -45,7 +45,7 @@ export default async function handler(req, res) {
     if (!/^[0-9a-f-]{36}$/i.test(id)) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'League Not Found' } });
     }
-    const board = await loadLeagueBoard(getSupabase(), id, { sync: false, limit: 100 });
+    const board = await loadLeagueBoard(getSupabase(), id, { sync: false, limit: 100, includeIntegrity: false });
     if (!board || !PUBLIC_LEAGUE_STATUSES.includes(String(board.league.status || '').toLowerCase()) || !board.config.public_standings) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'League Not Found' } });
     }

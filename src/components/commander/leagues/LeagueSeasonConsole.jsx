@@ -18,7 +18,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowUp, ArrowDown, Minus, Lock, Unlock, Printer, Image as ImageIcon, Code, Trophy,
-  Users, Calendar, ShieldCheck, History, Crown, Loader2, X, Download,
+  Users, Calendar, ShieldCheck, History, Crown, Loader2, X, Download, AlertTriangle,
 } from 'lucide-react';
 import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin';
 import { SatinInput, SatinSelect, SatinTextarea } from '../shared/SatinForms';
@@ -35,6 +35,7 @@ const TABS = [
   { id: 'players', label: 'Players', icon: Users },
   { id: 'championship', label: 'Championship', icon: Crown },
   { id: 'season', label: 'Season', icon: ShieldCheck },
+  { id: 'integrity', label: 'Integrity', icon: AlertTriangle },
   { id: 'audit', label: 'Audit', icon: History },
 ];
 
@@ -66,7 +67,7 @@ function Badge({ children, tone = 'blue' }) {
   return <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase border ${tones[tone] || tones.blue}`}>{children}</span>;
 }
 
-export default function LeagueSeasonConsole({ league, staff, timeZone, onClose, onChanged, showToast, confirm }) {
+export default function LeagueSeasonConsole({ league, leagues = [], staff, timeZone, onClose, onChanged, showToast, confirm }) {
   const [tab, setTab] = useState('standings');
   const [board, setBoard] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -155,11 +156,12 @@ export default function LeagueSeasonConsole({ league, staff, timeZone, onClose, 
           <div className="p-8 flex justify-center"><Loader2 className="w-6 h-6 animate-spin text-[#F2F7FF]" aria-label="Loading" /></div>
         ) : board ? (
           <>
-            {tab === 'standings' && <StandingsTab board={board} cfg={cfg} act={act} busy={busy} view={view} isManager={isManager} onRecalculate={() => loadBoard(true)} />}
+            {tab === 'standings' && <StandingsTab board={board} cfg={cfg} act={act} busy={busy} view={view} isManager={isManager} onRecalculate={() => loadBoard(true)} otherLeagues={leagues.filter(l => l.id !== league.id && l.status === 'active')} />}
             {tab === 'events' && <EventsTab league={league} cfg={cfg} act={act} busy={busy} view={view} staff={staff} timeZone={timeZone} showToast={showToast} />}
             {tab === 'players' && <PlayersTab league={league} cfg={cfg} board={board} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} />}
             {tab === 'championship' && <ChampionshipTab league={league} cfg={cfg} board={board} act={act} busy={busy} staff={staff} />}
             {tab === 'season' && <SeasonTab league={league} cfg={cfg} board={board} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} showToast={showToast} />}
+            {tab === 'integrity' && <IntegrityTab league={league} cfg={cfg} board={board} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} />}
             {tab === 'audit' && <AuditTab view={view} />}
           </>
         ) : null}
@@ -170,7 +172,7 @@ export default function LeagueSeasonConsole({ league, staff, timeZone, onClose, 
 
 // ───────────────────────────────────────────────────────── Standings ──
 
-function StandingsTab({ board, cfg, act, busy, view, isManager, onRecalculate }) {
+function StandingsTab({ board, cfg, act, busy, view, isManager, onRecalculate, otherLeagues = [] }) {
   const [openKey, setOpenKey] = useState(null);
   const rows = board.standings || [];
   const cutRank = board.summary?.cut_line_rank || null;
@@ -223,7 +225,7 @@ function StandingsTab({ board, cfg, act, busy, view, isManager, onRecalculate })
                 </div>
               )}
               {openKey === s.player_key && open && (
-                <PlayerDrawer player={open} rows={rows} act={act} busy={busy} view={view} isManager={isManager} />
+                <PlayerDrawer player={open} rows={rows} act={act} busy={busy} view={view} isManager={isManager} otherLeagues={otherLeagues} />
               )}
             </div>
           ))}
@@ -233,8 +235,10 @@ function StandingsTab({ board, cfg, act, busy, view, isManager, onRecalculate })
   );
 }
 
-function PlayerDrawer({ player, rows, act, busy, view, isManager }) {
+function PlayerDrawer({ player, rows, act, busy, view, isManager, otherLeagues = [] }) {
   const [detail, setDetail] = useState(null);
+  const [moveTo, setMoveTo] = useState('');
+  const [carry, setCarry] = useState(true);
   const [pts, setPts] = useState('');
   const [reason, setReason] = useState('');
   const [mergeFrom, setMergeFrom] = useState('');
@@ -296,6 +300,21 @@ function PlayerDrawer({ player, rows, act, busy, view, isManager }) {
           }}
         >Merge Players</SatinButton>
       </div>
+      {isManager && otherLeagues.length > 0 && (
+        <div className="grid sm:grid-cols-[1fr_auto_auto] gap-2 items-end">
+          <label className="text-[11px] text-[#9FB3C8]">Move {player.player_name} To Another Division
+            <SatinSelect value={moveTo} onChange={e => setMoveTo(e.target.value)}>
+              <option value="">Choose The Division</option>
+              {otherLeagues.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </SatinSelect>
+          </label>
+          <SatinChip selected={carry} onClick={() => setCarry(v => !v)}>{carry ? 'Carry Points' : 'Start At Zero'}</SatinChip>
+          <SatinButton disabled={busy || !moveTo} onClick={async () => {
+            const r = await act({ action: 'move_player', player_key: player.player_key, to_league_id: moveTo, carry_points: carry }, { success: 'Player Moved To The New Division' });
+            if (r.ok) setMoveTo('');
+          }}>Move Player</SatinButton>
+        </div>
+      )}
       {!isManager && <p className="text-[11px] text-[#5E7591]">Voiding Adjustments And Imports Needs A Manager Login.</p>}
     </SatinPanel>
   );
@@ -657,6 +676,7 @@ function ChampionshipTab({ league, cfg, board, act, busy, staff }) {
           }}>Seat {qualifiers.length} Qualifiers</SatinButton>
         </div>
       </SatinPanel>
+      {tid && <NoShowPanel tid={tid} act={act} busy={busy} />}
       {result && (
         <SatinPanel depth="raised" className="p-3 text-xs space-y-1">
           <p className="font-semibold text-white">{result.seated} Seated By {result.seeding === 'snake' ? 'Snake Seeding' : 'Random Draw'}</p>
@@ -798,6 +818,131 @@ function SeasonTab({ league, cfg, board, act, busy, view, isManager, confirm, sh
           )}
         </SatinPanel>
       </div>
+    </div>
+  );
+}
+
+function NoShowPanel({ tid, act, busy }) {
+  const [seats, setSeats] = useState(null);
+  const [last, setLast] = useState(null);
+  const load = useCallback(() => {
+    commanderFetch(`/api/commander/tournaments/${tid}/entries`).then(readJson)
+      .then(json => setSeats(asArray(apiData(json)?.entries).filter(e => e.status !== 'cancelled' && e.metadata?.league_qualifier_of)))
+      .catch(() => setSeats([]));
+  }, [tid]);
+  useEffect(() => { load(); }, [load]);
+  if (!seats || !seats.length) return null;
+  return (
+    <SatinPanel depth="inset" className="p-3 space-y-1 text-xs">
+      <p className="font-semibold text-[#BDD0E2] uppercase">Seated Qualifiers · Mark A No-Show To Offer The Seat To The Next Player Below The Cut</p>
+      {last && <p className="text-[#F2F7FF]">{last.no_show} Removed{last.alternate ? `. ${last.alternate.player_name} (#${last.alternate.rank}) Takes Table ${last.alternate.table} Seat ${last.alternate.seat}` : '. No Alternate Was Eligible'}</p>}
+      {seats.map(e => (
+        <div key={e.id} className="flex items-center gap-2">
+          <span className="flex-1 text-[#F2F7FF]">#{e.metadata?.league_rank} {e.player_name} · Table {e.table_number} Seat {e.seat_number}</span>
+          <SatinButton size="sm" disabled={busy} onClick={async () => {
+            const r = await act({ action: 'championship_no_show', tournament_id: tid, entry_id: e.id }, { success: 'Seat Offered To The Next Alternate', reload: false });
+            if (r.ok) { setLast(r.data); load(); }
+          }}>No-Show</SatinButton>
+        </div>
+      ))}
+    </SatinPanel>
+  );
+}
+
+// ───────────────────────────────────────────────────────── Integrity ──
+
+function IntegrityTab({ league, cfg, board, act, busy, view, isManager, confirm }) {
+  const [data, setData] = useState(null);
+  const [reason, setReason] = useState('');
+  const [answers, setAnswers] = useState({});
+  const [cancelDate, setCancelDate] = useState('');
+  const [cancelWhy, setCancelWhy] = useState('');
+  const load = useCallback(() => { view('integrity').then(setData).catch(() => setData({ failed: true })); }, [view]);
+  useEffect(() => { load(); }, [load]);
+  if (!data) return <Loader2 className="w-5 h-5 animate-spin text-[#F2F7FF]" aria-label="Loading" />;
+  if (data.failed) return <p className="text-sm text-[#F87171]">Could Not Load The Integrity Review</p>;
+  const fin = data.finalization || {};
+  const run = async (payload, success) => { const r = await act(payload, { success }); if (r.ok) load(); return r; };
+  return (
+    <div className="space-y-3">
+      <SatinPanel depth="inset" className="p-3 space-y-2">
+        <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Final Standings Review</p>
+        {fin.finalized ? (
+          <p className="text-xs text-[#F2F7FF]">
+            Published {new Date(fin.finalized_at).toLocaleString()} By {fin.finalized_by || 'Staff'}. Players Can Review Until {new Date(fin.review_until).toLocaleString()}.
+            {fin.open_disputes ? ` ${fin.open_disputes} Open Question${fin.open_disputes === 1 ? '' : 's'}.` : ''} {fin.payable ? 'Prizes Can Now Be Paid.' : 'Prizes Are Held Until The Review Ends And Every Question Is Answered.'}
+          </p>
+        ) : (
+          <p className="text-xs text-[#9FB3C8]">Publish The Final Standings Before Paying Prizes. Players Get {cfg.dispute_window_hours} Hours To Raise A Question, And The Cage Pays The Published Order.</p>
+        )}
+        <div className="flex gap-2 flex-wrap items-end">
+          {!fin.finalized && <SatinButton variant="primary" disabled={busy || !isManager} onClick={async () => {
+            const ok = confirm ? await confirm('Publish The Final Standings For Player Review? Prizes Are Paid In This Order Once The Review Ends.') : true;
+            if (ok) run({ action: 'finalize_standings' }, 'Final Standings Published For Review');
+          }}>Publish Final Standings</SatinButton>}
+          {fin.finalized && isManager && (
+            <>
+              <SatinInput aria-label="Reason To Reopen" value={reason} onChange={e => setReason(e.target.value)} placeholder="Reason To Reopen" className="max-w-[240px]" />
+              <SatinButton disabled={busy || reason.trim().length < 3} onClick={() => run({ action: 'reopen_standings', reason }, 'Standings Reopened').then(r => { if (r.ok) setReason(''); })}>Reopen</SatinButton>
+            </>
+          )}
+        </div>
+        {data.cut_line_tie && <p className="text-xs text-[#F2F7FF]">{data.cut_line_tie.message}: {data.cut_line_tie.players.map(p => `#${p.rank} ${p.player_name}`).join(', ')}</p>}
+      </SatinPanel>
+
+      <SatinPanel depth="inset" className="p-3 space-y-2">
+        <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Player Questions ({asArray(data.disputes).filter(d => d.status === 'open').length} Open)</p>
+        {asArray(data.disputes).length === 0 ? <p className="text-[11px] text-[#9FB3C8]">No Questions From Players</p> : data.disputes.map(d => (
+          <div key={d.id} className="text-xs space-y-1 border-b border-[#1B3753] pb-2">
+            <p className="text-[#F2F7FF]">{d.player_name}: {d.message}</p>
+            <p className="text-[#9FB3C8]">{new Date(d.opened_at).toLocaleString()} · {d.status === 'open' ? 'Open' : `Answered By ${d.resolved_by || 'Staff'}: ${d.resolution}`}</p>
+            {d.status === 'open' && (
+              <div className="flex gap-2">
+                <SatinInput aria-label="Answer" value={answers[d.id] || ''} onChange={e => setAnswers(a => ({ ...a, [d.id]: e.target.value }))} placeholder="What You Checked And Decided" />
+                <SatinButton size="sm" variant="primary" disabled={busy || (answers[d.id] || '').trim().length < 3} onClick={() => run({ action: 'resolve_dispute', dispute_id: d.id, resolution: answers[d.id] }, 'Answer Recorded')}>Answer</SatinButton>
+              </div>
+            )}
+          </div>
+        ))}
+      </SatinPanel>
+
+      <SatinPanel depth="inset" className="p-3 space-y-1">
+        <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Soft-Play And Collusion Signals</p>
+        <p className="text-[11px] text-[#9FB3C8]">Patterns Worth A Look, Never Automatic Penalties.</p>
+        {asArray(data.signals).length === 0 ? <p className="text-[11px] text-[#9FB3C8]">Nothing Unusual This Season</p> : data.signals.map((g, i) => <p key={i} className="text-xs text-[#F2F7FF]">{g.message}</p>)}
+      </SatinPanel>
+
+      <SatinPanel depth="inset" className="p-3 space-y-1">
+        <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Off The Board</p>
+        {asArray(data.removed).length === 0 ? <p className="text-[11px] text-[#9FB3C8]">Everyone With Points Is Eligible</p> : data.removed.map(r => (
+          <p key={r.player_key} className="text-xs text-[#F2F7FF]">{r.player_name}: {r.reason === 'moved' ? 'Moved To Another Division' : 'Self-Excluded Or Banned, No Rank, Seat Or Prize'}</p>
+        ))}
+      </SatinPanel>
+
+      <SatinPanel depth="inset" className="p-3 space-y-2">
+        <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Cancelled Weeks</p>
+        {asArray(data.cancelled_weeks).map(w => (
+          <div key={w.date} className="flex items-center gap-2 text-xs">
+            <span className="flex-1 text-[#F2F7FF]">{w.date} · {w.reason}</span>
+            <SatinButton size="sm" disabled={busy} onClick={() => run({ action: 'restore_week', date: w.date }, 'Week Restored')}>Restore</SatinButton>
+          </div>
+        ))}
+        <div className="flex gap-2 flex-wrap items-end">
+          <SatinInput type="date" aria-label="Cancelled Week" value={cancelDate} onChange={e => setCancelDate(e.target.value)} className="max-w-[170px]" />
+          <SatinInput aria-label="Reason" value={cancelWhy} onChange={e => setCancelWhy(e.target.value)} placeholder="Weather, Holiday" className="max-w-[200px]" />
+          <SatinButton disabled={busy || !cancelDate} onClick={() => run({ action: 'cancel_week', date: cancelDate, reason: cancelWhy }, 'Week Cancelled').then(r => { if (r.ok) { setCancelDate(''); setCancelWhy(''); } })}>Cancel Week</SatinButton>
+        </div>
+      </SatinPanel>
+
+      <SatinPanel depth="inset" className="p-3 space-y-1">
+        <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Merged Players</p>
+        {asArray(data.merges).length === 0 ? <p className="text-[11px] text-[#9FB3C8]">No Merges</p> : data.merges.map(m => (
+          <div key={m.from_key} className="flex items-center gap-2 text-xs">
+            <span className="flex-1 text-[#F2F7FF]">{m.from_name || 'Merged Record'} Into {m.to_name || 'Kept Record'}</span>
+            {isManager && <SatinButton size="sm" disabled={busy} onClick={() => run({ action: 'undo_merge', from_key: m.from_key, from_name: m.from_name }, 'Merge Undone')}>Undo Merge</SatinButton>}
+          </div>
+        ))}
+      </SatinPanel>
     </div>
   );
 }

@@ -59,6 +59,9 @@ const AUTH_GUARD_PATTERNS = [
   { name: 'verifyOAuthState', re: /\bverifyOAuthState\s*\(/ },
   { name: 'verifyWaitlistSelfToken', re: /\bverifyWaitlistSelfToken\s*\(/ },
   { name: 'verifyMemberPassToken', re: /\bverifyMemberPassToken\s*\(/ },
+  // Shared pass lookup (src/lib/commander/publicMemberPassLookup.js): calls
+  // verifyMemberPassToken first and returns early on any invalid token.
+  { name: 'lookupPublicMemberPass', re: /\blookupPublicMemberPass\s*\(/ },
   { name: 'verifyReceiptVerificationToken', re: /\bverifyReceiptVerificationToken\s*\(/ },
   { name: 'ssoBridgeToken', re: /\bsso_bridge_tokens\b/ },
   { name: 'renewOwnerSession', re: /\brenewOwnerSession\s*\(/ },
