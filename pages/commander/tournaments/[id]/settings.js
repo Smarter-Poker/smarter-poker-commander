@@ -40,6 +40,22 @@ import {
   getDefaultPayoutPreset,
 } from '../../../../src/lib/commander/tournamentAnalytics';
 
+function parseKeepApartGroupsInput(raw) {
+  return String(raw || '')
+    .split(/\r?\n|;/)
+    .map((line) => line.split(',').map((m) => m.trim()).filter(Boolean))
+    .filter((group) => group.length >= 2);
+}
+
+function formatKeepApartGroupsInput(groups) {
+  if (!Array.isArray(groups) || groups.length === 0) return '';
+  return groups
+    .map((g) => (Array.isArray(g) ? g : (Array.isArray(g?.members) ? g.members : [])))
+    .filter((g) => g.length > 0)
+    .map((g) => g.join(', '))
+    .join('\n');
+}
+
 function parseRedrawLevelsInput(raw, fallbackTableMax = 9) {
   const parsed = String(raw || '')
     .split(/[,\s/]+/)
@@ -400,6 +416,13 @@ export default function TournamentSettings() {
   const [earlyBirdChips, setEarlyBirdChips] = useState('2000');
   const [earlyBirdCutoffLevel, setEarlyBirdCutoffLevel] = useState('1');
   const [bbaPrecedence, setBbaPrecedence] = useState('bb_first');
+  const [ftMinAvgBb, setFtMinAvgBb] = useState('25');
+  const [headsUpHalveMinutes, setHeadsUpHalveMinutes] = useState(true);
+  const [mysteryBountyActivationGate, setMysteryBountyActivationGate] = useState('itm');
+  const [mysteryBountyActivationLevel, setMysteryBountyActivationLevel] = useState('10');
+  const [lowStackBbWarning, setLowStackBbWarning] = useState('10');
+  const [satelliteTargetSeatCost, setSatelliteTargetSeatCost] = useState('');
+  const [keepApartGroupsInput, setKeepApartGroupsInput] = useState('');
   const [settingsBlob, setSettingsBlob] = useState({});
   const [payoutDenomination, setPayoutDenomination] = useState(5);
   const [bountyAmount, setBountyAmount] = useState('');
@@ -535,6 +558,27 @@ export default function TournamentSettings() {
       setEarlyBirdChips(blob.early_bird_bonus?.chips != null ? String(blob.early_bird_bonus.chips) : '2000');
       setEarlyBirdCutoffLevel(blob.early_bird_bonus?.cutoff_level != null ? String(blob.early_bird_bonus.cutoff_level) : '1');
       setBbaPrecedence(blob.tda_rules?.bba_precedence === 'ante_first' ? 'ante_first' : 'bb_first');
+      const resolvedFtMinBb = blob.ft_min_avg_bb ?? blob.final_table_rules?.min_avg_bb_rollback;
+      setFtMinAvgBb(resolvedFtMinBb != null ? String(resolvedFtMinBb) : '25');
+      const resolvedHuHalve = blob.heads_up_halve_minutes ?? blob.final_table_rules?.heads_up_halve_minutes;
+      setHeadsUpHalveMinutes(resolvedHuHalve !== undefined ? Boolean(resolvedHuHalve) : true);
+      const resolvedMbGate = blob.mystery_bounty_activation_mode
+        ?? blob.mystery_bounty_activation_gate
+        ?? blob.mystery_bounty_activation
+        ?? blob.mystery_bounty?.activation_mode;
+      setMysteryBountyActivationGate(
+        ['itm', 'day2', 'level', 'immediate'].includes(resolvedMbGate)
+          ? resolvedMbGate
+          : 'itm'
+      );
+      const resolvedMbLevel = blob.mystery_bounty_activation_level ?? blob.mystery_bounty?.active_from_level;
+      setMysteryBountyActivationLevel(
+        resolvedMbLevel != null ? String(resolvedMbLevel) : '10'
+      );
+      setLowStackBbWarning(blob.low_stack_bb_warning != null ? String(blob.low_stack_bb_warning) : '10');
+      const satSeatCost = blob.target_seat_cost ?? blob.satellite_target_seat_cost ?? blob.satellite?.seat_value;
+      setSatelliteTargetSeatCost(satSeatCost != null ? String(satSeatCost) : '');
+      setKeepApartGroupsInput(formatKeepApartGroupsInput(blob.keep_apart_groups));
       setPayoutDenomination(
         blob.payout_denomination === undefined || blob.payout_denomination === null
           ? 5
@@ -733,6 +777,35 @@ export default function TournamentSettings() {
       ...(next.tda_rules || {}),
       bba_precedence: bbaPrecedence === 'ante_first' ? 'ante_first' : 'bb_first',
     };
+    const parsedFtMinBb = Math.max(0, parseInt(ftMinAvgBb, 10) || 0);
+    next.ft_min_avg_bb = parsedFtMinBb;
+    next.heads_up_halve_minutes = Boolean(headsUpHalveMinutes);
+    next.final_table_rules = {
+      ...(next.final_table_rules || {}),
+      min_avg_bb_rollback: parsedFtMinBb,
+      heads_up_halve_minutes: Boolean(headsUpHalveMinutes),
+    };
+    const resolvedGate = ['itm', 'day2', 'level', 'immediate'].includes(mysteryBountyActivationGate)
+      ? mysteryBountyActivationGate
+      : 'itm';
+    next.mystery_bounty_activation_mode = resolvedGate;
+    next.mystery_bounty_activation_gate = resolvedGate;
+    next.mystery_bounty_activation = resolvedGate;
+    if (resolvedGate === 'level') {
+      next.mystery_bounty_activation_level = Math.max(1, parseInt(mysteryBountyActivationLevel, 10) || 1);
+    } else if (next.mystery_bounty_activation_level !== undefined) {
+      delete next.mystery_bounty_activation_level;
+    }
+    next.low_stack_bb_warning = Math.max(0, parseInt(lowStackBbWarning, 10) || 0);
+    const parsedTargetSeatCost = satelliteTargetSeatCost === '' ? null : Math.max(0, parseInt(satelliteTargetSeatCost, 10) || 0);
+    if (parsedTargetSeatCost != null && parsedTargetSeatCost > 0) {
+      next.target_seat_cost = parsedTargetSeatCost;
+      next.satellite_target_seat_cost = parsedTargetSeatCost;
+    } else {
+      if (next.target_seat_cost !== undefined) delete next.target_seat_cost;
+      if (next.satellite_target_seat_cost !== undefined) delete next.satellite_target_seat_cost;
+    }
+    next.keep_apart_groups = parseKeepApartGroupsInput(keepApartGroupsInput);
 
     const denom = Number(payoutDenomination) || 1;
     next.payout_denomination = denom > 1 ? denom : 1;
@@ -750,7 +823,9 @@ export default function TournamentSettings() {
     }
 
     if (tournamentType === 'satellite') {
-      const value = seatValue === '' ? 0 : parseInt(seatValue, 10) || 0;
+      const value = seatValue !== ''
+        ? (parseInt(seatValue, 10) || 0)
+        : (satelliteTargetSeatCost !== '' ? (parseInt(satelliteTargetSeatCost, 10) || 0) : 0);
       next.satellite = {
         seat_value: value,
         seats_awarded: seatsAwarded === '' ? null : Math.max(0, parseInt(seatsAwarded, 10) || 0),
@@ -1853,6 +1928,112 @@ export default function TournamentSettings() {
                       </div>
                     </div>
                   )}
+                </div>
+              </div>
+
+              {/* Wave 3 TD Guardrails, Mystery Bounty Gate, Satellite Seat Cost & Keep-Apart Groups */}
+              <div className="bg-[#0A1829] rounded-xl p-4 border border-[#1E3A5F] space-y-4">
+                <div>
+                  <span className="text-sm font-semibold text-[#F2F7FF] block">Final Table, Bounty, Late-Reg &amp; Seating Guardrails</span>
+                  <span className="text-xs text-[#A9BDD1]">Controls Automatic TD Clock Prompts, Cage Late-Reg Warnings, Satellite Odd-Chip Payouts, And Keep-Apart Balancing.</span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div>
+                    <label htmlFor="ft-min-avg-bb" className="text-xs text-[#A9BDD1] block mb-1">Final Table Min Avg BB Rollback</label>
+                    <input
+                      id="ft-min-avg-bb"
+                      type="number"
+                      min="0"
+                      max="100"
+                      value={ftMinAvgBb}
+                      onChange={(e) => setFtMinAvgBb(e.target.value)}
+                      className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-[#F2F7FF]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="low-stack-bb-warning" className="text-xs text-[#A9BDD1] block mb-1">Low-Stack Late-Reg Warning (BB)</label>
+                    <input
+                      id="low-stack-bb-warning"
+                      type="number"
+                      min="0"
+                      max="100"
+                      value={lowStackBbWarning}
+                      onChange={(e) => setLowStackBbWarning(e.target.value)}
+                      className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-[#F2F7FF]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="sat-target-seat-cost" className="text-xs text-[#A9BDD1] block mb-1">Satellite Target Seat Cost ($)</label>
+                    <input
+                      id="sat-target-seat-cost"
+                      type="number"
+                      min="0"
+                      value={satelliteTargetSeatCost}
+                      onChange={(e) => setSatelliteTargetSeatCost(e.target.value)}
+                      placeholder="e.g. 1100"
+                      className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-[#F2F7FF]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
+                  <div className="p-3 rounded-lg bg-[#0D192E] border border-[#1E3A5F] flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-xs font-semibold text-[#F2F7FF] block">Halve Level Duration At Heads-Up</span>
+                      <span className="text-[11px] text-[#A9BDD1]">Prompt TD To Cut Level Clock In Half When 2 Players Remain</span>
+                    </div>
+                    <SatinButton
+                      variant={headsUpHalveMinutes ? 'primary' : 'secondary'}
+                      size="sm"
+                      type="button"
+                      onClick={() => setHeadsUpHalveMinutes((v) => !v)}
+                      aria-pressed={headsUpHalveMinutes}
+                    >
+                      {headsUpHalveMinutes ? 'Enabled' : 'Disabled'}
+                    </SatinButton>
+                  </div>
+
+                  <div className="p-3 rounded-lg bg-[#0D192E] border border-[#1E3A5F] space-y-2">
+                    <label htmlFor="mb-activation-gate" className="text-xs font-semibold text-[#F2F7FF] block">Mystery Bounty Activation Gate</label>
+                    <div className="flex gap-2">
+                      <select
+                        id="mb-activation-gate"
+                        value={mysteryBountyActivationGate}
+                        onChange={(e) => setMysteryBountyActivationGate(e.target.value)}
+                        className="flex-1 px-2.5 py-2 bg-[#0A1829] border border-[#1E3A5F] rounded-lg text-xs text-[#F2F7FF]"
+                      >
+                        <option value="itm">In The Money (ITM)</option>
+                        <option value="day2">Day 2 Start</option>
+                        <option value="level">Specific Level</option>
+                        <option value="immediate">Immediate (Level 1)</option>
+                      </select>
+                      {mysteryBountyActivationGate === 'level' && (
+                        <input
+                          type="number"
+                          min="1"
+                          value={mysteryBountyActivationLevel}
+                          onChange={(e) => setMysteryBountyActivationLevel(e.target.value)}
+                          aria-label="Mystery Bounty Activation Level"
+                          className="w-20 px-2 py-2 bg-[#0A1829] border border-[#1E3A5F] rounded-lg text-xs text-[#F2F7FF] text-center"
+                        />
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="keep-apart-groups" className="text-xs text-[#A9BDD1] block mb-1">
+                    Keep-Apart Seating Groups (One Pair/Group Per Line, Comma-Separated Names Or Player IDs)
+                  </label>
+                  <textarea
+                    id="keep-apart-groups"
+                    rows={3}
+                    value={keepApartGroupsInput}
+                    onChange={(e) => setKeepApartGroupsInput(e.target.value)}
+                    placeholder={"Alex Smith, Jamie Smith\nChris Lee, Pat Lee"}
+                    className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-[#F2F7FF]"
+                  />
                 </div>
               </div>
 

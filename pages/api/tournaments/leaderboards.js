@@ -27,6 +27,21 @@ import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../src/lib/commander/tournamentRoles';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import { calculateDynamicPoyPoints } from '../../../src/lib/commander/tournamentAnalytics';
+
+const VALID_POINTS_FORMULAS = new Set(['fixed_rank', 'wsop_gpi', 'cardplayer']);
+
+function normalizePointsFormula(raw, fallback = 'fixed_rank') {
+    if (raw === undefined || raw === null || raw === '') return fallback;
+    const normalized = String(raw).trim().toLowerCase();
+    return VALID_POINTS_FORMULAS.has(normalized) ? normalized : null;
+}
+
+function isMissingFormulaColumnError(err) {
+    if (!err) return false;
+    const msg = String(err.message || '');
+    return (err.code === 'PGRST204' || err.code === '42703') && /points_formula/i.test(msg);
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -119,6 +134,16 @@ async function listLeaderboards(req, res, staff) {
             return res.status(403).json({ success: false, error: { code: 'WRONG_VENUE', message: 'Leaderboard Belongs To A Different Venue' } });
         }
 
+        const requestedFormula = req.query.points_formula !== undefined
+            ? normalizePointsFormula(req.query.points_formula, null)
+            : undefined;
+        if (requestedFormula === null) {
+            return res.status(400).json({
+                success: false,
+                error: { code: 'VALIDATION_ERROR', message: 'points_formula Must Be One Of: fixed_rank, wsop_gpi, cardplayer' }
+            });
+        }
+
         let query = getSupabase()
             .from('commander_tournament_leaderboards')
             .select('*')
@@ -144,11 +169,37 @@ async function listLeaderboards(req, res, staff) {
             const { rows: chunkPoints } = await readAllPages(
                 () => getSupabase()
                     .from('commander_tournament_points')
-                    .select('id, leaderboard_id, player_id, player_name, points, entry_points, finish_position')
+                    .select('id, leaderboard_id, tournament_id, player_id, player_name, points, entry_points, finish_position')
                     .in('leaderboard_id', chunk),
                 { maxRows: 100000 }
             );
             allPoints.push(...chunkPoints);
+        }
+
+        const needsDynamicMeta = boards.some((lb) => {
+            const f = requestedFormula || normalizePointsFormula(lb.points_formula, 'fixed_rank') || 'fixed_rank';
+            return f !== 'fixed_rank';
+        });
+
+        const tournamentMap = new Map();
+        if (needsDynamicMeta) {
+            const tournamentIds = [...new Set(allPoints.map((p) => p.tournament_id).filter(Boolean))];
+            for (let i = 0; i < tournamentIds.length; i += 100) {
+                const chunk = tournamentIds.slice(i, i + 100);
+                const { data: tRows, error: tErr } = await getSupabase()
+                    .from('commander_tournaments')
+                    .select('id, current_entries, buyin_amount')
+                    .eq('venue_id', venueId)
+                    .in('id', chunk)
+                    .limit(100);
+                if (tErr) {
+                    console.warn('[leaderboards] dynamic POY tournament lookup warning:', tErr.message || tErr);
+                } else {
+                    for (const t of (tRows || [])) {
+                        tournamentMap.set(String(t.id), t);
+                    }
+                }
+            }
         }
 
         const byBoard = {};
@@ -157,10 +208,18 @@ async function listLeaderboards(req, res, staff) {
             byBoard[p.leaderboard_id].push(p);
         });
 
-        const leaderboards = boards.map(lb => ({
-            ...lb,
-            standings: aggregateStandings(byBoard[lb.id] || [])
-        }));
+        const leaderboards = boards.map(lb => {
+            const formula = requestedFormula || normalizePointsFormula(lb.points_formula, 'fixed_rank') || 'fixed_rank';
+            return {
+                ...lb,
+                points_formula: formula,
+                standings: aggregateStandings(byBoard[lb.id] || [], {
+                    formula,
+                    tournamentMap,
+                    customTable: lb.point_structure,
+                })
+            };
+        });
 
         const responseBody = { success: true, data: { leaderboards } };
         return res.status(200).json(responseBody);
@@ -172,7 +231,8 @@ async function listLeaderboards(req, res, staff) {
 }
 
 /** Aggregate raw commander_tournament_points rows into ranked standings. */
-export function aggregateStandings(points) {
+export function aggregateStandings(points, { formula = 'fixed_rank', tournamentMap = null, customTable = null } = {}) {
+    const resolvedFormula = normalizePointsFormula(formula, 'fixed_rank') || 'fixed_rank';
     const playerMap = {};
     (points || []).forEach(p => {
         const key = p.player_id || p.player_name;
@@ -186,7 +246,18 @@ export function aggregateStandings(points) {
                 best_finish: null
             };
         }
-        playerMap[key].total_points += (p.points || 0) + (p.entry_points || 0);
+        let finishPts = Number(p.points) || 0;
+        if (resolvedFormula !== 'fixed_rank' && Number(p.finish_position) > 0) {
+            const meta = tournamentMap && p.tournament_id ? tournamentMap.get(String(p.tournament_id)) : null;
+            finishPts = calculateDynamicPoyPoints({
+                finishPosition: Number(p.finish_position),
+                totalEntries: Number(meta?.current_entries ?? p.total_entries ?? 50) || 50,
+                buyinAmount: Number(meta?.buyin_amount ?? p.buyin_amount ?? 200) || 200,
+                formula: resolvedFormula,
+                customTable,
+            });
+        }
+        playerMap[key].total_points = Math.round(((playerMap[key].total_points + finishPts + (Number(p.entry_points) || 0)) + Number.EPSILON) * 10) / 10;
         playerMap[key].events_played += 1;
         if (p.finish_position && (!playerMap[key].best_finish || p.finish_position < playerMap[key].best_finish)) {
             playerMap[key].best_finish = p.finish_position;
@@ -205,7 +276,7 @@ async function createLeaderboard(req, res, staff) {
             return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Venue Could Not Be Resolved For This Session' } });
         }
 
-        const { name, season_start, season_end, point_for_entry, point_structure, is_active } = req.body || {};
+        const { name, season_start, season_end, point_for_entry, point_structure, is_active, points_formula } = req.body || {};
 
         if (!name || !String(name).trim()) {
             return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Season Name Is Required' } });
@@ -215,6 +286,14 @@ async function createLeaderboard(req, res, staff) {
         }
         if (new Date(season_end) < new Date(season_start)) {
             return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Season End Must Not Be Before Season Start' } });
+        }
+
+        const resolvedFormula = normalizePointsFormula(points_formula, 'fixed_rank');
+        if (resolvedFormula === null) {
+            return res.status(400).json({
+                success: false,
+                error: { code: 'VALIDATION_ERROR', message: 'points_formula Must Be One Of: fixed_rank, wsop_gpi, cardplayer' }
+            });
         }
 
         const structure = normalizePointStructure(point_structure);
@@ -235,23 +314,40 @@ async function createLeaderboard(req, res, staff) {
                 .eq('is_active', true), 'tournaments/leaderboards:commander_tournament_leaderboards.update');
         }
 
-        const { data, error } = await getSupabase()
+        const baseRow = {
+            venue_id: venueId,
+            name: String(name).trim().slice(0, 120),
+            season_start,
+            season_end,
+            point_for_entry: Number.isFinite(entryPoints) && entryPoints >= 0 ? Math.trunc(entryPoints) : 1,
+            point_structure: (structure && structure.length > 0) ? structure : DEFAULT_POINT_STRUCTURE,
+            is_active: active
+        };
+
+        let insertResult = await getSupabase()
             .from('commander_tournament_leaderboards')
-            .insert({
-                venue_id: venueId,
-                name: String(name).trim().slice(0, 120),
-                season_start,
-                season_end,
-                point_for_entry: Number.isFinite(entryPoints) && entryPoints >= 0 ? Math.trunc(entryPoints) : 1,
-                point_structure: (structure && structure.length > 0) ? structure : DEFAULT_POINT_STRUCTURE,
-                is_active: active
-            })
+            .insert(points_formula !== undefined ? { ...baseRow, points_formula: resolvedFormula } : baseRow)
             .select()
             .maybeSingle();
 
-        if (error) throw error;
+        if (insertResult.error && points_formula !== undefined && isMissingFormulaColumnError(insertResult.error)) {
+            insertResult = await getSupabase()
+                .from('commander_tournament_leaderboards')
+                .insert(baseRow)
+                .select()
+                .maybeSingle();
+        }
 
-        return res.status(201).json({ success: true, data: { leaderboard: data } });
+        if (insertResult.error) throw insertResult.error;
+
+        return res.status(201).json({
+            success: true,
+            data: {
+                leaderboard: insertResult.data
+                    ? { ...insertResult.data, points_formula: insertResult.data.points_formula || resolvedFormula }
+                    : insertResult.data
+            }
+        });
     } catch (error) {
         try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
         console.warn('Create leaderboard error:', error);

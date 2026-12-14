@@ -6,7 +6,12 @@
 import { useState, useEffect, useMemo } from 'react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { getActiveMixedGame, formatTournamentCurrency } from '../../../lib/commander/tournamentAnalytics';
+import {
+  getActiveMixedGame,
+  formatTournamentCurrency,
+  summarizeMysteryBountyVault,
+  estimateTournamentFinishTime,
+} from '../../../lib/commander/tournamentAnalytics';
 import { getGameVariantLabel } from '../tournaments/tournamentTemplates';
 
 function asObject(v) {
@@ -27,6 +32,9 @@ export default function TournamentOverlayFeedPanel({
 }) {
   const [overlayLiveClock, setOverlayLiveClock] = useState(null);
   const [overlayClockSeconds, setOverlayClockSeconds] = useState(null);
+  const [showProjectedEta, setShowProjectedEta] = useState(true);
+  const [showBioJson, setShowBioJson] = useState(false);
+  const [copiedBioJson, setCopiedBioJson] = useState(false);
 
   useEffect(() => {
     if (!overlayTournamentId) {
@@ -100,20 +108,64 @@ export default function TournamentOverlayFeedPanel({
 
     const mbSummary = asObject(overlayLiveClock?.meta?.mystery_bounty_summary || overlayLiveClock?.mystery_bounty_summary);
     const rawTiers = asArray(settingsObj.mystery_bounty?.tiers?.length ? settingsObj.mystery_bounty.tiers : settingsObj.mystery_bounty_envelopes);
-    const fallbackMbRemaining = rawTiers.reduce((acc, tier) => {
-      const tot = Number(tier?.total_count ?? tier?.count) || 0;
-      const drawn = Number(tier?.drawn_count ?? tier?.drawn) || 0;
-      return acc + Math.max(0, tot - drawn);
-    }, 0);
-    const fallbackMbTop = rawTiers.reduce((max, tier) => {
-      const tot = Number(tier?.total_count ?? tier?.count) || 0;
-      const drawn = Number(tier?.drawn_count ?? tier?.drawn) || 0;
-      return (tot - drawn) > 0 ? Math.max(max, Number(tier?.amount) || 0) : max;
-    }, 0);
-    const mysteryRemainingCount = Number(mbSummary.remaining_envelopes ?? fallbackMbRemaining) || 0;
-    const mysteryTopRemaining = Number(mbSummary.top_remaining_usd ?? mbSummary.top_remaining ?? fallbackMbTop) || 0;
+    const paidPlacesCount = asArray(overlayLiveClock?.payouts?.places).length || asArray(mergedT.payout_structure).length || 0;
+    const playersRem = Number(mergedT.players_remaining ?? 0);
+    const mysteryVault = (String(mergedT.tournament_type || '').toLowerCase() === 'mystery_bounty' || rawTiers.length > 0)
+      ? summarizeMysteryBountyVault(
+          rawTiers.map((tier) => ({
+            ...tier,
+            count: tier?.count ?? tier?.total_count ?? tier?.total ?? 0,
+            drawn: tier?.drawn ?? tier?.drawn_count ?? tier?.claimed ?? 0,
+          })),
+          asArray(settingsObj.mystery_bounty?.drawn_history || settingsObj.mystery_bounty?.pulls),
+          {
+            activationMode: settingsObj.mystery_bounty?.activation_mode || 'itm',
+            activationLevel: Number(settingsObj.mystery_bounty?.activation_level) || 0,
+            currentLevel: displayLevel,
+            isItm: Boolean(paidPlacesCount > 0 && playersRem > 0 && playersRem <= paidPlacesCount),
+            currentDay: Number(mergedT.current_day) || 1,
+          }
+        )
+      : null;
+    const mysteryRemainingCount = Number(mbSummary.remaining_envelopes ?? mysteryVault?.totalRemainingEnvelopes ?? 0) || 0;
+    const mysteryTopRemaining = Number(mbSummary.top_remaining_usd ?? mbSummary.top_remaining ?? mysteryVault?.topRemainingBounty ?? 0) || 0;
+    const mysteryLivePullEv = Number(mbSummary.live_pull_ev ?? mysteryVault?.livePullEv ?? 0) || 0;
 
     const secs = overlayClockSeconds ?? (Number.isFinite(Number(clockInfo.timeRemaining)) ? Number(clockInfo.timeRemaining) : null);
+    const totalChipsInPlay = Number(mergedT.total_chips_in_play)
+      || asArray(overlayLiveClock?.chips?.players).reduce((sum, p) => sum + (Number(p?.chips ?? p?.current_chips) || 0), 0)
+      || (Number(mergedT.current_entries || 0) * Number(mergedT.starting_chips || 0));
+    const projectedFinish = totalChipsInPlay > 0 && blindRows.length > 0
+      ? estimateTournamentFinishTime({
+          totalChipsInPlay,
+          blindStructure: blindRows,
+          currentLevelIndex: curIdx,
+          secondsRemainingInLevel: secs ?? 0,
+        })
+      : null;
+    const projectedFinishLabel = projectedFinish?.estimatedFinishIso
+      ? new Date(projectedFinish.estimatedFinishIso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+      : null;
+
+    // Final Table Media / Commentator Bio structured feed (seat-by-seat stacks, BBs, share, bios)
+    const rawChipPlayers = asArray(overlayLiveClock?.chips?.players);
+    const finalTableRoster = rawChipPlayers
+      .slice(0, Number(settingsObj.table_max) || 9)
+      .map((p, idx) => {
+        const chips = Number(p?.chips ?? p?.current_chips ?? 0) || 0;
+        return {
+          seat: Number(p?.seat_number) || (idx + 1),
+          player_name: p?.player_name || p?.name || `Seat ${idx + 1}`,
+          chips,
+          big_blinds: bb > 0 && chips > 0 ? Math.round((chips / bb) * 10) / 10 : 0,
+          chip_share_pct: totalChipsInPlay > 0 && chips > 0 ? Math.round((chips / totalChipsInPlay) * 1000) / 10 : 0,
+          flight_origin: p?.flight_label || p?.source_flight || p?.metadata?.flight_label || flightLabel || null,
+          hometown: p?.hometown || p?.city || p?.metadata?.hometown || null,
+          bounties_collected: Number(p?.bounties_collected || 0),
+          commentator_bio: p?.bio || p?.notes || p?.metadata?.bio || null,
+        };
+      });
+
     let clockDisplay = '--:--';
     if (secs !== null) {
       const safe = Math.max(0, Math.floor(secs));
@@ -133,6 +185,51 @@ export default function TournamentOverlayFeedPanel({
           ? `${sb.toLocaleString()} / ${bb.toLocaleString()}${ante > 0 ? (ante === bb ? ` (${ante.toLocaleString()} BBA)` : ` (${ante.toLocaleString()} Ante)`) : ''}`
           : 'Blinds TBD');
 
+    const broadcastFeedJson = {
+      schema: 'club_commander.broadcast_overlay.v3',
+      tournament_id: mergedT.id || overlayTournamentId || null,
+      tournament_name: mergedT.name || 'No Active Tournament Selected',
+      game_variant: gameVariant,
+      game_variant_label: getGameVariantLabel(gameVariant),
+      flight_label: flightLabel || null,
+      currency,
+      clock: {
+        level: displayLevel,
+        is_break: isBreak,
+        is_running: isRunning,
+        is_paused: isPaused,
+        remaining_display: clockDisplay,
+        stakes_line: stakesLine,
+        big_blind: bb,
+      },
+      field: {
+        players_remaining: playersRem,
+        total_entries: Number(mergedT.current_entries ?? 0),
+        total_chips_in_play: totalChipsInPlay,
+      },
+      projected_finish: projectedFinish ? {
+        estimated_finish_iso: projectedFinish.estimatedFinishIso,
+        estimated_finish_label: projectedFinishLabel,
+        estimated_minutes_remaining: projectedFinish.estimatedMinutesRemaining,
+        projected_end_level: projectedFinish.projectedEndLevel,
+      } : null,
+      mystery_bounty_vault: mysteryVault ? {
+        is_activated: mysteryVault.isActivated,
+        activation_label: mysteryVault.activationLabel,
+        remaining_envelopes: mysteryVault.totalRemainingEnvelopes,
+        total_envelopes: mysteryVault.totalEnvelopes,
+        top_remaining_bounty: mysteryVault.topRemainingBounty,
+        live_pull_ev: mysteryVault.livePullEv,
+        tiers: mysteryVault.tiers.map((t) => ({
+          label: t.label,
+          amount: t.amount,
+          remaining: t.remaining,
+          total: t.total,
+        })),
+      } : null,
+      final_table_media_bios: finalTableRoster,
+    };
+
     return {
       tournamentName: mergedT.name || 'No Active Tournament Selected',
       gameVariantLabel: getGameVariantLabel(gameVariant),
@@ -146,12 +243,28 @@ export default function TournamentOverlayFeedPanel({
       stakesLine,
       hasLimitStudStakes: bigBet > 0 || bringIn > 0,
       mixedGame,
+      mysteryVault,
       mysteryRemainingCount,
       mysteryTopRemaining,
-      playersRemaining: Number(mergedT.players_remaining ?? 0),
+      mysteryLivePullEv,
+      projectedFinish,
+      projectedFinishLabel,
+      finalTableRoster,
+      broadcastFeedJson,
+      playersRemaining: playersRem,
       totalEntries: Number(mergedT.current_entries ?? 0),
     };
   }, [tournaments, overlayTournamentId, overlayLiveClock, overlayClockSeconds]);
+
+  const handleCopyBroadcastJson = async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(meta.broadcastFeedJson, null, 2));
+      setCopiedBioJson(true);
+      setTimeout(() => setCopiedBioJson(false), 2000);
+    } catch {
+      /* clipboard unavailable */
+    }
+  };
 
   return (
     <SatinPanel depth="raised" className="p-5 space-y-4" data-testid="obs-tournament-metadata-preview">
@@ -193,6 +306,16 @@ export default function TournamentOverlayFeedPanel({
             </SatinButton>
           );
         })}
+        <SatinButton
+          type="button"
+          variant={showProjectedEta ? 'primary' : 'secondary'}
+          size="sm"
+          pressed={showProjectedEta}
+          onClick={() => setShowProjectedEta((v) => !v)}
+          className="min-h-[38px] px-3 text-xs font-bold"
+        >
+          Projected Finish Time
+        </SatinButton>
       </div>
 
       <div
@@ -245,12 +368,20 @@ export default function TournamentOverlayFeedPanel({
                   {meta.playersRemaining} / {meta.totalEntries || meta.playersRemaining} Players
                 </span>
               )}
-              {overlayMetaFlags?.showMysteryBounties && meta.mysteryRemainingCount > 0 && (
+              {overlayMetaFlags?.showMysteryBounties && (meta.mysteryRemainingCount > 0 || meta.mysteryVault) && (
                 <span className="px-2 py-0.5 rounded bg-[#0D192E] border border-[#1054AE] text-[#F2F7FF] font-bold">
-                  Mystery Bounties: {meta.mysteryRemainingCount} Left
+                  Mystery Vault: {meta.mysteryRemainingCount} Left
                   {meta.mysteryTopRemaining > 0
                     ? ` · Top ${formatTournamentCurrency(meta.mysteryTopRemaining, meta.currency)}`
                     : ''}
+                  {meta.mysteryLivePullEv > 0
+                    ? ` · Pull EV ${formatTournamentCurrency(meta.mysteryLivePullEv, meta.currency)}`
+                    : ''}
+                </span>
+              )}
+              {showProjectedEta && meta.projectedFinishLabel && (
+                <span className="px-2 py-0.5 rounded bg-[#132240] border border-[#445E77] text-[#F2F7FF] font-bold">
+                  Est. Finish ~{meta.projectedFinishLabel}
                 </span>
               )}
             </div>
@@ -276,6 +407,53 @@ export default function TournamentOverlayFeedPanel({
               1920×1080 OBS Preview ({overlayBg === 'chroma' ? 'Chroma Key' : 'Transparent Alpha'})
             </span>
           </div>
+        )}
+      </div>
+
+      {/* Wave 3: Broadcast Desk JSON Feed (Final Table Media Bios + Mystery Vault EV + Projected Finish) */}
+      <div
+        data-testid="obs-broadcast-bio-json-panel"
+        className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-3.5 space-y-2.5"
+      >
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <p className="text-xs font-extrabold text-[#F2F7FF]">
+              Broadcast Desk Feed: Final Table Media Bios, Mystery Vault EV &amp; Finish ETA (JSON)
+            </p>
+            <p className="text-[11px] text-[#A9BDD1]">
+              {meta.finalTableRoster.length} Finalist Bio Records
+              {meta.mysteryVault ? ` · Mystery Pull EV ${formatTournamentCurrency(meta.mysteryLivePullEv, meta.currency)}` : ''}
+              {meta.projectedFinishLabel ? ` · Est. Finish ~${meta.projectedFinishLabel}` : ''}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <SatinButton
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowBioJson((v) => !v)}
+              className="min-h-[36px] px-3 text-xs font-bold"
+            >
+              {showBioJson ? 'Hide Feed JSON' : 'Inspect Feed JSON'}
+            </SatinButton>
+            <SatinButton
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={handleCopyBroadcastJson}
+              className="min-h-[36px] px-3 text-xs font-bold"
+            >
+              {copiedBioJson ? 'Copied Feed JSON' : 'Copy Feed JSON'}
+            </SatinButton>
+          </div>
+        </div>
+        {showBioJson && (
+          <pre
+            data-testid="obs-broadcast-bio-json-pre"
+            className="max-h-56 overflow-auto rounded-lg bg-[#0A1829] border border-[#445E77] p-3 text-[11px] font-mono text-[#F2F7FF] whitespace-pre-wrap break-all"
+          >
+            {JSON.stringify(meta.broadcastFeedJson, null, 2)}
+          </pre>
         )}
       </div>
     </SatinPanel>

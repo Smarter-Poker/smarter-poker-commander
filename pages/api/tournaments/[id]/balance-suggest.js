@@ -18,7 +18,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
-import { computeTableBreakingOrder } from '../../../../src/lib/commander/tournamentAnalytics';
+import { computeTableBreakingOrder, buildKeepApartAvoidancePlan } from '../../../../src/lib/commander/tournamentAnalytics';
 
 let _supabase = null;
 function getSupabase() {
@@ -83,7 +83,7 @@ export default async function handler(req, res) {
         ({ rows: entries } = await readAllPages(
           () => getSupabase()
             .from('commander_tournament_entries')
-            .select('id, player_name, table_number, seat_number, status, current_chips, metadata')
+            .select('id, player_id, player_name, table_number, seat_number, status, current_chips, metadata')
             .eq('tournament_id', tournamentId)
             // SEAT OCCUPANCY: LIVE_SEAT_STATUSES mirrors the uq_commander_entries_live_seat
             // index exactly. 'registered' holds a chair - omitting it made this probe
@@ -177,6 +177,18 @@ export default async function handler(req, res) {
       const breakOrder = Array.isArray(tournament.settings?.break_order)
         ? tournament.settings.break_order.map(Number).filter(Number.isFinite)
         : [];
+      const keepApartGroups = Array.isArray(tournament.settings?.keep_apart_groups)
+        ? tournament.settings.keep_apart_groups
+        : [];
+      const playersByTable = new Map();
+      for (const tn of tableNumbers) playersByTable.set(Number(tn), []);
+      for (const e of entries) {
+        if (e.table_number != null) {
+          const tn = Number(e.table_number);
+          if (!playersByTable.has(tn)) playersByTable.set(tn, []);
+          playersByTable.get(tn).push({ player_id: e.player_id || null, player_name: e.player_name || '' });
+        }
+      }
       const breakRank = (tn) => {
         const idx = breakOrder.indexOf(Number(tn));
         return idx >= 0 ? idx : Number.MAX_SAFE_INTEGER;
@@ -197,7 +209,6 @@ export default async function handler(req, res) {
           .map(([tn, count]) => ({ tn: parseInt(tn, 10), count }))
           .sort((a, b) => a.count - b.count || breakRank(b.tn) - breakRank(a.tn));
 
-        let destIdx = 0;
         const assignedSeats = {}; // track seats we're assigning in this batch
         // A player the plan could not place. Previously these were skipped by
         // the bare `if (seat)` below and never mentioned again, while the
@@ -208,24 +219,29 @@ export default async function handler(req, res) {
         const unplaced = [];
 
         for (const player of playersToMove) {
-          // Advance past any destination that is already full. The wrap to 0
-          // used to happen WITHOUT re-testing capacity, so once every table
-          // was full this pointed back at a full table and findAvailableSeat
-          // returned null for every remaining player.
-          let scanned = 0;
-          while (scanned < otherCounts.length
-                 && otherCounts[destIdx].count >= maxSeatsFor(otherCounts[destIdx].tn)) {
-            destIdx = (destIdx + 1) % otherCounts.length;
-            scanned++;
-          }
+          const openDests = otherCounts.filter((d) => d.count < maxSeatsFor(d.tn));
 
           // Every destination is full: the field genuinely does not fit.
-          if (scanned >= otherCounts.length) {
+          if (openDests.length === 0) {
             unplaced.push({ entry_id: player.id, player_name: player.player_name });
             continue;
           }
 
-          const targetTable = otherCounts[destIdx].tn;
+          const minDestCount = Math.min(...openDests.map((d) => d.count));
+          const balancedDests = keepApartGroups.length > 0
+            ? openDests.filter((d) => d.count <= minDestCount + 1)
+            : openDests.filter((d) => d.count === minDestCount);
+          const plan = buildKeepApartAvoidancePlan(
+            player.player_id || player.player_name,
+            balancedDests.map((d) => ({
+              table_number: d.tn,
+              player_count: d.count,
+              players: playersByTable.get(d.tn) || [],
+            })),
+            keepApartGroups
+          );
+          const targetTable = plan.preferredTable ?? balancedDests[0].tn;
+          const targetBucket = otherCounts.find((d) => d.tn === targetTable) || balancedDests[0];
           const occupied = entries
             .filter(e => e.table_number === targetTable)
             .map(e => e.seat_number)
@@ -240,11 +256,15 @@ export default async function handler(req, res) {
               from_seat: player.seat_number,
               to_table: targetTable,
               to_seat: seat,
-              reason: 'table_break'
+              reason: 'table_break',
+              tda_reason: plan.tdaReason,
+              ...(plan.avoidedConflicts ? { keep_apart_applied: true } : {}),
             });
             if (!assignedSeats[targetTable]) assignedSeats[targetTable] = [];
             assignedSeats[targetTable].push(seat);
-            otherCounts[destIdx].count++;
+            targetBucket.count++;
+            if (!playersByTable.has(targetTable)) playersByTable.set(targetTable, []);
+            playersByTable.get(targetTable).push({ player_id: player.player_id || null, player_name: player.player_name || '' });
           } else {
             unplaced.push({ entry_id: player.id, player_name: player.player_name });
           }
@@ -288,11 +308,27 @@ export default async function handler(req, res) {
           ? securePick(candidates)
           : entries.find(e => e.table_number === fromTable);
 
+        let resolvedToTable = toTable;
         if (playerToMove) {
+          const balancedDests = Object.entries(tableCounts || {})
+            .map(([tn, count]) => ({ tn: parseInt(tn, 10), count }))
+            .filter((d) => d.tn !== fromTable && d.count < maxSeatsFor(d.tn) && d.count <= minCount + (keepApartGroups.length > 0 ? 1 : 0))
+            .map((d) => ({
+              table_number: d.tn,
+              player_count: d.count,
+              players: playersByTable.get(d.tn) || [],
+            }));
+          const plan = buildKeepApartAvoidancePlan(
+            playerToMove.player_id || playerToMove.player_name,
+            balancedDests.length > 0 ? balancedDests : [{ table_number: toTable, player_count: minCount, players: playersByTable.get(toTable) || [] }],
+            keepApartGroups
+          );
+          resolvedToTable = plan.preferredTable ?? toTable;
+
           const occupied = entries
-            .filter(e => e.table_number === toTable)
+            .filter(e => e.table_number === resolvedToTable)
             .map(e => e.seat_number);
-          const seat = findAvailableSeat(maxSeatsFor(toTable), occupied);
+          const seat = findAvailableSeat(maxSeatsFor(resolvedToTable), occupied);
 
           if (seat) {
             moves.push({
@@ -300,9 +336,11 @@ export default async function handler(req, res) {
               player_name: playerToMove.player_name,
               from_table: fromTable,
               from_seat: playerToMove.seat_number,
-              to_table: toTable,
+              to_table: resolvedToTable,
               to_seat: seat,
-              reason: 'balance'
+              reason: 'balance',
+              tda_reason: plan.tdaReason,
+              ...(plan.avoidedConflicts ? { keep_apart_applied: true } : {}),
             });
           }
         }
@@ -317,7 +355,7 @@ export default async function handler(req, res) {
             table_max: effectiveCap || minTableCapacity,
             redraw_alert: redrawAlert,
             message: moves.length > 0
-              ? `Move ${moves[0].player_name} From Table ${fromTable} To Table ${toTable}`
+              ? `Move ${moves[0].player_name} From Table ${fromTable} To Table ${resolvedToTable}`
               : 'No Valid Moves Found'
           }
         });

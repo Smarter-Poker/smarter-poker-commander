@@ -18,7 +18,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
-import { Users, DollarSign, Trophy, Loader2, ChevronDown, ChevronUp, Share2, CheckCircle2, Copy, Search } from 'lucide-react';
+import { Users, DollarSign, Trophy, Loader2, ChevronDown, ChevronUp, Share2, CheckCircle2, Copy, Search, Clock } from 'lucide-react';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import { busEmit, eventBus, EventType } from '../../../../src/engine/EventBus';
@@ -29,7 +29,14 @@ import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiSha
 import ChipPlaybackChart from '../../../../src/components/commander/tournaments/ChipPlaybackChart';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { getGameVariantLabel } from '../../../../src/components/commander/tournaments/tournamentTemplates';
-import { simulateTournamentRun, formatTournamentCurrency, normalizeShotClockConfig } from '../../../../src/lib/commander/tournamentAnalytics';
+import {
+  simulateTournamentRun,
+  formatTournamentCurrency,
+  normalizeShotClockConfig,
+  computeLiveLateRegMetrics,
+  estimateTournamentFinishTime,
+  summarizeMysteryBountyVault,
+} from '../../../../src/lib/commander/tournamentAnalytics';
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
@@ -187,7 +194,8 @@ export default function TournamentPublic() {
   const [loadError, setLoadError] = useState(null);
   const [showStructure, setShowStructure] = useState(false);
   const [showPayouts, setShowPayouts] = useState(true);
-  const [showChipCounts, setShowChipCounts] = useState(false);
+  const [showChipCounts, setShowChipCounts] = useState(true);
+  const [rosterTab, setRosterTab] = useState('chips'); // 'chips' | 'tables'
   const [showResults, setShowResults] = useState(true);
   const [playerQuery, setPlayerQuery] = useState('');
   const [seatCardQuery, setSeatCardQuery] = useState('');
@@ -448,6 +456,99 @@ export default function TournamentPublic() {
   const stageBadge = resolveTournamentStageBadge(t, remainingCount, paidPlaces);
   const topTenStacks = livePlayersSorted.slice(0, 10);
 
+  const currentLevelIdx = (() => {
+    const rawLevel = Number(clock?.current_level ?? t.current_level ?? 0);
+    if (blindStructure.length === 0) return 0;
+    if (clock?.current_level) {
+      let seenPlay = 0;
+      for (let i = 0; i < blindStructure.length; i += 1) {
+        if (!blindStructure[i]?.is_break) {
+          seenPlay += 1;
+          if (seenPlay === rawLevel) return i;
+        }
+      }
+    }
+    return Math.max(0, Math.min(blindStructure.length - 1, Math.round(rawLevel)));
+  })();
+
+  const totalChipsInPlayPublic = (() => {
+    const summed = activeEntries.reduce((sum, e) => sum + (Number(e?.current_chips) || 0), 0);
+    if (summed > 0) return summed;
+    return Number(t.total_chips_in_play) || (allEntries * (Number(t.starting_chips) || 0));
+  })();
+
+  const liveLateReg = computeLiveLateRegMetrics({
+    startingChips: Number(t.starting_chips) || 0,
+    currentBigBlind,
+    blindStructure,
+    currentLevelIndex: currentLevelIdx,
+    secondsRemainingInLevel: Number(clock?.time_remaining) || 0,
+    lateRegLevels: Number(t.late_registration_levels) || 0,
+  });
+
+  const projectedFinish = estimateTournamentFinishTime({
+    totalChipsInPlay: totalChipsInPlayPublic,
+    blindStructure,
+    currentLevelIndex: currentLevelIdx,
+    secondsRemainingInLevel: Number(clock?.time_remaining) || 0,
+  });
+
+  const mysteryTiers = asArray(
+    tSettings.mystery_bounty?.tiers?.length ? tSettings.mystery_bounty.tiers : tSettings.mystery_bounty_envelopes
+  );
+  const isMysteryBountyPublic = String(t.tournament_type || '').toLowerCase() === 'mystery_bounty' || mysteryTiers.length > 0;
+  const mysteryVaultPublic = isMysteryBountyPublic
+    ? summarizeMysteryBountyVault(
+        mysteryTiers.map((tier) => ({
+          ...tier,
+          count: tier?.count ?? tier?.total_count ?? tier?.total ?? 0,
+          drawn: tier?.drawn ?? tier?.drawn_count ?? tier?.claimed ?? 0,
+        })),
+        asArray(tSettings.mystery_bounty?.drawn_history || tSettings.mystery_bounty?.pulls),
+        {
+          activationMode: tSettings.mystery_bounty?.activation_mode || 'itm',
+          activationLevel: Number(tSettings.mystery_bounty?.activation_level) || 0,
+          currentLevel: Number(clock?.current_level ?? t.current_level ?? 1) || 1,
+          isItm: Boolean(paidPlaces > 0 && remainingCount > 0 && remainingCount <= paidPlaces),
+          currentDay: Number(t.current_day) || 1,
+        }
+      )
+    : null;
+
+  const nextPayJump = (() => {
+    if (isCompleted || paidPlaces <= 0 || payoutStructure.length === 0 || remainingCount <= 0) return null;
+    const amounts = payoutStructure.map((p, idx) => ({
+      place: Number(p.position || p.place || idx + 1),
+      amount: computePublicPayoutAmount(p, prizePool),
+    })).sort((a, b) => a.place - b.place);
+    if (amounts.length === 0) return null;
+    if (remainingCount > paidPlaces) {
+      const minCash = amounts[amounts.length - 1];
+      return {
+        mode: 'bubble',
+        awayFromMoney: remainingCount - paidPlaces,
+        targetPlace: minCash.place,
+        targetAmount: minCash.amount,
+      };
+    }
+    const currentIdx = Math.min(Math.max(0, remainingCount - 1), amounts.length - 1);
+    const currentLocked = amounts[currentIdx];
+    let nextHigher = null;
+    for (let i = currentIdx - 1; i >= 0; i -= 1) {
+      if (amounts[i].amount > currentLocked.amount) {
+        nextHigher = amounts[i];
+        break;
+      }
+    }
+    return {
+      mode: 'itm',
+      lockedAmount: currentLocked.amount,
+      nextPlace: nextHigher?.place || null,
+      nextAmount: nextHigher?.amount || null,
+      jumpDelta: nextHigher ? Math.max(0, nextHigher.amount - currentLocked.amount) : 0,
+    };
+  })();
+
   const trimmedQuery = playerQuery.trim().toLowerCase();
   const filteredPlayers = trimmedQuery
     ? livePlayersSorted.filter((e) => {
@@ -456,6 +557,24 @@ export default function TournamentPublic() {
         return nm.includes(trimmedQuery) || tbl.includes(trimmedQuery) || String(e.table_number || '') === trimmedQuery;
       })
     : livePlayersSorted;
+
+  const rosterByTable = (() => {
+    const map = new Map();
+    for (const p of filteredPlayers) {
+      const key = p.table_number != null ? String(p.table_number) : 'Unassigned';
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(p);
+    }
+    const keys = Array.from(map.keys()).sort((a, b) => {
+      if (a === 'Unassigned') return 1;
+      if (b === 'Unassigned') return -1;
+      return Number(a) - Number(b);
+    });
+    return keys.map((k) => ({
+      tableKey: k,
+      players: map.get(k).sort((a, b) => (Number(a.seat_number) || 99) - (Number(b.seat_number) || 99)),
+    }));
+  })();
 
   const trimmedSeatCardQuery = seatCardQuery.trim().toLowerCase();
   const seatCardMatches = trimmedSeatCardQuery
@@ -607,7 +726,7 @@ export default function TournamentPublic() {
 
         {/* Live Status Strip: Tournament Stage Badge + Average Stack In Big Blinds */}
         {!isCompleted && (
-          <div className="px-4 mt-3">
+          <div className="px-4 mt-3 space-y-2.5">
             <div className="bg-[#0A1829] border border-[#2A4560] rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <span
@@ -625,14 +744,14 @@ export default function TournamentPublic() {
                   {stageBadge.label}
                 </span>
                 {paidPlaces > 0 && (
-                  <span className="text-xs text-[#9FB3C8]">
+                  <span className="text-xs text-[#A9BDD1]">
                     {paidPlaces} Paid {paidPlaces === 1 ? 'Place' : 'Places'}
                   </span>
                 )}
               </div>
               <div className="flex items-center justify-between sm:justify-end gap-3 border-t sm:border-t-0 border-[#2A4560] pt-2.5 sm:pt-0">
                 <div className="text-left sm:text-right">
-                  <p className="text-xs text-[#9FB3C8]">Average Stack In Big Blinds</p>
+                  <p className="text-xs text-[#A9BDD1]">Average Stack In Big Blinds</p>
                   <p className="text-base font-bold text-[#F2F7FF] tabular-nums">
                     {avgBB != null ? `${avgBB} BB` : '-- BB'}
                     {avgStack > 0 && (
@@ -643,6 +762,142 @@ export default function TournamentPublic() {
                   </p>
                 </div>
               </div>
+            </div>
+
+            {/* Live Late-Reg Starting Stack BB + Exact Cutoff & Projected Finish Banner */}
+            {(liveLateReg.isLateRegOpen || projectedFinish.estimatedFinishIso) && (
+              <div
+                data-testid="public-latereg-finish-banner"
+                className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3"
+              >
+                {liveLateReg.isLateRegOpen && (
+                  <div className="flex items-start gap-2.5">
+                    <Clock className="w-4 h-4 text-[#1054AE] mt-0.5 flex-shrink-0" aria-hidden="true" />
+                    <div>
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#A9BDD1]">
+                        Late Registration Open (Thru L{liveLateReg.lateRegLevels})
+                      </p>
+                      <p className="text-sm font-extrabold text-[#F2F7FF] tabular-nums">
+                        Start Stack Now: {liveLateReg.startingStackBb > 0 ? `${liveLateReg.startingStackBb} BB` : '-- BB'}
+                        {liveLateReg.estimatedLateRegCloseIso && (
+                          <span className="text-xs font-semibold text-[#A9BDD1] ml-2">
+                            · Closes ~{new Date(liveLateReg.estimatedLateRegCloseIso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                          </span>
+                        )}
+                      </p>
+                      {liveLateReg.isLowStackWarning && (
+                        <span className="inline-block mt-1 px-2 py-0.5 rounded bg-[#EF4444]/20 border border-[#EF4444] text-[10px] font-extrabold text-[#F2F7FF]">
+                          Short Entry Window (&lt; 10 BB)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {projectedFinish.estimatedFinishIso && (
+                  <div className="flex items-start gap-2.5">
+                    <Trophy className="w-4 h-4 text-[#F2F7FF] mt-0.5 flex-shrink-0" aria-hidden="true" />
+                    <div>
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#A9BDD1]">
+                        Projected Finish Time
+                      </p>
+                      <p className="text-sm font-extrabold text-[#F2F7FF] tabular-nums">
+                        Est. End ~{new Date(projectedFinish.estimatedFinishIso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                        {projectedFinish.projectedEndLevel && (
+                          <span className="text-xs font-semibold text-[#A9BDD1] ml-2">
+                            (~Level {projectedFinish.projectedEndLevel})
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Next Pay Jump Callout */}
+            {nextPayJump && (
+              <div
+                data-testid="public-next-pay-jump"
+                className="bg-[#0A1829] border border-[#1054AE]/70 rounded-xl px-4 py-2.5 flex items-center justify-between gap-2 flex-wrap"
+              >
+                <span className="text-xs font-extrabold uppercase tracking-wider text-[#A9BDD1]">
+                  Next Pay Jump
+                </span>
+                {nextPayJump.mode === 'bubble' ? (
+                  <span className="text-xs font-bold text-[#F2F7FF] tabular-nums">
+                    {nextPayJump.awayFromMoney} {nextPayJump.awayFromMoney === 1 ? 'Elimination' : 'Eliminations'} To Min-Cash ({formatTournamentCurrency(nextPayJump.targetAmount, publicCurrency)} For #{nextPayJump.targetPlace})
+                  </span>
+                ) : (
+                  <span className="text-xs font-bold text-[#F2F7FF] tabular-nums">
+                    Locked: {formatTournamentCurrency(nextPayJump.lockedAmount, publicCurrency)}
+                    {nextPayJump.nextAmount != null && (
+                      <> · Next Jump (#{nextPayJump.nextPlace}): <strong className="text-[#F2F7FF]">{formatTournamentCurrency(nextPayJump.nextAmount, publicCurrency)}</strong> (+{formatTournamentCurrency(nextPayJump.jumpDelta, publicCurrency)})</>
+                    )}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Mystery Bounty Remaining Vault + Live Pull EV */}
+        {!isCompleted && mysteryVaultPublic && (
+          <div className="px-4 mt-3">
+            <div
+              data-testid="public-mystery-bounty-vault"
+              className="bg-[#0A1829] border border-[#1054AE]/70 rounded-2xl p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h2 className="text-sm font-extrabold text-[#FFFFFF]">Mystery Bounty Remaining Vault</h2>
+                  <p className="text-xs text-[#A9BDD1]">Live Unclaimed Bounty Pool &amp; Envelope Expected Value</p>
+                </div>
+                <span
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold border ${
+                    mysteryVaultPublic.isActivated
+                      ? 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF]'
+                      : 'bg-[#132240] border-[#445E77] text-[#A9BDD1]'
+                  }`}
+                >
+                  {mysteryVaultPublic.activationLabel}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-2.5">
+                  <p className="text-[10px] uppercase tracking-wider text-[#A9BDD1] font-bold">Top Remaining</p>
+                  <p className="text-base font-black text-[#F2F7FF] tabular-nums">
+                    {formatTournamentCurrency(mysteryVaultPublic.topRemainingBounty, publicCurrency)}
+                  </p>
+                </div>
+                <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-2.5">
+                  <p className="text-[10px] uppercase tracking-wider text-[#A9BDD1] font-bold">Live Pull EV</p>
+                  <p className="text-base font-black text-[#F2F7FF] tabular-nums">
+                    {formatTournamentCurrency(mysteryVaultPublic.livePullEv, publicCurrency)}
+                  </p>
+                </div>
+                <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-2.5">
+                  <p className="text-[10px] uppercase tracking-wider text-[#A9BDD1] font-bold">Envelopes Left</p>
+                  <p className="text-base font-black text-[#F2F7FF] tabular-nums">
+                    {mysteryVaultPublic.totalRemainingEnvelopes} / {mysteryVaultPublic.totalEnvelopes}
+                  </p>
+                </div>
+              </div>
+              {mysteryVaultPublic.tiers.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {mysteryVaultPublic.tiers.map((tier) => (
+                    <span
+                      key={`${tier.index}-${tier.amount}`}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold border tabular-nums ${
+                        tier.remaining > 0
+                          ? 'bg-[#132240] border-[#1054AE] text-[#F2F7FF]'
+                          : 'bg-[#0D192E] border-[#1E3A5F] text-[#A9BDD1] line-through opacity-60'
+                      }`}
+                    >
+                      {formatTournamentCurrency(tier.amount, publicCurrency)}: {tier.remaining}/{tier.total}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -972,55 +1227,125 @@ export default function TournamentPublic() {
           </div>
         )}
 
-        {/* Find My Seat / Stack + Live Chip Counts */}
+        {/* Live Chip Counts & Table Roster (With BBs, % Of Avg Stack & Next Pay Jump) */}
         {!isCompleted && livePlayersSorted.length > 0 && (
           <div className="px-4 mt-3">
             <SatinButton variant="secondary" type="button" onClick={() => setShowChipCounts(!showChipCounts)}
               className="w-full flex items-center justify-between px-4 py-3 border border-[#445E77] rounded-xl">
               <span className="text-sm font-semibold text-white">
-                Players &amp; Chip Counts ({livePlayersSorted.length} Players)
+                Live Chip Counts &amp; Table Roster ({livePlayersSorted.length} Players)
               </span>
               {showChipCounts ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
             </SatinButton>
             {showChipCounts && (
-              <div className="mt-2 space-y-2">
-                <div className="relative">
-                  <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={playerQuery}
-                    onChange={(e) => setPlayerQuery(e.target.value)}
-                    placeholder="Find My Seat Or Stack..."
-                    aria-label="Find My Seat Or Stack"
-                    className="w-full pl-9 pr-3 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
-                  />
+              <div className="mt-2 space-y-2.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex rounded-xl overflow-hidden border border-[#445E77] bg-[#0D192E]">
+                    <SatinButton
+                      variant={rosterTab === 'chips' ? 'primary' : 'secondary'}
+                      size="sm"
+                      type="button"
+                      pressed={rosterTab === 'chips'}
+                      onClick={() => setRosterTab('chips')}
+                      className="px-3 py-1.5 text-xs font-extrabold"
+                    >
+                      Chip Counts
+                    </SatinButton>
+                    <SatinButton
+                      variant={rosterTab === 'tables' ? 'primary' : 'secondary'}
+                      size="sm"
+                      type="button"
+                      pressed={rosterTab === 'tables'}
+                      onClick={() => setRosterTab('tables')}
+                      className="px-3 py-1.5 text-xs font-extrabold"
+                    >
+                      Table Roster
+                    </SatinButton>
+                  </div>
+                  <div className="relative flex-1 min-w-[200px]">
+                    <Search className="w-4 h-4 text-[#A9BDD1] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={playerQuery}
+                      onChange={(e) => setPlayerQuery(e.target.value)}
+                      placeholder="Find My Seat Or Stack..."
+                      aria-label="Find My Seat Or Stack"
+                      className="w-full pl-9 pr-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#A9BDD1] focus:border-[#1054AE] focus:outline-none"
+                    />
+                  </div>
                 </div>
                 {filteredPlayers.length === 0 ? (
-                  <p className="text-xs text-[#9FB3C8] text-center py-4">No Matching Players Found</p>
-                ) : (
-                  <div className="space-y-1">
-                    {filteredPlayers.map((e, i) => (
-                      <div key={e.id || i} className="flex items-center gap-3 px-4 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg">
-                        <span className="w-8 text-center text-sm font-bold text-[#BDD0E2]">
-                          {i + 1}.
-                        </span>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-white truncate">{getName(e)}</p>
-                          {(e.table_number || e.status === 'bagged') && (
-                            <p className="text-xs text-[#F2F7FF]">
-                              {e.status === 'bagged'
-                                ? 'Bagged'
-                                : `Table ${e.table_number}${e.seat_number ? ` · Seat ${e.seat_number}` : ''}`}
-                            </p>
-                          )}
-                        </div>
-                        {Number(e.current_chips) > 0 && (
-                          <span className="text-sm font-bold text-[#F2F7FF] tabular-nums">
-                            {Number(e.current_chips).toLocaleString()}
+                  <p className="text-xs text-[#A9BDD1] text-center py-4">No Matching Players Found</p>
+                ) : rosterTab === 'tables' ? (
+                  <div className="space-y-2.5" data-testid="public-table-roster">
+                    {rosterByTable.map(({ tableKey, players }) => (
+                      <div key={tableKey} className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 space-y-1.5">
+                        <div className="flex items-center justify-between border-b border-[#1E3A5F] pb-1.5">
+                          <span className="text-xs font-extrabold uppercase tracking-wider text-[#F2F7FF]">
+                            {tableKey === 'Unassigned' ? 'Unassigned' : `Table ${tableKey}`}
                           </span>
-                        )}
+                          <span className="text-xs font-semibold text-[#A9BDD1]">{players.length} Seated</span>
+                        </div>
+                        {players.map((e, idx) => {
+                          const chips = Number(e.current_chips) || 0;
+                          const bbVal = currentBigBlind > 0 && chips > 0 ? Math.round((chips / currentBigBlind) * 10) / 10 : null;
+                          const pctAvg = avgStack > 0 && chips > 0 ? Math.round((chips / avgStack) * 100) : null;
+                          return (
+                            <div key={e.id || idx} className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#0D192E]">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="text-xs font-extrabold text-[#A9BDD1] w-6">S{e.seat_number || '-'}</span>
+                                <span className="text-sm font-semibold text-[#F2F7FF] truncate">{getName(e)}</span>
+                              </div>
+                              <div className="text-right flex-shrink-0 tabular-nums">
+                                <span className="text-sm font-bold text-[#F2F7FF]">
+                                  {chips > 0 ? chips.toLocaleString() : '--'}
+                                </span>
+                                {(bbVal != null || pctAvg != null) && (
+                                  <span className="block text-[11px] font-semibold text-[#A9BDD1]">
+                                    {bbVal != null ? `${bbVal} BB` : ''}{bbVal != null && pctAvg != null ? ' · ' : ''}{pctAvg != null ? `${pctAvg}% Avg` : ''}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     ))}
+                  </div>
+                ) : (
+                  <div className="space-y-1" data-testid="public-chip-counts-list">
+                    {filteredPlayers.map((e, i) => {
+                      const chips = Number(e.current_chips) || 0;
+                      const bbVal = currentBigBlind > 0 && chips > 0 ? Math.round((chips / currentBigBlind) * 10) / 10 : null;
+                      const pctAvg = avgStack > 0 && chips > 0 ? Math.round((chips / avgStack) * 100) : null;
+                      return (
+                        <div key={e.id || i} className="flex items-center gap-3 px-4 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg">
+                          <span className="w-8 text-center text-sm font-bold text-[#BDD0E2]">
+                            {i + 1}.
+                          </span>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-medium text-white truncate">{getName(e)}</p>
+                            {(e.table_number || e.status === 'bagged') && (
+                              <p className="text-xs text-[#A9BDD1]">
+                                {e.status === 'bagged'
+                                  ? 'Bagged'
+                                  : `Table ${e.table_number}${e.seat_number ? ` · Seat ${e.seat_number}` : ''}`}
+                              </p>
+                            )}
+                          </div>
+                          {chips > 0 && (
+                            <div className="text-right flex-shrink-0 tabular-nums">
+                              <span className="block text-sm font-bold text-[#F2F7FF]">
+                                {chips.toLocaleString()}
+                              </span>
+                              <span className="block text-[11px] font-semibold text-[#A9BDD1]">
+                                {bbVal != null ? `${bbVal} BB` : ''}{bbVal != null && pctAvg != null ? ' · ' : ''}{pctAvg != null ? `${pctAvg}% Avg` : ''}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
