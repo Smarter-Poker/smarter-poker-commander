@@ -29,3 +29,15 @@ are already installed.
   says so; each place is paid its share of what was actually funded.
 
 Tests: `tests/unit/leaguesOwnerTools.test.js`.
+
+## Live displays and platform rankings
+
+- **TV leaderboard.** League boards on the TV now draw the championship cut
+  line, mark clinched players, show movement (Up 2 / Down 1) and the sponsor
+  line. Practice leagues never reach the TV. The board already refreshes every
+  30 seconds and on live league sync.
+- **Smarter.Poker league rankings.** `GET /api/public/league-rankings`: one
+  ranking across every room, built only from leagues with Public Standings on,
+  never practice leagues, and only for players with a Smarter.Poker account.
+  A finish is scaled by field size, so leading a 40-player league outranks
+  leading a 3-player one. Shortened names only, no ids or earnings.

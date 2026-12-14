@@ -70,3 +70,30 @@ describe('practice league', () => {
     expect(parseLeagueConfig({ formula_type: 'placement_table', practice: true }).practice).toBe(true);
   });
 });
+
+import { crossRoomRankings } from '../../pages/api/public/league-rankings.js';
+
+describe('Smarter.Poker league rankings across rooms', () => {
+  const big = Array.from({ length: 40 }, (_, i) => ({ league_id: 'L1', player_id: `u${i}`, player_name: `Big Player${i}`, points: 1000 - i * 10, wins: i === 0 ? 3 : 0, events_played: 5 }));
+  const small = [
+    { league_id: 'L2', player_id: 'x1', player_name: 'Small Leader', points: 500, wins: 4, events_played: 6 },
+    { league_id: 'L2', player_id: 'u0', player_name: 'Big Player0', points: 300, wins: 1, events_played: 6 },
+    { league_id: 'L2', player_id: null, player_name: 'Walk In', points: 200, wins: 0, events_played: 6 },
+  ];
+  const out = crossRoomRankings([{ id: 'L1', name: 'Big League' }, { id: 'L2', name: 'Small League' }], [...big, ...small]);
+  it('ranks a big-league leader above a small-league leader', () => {
+    const lead = out.find(r => r.name === 'Small L.');
+    expect(out[0].name).toBe('Big P.');
+    expect(out[0].rank).toBe(1);
+    expect(lead.rank).toBeGreaterThan(1);
+  });
+  it('adds results from every room a player plays', () => {
+    expect(out[0].leagues).toBe(2);
+    expect(out[0].wins).toBe(4);
+    expect(out[0].best_finish).toEqual({ rank: 1, field: 40, league: 'Big League' });
+  });
+  it('never ranks a player without an account or leaks ids', () => {
+    expect(out.some(r => r.name.startsWith('Walk'))).toBe(false);
+    expect(Object.keys(out[0])).not.toContain('player_id');
+  });
+});
