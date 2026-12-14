@@ -25,6 +25,7 @@ import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeat
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readTournamentRows } from '../../../../src/lib/commander/readTournamentRows';
 import { lateRegistrationFeed } from '../../../../src/lib/commander/clockExtras';
+import { loadScreenClockPreset } from '../../../../src/lib/commander/screenClockPreset';
 import {
   resolveTableTabletCaller,
   extractEntryVerificationFields,
@@ -424,7 +425,6 @@ export default async function handler(req, res) {
         ? [...new Set(entries.map(e => e.player_id).filter(Boolean))]
         : [];
       const wantsPreset = include?.has('preset');
-      const presetId = wantsPreset ? tournament.settings?.clock_preset_id : null;
       const [profilesRes, dbTablesRes, presetRes] = await Promise.all([
         playerIds.length > 0
           ? getSupabase()
@@ -441,14 +441,10 @@ export default async function handler(req, res) {
               .in('table_number', tableNumbers)
               .limit(100)
           : Promise.resolve({ data: null }),
-        presetId
-          ? getSupabase()
-              .from('commander_clock_presets')
-              .select('id,theme,display_options')
-              .eq('venue_id', tournament.venue_id)
-              .eq('id', presetId)
-              .maybeSingle()
-          : Promise.resolve({ data: null }),
+        // Scheduled Layouts (2026-12-13): tournament preset, room schedule, room default.
+        wantsPreset
+          ? loadScreenClockPreset(getSupabase(), tournament, { columns: 'id,theme,display_options' })
+          : Promise.resolve({ row: undefined }),
       ]);
 
       if (dbTablesRes.error) return res.status(503).json({ success: false, error: 'Table Configuration Unavailable' });
@@ -954,8 +950,8 @@ export default async function handler(req, res) {
       if (wantsPreset) {
         // A read failure leaves the clock usable and lets the next
         // refresh try again without erasing the last confirmed preset.
-        if (presetRes.error) console.warn('[floor-view] Could not load screen preset:', presetRes.error.message);
-        else data.preset = presetRes.data ?? null;
+        if (presetRes.row !== undefined) data.preset = presetRes.row;
+        if (presetRes.rule) data.preset_rule = { source: presetRes.rule.source, next_change_ms: presetRes.rule.next_change_ms };
       }
 
       const responseBody = { success: true, data };

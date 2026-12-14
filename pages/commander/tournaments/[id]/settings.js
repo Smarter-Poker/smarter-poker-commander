@@ -1688,8 +1688,9 @@ export default function TournamentSettings() {
                     <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">TV Clock Preset</label>
                     <select value={clockPresetId} onChange={e => setClockPresetId(e.target.value)}
                       className="w-full h-11 px-3 bg-[#132A42] border border-[#5A7590] rounded-lg text-sm text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none">
+                      {/* Scheduled Layouts: no preset of its own follows the room schedule, then the room default. */}
                       {clockPresets.map(cp => (
-                        <option key={cp.id} value={cp.id}>{cp.name}</option>
+                        <option key={cp.id} value={cp.id}>{cp.id ? cp.name : 'Follow Room Schedule'}</option>
                       ))}
                     </select>
                   </div>

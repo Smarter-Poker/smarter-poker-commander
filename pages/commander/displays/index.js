@@ -3283,6 +3283,33 @@ export default function DisplayManagement() {
                 />
               </>
             )}
+            {/* Split Clock and the Dealer And Floor View (2026-12-13): each event in its own preset. */}
+            <DisplayCard
+              icon={Tv}
+              title="Split Clock"
+              description="Two Running Tournaments Side By Side, Stacked On Portrait Screens"
+              url={`${getBaseUrl()}/commander/displays/combined?layout=split${activeTournaments.length > 1 ? `&tournaments=${activeTournaments.slice(0, 2).map(t => t.id).join(',')}` : ''}`}
+              path={`/commander/displays/combined?layout=split${activeTournaments.length > 1 ? `&tournaments=${activeTournaments.slice(0, 2).map(t => t.id).join(',')}` : ''}`}
+              venueId={venueId}
+              {...sendProps(`combined-split`, null, null)}
+              copied={copied}
+              onCopy={copyUrl}
+              onOpen={openDisplay}
+              color="#1054AE"
+            />
+            {activeTournaments.length > 0 && <DisplayCard
+              icon={Tv}
+              title="Dealer And Floor Clock"
+              description="Level, Time, Blinds And Ante In The Event's Clock Colors"
+              url={`${getBaseUrl()}/commander/tournaments/${combinedTournamentId}/clock-display?view=dealer`}
+              path={`/commander/tournaments/${combinedTournamentId}/clock-display?view=dealer`}
+              venueId={venueId}
+              {...sendProps(`combined-dealer`, null, null)}
+              copied={copied}
+              onCopy={copyUrl}
+              onOpen={openDisplay}
+              color="#1054AE"
+            />}
             <DisplayCard
               icon={Sparkles}
               title="Waitlist + High Hand"

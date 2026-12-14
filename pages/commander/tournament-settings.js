@@ -444,8 +444,8 @@ export default function TournamentSettingsPage() {
                 const choices = clockPresetOptions(list);
                 setClockPresets(choices);
                 setPresetError('');
-                const def = choices.find(p => p.is_default);
-                if (def) setSelectedPreset(def.id);
+                // Scheduled Layouts (2026-12-13): a new event follows the room schedule
+                // and default unless a preset is chosen for it.
             } else setPresetError('Clock Presets Could Not Be Loaded.');
         } catch (err) {
             if (err?.name !== 'AbortError') setPresetError('Clock Presets Could Not Be Loaded.');
@@ -1571,7 +1571,7 @@ export default function TournamentSettingsPage() {
                                     className="bg-[#0D192E] border-2 border-[#1E3A5F] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-[#1054AE] min-w-[200px]"
                                 >
                                     {clockPresets.map(p => (
-                                        <option key={p.id} value={p.id}>{p.name}{p.is_default ? ' (Default)' : ''}</option>
+                                        <option key={p.id} value={p.id}>{p.id ? p.name : 'Follow Room Schedule'}{p.id && p.is_default ? ' (Default)' : ''}</option>
                                     ))}
                                 </select>
                             </div>
@@ -1773,7 +1773,7 @@ export default function TournamentSettingsPage() {
                             <label className="block text-sm">Clock Preset
                                 <select id="event-preset" className="block w-full p-2 bg-[#132A42] rounded" value={launchForm.clock_preset_id}
                                     onChange={e => setLaunchForm(f => ({ ...f, clock_preset_id: e.target.value }))}>
-                                    {clockPresets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                                    {clockPresets.map(p => <option key={p.id} value={p.id}>{p.id ? p.name : 'Follow Room Schedule'}</option>)}
                                 </select>
                             </label>
                             {presetError && <LoadError message={presetError} onRetry={() => fetchClockPresets()} />}

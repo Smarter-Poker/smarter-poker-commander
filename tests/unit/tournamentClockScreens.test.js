@@ -116,9 +116,17 @@ it('distinguishes a cleared assignment from a missing preset read on both clock 
     warnings.mockRestore();
   }
   harness.db.tables.commander_tournaments[0].settings = {};
+  // Scheduled Layouts (2026-12-13): an event without its own preset follows the
+  // room schedule and default, so an unreadable store still keeps the last preset.
+  for (const res of await reads()) {
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.preset).toBeUndefined();
+  }
+  harness.db.failTables.commander_clock_presets = false;
   for (const res of await reads()) {
     expect(res.statusCode).toBe(200);
     expect(res.body.data.preset).toBeNull();
+    expect(res.body.data.preset_rule).toMatchObject({ source: 'none' });
   }
 });
 
