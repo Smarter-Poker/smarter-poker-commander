@@ -35,6 +35,7 @@ import {
   buildShotClockSettingsPatch,
   normalizeShotClockConfig,
   validateStructurePreflight,
+  computeFinancialProForma,
 } from '../../../lib/commander/tournamentAnalytics';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { toDateTimeLocalValue } from '../../../lib/commander/businessDate';
@@ -170,7 +171,12 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
   const [earlyBirdCutoffLevel, setEarlyBirdCutoffLevel] = useState(1);
   const [repeatWeeks, setRepeatWeeks] = useState(1);
   const [targetEventName, setTargetEventName] = useState('');
+  const [targetSeatCost, setTargetSeatCost] = useState('');
   const [milestoneChipTarget, setMilestoneChipTarget] = useState('');
+  const [ftMinAvgBbRollback, setFtMinAvgBbRollback] = useState(0);
+  const [headsUpHalveMinutes, setHeadsUpHalveMinutes] = useState(true);
+  const [mysteryActivationMode, setMysteryActivationMode] = useState('itm');
+  const [lowStackBbWarning, setLowStackBbWarning] = useState(10);
 
   // Club Page sync
   const [postToClubPage, setPostToClubPage] = useState(true);
@@ -207,7 +213,18 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
     [buyinAmount, buyinFee, staffPoolPct, promoDropPct, tournamentType, bountyAmount, dealerBonusEnabled, dealerBonusCost, guaranteedPool, maxEntries]
   );
 
-  // Set default scheduled start
+  const proForma = useMemo(
+    () => computeFinancialProForma({
+      buyinAmount,
+      buyinFee,
+      staffFee: Math.round(buyinAmount * (staffPoolPct / 100)),
+      bountyAmount: BOUNTY_TYPES.has(tournamentType) ? bountyAmount : 0,
+      guarantee: guaranteedPool ? parseInt(guaranteedPool, 10) : 0,
+      expectedEntries: maxEntries ? Math.min(200, parseInt(maxEntries, 10) || 60) : 60,
+      tableMax,
+    }),
+    [buyinAmount, buyinFee, staffPoolPct, tournamentType, bountyAmount, guaranteedPool, maxEntries, tableMax]
+  );
   useEffect(() => {
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
@@ -258,7 +275,12 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
     setEarlyBirdCutoffLevel(template.early_bird_bonus?.cutoff_level || 1);
     setRepeatWeeks(1);
     setTargetEventName(template.target_event_name || '');
+    setTargetSeatCost(template.target_seat_cost ? String(template.target_seat_cost) : '');
     setMilestoneChipTarget(template.milestone_chip_target ? String(template.milestone_chip_target) : '');
+    setFtMinAvgBbRollback(template.ft_min_avg_bb_rollback || 0);
+    setHeadsUpHalveMinutes(template.heads_up_halve_minutes !== false);
+    setMysteryActivationMode(template.mystery_activation_mode || 'itm');
+    setLowStackBbWarning(template.low_stack_bb_warning || 10);
     setStep(2);
   }
 
@@ -374,8 +396,19 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
           ...(tournamentType === 'satellite' && targetEventName.trim()
             ? { target_event_name: targetEventName.trim() }
             : {}),
+          ...(tournamentType === 'satellite' && Number(targetSeatCost) > 0
+            ? { target_seat_cost: parseInt(targetSeatCost, 10) }
+            : {}),
           ...(tournamentType === 'satellite' && Number(milestoneChipTarget) > 0
             ? { milestone_chip_target: parseInt(milestoneChipTarget, 10) }
+            : {}),
+          final_table_rules: {
+            min_avg_bb_rollback: Number(ftMinAvgBbRollback) || 0,
+            heads_up_halve_minutes: Boolean(headsUpHalveMinutes),
+          },
+          low_stack_bb_warning: Number(lowStackBbWarning) || 10,
+          ...(tournamentType === 'mystery_bounty'
+            ? { mystery_bounty_activation: mysteryActivationMode || 'itm' }
             : {}),
           mystery_bounty_envelopes: tournamentType === 'mystery_bounty' && bountyAmount > 0
             ? generateMysteryEnvelopePool(bountyAmount * 50, 15)
@@ -1183,6 +1216,73 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
                   Guarantee Break-Even: <strong>{economics.breakEvenEntries} Entries</strong> ({formatTournamentCurrency(economics.netPrizePerEntry, currency)} Net Prize / Entry)
                 </p>
               )}
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2 border-t border-[#1E3A5F]">
+                <div>
+                  <label className="text-[11px] text-[#9FB3C8]">FT Min Avg BB Rollback</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="60"
+                    value={ftMinAvgBbRollback}
+                    onChange={(e) => setFtMinAvgBbRollback(parseInt(e.target.value, 10) || 0)}
+                    placeholder="0 (Off)"
+                    className="cmd-input w-full h-8 text-xs text-center mt-0.5"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-[#9FB3C8]">Low-Stack Late-Reg Warn (BB)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="40"
+                    value={lowStackBbWarning}
+                    onChange={(e) => setLowStackBbWarning(parseInt(e.target.value, 10) || 0)}
+                    className="cmd-input w-full h-8 text-xs text-center mt-0.5"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <label className="flex items-center gap-1.5 text-xs text-white cursor-pointer pb-1.5">
+                    <input
+                      type="checkbox"
+                      checked={headsUpHalveMinutes}
+                      onChange={(e) => setHeadsUpHalveMinutes(e.target.checked)}
+                    />
+                    Halve Level At Heads-Up
+                  </label>
+                </div>
+              </div>
+              {tournamentType === 'satellite' && (
+                <div className="pt-1">
+                  <label className="text-[11px] text-[#9FB3C8]">Target Event Seat Cost ({currency})</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={targetSeatCost}
+                    onChange={(e) => setTargetSeatCost(e.target.value)}
+                    placeholder="e.g., 1100"
+                    className="cmd-input w-full h-8 text-xs text-center mt-0.5"
+                  />
+                </div>
+              )}
+              {tournamentType === 'mystery_bounty' && (
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <label className="text-xs text-[#9FB3C8]">Mystery Bounty Activation</label>
+                  <select
+                    value={mysteryActivationMode}
+                    onChange={(e) => setMysteryActivationMode(e.target.value)}
+                    className="cmd-input h-8 text-xs px-2 w-44"
+                  >
+                    <option value="itm">At In The Money (ITM)</option>
+                    <option value="day2">At Day 2 Start</option>
+                    <option value="immediate">From Level 1</option>
+                  </select>
+                </div>
+              )}
+              <div className="text-[11px] text-[#9FB3C8] flex flex-wrap gap-3 pt-1 border-t border-[#1E3A5F]">
+                <span>Pro-Forma ({proForma.base.entries} Entries): <strong className="text-white">{formatTournamentCurrency(proForma.base.projectedNetHouseProfit, currency)} Net</strong></span>
+                <span>Fee Revenue: <strong className="text-white">{formatTournamentCurrency(proForma.base.houseFeeRevenue, currency)}</strong></span>
+                <span>Effective Rake: <strong className="text-white">{proForma.effectiveRakePct}%</strong></span>
+              </div>
             </div>
 
             {/* Blind Structure Toggle */}

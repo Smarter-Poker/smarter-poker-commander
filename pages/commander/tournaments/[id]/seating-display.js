@@ -27,6 +27,8 @@ import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../../src/lib/co
 import { requestElementFullscreen } from '../../../../src/lib/commander/tvViewportFit';
 import { getVenueId } from '../../../../src/lib/commander/clientAuth';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
+import { generateQrSvg } from '../../../../src/lib/commander/qrSvg';
+import { computeTableBreakingOrder } from '../../../../src/lib/commander/tournamentAnalytics';
 
 const SEATED_LIVE_STATUSES = ['active', 'seated', 'playing', 'registered'];
 const TABLES_PER_PAGE = 6;
@@ -36,6 +38,38 @@ function getPlayerLabel(p) {
   return p?.player_name || p?.profiles?.display_name || p?.alias || `${p?.first_name || ''} ${p?.last_name || ''}`.trim() || 'Player';
 }
 
+function getFlightOriginTag(p) {
+  const raw = String(
+    p?.flight_origin
+    || p?.source_flight
+    || p?.flight_label
+    || p?.day1_flight
+    || p?.metadata?.flight_origin
+    || p?.metadata?.source_flight
+    || p?.metadata?.flight_label
+    || ''
+  ).trim();
+  if (!raw) return '';
+  const match = raw.match(/(?:day\s*)?(1[a-z0-9]+|flight\s*[a-z0-9]+)/i);
+  if (match) {
+    return match[1].replace(/^flight\s*/i, '1').toUpperCase();
+  }
+  return raw.slice(0, 8).toUpperCase();
+}
+
+function parseBlindStructure(raw) {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string' && raw.length > 0) {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
 export default function SeatingDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-tournaments-id-seating-display'); }, []);
   const router = useRouter();
@@ -43,13 +77,21 @@ export default function SeatingDisplay() {
   const isPreview = router.query.preview === '1' || router.query.preview === 'true';
   const [tournament, setTournament] = useState(null);
   const [entries, setEntries] = useState([]);
+  const [tablesMeta, setTablesMeta] = useState([]);
+  const [currentBigBlind, setCurrentBigBlind] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
-  const [viewMode, setViewMode] = useState('tables'); // 'tables' | 'alpha' | 'split'
+  const [viewMode, setViewMode] = useState('tables'); // 'tables' | 'alpha' | 'split' | 'chips'
   const [searchQuery, setSearchQuery] = useState('');
   const [autoPage, setAutoPage] = useState(true);
   const [currentPage, setCurrentPage] = useState(0);
   const [now, setNow] = useClientNow();
+  const [publicOrigin, setPublicOrigin] = useState('https://commander.smarter.poker');
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.location?.origin) {
+      setPublicOrigin(window.location.origin);
+    }
+  }, []);
   const venueId = tournament?.venue_id || router.query.venue_id || router.query.venue || getVenueId() || null;
   useWakeLock();
   const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'seating', tournamentId: id || null, disabled: isPreview });
@@ -74,7 +116,7 @@ export default function SeatingDisplay() {
     try {
       // Primary: authenticated staff floor-view via commanderFetch (handles PIN + Bearer + 401 self-heal)
       const fvRes = await commanderFetch(
-        `/api/commander/tournaments/${id}/floor-view?include=tournament,tables,entries,stats`,
+        `/api/commander/tournaments/${id}/floor-view?include=tournament,tables,entries,stats,clock`,
         opts
       );
 
@@ -84,6 +126,17 @@ export default function SeatingDisplay() {
           const payload = apiData(fvJson);
           const tourneyObj = asObject(payload.tournament);
           setTournament(tourneyObj);
+          const fvTables = asArray(payload.tables);
+          setTablesMeta(fvTables);
+          const clockBb = Number(payload.clock?.current_blinds?.big_blind || 0);
+          if (clockBb > 0) {
+            setCurrentBigBlind(clockBb);
+          } else {
+            const blinds = parseBlindStructure(tourneyObj.blind_structure);
+            const lvlIdx = Math.max(0, Number(payload.clock?.current_level ?? tourneyObj.current_level ?? 0));
+            const rowBb = Number(blinds[lvlIdx]?.big_blind || blinds.find((b) => b && !b.is_break)?.big_blind || 0);
+            if (rowBb > 0) setCurrentBigBlind(rowBb);
+          }
           const fvEntries = asArray(payload.entries);
           let resolvedEntries = fvEntries;
           if (fvEntries.length > 0) {
@@ -91,7 +144,7 @@ export default function SeatingDisplay() {
           } else {
             // Reconstruct seated rows from floor-view tables if entries list was omitted
             const flattened = [];
-            for (const tbl of asArray(payload.tables)) {
+            for (const tbl of fvTables) {
               for (const p of asArray(tbl.players)) {
                 flattened.push({
                   ...p,
@@ -127,6 +180,10 @@ export default function SeatingDisplay() {
           const pubEntries = asArray(eData.entries).length > 0 ? asArray(eData.entries) : asArray(tData.tournament?.entries);
           setTournament(tData.tournament);
           setEntries(pubEntries);
+          const blinds = parseBlindStructure(tData.tournament.blind_structure);
+          const lvlIdx = Math.max(0, Number(tData.tournament.current_level ?? 0));
+          const rowBb = Number(blinds[lvlIdx]?.big_blind || blinds.find((b) => b && !b.is_break)?.big_blind || 0);
+          if (rowBb > 0) setCurrentBigBlind(rowBb);
           saveTvBoardSnapshot(`seating_${id}`, tData.tournament?.venue_id || venueId || 'default', {
             tournament: tData.tournament,
             entries: pubEntries,
@@ -206,14 +263,78 @@ export default function SeatingDisplay() {
     [filteredActive]
   );
 
+  const chipLeaders = useMemo(
+    () => [...filteredActive].sort((a, b) => (Number(b.current_chips) || 0) - (Number(a.current_chips) || 0)),
+    [filteredActive]
+  );
+
+  const { featureTableSet, nextToBreakTableNum } = useMemo(() => {
+    const tSettings = asObject(tournament?.settings);
+    const protectedNums = new Set();
+    const explicitFeature = Number(tSettings.feature_table_number || tSettings.stream_table_number || tournament?.feature_table_number || 0);
+    if (explicitFeature > 0) protectedNums.add(explicitFeature);
+    for (const n of asArray(tSettings.protected_tables || tSettings.feature_tables)) {
+      const parsed = Number(n);
+      if (parsed > 0) protectedNums.add(parsed);
+    }
+    const metaByTable = new Map();
+    for (const tbl of asArray(tablesMeta)) {
+      const num = Number(tbl?.table_number ?? tbl?.number ?? 0);
+      if (num > 0) {
+        metaByTable.set(num, tbl);
+        if (tbl.is_feature || tbl.is_stream || tbl.is_tv_table) protectedNums.add(num);
+      }
+    }
+    // Build active table descriptors across ALL active players (not just search-filtered)
+    const activeByTable = new Map();
+    for (const p of active) {
+      const num = Number(p?.table_number || 0);
+      if (num > 0) activeByTable.set(num, (activeByTable.get(num) || 0) + 1);
+    }
+    const descriptors = Array.from(activeByTable.entries()).map(([num, count]) => ({
+      table_number: num,
+      player_count: count,
+      is_feature: protectedNums.has(num),
+    }));
+    const order = descriptors.length > 1
+      ? computeTableBreakingOrder(descriptors, { protectedTableNumbers: Array.from(protectedNums) })
+      : [];
+    return {
+      featureTableSet: protectedNums,
+      nextToBreakTableNum: order.length > 0 ? order[0].table_number : null,
+    };
+  }, [tournament, tablesMeta, active]);
+
+  const publicLookupUrl = id
+    ? `${publicOrigin.replace(/\/+$/, '')}/commander/tournaments/${encodeURIComponent(String(id))}/public`
+    : '';
+  const cornerQrDataUrl = useMemo(() => {
+    if (!publicLookupUrl) return '';
+    try {
+      const svg = generateQrSvg(publicLookupUrl, {
+        size: 72,
+        quietZone: 3,
+        fg: '#0A1829',
+        bg: '#FFFFFF',
+        title: 'Scan For Mobile Seat Lookup',
+      });
+      return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    } catch {
+      return '';
+    }
+  }, [publicLookupUrl]);
+
   // Pagination for 10ft TV legibility on large multi-table fields
   const totalPages = useMemo(() => {
     if (viewMode === 'alpha') {
       return Math.max(1, Math.ceil(alphaPlayers.length / PLAYERS_PER_ALPHA_PAGE));
     }
+    if (viewMode === 'chips') {
+      return Math.max(1, Math.ceil(chipLeaders.length / PLAYERS_PER_ALPHA_PAGE));
+    }
     const perPage = viewMode === 'split' ? 4 : TABLES_PER_PAGE;
     return Math.max(1, Math.ceil(tableNumbers.length / perPage));
-  }, [viewMode, alphaPlayers.length, tableNumbers.length]);
+  }, [viewMode, alphaPlayers.length, chipLeaders.length, tableNumbers.length]);
 
   useEffect(() => {
     setCurrentPage(0);
@@ -230,6 +351,10 @@ export default function SeatingDisplay() {
   const tablesPerPage = viewMode === 'split' ? 4 : TABLES_PER_PAGE;
   const visibleTables = tableNumbers.slice(currentPage * tablesPerPage, (currentPage + 1) * tablesPerPage);
   const visibleAlphaPlayers = alphaPlayers.slice(
+    currentPage * PLAYERS_PER_ALPHA_PAGE,
+    (currentPage + 1) * PLAYERS_PER_ALPHA_PAGE
+  );
+  const visibleChipLeaders = chipLeaders.slice(
     currentPage * PLAYERS_PER_ALPHA_PAGE,
     (currentPage + 1) * PLAYERS_PER_ALPHA_PAGE
   );
@@ -290,6 +415,7 @@ export default function SeatingDisplay() {
                 { key: 'tables', label: 'Tables' },
                 { key: 'alpha', label: 'A-Z List' },
                 { key: 'split', label: 'Split' },
+                { key: 'chips', label: 'Chip Counts' },
               ].map((m) => (
                 <SatinButton variant={viewMode === m.key ? 'primary' : 'secondary'}
                   type="button"
@@ -307,30 +433,36 @@ export default function SeatingDisplay() {
 
             {totalPages > 1 && (
               <div className="flex items-center gap-1 bg-[#040D18]/40 rounded-lg px-2 py-1 border border-white/20">
-                <button
+                <SatinButton
+                  variant="ghost"
+                  size="sm"
                   type="button"
                   aria-label="Previous Page"
                   onClick={() => setCurrentPage((p) => (p - 1 + totalPages) % totalPages)}
                   className="p-1 text-white hover:text-[#F2F7FF]"
                 >
                   <ChevronLeft className="w-4 h-4" />
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton
+                  variant="ghost"
+                  size="sm"
                   type="button"
                   onClick={() => setAutoPage((prev) => !prev)}
                   className="px-2 py-0.5 text-xs font-bold text-[#F2F7FF] inline-flex items-center gap-1"
                 >
                   {autoPage ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
                   {autoPage ? 'Auto' : 'Hold'}
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton
+                  variant="ghost"
+                  size="sm"
                   type="button"
                   aria-label="Next Page"
                   onClick={() => setCurrentPage((p) => (p + 1) % totalPages)}
                   className="p-1 text-white hover:text-[#F2F7FF]"
                 >
                   <ChevronRight className="w-4 h-4" />
-                </button>
+                </SatinButton>
               </div>
             )}
 
@@ -393,20 +525,77 @@ export default function SeatingDisplay() {
                 {trimmedQuery ? 'Clear The Search Box To View All Tables.' : 'Seat Assignments Will Appear Here Automatically.'}
               </p>
             </div>
+          ) : viewMode === 'chips' ? (
+            /* CHIP COUNT LEADERBOARD VIEW (SORTED DESCENDING WITH BB COUNTS) */
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 cmd-tv-desktop-cols-3 gap-3" data-testid="seating-chips-leaderboard">
+              {visibleChipLeaders.map((p, idx) => {
+                const rank = currentPage * PLAYERS_PER_ALPHA_PAGE + idx + 1;
+                const chips = Number(p.current_chips) || 0;
+                const bbCount = currentBigBlind > 0 && chips > 0 ? Math.round((chips / currentBigBlind) * 10) / 10 : null;
+                const flightTag = getFlightOriginTag(p);
+                return (
+                  <div
+                    key={p.id || p.entry_id || rank}
+                    className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#0A1829] border border-[#445E77]"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-black flex-shrink-0 ${
+                        rank <= 3 ? 'bg-[#1054AE] text-white' : 'bg-[#0D192E] border border-[#1E3A5F] text-[#A9BDD1]'
+                      }`}>
+                        {rank}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-lg font-bold text-white truncate">{getPlayerLabel(p)}</span>
+                          {flightTag && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#1054AE]/30 border border-[#1054AE] text-[10px] font-extrabold text-[#F2F7FF] flex-shrink-0">
+                              {flightTag}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-xs font-semibold text-[#A9BDD1]">
+                          {p.table_number ? `Table ${p.table_number} · Seat ${p.seat_number || '-'}` : 'Unassigned'}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="text-right flex-shrink-0">
+                      <p className="text-lg font-black text-[#F2F7FF] tabular-nums">
+                        {chips > 0 ? chips.toLocaleString() : '--'}
+                      </p>
+                      {bbCount != null && (
+                        <p className="text-xs font-extrabold text-[#A9BDD1] tabular-nums">
+                          {bbCount} BB
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           ) : viewMode === 'alpha' ? (
             /* ALPHABETICAL PLAYER DIRECTORY (10ft TV LEGIBLE) */
             <div className="grid grid-cols-2 lg:grid-cols-3 cmd-tv-desktop-cols-3 gap-3">
-              {visibleAlphaPlayers.map((p, idx) => (
-                <div
-                  key={p.id || p.entry_id || idx}
-                  className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#0A1829] border border-[#445E77]"
-                >
-                  <span className="text-lg font-bold text-white truncate">{getPlayerLabel(p)}</span>
-                  <span className="px-3 py-1 rounded-lg bg-[#0C55C0]/30 border border-[#1054AE] text-[#F2F7FF] text-base font-extrabold whitespace-nowrap">
-                    {p.table_number ? `T${p.table_number} · S${p.seat_number || '-'}` : 'Unassigned'}
-                  </span>
-                </div>
-              ))}
+              {visibleAlphaPlayers.map((p, idx) => {
+                const flightTag = getFlightOriginTag(p);
+                return (
+                  <div
+                    key={p.id || p.entry_id || idx}
+                    className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#0A1829] border border-[#445E77]"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-lg font-bold text-white truncate">{getPlayerLabel(p)}</span>
+                      {flightTag && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#1054AE]/30 border border-[#1054AE] text-[10px] font-extrabold text-[#F2F7FF] flex-shrink-0">
+                          {flightTag}
+                        </span>
+                      )}
+                    </div>
+                    <span className="px-3 py-1 rounded-lg bg-[#0C55C0]/30 border border-[#1054AE] text-[#F2F7FF] text-base font-extrabold whitespace-nowrap">
+                      {p.table_number ? `T${p.table_number} · S${p.seat_number || '-'}` : 'Unassigned'}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           ) : viewMode === 'split' ? (
             /* SPLIT VIEW: TABLES + ALPHABETICAL DIRECTORY */
@@ -415,8 +604,16 @@ export default function SeatingDisplay() {
                 {visibleTables.map((tableNum) => {
                   const players = byTable[tableNum];
                   const isUnassigned = tableNum === 'Unassigned';
+                  const numericTbl = isUnassigned ? null : parseInt(tableNum, 10);
                   return (
-                    <TableCard key={tableNum} tableNum={tableNum} players={players} isUnassigned={isUnassigned} />
+                    <TableCard
+                      key={tableNum}
+                      tableNum={tableNum}
+                      players={players}
+                      isUnassigned={isUnassigned}
+                      isNextToBreak={numericTbl != null && numericTbl === nextToBreakTableNum}
+                      isFeatureTable={numericTbl != null && featureTableSet.has(numericTbl)}
+                    />
                   );
                 })}
               </div>
@@ -425,14 +622,24 @@ export default function SeatingDisplay() {
                   Player Index (A-Z)
                 </h2>
                 <div className="space-y-1.5 overflow-y-auto flex-1 pr-1">
-                  {alphaPlayers.map((p, idx) => (
-                    <div key={p.id || p.entry_id || idx} className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#132A42]/60">
-                      <span className="text-base font-semibold text-white truncate">{getPlayerLabel(p)}</span>
-                      <span className="text-sm font-bold text-[#F2F7FF] whitespace-nowrap">
-                        {p.table_number ? `T${p.table_number}-S${p.seat_number || '-'}` : 'Unassigned'}
-                      </span>
-                    </div>
-                  ))}
+                  {alphaPlayers.map((p, idx) => {
+                    const flightTag = getFlightOriginTag(p);
+                    return (
+                      <div key={p.id || p.entry_id || idx} className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#132240]">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-base font-semibold text-white truncate">{getPlayerLabel(p)}</span>
+                          {flightTag && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#1054AE]/30 border border-[#1054AE] text-[10px] font-extrabold text-[#F2F7FF] flex-shrink-0">
+                              {flightTag}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-sm font-bold text-[#F2F7FF] whitespace-nowrap">
+                          {p.table_number ? `T${p.table_number}-S${p.seat_number || '-'}` : 'Unassigned'}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -445,8 +652,16 @@ export default function SeatingDisplay() {
               {visibleTables.map((tableNum) => {
                 const players = byTable[tableNum];
                 const isUnassigned = tableNum === 'Unassigned';
+                const numericTbl = isUnassigned ? null : parseInt(tableNum, 10);
                 return (
-                  <TableCard key={tableNum} tableNum={tableNum} players={players} isUnassigned={isUnassigned} />
+                  <TableCard
+                    key={tableNum}
+                    tableNum={tableNum}
+                    players={players}
+                    isUnassigned={isUnassigned}
+                    isNextToBreak={numericTbl != null && numericTbl === nextToBreakTableNum}
+                    isFeatureTable={numericTbl != null && featureTableSet.has(numericTbl)}
+                  />
                 );
               })}
             </div>
@@ -463,10 +678,30 @@ export default function SeatingDisplay() {
           showBorder={true}
         />
 
-        {/* Footer */}
-        <div className="cmd-device-band border-t border-[#445E77]/60 px-6 py-2 flex items-center justify-between flex-shrink-0 bg-[#0A1829]">
-          <p className="text-sm text-[#BDD0E2]">Find Your Name Above For Your Table And Seat Assignment</p>
-          <p className="text-[#9FB3C8] text-xs tracking-wider">Powered By Smarter.Poker</p>
+        {/* Footer With Corner Mobile Lookup QR Code */}
+        <div className="cmd-device-band border-t border-[#445E77]/60 px-6 py-2 flex items-center justify-between gap-4 flex-shrink-0 bg-[#0A1829]">
+          <div>
+            <p className="text-sm text-[#BDD0E2]">Find Your Name Above For Your Table And Seat Assignment</p>
+            <p className="text-[#A9BDD1] text-xs tracking-wider">Powered By Smarter.Poker</p>
+          </div>
+          {cornerQrDataUrl && (
+            <div
+              data-testid="seating-mobile-qr"
+              className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl bg-[#0D192E] border border-[#445E77] flex-shrink-0"
+            >
+              <img
+                src={cornerQrDataUrl}
+                alt="Scan For Mobile Seat Lookup"
+                width={56}
+                height={56}
+                className="rounded-md bg-white block flex-shrink-0"
+              />
+              <div className="text-left leading-tight">
+                <p className="text-xs font-extrabold text-[#F2F7FF]">Scan For Mobile</p>
+                <p className="text-[11px] font-semibold text-[#A9BDD1]">Seat Lookup</p>
+              </div>
+            </div>
+          )}
         </div>
       </div>
       </TvDisplayShell>
@@ -474,33 +709,65 @@ export default function SeatingDisplay() {
   );
 }
 
-function TableCard({ tableNum, players, isUnassigned }) {
+function TableCard({ tableNum, players, isUnassigned, isNextToBreak = false, isFeatureTable = false }) {
   return (
     <div
       className={`rounded-xl p-4 border ${
-        isUnassigned ? 'bg-[#1054AE]/10 border-[#1054AE]/40' : 'bg-[#0A1829] border-[#445E77]'
+        isUnassigned
+          ? 'bg-[#1054AE]/10 border-[#1054AE]/40'
+          : isNextToBreak
+            ? 'bg-[#0A1829] border-[#EF4444]'
+            : isFeatureTable
+              ? 'bg-[#0A1829] border-[#1054AE]'
+              : 'bg-[#0A1829] border-[#445E77]'
       }`}
     >
-      <div className="flex items-center justify-between mb-3 pb-2 border-b border-white/10">
-        <h3 className={`text-xl font-extrabold ${isUnassigned ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
-          {isUnassigned ? 'Unassigned' : `Table ${tableNum}`}
-        </h3>
-        <span className="text-sm font-semibold text-[#BDD0E2]">{players.length} Players</span>
+      <div className="flex items-center justify-between gap-2 mb-3 pb-2 border-b border-white/10 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
+          <h3 className="text-xl font-extrabold text-[#F2F7FF]">
+            {isUnassigned ? 'Unassigned' : `Table ${tableNum}`}
+          </h3>
+          {isNextToBreak && (
+            <span
+              data-testid={`seating-next-to-break-${tableNum}`}
+              className="px-2 py-0.5 rounded-full bg-[#EF4444]/20 border border-[#EF4444] text-[#F2F7FF] text-[11px] font-extrabold uppercase tracking-wider"
+            >
+              Next To Break
+            </span>
+          )}
+          {isFeatureTable && (
+            <span
+              data-testid={`seating-feature-table-${tableNum}`}
+              className="px-2 py-0.5 rounded-full bg-[#1054AE]/30 border border-[#1054AE] text-[#F2F7FF] text-[11px] font-extrabold uppercase tracking-wider"
+            >
+              Feature Table
+            </span>
+          )}
+        </div>
+        <span className="text-sm font-semibold text-[#A9BDD1]">{players.length} Players</span>
       </div>
       <div className="space-y-1.5">
-        {players.map((p, idx) => (
-          <div key={p.id || p.entry_id || idx} className="flex items-center gap-3 px-3 py-1.5 rounded-lg bg-[#132A42]/60">
-            <span className="text-sm font-bold text-[#F2F7FF] w-7 text-right">S{p.seat_number || '-'}</span>
-            <span className="text-base font-semibold text-white flex-1 truncate">
-              {getPlayerLabel(p)}
-            </span>
-            {Number(p.current_chips) > 0 && (
-              <span className="text-sm font-bold text-[#F2F7FF] tabular-nums">
-                {Number(p.current_chips).toLocaleString()}
+        {players.map((p, idx) => {
+          const flightTag = getFlightOriginTag(p);
+          return (
+            <div key={p.id || p.entry_id || idx} className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-[#132240]">
+              <span className="text-sm font-bold text-[#F2F7FF] w-7 text-right">S{p.seat_number || '-'}</span>
+              <span className="text-base font-semibold text-white flex-1 truncate">
+                {getPlayerLabel(p)}
               </span>
-            )}
-          </div>
-        ))}
+              {flightTag && (
+                <span className="px-1.5 py-0.5 rounded bg-[#1054AE]/30 border border-[#1054AE] text-[10px] font-extrabold text-[#F2F7FF] flex-shrink-0">
+                  {flightTag}
+                </span>
+              )}
+              {Number(p.current_chips) > 0 && (
+                <span className="text-sm font-bold text-[#F2F7FF] tabular-nums">
+                  {Number(p.current_chips).toLocaleString()}
+                </span>
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );

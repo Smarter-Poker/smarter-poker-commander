@@ -1736,3 +1736,23 @@ export const STARTER_ROOM_PACKS = [
     ],
   },
 ];
+
+export {
+  calculateSatellitePayouts,
+  detectMilestoneQualifiers,
+  reconcileMultiFlightBags,
+  resolveSimultaneousBubbleBusts,
+  summarizeMysteryBountyVault,
+  computeFinancialProForma,
+  evaluateFinalTableStructureAdjustment,
+  computeLiveLateRegMetrics,
+  estimateTournamentFinishTime,
+  computeColorUpRaceOff,
+  calculateDynamicPoyPoints,
+  parseImportedBlindStructure,
+  buildKeepApartAvoidancePlan,
+  evaluateFloorCageExceptions,
+  buildAccountingGlJournalCsv,
+  PRESET_FLOOR_ANNOUNCEMENTS,
+} from './tournamentOperationsWave3.js';
+

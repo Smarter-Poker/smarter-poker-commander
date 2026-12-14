@@ -38,10 +38,12 @@ const VALID_ACTIONS = new Set([
   'table_reset',
   'next_hand',
   'advance',
-  'reset_round'
+  'reset_round',
+  'record_h4h_bust',
+  'clear_h4h_busts'
 ]);
 
-const TABLE_SCOPED_ACTIONS = new Set(['table_complete', 'table_in_progress', 'table_reset']);
+const TABLE_SCOPED_ACTIONS = new Set(['table_complete', 'table_in_progress', 'table_reset', 'record_h4h_bust']);
 const TABLE_H4H_ROLES = new Set(['owner', 'manager', 'admin', 'dualrate', 'floor', 'dealer']);
 
 /**
@@ -163,6 +165,7 @@ function buildResponseData(h4hState, activeTables) {
     completed_count: progress.completed_count,
     total_tables: progress.total_tables,
     all_tables_complete: progress.all_tables_complete,
+    simultaneous_busts: isActive && Array.isArray(h4hState?.simultaneous_busts) ? h4hState.simultaneous_busts : [],
     started_at: h4hState?.started_at || null,
     updated_at: h4hState?.updated_at || null
   };
@@ -263,6 +266,7 @@ export default async function handler(req, res) {
           active: currentActive,
           round_number: currentActive ? Math.max(1, Number(existingH4H.round_number) || 1) : 0,
           completed_tables: currentActive && Array.isArray(existingH4H.completed_tables) ? existingH4H.completed_tables : [],
+          simultaneous_busts: currentActive && Array.isArray(existingH4H.simultaneous_busts) ? existingH4H.simultaneous_busts : [],
           started_at: existingH4H.started_at || clockState.hand_for_hand_started_at || null,
           updated_at: existingH4H.updated_at || clockState.hand_for_hand_started_at || null
         };
@@ -285,6 +289,7 @@ export default async function handler(req, res) {
       const nowIso = new Date().toISOString();
       let nextH4HState;
       let updatedClockState = { ...clockState };
+      let nextCurrentMessage = null;
       let shouldAudit = false;
       let actionTableNum = null;
 
@@ -294,6 +299,7 @@ export default async function handler(req, res) {
           round_number: 1,
           completed_tables: [],
           active_tables: activeTables,
+          simultaneous_busts: [],
           started_at: nowIso,
           updated_at: nowIso
         };
@@ -309,6 +315,7 @@ export default async function handler(req, res) {
           round_number: 0,
           completed_tables: [],
           active_tables: activeTables,
+          simultaneous_busts: [],
           started_at: null,
           updated_at: nowIso
         };
@@ -316,6 +323,71 @@ export default async function handler(req, res) {
           ...clockState,
           hand_for_hand: false,
           hand_for_hand_started_at: null
+        };
+        shouldAudit = true;
+      } else if (action === 'record_h4h_bust') {
+        if (!currentActive) {
+          return res.status(409).json({
+            success: false,
+            error: { code: 'H4H_NOT_ACTIVE', message: 'Hand-For-Hand Is Not Active' },
+          });
+        }
+        const bustEntryId = body.entry_id ? String(body.entry_id).trim() : null;
+        const bustPlayerName = typeof body.player_name === 'string' ? body.player_name.trim().slice(0, 120) : '';
+        if (!bustEntryId && !bustPlayerName) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'entry_id Or player_name Is Required To Record An H4H Bust' },
+          });
+        }
+        const rawTable = body.table_number !== undefined && body.table_number !== null && body.table_number !== ''
+          ? body.table_number
+          : (caller.access === 'device' ? caller.tableNumber : null);
+        const tableNum = rawTable !== null ? Number(rawTable) : null;
+        if (caller.access === 'device') {
+          if (!Number.isInteger(tableNum) || tableNum <= 0) {
+            return res.status(400).json({
+              success: false,
+              error: { code: 'VALIDATION_ERROR', message: 'Valid Positive Table Number Required' },
+            });
+          }
+          if (denyWrongDeviceTable(res, caller, tableNum)) return;
+        }
+        actionTableNum = Number.isInteger(tableNum) && tableNum > 0 ? tableNum : null;
+
+        const prevBusts = Array.isArray(existingH4H.simultaneous_busts) ? existingH4H.simultaneous_busts : [];
+        const filteredPrev = bustEntryId
+          ? prevBusts.filter((b) => String(b?.entry_id || '') !== bustEntryId)
+          : prevBusts;
+        const bustRecord = {
+          entry_id: bustEntryId,
+          player_name: bustPlayerName || 'Player',
+          table_number: actionTableNum,
+          seat_number: Number.isInteger(Number(body.seat_number)) && Number(body.seat_number) > 0
+            ? Number(body.seat_number)
+            : null,
+          pre_hand_chips: Math.max(0, Math.round(Number(body.pre_hand_chips ?? body.starting_chips ?? 0) || 0)),
+          recorded_at: nowIso,
+        };
+        nextH4HState = {
+          active: true,
+          round_number: Math.max(1, Number(existingH4H.round_number) || 1),
+          completed_tables: Array.isArray(existingH4H.completed_tables) ? existingH4H.completed_tables : [],
+          active_tables: activeTables,
+          simultaneous_busts: [...filteredPrev, bustRecord].slice(-50),
+          started_at: existingH4H.started_at || clockState.hand_for_hand_started_at || nowIso,
+          updated_at: nowIso
+        };
+        shouldAudit = true;
+      } else if (action === 'clear_h4h_busts') {
+        nextH4HState = {
+          active: currentActive,
+          round_number: currentActive ? Math.max(1, Number(existingH4H.round_number) || 1) : 0,
+          completed_tables: currentActive && Array.isArray(existingH4H.completed_tables) ? existingH4H.completed_tables : [],
+          active_tables: activeTables,
+          simultaneous_busts: [],
+          started_at: existingH4H.started_at || clockState.hand_for_hand_started_at || null,
+          updated_at: nowIso
         };
         shouldAudit = true;
       } else if (action === 'table_complete' || action === 'table_in_progress' || action === 'table_reset') {
@@ -382,6 +454,7 @@ export default async function handler(req, res) {
           round_number: Math.max(1, Number(existingH4H.round_number) || 1),
           completed_tables: progressPreview.completed_tables,
           active_tables: progressPreview.active_tables,
+          simultaneous_busts: Array.isArray(existingH4H.simultaneous_busts) ? existingH4H.simultaneous_busts : [],
           started_at: existingH4H.started_at || clockState.hand_for_hand_started_at || nowIso,
           updated_at: nowIso
         };
@@ -393,13 +466,29 @@ export default async function handler(req, res) {
           round_number: currentRound + 1,
           completed_tables: [],
           active_tables: activeTables,
+          simultaneous_busts: [],
           started_at: existingH4H.started_at || clockState.hand_for_hand_started_at || nowIso,
           updated_at: nowIso
         };
+        if (action === 'next_hand' && body.broadcast_message !== false) {
+          const msgText = (typeof body.message === 'string' && body.message.trim())
+            ? body.message.trim().slice(0, 300)
+            : 'All tables complete — dealers, deal the next hand!';
+          nextCurrentMessage = {
+            id: `h4h_next_${Date.now()}`,
+            type: 'announcement',
+            text: msgText,
+            message: msgText,
+            updated_at: nowIso,
+            created_at: nowIso,
+            expires_at: new Date(Date.now() + 60 * 1000).toISOString(),
+          };
+        }
         updatedClockState = {
           ...clockState,
           hand_for_hand: true,
-          hand_for_hand_started_at: nextH4HState.started_at
+          hand_for_hand_started_at: nextH4HState.started_at,
+          ...(nextCurrentMessage ? { current_message: nextCurrentMessage } : {})
         };
         shouldAudit = true;
       }
@@ -407,7 +496,8 @@ export default async function handler(req, res) {
       const nextSettings = {
         ...settings,
         clock_state: updatedClockState,
-        hand_for_hand_state: nextH4HState
+        hand_for_hand_state: nextH4HState,
+        ...(nextCurrentMessage ? { current_message: nextCurrentMessage } : {})
       };
 
       const { error: uErr } = await supabase
