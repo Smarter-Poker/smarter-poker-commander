@@ -171,7 +171,8 @@ beforeEach(() => {
       {
         id: MEMBER_LINKED, venue_id: VENUE_A, user_id: USER_ALICE, member_number: 'ACH-00001',
         first_name: 'Alice', last_name: 'Aces', phone: '5125550101', email: 'alice@example.com',
-        membership_tier: 'monthly', membership_status: 'active', comp_balance: 45.5,
+        membership_tier: 'monthly', membership_status: 'active', membership_active: true,
+        membership_expires: new Date(Date.now() + 30 * 86400_000).toISOString(), comp_balance: 45.5,
         comp_lifetime_earned: 120, comp_lifetime_redeemed: 74.5, time_balance_minutes: 120,
         total_visits: 14, total_hours_played: 42.5, notes: null,
       },

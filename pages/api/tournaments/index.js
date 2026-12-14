@@ -17,11 +17,8 @@ import { logAction } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { structureRejection, normalizeStructure } from '../../../src/lib/commander/structureValidation';
-import {
-  computePayoutPreset,
-  normalizeShotClockConfig,
-  buildShotClockSettingsPatch
-} from '../../../src/lib/commander/tournamentAnalytics';
+import { computePayoutPreset } from '../../../src/lib/commander/tournamentAnalytics';
+import { tournamentShotClockSettingsPatch } from '../../../src/lib/commander/tournamentShotClock';
 // One copy of the payload shape rules. This file and its twin each carried a
 // byte-identical private version, imported by nothing and free to drift - so a
 // rule tightened on create would simply not apply on update.
@@ -415,15 +412,8 @@ async function createTournament(req, res, staff) {
       ? Math.max(resolvedCurrentDay, Number(total_days) || 2)
       : Math.max(1, Number(total_days) || 1);
 
-    const baseSettings = (settings && typeof settings === 'object' && !Array.isArray(settings)) ? { ...settings } : {};
-    if (
-      baseSettings.shot_clock !== undefined
-      || baseSettings.shot_clock_enabled !== undefined
-      || baseSettings.shot_clock_seconds !== undefined
-      || baseSettings.shot_clock_time_banks !== undefined
-    ) {
-      Object.assign(baseSettings, buildShotClockSettingsPatch(normalizeShotClockConfig(baseSettings)));
-    }
+    const baseSettings = tournamentShotClockSettingsPatch({},
+      (settings && typeof settings === 'object' && !Array.isArray(settings)) ? settings : {});
     if (bag_and_tag_level !== undefined && bag_and_tag_level !== null && bag_and_tag_level !== '') {
       const parsedBagLevel = Number(bag_and_tag_level);
       if (Number.isFinite(parsedBagLevel) && parsedBagLevel > 0) {

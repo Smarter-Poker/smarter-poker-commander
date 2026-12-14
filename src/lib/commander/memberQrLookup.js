@@ -492,7 +492,7 @@ export async function lookupVenueMemberByScan(
  * [SELF_EXCLUSION:...] note tag, and commander_self_exclusions rows on member.id
  * or linked member.user_id). Returns 503 if exclusions cannot be read.
  */
-export async function checkMemberScanEligibility(supabase, { member, venueId }) {
+export async function checkMemberScanEligibility(supabase, { member, venueId, membershipRequired = true }) {
   if (!member) {
     return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Member Not Found' };
   }
@@ -592,7 +592,7 @@ export async function checkMemberScanEligibility(supabase, { member, venueId }) 
     };
   }
 
-  if (isPendingKioskMembership(member)) {
+  if (membershipRequired && isPendingKioskMembership(member)) {
     return {
       ok: false,
       status: 403,

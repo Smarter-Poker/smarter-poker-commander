@@ -142,6 +142,8 @@ describe('F3.10: comparisons that failed open on a row with no room', () => {
     });
   }
   it('dealer/sessions/[id]/add-time still works in the caller own room', async () => {
+    db.on('commander_table_sessions', byId({ ...TABLE_SESSIONS, 'ts-a': { ...TABLE_SESSIONS['ts-a'], member_id: 'member-a' } }));
+    db.on('commander_members', () => ({ data: { id: 'member-a', venue_id: ROOM_A, membership_status: 'active', membership_tier: 'standard' }, error: null }));
     const res = await run(addTime, { query: { id: 'ts-a' }, body: { minutes: 30 }, headers: header(CASHIER_A) });
     expect(res.statusCode).toBe(200);
   });

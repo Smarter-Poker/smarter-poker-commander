@@ -30,6 +30,7 @@ import { apiData, asArray, asObject, readJson } from '../../../../src/lib/comman
 import useVenueTimeZone from '../../../../src/hooks/useVenueTimeZone';
 import { tournamentStartLabel } from '../../../../src/lib/commander/tournamentSchedule';
 import { SatinPanel, SatinButton } from '../../../../src/components/commander/shared/Satin';
+import { tournamentShotClockEnableLocked } from '../../../../src/lib/commander/tournamentShotClock';
 import {
   normalizeShotClockConfig,
   buildShotClockSettingsPatch,
@@ -403,6 +404,7 @@ export default function TournamentSettings() {
   const [shotClockEnabled, setShotClockEnabled] = useState(false);
   const [shotClockSeconds, setShotClockSeconds] = useState(30);
   const [shotClockTimeBanks, setShotClockTimeBanks] = useState(6);
+  const [shotClockTimeBankSeconds, setShotClockTimeBankSeconds] = useState(30);
   const [tableMax, setTableMax] = useState(9);
   const [currency, setCurrency] = useState('USD');
   const [payoutPreset, setPayoutPreset] = useState('flat_club_daily');
@@ -541,6 +543,7 @@ export default function TournamentSettings() {
       setShotClockEnabled(normSc.enabled);
       setShotClockSeconds(normSc.seconds);
       setShotClockTimeBanks(normSc.time_bank_chips);
+      setShotClockTimeBankSeconds(normSc.time_bank_seconds);
       const hydratedTableMax = Number(blob.table_max) || 9;
       setTableMax(hydratedTableMax);
       setCurrency(blob.currency || 'USD');
@@ -750,6 +753,7 @@ export default function TournamentSettings() {
       enabled: shotClockEnabled,
       seconds: shotClockSeconds,
       time_bank_chips: shotClockTimeBanks,
+      time_bank_seconds: shotClockTimeBankSeconds,
     }));
 
     const safeTableMax = Math.max(6, Math.min(10, parseInt(tableMax, 10) || 9));
@@ -984,6 +988,7 @@ export default function TournamentSettings() {
     setShotClockEnabled(tplSc.enabled);
     setShotClockSeconds(tplSc.seconds);
     setShotClockTimeBanks(tplSc.time_bank_chips);
+    setShotClockTimeBankSeconds(tplSc.time_bank_seconds);
 
     const nextTableMax = Number(tpl.table_max ?? tplSettings.table_max ?? 9) || 9;
     setTableMax(nextTableMax);
@@ -1151,6 +1156,7 @@ export default function TournamentSettings() {
   const levelCount = levels.filter(l => !l.is_break).length;
   const breakCount = levels.filter(l => l.is_break).length;
   const hasPaidEntries = (tournament?.current_entries || 0) > 0;
+  const shotClockEnableLocked = tournamentShotClockEnableLocked(tournament);
   const backHref = id ? `/commander/td/${id}` : '/commander/tournaments';
 
   if (loading) {
@@ -1698,10 +1704,12 @@ export default function TournamentSettings() {
                     <div className="flex items-center justify-between gap-2">
                       <div>
                         <span className="text-sm font-medium text-white block">Table-Tablet Shot Clock</span>
-                        <span className="text-xs text-[#9FB3C8]">Per-Hand Decision Timer On Table Tablets (Not Wall TVs)</span>
+                        <span className="text-xs text-[#9FB3C8]">{shotClockEnableLocked ? 'Shot Clock Must Be Enabled Before The Tournament Starts' : 'Per-Hand Decision Timer On Table Tablets'}</span>
                       </div>
                       <SatinButton variant={shotClockEnabled ? 'primary' : 'secondary'} type="button" onClick={() => setShotClockEnabled(!shotClockEnabled)}
                         aria-label="Toggle Table-Tablet Shot Clock"
+                        pressed={shotClockEnabled}
+                        disabled={shotClockEnableLocked}
                         className="w-12 h-6 rounded-full transition-colors flex-shrink-0">
                         <div className={`w-5 h-5 rounded-full bg-white transition-transform ${shotClockEnabled ? 'translate-x-6' : 'translate-x-0.5'}`} />
                       </SatinButton>
@@ -1715,7 +1723,7 @@ export default function TournamentSettings() {
                             onChange={(e) => setShotClockSeconds(parseInt(e.target.value, 10) || 30)}
                             className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-white"
                           >
-                            {[15, 20, 30, 45, 60].map((s) => (
+                            {[...new Set([10, 15, 20, 30, 45, 60, 90, 120, shotClockSeconds])].sort((a, b) => a - b).map((s) => (
                               <option key={s} value={s}>{s} Seconds</option>
                             ))}
                           </select>
@@ -1730,6 +1738,19 @@ export default function TournamentSettings() {
                             onChange={(e) => setShotClockTimeBanks(Math.max(0, Math.min(20, parseInt(e.target.value, 10) || 0)))}
                             className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-white text-center"
                           />
+                        </div>
+                        <div className="col-span-2">
+                          <label className="text-[11px] text-[#9FB3C8] block mb-1" htmlFor="shot-clock-time-bank-seconds">Seconds Per Time Bank</label>
+                          <select
+                            id="shot-clock-time-bank-seconds"
+                            value={shotClockTimeBankSeconds}
+                            onChange={(e) => setShotClockTimeBankSeconds(Number(e.target.value))}
+                            className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-white"
+                          >
+                            {[...new Set([10, 15, 20, 30, 45, 60, 90, 120, shotClockTimeBankSeconds])].sort((a, b) => a - b).map((s) => (
+                              <option key={s} value={s}>{s} Seconds</option>
+                            ))}
+                          </select>
                         </div>
                       </div>
                     )}

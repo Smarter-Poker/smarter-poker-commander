@@ -1,4 +1,5 @@
 import { test, expect, type BrowserContext, type Page, type Route } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
 
 // Table Tablets Wave 4 Closed-Loop Workflows & Two-Device Concurrency E2E Suite (2026-12-13)
 //
@@ -61,6 +62,11 @@ type MockCashSeat = {
   time_balance_minutes: number;
   membership_status: string;
   membership_tier: string;
+  membership_required: boolean;
+  membership_valid: boolean;
+  membership_check_status: 'checked';
+  time_required: boolean;
+  has_time_clock: boolean;
   is_tournament_player: false;
 };
 
@@ -145,7 +151,11 @@ async function attachWave4Context(
   context: BrowserContext,
   baseURL: string | undefined,
   state: Wave4RoomState,
-  opts: { tableNumber?: number; role?: string } = {},
+  opts: {
+    tableNumber?: number; role?: string; tableTheme?: string;
+    shotClockEnabled?: boolean; fleetShotClockActive?: boolean; shotClockSeconds?: number;
+    tournamentName?: string; buyinAmount?: number; buyinFee?: number;
+  } = {},
 ) {
   const origin = new URL(baseURL!).origin;
   if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin)) {
@@ -153,20 +163,38 @@ async function attachWave4Context(
   }
 
   const now = new Date().toISOString();
+  const shotClock = {
+    enabled: opts.shotClockEnabled === true,
+    seconds: opts.shotClockSeconds ?? 30,
+    time_bank_chips: 0,
+    time_bank_seconds: 30,
+    device_target: 'table_tablet',
+  };
+  const tabletOps = {
+    default_tablet_language: 'en', idle_tablet_dim_minutes: 15,
+    allow_freeroll_tablet_walkup_reg: false, auto_print_seat_ticket: false, unverified_alert_minutes: 10,
+    ...(opts.tableTheme ? { table_theme: opts.tableTheme } : {}),
+  };
   const tournament = {
     id: TOURNAMENT_ID,
     venue_id: VENUE,
-    name: 'Wave 4 Championship',
+    name: opts.tournamentName ?? 'Wave 4 Championship',
     status: 'running',
-    buyin_amount: 150,
-    buyin_fee: 30,
+    buyin_amount: opts.buyinAmount ?? 150,
+    buyin_fee: opts.buyinFee ?? 30,
     starting_chips: 25000,
     current_level: 1,
     blind_structure: [
       { level: 1, small_blind: 100, big_blind: 200, ante: 200, duration: 20 },
       { level: 2, small_blind: 200, big_blind: 400, ante: 400, duration: 20 },
     ],
-    settings: { clock_preset_id: 'navy' },
+    shot_clock: shotClock,
+    settings: {
+      clock_preset_id: 'navy', shot_clock: shotClock,
+      shot_clock_enabled: shotClock.enabled, shot_clock_seconds: shotClock.seconds,
+      shot_clock_time_banks: shotClock.time_bank_chips, shot_clock_time_bank_seconds: shotClock.time_bank_seconds,
+      fleet_shot_clock_active: opts.fleetShotClockActive === true,
+    },
   };
 
   await context.routeWebSocket((url) => !url.pathname.startsWith('/_next/'), (ws) => ws.close());
@@ -441,6 +469,11 @@ async function attachWave4Context(
         time_balance_minutes: 120,
         membership_status: 'active',
         membership_tier: 'gold',
+        membership_required: true,
+        membership_valid: true,
+        membership_check_status: 'checked',
+        time_required: true,
+        has_time_clock: true,
         is_tournament_player: false,
       };
       state.t2Players.push(cashPlayer);
@@ -568,6 +601,7 @@ async function attachWave4Context(
         return ok({
           venue_name: 'Commander Wave 4 Club',
           venue_type: 'texas',
+          table_policy: { membership_required: true, cash_time_billing_required: true },
           access: 'device',
           paired: true,
           table: {
@@ -611,13 +645,7 @@ async function attachWave4Context(
           runner_requests: [],
           incoming_holds: [],
           next_tournament: null,
-          tablet_ops: {
-            default_tablet_language: 'en',
-            idle_tablet_dim_minutes: 15,
-            allow_freeroll_tablet_walkup_reg: false,
-            auto_print_seat_ticket: false,
-            unverified_alert_minutes: 10,
-          },
+          tablet_ops: tabletOps,
           ping_requested_at: null,
           active_directives: [],
         });
@@ -627,6 +655,7 @@ async function attachWave4Context(
       return ok({
         venue_name: 'Commander Wave 4 Club',
         venue_type: 'texas',
+        table_policy: { membership_required: false, cash_time_billing_required: false },
         access: 'device',
         paired: true,
         table: {
@@ -655,13 +684,7 @@ async function attachWave4Context(
         runner_requests: tNum === 4 ? state.t4RunnerRequests : [],
         incoming_holds: [],
         next_tournament: null,
-        tablet_ops: {
-          default_tablet_language: 'en',
-          idle_tablet_dim_minutes: 15,
-          allow_freeroll_tablet_walkup_reg: false,
-          auto_print_seat_ticket: false,
-          unverified_alert_minutes: 10,
-        },
+        tablet_ops: tabletOps,
         ping_requested_at: null,
         active_directives: [],
       });
@@ -790,7 +813,11 @@ async function attachWave4Context(
     }
     if (method === 'GET' && path === '/floor/directives') return ok({ active: [], recent: [] });
     if (method === 'GET' && path === '/player/table-concierge') return ok({ requests: [], pending_count: 0 });
-    if (method === 'GET' && path === '/settings') return ok({ venue_id: VENUE, security_gate_enabled: false, venue_profile: { id: VENUE, name: 'Commander Wave 4 Club' } });
+    if (method === 'GET' && path === '/settings') return ok({
+      venue_id: VENUE, security_gate_enabled: false,
+      venue_profile: { id: VENUE, name: 'Commander Wave 4 Club', venue_type: 'texas' },
+      desk_customization: { tablet_ops: tabletOps },
+    });
     return ok({});
   });
 }
@@ -1226,7 +1253,7 @@ test.describe('Table Tablets Wave 4 Workflows & Two-Device Concurrency', () => {
   });
 });
 
-test('dealer dispatch requires a real receipt and keeps Brush separate from table changes', async ({ context, baseURL, page }) => {
+test('dealer dispatch requires a real receipt and keeps Chip Runner separate from table changes', async ({ context, baseURL, page }) => {
   const state = createWave4RoomState();
   await attachWave4Context(context, baseURL, state, { tableNumber: 2 });
   const requests: string[] = [];
@@ -1246,10 +1273,273 @@ test('dealer dispatch requires a real receipt and keeps Brush separate from tabl
   await expect(page.getByText(/Floor Assistance Request Failed/i)).toBeVisible();
   await floor.click();
   await expect(page.getByText('Floor Assistance · Pending').first()).toBeVisible();
-  await page.getByRole('button', { name: 'Brush', exact: true }).click();
-  await expect(page.getByText('Brush · Pending').first()).toBeVisible();
-  expect(requests).toEqual(['floor_assistance', 'floor_assistance', 'brush']);
+  await expect(page.getByRole('button', { name: 'Brush', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Dealer Break', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Chip Runner', exact: true }).click();
+  await expect(page.getByText('Chip Runner · Pending').first()).toBeVisible();
+  expect(requests).toEqual(['floor_assistance', 'floor_assistance', 'chip_fill']);
   expect(keys[0]).toBeTruthy();
   expect(keys[0]).toBe(keys[1]);
   expect(keys[1]).not.toBe(keys[2]);
+  await page.goto('/commander/dealer/4');
+  await expect(page.getByRole('button', { name: 'Chip Runner', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Brush', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Dealer Break', exact: true })).toHaveCount(0);
+});
+
+for (const mode of ['tournament', 'cash'] as const) {
+  test(`premium ${mode} fullscreen defaults to cobalt, fits the tablet, and opens a full-card hold menu`, async ({ context, baseURL, page }, testInfo) => {
+    await page.setViewportSize({ width: 1280, height: 832 });
+    // Hold wall time steady for the cash badge while timers, hydration and
+    // the real entrance animation continue normally.
+    if (mode === 'cash') await page.clock.setFixedTime(Date.now());
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const state = createWave4RoomState();
+    const names = ['Hugh Jennings', 'Onyx Ashcroft', 'Florencia Alvarado', 'Rune Deveraux', 'North Blackwood', 'Grove Grimaldi', 'Roderick Fairview'];
+    state.t4Players = names.map((player_name, index) => makeTournamentSeat({
+      entry_id: `55555555-5555-4555-8555-5555555555${String(index + 1).padStart(2, '0')}`,
+      player_name, seat_number: index + 1, verified: true, current_chips: 25000 + index * 1500,
+    }));
+    state.t2Players = names.map((player_name, index) => ({
+      id: `premium-cash-${index}`, session_id: `premium-cash-${index}`, member_id: `premium-member-${index}`,
+      player_name, seat_number: index + 1, table_number: 2, status: 'active', session_status: 'active',
+      time_remaining: index === 6 ? 10 : 7200, time_balance_minutes: index === 6 ? 10 / 60 : 120,
+      membership_status: 'active', membership_tier: 'gold',
+      membership_required: true, membership_valid: true, membership_check_status: 'checked',
+      time_required: true, has_time_clock: true, is_tournament_player: false,
+    }));
+    await attachWave4Context(context, baseURL, state, {
+      tableNumber: mode === 'cash' ? 2 : 4, tournamentName: 'Nightly Bounty', buyinAmount: 360, buyinFee: 40,
+      // No saved theme: this exercises the default used by existing/new accounts.
+    });
+    await page.goto('/commander/table-tablets');
+    // The miniature card opens its actual fullscreen table. The same player
+    // name appears at both cash and tournament tables, so use the table number.
+    const tableNumber = mode === 'cash' ? 2 : 4;
+    const card = page.locator(`[data-testid="table-card-telemetry-${tableNumber}"]`).locator('..');
+    await expect(card).toBeVisible({ timeout: 25_000 });
+    await card.click();
+    const fullscreen = page.locator('.tt-fullscreen');
+    await expect(fullscreen).toBeVisible();
+    // Geometry is measured after the real fullscreen entrance finishes.
+    // Sampling its 200ms scale animation can report a smaller transient box.
+    await expect(fullscreen).toHaveCSS('transform', 'none');
+    await expect(fullscreen).toHaveAttribute('data-tablet-theme', 'cobalt-edge');
+    await expect(fullscreen.getByRole('button', { name: 'Brush', exact: true })).toHaveCount(0);
+    await expect(fullscreen.getByRole('button', { name: 'Dealer Break', exact: true })).toHaveCount(0);
+    await expect(fullscreen.getByRole('button', { name: 'Chip Runner', exact: true })).toBeVisible();
+    await expect(fullscreen.getByRole('button', { name: 'Call Clock', exact: true })).toBeVisible();
+    if (mode === 'tournament') {
+      await expect(fullscreen.locator('.tt-felt-event')).toHaveText('$400 Nightly Bounty');
+      await expect(fullscreen.locator('.tt-felt-venue')).toContainText('Commander Wave 4 Club');
+      await expect(fullscreen.locator('.tt-felt-identity')).not.toContainText('TOURNAMENT');
+    } else {
+      await expect(fullscreen.locator('[data-seat="1"]')).toContainText(/1:59:|2:00:/);
+      const urgentCashTime = fullscreen.locator('[data-seat="7"] .tt-cash-time');
+      await expect(urgentCashTime).toHaveText('0:10');
+      await expect(urgentCashTime).toHaveAttribute('data-urgent', 'true');
+      expect(await urgentCashTime.evaluate(element => getComputedStyle(element).animationName)).toContain('tt-clock-warning');
+      await expect(fullscreen.locator('[data-seat="1"] .tt-cash-time')).toHaveAttribute('data-urgent', 'false');
+    }
+    await expect(fullscreen.locator('[data-seat]')).toHaveCount(9);
+
+    const geometry = await fullscreen.evaluate(root => {
+      const bounds = (element: Element) => {
+        const r = element.getBoundingClientRect();
+        return { x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom };
+      };
+      return {
+        screen: bounds(root), header: bounds(root.querySelector('.tt-header')!), tray: bounds(root.querySelector('.tt-tray')!),
+        seats: [...root.querySelectorAll('[data-seat]')].map(element => ({ seat: element.getAttribute('data-seat'), ...bounds(element) })),
+        buttons: [...root.querySelectorAll('.tt-tray button')].map(element => ({ name: element.textContent, ...bounds(element) })),
+        scrollWidth: root.scrollWidth,
+      };
+    });
+    const geometryPath = testInfo.outputPath(`${mode}-tablet-geometry.json`);
+    await writeFile(geometryPath, JSON.stringify(geometry, null, 2));
+    await testInfo.attach(`${mode}-tablet-geometry`, { path: geometryPath, contentType: 'application/json' });
+    expect(geometry.screen.width).toBe(1280);
+    expect(geometry.screen.height).toBe(832);
+    expect(geometry.scrollWidth).toBeLessThanOrEqual(1280);
+    for (const seat of geometry.seats) {
+      expect(seat.x, `Seat ${seat.seat} left edge`).toBeGreaterThanOrEqual(0);
+      expect(seat.right, `Seat ${seat.seat} right edge`).toBeLessThanOrEqual(1280);
+      expect(seat.y, `Seat ${seat.seat} clears header`).toBeGreaterThanOrEqual(geometry.header.bottom - 1);
+      expect(seat.bottom, `Seat ${seat.seat} clears dock`).toBeLessThanOrEqual(geometry.tray.y + 1);
+      expect(seat.width).toBeGreaterThanOrEqual(44);
+      expect(seat.height).toBeGreaterThanOrEqual(44);
+    }
+    for (let i = 0; i < geometry.seats.length; i += 1) {
+      for (const other of geometry.seats.slice(i + 1)) {
+        const seat = geometry.seats[i];
+        const overlapWidth = Math.min(seat.right, other.right) - Math.max(seat.x, other.x);
+        const overlapHeight = Math.min(seat.bottom, other.bottom) - Math.max(seat.y, other.y);
+        expect(overlapWidth > 1 && overlapHeight > 1, `Seats ${seat.seat} and ${other.seat} overlap`).toBe(false);
+      }
+    }
+    for (const button of geometry.buttons) {
+      expect(button.width, `${button.name} touch width`).toBeGreaterThanOrEqual(44);
+      expect(button.height, `${button.name} touch height`).toBeGreaterThanOrEqual(44);
+      expect(button.bottom).toBeLessThanOrEqual(832);
+    }
+    const screenshotPath = testInfo.outputPath(`${mode}-cobalt-fullscreen.png`);
+    await page.screenshot({ path: screenshotPath, animations: 'disabled' });
+    await testInfo.attach(`${mode}-cobalt-fullscreen`, { path: screenshotPath, contentType: 'image/png' });
+
+    const occupied = fullscreen.getByRole('button', { name: 'Seat 1 Hugh Jennings, Hold For Player Menu', exact: true });
+    const seatBounds = await occupied.boundingBox();
+    expect(seatBounds).not.toBeNull();
+    // Hold the card's right padding, away from the portrait. Assert the menu
+    // opens BEFORE pointerup, so a regular click cannot satisfy this test.
+    await page.mouse.move(seatBounds!.x + seatBounds!.width - 8, seatBounds!.y + seatBounds!.height / 2);
+    await page.mouse.down();
+    try {
+      await expect(page.getByRole('button', { name: 'Close Player Action Menu', exact: true })).toBeVisible({ timeout: 3_000 });
+    } finally {
+      await page.mouse.up();
+    }
+    await expect(page.getByRole('button', { name: 'Close Player Action Menu', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Move To Another Table', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: mode === 'cash' ? 'Remove Player' : 'Bust Player', exact: true })).toBeVisible();
+    if (mode === 'tournament') await expect(page.getByRole('button', { name: 'Update Chip Count', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'Close Player Action Menu', exact: true })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('dealer shot clock stays hidden for an opted-out event even with a stale fleet activation', async ({ context, baseURL, page }) => {
+  const state = createWave4RoomState();
+  state.t4Players = [makeTournamentSeat({ entry_id: ENTRY_1, player_name: 'Hugh Jennings', seat_number: 1, verified: true })];
+  await attachWave4Context(context, baseURL, state, { tableNumber: 4, shotClockEnabled: false, fleetShotClockActive: true });
+  await page.goto('/commander/dealer/4');
+  await expect(page.getByText(/Hugh Jennings/).first()).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByTestId('dealer-shot-clock-btn')).toHaveCount(0);
+  await expect(page.locator('[data-satin-dialog="dealer-shot-clock"]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Brush', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Dealer Break', exact: true })).toHaveCount(0);
+});
+
+test('dealer shot clock flashes at ten seconds, pauses and resumes, and holds zero until Next Player', async ({ context, baseURL, page }, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 832 });
+  const state = createWave4RoomState();
+  state.t4Players = [makeTournamentSeat({ entry_id: ENTRY_1, player_name: 'Hugh Jennings', seat_number: 1, verified: true })];
+  await attachWave4Context(context, baseURL, state, { tableNumber: 4, shotClockEnabled: true, shotClockSeconds: 30 });
+  await page.clock.install();
+  await page.goto('/commander/dealer/4');
+  const start = page.getByTestId('dealer-shot-clock-btn');
+  await expect(start).toBeVisible({ timeout: 25_000 });
+  const currentTime = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(new Date(currentTime + 1_000));
+  await start.click();
+  const overlay = page.locator('[data-satin-dialog="dealer-shot-clock"]');
+  const dial = overlay.getByRole('timer');
+  const instrument = overlay.locator('.tt-clock-instrument');
+  await expect(dial).toHaveAttribute('aria-label', 'Shot Clock: 30 Seconds');
+  const geometry = await overlay.evaluate(sheet => {
+    const bounds = (element: Element) => {
+      const r = element.getBoundingClientRect();
+      return { x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom };
+    };
+    return {
+      scrim: bounds(sheet.parentElement!), sheet: bounds(sheet),
+      dial: bounds(sheet.querySelector('[role="timer"]')!),
+    };
+  });
+  const geometryPath = testInfo.outputPath('dealer-shot-clock-geometry.json');
+  await writeFile(geometryPath, JSON.stringify(geometry, null, 2));
+  await testInfo.attach('dealer-shot-clock-geometry', { path: geometryPath, contentType: 'application/json' });
+  expect(geometry.scrim.width).toBe(1280);
+  expect(geometry.scrim.height).toBe(832);
+  expect(Math.abs(geometry.sheet.x + geometry.sheet.width / 2 - 640)).toBeLessThanOrEqual(1);
+  expect(geometry.sheet.x).toBeGreaterThanOrEqual(0);
+  expect(geometry.sheet.right).toBeLessThanOrEqual(1280);
+  expect(geometry.sheet.y).toBeGreaterThanOrEqual(0);
+  expect(geometry.sheet.bottom).toBeLessThanOrEqual(832);
+  expect(geometry.dial.x).toBeGreaterThanOrEqual(geometry.sheet.x);
+  expect(geometry.dial.right).toBeLessThanOrEqual(geometry.sheet.right);
+  expect(geometry.dial.bottom).toBeLessThanOrEqual(geometry.sheet.bottom);
+  await page.clock.runFor(19_000);
+  await expect(dial).toHaveAttribute('aria-label', 'Shot Clock: 11 Seconds');
+  await expect(instrument).toHaveAttribute('data-urgent', 'false');
+  await page.clock.runFor(1_000);
+  await expect(dial).toHaveAttribute('aria-label', 'Shot Clock: 10 Seconds');
+  await expect(instrument).toHaveAttribute('data-urgent', 'true');
+  expect(await dial.evaluate(element => getComputedStyle(element).animationName)).toContain('tt-clock-warning');
+  const urgentPath = testInfo.outputPath('dealer-shot-clock-final-ten.png');
+  await page.screenshot({ path: urgentPath, animations: 'disabled' });
+  await testInfo.attach('dealer-shot-clock-final-ten', { path: urgentPath, contentType: 'image/png' });
+  await overlay.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(instrument).toHaveAttribute('data-paused', 'true');
+  await expect(instrument).toHaveAttribute('data-urgent', 'false');
+  await page.clock.runFor(45_000);
+  await expect(dial).toHaveAttribute('aria-label', 'Shot Clock: 10 Seconds, Paused');
+  await overlay.getByRole('button', { name: 'Resume', exact: true }).click();
+  await page.clock.runFor(10_000);
+  await expect(dial).toHaveAttribute('aria-label', 'Shot Clock: 0 Seconds');
+  await expect(instrument).toHaveAttribute('data-expired', 'true');
+  await expect(overlay.getByText("Time's Up. Awaiting Dealer.", { exact: true })).toBeVisible();
+  await page.clock.runFor(5_000);
+  await expect(dial).toHaveAttribute('aria-label', 'Shot Clock: 0 Seconds');
+  const expiredPath = testInfo.outputPath('dealer-shot-clock-expired.png');
+  await page.screenshot({ path: expiredPath, animations: 'disabled' });
+  await testInfo.attach('dealer-shot-clock-expired', { path: expiredPath, contentType: 'image/png' });
+  await overlay.getByRole('button', { name: 'Next Player (30s)', exact: true }).click();
+  await expect(dial).toHaveAttribute('aria-label', 'Shot Clock: 30 Seconds');
+  await expect(instrument).toHaveAttribute('data-expired', 'false');
+  await expect(instrument).toHaveAttribute('data-urgent', 'false');
+});
+
+test('fleet Call Clock keeps the selected player, flashes at ten seconds, and holds expiry for the dealer', async ({ context, baseURL, page }, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 832 });
+  const state = createWave4RoomState();
+  state.t4Players = [makeTournamentSeat({ entry_id: ENTRY_1, player_name: 'Hugh Jennings', seat_number: 1, verified: true })];
+  // An ordinary called clock remains available when this event has no Shot Clock.
+  await attachWave4Context(context, baseURL, state, { tableNumber: 4, shotClockEnabled: false });
+  await page.clock.install();
+  await page.goto('/commander/table-tablets');
+  const card = page.getByTestId('table-card-telemetry-4').locator('..');
+  await expect(card).toBeVisible({ timeout: 25_000 });
+  await card.click();
+  const fullscreen = page.locator('.tt-fullscreen');
+  await expect(fullscreen).toBeVisible();
+  await expect(fullscreen).toHaveCSS('transform', 'none');
+  await expect(fullscreen.getByRole('button', { name: /^Shot Clock/ })).toHaveCount(0);
+  await fullscreen.getByRole('button', { name: 'Call Clock', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Call Clock', exact: true });
+  await dialog.getByLabel('Player', { exact: true }).selectOption({ label: 'Seat 1 · Hugh Jennings' });
+  await dialog.getByLabel('Duration', { exact: true }).selectOption('30');
+  const currentTime = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(new Date(currentTime + 1_000));
+  await dialog.getByRole('button', { name: 'Start Clock', exact: true }).click();
+  const dial = dialog.getByRole('timer');
+  const instrument = dialog.locator('.tt-clock-instrument');
+  await expect(dialog.getByRole('heading', { name: 'Seat 1 · Hugh Jennings', exact: true })).toBeVisible();
+  await expect(dial).toHaveAttribute('aria-label', 'Call Clock: 30 Seconds');
+  await expect(instrument).toHaveAttribute('data-urgent', 'false');
+  await page.clock.runFor(20_000);
+  await expect(dial).toHaveAttribute('aria-label', 'Call Clock: 10 Seconds');
+  await expect(instrument).toHaveAttribute('data-urgent', 'true');
+  expect(await dial.evaluate(element => getComputedStyle(element).animationName)).toContain('tt-clock-warning');
+  const urgentPath = testInfo.outputPath('fleet-call-clock-final-ten.png');
+  await page.screenshot({ path: urgentPath, animations: 'disabled' });
+  await testInfo.attach('fleet-call-clock-final-ten', { path: urgentPath, contentType: 'image/png' });
+  await dialog.getByRole('button', { name: 'Pause', exact: true }).click();
+  await page.clock.runFor(5_000);
+  await expect(dial).toHaveAttribute('aria-label', 'Call Clock: 10 Seconds, Paused');
+  await expect(instrument).toHaveAttribute('data-urgent', 'false');
+  await dialog.getByRole('button', { name: 'Resume', exact: true }).click();
+  await page.clock.runFor(10_000);
+  await expect(dial).toHaveAttribute('aria-label', 'Call Clock: 0 Seconds');
+  await expect(instrument).toHaveAttribute('data-expired', 'true');
+  await expect(dialog.getByText("Time's Up. Awaiting Dealer.", { exact: true })).toBeVisible();
+  await page.clock.runFor(5_000);
+  await expect(dial).toHaveAttribute('aria-label', 'Call Clock: 0 Seconds');
+  const expiredPath = testInfo.outputPath('fleet-call-clock-expired.png');
+  await page.screenshot({ path: expiredPath, animations: 'disabled' });
+  await testInfo.attach('fleet-call-clock-expired', { path: expiredPath, contentType: 'image/png' });
+  await dialog.getByRole('button', { name: 'Back To Table', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(fullscreen).toBeVisible();
 });
