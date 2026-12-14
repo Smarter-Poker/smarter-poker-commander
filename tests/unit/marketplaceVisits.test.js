@@ -19,12 +19,14 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
         insert: async (row) => { state.inserts.push({ table, row }); return { error: state.insertError }; },
         select: (cols) => { q.cols = cols; return chain; },
         eq: (k, v) => { q.filters[k] = v; return chain; },
+        in: (k, v) => { q.filters[k] = v; return chain; },
         gte: (k, v) => { q.filters[`${k}>=`] = v; return chain; },
         gt: (k, v) => { q.filters[`${k}>`] = v; return chain; },
         order: () => chain,
         limit: async (n) => {
           state.selects.push(q);
-          let rows = state.rows[q.filters.action] || [];
+          const actions = Array.isArray(q.filters.action) ? q.filters.action : [q.filters.action];
+          let rows = actions.flatMap((a) => state.rows[a] || []);
           if (q.filters['id>'] !== undefined) rows = rows.filter((r) => r.id > q.filters['id>']);
           const cap = Math.min(Number(n) || 1000, 1000);
           return { data: rows.slice(0, cap), error: null };
@@ -156,5 +158,34 @@ describe('the Marketplace page records its visit', () => {
   it('posts one visit per open through the usage route', () => {
     expect(src).toMatch(/JSON\.stringify\(\{ screen: '\/commander\/marketplace', visit: true \}\)/);
     expect(src).toMatch(/if \(visitRecorded\.current \|\| !getStaffSession\(\)\) return;/);
+  });
+});
+
+describe('POST /api/commander/usage with a tournament tool (2026-12-14)', () => {
+  it('records a display tool as shown, with the role and no identity', async () => {
+    const res = mockRes();
+    await handler({ method: 'POST', headers: {}, body: { tool: 'finish_eta' } }, res);
+    expect(res.statusCode).toBe(201);
+    expect(state.inserts).toEqual([{ table: 'commander_system_log', row: {
+      venue_id: 7, action: 'tool_seen', details: { tool: 'finish_eta', role: 'manager' }, performed_by_name: 'tool',
+    } }]);
+  });
+  it('refuses a tool the server counts itself, or an unknown one, and writes nothing', async () => {
+    for (const tool of ['shot_clock_fleet', 'not_a_tool', 42]) {
+      const res = mockRes();
+      await handler({ method: 'POST', headers: {}, body: { tool } }, res);
+      expect(res.statusCode).toBe(400);
+    }
+    expect(state.inserts).toEqual([]);
+  });
+  it('reports per-tool usage beside the screens', async () => {
+    state.rows.tool_use = [{ id: 1, action: 'tool_use', details: { tool: 'restart_gate' }, created_at: '2026-12-12T00:00:00Z' }];
+    state.rows.tool_seen = [{ id: 2, action: 'tool_seen', details: { tool: 'finish_eta' }, created_at: '2026-12-12T01:00:00Z' }];
+    const res = mockRes();
+    await handler({ method: 'GET', headers: {}, query: {} }, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.tools.find((t) => t.tool === 'restart_gate')).toMatchObject({ kind: 'used', count: 1 });
+    expect(res.body.data.tools.find((t) => t.tool === 'finish_eta')).toMatchObject({ kind: 'seen', count: 1 });
+    delete state.rows.tool_use; delete state.rows.tool_seen;
   });
 });

@@ -13,6 +13,7 @@
  *
  * Response includes the full assignment list for printing seat cards.
  */
+import { recordToolUse } from '../../../../src/lib/commander/toolUsage';
 import { fetchTournamentToolSwitches, isToolOn } from '../../../../src/lib/commander/tournamentToolSwitches';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { secureShuffle } from '../../../../src/lib/commander/secureShuffle';
@@ -419,6 +420,7 @@ export default async function handler(req, res) {
       tableNumber: null,
       reason: 'seat_draw',
     });
+    if (keepApartGroups.length > 0) await recordToolUse(getSupabase(), tournament.venue_id, 'keep_apart', staff?.role);
 
     return res.status(200).json({
       // A partial draw is NOT a success - some players were left unseated and
