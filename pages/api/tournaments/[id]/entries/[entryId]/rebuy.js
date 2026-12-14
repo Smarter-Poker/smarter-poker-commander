@@ -108,7 +108,7 @@ export default async function handler(req, res) {
         : null;
       // A resubmitted key that was already charged goes straight to the RPC's
       // replay (original result, no second charge) instead of failing a pre-check.
-      const isReplay = await isReplayedTournamentCharge(getSupabase(), { tournamentId, idempotencyKey });
+      const isReplay = await isReplayedTournamentCharge(getSupabase(), { tournamentId, entryId, kind: 'rebuy', idempotencyKey });
 
       const currentLevel = Number(tournament.current_level) || 0;
       const blindRows = parseBlindStructure(tournament.blind_structure);

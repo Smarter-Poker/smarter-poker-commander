@@ -169,7 +169,7 @@ export default async function handler(req, res) {
         : null;
       // A resubmitted key that was already charged goes straight to the RPC's
       // replay (original result, no second charge) instead of failing a pre-check.
-      const isReplay = await isReplayedTournamentCharge(getSupabase(), { tournamentId, idempotencyKey });
+      const isReplay = await isReplayedTournamentCharge(getSupabase(), { tournamentId, entryId, kind: 'addon', idempotencyKey });
 
       // Only a player in a chair can take an add-on: add-ons are sold at the
       // break, chips are pushed to the seat, and the add-on window has always

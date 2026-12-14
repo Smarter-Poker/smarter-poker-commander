@@ -9,19 +9,31 @@
  * Found by the tournament rehearsal. A key already on a cash row for this
  * tournament skips the pre-checks and goes straight to the RPC's replay.
  * A failed lookup answers false: the pre-checks run and the RPC still decides.
+ * The key must sit on a paid, un-voided charge of the same kind for the same
+ * entry; anything else answers false.
  */
-export async function isReplayedTournamentCharge(supabase, { tournamentId, idempotencyKey }) {
-  if (!idempotencyKey || !tournamentId) return false;
+const KIND_NOTE = { rebuy: /^Tournament Rebuy:/i, addon: /^Tournament Add-?on:/i };
+
+export async function isReplayedTournamentCharge(supabase, { tournamentId, entryId, kind, idempotencyKey }) {
+  if (!idempotencyKey || !tournamentId || !entryId || !KIND_NOTE[kind]) return false;
   try {
     const { data, error } = await supabase
       .from('commander_cash_transactions')
-      .select('id')
+      .select('id, amount, notes, voided_at')
       .eq('tournament_id', tournamentId)
       .eq('idempotency_key', idempotencyKey)
       .limit(1)
       .maybeSingle();
-    if (error) return false;
-    return Boolean(data?.id);
+    if (error || !data?.id) return false;
+    // Only a PAID, un-voided charge of the same kind for this same player
+    // counts as "already charged". A free (0) rebuy moves no money, so its key
+    // proves nothing, and a key from another player's charge never unlocks
+    // this player's pre-checks (independent review of PR #619).
+    const notes = String(data.notes || '');
+    if (data.voided_at) return false;
+    if (!(Number(data.amount) > 0)) return false;
+    if (!KIND_NOTE[kind].test(notes)) return false;
+    return notes.includes(`(ID: ${entryId})`);
   } catch {
     return false;
   }
