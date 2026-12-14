@@ -24,6 +24,9 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { lookupVenueMemberByScan, checkMemberScanEligibility, parseScanPayload } from '../../../src/lib/commander/memberQrLookup';
 import { loadPlayerRewardActivity } from '../../../src/lib/commander/playerRewardActivity';
+import { readMemberPlayRewards } from '../../../src/lib/commander/sisterClubs';
+import { checkRgSuppression, stripRewardsEncouragement } from '../../../src/lib/commander/rgSuppression';
+import { emitMemberEvent } from '../../../src/lib/commander/memberEvents';
 import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
 import { logAction } from '../../../src/lib/commander/audit';
 
@@ -72,8 +75,9 @@ async function readRules(sb, venueId) {
 
 async function read(res, sb, venueId, member, rules) {
   const storeOn = Boolean(rules.store_enabled);
-  const [rewards, spendable, items, activity] = await Promise.all([
-    sb.rpc('commander_member_play_rewards', { p_venue: venueId, p_member: member.id }),
+  const [rewards, spendable, items, activity, rg] = await Promise.all([
+    // Earned tier with the sister-club minimum, like every other rewards view.
+    readMemberPlayRewards(sb, venueId, member.id),
     storeOn ? sb.rpc('commander_reward_spendable', { p_venue: venueId, p_member: member.id }) : { data: null, error: null },
     storeOn
       ? sb.from('commander_reward_store_items').select('id, name, description, cost_points, stock')
@@ -83,12 +87,16 @@ async function read(res, sb, venueId, member, rules) {
     loadPlayerRewardActivity(sb, {
       venueId, member, pointsPerTournament: rules.points_per_tournament, maxSessionHours: rules.max_session_hours,
     }),
+    // Responsible Gaming: no next-tier nudge or promo for a member who may not be
+    // encouraged. Fails closed.
+    checkRgSuppression(sb, { venueId, memberId: member.id, member }),
   ]);
   if (rewards.error) throw rewards.error;
   const earned = Array.isArray(rewards.data) ? rewards.data[0] : rewards.data;
   return sendOk(res, {
     member_first_name: member.first_name || 'Member',
-    rewards: earned || null,
+    rewards: earned ? (rg?.suppressed ? stripRewardsEncouragement(earned) : earned) : null,
+    encouragement_suppressed: Boolean(rg?.suppressed),
     store_enabled: storeOn && !items.error,
     spendable: spendable.error || !spendable.data ? null : Number(spendable.data.spendable) || 0,
     store_items: items.error ? [] : (items.data || []),
@@ -126,6 +134,11 @@ async function redeem(req, res, sb, venueId, member, rules, staff) {
     return res.status(500).json({ success: false, error: 'Redemption Unconfirmed. Please Try Again Or See The Desk.' });
   }
   const verification = createSignedReceiptVerification({ k: 'perk', id: red.id, v: venueId, a: Number(red.cost_points) || 0 });
+  // Member event stream: one reward.redeemed per redemption (a replay writes nothing).
+  await emitMemberEvent(sb, {
+    venueId, type: 'reward.redeemed', memberId: member.id, subjectId: red.id, dedupeKey: `reward.redeemed:${red.id}`,
+    payload: { item_id: red.item_id || itemId, item_name: red.item_name, cost_points: red.cost_points, channel: 'kiosk' },
+  });
   if (!data.replayed) {
     await logAction({ action: 'rewards_store_redeem', category: 'members' }, {
       venueId, staffId: staff.id, targetType: 'commander_members', targetId: member.id,

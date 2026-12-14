@@ -18,6 +18,7 @@ import { hasRole, denyUnlessRole, MANAGER_ROLES, CASHIER_VIEW_ROLES } from '../.
 import { logAction } from '../../../src/lib/commander/audit';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { parseBulkBonus } from '../../../src/lib/commander/earnedTierTools';
+import { emitMemberEvents } from '../../../src/lib/commander/memberEvents';
 
 const VENUE = /^[1-9]\d{0,15}$/;
 
@@ -73,6 +74,28 @@ async function bulkBonus(req, res, staff, venueId) {
     if (error.code === '22023') return res.status(409).json({ success: false, error: error.message });
     if (error.code === '23505') return res.status(409).json({ success: false, error: 'This Request Key Was Already Used For Something Else' });
     throw error;
+  }
+  // Member event stream: one reward.adjustment_created per granted member. The
+  // dedupe key is the adjustment id, so a replayed bulk grant writes nothing new.
+  // Best effort: a failed read never fails the grant.
+  try {
+    const granted = await readAllPages(
+      () => db().from('commander_reward_point_adjustments')
+        .select('id, member_id, points_delta, source')
+        .eq('venue_id', Number(venueId))
+        .eq('operation_id', parsed.value.operationId),
+      { maxRows: parsed.value.memberIds.length },
+    );
+    await emitMemberEvents(db(), granted.rows.map((row) => ({
+      venueId: Number(venueId),
+      type: 'reward.adjustment_created',
+      memberId: row.member_id,
+      subjectId: row.id,
+      dedupeKey: `reward.adjustment_created:${row.id}`,
+      payload: { source: row.source, points_delta: row.points_delta, bulk: true },
+    })));
+  } catch (eventErr) {
+    console.warn('[member-tiers] bulk bonus events skipped:', eventErr?.code || eventErr?.message || eventErr);
   }
   if (!data?.replayed) {
     await logAction({ action: 'rewards_bulk_bonus', category: 'members' }, {

@@ -3,7 +3,57 @@
  * writes an `auto:` adjustment once (unique key), so calling these again is
  * always safe. Failures never block the sale, check-in or session stop that
  * triggered them; they are logged and the Close Day sweep catches up sessions.
+ *
+ * Phase 5 event stream: when an award pays, its adjustment row is read back and
+ * a reward.adjustment_created member event is written, keyed by the adjustment
+ * id, so the stream carries automatic awards as well as manager grants.
  */
+import { emitMemberEvents } from './memberEvents';
+
+const AWARD_EVENT_MAX = 10;
+
+/** Read the auto adjustments matching these exact sources or prefixes and emit their events. */
+export async function emitAwardEvents(db, venueId, { exact = [], memberId = null, prefixes = [] } = {}) {
+  if (!db?.from || !venueId) return 0;
+  try {
+    const reads = [];
+    if (exact.length) {
+      reads.push(db.from('commander_reward_point_adjustments')
+        .select('id, member_id, points_delta, source')
+        .eq('venue_id', Number(venueId)).in('source', exact).limit(AWARD_EVENT_MAX));
+    }
+    for (const prefix of prefixes) {
+      if (!memberId) break;
+      reads.push(db.from('commander_reward_point_adjustments')
+        .select('id, member_id, points_delta, source')
+        .eq('venue_id', Number(venueId)).eq('member_id', memberId)
+        .like('source', `${prefix.replace(/[%_\\]/g, '\\$&')}%`)
+        .order('created_at', { ascending: false }).limit(1));
+    }
+    const rows = [];
+    for (const { data, error } of await Promise.all(reads)) {
+      if (error) { console.warn('[loyalty] award event read failed:', error.code || error.message); continue; }
+      rows.push(...(data || []));
+    }
+    const written = await emitMemberEvents(db, rows.map((row) => ({
+      venueId: Number(venueId),
+      type: 'reward.adjustment_created',
+      memberId: row.member_id,
+      subjectId: row.id,
+      dedupeKey: `reward.adjustment_created:${row.id}`,
+      payload: { source: row.source, points_delta: row.points_delta, automatic: true },
+    })));
+    return written.length;
+  } catch (e) {
+    console.warn('[loyalty] award events skipped:', e?.message || e);
+    return 0;
+  }
+}
+
+function paidKinds(result) {
+  const awarded = Array.isArray(result?.awarded) ? result.awarded : [];
+  return new Set(awarded.map((a) => a?.kind).filter(Boolean));
+}
 
 /** Window multiplier, game multiplier and streak bonus for one ended session. */
 export async function awardSessionBonus(db, venueId, sessionId) {
@@ -11,6 +61,21 @@ export async function awardSessionBonus(db, venueId, sessionId) {
   try {
     const { data, error } = await db.rpc('commander_reward_session_bonus', { p_venue: Number(venueId), p_session: sessionId });
     if (error) { console.warn('[loyalty] session bonus failed:', error.code || error.message); return null; }
+    const kinds = paidKinds(data);
+    if (kinds.size) {
+      let memberId = null;
+      if (kinds.has('streak')) {
+        const { data: row, error: rowErr } = await db.from('commander_table_sessions').select('member_id')
+          .eq('venue_id', Number(venueId)).eq('id', sessionId).maybeSingle();
+        if (rowErr) console.warn('[loyalty] streak event member read failed:', rowErr.code || rowErr.message);
+        memberId = row?.member_id || null;
+      }
+      await emitAwardEvents(db, venueId, {
+        exact: kinds.has('session') ? [`auto:session:${sessionId}`] : [],
+        memberId,
+        prefixes: kinds.has('streak') && memberId ? [`auto:streak:${memberId}:`] : [],
+      });
+    }
     return data;
   } catch (e) {
     console.warn('[loyalty] session bonus failed:', e?.message || e);
@@ -41,6 +106,7 @@ export async function awardReferral(db, venueId, memberId) {
   try {
     const { data, error } = await db.rpc('commander_reward_award_referral', { p_venue: Number(venueId), p_member: memberId });
     if (error) { console.warn('[loyalty] referral failed:', error.code || error.message); return null; }
+    if (data?.awarded === true) await emitAwardEvents(db, venueId, { exact: [`auto:referral:${memberId}`] });
     return data;
   } catch (e) {
     console.warn('[loyalty] referral failed:', e?.message || e);
@@ -54,6 +120,7 @@ export async function checkBirthday(db, venueId, memberId) {
   try {
     const { data, error } = await db.rpc('commander_reward_award_birthday', { p_venue: Number(venueId), p_member: memberId });
     if (error) { console.warn('[loyalty] birthday check failed:', error.code || error.message); return null; }
+    if (data?.awarded === true) await emitAwardEvents(db, venueId, { memberId, prefixes: [`auto:birthday:${memberId}:`] });
     return data;
   } catch (e) {
     console.warn('[loyalty] birthday check failed:', e?.message || e);
