@@ -24,6 +24,7 @@ import { isLiveEntry } from '../../../../src/lib/commander/tournamentEntryStatus
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readTournamentRows } from '../../../../src/lib/commander/readTournamentRows';
+import { lateRegistrationFeed } from '../../../../src/lib/commander/clockExtras';
 import {
   resolveTableTabletCaller,
   extractEntryVerificationFields,
@@ -847,7 +848,9 @@ export default async function handler(req, res) {
                 : (clockState?.isRunning ? 'running' : 'paused'),
               started_at: tournament.actual_start,
             },
-            total_levels: blindStructure.length
+            total_levels: blindStructure.length,
+            // Late registration as this clock sees it, unscheduled breaks included (null when the event has none).
+            late_registration: lateRegistrationFeed({ tournament, blindStructure, currentLevelIndex: currentLevel, remainingSeconds: remaining_seconds, clockState })
       };
 
       if (want('stats')) data.stats = {
