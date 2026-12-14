@@ -508,6 +508,33 @@ function matchesEventFilter(cfg, tournament, fieldSize, leagueId = null) {
   return true;
 }
 
+/**
+ * The league a tournament that is still being played counts toward: an ACTIVE
+ * league of its room whose season covers the event's business date and whose
+ * event filter it passes, by the same rules a finished event is applied with.
+ * A league the event is linked to by hand comes first. Returns the league row
+ * with its parsed `config`, or null when the room has none. Read only.
+ */
+export async function leagueForLiveTournament(supabase, t) {
+  const venue = Number(t?.venue_id);
+  if (!t || !Number.isFinite(venue)) return null;
+  const { data, error } = await supabase
+    .from('commander_leagues')
+    .select('id, name, venue_id, venues, status, scoring_system, season_start, season_end, start_date, end_date, created_at')
+    .or(`venue_id.eq.${venue},venues.cs.[${venue}]`)
+    .eq('status', 'active')
+    .order('created_at', { ascending: true })
+    .limit(100);
+  if (error) throw error;
+  if (!data?.length) return null;
+  const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, t.venue_id);
+  const dateKey = businessDateKey(new Date(t.scheduled_start || t.actual_start || Date.now()), timeZone, rolloverHour);
+  const linked = Array.isArray(t.settings?.league_ids) ? t.settings.league_ids.map(String) : [];
+  const fits = data.map(league => ({ ...league, config: parseLeagueConfig(league.scoring_system) }))
+    .filter(league => inSeason(league, dateKey) && matchesEventFilter(league.config, t, Number(t.current_entries) || 0, league.id));
+  return fits.find(league => linked.includes(String(league.id))) || fits[0] || null;
+}
+
 async function removeEventRows(supabase, leagueId, tournamentId) {
   const { error } = await supabase.from('commander_league_event_results').delete()
     .eq('league_id', leagueId).eq('tournament_id', tournamentId);
