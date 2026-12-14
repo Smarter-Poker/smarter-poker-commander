@@ -90,6 +90,9 @@ export function seatOnlyPlayers(sessionPlayers, heldSeats, tableNum) {
     .map((seat) => ({
       session_id: `seat-${tableNum}-${seat.seat_number}`,
       member_id: seat.member_id || null,
+      occupancy_id: seat.occupancy_id || null,
+      current_chips: seat.current_chips ?? null,
+      last_chip_count_at: seat.last_chip_count_at || null,
       player_name: seat.player_name || 'Seated Player',
       table_number: tableNum,
       seat_number: seat.seat_number,
@@ -118,7 +121,7 @@ export async function fetchSeatOnlyPlayers(supabase, { venueId, tableNumber, ses
   if (venueId == null || tableNumber == null) return { players: [], error: null };
   const { data, error } = await supabase
     .from('commander_table_seats')
-    .select('seat_number, player_name, member_id, seated_at, away_status, away_since, missed_blinds')
+    .select('seat_number, player_name, member_id, seated_at, away_status, away_since, missed_blinds, occupancy_id, current_chips, last_chip_count_at')
     .eq('venue_id', venueId)
     .eq('table_number', tableNumber)
     .eq('status', 'occupied')

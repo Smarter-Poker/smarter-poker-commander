@@ -10,6 +10,7 @@
  * Response: { success: true, data: { "1": [...sessions], "2": [...sessions] } }
  */
 import { tableProfileAvatars } from '../../../src/lib/commander/tableProfileAvatars';
+import { loadTableVenuePolicy, tableMemberColumns, tableMembershipFields, cashTableClockFields, tablePolicyErrorResponse } from '../../../src/lib/commander/tableVenuePolicy';
 import { seatOnlyPlayers } from '../../../src/lib/commander/tableSeatMirror';
 import { isTournamentTableRow } from '../../../src/lib/commander/tableTabletAuth';
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -58,7 +59,7 @@ export default async function handler(req, res) {
 
       try {
           const tabletRoster = req.query.include_untimed === '1';
-          const [sessionRows, modes, occupied] = await Promise.all([
+          const [sessionRows, modes, occupied, policy] = await Promise.all([
               getSupabase().from('commander_table_sessions')
                   .select('*')
                   .in('table_number', tableNumbers)
@@ -71,11 +72,12 @@ export default async function handler(req, res) {
                   .in('table_number', tableNumbers),
               tabletRoster
                   ? getSupabase().from('commander_table_seats')
-                      .select('table_number, seat_number, player_name, member_id, seated_at, away_status, away_since, missed_blinds')
+                      .select('table_number, seat_number, player_name, member_id, seated_at, away_status, away_since, missed_blinds, occupancy_id, current_chips, last_chip_count_at')
                       .eq('venue_id', resolvedVenueId)
                       .in('table_number', tableNumbers)
                       .eq('status', 'occupied')
                   : { data: [] },
+              loadTableVenuePolicy(getSupabase(), resolvedVenueId),
           ]);
           for (const response of [sessionRows, modes, occupied]) {
               if (response.error) throw response.error;
@@ -105,7 +107,7 @@ export default async function handler(req, res) {
           if (memberIds.length > 0) {
               const { data: members, error: membersErr } = await getSupabase()
                   .from('commander_members')
-                  .select('id, user_id, time_balance_minutes, membership_tier, membership_status, membership_expires')
+                  .select(tableMemberColumns(policy))
                   .eq('venue_id', resolvedVenueId)
                   .in('id', memberIds);
               if (membersErr) throw membersErr;
@@ -122,17 +124,13 @@ export default async function handler(req, res) {
 
           sessions.forEach(s => {
               const isTournament = tournamentTableNums.has(Number(s.table_number));
-              const totalAllocatedSeconds = ((s.time_allocated_minutes || 0) + (s.time_added_minutes || 0)) * 60;
-              // Billing freezes while paused/on meal break: subtract accumulated paused
-              // minutes plus any still-open paused span from wall-clock elapsed time.
-              const pausedSeconds = (s.total_paused_minutes || 0) * 60
-                  + (s.paused_at ? Math.max(0, Math.floor((now - new Date(s.paused_at)) / 1000)) : 0);
-              const elapsedSeconds = Math.max(0, Math.floor((now - new Date(s.started_at)) / 1000) - pausedSeconds);
-              const timeRemaining = isTournament ? null : Math.max(0, totalAllocatedSeconds - elapsedSeconds);
               const member = memberMap[s.member_id] || null;
+              const playerPolicy = isTournament ? { membership_required: false, cash_time_billing_required: false } : policy;
 
               const enriched = {
                   session_id: s.id,
+                  current_chips: s.current_chips ?? null,
+                  last_chip_count_at: s.last_chip_count_at || null,
                   member_id: s.member_id,
                   player_name: s.player_name,
                   avatar_url: avatars.get(member?.user_id),
@@ -142,20 +140,16 @@ export default async function handler(req, res) {
                   session_status: s.status || 'active',
                   paused_at: s.paused_at || null,
                   total_paused_minutes: s.total_paused_minutes || 0,
-                  membership_tier: member?.membership_tier || s.membership_tier,
-                  membership_status: member?.membership_status || null,
-                  membership_expires: member?.membership_expires || null,
+                  membership_tier: playerPolicy.membership_required ? (member?.membership_tier || s.membership_tier) : null,
+                  ...tableMembershipFields(member, playerPolicy, { now }),
                   member_number: s.member_number,
-                  time_allocated_minutes: s.time_allocated_minutes,
-                  time_added_minutes: s.time_added_minutes,
-                  time_balance_minutes: member?.time_balance_minutes || 0,
+                  time_allocated_minutes: playerPolicy.cash_time_billing_required ? s.time_allocated_minutes : null,
+                  time_added_minutes: playerPolicy.cash_time_billing_required ? s.time_added_minutes : null,
+                  time_balance_minutes: playerPolicy.cash_time_billing_required ? (member?.time_balance_minutes || 0) : null,
                   missed_blinds: s.missed_blinds || 0,
                   started_at: s.started_at,
                   is_tournament: isTournament,
-                  time_remaining: timeRemaining,
-                  is_low: isTournament ? false : (timeRemaining <= 900 && timeRemaining > 0),
-                  is_critical: isTournament ? false : (timeRemaining <= 300 && timeRemaining > 0),
-                  is_expired: isTournament ? false : (timeRemaining <= 0)
+                  ...cashTableClockFields(s, playerPolicy, now),
               };
 
               if (!result[s.table_number]) result[s.table_number] = [];
@@ -167,9 +161,9 @@ export default async function handler(req, res) {
               result[seat.table_number].push({
                   ...seat,
                   avatar_url: avatars.get(member?.user_id),
-                  membership_tier: member?.membership_tier || null,
-                  membership_status: member?.membership_status || null,
-                  membership_expires: member?.membership_expires || null,
+                  membership_tier: policy.membership_required ? (member?.membership_tier || null) : null,
+                  ...tableMembershipFields(member, policy, { now }),
+                  ...cashTableClockFields(seat, policy, now),
               });
           }
           if (untimed.length) {
@@ -177,6 +171,8 @@ export default async function handler(req, res) {
           }
           return res.status(200).json({ success: true, data: result });
       } catch (err) {
+          const policyError = tablePolicyErrorResponse(err);
+          if (policyError) return res.status(policyError.status).json(policyError.body);
           try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
           console.error('[dealer/sessions-batch] Batch dealer sessions error:', err);
           return res.status(500).json({ success: false, error: 'Internal Server Error' });

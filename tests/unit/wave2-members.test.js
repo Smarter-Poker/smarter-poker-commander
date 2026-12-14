@@ -20,15 +20,6 @@ import { join } from 'node:path';
 const ROOT = join(__dirname, '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 
-// The audit module owns a separate vendored SDK client. Keep this API harness
-// isolated from remote audit writes while asserting the emitted audit payload.
-const { auditLog } = vi.hoisted(() => ({ auditLog: vi.fn(async () => null) }));
-vi.mock('../../src/lib/commander/audit', async (importOriginal) => ({
-  ...await importOriginal(),
-  logAudit: auditLog,
-  logAction: vi.fn(async () => null),
-}));
-
 // ─── Shared mutable mock state ───
 let mockStaffAuth = { id: 'staff-1', venue_id: 101, role: 'manager', display_name: 'Floor Boss' };
 let mockManagerAuth = { id: 'staff-1', venue_id: 101, role: 'manager', display_name: 'Floor Boss' };
@@ -36,6 +27,7 @@ let mockTables = {};
 let mockInserts = [];
 let mockUpdates = [];
 const mockCardRpc = vi.fn();
+const { mockAuditLog } = vi.hoisted(() => ({ mockAuditLog: vi.fn() }));
 
 function createChain(tableName) {
   const state = {
@@ -99,6 +91,10 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
   }),
 }));
 
+// Audit uses its own shared-package client; these route tests retain the real
+// staff-action adapter but replace its external audit write with a spy.
+vi.mock('../../src/lib/commander/audit', () => ({ logAudit: mockAuditLog }));
+
 vi.mock('../../src/lib/commander/auth', () => ({
   guardStaff: vi.fn(async (_req, res) => {
     if (!mockStaffAuth) {
@@ -153,12 +149,12 @@ function makeReqRes({ method = 'GET', query = {}, body = {}, headers = {} } = {}
 }
 
 beforeEach(() => {
-  auditLog.mockClear();
   mockStaffAuth = { id: 'staff-1', venue_id: 101, role: 'manager', display_name: 'Floor Boss' };
   mockManagerAuth = { id: 'staff-1', venue_id: 101, role: 'manager', display_name: 'Floor Boss' };
   mockTables = {};
   mockInserts = [];
   mockUpdates = [];
+  mockAuditLog.mockReset().mockResolvedValue(null);
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -731,10 +727,15 @@ describe('pages/api/membership-plans.js (Manager Auth, Allowlist & Subscriber Co
     expect(upd.venue_id).toBeUndefined();
     expect(upd.tier).toBeUndefined();
     expect(upd.secret_flag).toBeUndefined();
-    expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({
+    expect(mockAuditLog).toHaveBeenCalledWith(expect.objectContaining({
       venueId: 101,
+      action: 'membership_plan_update',
+      actionCategory: 'settings',
       targetType: 'membership_plan',
       targetId: 'plan-1',
+      changes: {
+        updated_fields: expect.arrayContaining(['name', 'price_monthly', 'comp_multiplier']),
+      },
     }));
   });
 
@@ -927,5 +928,12 @@ describe('Member and membership plan form save operations', () => {
     expect(await send('Different')).toBe(409);
     expect(writes).toBe(1);
     expect(row.name).toBe('Updated');
+    expect(mockAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+      venueId: 101,
+      action: 'membership_plan_update',
+      targetType: 'membership_plan',
+      targetId: 'plan-1',
+      changes: { updated_fields: ['name'] },
+    }));
   });
 });

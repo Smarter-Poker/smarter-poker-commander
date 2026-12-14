@@ -224,6 +224,11 @@ describe('P0: Paused & Meal-Break sessions never vanish and are never overcharge
         return b;
       }
       if (table === 'commander_tables') return makeQueryBuilder({ data: { mode: 'cash' }, error: null });
+      if (table === 'poker_venues') return makeQueryBuilder({ data: { id: 'venue-42', venue_type: 'poker_club' }, error: null });
+      if (table === 'commander_members') return makeQueryBuilder({ data: {
+        id: 'mem-1', venue_id: 'venue-42', membership_status: 'active', membership_active: true,
+        membership_tier: 'standard', time_balance_minutes: 60,
+      }, error: null });
       return makeQueryBuilder({ data: null, error: null });
     };
     mockRpcHandler = (fn) => {

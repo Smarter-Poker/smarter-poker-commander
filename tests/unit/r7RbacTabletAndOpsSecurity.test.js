@@ -866,6 +866,7 @@ describe('5. P1-8 & P2-5 Tournament/Session RBAC, Closed-Day/Idempotency & Quiet
       poker_venues: [{ id: VENUE_A, timezone: 'UTC' }],
       commander_venue_settings: [{ venue_id: VENUE_A, room_open: false }],
       commander_day_closes: [...new Set([todayKey, chicagoKey])].map((key, i) => ({ id: `dc-today-${i}`, venue_id: VENUE_A, close_date: key })),
+      commander_members: [{ id: MEMBER_A_UUID, venue_id: VENUE_A, membership_status: 'active', membership_tier: 'standard' }],
       commander_tables: [{ id: 'tbl-2', venue_id: VENUE_A, table_number: 2, max_seats: 9, mode: 'cash' }],
       commander_table_sessions: [
         {
