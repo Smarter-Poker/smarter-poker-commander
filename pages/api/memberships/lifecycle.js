@@ -74,8 +74,11 @@ async function getMember(req, res, venueId) {
       .select('id, starts_at, ends_at, days, reason, ended_early_at, days_returned, created_at, created_by_name')
       .eq('venue_id', venueId).eq('member_id', memberId).order('created_at', { ascending: false }).limit(20),
     member.membership_tier
+      // Same rule as the database: two active plans on one tier use the smaller allowance.
       ? db().from('commander_membership_plans').select('tier, name, guest_passes_per_month')
-          .eq('venue_id', venueId).ilike('tier', member.membership_tier).eq('is_active', true).maybeSingle()
+          .eq('venue_id', venueId).eq('tier', member.membership_tier).eq('is_active', true)
+          .order('guest_passes_per_month', { ascending: true }).limit(1)
+          .then(({ data, error }) => ({ data: Array.isArray(data) ? data[0] || null : null, error }))
       : Promise.resolve({ data: null, error: null }),
   ]);
   if (holdsRes.error) throw holdsRes.error;
@@ -117,7 +120,8 @@ async function getMember(req, res, venueId) {
   });
 }
 
-async function getExpiring(res, venueId) {
+async function getExpiring(res, venueId, staff) {
+  const showPhone = GUEST_ROLES.includes(String(staff?.role || '').toLowerCase());
   const { graceHours } = await readGrace(venueId);
   const now = Date.now();
   const from = new Date(now - Math.max(graceHours, 0) * 3600 * 1000).toISOString();
@@ -130,7 +134,7 @@ async function getExpiring(res, venueId) {
   const buckets = bucketExpiring(rows, { graceHours, nowMs: now });
   const strip = (m) => ({
     id: m.id, name: [m.first_name, m.last_name].filter(Boolean).join(' ') || 'Member', member_number: m.member_number || '',
-    phone: m.phone || '', tier: m.membership_tier, expires_at: m.membership_expires,
+    phone: showPhone ? (m.phone || '') : '', tier: m.membership_tier, expires_at: m.membership_expires,
     ...(m.days_left !== undefined ? { days_left: m.days_left } : {}), ...(m.grace_ends_at ? { grace_ends_at: m.grace_ends_at } : {}),
   });
   return sendOk(res, { grace_hours: graceHours, soon: buckets.soon.map(strip), grace: buckets.grace.map(strip) });
@@ -221,7 +225,7 @@ export default async function handler(req, res) {
     if (!venueId) return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Membership')) return;
     if (req.method === 'POST') return await post(req, res, staff, venueId);
-    if (req.query.view === 'expiring') return await getExpiring(res, venueId);
+    if (req.query.view === 'expiring') return await getExpiring(res, venueId, staff);
     return await getMember(req, res, venueId);
   } catch (error) {
     reportApiError(error, req);

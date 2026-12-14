@@ -28,3 +28,14 @@ Database: `20261214033649_commander_membership_lifecycle.sql`, proved by
 
 Not in this change: automated expiring-soon texts (Phase 5 messaging) and
 paying for a renewal by card on a phone (needs the room's own payment account).
+
+## Follow-up from the independent review (same day)
+
+`20261214034243_commander_membership_credit_from_sale.sql`: the plan-change
+credit now reads the term from the sale itself (each sale records `term_start`
+and `term_days`) instead of the previous plan's current settings, which a
+manager edit could change into a full-year credit. Hold and guest pass replays
+take a per-operation lock; two active plans on one tier give the smaller guest
+pass allowance; the expiring list shows phone numbers only to cashier, floor
+and manager roles. Proved by the added case in
+`tests/fixtures/membership-lifecycle-proof.sql`.

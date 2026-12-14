@@ -37,8 +37,11 @@ fi
     add column if not exists membership_expires_at timestamptz;
   alter table public.commander_membership_plans add column if not exists guest_passes_per_month integer default 0;"
 migration=supabase/migrations/20261214033649_commander_membership_lifecycle.sql
-"${psql[@]}" -f "$migration" >/dev/null
+followup=supabase/migrations/20261214034243_commander_membership_credit_from_sale.sql
+"${psql[@]}" -f "$migration" -f "$followup" >/dev/null
 "${psql[@]}" -f tests/fixtures/membership-lifecycle-proof.sql >/dev/null
-predicate=$(sed -n '1s/^-- @live-proof: //p' "$migration")
-[[ -n "$predicate" && "$("${psql[@]}" -c "select $predicate")" = t ]]
+for installed in "$migration" "$followup"; do
+  predicate=$(sed -n '1s/^-- @live-proof: //p' "$installed")
+  [[ -n "$predicate" && "$("${psql[@]}" -c "select $predicate")" = t ]]
+done
 printf '%s\n' 'Passed early renewal, upgrade credit, promo codes and void release, holds, guest passes, replays and privileges.'

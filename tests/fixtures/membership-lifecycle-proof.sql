@@ -126,3 +126,39 @@ do $$ begin
   perform pg_temp.check(not has_function_privilege('service_role', 'public.commander_membership_price(bigint,uuid,uuid,text,text,boolean,boolean)', 'EXECUTE'), 'internal pricing is not callable');
   perform pg_temp.check(not has_table_privilege('authenticated', 'public.commander_membership_promo_codes', 'SELECT'), 'promo codes are server only');
 end $$;
+
+-- 8. Review finding (2026-12-14): the credit follows the sale's own term, not
+--    the plan's current settings. A manager edit after the sale changes nothing.
+insert into public.commander_membership_plans (id, venue_id, name, tier, is_active, price_yearly)
+values ('20000000-0000-4000-8000-000000000006', 1, 'Gold Year', 'gold', true, 1200),
+       ('20000000-0000-4000-8000-000000000007', 1, 'Platinum Year', 'platinum', true, 1200);
+insert into public.commander_members (id, venue_id, member_number, first_name, last_name, membership_tier, membership_status, membership_expires)
+values ('10000000-0000-4000-8000-000000000006', 1, 'CARD-1006', 'Riley', 'Chen', 'weekly', 'active', now() - interval '3 days');
+
+do $$
+declare
+  riley uuid := '10000000-0000-4000-8000-000000000006';
+  gold uuid := '20000000-0000-4000-8000-000000000006';
+  plat uuid := '20000000-0000-4000-8000-000000000007';
+  actor uuid := '30000000-0000-4000-8000-000000000001';
+  tz text := 'America/Chicago';
+  r jsonb; q jsonb; tx uuid;
+begin
+  r := public.commander_purchase_membership(1, riley, gold, 1200, 'cash', actor, 'Cashier', gen_random_uuid(), current_date, tz);
+  tx := (r#>>'{transaction,id}')::uuid;
+  perform pg_temp.check((select term_days = 365 and term_start is not null from public.commander_cashier_memberships where transaction_id = tx), 'sale records its own term');
+  -- 335 days used, 30 left.
+  update public.commander_cashier_memberships set term_start = now() - interval '335 days', sold_expires = now() + interval '30 days' where transaction_id = tx;
+  update public.commander_members set membership_expires = now() + interval '30 days' where id = riley;
+  q := public.commander_membership_quote(1, riley, plat, null, tz);
+  perform pg_temp.check((q->>'upgrade_credit')::numeric = 98.63, 'thirty unused days of a 1200 year credit 98.63');
+  -- A manager adds a monthly price to the old plan: the credit must not move.
+  update public.commander_membership_plans set price_monthly = 120 where id = gold;
+  q := public.commander_membership_quote(1, riley, plat, null, tz);
+  perform pg_temp.check((q->>'upgrade_credit')::numeric = 98.63 and (q->>'final_price')::numeric = 1101.37, 'plan edit after the sale changes nothing');
+  -- A receipt from before terms were recorded uses its own sale time.
+  update public.commander_cashier_memberships set term_start = null, term_days = null where transaction_id = tx;
+  update public.commander_cash_transactions set created_at = now() - interval '335 days' where id = tx;
+  q := public.commander_membership_quote(1, riley, plat, null, tz);
+  perform pg_temp.check((q->>'upgrade_credit')::numeric = 98.63, 'legacy receipt credits from its own sale time');
+end $$;
