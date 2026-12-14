@@ -228,3 +228,21 @@ loopback and no external route. The last launcher-only environment failures
 passed in the 28-test isolated diagnostic after removing build-specific
 configuration. All helpers have stopped source writes. Origin/main was
 rechecked and remains the original 773386dc revision.
+
+## Local candidate evidence
+
+Application/test candidate ca37824fe7c7e6dbfb45ee937a331dbc116bf604, tree
+e4ca86d1ef6de1e3f6a9a70b0856c28e19b8aad2, passed the complete isolated
+`npm test` command (exit 0, 295.48 seconds): 620 files / 7,305 unit tests,
+38 authentication/integrity tests, and 12 security-floor tests. One existing
+optional live-JWKS drift observation was skipped because the network
+namespace cannot reach external hosts; provider/live authentication proof
+remains pending. This evidence update changes only this checkpoint.
+
+Normal pre-commit passed. The normal pre-push hook passed policy/scenario,
+table-access, deploy configuration and module/route checks, including 1,696
+modules and the current-main merge comparison. Schema freshness passed
+133 tables / 100 RPCs; global-header ownership passed 3/3 and vendor drift
+passed A-D. The exact hook receipt is in the owned worktree Git metadata.
+Final production build, first-load budget, eleven tablet browser scenarios,
+required protected CI, merge, deployment and live census remain pending.
