@@ -714,14 +714,23 @@ export async function decodeM280FlatbedFrame(
 export function createM280FlatbedScanner({
     usb = typeof navigator !== 'undefined' ? navigator.usb : null,
     pollMs = 250,
+    autoTrigger = false,
+    autoTriggerSettleMs = 500,
     onStatusChange,
     onError,
     onCaptureButton,
+    onCardDetected,
 } = {}) {
     let activeDevice = null;
     let pollTimer = null;
     let capturing = false;
     let lastButtonState = false;
+    let autoTriggerEnabled = Boolean(autoTrigger);
+    const settleMs = Number.isFinite(autoTriggerSettleMs) && autoTriggerSettleMs >= 0
+        ? autoTriggerSettleMs
+        : 500;
+    let cardTriggerArmed = false;
+    let cardPresentSinceMs = null;
     let imageInfo = { ...DEFAULT_M280_IMAGE_INFO };
     let state = {
         status: 'disconnected', // 'disconnected' | 'connecting' | 'connected' | 'scanning'
@@ -729,6 +738,9 @@ export function createM280FlatbedScanner({
         usbVendorId: null,
         usbProductId: null,
         cameraReady: false,
+        cardDetected: false,
+        hasError: false,
+        lastStatusRaw: 0,
     };
 
     const emitState = (next) => {
@@ -740,6 +752,24 @@ export function createM280FlatbedScanner({
         if (pollTimer !== null) {
             clearInterval(pollTimer);
             pollTimer = null;
+        }
+        cardPresentSinceMs = null;
+        cardTriggerArmed = false;
+    };
+
+    const setAutoTrigger = (enabled) => {
+        const next = Boolean(enabled);
+        if (next === autoTriggerEnabled) return;
+        autoTriggerEnabled = next;
+        cardPresentSinceMs = null;
+        if (!next) {
+            cardTriggerArmed = false;
+        } else if (state.cardDetected) {
+            // Card already resting on the glass when enabling auto-trigger:
+            // require a lift before firing so toggling never causes a surprise scan.
+            cardTriggerArmed = false;
+        } else {
+            cardTriggerArmed = true;
         }
     };
 
@@ -763,8 +793,12 @@ export function createM280FlatbedScanner({
         }
     };
 
-    const startPolling = () => {
+    const startPolling = (cardAlreadyPresent = false) => {
         stopPolling();
+        // If a card is already resting on the glass at connect time, stay disarmed
+        // until the operator lifts it (prevents surprise capture on connect).
+        cardTriggerArmed = !cardAlreadyPresent;
+        cardPresentSinceMs = null;
         if (!pollMs || pollMs <= 0) return;
         let pollInFlight = false;
         pollTimer = setInterval(async () => {
@@ -773,15 +807,54 @@ export function createM280FlatbedScanner({
             try {
                 const data = await ctrlIn(activeDevice, M280_COMMANDS.GET_STATE, 2);
                 const status = parseM280Status(data);
-                if (status.cameraInitialized !== state.cameraReady) {
-                    emitState({ cameraReady: status.cameraInitialized });
+                if (
+                    status.cameraInitialized !== state.cameraReady
+                    || status.cardDetected !== state.cardDetected
+                    || status.hasError !== state.hasError
+                    || status.raw !== state.lastStatusRaw
+                ) {
+                    emitState({
+                        cameraReady: status.cameraInitialized,
+                        cardDetected: status.cardDetected,
+                        hasError: status.hasError,
+                        lastStatusRaw: status.raw,
+                    });
                 }
                 const pressedNow = status.captureButtonPressed;
+                let buttonFired = false;
                 if (pressedNow && !lastButtonState && status.cameraInitialized && !status.systemBusy) {
                     lastButtonState = true;
+                    buttonFired = true;
+                    cardTriggerArmed = false;
+                    cardPresentSinceMs = null;
                     if (typeof onCaptureButton === 'function') onCaptureButton();
                 } else if (!pressedNow) {
                     lastButtonState = false;
+                }
+
+                if (!status.cardDetected) {
+                    cardPresentSinceMs = null;
+                    cardTriggerArmed = true;
+                } else if (
+                    !buttonFired
+                    && !capturing
+                    && autoTriggerEnabled
+                    && cardTriggerArmed
+                    && status.cameraInitialized
+                    && !status.systemBusy
+                    && !status.hasError
+                ) {
+                    const now = Date.now();
+                    if (cardPresentSinceMs === null) {
+                        cardPresentSinceMs = now;
+                    }
+                    if (now - cardPresentSinceMs >= settleMs) {
+                        cardTriggerArmed = false;
+                        cardPresentSinceMs = null;
+                        if (typeof onCardDetected === 'function') onCardDetected();
+                    }
+                } else if (status.systemBusy || status.hasError || !status.cameraInitialized || !autoTriggerEnabled) {
+                    cardPresentSinceMs = null;
                 }
             } catch (_err) {
                 // Transient poll miss or disconnect handled by disconnect listener
@@ -810,6 +883,9 @@ export function createM280FlatbedScanner({
             usbVendorId: info.usbVendorId,
             usbProductId: info.usbProductId,
             cameraReady: false,
+            cardDetected: false,
+            hasError: false,
+            lastStatusRaw: 0,
         });
 
         try {
@@ -831,9 +907,11 @@ export function createM280FlatbedScanner({
             await ctrlOut(device, M280_COMMANDS.INIT_CAMERA, 0, 0);
 
             let ready = false;
+            let initialStatus = null;
             for (let attempt = 0; attempt < 25; attempt += 1) {
                 const stData = await ctrlIn(device, M280_COMMANDS.GET_STATE, 2);
                 const parsed = parseM280Status(stData);
+                initialStatus = parsed;
                 if (parsed.cameraInitialized) {
                     ready = true;
                     break;
@@ -843,14 +921,18 @@ export function createM280FlatbedScanner({
 
             activeDevice = device;
             lastButtonState = false;
+            const initiallyPresent = Boolean(initialStatus && initialStatus.cardDetected);
             emitState({
                 status: 'connected',
                 deviceLabel: info.label,
                 usbVendorId: info.usbVendorId,
                 usbProductId: info.usbProductId,
                 cameraReady: ready,
+                cardDetected: initiallyPresent,
+                hasError: Boolean(initialStatus && initialStatus.hasError),
+                lastStatusRaw: initialStatus ? initialStatus.raw : 0,
             });
-            startPolling();
+            startPolling(initiallyPresent);
             return { ok: true, state: { ...state }, imageInfo: { ...imageInfo } };
         } catch (err) {
             try { await device.close(); } catch (_closeErr) { /* ignore */ }
@@ -861,6 +943,9 @@ export function createM280FlatbedScanner({
                 usbVendorId: null,
                 usbProductId: null,
                 cameraReady: false,
+                cardDetected: false,
+                hasError: false,
+                lastStatusRaw: 0,
             });
             const classified = classifyFlatbedError(err);
             if (!silent && !classified.cancelled && typeof onError === 'function') {
@@ -913,6 +998,8 @@ export function createM280FlatbedScanner({
             return { ok: false, busy: true, error: 'Flatbed Capture Already In Progress.' };
         }
         capturing = true;
+        cardTriggerArmed = false;
+        cardPresentSinceMs = null;
         emitState({ status: 'scanning' });
         const startedAt = Date.now();
         let rawBuffer = null;
@@ -986,6 +1073,9 @@ export function createM280FlatbedScanner({
             usbVendorId: null,
             usbProductId: null,
             cameraReady: false,
+            cardDetected: false,
+            hasError: false,
+            lastStatusRaw: 0,
         });
     };
 
@@ -1000,6 +1090,7 @@ export function createM280FlatbedScanner({
         connect,
         reconnectAuthorized,
         captureRawFrame,
+        setAutoTrigger,
         disconnect,
         dispose,
         getState: () => ({ ...state }),
@@ -1009,12 +1100,15 @@ export function createM280FlatbedScanner({
 
 /**
  * Shared browser-tab WebUSB session for the E-Seek M280 / M280v2 flatbed.
- * Routes physical hardware Capture Button presses to the highest-priority
- * active subscriber (AddMemberModal priority 10 > MembersPage priority 1).
+ * Routes physical hardware Capture Button presses and hands-free card-detected
+ * auto-triggers to the highest-priority active subscriber (AddMemberModal
+ * priority 10 > MembersPage priority 1).
  */
 export function createSharedFlatbedSession({
     usb = typeof navigator !== 'undefined' ? navigator.usb : null,
     pollMs = 250,
+    autoTrigger = false,
+    autoTriggerSettleMs = 500,
 } = {}) {
     const subscribers = new Set();
     let lastError = '';
@@ -1036,26 +1130,31 @@ export function createSharedFlatbedSession({
         }
     };
 
+    const routeHighestPriority = (callbackKey) => {
+        let target = null;
+        for (const sub of subscribers) {
+            if (typeof sub[callbackKey] !== 'function') continue;
+            if (!target || sub.priority >= target.priority) target = sub;
+        }
+        if (target) target[callbackKey]();
+    };
+
     const scanner = createM280FlatbedScanner({
         usb,
         pollMs,
+        autoTrigger,
+        autoTriggerSettleMs,
         onStatusChange: (nextState) => {
             if (nextState.status === 'connected' || nextState.status === 'scanning') lastError = '';
             notifyStatus(nextState);
         },
         onError: notifyError,
-        onCaptureButton: () => {
-            let target = null;
-            for (const sub of subscribers) {
-                if (typeof sub.onCaptureButton !== 'function') continue;
-                if (!target || sub.priority >= target.priority) target = sub;
-            }
-            if (target) target.onCaptureButton();
-        },
+        onCaptureButton: () => routeHighestPriority('onCaptureButton'),
+        onCardDetected: () => routeHighestPriority('onCardDetected'),
     });
 
-    const subscribe = ({ onStatusChange, onError, onCaptureButton, priority = 0 } = {}) => {
-        const entry = { onStatusChange, onError, onCaptureButton, priority };
+    const subscribe = ({ onStatusChange, onError, onCaptureButton, onCardDetected, priority = 0 } = {}) => {
+        const entry = { onStatusChange, onError, onCaptureButton, onCardDetected, priority };
         subscribers.add(entry);
         if (typeof onStatusChange === 'function') onStatusChange(scanner.getState());
         if (lastError && typeof onError === 'function') onError(lastError);
@@ -1076,6 +1175,7 @@ export function createSharedFlatbedSession({
             return scanner.reconnectAuthorized();
         },
         captureRawFrame: () => scanner.captureRawFrame(),
+        setAutoTrigger: (enabled) => scanner.setAutoTrigger(enabled),
         disconnect: () => {
             lastError = '';
             return scanner.disconnect();
