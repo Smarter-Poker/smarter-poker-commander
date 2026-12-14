@@ -5,6 +5,8 @@
  * Full clock controls, break management, H4H, final table mode
  * Can open in fullscreen for projector display
  */
+import useTournamentToolSwitches from '../../../../src/hooks/useTournamentToolSwitches';
+import { useToolShown } from '../../../../src/hooks/useToolShown';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -317,6 +319,9 @@ export default function TDClock() {
   const router = useRouter();
   const { tournamentId } = router.query;
   const [floor, setFloor] = useState(null);
+  const toolSwitches = useTournamentToolSwitches();
+  // Tool usage for Tournament Settings (once per device per day while the tool is on).
+  useToolShown('finish_eta', toolSwitches.isOn('finish_eta'));
   // B-30: ticks the manual break countdown once a second.
   const [nowMs] = useClientNow({ asNumber: true, intervalMs: 1000 });
   const [clockMeta, setClockMeta] = useState(null);
@@ -1764,7 +1769,7 @@ export default function TDClock() {
                   </span>
                 </div>
               )}
-              {projectedFinishClockLabel && (
+              {toolSwitches.isOn('finish_eta') && projectedFinishClockLabel && (
                 <div className="w-full pt-2 mt-1 border-t border-[#1E3A5F] flex items-center gap-2 text-xs text-[#F2F7FF]">
                   <Clock className="w-3.5 h-3.5 text-[#F2F7FF] flex-shrink-0" />
                   <span className="font-bold text-[#F2F7FF]">Projected Event Finish:</span>
@@ -1780,7 +1785,7 @@ export default function TDClock() {
             </div>
 
             {/* Final Table Blind Rollback / Heads-Up Level Halving 1-Tap Banner */}
-            {(ftAdjustment.rollbackRecommended || ftAdjustment.headsUpHalvingRecommended) && (
+            {toolSwitches.isOn('final_table_rollback') && (ftAdjustment.rollbackRecommended || ftAdjustment.headsUpHalvingRecommended) && (
               <div className="w-full max-w-lg mb-4 p-3.5 rounded-xl bg-[#0D192E] border-2 border-[#1054AE] space-y-2.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div>
@@ -1981,7 +1986,7 @@ export default function TDClock() {
                 </div>
 
                 {/* Break-End "All Tables Ready" Roll-Call Gate */}
-                {activeTableNumbers.length > 0 && (
+                {toolSwitches.isOn('restart_gate') && activeTableNumbers.length > 0 && (
                   <div className="mt-3 p-3 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-2.5">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div>
@@ -2717,6 +2722,7 @@ export default function TDClock() {
                   </div>
                 </div>
                 {/* TD Fleet Table-Tablet Shot Clock Controls (Table Tablets ONLY, Never TVs) */}
+                {toolSwitches.isOn('shot_clock_fleet') && (
                 <div className="mt-3 pt-3 border-t border-[#1E3A5F] space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-[#F2F7FF]">
@@ -2748,6 +2754,7 @@ export default function TDClock() {
                     </SatinButton>
                   </div>
                 </div>
+                )}
               </div>
             )}
 
@@ -2828,6 +2835,7 @@ export default function TDClock() {
             )}
 
             {/* Preset Tournament Floor PA Announcement Deck */}
+            {toolSwitches.isOn('floor_pa_deck') && (
             <div className="w-full max-w-lg mt-4 p-4 rounded-2xl bg-[#0A1829] border border-[#1E3A5F] space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -2854,6 +2862,7 @@ export default function TDClock() {
                 ))}
               </div>
             </div>
+            )}
 
             {/* ===== FLOOR ANNOUNCEMENTS (single tap: banner + push) ===== */}
             <div className="w-full max-w-lg mt-6">

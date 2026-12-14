@@ -4,6 +4,7 @@
  * Returns suggested player moves to balance tournament tables
  * Algorithm: break table with fewest players if possible, otherwise move from fullest to emptiest
  */
+import { fetchTournamentToolSwitches, isToolOn } from '../../../../src/lib/commander/tournamentToolSwitches';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { securePick } from '../../../../src/lib/commander/secureShuffle';
 // 2026-08-20 security fix: this route is GET-only and returns player names,
@@ -177,7 +178,9 @@ export default async function handler(req, res) {
       const breakOrder = Array.isArray(tournament.settings?.break_order)
         ? tournament.settings.break_order.map(Number).filter(Number.isFinite)
         : [];
-      const keepApartGroups = Array.isArray(tournament.settings?.keep_apart_groups)
+      // Keep-apart is a per-room switch (Tournament Settings > Tournament Tools).
+      const keepApartOn = isToolOn(await fetchTournamentToolSwitches(getSupabase(), tournament.venue_id), 'keep_apart');
+      const keepApartGroups = keepApartOn && Array.isArray(tournament.settings?.keep_apart_groups)
         ? tournament.settings.keep_apart_groups
         : [];
       const playersByTable = new Map();

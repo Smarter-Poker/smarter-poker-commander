@@ -222,13 +222,19 @@ export default function IdCaptureModal({
 
     const streamRef = useRef(null);
     const clientRef = useRef(null);
-    const timerRef = useRef(null);
-    const rafRef = useRef(null);
+    // Stream acquisition and frame loops have different lifetimes. Replacing
+    // an interrupted stream must never cancel the mounted frame loops.
+    const cameraGenerationRef = useRef(0);
+    const cameraPendingRef = useRef(null);
     const mountedRef = useRef(true);
     const sessionTokenRef = useRef(0);
     const capturingRef = useRef(false);
     const detectBusyRef = useRef(false);
     const pausedRef = useRef(false);
+    const autoCaptureRef = useRef(autoCapture);
+    autoCaptureRef.current = autoCapture;
+    const releaseFaceReaderRef = useRef(onReleaseFaceReader);
+    releaseFaceReaderRef.current = onReleaseFaceReader;
 
     const smoothQuadRef = useRef(null);
     const lastQuadRef = useRef(null);
@@ -253,8 +259,8 @@ export default function IdCaptureModal({
     // ── teardown ────────────────────────────────────────────────────────────
 
     const stopCamera = useCallback(() => {
-        if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
-        if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
+        cameraGenerationRef.current += 1;
+        cameraPendingRef.current = null;
         const stream = streamRef.current;
         streamRef.current = null;
         if (stream) stream.getTracks().forEach((t) => t.stop());
@@ -282,10 +288,10 @@ export default function IdCaptureModal({
     }, []);
 
     const releaseFaceReader = useCallback(() => {
-        if (typeof onReleaseFaceReader === 'function') {
-            try { onReleaseFaceReader(); } catch (_err) { /* ignore release failures */ }
+        if (typeof releaseFaceReaderRef.current === 'function') {
+            try { releaseFaceReaderRef.current(); } catch (_err) { /* ignore release failures */ }
         }
-    }, [onReleaseFaceReader]);
+    }, []);
 
     useEffect(() => {
         mountedRef.current = true;
@@ -330,6 +336,7 @@ export default function IdCaptureModal({
     // ── camera ──────────────────────────────────────────────────────────────
 
     const startCamera = useCallback(async () => {
+        if (cameraPendingRef.current !== null || capturingRef.current || (typeof document !== 'undefined' && document.hidden)) return;
         const token = sessionTokenRef.current;
         if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
             setCameraError({
@@ -342,12 +349,15 @@ export default function IdCaptureModal({
         }
 
         stopCamera();
-        capturingRef.current = false;
+        const generation = cameraGenerationRef.current;
+        cameraPendingRef.current = generation;
+        const current = () => mountedRef.current && sessionTokenRef.current === token && cameraGenerationRef.current === generation;
         stableCountRef.current = 0;
         smoothQuadRef.current = null;
         lastQuadRef.current = null;
         setStability(0);
         setDetected(false);
+        setStatus('Position The ID Inside The Frame');
         setCameraError(null);
 
         // The rear camera is a preference, not a requirement: a desk terminal
@@ -360,45 +370,50 @@ export default function IdCaptureModal({
 
         let stream = null;
         let lastError = null;
-        for (const constraints of attempts) {
-            try {
-                stream = await navigator.mediaDevices.getUserMedia(constraints);
-                break;
-            } catch (err) {
-                lastError = err;
-                if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError' || err.name === 'NotFoundError')) break;
+        try {
+            for (const constraints of attempts) {
+                if (!current()) return;
+                try {
+                    stream = await navigator.mediaDevices.getUserMedia(constraints);
+                    break;
+                } catch (err) {
+                    lastError = err;
+                    if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError' || err.name === 'NotFoundError')) break;
+                }
             }
-        }
 
-        if (!mountedRef.current || sessionTokenRef.current !== token) {
-            if (stream) stream.getTracks().forEach((t) => t.stop());
-            return;
-        }
+            if (!current()) {
+                if (stream) stream.getTracks().forEach((t) => t.stop());
+                return;
+            }
 
-        if (!stream) {
-            const name = lastError && lastError.name;
-            setCameraError({
-                title: name === 'NotAllowedError' || name === 'SecurityError' ? 'Camera Access Blocked'
-                    : name === 'NotFoundError' ? 'No Camera Found'
-                        : name === 'NotReadableError' ? 'Camera In Use'
-                            : 'Camera Unavailable',
-                body: name === 'NotAllowedError' || name === 'SecurityError'
-                    ? 'Allow Camera Access In The Browser Settings, Or Use The ID Scanner Field.'
-                    : name === 'NotReadableError'
-                        ? 'Another App Or Tab Is Using The Camera. Close It And Try Again.'
-                        : 'Use The ID Scanner Field Or Enter The Details By Hand.',
-            });
-            return;
-        }
+            if (!stream) {
+                const name = lastError && lastError.name;
+                setCameraError({
+                    title: name === 'NotAllowedError' || name === 'SecurityError' ? 'Camera Access Blocked'
+                        : name === 'NotFoundError' ? 'No Camera Found'
+                            : name === 'NotReadableError' ? 'Camera In Use'
+                                : 'Camera Unavailable',
+                    body: name === 'NotAllowedError' || name === 'SecurityError'
+                        ? 'Allow Camera Access In The Browser Settings, Or Use The ID Scanner Field.'
+                        : name === 'NotReadableError'
+                            ? 'Another App Or Tab Is Using The Camera. Close It And Try Again.'
+                            : 'Use The ID Scanner Field Or Enter The Details By Hand.',
+                });
+                return;
+            }
 
-        const video = videoRef.current;
-        if (!video) {
-            stream.getTracks().forEach((t) => t.stop());
-            return;
+            const video = videoRef.current;
+            if (!video) {
+                stream.getTracks().forEach((t) => t.stop());
+                return;
+            }
+            streamRef.current = stream;
+            video.srcObject = stream;
+            try { await video.play(); } catch (_err) { /* resumes on first gesture */ }
+        } finally {
+            if (cameraPendingRef.current === generation) cameraPendingRef.current = null;
         }
-        streamRef.current = stream;
-        video.srcObject = stream;
-        try { await video.play(); } catch (_err) { /* resumes on first gesture */ }
     }, [stopCamera]);
 
     // Advance session token when modal opens or closes; wipe and reset all state on close.
@@ -435,7 +450,14 @@ export default function IdCaptureModal({
         if (typeof document === 'undefined') return undefined;
         const onVisibility = () => {
             pausedRef.current = document.hidden;
-            if (!document.hidden && isOpen && phase === 'camera' && !cameraError) {
+            if (document.hidden) {
+                stableCountRef.current = 0;
+                lastQuadRef.current = null;
+                smoothQuadRef.current = null;
+                setStability(0);
+                setDetected(false);
+            }
+            if (!document.hidden && isOpen && phase === 'camera' && !cameraError && !capturingRef.current) {
                 const tracks = streamRef.current?.getVideoTracks?.() || [];
                 const allLive = tracks.length > 0 && tracks.every((t) => t.readyState === 'live');
                 if (!allLive) {
@@ -443,6 +465,7 @@ export default function IdCaptureModal({
                 }
             }
         };
+        pausedRef.current = document.hidden;
         document.addEventListener('visibilitychange', onVisibility);
         return () => document.removeEventListener('visibilitychange', onVisibility);
     }, [isOpen, phase, cameraError, startCamera]);
@@ -454,13 +477,15 @@ export default function IdCaptureModal({
     const runDetection = useCallback(async () => {
         const video = videoRef.current;
         const client = clientRef.current;
-        if (!video || !client || capturingRef.current || pausedRef.current || detectBusyRef.current) return;
-        if (!video.videoWidth) return;
+        if (!video || !client || !streamRef.current || capturingRef.current || pausedRef.current || detectBusyRef.current) return;
+        if (video.readyState < 2 || !video.videoWidth) return;
 
         const token = sessionTokenRef.current;
+        const generation = cameraGenerationRef.current;
+        let frame = null;
         detectBusyRef.current = true;
         try {
-            const frame = frameFromVideo(video, LIVE_DETECT_DIM);
+            frame = frameFromVideo(video, LIVE_DETECT_DIM);
             if (!frame) return;
             detectScaleRef.current = video.videoWidth / frame.width;
             detectWidthRef.current = frame.width;
@@ -471,7 +496,7 @@ export default function IdCaptureModal({
                 // Telling the detector keeps it locked on the ID instead of the desk.
                 preferAspect: targetAspect,
             });
-            if (!mountedRef.current || capturingRef.current || sessionTokenRef.current !== token) return;
+            if (!mountedRef.current || capturingRef.current || pausedRef.current || sessionTokenRef.current !== token || cameraGenerationRef.current !== generation) return;
 
             if (!detection) {
                 stableCountRef.current = 0;
@@ -508,9 +533,9 @@ export default function IdCaptureModal({
 
             if (!confident) setStatus('Move Closer To The ID');
             else if (!sharp || !steady) setStatus('Hold Steady');
-            else setStatus(autoCapture ? 'Capturing' : 'Ready. Tap The Shutter');
+            else setStatus(autoCaptureRef.current ? 'Capturing' : 'Ready. Tap The Shutter');
 
-            if (autoCapture && stableCountRef.current >= AUTO.stableFrames && !capturingRef.current) {
+            if (autoCaptureRef.current && stableCountRef.current >= AUTO.stableFrames && !capturingRef.current) {
                 if (captureSideRef.current) captureSideRef.current(detection.quad, frame.width);
             }
         } catch (err) {
@@ -518,29 +543,32 @@ export default function IdCaptureModal({
                 console.warn('[idscan] detection failed:', err && err.message);
             }
         } finally {
+            wipe(frame?.data);
             detectBusyRef.current = false;
         }
-    }, [autoCapture, targetAspect]);
+    }, [targetAspect]);
 
     useEffect(() => {
-        if (!isOpen || phase !== 'camera') return undefined;
+        if (!isOpen || phase !== 'camera' || cameraError) return undefined;
         let cancelled = false;
+        let timer = null;
         const tick = async () => {
             if (cancelled) return;
             await runDetection();
             if (cancelled) return;
-            timerRef.current = setTimeout(tick, DETECT_INTERVAL_MS);
+            timer = setTimeout(tick, DETECT_INTERVAL_MS);
         };
-        timerRef.current = setTimeout(tick, 400);
+        timer = setTimeout(tick, 400);
         return () => {
             cancelled = true;
-            if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+            if (timer !== null) clearTimeout(timer);
         };
-    }, [isOpen, phase, runDetection]);
+    }, [isOpen, phase, cameraError, runDetection]);
 
     // Overlay: a card-shaped guide plus the live outline.
     useEffect(() => {
-        if (!isOpen || phase !== 'camera') return undefined;
+        if (!isOpen || phase !== 'camera' || cameraError) return undefined;
+        let raf = null;
         const draw = () => {
             const video = videoRef.current;
             const overlay = overlayRef.current;
@@ -549,14 +577,16 @@ export default function IdCaptureModal({
                 const dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
                 const w = Math.max(1, Math.round(rect.width));
                 const h = Math.max(1, Math.round(rect.height));
-                if (overlay.width !== w * dpr || overlay.height !== h * dpr) {
-                    overlay.width = w * dpr;
-                    overlay.height = h * dpr;
+                const pixelWidth = Math.round(w * dpr);
+                const pixelHeight = Math.round(h * dpr);
+                if (overlay.width !== pixelWidth || overlay.height !== pixelHeight) {
+                    overlay.width = pixelWidth;
+                    overlay.height = pixelHeight;
                     overlay.style.width = `${w}px`;
                     overlay.style.height = `${h}px`;
                 }
                 const ctx = overlay.getContext('2d');
-                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                ctx.setTransform(pixelWidth / w, 0, 0, pixelHeight / h, 0, 0);
                 ctx.clearRect(0, 0, w, h);
 
                 // Card- or passport-shaped guide clamped vertically inside the viewfinder.
@@ -605,13 +635,13 @@ export default function IdCaptureModal({
                     }
                 }
             }
-            rafRef.current = requestAnimationFrame(draw);
+            raf = requestAnimationFrame(draw);
         };
-        rafRef.current = requestAnimationFrame(draw);
+        raf = requestAnimationFrame(draw);
         return () => {
-            if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
+            if (raf !== null) cancelAnimationFrame(raf);
         };
-    }, [isOpen, phase, targetAspect]);
+    }, [isOpen, phase, cameraError, targetAspect]);
 
     // ── capture ─────────────────────────────────────────────────────────────
 
@@ -935,15 +965,23 @@ export default function IdCaptureModal({
     const captureSide = useCallback(async (detectQuad, detectWidth) => {
         const video = videoRef.current;
         const client = clientRef.current;
-        if (!video || !video.videoWidth || !client) return;
+        if (!video || !video.videoWidth || video.readyState < 2 || !client || !streamRef.current || pausedRef.current) return;
         if (capturingRef.current) return;
         capturingRef.current = true;
-        if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
 
         const token = sessionTokenRef.current;
-        const full = frameFromVideo(video);
+        let full = null;
+        try {
+            full = frameFromVideo(video);
+        } catch (_err) {
+            // Some tablets report dimensions before their first drawable frame.
+            // Do not strand the capture lock or stop the live loop.
+            setStatus('Hold Steady And Try Again');
+        }
         if (!full) {
             capturingRef.current = false;
+            stableCountRef.current = 0;
+            setStability(0);
             return;
         }
         stopCamera();
@@ -986,7 +1024,9 @@ export default function IdCaptureModal({
                     setProcessingLabel(isPassportMode ? 'Reading Passport MRZ...' : 'Checking Front Of ID...');
                     frontOutcome = await readCropForFront(cropRef.current, token);
                     if (!mountedRef.current || sessionTokenRef.current !== token) return;
-                    frontReadAttemptedRef.current = true;
+                    // A failed or timed-out front read must not disable the
+                    // existing bounded fallback when the barcode also fails.
+                    frontReadAttemptedRef.current = Boolean(frontOutcome?.read?.ok);
                 }
                 const frontRead = frontOutcome && frontOutcome.read ? frontOutcome.read : null;
                 const mrzMatched = Boolean(frontOutcome && frontOutcome.isMrz && frontRead && frontRead.ok);
@@ -1034,6 +1074,10 @@ export default function IdCaptureModal({
             console.warn('[idscan] capture failed:', err && err.message);
             if (mountedRef.current && sessionTokenRef.current === token) {
                 capturingRef.current = false;
+                // Stop an automatic capture/reopen loop after processing fails.
+                autoCaptureRef.current = false;
+                setAutoCapture(false);
+                setBusy(false);
                 setPhase('camera');
             }
         } finally {
@@ -1222,9 +1266,9 @@ export default function IdCaptureModal({
 
                             <div className="flex items-center justify-between gap-3">
                                 <div className="flex rounded-full border border-[#445E77] overflow-hidden">
-                                    <button onClick={() => setAutoCapture(true)}
+                                    <button onClick={() => { autoCaptureRef.current = true; setAutoCapture(true); }}
                                         className={`px-4 py-2 text-sm font-medium ${autoCapture ? 'bg-[#0C55C0] text-white' : 'text-[#BDD0E2]'}`}>Auto</button>
-                                    <button onClick={() => { setAutoCapture(false); stableCountRef.current = 0; setStability(0); }}
+                                    <button onClick={() => { autoCaptureRef.current = false; setAutoCapture(false); stableCountRef.current = 0; setStability(0); }}
                                         className={`px-4 py-2 text-sm font-medium ${!autoCapture ? 'bg-[#0C55C0] text-white' : 'text-[#BDD0E2]'}`}>Manual</button>
                                 </div>
                                 <button onClick={() => captureSide(lastQuadRef.current, detectWidthRef.current)}

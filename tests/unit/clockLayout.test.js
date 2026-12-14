@@ -222,9 +222,11 @@ describe('clock-presets API validates the layout on every write', () => {
     expect(res.body.data.display_options.layout).toEqual(cleaned);
     expect(harness.db.tables.commander_clock_presets[0].display_options.layout).toEqual(cleaned);
     res = await put({ display_options: { show_payouts: true, layout: { zones: 'nope' } } });
-    expect(harness.db.tables.commander_clock_presets[0].display_options).toEqual({ show_payouts: true });
+    // Usage counts (clockPresetSharing.js) ride along as a server-owned key.
+    const content = () => { const { usage: _usage, ...rest } = harness.db.tables.commander_clock_presets[0].display_options; return rest; };
+    expect(content()).toEqual({ show_payouts: true });
     res = await put({ display_options: { layout: DEFAULT_CLOCK_LAYOUT } });
-    expect(harness.db.tables.commander_clock_presets[0].display_options).toEqual({});
+    expect(content()).toEqual({});
     res = await call(presets, { method: 'POST', headers, body: { name: 'Built', display_options: { layout: dirty } } });
     expect(res.statusCode).toBe(201);
     expect(res.body.data.display_options.layout).toEqual(cleaned);
@@ -250,6 +252,6 @@ describe('clock-presets API validates the layout on every write', () => {
       expect(read(file), file).toMatch(/import \{[^}]*\bnormalizeClockPreset\b[^}]*\} from '[./]+\/src\/lib\/commander\/clockLayout'/);
     }
     expect(read('pages/api/clock-presets.js')).toMatch(/import \{ normalizeClockDisplayOptions \} from '\.\.\/\.\.\/src\/lib\/commander\/clockLayout'/);
-    expect(read('pages/commander/tournaments/[id]/clock-display.js')).toContain('layout={displayOpts.layout} facts={clockFacts}');
+    expect(read('pages/commander/tournaments/[id]/clock-display.js')).toContain('layout={screenOpts.layout} facts={clockFacts}');
   });
 });

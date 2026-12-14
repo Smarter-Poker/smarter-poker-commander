@@ -10,10 +10,11 @@ import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { leagueBelongsToVenue } from '../index';
-import { PUBLIC_LEAGUE_COLUMNS, PUBLIC_LEAGUE_STATUSES } from '../active';
+import { PUBLIC_LEAGUE_COLUMNS, isPublicLeague, publicLeague } from '../active';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
-import { sanitizeScoringSystemInput } from '../../../../src/lib/commander/leagueConfig';
-import { syncLeagueWithFinishedEvents } from '../../../../src/lib/commander/leagueStandings';
+import { sanitizeScoringSystemInput, parseLeagueConfig, rulesWithSeasonState, resolvePlayerAlias } from '../../../../src/lib/commander/leagueConfig';
+import { approveLockedChange, writeLeagueAudit, VALID_LEAGUE_STATUSES } from '../../../../src/lib/commander/leagueOps';
+import { syncLeagueWithFinishedEvents, upcomingLeagueEvents } from '../../../../src/lib/commander/leagueStandings';
 
 let _supabase = null;
 function getSupabase() {
@@ -25,7 +26,6 @@ function getSupabase() {
     return _supabase;
 }
 
-const VALID_LEAGUE_STATUSES = ['upcoming', 'active', 'completed', 'closed', 'cancelled'];
 
 export default async function handler(req, res) {
   try {
@@ -65,7 +65,7 @@ export default async function handler(req, res) {
         .maybeSingle();
 
       // Same rule as the public list: a draft or cancelled league is not shown.
-      if (leagueError || !league || !PUBLIC_LEAGUE_STATUSES.includes(String(league.status || '').toLowerCase())) {
+      if (leagueError || !league || !isPublicLeague(league)) {
         return res.status(404).json({
           success: false,
           error: { code: 'NOT_FOUND', message: 'League Not Found' }
@@ -81,6 +81,13 @@ export default async function handler(req, res) {
         console.error('[leagues/[id]] player count error:', countErr.message || countErr);
       }
 
+      let upcoming = [];
+      try {
+        upcoming = await upcomingLeagueEvents(getSupabase(), league);
+      } catch (upErr) {
+        console.error('[leagues/[id]] upcoming events error:', upErr?.message || upErr);
+      }
+
       // Check if current user is joined (if authenticated)
       let isJoined = false;
       const authHeader = req.headers.authorization;
@@ -92,16 +99,16 @@ export default async function handler(req, res) {
         }
         const user = authData?.user;
         if (user) {
-          const { data: membership, error: membershipErr } = await getSupabase()
-            .from('commander_league_standings')
-            .select('id')
-            .eq('league_id', id)
-            .eq('player_id', user.id)
-            .maybeSingle();
-          if (membershipErr) {
-            console.error('[leagues/[id]] membership lookup error:', membershipErr.message || membershipErr);
-          }
-          isJoined = !!membership;
+          // Joined = on the roster OR already on the board. A player who just
+          // joined has a roster row but no standings yet.
+          const myKey = resolvePlayerAlias(`p:${user.id}`, parseLeagueConfig(league.scoring_system).player_aliases);
+          const [{ data: standing, error: standingErr }, { data: membership, error: membershipErr }] = await Promise.all([
+            getSupabase().from('commander_league_standings').select('id').eq('league_id', id).eq('player_key', myKey).maybeSingle(),
+            getSupabase().from('commander_league_memberships').select('id, enrolled').eq('league_id', id).eq('player_key', myKey).maybeSingle(),
+          ]);
+          if (standingErr) console.error('[leagues/[id]] standing lookup error:', standingErr.message || standingErr);
+          if (membershipErr) console.error('[leagues/[id]] membership lookup error:', membershipErr.message || membershipErr);
+          isJoined = Boolean(standing) || Boolean(membership?.enrolled);
         }
       }
 
@@ -109,10 +116,10 @@ export default async function handler(req, res) {
         success: true,
         data: {
           league: {
-            ...league,
+            ...publicLeague(league),
             player_count: playerCount || 0
           },
-          events: [], // Would come from events table
+          events: upcoming,
           is_joined: isJoined
         }
       });
@@ -213,8 +220,22 @@ async function updateLeague(req, res, staff) {
         : String(updates.season).trim().slice(0, 80);
     }
 
+    let lockApprover = null;
     if (updates.scoring_system !== undefined) {
-      updates.scoring_system = sanitizeScoringSystemInput(updates.scoring_system);
+      const prevCfg = parseLeagueConfig(existing.scoring_system);
+      const incoming = sanitizeScoringSystemInput(updates.scoring_system);
+      // Merges and the lock live in the same JSON; an edit from the builder
+      // must never drop them.
+      // Season state (merges, moves, cancelled weeks, the lock) is never taken
+      // from the editor's copy, which may be stale; it is carried from the DB.
+      updates.scoring_system = typeof incoming === 'object' && incoming
+        ? rulesWithSeasonState(incoming, existing.scoring_system)
+        : incoming;
+      // Rules lock: changing a locked formula needs a manager (or a manager PIN).
+      if (prevCfg.rules_locked && JSON.stringify(sanitizeScoringSystemInput(existing.scoring_system)) !== JSON.stringify(updates.scoring_system)) {
+        lockApprover = await approveLockedChange(res, existing, staff, body.manager_pin);
+        if (!lockApprover) return;
+      }
     }
 
     if (updates.prize_pool !== undefined) {
@@ -240,6 +261,14 @@ async function updateLeague(req, res, staff) {
       .maybeSingle();
 
     if (updErr) throw updErr;
+
+    if (updated) {
+      const changed = Object.keys(updates);
+      const before = Object.fromEntries(changed.map(k => [k, existing[k] ?? null]));
+      await writeLeagueAudit(getSupabase(), updated, staff, updates.scoring_system !== undefined ? 'rules_edited' : 'league_edited',
+        `${updates.scoring_system !== undefined ? 'Scoring rules edited' : 'League details edited'}: ${changed.join(', ')}${lockApprover && lockApprover !== staff ? ` (approved by ${lockApprover.display_name || lockApprover.name || 'manager'} PIN)` : ''}`,
+        { before, after: updates });
+    }
 
     // If scoring rules or season window changed, recompute standings from finished events.
     if (updated && (updates.scoring_system !== undefined || updates.season_start !== undefined || updates.season_end !== undefined)) {

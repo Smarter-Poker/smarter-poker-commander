@@ -1,12 +1,14 @@
 import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
+import { Shield } from 'lucide-react';
 import { commanderSignOut } from '../../../lib/commanderLogout';
 import { useHeaderPortrait } from '../../../lib/commander/headerPortrait';
 import GlobalHeader from './ApprovedWorldHubHeader';
 
 const ThemeModeToggle = dynamic(() => import('@smarter-poker/commander-shared/components/commander/shared/ThemeModeToggle'), { ssr: false });
 const AccountSwitcher = dynamic(() => import('@smarter-poker/commander-shared/components/commander/shared/AccountSwitcher'));
+const StaffTwoFactorPrompt = dynamic(() => import('../security/StaffTwoFactorPrompt'), { ssr: false });
 const PENDING_SUPABASE = {
   auth: {
     getSession: () => Promise.reject(new Error('pending')),
@@ -26,6 +28,15 @@ const MENU_ITEMS = [
 export default function StandaloneGlobalHeader() {
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [openTwoFactorRequest, setOpenTwoFactorRequest] = useState(0);
+  // The desk is the only authenticated staff workspace using this fallback
+  // header. Login, registration, SSO and onboarding must not offer the action.
+  const isStaffDesk = router.pathname === '/commander/waitlist/desk';
+  useEffect(() => {
+    // This app-level header survives navigation between standalone routes.
+    // Never replay an old menu click when returning from sign-in or onboarding.
+    if (!isStaffDesk) setOpenTwoFactorRequest(0);
+  }, [isStaffDesk]);
   const [supabase, setSupabase] = useState(PENDING_SUPABASE);
   useEffect(() => {
     let alive = true;
@@ -75,9 +86,20 @@ export default function StandaloneGlobalHeader() {
             {MENU_ITEMS.map(([label, href]) => (
               <button type="button" className="standalone-approved-menu__item" key={href} aria-current={router.pathname === href ? 'page' : undefined} onClick={() => go(href)}>{label}</button>
             ))}
+            {isStaffDesk && (
+              <button type="button" className="standalone-approved-menu__item" onClick={() => {
+                setMenuOpen(false);
+                setOpenTwoFactorRequest((request) => request + 1);
+              }}>
+                <Shield size={18} aria-hidden="true" /> Two-Factor Sign In
+              </button>
+            )}
             <button type="button" className="standalone-approved-menu__item standalone-approved-menu__signout" onClick={handleSignOut}>Sign Out</button>
           </nav>
         </>
+      )}
+      {isStaffDesk && openTwoFactorRequest > 0 && (
+        <StaffTwoFactorPrompt openRequest={openTwoFactorRequest} reminderEnabled={false} />
       )}
     </>
   );

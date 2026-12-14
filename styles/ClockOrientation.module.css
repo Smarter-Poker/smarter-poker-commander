@@ -1,0 +1,6 @@
+/* Preset editor (2026-12-14): the Landscape / Portrait switch and the portrait preview. */
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.stage { position: relative; }
+/* A 9:16 TV: the same preview board, stood on its side and centred. */
+.portrait { width: min(100%, 380px); margin-inline: auto; }
+.portrait [aria-label="Clock Theme Preview"] { aspect-ratio: 9 / 16; }

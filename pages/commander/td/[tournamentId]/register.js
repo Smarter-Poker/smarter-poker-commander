@@ -1,4 +1,6 @@
 import styles from '../../../../styles/Director.module.css';
+import useTournamentToolSwitches from '../../../../src/hooks/useTournamentToolSwitches';
+import { useToolShown } from '../../../../src/hooks/useToolShown';
 import { DirectorNav, Scene, money } from '../../../../src/components/commander/td/DirectorUI';
 import { CLUB_CHANGED, useConfirmationClub } from '../../../../src/lib/commander/clubConfirmation';
 /**
@@ -84,6 +86,9 @@ export default function TDRegisterPlayer() {
   const club = useConfirmationClub();
     const router = useRouter();
   const [task, setTask] = useState(null);
+  const toolSwitches = useTournamentToolSwitches();
+  // Tool usage for Tournament Settings (once per device per day while the tool is on).
+  useToolShown('late_reg_stack', toolSwitches.isOn('late_reg_stack'));
     const { tournamentId, reentry, member_id: queryMemberId } = router.query;
     useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-register'); }, []);
 
@@ -384,6 +389,39 @@ export default function TDRegisterPlayer() {
         if (trimmed.length < 2 || !vid || scanningCode) return { matched: false, terminal: false };
 
         setScanningCode(true);
+        // A player's online pre-registration check-in code (src/lib/commander/checkinCode.js).
+        if (/^pc1\./i.test(trimmed)) {
+            try {
+                const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/checkin-lookup`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ code: trimmed }),
+                });
+                const json = await readJson(res);
+                if (!res.ok || !json?.success) {
+                    setMessage({ type: 'error', text: extractErrorMessage(json?.error, 'Could Not Look Up That Check-In Code') });
+                    return { matched: false, terminal: true };
+                }
+                const found = apiData(json) || {};
+                const name = found.player_name || 'Player';
+                if (found.paid) {
+                    const seat = found.table_number != null && found.seat_number != null ? ` Table ${found.table_number}, Seat ${found.seat_number}.` : '';
+                    setMessage({ type: 'success', text: `${name} Has Already Paid.${seat}` });
+                    return { matched: true, terminal: true };
+                }
+                setSelectedPlayer({ id: found.player_id || null, member_id: null, member_number: null, qr_code: null, player_name: name, phone: found.player_phone || '', checkin_entry_id: found.entry_id });
+                setSearchQuery('');
+                setSearchResults([]);
+                setHighlightedIndex(-1);
+                setMessage({ type: 'success', text: `Online Pre-Registration Found For ${name}. Take The Buy-In To Confirm Their Seat.` });
+                return { matched: true, terminal: true };
+            } catch {
+                setMessage({ type: 'error', text: 'Could Not Look Up That Check-In Code' });
+                return { matched: false, terminal: true };
+            } finally {
+                setScanningCode(false);
+            }
+        }
         try {
             const scanRes = await commanderFetch('/api/commander/members/scan', {
                 method: 'POST',
@@ -411,7 +449,7 @@ export default function TDRegisterPlayer() {
         } finally {
             setScanningCode(false);
         }
-    }, [venueId, tournament?.venue_id, scanningCode, selectPlayer]);
+    }, [venueId, tournament?.venue_id, scanningCode, selectPlayer, tournamentId]);
 
     const startCameraQrScan = async () => {
         if (cameraScanOpen) {
@@ -798,6 +836,7 @@ export default function TDRegisterPlayer() {
             if (!res.ok || !json?.success) {
                 const errMsg = extractErrorMessage(json?.error, 'Registration Failed');
                 setMessage({ type: 'error', text: errMsg });
+                if (selectedPlayer.checkin_entry_id) await fetchTournament();
                 return;
             }
 
@@ -880,6 +919,7 @@ export default function TDRegisterPlayer() {
         } catch (err) {
             console.warn('Registration error:', err);
             setMessage({ type: 'error', text: 'Response Unavailable. Retry The Same Registration Or Verify The Ticket And Cage Payment.' });
+            if (selectedPlayer?.checkin_entry_id) await fetchTournament();
         } finally {
             registrationLock.current = false;
             setRegistering(false);
@@ -1146,7 +1186,7 @@ export default function TDRegisterPlayer() {
                 )}
 
                 {/* Live Starting Stack in BBs + Exact Wall-Clock Late-Reg Cutoff */}
-                {!isTournamentEnded && liveLateReg.startingStackBb > 0 && (
+                {toolSwitches.isOn('late_reg_stack') && !isTournamentEnded && liveLateReg.startingStackBb > 0 && (
                     <div style={{
                         padding: '10px 14px',
                         borderRadius: 12,
@@ -1187,7 +1227,7 @@ export default function TDRegisterPlayer() {
                 )}
 
                 {/* Low-Stack Late-Reg Warning Banner */}
-                {!isTournamentEnded && liveLateReg.isLowStackWarning && (
+                {toolSwitches.isOn('late_reg_stack') && !isTournamentEnded && liveLateReg.isLowStackWarning && (
                     <div
                         role="alert"
                         style={{

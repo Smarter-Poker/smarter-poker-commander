@@ -15,6 +15,7 @@
  *
  * No staff login required for viewing.
  */
+import { isToolOn } from '../../../../src/lib/commander/tournamentToolSwitches';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
@@ -205,6 +206,8 @@ export default function TournamentPublic() {
   const [pageUrl, setPageUrl] = useState('');
 
   const [toast, setToast] = useState(null);
+  // Room switches for Wave 3 tools (sent with the tournament; every tool on until read).
+  const [publicToolSwitches, setPublicToolSwitches] = useState({});
 
   useEffect(() => {
     if (!toast) return;
@@ -229,6 +232,9 @@ export default function TournamentPublic() {
       const reqEndMs = Date.now();
 
       const tPayload = apiData(tRes);
+      if (tPayload.tool_switches && typeof tPayload.tool_switches === 'object') {
+        setPublicToolSwitches(tPayload.tool_switches);
+      }
       if (tPayload.tournament) {
         setTournament(tPayload.tournament);
         setLoadError(null);
@@ -477,6 +483,8 @@ export default function TournamentPublic() {
     return Number(t.total_chips_in_play) || (allEntries * (Number(t.starting_chips) || 0));
   })();
 
+  const lateRegStackOn = isToolOn(publicToolSwitches, 'late_reg_stack');
+  const finishEtaOn = isToolOn(publicToolSwitches, 'finish_eta');
   const liveLateReg = computeLiveLateRegMetrics({
     startingChips: Number(t.starting_chips) || 0,
     currentBigBlind,
@@ -765,12 +773,12 @@ export default function TournamentPublic() {
             </div>
 
             {/* Live Late-Reg Starting Stack BB + Exact Cutoff & Projected Finish Banner */}
-            {(liveLateReg.isLateRegOpen || projectedFinish.estimatedFinishIso) && (
+            {((lateRegStackOn && liveLateReg.isLateRegOpen) || (finishEtaOn && projectedFinish.estimatedFinishIso)) && (
               <div
                 data-testid="public-latereg-finish-banner"
                 className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3"
               >
-                {liveLateReg.isLateRegOpen && (
+                {lateRegStackOn && liveLateReg.isLateRegOpen && (
                   <div className="flex items-start gap-2.5">
                     <Clock className="w-4 h-4 text-[#1054AE] mt-0.5 flex-shrink-0" aria-hidden="true" />
                     <div>
@@ -793,7 +801,7 @@ export default function TournamentPublic() {
                     </div>
                   </div>
                 )}
-                {projectedFinish.estimatedFinishIso && (
+                {finishEtaOn && projectedFinish.estimatedFinishIso && (
                   <div className="flex items-start gap-2.5">
                     <Trophy className="w-4 h-4 text-[#F2F7FF] mt-0.5 flex-shrink-0" aria-hidden="true" />
                     <div>

@@ -1,4 +1,6 @@
 import styles from '../../../../styles/Director.module.css';
+import useTournamentToolSwitches from '../../../../src/hooks/useTournamentToolSwitches';
+import { useToolShown } from '../../../../src/hooks/useToolShown';
 import { DirectorNav, PhotoKey } from '../../../../src/components/commander/td/DirectorUI';
 /**
  * Tournament Director - Control Center
@@ -239,6 +241,9 @@ export default function TDControlCenter() {
   const [task, setTask] = useState(null);
   const { tournamentId } = router.query;
   const [floor, setFloor] = useState(null);
+  const toolSwitches = useTournamentToolSwitches();
+  // Tool usage for Tournament Settings (once per device per day while the tool is on).
+  useToolShown('exception_radar', toolSwitches.isOn('exception_radar'));
   const [floorConfirmedAt, setFloorConfirmedAt] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -1149,6 +1154,7 @@ export default function TDControlCenter() {
         )}
 
         {/* ===== REAL-TIME FLOOR-VS-CAGE EXCEPTION RADAR ===== */}
+        {toolSwitches.isOn('exception_radar') && (
         <div
           role="region"
           aria-label="Floor Vs Cage Exception Radar"
@@ -1224,6 +1230,7 @@ export default function TDControlCenter() {
             </div>
           )}
         </div>
+        )}
 
         <div className={styles.metrics}>
             <StatCard icon={Users} label="Remaining" value={stats.players_remaining} color="#F2F7FF" />

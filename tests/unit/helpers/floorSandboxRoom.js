@@ -285,8 +285,12 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
       s.deviceTokens.push({ token: tok, table_number: Number(b.table_number), revoked: false });
       return ok(201, { token: tok, table_number: Number(b.table_number), kind: b.kind || 'tablet' });
     }],
-    ['DELETE', /^\/api\/commander\/dealer\/device-token$/, (_b, _m, q) => {
+    ['DELETE', /^\/api\/commander\/dealer\/device-token$/, (b, _m, q) => {
+      // Mirrors the live route: a room-wide revoke needs { unpair_all: true, venue_id }
+      // in the body; any other target-less request is refused.
       const tn = Number(q.get('table_number'));
+      const allDevices = b?.unpair_all === true && b?.venue_id != null && !tn && ![...q.keys()].length;
+      if (!tn && !allDevices) return { status: 400, body: { success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid Or Conflicting Unpair Target' } } };
       for (const d of s.deviceTokens) {
         if (!tn || d.table_number === tn) d.revoked = true;
       }

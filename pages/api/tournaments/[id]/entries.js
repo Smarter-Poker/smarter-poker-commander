@@ -427,7 +427,11 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
         table_number: assignedTable,
         seat_number: assignedSeat,
         status: initialStatus,
-        current_chips: registerAsAlternate ? 0 : tournament.starting_chips
+        current_chips: registerAsAlternate ? 0 : tournament.starting_chips,
+        // 2026-12-14 (Phase 6): a player's own online sign-up is stamped so the
+        // cage can tell it from every other unpaid-looking entry (a satellite
+        // seat, a voucher) and convert ONLY this kind when it takes the buy-in.
+        ...(isStaffCaller ? {} : { metadata: { self_registered_at: new Date().toISOString() } })
       })
       .select(`
         *,

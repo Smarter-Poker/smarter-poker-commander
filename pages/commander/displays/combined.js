@@ -27,6 +27,7 @@ import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
+import { useSponsorAirtime } from '../../../src/lib/commander/useSponsorAirtime';
 import usePublicWaitlistAccess from '../../../src/hooks/usePublicWaitlistAccess';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
@@ -109,7 +110,16 @@ export function computeTableOccupied(t) {
   return Math.max(seatsCount, Number(t?.seated_count || 0), Number(activeGame?.current_players || 0));
 }
 
+// Split Clock (2026-12-13) is a mode of this display: ?layout=split.
+const SplitClockDisplay = dynamic(() => import('../../../src/components/commander/displays/SplitClockDisplay'), { ssr: false });
+
 export default function CombinedDisplay() {
+  const router = useRouter();
+  if (router.query.layout === 'split') return <SplitClockDisplay />;
+  return <CombinedPanels />;
+}
+
+function CombinedPanels() {
   useEffect(() => { busEmit.sessionStart('commander-displays-combined'); }, []);
   const router = useRouter();
   const isPreview = router.query.preview === '1';
@@ -132,6 +142,8 @@ export default function CombinedDisplay() {
 
   const { clubName, logoUrl: clubLogoUrl } = useClubBranding();
   const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: rawLayout === 'clock' ? 'clock' : 'combined', tournamentId: clockData?.tournament?.id || null });
+  // Sponsor screen time (Phase 5): paired room TVs only, never a preview.
+  useSponsorAirtime({ venueId, deviceId, enabled: !isPreview });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
   const bilingual = useVenueBilingualMode(venueId, router.query.bilingual || router.query.lang);
   const tr = bilingual.tr;
@@ -811,7 +823,8 @@ function PromotionsPanel({ promotions, customSlides = [], rewardsLadder = null, 
     asArray(customSlides).forEach((slide, i) => {
       items.push({
         kind: 'custom_slide',
-        id: slide?.id || `c-${i}`,
+        // A weighted sponsor can appear more than once per cycle; each turn keeps its own key.
+        id: `${slide?.id || 'c'}-${i}`,
         slide,
         durationMs: Math.max(5000, Math.min(120000, (Number(slide?.duration_seconds) || 10) * 1000)),
       });

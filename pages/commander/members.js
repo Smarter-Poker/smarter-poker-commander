@@ -35,6 +35,7 @@ import {
   getSharedFlatbedScanner,
 } from '@smarter-poker/commander-shared/lib/idscan/m280Flatbed.mjs';
 import { applyFlatbedAutoTrigger } from '../../src/lib/commander/flatbedAutoTrigger';
+import { recordScannerTelemetryEvent, scanClockNow } from '../../src/lib/commander/scannerHealthTelemetry';
 import {
   encodeEphemeralIdCanvas,
   encodeIdPortraitPhoto,
@@ -59,6 +60,7 @@ import {
 import { getMemberCardQrPayload } from '../../src/lib/commander/memberCardQr';
 import TestDataFilter from '../../src/components/commander/shared/TestDataFilter';
 import { identifyScannedMember, ID_LOOKUP_FAILED } from '../../src/lib/commander/identifyScannedMember';
+import MemberLeagueBadges from '../../src/components/commander/leagues/MemberLeagueBadges';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
@@ -230,6 +232,7 @@ export default function MembersPage() {
   const [wedgeScanning, setWedgeScanning] = useState(false);
   const [toast, setToast] = useState(null);
   const [checkinRewardBanner, setCheckinRewardBanner] = useState(null);
+  const [checkinLeague, setCheckinLeague] = useState(null);
   const [serialSupported, setSerialSupported] = useState(false);
   const [serialState, setSerialState] = useState({
     status: 'disconnected',
@@ -515,8 +518,9 @@ export default function MembersPage() {
 
   // Handle an AAMVA driver's license / state ID scan arriving on the Members page:
   // open an existing member's profile if matched, or launch Add Member pre-filled.
-  const handleScannedIdRecord = useCallback(async (rawValue, diag) => {
+  const handleScannedIdRecord = useCallback(async (rawValue, diag, scannerType = 'hid_wedge') => {
     if (!looksLikeAamva(rawValue)) {
+      recordScannerTelemetryEvent({ success: false, method: 'barcode', scanner_type: scannerType, error_code: 'not_an_id' });
       const info = diag || diagnoseRawScanPayload(rawValue);
       setToast({
         type: 'error',
@@ -526,9 +530,11 @@ export default function MembersPage() {
     }
     const record = parseAamva(rawValue);
     if (!record.ok || !record.fields || !Object.keys(record.fields).length) {
+      recordScannerTelemetryEvent({ success: false, method: 'barcode', scanner_type: scannerType, error_code: 'id_parse_failed' });
       setToast({ type: 'error', text: 'That Scan Could Not Be Read As An ID.' });
       return false;
     }
+    recordScannerTelemetryEvent({ success: true, method: 'barcode', scanner_type: scannerType });
     return handleScannedIdFields(record.fields, record.meta || {});
   }, [handleScannedIdFields]);
 
@@ -538,10 +544,19 @@ export default function MembersPage() {
     flatbedDecodingRef.current = true;
     setFlatbedDecoding(true);
     let rgbaSnapshot = null;
+    const scanStartedAt = scanClockNow();
+    const logFlatbed = (ev) => recordScannerTelemetryEvent({
+      scanner_type: 'eseek_m280',
+      capture_ms: scanClockNow() - scanStartedAt,
+      ...ev,
+    });
     try {
       const frame = await flatbed.captureRawFrame();
       if (!frame || !frame.ok) {
-        if (frame && !frame.busy && frame.error) setToast({ type: 'error', text: frame.error });
+        if (frame && !frame.busy && frame.error) {
+          setToast({ type: 'error', text: frame.error });
+          logFlatbed({ hardware_error: true, error_code: frame.error });
+        }
         return;
       }
       rgbaSnapshot = frame.rgba ? new Uint8ClampedArray(frame.rgba) : null;
@@ -558,6 +573,7 @@ export default function MembersPage() {
         hasFaceReader,
       });
       if (!decoded.ok) {
+        logFlatbed({ success: false, method: 'barcode', error_code: 'no_id_detected' });
         setToast({
           type: 'error',
           text: 'No ID Detected On Flatbed Glass - Place Front Or Back Of ID Face-Down And Try Again.',
@@ -600,6 +616,10 @@ export default function MembersPage() {
           }
         }
       }
+      logFlatbed({
+        success: true,
+        method: (decoded.mode === 'mrz' || decoded.meta?.source === 'mrz') ? 'mrz' : (sideKey === 'front' ? 'ocr' : 'barcode'),
+      });
       await handleScannedIdFields(decoded.fields, decoded.meta || {}, flatbedImages, {
         portraitPhotoUrl,
         portraitQuality: decoded.portraitQuality || null,
@@ -632,6 +652,7 @@ export default function MembersPage() {
       onError: (msg) => {
         if (msg && !showAddModalRef.current) {
           setToast({ type: 'error', text: msg });
+          recordScannerTelemetryEvent({ hardware_error: true, method: 'barcode', scanner_type: 'eseek_m280', error_code: msg });
         }
       },
       onCaptureButton: () => {
@@ -662,7 +683,7 @@ export default function MembersPage() {
     const unsubscribe = scanner.subscribe({
       priority: 1,
       onPayload: (payload, diag) => {
-        handleScannedIdRecordRef.current?.(payload, diag);
+        handleScannedIdRecordRef.current?.(payload, diag, 'usb_serial');
       },
       onStatusChange: (next) => {
         setSerialState(next);
@@ -670,6 +691,7 @@ export default function MembersPage() {
       onError: (msg) => {
         if (msg && !showAddModalRef.current) {
           setToast({ type: 'error', text: msg });
+          recordScannerTelemetryEvent({ hardware_error: true, method: 'barcode', scanner_type: 'usb_serial', error_code: msg });
         }
       },
     });
@@ -1046,6 +1068,9 @@ export default function MembersPage() {
   // ScanMemberModal real action callbacks
   const handleScanCheckIn = useCallback(async (m) => {
     if (!m?.id) return;
+    // A new check-in starts clean: the previous member's league strip must
+    // never sit under someone else's check-in (or a failed one).
+    setCheckinLeague(null);
     try {
       const res = await commanderFetch('/api/commander/members/checkin', {
         method: 'POST',
@@ -1061,6 +1086,7 @@ export default function MembersPage() {
       const milestonesAwarded = asArray(payload.milestones_awarded);
       const winbackRedeemed = payload.winback_redeemed || null;
       const name = `${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Member';
+      setCheckinLeague({ memberId: m.id, userId: m.user_id || null, name });
       if (milestonesAwarded.length > 0 || winbackRedeemed?.banner) {
         setCheckinRewardBanner({
           memberId: m.id,
@@ -1736,6 +1762,15 @@ export default function MembersPage() {
                 </SatinChip>
               </div>
 
+              {checkinLeague && (
+                <div role="status" data-testid="checkin-league-badges" className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-semibold text-[#F2F7FF]">Checked In: {checkinLeague.name}</span>
+                  <MemberLeagueBadges key={checkinLeague.memberId} memberId={checkinLeague.memberId} userId={checkinLeague.userId} name={checkinLeague.name} />
+                  <button type="button" onClick={() => setCheckinLeague(null)} aria-label="Dismiss Check-In League Standing" className="text-[#9FB3C8] hover:text-white p-1">
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
               {checkinRewardBanner && (
                 <div
                   role="status"

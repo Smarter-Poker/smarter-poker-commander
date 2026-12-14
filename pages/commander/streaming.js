@@ -49,6 +49,7 @@ const StreamOverlayUrlGenerator = dynamic(
   () => import('../../src/components/commander/streaming/StreamOverlayUrlGenerator'),
   { ssr: false }
 );
+const ClockOverlayLinkPanel = dynamic(() => import('../../src/components/commander/streaming/ClockOverlayLinkPanel'), { ssr: false });
 const StreamCard = dynamic(
   () => import('../../src/components/commander/streaming/StreamCard'),
   { ssr: false }
@@ -573,6 +574,8 @@ export default function StreamingPage() {
             overlayCopied={overlayCopied}
             onCopyUrl={handleCopyTournamentOverlayUrl}
           />
+
+          <ClockOverlayLinkPanel tournaments={tournaments} tournamentId={overlayTournamentId} onChangeTournament={setOverlayTournamentId} origin={origin} onNotify={setToast} />
 
           <TournamentOverlayFeedPanel
             tournaments={tournaments}

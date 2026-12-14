@@ -49,6 +49,7 @@ import {
   getSharedFlatbedScanner,
 } from '@smarter-poker/commander-shared/lib/idscan/m280Flatbed.mjs';
 import { applyFlatbedAutoTrigger, writeFlatbedAutoTrigger } from '../../../lib/commander/flatbedAutoTrigger';
+import { recordScannerTelemetryEvent, scanClockNow } from '../../../lib/commander/scannerHealthTelemetry';
 import {
   encodeEphemeralIdCanvas,
   encodeIdPortraitPhoto,
@@ -87,6 +88,9 @@ import {
 } from '../../../lib/commander/memberCardPrint';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
+import DeskDisplayPairControl from './DeskDisplayPairControl';
+import useDeskDisplayLink from '../../../lib/commander/useDeskDisplayLink';
+import { makeDeskSessionNonce, counterSignatureToWaiverPayload } from '../../../lib/commander/deskDisplayMirror';
 
 const SCANNER_BAUD_PREF_KEY = 'commander_id_scanner_baud';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -263,6 +267,13 @@ const FIELD_DEFAULTS = {
   id_type: 'drivers_license',
 };
 
+// A capture is useful only when it contains non-empty identity data, not just images.
+function readIdFieldEntries(fields) {
+  return fields && typeof fields === 'object'
+    ? Object.entries(fields).filter(([key, value]) => AUTHORITATIVE_BARCODE_FIELDS.has(key) && typeof value === 'string' && value.trim().length > 0)
+    : [];
+}
+
 function profileDisplayName(profile) {
   if (!profile) return 'Smarter.Poker Player';
   return profile.display_full_name || profile.full_name || profile.display_name || profile.username || 'Smarter.Poker Player';
@@ -361,7 +372,7 @@ export default function AddMemberModal({
   initialOpenScanner = false,
 }) {
   const router = useRouter();
-  const { logoUrl: venueReceiptLogo } = useClubBranding();
+  const { logoUrl: venueReceiptLogo, clubName: venueClubName } = useClubBranding();
   const [step, setStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -1015,18 +1026,16 @@ export default function AddMemberModal({
       setCrossCheckResult(compareFrontAndBackId(frontOcrFieldsRef.current, backBarcodeFieldsRef.current));
     }
 
-    const incomingEntries = fields && typeof fields === 'object'
-      ? Object.entries(fields).filter(([key, val]) => (key in EMPTY_FORM) && val !== '' && val !== null && val !== undefined)
-      : [];
+    const incomingEntries = readIdFieldEntries(fields);
 
     if (portraitPhotoUrl) {
       setForm((prev) => (prev.photo_url ? prev : { ...prev, photo_url: portraitPhotoUrl }));
     }
 
-    if (!incomingEntries.length) {
+    if (!incomingEntries.some(([key]) => key !== 'id_type')) {
       setIdSource(source || null);
       setIdNotice({
-        tone: attachedNow ? 'ok' : 'warn',
+        tone: 'warn',
         text: attachedNow
           ? 'ID Images Attached For Club Database Only. Enter Member Details Below.'
           : 'No Details Could Be Read. Enter Them By Hand Below.',
@@ -1037,8 +1046,7 @@ export default function AddMemberModal({
     const currentForm = formRef.current || EMPTY_FORM;
     setForm((prev) => {
       const next = { ...prev };
-      for (const [key, value] of Object.entries(fields)) {
-        if (!(key in next)) continue;
+      for (const [key, value] of incomingEntries) {
         const current = String(next[key] || '').trim();
         const untouched = !current || current === FIELD_DEFAULTS[key];
         // Upgrade OCR fields with authoritative AAMVA barcode values across all ID fields
@@ -1090,13 +1098,15 @@ export default function AddMemberModal({
     });
   }, [attachPendingIdImages]);
 
-  const processScannerPayload = useCallback((rawValue) => {
+  const processScannerPayload = useCallback((rawValue, scannerType = 'hid_wedge') => {
     if (!looksLikeAamva(rawValue)) return false;
     const record = parseAamva(rawValue);
     if (!record.ok) {
+      recordScannerTelemetryEvent({ success: false, method: 'barcode', scanner_type: scannerType, error_code: 'id_parse_failed' });
       setIdNotice({ tone: 'warn', text: 'That Scan Could Not Be Read As An ID.' });
       return false;
     }
+    recordScannerTelemetryEvent({ success: true, method: 'barcode', scanner_type: scannerType });
     const flatbedConnected = flatbedStateRef.current.status === 'connected' || flatbedStateRef.current.status === 'scanning';
     applyIdFields(record.fields, record.meta, 'scanner', null, {
       isBarcode: true,
@@ -1234,13 +1244,14 @@ export default function AddMemberModal({
       onPayload: (payload, diag) => {
         if (!looksLikeAamva(payload)) {
           const info = diag || diagnoseRawScanPayload(payload);
+          recordScannerTelemetryEvent({ success: false, method: 'barcode', scanner_type: 'usb_serial', error_code: 'not_an_id' });
           setIdNotice({
             tone: 'warn',
             text: info.suggestion || 'Scanner Data Received But Not Recognized As An ID. Check Baud Rate Or Try Again.',
           });
           return;
         }
-        processScannerPayload(payload);
+        processScannerPayload(payload, 'usb_serial');
       },
       onStatusChange: (next) => {
         setSerialState(next);
@@ -1249,6 +1260,7 @@ export default function AddMemberModal({
       },
       onError: (msg) => {
         setSerialError(msg);
+        if (msg) recordScannerTelemetryEvent({ hardware_error: true, method: 'barcode', scanner_type: 'usb_serial', error_code: msg });
       },
       onActivity: (activity) => {
         setSerialActivity(activity);
@@ -1275,10 +1287,19 @@ export default function AddMemberModal({
     setFlatbedError('');
     setIdNotice(null);
     let rgbaSnapshot = null;
+    const scanStartedAt = scanClockNow();
+    const logFlatbed = (ev) => recordScannerTelemetryEvent({
+      scanner_type: 'eseek_m280',
+      capture_ms: scanClockNow() - scanStartedAt,
+      ...ev,
+    });
     try {
       const frame = await flatbed.captureRawFrame();
       if (!frame || !frame.ok) {
-        if (frame && !frame.busy && frame.error) setFlatbedError(frame.error);
+        if (frame && !frame.busy && frame.error) {
+          setFlatbedError(frame.error);
+          logFlatbed({ hardware_error: true, error_code: frame.error });
+        }
         return;
       }
       // Snapshot pixels before decodeM280FlatbedFrame zeros frame.rgba on dispose
@@ -1323,6 +1344,7 @@ export default function AddMemberModal({
                 if (pq) setPortraitQuality(pq);
                 setFlatbedSidesScanned((prev) => ({ ...prev, front: true }));
                 setIdSource('scanner');
+                logFlatbed({ success: true, method: 'ocr' });
                 playFrontCaptureChime();
                 setIdNotice({
                   tone: 'ok',
@@ -1335,6 +1357,7 @@ export default function AddMemberModal({
             }
           }
         }
+        logFlatbed({ success: false, method: 'barcode', error_code: 'no_id_detected' });
         setIdNotice({
           tone: 'warn',
           text: 'No ID Detected On Flatbed Glass - Place Front Or Back Of ID Face-Down On The Glass And Click Scan.',
@@ -1397,6 +1420,10 @@ export default function AddMemberModal({
           }
         }
       }
+      logFlatbed({
+        success: true,
+        method: (decoded.mode === 'mrz' || decoded.meta?.source === 'mrz') ? 'mrz' : (isFace ? 'ocr' : 'barcode'),
+      });
       if (sideKey === 'front') playFrontCaptureChime();
       else playBackCaptureChime();
       applyIdFields(decoded.fields, decoded.meta || {}, 'scanner', flatbedImages, {
@@ -1429,6 +1456,7 @@ export default function AddMemberModal({
       },
       onError: (msg) => {
         setFlatbedError(msg);
+        if (msg) recordScannerTelemetryEvent({ hardware_error: true, method: 'barcode', scanner_type: 'eseek_m280', error_code: msg });
       },
       onCaptureButton: () => {
         if (enrollmentCompleteRef.current || stepRef.current !== 1) return;
@@ -2326,6 +2354,112 @@ export default function AddMemberModal({
     }
   }, [enrollmentComplete?.digitalPassUrl]);
 
+  // ── Counter Screen (customer-facing iPad paired to this desk) ──────────
+  // Mirrors only the player's own name, contact, plan, waiver and finished
+  // card to the paired iPad; the signature and selfie come back into the
+  // same waiver/photo state the desk pad and camera use. With no iPad paired
+  // nothing here changes Add Member.
+  const [deskSessionNonce, setDeskSessionNonce] = useState(null);
+  const [deskSelfieRequested, setDeskSelfieRequested] = useState(false);
+  const [deskFeedback, setDeskFeedback] = useState({});
+  const deskWaiverVersionRef = useRef('v1');
+  deskWaiverVersionRef.current = idSecurity.waiver_version || 'v1';
+  useEffect(() => {
+    if (!isOpen) return;
+    setDeskSessionNonce(makeDeskSessionNonce());
+    setDeskSelfieRequested(false);
+    setDeskFeedback({});
+  }, [isOpen]);
+  useEffect(() => {
+    setDeskFeedback((prev) => (prev.detailsConfirmed ? { ...prev, detailsConfirmed: false } : prev));
+  }, [form.first_name, form.last_name, form.email, form.phone]);
+  const handleDeskResponse = useCallback((r) => {
+    if (r.type === 'details_confirmed') {
+      setDeskFeedback((prev) => ({ ...prev, detailsConfirmed: true, flagged: null }));
+    } else if (r.type === 'details_flagged') {
+      setDeskFeedback((prev) => ({ ...prev, detailsConfirmed: false, flagged: { fields: r.flagged_fields, note: r.correction_note } }));
+    } else if (r.type === 'waiver_signed') {
+      const sig = counterSignatureToWaiverPayload(r, deskWaiverVersionRef.current);
+      if (!sig || !isValidIdImagePayload(sig)) return;
+      // The counter signature is the member's signature: it replaces the desk pad's.
+      const canvas = waiverCanvasRef.current;
+      if (canvas) {
+        try { canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height); } catch { /* ignore */ }
+      }
+      waiverCanvasDirtyRef.current = false;
+      waiverDrawingRef.current = false;
+      waiverStrokeLengthRef.current = 0;
+      pendingWaiverSigRef.current = sig;
+      setWaiverHasInk(false);
+      setWaiverAccepted(true);
+      setWaiverCapturedInMemory(true);
+      setError('');
+      setDeskFeedback((prev) => ({ ...prev, waiverSigned: true }));
+    } else if (r.type === 'selfie_captured') {
+      setPortraitQuality(null);
+      setForm((prev) => ({ ...prev, photo_url: r.selfie_photo }));
+      setDeskSelfieRequested(false);
+      setDeskFeedback((prev) => ({ ...prev, selfieReceived: true }));
+    } else if (r.type === 'selfie_skipped') {
+      setDeskSelfieRequested(false);
+    }
+  }, []);
+  const deskVenueId = useMemo(() => Number(venueId || getStaffData()?.venue_id) || null, [venueId]);
+  const deskLink = useDeskDisplayLink({
+    enabled: isOpen,
+    venueId: deskVenueId,
+    sessionNonce: deskSessionNonce,
+    onResponse: handleDeskResponse,
+  });
+  const deskWaiverText = idSecurity.waiver_text.trim() || houseRules.trim() || DEFAULT_WAIVER_SUMMARY;
+  const deskSnapshot = useMemo(() => {
+    const base = {
+      venue_name: venueClubName || '',
+      club_logo_url: venueReceiptLogo || null,
+      session_nonce: deskSessionNonce,
+    };
+    if (enrollmentComplete) {
+      return {
+        ...base,
+        mode: 'complete',
+        first_name: enrollmentComplete.member?.first_name || '',
+        last_name: enrollmentComplete.member?.last_name || '',
+        plan_name: enrollmentComplete.planName || '',
+        member_number: enrollmentComplete.member?.member_number || null,
+        digital_pass_url: enrollmentComplete.digitalPassUrl || null,
+      };
+    }
+    if (step === 1 && !deskSelfieRequested) return { ...base, mode: 'idle' };
+    let mode = 'review';
+    if (deskSelfieRequested) mode = 'selfie';
+    else if (step === 2) mode = 'details';
+    else if (step === 3 && requireWaiver) mode = 'waiver';
+    return {
+      ...base,
+      mode,
+      first_name: form.first_name,
+      last_name: form.last_name,
+      email: form.email,
+      phone: form.phone,
+      plan_name: selectedPlan?.label || '',
+      plan_price: selectedPlan ? selectedPlan.price : null,
+      total_due: selectedPlan ? selectedPlan.price : null,
+      require_waiver: requireWaiver,
+      waiver_version: idSecurity.waiver_version || 'v1',
+      waiver_text: deskWaiverText,
+      waiver_signed: Boolean(waiverCapturedInMemory || waiverHasInk),
+      selfie_photo_saved: Boolean(form.photo_url),
+    };
+  }, [
+    venueClubName, venueReceiptLogo, deskSessionNonce, enrollmentComplete, step, deskSelfieRequested,
+    form.first_name, form.last_name, form.email, form.phone, form.photo_url, selectedPlan, requireWaiver,
+    idSecurity.waiver_version, deskWaiverText, waiverCapturedInMemory, waiverHasInk,
+  ]);
+  const deskPublish = deskLink.publish;
+  useEffect(() => {
+    if (isOpen && deskLink.paired) deskPublish(deskSnapshot);
+  }, [isOpen, deskLink.paired, deskPublish, deskSnapshot]);
+
   const nextDisabled = (step === 1 && !step1Ready)
     || (step === 2 && !step2Ready)
     || (step === 3 && !step3Ready);
@@ -2374,6 +2508,15 @@ export default function AddMemberModal({
             <X className="w-5 h-5 text-[#BDD0E2]" />
           </SatinButton>
         </div>
+
+        <DeskDisplayPairControl
+          link={deskLink}
+          feedback={{ ...deskFeedback, waiverSigned: Boolean(deskFeedback.waiverSigned && waiverCapturedInMemory) }}
+          canRequestSelfie={!enrollmentComplete}
+          selfieRequested={deskSelfieRequested}
+          onRequestSelfie={() => setDeskSelfieRequested(true)}
+          onCancelSelfie={() => setDeskSelfieRequested(false)}
+        />
 
         {/* Enrollment Complete Confirmation View */}
         {enrollmentComplete ? (
@@ -4123,6 +4266,13 @@ export default function AddMemberModal({
         onComplete={({ fields, meta, source, idImages, portraitPhotoUrl, portraitQuality: capturedPortraitQuality, frontFields }) => {
           if (idImages?.back) playBackCaptureChime();
           else if (idImages?.front) playFrontCaptureChime();
+          const hasReadFields = readIdFieldEntries(fields).some(([key]) => key !== 'id_type');
+          recordScannerTelemetryEvent({
+            success: hasReadFields,
+            method: meta?.source === 'mrz' ? 'mrz' : (meta?.source === 'face' ? 'ocr' : 'barcode'),
+            scanner_type: source === 'camera' ? 'camera' : 'hid_wedge',
+            ...(!hasReadFields ? { error_code: 'no_fields_read' } : {}),
+          });
           applyIdFields(
             fields,
             meta,
@@ -4132,7 +4282,7 @@ export default function AddMemberModal({
               portraitPhotoUrl: portraitPhotoUrl || null,
               portraitQuality: capturedPortraitQuality || null,
               frontFields: frontFields || null,
-              isBarcode: source === 'camera' && (meta?.source !== 'face' || meta?.source === 'mrz') && Object.keys(fields || {}).length > 0,
+              isBarcode: source === 'camera' && meta?.source !== 'face' && hasReadFields,
             },
           );
         }}

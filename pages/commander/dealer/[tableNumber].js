@@ -13,6 +13,8 @@
  * 
  * Designed for tablet mounted at dealer position
  */
+import { isToolOn } from '../../../src/lib/commander/tournamentToolSwitches';
+import { tabletRoomStyle } from '../../../src/lib/commander/tabletBackground';
 import { CallClock, CashAlerts, TournamentClockButton } from '../../../src/components/commander/tablets/DealerTools';
 import SeatPortrait from '../../../src/components/commander/tablets/SeatPortrait';
 import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
@@ -235,6 +237,7 @@ export default function DealerTablet() {
   const [chipEntryPlayer, setChipEntryPlayer] = useState(null); // chip entry modal
   const [chipEntryValue, setChipEntryValue] = useState('');
   const [savingChips, setSavingChips] = useState(false);
+  const chipWriteBusy = useRef(false);
   // ── Tournament Director surface (the tablet IS the TD console for this table) ──
   const [levelRemaining, setLevelRemaining] = useState(null); // ticks locally, resyncs each fetch
   const clockAnchorRef = useRef({ remaining: null, at: 0, running: false });
@@ -293,6 +296,7 @@ export default function DealerTablet() {
   const [bountyPickerActive, setBountyPickerActive] = useState(false);
   const [highHandTicker, setHighHandTicker] = useState(null);
   const [tabletOps, setTabletOps] = useState(null);
+  const [tabletToolSwitches, setTabletToolSwitches] = useState({});
   const [nextTournament, setNextTournament] = useState(null);
   const [syncStatus, setSyncStatus] = useState('polling');
   const syncStatusRef = useRef('polling');
@@ -379,6 +383,12 @@ export default function DealerTablet() {
   // fetches can be in flight at once. Only the newest may write the seats, or
   // an older response landing last puts back the pre-seat count (QA A19).
   const fetchSeqRef = useRef(0);
+  // Floor and tablet-data can both return complete tournament rosters. Order
+  // their snapshots by request start, even when hand-for-hand delays the floor.
+  const rosterRevision = useRef(0);
+  const credentialEpoch = useRef(0);
+  const appliedRosterRevision = useRef(0);
+  const rosterTournament = useRef(null);
   const fetchTable = useCallback(async (signal) => {
     if (!router.isReady || !tableNumber) return;
     const initialVid = queryVenue || venueId || lastKnownVenueIdRef.current || '';
@@ -387,7 +397,7 @@ export default function DealerTablet() {
       return;
     }
     const seq = ++fetchSeqRef.current;
-    const isStale = () => seq !== fetchSeqRef.current;
+    const isStale = () => seq !== fetchSeqRef.current || signal?.aborted;
     try {
       const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
       const dFetch = createDealerFetch(initialVid);
@@ -400,9 +410,21 @@ export default function DealerTablet() {
         setLoading(false);
         return;
       }
-      setLoadError(null);
       const tbl = apiData(tableJson);
       if (isStale()) return;
+      if (Number(tbl.table_number) !== Number(tableNumber) || (initialVid && String(tbl.venue_id) !== String(initialVid))) {
+        setLoadError('Could Not Load Dealer Table');
+        return;
+      }
+      const nextTournament = tbl.tournament_id || null;
+      if (rosterTournament.current !== nextTournament) {
+        // Discard the previous game's seats before requesting the new roster.
+        rosterTournament.current = nextTournament;
+        appliedRosterRevision.current = ++rosterRevision.current;
+        setSeatedPlayers([]);
+        setTournamentMode(null);
+        setH4hState(null);
+      }
       setTable(tbl);
       if (tbl.venue_type) setVenueType(tbl.venue_type);
       setHandCount(tbl.hands_dealt || 0);
@@ -433,16 +455,18 @@ export default function DealerTablet() {
       if (isStale()) return;
 
       // Route based on table mode set by floor manager in Table Assignments
-      if (tbl.mode === 'tournament' && tbl.tournament_id) {
+      if (tbl.tournament_id) {
         try {
+          const revision = ++rosterRevision.current;
           const tRes = await scopedFetch(
             `/api/commander/tournaments/${tbl.tournament_id}/floor-view?include=tournament,clock,stats,alerts,tables,alternates`
           );
           if (!tRes.ok) throw new Error(`Tournament Fetch Failed (${tRes.status})`);
           const tJson = await tRes.json();
           if (isStale()) return;
-          if (tJson.success) {
+          if (tJson?.success && Array.isArray(apiData(tJson).tables)) {
             const tData = apiData(tJson);
+            setLoadError(null);
             setTournamentMode({
               tournament_id: tbl.tournament_id,
               name: tData?.tournament?.name || tbl.tournament?.name || 'Tournament',
@@ -483,6 +507,8 @@ export default function DealerTablet() {
             };
             setLevelRemaining(typeof remainingSeconds === 'number' ? remainingSeconds : null);
             const thisTable = asArray(tData?.tables).find(t => String(t.table_number) === String(tableNumber));
+            if (revision < appliedRosterRevision.current) return;
+            appliedRosterRevision.current = revision;
             if (thisTable && !isStale()) {
               setSeatedPlayers(asArray(thisTable.players).map(p => ({
                 ...p,
@@ -510,8 +536,13 @@ export default function DealerTablet() {
             } else if (!isStale()) {
               setSeatedPlayers([]);
             }
+          } else throw new Error('Tournament Roster Unavailable');
+        } catch (e) {
+          if (!isStale()) {
+            console.warn('Tournament fetch error:', e);
+            setLoadError('Could Not Load Dealer Table');
           }
-        } catch (e) { console.warn('Tournament fetch error:', e); }
+        }
       } else {
         // CASH MODE or INACTIVE - ALWAYS pass &venue_id= to /api/commander/dealer/sessions
         if (!isStale()) {
@@ -520,6 +551,11 @@ export default function DealerTablet() {
           clockAnchorRef.current = { remaining: null, at: 0, running: false };
           setLevelRemaining(null);
         }
+        if (tbl.mode === 'tournament' || tbl.table_purpose === 'tournament') {
+          setSeatedPlayers([]);
+          setLoadError(null);
+          return;
+        }
         if (resolvedVenueId) {
           try {
             const sessionsRes = await scopedFetch(
@@ -527,8 +563,17 @@ export default function DealerTablet() {
             );
             if (!sessionsRes.ok) throw new Error(`Sessions Fetch Failed (${sessionsRes.status})`);
             const sessionsJson = await sessionsRes.json();
-            if (sessionsJson.success && !isStale()) setSeatedPlayers(asArray(sessionsJson.data));
-          } catch (e) { console.warn('Sessions fetch error:', e); }
+            if (!Array.isArray(sessionsJson?.data) || !sessionsJson.success) throw new Error('Cash Roster Unavailable');
+            if (sessionsJson.success && !isStale()) {
+              setLoadError(null);
+              setSeatedPlayers(asArray(sessionsJson.data));
+            }
+          } catch (e) {
+            if (!isStale()) {
+              console.warn('Sessions fetch error:', e);
+              setLoadError('Could Not Load Dealer Table');
+            }
+          }
         }
       }
     } catch (err) {
@@ -537,7 +582,7 @@ export default function DealerTablet() {
         setLoadError('Could Not Load Dealer Table');
       }
     } finally {
-      setLoading(false);
+      if (!isStale()) setLoading(false);
     }
   }, [router.isReady, tableNumber, queryVenue, venueId, createDealerFetch]);
 
@@ -559,6 +604,15 @@ export default function DealerTablet() {
     triggerRevokedGuard = false,
   } = {}) => {
     revokedSyncRef.current = true;
+    // A response authenticated before unpairing must not restore wiped data.
+    fetchSeqRef.current++;
+    credentialEpoch.current++;
+    syncSequence.current++;
+    rosterTournament.current = null;
+    setLoading(false);
+    setLastSyncedAtMs(0);
+    setHighHandTicker(null);
+    setH4hState(null);
     const activeVid = effectiveVenueIdRef.current || queryVenue || venueId || lastKnownVenueIdRef.current || '';
     clearDeviceCredential(activeVid, tableNumber);
     if (activeVid && tableNumber) clearTabletOfflineQueue(activeVid, tableNumber);
@@ -649,6 +703,7 @@ export default function DealerTablet() {
     }
     try {
       const sequence = ++syncSequence.current;
+      const revision = ++rosterRevision.current;
       const baseUrl = `/api/commander/dealer/tablet-data?table=${encodeURIComponent(tableNumber)}${vid ? `&venue_id=${encodeURIComponent(vid)}` : ''}${isPreview ? '&preview=1' : ''}`;
       const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
       const liveTelemetry = !isPreview && telemetryRef.current
@@ -713,41 +768,35 @@ export default function DealerTablet() {
       if (d.table?.house_rules && typeof d.table.house_rules === 'object' && !Array.isArray(d.table.house_rules)) {
         setHouseRules((prev) => ({ ...prev, ...d.table.house_rules }));
       }
-      if (d.table?.mode === 'tournament' && Array.isArray(d.players) && d.players.length > 0) {
-        const bySeat = new Map(d.players.map((pl) => [Number(pl.seat_number), pl]));
-        setSeatedPlayers((prev) => {
-          if (!prev.length) {
-            return d.players.map((pl) => ({
-              ...pl,
-              entry_id: pl.entry_id || pl.id,
-              tournament_id: pl.tournament_id || d.table?.tournament_id || null,
-              session_id: pl.entry_id || pl.id,
-              pending_verification: isTournamentSeatPending(pl),
-              is_tournament_player: true,
-              time_remaining: null,
-            }));
-          }
-          return prev.map((existing) => {
-            const match = bySeat.get(Number(existing.seat_number));
-            if (!match) return existing;
-            const nextVerified = match.verified !== undefined ? Boolean(match.verified) : existing.verified;
-            const nextPending = (match.pending_verification !== undefined || match.verified !== undefined)
-              ? isTournamentSeatPending(match)
-              : existing.pending_verification;
+      // A chair is not an identity. Keep floor-only fields for the same
+      // entry, but include moves, replacements, departures and empty tables.
+      if ((d.access === 'device' || d.access === 'staff') &&
+          d.table?.tournament_id &&
+          d.table.tournament_id === rosterTournament.current &&
+          Number(d.table.table_number) === Number(tableNumber) &&
+          (!vid || String(d.table.venue_id) === String(vid)) &&
+          revision > appliedRosterRevision.current && Array.isArray(d.players) &&
+          d.players.every(p => p?.entry_id || p?.id)) {
+        appliedRosterRevision.current = revision;
+        setSeatedPlayers(prev => {
+          const byEntry = new Map(prev.map(p => [p.entry_id, p]));
+          return d.players.map(match => {
+            const id = match.entry_id || match.id;
+            const existing = byEntry.get(id) || {};
+            const verified = match.verified !== undefined ? Boolean(match.verified) : existing.verified;
             return {
               ...existing,
-              entry_id: existing.entry_id || match.entry_id || match.id,
-              tournament_id: existing.tournament_id || match.tournament_id || d.table?.tournament_id || null,
-              verified: nextVerified,
-              verified_at: nextVerified === false ? null : (match.verified_at || existing.verified_at || null),
-              verified_by: nextVerified === false ? null : (match.verified_by || existing.verified_by || null),
-              pending_verification: nextPending,
-              incoming_move: match.incoming_move !== undefined ? Boolean(match.incoming_move) : Boolean(existing.incoming_move),
-              incoming_move_from: match.incoming_move_from || existing.incoming_move_from || null,
-              absent_marked: match.absent_marked !== undefined ? Boolean(match.absent_marked) : Boolean(existing.absent_marked),
-              bounties_collected: match.bounties_collected !== undefined ? Number(match.bounties_collected || 0) : Number(existing.bounties_collected || 0),
-              bounty_value: match.bounty_value !== undefined ? Number(match.bounty_value || 0) : Number(existing.bounty_value || 0),
-              bounty_winnings: match.bounty_winnings !== undefined ? Number(match.bounty_winnings || 0) : Number(existing.bounty_winnings || 0),
+              ...match,
+              entry_id: id,
+              session_id: id,
+              tournament_id: d.table.tournament_id,
+              player_name: existing.player_name || match.player_name,
+              is_tournament_player: true,
+              time_remaining: null,
+              verified,
+              verified_at: verified === false ? null : (match.verified_at ?? null),
+              verified_by: verified === false ? null : (match.verified_by ?? null),
+              pending_verification: isTournamentSeatPending(match),
             };
           });
         });
@@ -757,6 +806,7 @@ export default function DealerTablet() {
       setRunnerRequests(asArray(d.runner_requests));
       setHighHandTicker(d.high_hand_ticker || d.high_hand || null);
       setTabletOps(d.tablet_ops && typeof d.tablet_ops === 'object' ? d.tablet_ops : {});
+      setTabletToolSwitches(d.tournament_tools && typeof d.tournament_tools === 'object' ? d.tournament_tools : {});
       setNextTournament(d.next_tournament || null);
       setLastSyncedAtMs(Date.now());
       setTabletPingAt(d.ping_requested_at || null);
@@ -950,6 +1000,8 @@ export default function DealerTablet() {
     const attemptKey = `${tableNumber}:${rawPairCode}`;
     if (pairAttemptedRef.current === attemptKey) return;
     pairAttemptedRef.current = attemptKey;
+    const epoch = credentialEpoch.current;
+    const currentAttempt = () => mountedRef.current && credentialEpoch.current === epoch && pairAttemptedRef.current === attemptKey;
 
     if (typeof window !== 'undefined' && window.history?.replaceState) {
       try {
@@ -973,7 +1025,7 @@ export default function DealerTablet() {
           }),
         });
         const json = await readJson(res);
-        if (!mountedRef.current) return;
+        if (!currentAttempt()) return;
         const payload = apiData(json);
         const mintedToken = String(payload?.device_token || payload?.token || payload?.credential || '').trim();
         const targetVenue = payload?.venue_id || queryVenue || effectiveVenueIdRef.current || venueId || '';
@@ -981,7 +1033,7 @@ export default function DealerTablet() {
         if (targetVenue && !resolvedVenueForUrl) {
           resolvedVenueForUrl = String(targetVenue);
         }
-        if (res.ok && json?.success && mintedToken && targetVenue) {
+        if (res.ok && json?.success && mintedToken && targetVenue && Number(targetTable) === Number(tableNumber) && (!queryVenue || String(targetVenue) === String(queryVenue))) {
           const stored = storeDeviceCredential(targetVenue, mintedToken, payload?.expires_at || null, targetTable);
           if (stored) {
             lastKnownVenueIdRef.current = String(targetVenue);
@@ -1000,11 +1052,11 @@ export default function DealerTablet() {
           });
         }
       } catch {
-        if (mountedRef.current) {
+        if (currentAttempt()) {
           setToast({ type: 'error', text: 'Pairing Code Expired Or Invalid - Regenerate Sheet' });
         }
       } finally {
-        if (mountedRef.current) {
+        if (currentAttempt()) {
           const nextQuery = { tableNumber: String(tableNumber) };
           if (resolvedVenueForUrl) nextQuery.venue = String(resolvedVenueForUrl);
           router.replace(
@@ -1151,7 +1203,7 @@ export default function DealerTablet() {
       reloadLocalHouseRules();
     },
     {
-      entities: ['tables', 'games', 'dealers', 'tournaments', 'floor_calls'],
+      entities: ['tables', 'games', 'dealers', 'tournaments', 'floor_calls', 'sessions'],
       poll: { fastMs: 10000, slowMs: 180000 }
     }
   );
@@ -2421,18 +2473,26 @@ export default function DealerTablet() {
 
   // Tournament: Update chip count for a player
   const updatePlayerChips = async () => {
-    if (isPreview || !chipEntryPlayer || !chipEntryValue) return;
+    if (isPreview || chipWriteBusy.current || !chipEntryPlayer || !chipEntryValue || !tournamentMode?.tournament_id) return;
+    const entryId = chipEntryPlayer.entry_id || chipEntryPlayer.id;
+    if (!entryId || chipEntryPlayer.tournament_id !== tournamentMode.tournament_id) return;
+    const chips = Number(chipEntryValue);
+    if (!/^\d+$/.test(chipEntryValue) || !Number.isSafeInteger(chips) || chips > 2000000000) {
+      setToast({ type: 'error', text: 'Enter A Valid Chip Count.' });
+      return;
+    }
+    chipWriteBusy.current = true;
     setSavingChips(true);
     try {
-      const entryId = chipEntryPlayer.entry_id || chipEntryPlayer.id;
       const res = await createDealerFetch()(`/api/commander/tournaments/${tournamentMode.tournament_id}/entries/${entryId}/chips`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chips: parseInt(chipEntryValue) || 0 })
+        body: JSON.stringify({ chips, expected_chips: chipEntryPlayer.current_chips ?? null })
       });
       const json = await readJson(res);
-      if (!res.ok || json?.success === false) {
+      if (!res.ok || json?.success !== true || apiData(json).entry_id !== entryId || apiData(json).current_chips !== chips) {
         setToast({ type: 'error', text: apiMessage(json, 'Failed To Update Chips.') });
+        await fetchTable();
         return;
       }
       setChipEntryPlayer(null);
@@ -2441,7 +2501,7 @@ export default function DealerTablet() {
       broadcastChange('tables');
       broadcastChange('tournaments');
     } catch (err) { console.warn('Update chips error:', err); setToast({ type: 'error', text: 'Failed To Update Chips. Check Console.' }); }
-    finally { setSavingChips(false); }
+    finally { chipWriteBusy.current = false; setSavingChips(false); }
   };
 
   // Cash Game: Remove ALL players from this table (supports both timed sessions and untimed seats)
@@ -2610,6 +2670,7 @@ export default function DealerTablet() {
       return;
     }
     const effectivePurpose = screenLocked ? 'unlock' : dealerPinPurpose;
+    const epoch = credentialEpoch.current;
     setUnlockPinBusy(true);
     setUnlockPinError('');
     try {
@@ -2630,6 +2691,7 @@ export default function DealerTablet() {
         return;
       }
       const json = await readJson(res);
+      if (!mountedRef.current || epoch !== credentialEpoch.current) return;
       const payload = apiData(json);
       const verifiedStaff = payload?.staff || payload?.session || null;
       if (res.ok && json?.success && verifiedStaff) {
@@ -2647,6 +2709,7 @@ export default function DealerTablet() {
             tableNumber: Number(tableNumber),
             staffSession: verifiedStaff,
           });
+          if (!mountedRef.current || epoch !== credentialEpoch.current) return;
           setPinModalOpen(false);
           setUnlockPin('');
           setUnlockPinError('');
@@ -2675,6 +2738,7 @@ export default function DealerTablet() {
             tableNumber: Number(tableNumber),
             staffSession: verifiedStaff,
           });
+          if (!mountedRef.current || epoch !== credentialEpoch.current) return;
           if (paired) resetRevokedState();
         }
         if (typeof window !== 'undefined') {
@@ -3473,7 +3537,7 @@ export default function DealerTablet() {
         )}
 
         {/* Screen Lock Overlay */}
-        {loadError && !table && (
+        {loadError && (
           <div className="px-4">
             <LoadError message={loadError} onRetry={() => fetchTable()} />
           </div>
@@ -3714,6 +3778,7 @@ export default function DealerTablet() {
                   <Coins className="w-3.5 h-3.5" aria-hidden="true" /> {copy.breakChipCount}
                 </SatinButton>
                 <TournamentClockButton key={requestScope + activeTournamentId} tournamentId={activeTournamentId} />
+                {isToolOn(tabletToolSwitches, 'color_up_raceoff') && (
                 <SatinButton
                   variant="secondary"
                   size="sm"
@@ -3724,6 +3789,7 @@ export default function DealerTablet() {
                 >
                   <Sparkles className="w-3.5 h-3.5" aria-hidden="true" /> Color-Up Race-Off
                 </SatinButton>
+                )}
                 {effectiveDealerShotClockEnabled && (
                   <SatinButton
                     variant={dealerShotClockSec !== null && dealerShotClockSec <= 5 ? 'danger' : 'primary'}
@@ -3883,7 +3949,7 @@ export default function DealerTablet() {
         })()}
 
         {/* SEAT MAP */}
-        <div className="tt-dealer-map" style={clubArenaRoomStyle()}>
+        <div className="tt-dealer-map" style={clubArenaRoomStyle(tabletRoomStyle(tabletOps?.table_background))}>
           <div className="tt-dealer-board">
             <ClubArenaTableFelt />
             <div className="tt-dealer-person" style={{ left: dealerPos.left }}>
@@ -4667,7 +4733,7 @@ export default function DealerTablet() {
         })()}
 
         {/* TDA #24 COLOR-UP RACE-OFF DRAWER */}
-        {tournamentMode && colorUpRaceOffOpen && (() => {
+        {tournamentMode && colorUpRaceOffOpen && isToolOn(tabletToolSwitches, 'color_up_raceoff') && (() => {
           const activeSeats = [...displayPlayers]
             .filter((pl) => pl && pl.status !== 'eliminated')
             .sort((a, b) => (Number(a.seat_number) || 0) - (Number(b.seat_number) || 0));
@@ -5399,7 +5465,7 @@ export default function DealerTablet() {
 
                     <SatinButton variant="primary" onClick={() => {
                       setChipEntryPlayer(p);
-                      setChipEntryValue(String(p.current_chips || ''));
+                      setChipEntryValue(String(p.current_chips ?? ''));
                       setTournamentActionPlayer(null);
                     }}
                       className="w-full py-4 rounded-xl text-white text-lg font-semibold flex items-center justify-center gap-3 active:bg-[#0A4AA8]">
@@ -5662,6 +5728,7 @@ export default function DealerTablet() {
               <input
                 type="number"
                 inputMode="numeric"
+                min={0} max={2000000000} step={1} disabled={savingChips}
                 value={chipEntryValue}
                 onChange={e => setChipEntryValue(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter' && chipEntryValue) updatePlayerChips(); }}
@@ -5672,7 +5739,7 @@ export default function DealerTablet() {
               <div className="flex gap-3">
                 <SatinButton variant="secondary" onClick={() => { setChipEntryPlayer(null); setChipEntryValue(''); }}
                   className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</SatinButton>
-                <SatinButton variant="primary" onClick={updatePlayerChips} disabled={savingChips || !chipEntryValue}
+                <SatinButton variant="primary" onClick={updatePlayerChips} disabled={isPreview || savingChips || !chipEntryValue}
                   className="flex-1 py-3 rounded-xl text-white font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2">
                   {savingChips ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
                   {savingChips ? 'Saving...' : 'Save Chips'}

@@ -51,6 +51,7 @@ import { displayTxNotes } from '../../../src/components/commander/cashier/cashie
 import { compLogSign } from '../../../src/lib/commander/compRules';
 import { formatHoursMinutes, printCardTimeSlip } from '../../../src/lib/commander/cardTimeSlip';
 import StaffPinModal from '../../../src/components/commander/shared/StaffPinModal';
+import MemberLeagueBadges from '../../../src/components/commander/leagues/MemberLeagueBadges';
 import {
   cacheVerifiedStaffPin,
   clearCachedVerifiedStaffPin,
@@ -2099,6 +2100,7 @@ function MemberProfileView({ id, staffSession }) {
                       <p className="text-[10px] text-[#BDD0E2]">Total Visits</p>
                     </div>
                   </div>
+                  <MemberLeagueBadges memberId={m.id} userId={m.user_id} name={[m.first_name, m.last_name].filter(Boolean).join(' ')} className="mt-3 justify-center" />
                 </div>
               </div>
 

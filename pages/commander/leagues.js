@@ -8,12 +8,12 @@
  * Free Rolls live on their own dedicated page (/commander/freerolls);
  * legacy /commander/leagues?tab=freerolls links redirect transparently.
  */
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Fragment, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Trophy, Plus, Users, Calendar, DollarSign, Loader2, ChevronDown, ChevronUp,
-  RefreshCw, Edit2, Download, X, Copy, Award, Shield, Layers,
+  RefreshCw, Edit2, Download, X, Copy, Award, Shield, Layers, Settings2, ArrowUp, ArrowDown,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -28,6 +28,8 @@ import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/a
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import LeagueTemplatesSection from '../../src/components/commander/leagues/LeagueTemplatesSection';
 import LeagueBuilderForm from '../../src/components/commander/leagues/LeagueBuilderForm';
+import LeagueSeasonConsole from '../../src/components/commander/leagues/LeagueSeasonConsole';
+import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import {
   buildLeagueTemplates,
   parseLeagueConfig,
@@ -40,6 +42,7 @@ import {
   QUALIFY_MODES,
   CADENCE_OPTIONS,
 } from '../../src/lib/commander/leagueConfig';
+import { payoutLadderError, rulesEditPayload, noLeaguesFoundText } from '../../src/lib/commander/seasonUi';
 
 const STATUS_COLORS = {
   active: { bg: 'bg-[#1054AE]/15', text: 'text-[#F2F7FF]' },
@@ -144,6 +147,8 @@ export default function LeaguesManagementPage() {
   const [recalculatingId, setRecalculatingId] = useState(null);
   const standingsRequest = useRef(null);
   const [leagueSubmitting, setLeagueSubmitting] = useState(false);
+  const [consoleLeagueId, setConsoleLeagueId] = useState(null);
+  const timeZone = useVenueTimeZone();
   const leagueSubmitRef = useRef(false);
   const templateLaunchRef = useRef(false);
   const closeLeagueRef = useRef(false);
@@ -190,6 +195,57 @@ export default function LeaguesManagementPage() {
     fetchLeagues(c.signal);
     return () => c.abort();
   }, [staff, fetchLeagues]);
+
+  /* ── This room's saved league templates (Season Console "Save As Template") ── */
+  const [savedTemplates, setSavedTemplates] = useState([]);
+  const [savedTemplatesError, setSavedTemplatesError] = useState(null);
+  const fetchSavedTemplates = useCallback(async () => {
+    try {
+      const res = await commanderFetch('/api/commander/leagues/templates');
+      const json = await readJson(res);
+      if (apiFailed(res, json)) { setSavedTemplatesError(extractError(json, 'Could Not Load Saved Templates')); return; }
+      setSavedTemplatesError(null);
+      setSavedTemplates(asArray(apiData(json).templates));
+    } catch {
+      setSavedTemplatesError('Could Not Load Saved Templates');
+    }
+  }, []);
+  useEffect(() => { if (staff) fetchSavedTemplates(); }, [staff, fetchSavedTemplates]);
+
+  const applySavedTemplate = (tpl) => {
+    const today = new Date();
+    setEditingLeagueId(null);
+    setActiveTemplateBadge(tpl.name || 'Saved Template');
+    setLeagueForm({
+      name: tpl.name || '',
+      season: '',
+      description: tpl.description || '',
+      season_start: formatIsoDate(today),
+      season_end: addDaysIso(today, 90),
+      prize_pool: tpl.prize_pool != null ? String(tpl.prize_pool) : '',
+      status: 'active',
+      config: parseLeagueConfig(tpl.scoring_system),
+    });
+    setShowCreateLeague(true);
+  };
+
+  const deleteSavedTemplate = (tpl) => {
+    requestConfirm(
+      `Delete The Saved Template "${tpl.name || 'Template'}"? Leagues Already Created From It Are Not Changed.`,
+      async () => {
+        try {
+          const res = await commanderFetch(`/api/commander/leagues/templates?id=${encodeURIComponent(tpl.id)}`, { method: 'DELETE' });
+          const json = await readJson(res);
+          if (apiFailed(res, json)) { showToast('error', extractError(json, 'Could Not Delete The Template')); return; }
+          showToast('success', 'Saved Template Deleted');
+          fetchSavedTemplates();
+        } catch {
+          showToast('error', 'Network Error');
+        }
+      },
+      { confirmLabel: 'Delete Template', variant: 'danger' }
+    );
+  };
 
   /* ── League standings ── */
   const fetchStandings = useCallback(async (leagueId, { recalculate = false } = {}) => {
@@ -347,16 +403,23 @@ export default function LeaguesManagementPage() {
       showToast('error', 'Season End Must Not Be Before Season Start');
       return;
     }
+    const ladderError = payoutLadderError(leagueForm.config?.payout_structure);
+    if (ladderError) { showToast('error', ladderError); return; }
     leagueSubmitRef.current = true;
     setLeagueSubmitting(true);
     try {
       const isEdit = Boolean(editingLeagueId);
-      const { is_legacy: _l, legacy_mode: _m, ...cleanConfig } = leagueForm.config || {};
+      const { is_legacy: _l, legacy_mode: _m, ...formConfig } = leagueForm.config || {};
+      // Edit: season-owned keys come from the stored league and an unchanged
+      // formula is not sent, using the server's own comparison (seasonUi.rulesEditPayload).
+      const existingLeague = isEdit ? leagues.find(l => l.id === editingLeagueId) : null;
+      const rulesEdit = existingLeague ? rulesEditPayload(existingLeague.scoring_system, formConfig) : { changed: true, scoring_system: formConfig };
+      const cleanConfig = rulesEdit.scoring_system;
       const body = {
         name: leagueForm.name.trim(),
         season: leagueForm.season?.trim() || null,
         description: leagueForm.description.trim() || null,
-        scoring_system: cleanConfig,
+        ...(rulesEdit.changed ? { scoring_system: cleanConfig } : {}),
         season_start: leagueForm.season_start || null,
         season_end: leagueForm.season_end || null,
         prize_pool: leagueForm.prize_pool !== '' ? parseFloat(leagueForm.prize_pool) : null,
@@ -364,6 +427,33 @@ export default function LeaguesManagementPage() {
         ...(isEdit ? {} : { venues: [staff.venue_id] }),
       };
       const url = isEdit ? `/api/commander/leagues/${editingLeagueId}` : '/api/commander/leagues';
+      // Mid-season rule change: show what a recalculation would do before saving.
+      if (existingLeague && rulesEdit.changed) {
+        const pre = await commanderFetch(`/api/commander/leagues/${editingLeagueId}/season`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'preview_rules', scoring_system: cleanConfig }),
+        });
+        const preJson = await readJson(pre);
+        if (!apiFailed(pre, preJson)) {
+          const impact = apiData(preJson);
+          if (impact.events_rescored > 0) {
+            const leaderLine = impact.leader_before !== impact.leader_after ? ` The Leader Changes From ${impact.leader_before || 'Nobody'} To ${impact.leader_after || 'Nobody'}.` : '';
+            const ok = await requestConfirm(`${impact.events_rescored} Scored Event${impact.events_rescored === 1 ? '' : 's'} Will Be Recalculated And ${impact.players_changed} Player${impact.players_changed === 1 ? '' : 's'} Change Points Or Rank.${leaderLine} Save These Rules?`);
+            if (!ok) return;
+          }
+          if (impact.rules_locked) {
+            const role = String(staff?.role || '').toLowerCase();
+            if (!['owner', 'manager', 'admin'].includes(role)) {
+              if (!leagueForm.manager_pin) {
+                showToast('error', 'Scoring Rules Are Locked. Enter A Manager PIN Under Season Operations To Save');
+                return;
+              }
+              body.manager_pin = leagueForm.manager_pin;
+            }
+          }
+        }
+      }
       const res = await commanderFetch(url, {
         method: isEdit ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -523,13 +613,14 @@ export default function LeaguesManagementPage() {
             steps={LEAGUE_TOUR_STEPS}
           />
 
-          {/* Toast */}
+          {/* Toast: a fixed layer above the Satin dialog scrim (z-index 99999), so
+              Season Console feedback is visible while the console is open. */}
           {toast && (
-            <div className={`p-3 rounded-lg text-sm font-medium flex items-center justify-between gap-2 ${toast.type === 'success'
-              ? 'bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF]'
+            <div role={toast.type === 'error' ? 'alert' : 'status'} className={`fixed top-[calc(var(--app-header-height,0px)+12px)] left-4 right-4 sm:left-auto sm:right-4 sm:w-[420px] z-[100000] shadow-lg p-3 rounded-lg text-sm font-medium flex items-center justify-between gap-2 ${toast.type === 'success'
+              ? 'bg-[#0D192E] border border-[#1054AE] text-[#F2F7FF]'
               : toast.type === 'info'
-                ? 'bg-[#1054AE]/10 border border-[#1054AE]/30 text-[#F2F7FF]'
-                : 'bg-[#EF4444]/10 border border-[#EF4444]/30 text-[#EF4444]'
+                ? 'bg-[#0D192E] border border-[#1054AE]/60 text-[#F2F7FF]'
+                : 'bg-[#0D192E] border border-[#EF4444]/60 text-[#EF4444]'
               }`}>
               <span>{toast.msg}</span>
               <button onClick={() => setToast(null)} aria-label="Dismiss Notification" className="opacity-70 hover:opacity-100">
@@ -583,7 +674,7 @@ export default function LeaguesManagementPage() {
                 className="px-3 py-2 rounded-lg text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
               >
                 <Layers className="w-3.5 h-3.5" />
-                {showTemplates ? 'Hide Templates' : 'Show Templates (3)'}
+                {showTemplates ? 'Hide Templates' : `Show Templates (${3 + savedTemplates.length})`}
               </SatinButton>
               <SatinButton
                 variant="primary"
@@ -604,6 +695,10 @@ export default function LeaguesManagementPage() {
               launchingId={launchingTemplateId}
               onOneClickLaunch={handleOneClickTemplateLaunch}
               onCustomize={openCustomizeTemplateForm}
+              savedTemplates={savedTemplates}
+              savedTemplatesError={savedTemplatesError}
+              onUseSaved={applySavedTemplate}
+              onDeleteSaved={deleteSavedTemplate}
             />
           )}
 
@@ -637,7 +732,7 @@ export default function LeaguesManagementPage() {
               <p className="text-[#9FB3C8] mb-2">
                 {leagueStatusFilter === 'all'
                   ? 'No Poker Leagues Created Yet. Launch One Of The 3 Templates Above In One Click Or Build A Custom League.'
-                  : `No ${leagueStatusFilter} Leagues Found.`}
+                  : noLeaguesFoundText(leagueStatusFilter)}
               </p>
               {leagueStatusFilter !== 'all' && (
                 <button onClick={() => setLeagueStatusFilter('all')} className="text-xs text-[#F2F7FF] hover:underline">
@@ -811,6 +906,13 @@ export default function LeaguesManagementPage() {
                               {recalculatingId === league.id ? 'Recalculating...' : 'Recalculate'}
                             </SatinButton>
                             <SatinButton
+                              variant="primary"
+                              onClick={() => setConsoleLeagueId(league.id)}
+                              className="px-3 py-1.5 rounded-lg text-white text-xs font-semibold flex items-center gap-1.5"
+                            >
+                              <Settings2 className="w-3.5 h-3.5" /> Season Console
+                            </SatinButton>
+                            <SatinButton
                               variant="secondary"
                               onClick={() => openDuplicateLeagueForm(league)}
                               className="px-3 py-1.5 rounded-lg hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
@@ -865,8 +967,8 @@ export default function LeaguesManagementPage() {
                             </div>
                             <div className="space-y-1.5">
                               {leagueStandings.slice(0, 50).map((s, i) => (
+                                <Fragment key={s.player_key || s.player_id || i}>
                                 <div
-                                  key={s.player_key || s.player_id || i}
                                   className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm flex-wrap sm:flex-nowrap ${i < 3 ? 'bg-[#0C55C0]/15 border border-[#1054AE]/30' : 'bg-[#0D192E]'}`}
                                 >
                                   <span className={`font-bold text-base min-w-[24px] ${i < 3 ? 'text-[#F2F7FF]' : 'text-[#9FB3C8]'}`}>
@@ -875,10 +977,21 @@ export default function LeaguesManagementPage() {
                                   <div className="flex-1 min-w-[140px]">
                                     <div className="flex items-center gap-2 flex-wrap">
                                       <span className="font-medium text-white">{s.player_name || s.display_name || 'Player'}</span>
-                                      {cfg.championship_enabled && s.qualified && (
+                                      {cfg.championship_enabled && s.clinched && (
+                                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-[#285681]/40 border border-[#1054AE]/50 text-[#F2F7FF]">
+                                          Clinched
+                                        </span>
+                                      )}
+                                      {cfg.championship_enabled && s.qualified && !s.clinched && (
                                         <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-[#1054AE]/25 border border-[#1054AE]/50 text-[#F2F7FF]">
                                           Qualified
                                         </span>
+                                      )}
+                                      {Number(s.rank_delta) > 0 && (
+                                        <span className="text-[11px] font-bold text-[#F2F7FF] inline-flex items-center"><ArrowUp className="w-3 h-3" aria-hidden="true" />{s.rank_delta}</span>
+                                      )}
+                                      {Number(s.rank_delta) < 0 && (
+                                        <span className="text-[11px] font-bold text-[#F87171] inline-flex items-center"><ArrowDown className="w-3 h-3" aria-hidden="true" />{Math.abs(s.rank_delta)}</span>
                                       )}
                                     </div>
                                     <div className="flex items-center gap-2 text-[11px] text-[#9FB3C8]">
@@ -886,6 +999,7 @@ export default function LeaguesManagementPage() {
                                       {Number(s.wins || 0) > 0 && <span>· {s.wins} Win{Number(s.wins) === 1 ? '' : 's'}</span>}
                                       {Number(s.cashes || 0) > 0 && <span>· {s.cashes} ITM</span>}
                                       {Number(s.earnings || 0) > 0 && <span>· ${Number(s.earnings).toLocaleString()}</span>}
+                                      {s.points_from_cut ? <span>· {s.points_from_cut} Pts From Cut Line</span> : null}
                                     </div>
                                   </div>
                                   {cfg.championship_enabled && s.championship_chips != null && (
@@ -897,6 +1011,14 @@ export default function LeaguesManagementPage() {
                                     {s.points || s.total_points || 0} Pts
                                   </span>
                                 </div>
+                                {cfg.championship_enabled && summary?.cut_line_rank && Number(s.rank) === Number(summary.cut_line_rank) && i < leagueStandings.length - 1 && (
+                                  <div className="flex items-center gap-2 py-0.5" role="separator" aria-label="Championship Cut Line">
+                                    <div className="h-px flex-1 bg-[#1054AE]" />
+                                    <span className="text-[10px] font-bold uppercase text-[#F2F7FF]">Championship Cut Line</span>
+                                    <div className="h-px flex-1 bg-[#1054AE]" />
+                                  </div>
+                                )}
+                                </Fragment>
                               ))}
                             </div>
                           </div>
@@ -914,6 +1036,20 @@ export default function LeaguesManagementPage() {
           )}
         </div>
       </div>
+
+      {consoleLeagueId && leagues.find(l => l.id === consoleLeagueId) && (
+        <LeagueSeasonConsole
+          league={leagues.find(l => l.id === consoleLeagueId)}
+          leagues={leagues}
+          staff={staff}
+          timeZone={timeZone}
+          onClose={() => setConsoleLeagueId(null)}
+          onChanged={() => { fetchLeagues(); if (leagueExpandedId) fetchStandings(leagueExpandedId); broadcastChange('settings'); }}
+          onTemplateSaved={() => { fetchSavedTemplates(); setShowTemplates(true); }}
+          showToast={showToast}
+          confirm={(message) => requestConfirm(message)}
+        />
+      )}
 
       <ConfirmDialog />
     </CommanderLayout>

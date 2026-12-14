@@ -1,0 +1,62 @@
+/* Clock tiles stream overlay (Phase 5, 2026-12-13). A 1920 x 1080 stage, title-safe margins of 96 x 54 px.
+   Every card carries the clock's bevelled steel frame: border, accent glow, inset highlight and cast shadow.
+   Black, blue, teal, silver and white only. The stage itself is transparent. */
+.viewport { position: fixed; inset: 0; overflow: hidden; }
+.stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; color: #f2f7ff;
+  font-family: var(--font-inter), 'Inter', -apple-system, 'Segoe UI', sans-serif; text-shadow: 0 1px 2px #0009; }
+.stage * { box-sizing: border-box; }
+
+.group { position: absolute; display: flex; flex-direction: column; gap: 10px; }
+.lower_third { left: 96px; right: 96px; bottom: 54px; }
+.top_bar { left: 96px; right: 96px; top: 54px; }
+.corner { width: 560px; }
+.top_right { top: 54px; right: 96px; }
+.top_left { top: 54px; left: 96px; }
+.bottom_right { bottom: 54px; right: 96px; }
+.bottom_left { bottom: 54px; left: 96px; }
+
+.event { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.eventName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 6px 18px; font-size: 26px; font-weight: 850;
+  border-radius: 10px; background: linear-gradient(180deg, #0a1829f0, #03070df0); border: 1px solid #aebdcd;
+  box-shadow: inset 0 1px 1px #ffffffa0, inset 0 -2px 3px #000d, 0 3px 8px #000c; }
+.badge { flex: none; padding: 5px 14px; font-size: 18px; font-weight: 850; letter-spacing: .06em; text-transform: uppercase; border-radius: 999px;
+  background: linear-gradient(180deg, #0c55c0, #062a66); border: 1px solid #8db8ff; box-shadow: inset 0 1px 1px #b4d7ff90, 0 2px 4px #000c; }
+.h4h { background: linear-gradient(180deg, #0e8fa0, #0b5866); border-color: #9fd0d8; }
+.stale { background: linear-gradient(180deg, #13314f, #0a1829); border-color: #7f97b0; }
+
+.row { display: flex; gap: 12px; align-items: stretch; }
+.corner .row { flex-wrap: wrap; }
+
+.card { flex: 1 1 0; min-width: 0; container-type: inline-size; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  padding: 10px 14px 12px; border: 3px solid transparent; border-radius: 14px; text-align: center; overflow: hidden;
+  background: radial-gradient(ellipse at 50% 12%, color-mix(in srgb, var(--overlay-accent, #1054ae) 34%, transparent), transparent 78%) padding-box,
+    linear-gradient(180deg, #0004, #000a) padding-box,
+    linear-gradient(#0a1829eb, #0a1829eb) padding-box,
+    linear-gradient(145deg, #f2f7ff, #8291a3 18%, #d5deea 42%, #5b6876 72%, #e3efff) border-box;
+  box-shadow: inset 0 1px 1px #ffffffb0, inset 0 -2px 3px #000d, 0 4px 10px #000c; }
+.lower_third .card, .top_bar .card { height: 148px; }
+.clock { flex: 1.5 1 0; }
+.blinds { flex: 1.35 1 0; }
+.corner .clock, .corner .blinds { flex: 1 1 calc(50% - 6px); height: 150px; }
+.corner .card:not(.clock):not(.blinds) { flex: 1 1 100%; flex-direction: row; justify-content: space-between; padding: 10px 20px; }
+.corner .listCard:not(.clock):not(.blinds) { flex-direction: column; align-items: stretch; }
+
+.level { padding: 2px 22px; font-size: 22px; font-weight: 850; letter-spacing: .06em; text-transform: uppercase; border-radius: 6px;
+  background: linear-gradient(180deg, #0043b8, #001c5a 70%, #03285d); border: 1px solid #b8c7d8; box-shadow: inset 0 1px 1px #8fc3ffbf, 0 2px 4px #000c; }
+.timer { font-family: 'CommanderTvTabular', 'Inter', -apple-system, 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; font-weight: 850;
+  font-size: 76px; line-height: .95; letter-spacing: -.03em; white-space: nowrap; }
+.corner .timer { font-size: 70px; }
+.paused { font-size: 16px; font-weight: 800; color: #9fd0d8; text-transform: uppercase; letter-spacing: .08em; }
+.label { font-size: 18px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #bdd0e2; white-space: nowrap; max-width: 100%; }
+.value { font-size: 46px; font-weight: 850; font-variant-numeric: tabular-nums; line-height: 1.05; white-space: nowrap; max-width: 100%; }
+.blinds .value { font-size: 52px; color: #fff; }
+.detail { font-size: 20px; font-weight: 700; color: #dce8f5; white-space: nowrap; }
+.text { font-size: 24px; font-weight: 800; line-height: 1.15; overflow-wrap: anywhere; }
+.rows { list-style: none; margin: 0; padding: 0; width: 100%; }
+.listCard { justify-content: flex-start; padding-top: 8px; }
+.rows li { display: flex; justify-content: space-between; gap: 10px; padding: 1px 4px; font-size: 18px; border-bottom: 1px solid #9cacbf59; font-variant-numeric: tabular-nums; }
+.rows li:last-child { border-bottom: 0; }
+.rows li span { color: #bdd0e2; font-weight: 700; min-width: 0; white-space: nowrap; }
+.rows li b { font-weight: 850; white-space: nowrap; }
+.waiting { position: absolute; left: 96px; bottom: 54px; margin: 0; padding: 10px 18px; font-size: 24px; font-weight: 800; border-radius: 10px;
+  background: #0a1829e0; border: 1px solid #aebdcd; }

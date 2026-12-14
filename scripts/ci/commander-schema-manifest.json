@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 128,
+  "tableCount": 133,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -960,14 +960,61 @@
       "status": "string | null",
       "visit_count": "number | null"
     },
+    "commander_league_adjustments": {
+      "id": "string",
+      "league_id": "string",
+      "venue_id": "number",
+      "player_key": "string",
+      "player_id": "string | null",
+      "member_id": "string | null",
+      "player_name": "string | null",
+      "adjustment_type": "string",
+      "points_delta": "number",
+      "events_delta": "number",
+      "wins_delta": "number",
+      "cashes_delta": "number",
+      "earnings_delta": "number",
+      "knockouts_delta": "number",
+      "reason": "string",
+      "staff_id": "string | null",
+      "staff_name": "string | null",
+      "created_at": "string"
+    },
+    "commander_league_audit_log": {
+      "id": "string",
+      "league_id": "string",
+      "venue_id": "number",
+      "action": "string",
+      "actor_id": "string | null",
+      "actor_name": "string | null",
+      "summary": "string",
+      "payload": "Json",
+      "created_at": "string"
+    },
+    "commander_league_event_overrides": {
+      "id": "string",
+      "league_id": "string",
+      "tournament_id": "string",
+      "venue_id": "number",
+      "excluded": "boolean",
+      "points_multiplier": "number",
+      "label": "string | null",
+      "notes": "string | null",
+      "updated_by": "string | null",
+      "updated_at": "string"
+    },
     "commander_league_event_results": {
       "cashed": "boolean",
       "created_at": "string",
+      "early_bird": "boolean",
       "earnings": "number",
+      "event_date": "string | null",
       "finish_position": "number | null",
       "id": "string",
+      "knockouts": "number",
       "league_id": "string",
       "member_id": "string | null",
+      "multiplier": "number",
       "player_id": "string | null",
       "player_key": "string",
       "player_name": "string | null",
@@ -975,21 +1022,56 @@
       "tournament_id": "string",
       "updated_at": "string",
       "venue_id": "number",
+      "withheld_amount": "number",
       "won": "boolean"
     },
+    "commander_league_memberships": {
+      "id": "string",
+      "league_id": "string",
+      "venue_id": "number",
+      "player_key": "string",
+      "player_id": "string | null",
+      "member_id": "string | null",
+      "player_name": "string | null",
+      "dues_paid": "boolean",
+      "dues_amount": "number",
+      "dues_paid_at": "string | null",
+      "dues_receipt_ref": "string | null",
+      "team_name": "string | null",
+      "enrolled": "boolean",
+      "created_at": "string",
+      "updated_at": "string"
+    },
     "commander_league_standings": {
+      "best_finish": "number | null",
       "cashes": "number | null",
       "earnings": "number | null",
       "events_played": "number | null",
+      "final_tables": "number",
       "id": "string",
+      "knockouts": "number",
       "league_id": "string | null",
       "member_id": "string | null",
       "player_id": "string | null",
       "player_key": "string | null",
       "player_name": "string | null",
       "points": "number | null",
+      "previous_rank": "number | null",
+      "team_name": "string | null",
       "updated_at": "string | null",
       "wins": "number | null"
+    },
+    "commander_league_templates": {
+      "id": "string",
+      "venue_id": "number",
+      "name": "string",
+      "description": "string | null",
+      "season": "string | null",
+      "prize_pool": "number | null",
+      "scoring_system": "Json",
+      "created_by": "string | null",
+      "created_at": "string",
+      "updated_at": "string"
     },
     "commander_leagues": {
       "created_at": "string | null",
@@ -2946,17 +3028,6 @@
       ],
       "sourceMigration": "20261213220000_commander_freerolls_phase2_atomic_rpcs.sql"
     },
-    "commander_freeroll_defer_or_voucher": {
-      "params": [
-        "p_freeroll_id",
-        "p_mode",
-        "p_qualification_id",
-        "p_target_freeroll_id",
-        "p_venue_id",
-        "p_voucher_amount"
-      ],
-      "sourceMigration": "20261213230000_commander_freerolls_phase3_master_suite.sql"
-    },
     "commander_freeroll_mark_attendance": {
       "params": [
         "p_action",
@@ -2975,16 +3046,6 @@
         "p_venue_id"
       ],
       "sourceMigration": "20261213220000_commander_freerolls_phase2_atomic_rpcs.sql"
-    },
-    "commander_freeroll_seed_batch": {
-      "params": [
-        "p_default_chips",
-        "p_freeroll_id",
-        "p_qualification_ids",
-        "p_tournament_id",
-        "p_venue_id"
-      ],
-      "sourceMigration": "20261213230000_commander_freerolls_phase3_master_suite.sql"
     },
     "commander_freeroll_seed_entry": {
       "params": [
@@ -3030,13 +3091,6 @@
         "p_venue_id"
       ],
       "sourceMigration": "20261211012500_commander_merge_day2_stacks.sql"
-    },
-    "commander_prune_expired_rate_limits": {
-      "params": [
-        "p_older_than_hours",
-        "p_batch_limit"
-      ],
-      "sourceMigration": "20261213200000_commander_phase4_pin_cardtime_hardening.sql"
     },
     "commander_purchase_card_time": {
       "params": [
@@ -3556,7 +3610,46 @@
         "p_user_id",
         "p_pin_hash"
       ]
+    },
+    "commander_prune_expired_rate_limits": {
+      "params": [
+        "p_older_than_hours",
+        "p_batch_limit"
+      ],
+      "sourceMigration": "20261213200000_commander_phase4_pin_cardtime_hardening.sql"
+    },
+    "commander_convert_tournament_preregistration": {
+      "params": [
+        "p_tournament_id",
+        "p_online_entry_id",
+        "p_player_id",
+        "p_venue_id",
+        "p_entry",
+        "p_cash"
+      ],
+      "sourceMigration": "20261214154707_commander_tournament_prereg_atomic.sql"
+    },
+    "commander_freeroll_defer_or_voucher": {
+      "params": [
+        "p_freeroll_id",
+        "p_mode",
+        "p_qualification_id",
+        "p_target_freeroll_id",
+        "p_venue_id",
+        "p_voucher_amount"
+      ],
+      "sourceMigration": "20261213230000_commander_freerolls_phase3_master_suite.sql"
+    },
+    "commander_freeroll_seed_batch": {
+      "params": [
+        "p_default_chips",
+        "p_freeroll_id",
+        "p_qualification_ids",
+        "p_tournament_id",
+        "p_venue_id"
+      ],
+      "sourceMigration": "20261213230000_commander_freerolls_phase3_master_suite.sql"
     }
   },
-  "rpcCount": 97
+  "rpcCount": 98
 }

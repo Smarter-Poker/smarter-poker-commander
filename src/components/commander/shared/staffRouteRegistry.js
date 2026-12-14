@@ -52,6 +52,7 @@ export const EXCLUDED_ROUTES = {
   '/commander/waitlist/status/[id]': 'Public Player Waitlist Status On The Player Phone',
   '/commander/freerolls/public/[id]': 'Public Shareable Free Roll Standings And Website Embed Page, Not A Staff Page',
   '/commander/kiosk': 'Lobby Kiosk Device With Its Own Device Materials',
+  '/commander/desk-display': 'Customer-Facing Counter iPad Paired To One Staff Desk, Not A Staff Page',
   '/commander/lobby': 'Full-Screen Lobby TV Display',
   '/commander/tv': 'Zero-Touch TV Pairing Screen Alias (Re-Exports /tv)',
   '/commander/dealer/[tableNumber]': 'Dealer Table Tablet Device',
@@ -62,6 +63,8 @@ export const EXCLUDED_ROUTES = {
   '/commander/displays/combined': 'Room TV Wall Display, Not A Staff Page',
   '/commander/displays/dealers': 'Room TV Wall Display, Not A Staff Page',
   '/commander/displays/embed': 'Embeddable Broadcast Display On Chroma',
+  '/commander/displays/league-embed': 'Embeddable League Standings Widget For The Room Website, Not A Staff Page',
+  '/commander/leagues/print': 'Printable League Rules Poster And Standings Sheet Opened In Its Own Tab',
   '/commander/displays/floor-wallboard': 'Room Pit Boss Command Wallboard, Not A Staff Page',
   '/commander/displays/freerolls': 'Room TV Wall Display, Not A Staff Page',
   '/commander/displays/l-bar': 'Sports And Live-TV L-Bar Overlay Display, Not A Staff Page',
@@ -74,6 +77,7 @@ export const EXCLUDED_ROUTES = {
   '/commander/displays/waitlist': 'Room TV Wall Display, Not A Staff Page',
   '/commander/tournaments/[id]/clock-display': 'Tournament Clock TV Display',
   '/commander/tournaments/[id]/public': 'Public Tournament Page',
+  '/commander/tournaments/[id]/phone': 'Player Phone View Of The Tournament Clock, Opened From The Clock QR',
   '/commander/tournaments/[id]/seating-display': 'Tournament Seating TV Display',
   '/commander/tournaments/[id]/structure-display': 'Tournament Structure TV Display',
 };
@@ -99,6 +103,7 @@ export function routeForPageFile(file) {
  */
 export const SATIN_DIALOG_IDS = {
   'tournament-manager-details': 'pages/commander/tournaments/index.js',
+  'league-season-console': 'src/components/commander/leagues/LeagueSeasonConsole.jsx',
   'confirm-action': 'src/components/commander/shared/ConfirmSheet.jsx',
   'staff-pin-verify': 'src/components/commander/shared/StaffPinModal.jsx',
   'accounting-account-map': 'src/components/commander/exports/AccountingConnections.jsx',
@@ -125,6 +130,7 @@ export const SATIN_DIALOG_IDS = {
   'tablet-audit-drawer': 'src/components/commander/tablets/TabletAuditDrawer.jsx',
   'tablet-decision': 'src/components/commander/tablets/DealerTools.jsx',
   'tablet-clock': 'src/components/commander/tablets/DealerTools.jsx',
+  'clock-rehearsal': 'src/components/commander/displays/ClockRehearsal.jsx',
   'dealer-chip-count': 'src/components/commander/tablets/DealerChipCountModal.jsx',
   'fleet-pairing-qr-sheet': 'src/components/commander/tablets/FleetPairingQrSheetModal.jsx',
   'stream-configure': 'src/components/commander/streaming/StreamConfigureModal.jsx',

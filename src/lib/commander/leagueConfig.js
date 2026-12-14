@@ -127,6 +127,7 @@ export const EVENT_FILTER_OPTIONS = Object.freeze([
   { value: 'all_completed', label: 'All Completed Room Tournaments In Season' },
   { value: 'min_buyin', label: 'Only Tournaments Meeting Min Buy-In' },
   { value: 'matching_game_type', label: 'Only Tournaments Matching Game Variant' },
+  { value: 'linked_events', label: 'Only Events Scheduled For This League' },
 ]);
 
 export const DEFAULT_TIEBREAKERS = Object.freeze(['wins', 'cashes', 'earnings', 'events_played']);
@@ -420,7 +421,7 @@ function normalizeTiebreakers(raw) {
  * legacy place-map object, or v2 structured object) into a complete,
  * normalized configuration object safe for both the UI and scoring engine.
  */
-export function parseLeagueConfig(raw) {
+function parseLeagueConfigCore(raw) {
   let obj = raw;
   if (typeof raw === 'string') {
     const trimmed = raw.trim();
@@ -553,6 +554,121 @@ export function parseLeagueConfig(raw) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Season operations (2026-12-13, leagues phase 2): enrollment, chop, re-entry,
+// guests, rules lock, divisions, teams, awards and hybrid cash-game points.
+// Stored in the same scoring_system JSONB, so no league row changes shape and
+// every older league reads with these defaults. Per-event exclusions and
+// multipliers live in commander_league_event_overrides (one row per event).
+// ---------------------------------------------------------------------------
+export const ENROLLMENT_MODES = Object.freeze([
+  { value: 'auto', label: 'Auto-Enroll Every Entrant' },
+  { value: 'opt_in', label: 'Registered League Members Only' },
+  { value: 'paid_only', label: 'Paid Members Only' },
+]);
+export const DEAL_CHOP_RULES = Object.freeze([
+  { value: 'official_order', label: 'Official Recorded Finish Order' },
+  { value: 'split_equal', label: 'Equal Split Of Remaining Finish Points' },
+  { value: 'chip_leader_order', label: 'Chip Leader Gets 1st, Rest Split' },
+]);
+export const REENTRY_RULES = Object.freeze([
+  { value: 'best_finish_only', label: 'Best Finish Only (One Points Entry Per Event)' },
+  { value: 'first_entry_only', label: 'First Entry Only Counts' },
+]);
+export const FIELD_SIZE_BASES = Object.freeze([
+  { value: 'unique_players', label: 'Unique Players' },
+  { value: 'total_entries', label: 'Total Entries (Re-Entries Count)' },
+]);
+export const GUEST_RULES = Object.freeze([
+  { value: 'hold_slot', label: 'Hold Slot (Members Keep Their Finish)' },
+  { value: 'compress_up', label: 'Compress Up (Members Move Up Past Guests)' },
+]);
+export const EVENT_MULTIPLIERS = Object.freeze([1, 1.5, 2, 3]);
+
+const PLAYER_KEY_RE = /^[pmn]:.{1,200}$/;
+
+/** Follow merge aliases to the surviving player key (cycle-safe). */
+export function resolvePlayerAlias(key, aliases) {
+  let k = key;
+  const seen = new Set();
+  while (aliases && aliases[k] && !seen.has(k)) { seen.add(k); k = aliases[k]; }
+  return k;
+}
+
+/** A league sponsor shown on standings, the TV, the poster, the recap card and the widget. */
+export function readSponsor(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 80) : '';
+  if (!name) return null;
+  const safeUrl = (u) => (typeof u === 'string' && /^https:\/\/[^\s"'<>]{3,300}$/i.test(u.trim()) ? u.trim() : null);
+  return {
+    name,
+    tagline: typeof raw.tagline === 'string' ? raw.tagline.trim().slice(0, 120) : '',
+    logo_url: safeUrl(raw.logo_url),
+    url: safeUrl(raw.url),
+  };
+}
+
+function readSeasonExtensions(obj) {
+  const o = obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
+  const pick = (list, v, d) => (list.some(x => x.value === v) ? v : d);
+  const aliases = {};
+  if (o.player_aliases && typeof o.player_aliases === 'object' && !Array.isArray(o.player_aliases)) {
+    for (const [from, to] of Object.entries(o.player_aliases).slice(0, 2000)) {
+      if (PLAYER_KEY_RE.test(from) && PLAYER_KEY_RE.test(String(to)) && from !== to) aliases[from] = String(to);
+    }
+  }
+  const cancelled = Array.isArray(o.cancelled_weeks)
+    ? o.cancelled_weeks
+      .filter(w => w && typeof w === 'object' && /^\d{4}-\d{2}-\d{2}$/.test(String(w.date || '')))
+      .slice(0, 60)
+      .map(w => ({ date: String(w.date), reason: typeof w.reason === 'string' ? w.reason.slice(0, 120) : '' }))
+    : [];
+  const movedOut = {};
+  if (o.moved_out && typeof o.moved_out === 'object' && !Array.isArray(o.moved_out)) {
+    for (const [k, v] of Object.entries(o.moved_out).slice(0, 2000)) {
+      if (PLAYER_KEY_RE.test(k) && /^[0-9a-f-]{36}$/i.test(String(v))) movedOut[k] = String(v);
+    }
+  }
+  return {
+    player_aliases: aliases,
+    cancelled_weeks: cancelled,
+    moved_out: movedOut,
+    dispute_window_hours: clampNum(o.dispute_window_hours, 48, 0, 336),
+    sponsor: readSponsor(o.sponsor),
+    dues_included_with_membership: Boolean(o.dues_included_with_membership),
+    practice: Boolean(o.practice),
+    rules_language: o.rules_language === 'es' ? 'es' : 'en',
+    enrollment_mode: pick(ENROLLMENT_MODES, o.enrollment_mode, 'auto'),
+    dues_required_for_championship: Boolean(o.dues_required_for_championship),
+    deal_chop_rule: pick(DEAL_CHOP_RULES, o.deal_chop_rule, 'official_order'),
+    reentry_rule: pick(REENTRY_RULES, o.reentry_rule, 'best_finish_only'),
+    field_size_basis: pick(FIELD_SIZE_BASES, o.field_size_basis, 'unique_players'),
+    max_reentries: clampNum(o.max_reentries, 0, 0, 50),
+    freezeout_bonus: clampNum(o.freezeout_bonus, 0, 0, 10000),
+    guest_rule: pick(GUEST_RULES, o.guest_rule, 'hold_slot'),
+    rules_locked: Boolean(o.rules_locked),
+    max_buyin_amount: clampNum(o.max_buyin_amount, 0, 0, 1000000),
+    division_name: typeof o.division_name === 'string' ? o.division_name.slice(0, 60) : '',
+    teams_enabled: Boolean(o.teams_enabled),
+    team_max_size: clampNum(o.team_max_size, 5, 2, 10),
+    team_counting_scores: clampNum(o.team_counting_scores, 0, 0, 10),
+    awards_enabled: o.awards_enabled === undefined ? true : Boolean(o.awards_enabled),
+    cash_points_per_hour: clampNum(o.cash_points_per_hour, 0, 0, 1000),
+    high_hand_points: clampNum(o.high_hand_points, 0, 0, 10000),
+    public_standings: o.public_standings === undefined ? true : Boolean(o.public_standings),
+  };
+}
+
+export function parseLeagueConfig(raw) {
+  const core = parseLeagueConfigCore(raw);
+  let obj = raw;
+  if (typeof raw === 'string' && raw.trim().startsWith('{')) {
+    try { obj = JSON.parse(raw.trim()); } catch { obj = null; }
+  }
+  return { ...core, ...readSeasonExtensions(obj) };
+}
+
 /**
  * Sanitize and prepare a scoring_system payload for DB storage (POST/PUT).
  * Accepts either a legacy string ('points' | 'bounty' | 'chips' | 'custom')
@@ -668,6 +784,18 @@ export function calculateEventPoints(result, configInput, eventContext = {}) {
   if (cfg.itm_bonus > 0 && cashed) {
     pts += cfg.itm_bonus;
   }
+  // Early-bird: registered before the event started (set by the engine from
+  // the entry's own timestamps, never typed by staff).
+  if (cfg.early_bird_bonus > 0 && result?.early_bird) {
+    pts += cfg.early_bird_bonus;
+  }
+  // Freezeout bonus: played the event on a single entry.
+  if (cfg.freezeout_bonus > 0 && Number(result?.entries) === 1) {
+    pts += cfg.freezeout_bonus;
+  }
+  // Major / double-points event multiplier applies to the whole score.
+  const mult = Number(eventContext.multiplier);
+  if (Number.isFinite(mult) && mult > 0 && mult !== 1) pts *= mult;
 
   return Math.max(0, Math.round(pts));
 }
@@ -750,3 +878,76 @@ export function buildLeagueRulesSummary(league) {
   lines.push(`Tiebreakers: ${cfg.tiebreakers.map(t => TIEBREAKER_OPTIONS.find(o => o.value === t)?.label || t).join(' > ')}`);
   return lines.join('\n');
 }
+
+/**
+ * Spanish rules sheet for the printed poster (2026-12-13). Same content as
+ * buildLeagueRulesSummary, written in Spanish rather than machine-matched.
+ */
+const ES = {
+  formula: {
+    placement_table: 'Tabla De Puntos Por Posición',
+    field_linear: 'Lineal Por Tamaño Del Campo',
+    logarithmic_gpi: 'Fórmula GPI / POY (Campo + Entrada)',
+    bounty_ko: 'Híbrido De Eliminaciones / Recompensas',
+    itm_percentage: 'Escalera De Premios Y Mesa Final',
+  },
+  cadence: { weekly: 'Semanal', biweekly: 'Quincenal', monthly: 'Mensual', multi_day_series: 'Festival / Serie De Varios Días', custom: 'Calendario Personalizado' },
+  funding: { withholding: 'Retención De La Entrada', house_guaranteed: 'Garantizado Por La Casa', sponsor_bar: 'Patrocinado (Gratis Para Jugar)', dues: 'Cuotas De Temporada' },
+  qualify: { top_n_points: 'Mejores Jugadores De La Tabla', top_pct: 'Mejor Porcentaje Del Campo', min_points: 'Puntos Mínimos', weekly_winners_plus_top_n: 'Ganadores De Evento + Mejores Puntos' },
+  tiebreak: { wins: 'Más Victorias', cashes: 'Más Premios (ITM)', earnings: 'Ganancias De Temporada', events_played: 'Más Eventos Jugados', best_finish: 'Mejor Posición' },
+};
+
+export function buildLeagueRulesSummaryEs(league) {
+  const cfg = parseLeagueConfig(league?.scoring_system);
+  const n = (v) => Number(v || 0).toLocaleString('es-US');
+  const lines = [
+    `${league?.name || 'Liga De Póker'}${league?.season ? ` (${league.season})` : ''}`,
+    `Formato: ${cfg.game_variant} · ${ES.cadence[cfg.cadence] || 'Semanal'} (${cfg.planned_events} Eventos Planeados)`,
+    `Temporada: ${league?.season_start ? String(league.season_start).slice(0, 10) : 'Por Definir'} A ${league?.season_end ? String(league.season_end).slice(0, 10) : 'Por Definir'}`,
+    `Puntuación: ${ES.formula[cfg.formula_type] || ES.formula.placement_table} · ${cfg.participation} Ptos Por Asistencia${cfg.per_knockout > 0 ? ` · ${cfg.per_knockout} Ptos Por Eliminación` : ''}${cfg.final_table_bonus > 0 ? ` · +${cfg.final_table_bonus} Mesa Final` : ''}${cfg.itm_bonus > 0 ? ` · +${cfg.itm_bonus} En Premios` : ''}${cfg.early_bird_bonus > 0 ? ` · +${cfg.early_bird_bonus} Llegada Temprana` : ''}`,
+  ];
+  if (cfg.best_n_events > 0) lines.push(`Límite De Temporada: Cuentan Los Mejores ${cfg.best_n_events} Resultados`);
+  else if (cfg.drop_lowest_n > 0) lines.push(`Semanas Descartadas: Se Descarta${cfg.drop_lowest_n === 1 ? '' : 'n'} ${cfg.drop_lowest_n === 1 ? 'El Peor Resultado' : `Los ${cfg.drop_lowest_n} Peores Resultados`}`);
+  if (cfg.min_events_to_qualify > 0) lines.push(`Asistencia Mínima: ${cfg.min_events_to_qualify} Eventos Para Clasificar`);
+  if (Number(league?.prize_pool) > 0) lines.push(`Bolsa De Premios Proyectada: $${n(league.prize_pool)} (${ES.funding[cfg.funding_source] || 'Bolsa De Temporada'})`);
+  if (cfg.championship_enabled) {
+    const stack = cfg.championship_stack_mode === 'equal_stacks'
+      ? `${n(cfg.championship_base_stack)} Fichas Iguales`
+      : cfg.championship_stack_mode === 'points_to_chips'
+        ? `${n(cfg.championship_chips_per_point)} Fichas Por Punto`
+        : `${n(cfg.championship_base_stack)} Base + ${n(cfg.championship_chips_per_point)} Fichas Por Punto`;
+    lines.push(`Final Del Campeonato: ${cfg.championship_name} · ${ES.qualify[cfg.championship_qualify_mode] || 'Mejores Clasificados'} (${cfg.championship_qualify_count}) · ${stack}`);
+  }
+  lines.push(`Desempates: ${cfg.tiebreakers.map(t => ES.tiebreak[t] || t).join(' > ')}`);
+  return lines.join('\n');
+}
+
+/**
+ * Season state that lives in scoring_system but is owned by the server, not
+ * by the rules editor: merges, division moves, cancelled weeks and the lock.
+ * The builder edits RULES. These keys are only ever written by their own
+ * season actions, so a stale builder copy can never undo a merge, bring a
+ * moved player back or un-cancel a week, and a copy of a league (duplicate,
+ * template, next season) never inherits them.
+ */
+export const SEASON_STATE_KEYS = Object.freeze(['player_aliases', 'moved_out', 'cancelled_weeks', 'rules_locked']);
+
+/** The rules alone, with every season-state key removed. */
+export function rulesOnly(scoring) {
+  const s = sanitizeScoringSystemInput(scoring);
+  if (!s || typeof s !== 'object') return s;
+  const out = { ...s };
+  for (const k of SEASON_STATE_KEYS) delete out[k];
+  return out;
+}
+
+/** Incoming rules with the league's CURRENT season state carried over untouched. */
+export function rulesWithSeasonState(incoming, existingScoring) {
+  const rules = rulesOnly(incoming);
+  if (!rules || typeof rules !== 'object') return rules;
+  const prev = parseLeagueConfig(existingScoring);
+  const keep = {};
+  for (const k of SEASON_STATE_KEYS) if (prev[k] !== undefined) keep[k] = prev[k];
+  return sanitizeScoringSystemInput({ ...rules, ...keep });
+}
+

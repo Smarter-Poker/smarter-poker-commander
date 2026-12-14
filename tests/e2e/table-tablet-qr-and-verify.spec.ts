@@ -102,6 +102,7 @@ async function setupTabletRoom(context: BrowserContext, baseURL: string | undefi
   };
 
   const state = {
+    tabletOps: {} as {table_background?: string},
     t4Players: [makeCagePlayer(false)] as MockTournamentPlayer[],
     t5Players: [] as MockTournamentPlayer[],
     t2Players: [] as MockCashPlayer[],
@@ -356,6 +357,7 @@ async function setupTabletRoom(context: BrowserContext, baseURL: string | undefi
 
       const players = tNum === 5 ? state.t5Players : state.t4Players;
       return ok({
+        tablet_ops: state.tabletOps,
         venue_name: 'Commander Verify Club',
         access: 'device',
         paired: true,
@@ -950,7 +952,7 @@ test('Full-screen and paired tables can switch clocks and save a break stack aga
     if (route === 'table-tablets') await page.getByText(/Table 4/i).first().click();
     await page.getByRole('button', {name: 'Tournament Clock', exact: true}).click();
     const clock = page.locator('iframe[title="Tournament Clock"]');
-    await expect(clock).toHaveAttribute('src', '/commander/tournaments/' + TOURNAMENT_ID + '/clock-display');
+    await expect(clock).toHaveAttribute('src', '/commander/tournaments/' + TOURNAMENT_ID + '/clock-display?view=dealer');
     await expect(clock.contentFrame().locator('body')).toContainText(/Evening Deepstack/i, { timeout: 15000 });
     const back = page.getByRole('button', {name: 'Back To Table'});
     const button = await back.boundingBox();
@@ -964,4 +966,95 @@ test('Full-screen and paired tables can switch clocks and save a break stack aga
     await expect(sheet.getByText('Seat 7 · Next Player')).toBeVisible();
   }
   expect(writes).toEqual(Array(2).fill({chips: 5000, expected_chips: 25000}));
+});
+
+test('club tablet backgrounds start on Black Diamond and save a scoped selection', async ({page, context, baseURL}) => {
+  const state = await setupTabletRoom(context, baseURL);
+  let saved: any = {};
+  await page.route('**/api/commander/settings*', async route => {
+    if (route.request().method() === 'PUT') saved = route.request().postDataJSON();
+    await route.fulfill({json: {success:true, data:{venue_id:VENUE, ...saved}}});
+  });
+  await page.goto('/commander/table-tablets');
+  const open = page.getByRole('button', { name:'Table Backgrounds', exact:true });
+  await open.click();
+  await expect(page.locator('.tt-swatches button')).toHaveCount(10);
+  await expect(page.locator('.tt-swatches [aria-pressed=true]')).toContainText('Black Diamond');
+  await page.getByRole('button', {name:'Emerald Baize'}).click();
+  await page.getByRole('button', {name:'Save Background'}).click();
+  await expect(page.locator('.tt-swatches')).toHaveCount(0);
+  expect(saved).toEqual({desk_customization:{tablet_ops:{table_background:'emerald'}}});
+  await page.reload();
+  await page.getByText(/Table 4/i).first().click();
+  await expect(page.locator('.tt-viewport')).toHaveCSS('background-image', /emerald\.webp/);
+  for (const [route,selector] of [['tablet/4','.tt-felt-area'],['dealer/4','.tt-dealer-map']]) {
+    state.tabletOps = {};
+    await page.goto('/commander/' + route);
+    await expect(page.locator(selector)).toHaveCSS('background-image', /black-diamond\.webp/);
+    state.tabletOps = saved.desk_customization.tablet_ops;
+    await page.reload();
+    await expect(page.locator(selector)).toHaveCSS('background-image', /emerald\.webp/);
+  }
+});
+
+test('background recovery checks the active club and confirms a lost save reply without a second write', async ({page, context, baseURL}) => {
+  await setupTabletRoom(context, baseURL);
+  let wrongClub = true;
+  let writes = 0;
+  let key = 'sapphire';
+  await page.route('**/api/commander/settings*', async route => {
+    if (route.request().method() === 'PUT') {
+      writes++;
+      key = route.request().postDataJSON().desk_customization.tablet_ops.table_background;
+      return route.abort('connectionreset');
+    }
+    await route.fulfill({json: {success: true, data: {
+      venue_id: wrongClub ? VENUE + 1 : VENUE, desk_customization: {tablet_ops: {table_background: key}},
+    }}});
+  });
+  await page.goto('/commander/table-tablets');
+  await page.getByRole('button', {name:'Table Backgrounds', exact:true}).click();
+  const panel = page.locator('.tt-backgrounds');
+  await expect(panel.getByText('Could Not Load Club Background')).toBeVisible();
+  await expect(panel.getByRole('button', {name:'Save Background'})).toBeDisabled();
+  wrongClub = false;
+  await panel.getByRole('button', {name:'Retry'}).click();
+  await expect(panel.locator('[aria-pressed=true]')).toContainText('Sapphire Stitch');
+  await panel.getByRole('button', {name:'Emerald Baize'}).click();
+  await panel.getByRole('button', {name:'Save Background'}).click();
+  await expect(panel).toHaveCount(0);
+  expect(writes).toBe(1);
+  expect(key).toBe('emerald');
+});
+
+test('reusing a locked table number keeps the manager hidden until a same-club manager unlocks', async ({page, context, baseURL}) => {
+  await setupTabletRoom(context, baseURL);
+  await page.setViewportSize({width:1024, height:600});
+  await page.addInitScript(venue => localStorage.setItem('tablet_locked_table', JSON.stringify({
+    venue_id: venue, table_number: 4, id: 'retired-table-id',
+  })), VENUE);
+  let allowed = false;
+  await page.route('**/api/commander/staff/verify-pin', route => route.fulfill({json:{
+    success:true, data:{valid:true, staff:{role:allowed ? 'manager' : 'dealer', venue_id:VENUE}},
+  }}));
+  await page.goto('/commander/table-tablets');
+  await expect(page.getByText('Table Is Unavailable In This Room')).toBeVisible();
+  const picker = page.getByRole('button', {name:'Table Backgrounds', exact:true});
+  await expect(picker).toHaveCount(0);
+  await expect(page.locator('.tt-viewport')).toHaveCount(0);
+  await page.getByRole('button', {name:'Unlock', exact:true}).click();
+  for (const key of ['1','2','3','4']) await page.getByRole('button', {name:key, exact:true}).click();
+  const submit = page.getByRole('button', {name:'Unlock Tablet', exact:true});
+  await submit.click();
+  await expect(page.getByText('Owner, Manager, Or Admin PIN Required')).toBeVisible();
+  // A pointer click auto-scrolls in Playwright. Real tablets must also let
+  // a finger scroll the keypad while the page underneath remains locked.
+  expect(await submit.evaluate(button => button.dispatchEvent(
+    new Event('touchmove', { bubbles: true, cancelable: true })
+  ))).toBe(true);
+  await expect(picker).toHaveCount(0);
+  allowed = true;
+  await submit.click();
+  await expect(picker).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('tablet_locked_table'))).toBeNull();
 });
