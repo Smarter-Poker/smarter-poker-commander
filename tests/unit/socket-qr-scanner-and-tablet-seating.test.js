@@ -6,6 +6,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+// Auditing has a separate SDK client from the handler's mocked database. It
+// must stay inside this synthetic fixture, including under a full-suite load.
+const { auditLog } = vi.hoisted(() => ({ auditLog: vi.fn(async () => null) }));
+vi.mock('../../src/lib/commander/audit', async (importOriginal) => ({
+  ...await importOriginal(),
+  logAudit: auditLog,
+  logAction: vi.fn(async () => null),
+}));
 import {
   buildSeatTransferToken,
   classifyHardwareScan,
@@ -620,6 +628,7 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
   });
 
   it('POST /api/commander/members/[id]/rotate-qr revokes old QR, invalidates in-flight CMDV2 passes, validates UUID, and lookupVenueMemberByScan rejects both with 403 CARD_REVOKED', async () => {
+    auditLog.mockClear();
     const prevSecret = process.env.COMMANDER_STAFF_SESSION_SECRET;
     process.env.COMMANDER_STAFF_SESSION_SECRET = 'wave4-test-secret-for-rotate-cmdv2';
     try {
@@ -757,6 +766,12 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
       expect(res.body?.data?.new_qr).toMatch(/^CMD-1996-[a-f0-9]{8}$/);
       expect(updatedPayloads[0]?.notes).toContain(`[REVOKED_QR:${oldQr}]`);
       expect(activityInserts[0]?.event_type).toBe('qr_card_revoked');
+      expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({
+        venueId: 1996,
+        action: 'member_card_rotated',
+        targetId: memberUuid,
+        changes: expect.objectContaining({ previous_qr_code: oldQr, reason: 'Lost Card' }),
+      }));
 
       // 1. Old static QR is immediately rejected with 403 CARD_REVOKED
       const staticLookupRes = await lookupVenueMemberByScan({ from: makeChain }, { venueId: 1996, rawInput: oldQr });

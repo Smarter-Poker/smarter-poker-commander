@@ -1,3 +1,4 @@
+import CobaltWorkspace, { CobaltMetrics, CobaltToolLink } from '../../src/components/commander/shared/CobaltWorkspace';
 /**
  * Poker Room Functions - Live Command Center
  * /commander/poker-room
@@ -361,6 +362,7 @@ export default function PokerRoomFunctions() {
   if (loading) {
     return (
       <CommanderLayout title="Poker Room Functions" backHref="/commander/dashboard?card=staff">
+      <CobaltWorkspace section="staff">
         <div className="min-h-screen bg-[#040D18] p-4" style={{ maxWidth: 1200, margin: '0 auto' }}>
           <div style={{ marginBottom: 16 }}>
             <div style={{ background: '#132A42', height: 28, width: 220, borderRadius: 6, marginBottom: 8 }} />
@@ -371,12 +373,15 @@ export default function PokerRoomFunctions() {
             <SkeletonDark variant="poker-room" count={6} rows={4} />
           </div>
         </div>
-      </CommanderLayout>
+
+      </CobaltWorkspace>
+    </CommanderLayout>
     );
   }
 
   return (
     <CommanderLayout title="Poker Room Functions" backHref="/commander/dashboard?card=staff">
+      <CobaltWorkspace section="staff">
       <SEOHead
         title="Commander - Poker Room Functions"
         description="Club Commander Live Poker Room Command Center."
@@ -517,19 +522,19 @@ export default function PokerRoomFunctions() {
 
         {/* Live Stats Bar */}
         <div className="px-4 py-2">
-          <div className="grid grid-cols-4 gap-2">
-            <StatCard value={cashTables.length} label="Cash" icon={LayoutGrid} color="#F2F7FF" />
-            <StatCard value={tournamentTables.length} label="Tourney" icon={Trophy} color="#F2F7FF" />
-            <StatCard value={totalSeated} label="Seated" icon={Users} color="#F2F7FF" />
-            <StatCard
-              value={`${occupancyPct}%`}
-              label="Full"
-              icon={Zap}
-              color={occupancyPct > 80 ? '#EF4444' : occupancyPct > 50 ? '#1054AE' : '#1054AE'}
-            />
-          </div>
+          <CobaltMetrics items={[
+            { value: cashTables.length, label: 'Cash Tables', icon: LayoutGrid },
+            { value: tournamentTables.length, label: 'Tournament Tables', icon: Trophy },
+            { value: totalSeated, label: 'Seated Players', icon: Users },
+            { value: `${occupancyPct}%`, label: 'Occupancy', icon: Zap, tone: occupancyPct > 80 ? 'danger' : undefined },
+          ]} />
         </div>
 
+        <div className="px-4 py-2 grid gap-3 sm:grid-cols-3" data-cobalt-room-shortcuts="">
+          <CobaltToolLink href="/commander/floor" label="Floor Map" art="floor" />
+          <CobaltToolLink href="/commander/waitlist/desk" label="Waiting List" art="waitlist-desk" />
+          <CobaltToolLink href="/commander/room-presets" label="Daily Presets" art="room-presets" />
+        </div>
         {/* Active Cash Games Breakdown with Live Waitlist Counts */}
         {Object.keys(cashGameGroups).length > 0 && (
           <div className="px-4 py-2">
@@ -824,6 +829,8 @@ export default function PokerRoomFunctions() {
           }}
         />
       )}
+
+      </CobaltWorkspace>
     </CommanderLayout>
   );
 }

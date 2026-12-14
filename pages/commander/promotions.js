@@ -23,6 +23,9 @@ import { getStaffSession, getToken } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
+import CobaltWorkspace, { CobaltMetrics } from '../../src/components/commander/shared/CobaltWorkspace';
+import DisplayWorkflowTabs from '../../src/components/commander/displays/DisplayWorkflowTabs';
+import cobaltStyles from '../../src/components/commander/displays/CobaltDisplayControls.module.css';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
@@ -1505,16 +1508,10 @@ export default function PromotionsPage() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div style={{ minHeight: '100vh', background: '#040D18', fontFamily: 'Inter, sans-serif' }}>
+      <CobaltWorkspace section="displays" className={cobaltStyles.workspace}>
         {/* Header */}
-        <header style={{
-          position: 'sticky', top: 0, zIndex: 40,
-          background: '#0A1829', borderBottom: '1px solid #2A4560',
-        }}>
-          <div style={{
-            maxWidth: 960, margin: '0 auto', padding: '6px 20px',
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap',
-          }}>
+        <header className={cobaltStyles.promotionHeader}>
+          <div className={cobaltStyles.promotionActions}>
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, minHeight: 44 }}>
               <span role="status" style={{ fontSize: 13, color: '#9FB3C8', fontWeight: 600 }}>
                 {headerStatusText}
@@ -1638,47 +1635,32 @@ export default function PromotionsPage() {
             />
           </div>
 
-          {/* Tab Bar */}
-          <div data-tour="promo-tabs" style={{
-            maxWidth: 960, margin: '0 auto', padding: '0 20px',
-            display: 'flex', gap: 0, borderTop: '1px solid #2A4560', overflowX: 'auto',
-          }}>
-            {[
-              { key: 'promotions', label: 'Promotions', icon: Gift, color: '#F2F7FF' },
-              { key: 'high-hands', label: 'High Hands', icon: Trophy, color: '#F2F7FF' },
-              { key: 'promo-codes', label: 'Promo Codes', icon: Target, color: '#F2F7FF' },
-              { key: 'drawings', label: 'Drawings', icon: Shuffle, color: '#F2F7FF' },
-              { key: 'calendar', label: 'Calendar', icon: Calendar, color: '#F2F7FF' },
-              { key: 'milestones', label: 'Milestones', icon: Award, color: '#F2F7FF' },
-              { key: 'ledger', label: 'Ledger', icon: DollarSign, color: '#F2F7FF' },
-              { key: 'analytics', label: 'Analytics', icon: BarChart3, color: '#F2F7FF' },
-            ].map(tab => {
-              const isActive = activeTab === tab.key;
-              const TabIcon = tab.icon;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setActiveTab(tab.key)}
-                  style={{
-                    padding: '12px 18px', border: 'none', cursor: 'pointer',
-                    background: 'transparent', whiteSpace: 'nowrap',
-                    display: 'flex', alignItems: 'center', gap: 6,
-                    fontSize: 13, fontWeight: isActive ? 700 : 500,
-                    color: isActive ? tab.color : '#9FB3C8',
-                    borderBottom: `2px solid ${isActive ? tab.color : 'transparent'}`,
-                  }}
-                >
-                  <TabIcon size={15} />
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
+          <DisplayWorkflowTabs
+            label="Promotion Workflows"
+            tour="promo-tabs"
+            activeKey={activeTab}
+            onSelect={setActiveTab}
+            items={[
+              { key: 'promotions', label: 'Promotions', icon: Gift, description: 'Create, Schedule & Manage Offers' },
+              { key: 'high-hands', label: 'High Hands', icon: Trophy, description: 'Record, Verify & Pay Winners' },
+              { key: 'promo-codes', label: 'Promo Codes', icon: Target, description: 'Create & Manage Redemption Codes' },
+              { key: 'drawings', label: 'Drawings', icon: Shuffle, description: 'Manage Entries & Draw Winners' },
+              { key: 'calendar', label: 'Calendar', icon: Calendar, description: 'Plan The Weekly Schedule' },
+              { key: 'milestones', label: 'Milestones', icon: Award, description: 'Configure Player Rewards' },
+              { key: 'ledger', label: 'Ledger', icon: DollarSign, description: 'Review Awards, Payouts & Reserves' },
+              { key: 'analytics', label: 'Analytics', icon: BarChart3, description: 'Review Promotion Performance' },
+            ]}
+          />
         </header>
 
         {/* Main Content */}
-        <main style={{ maxWidth: 960, margin: '0 auto', padding: '20px 20px 40px' }}>
+        <main className={cobaltStyles.promotionMain}>
+          <CobaltMetrics items={[
+            { label: 'Active Promotions', value: loading ? 'Loading...' : loadError ? 'Unavailable' : (analytics?.activeCount ?? 0), icon: Gift },
+            { label: 'Drafts', value: loading ? 'Loading...' : loadError ? 'Unavailable' : (analytics?.draftCount ?? 0), icon: Calendar },
+            { label: 'High Hands Today', value: loading ? 'Loading...' : highHandsError ? 'Unavailable' : todayHighHandsCount, icon: Trophy },
+            { label: 'Awards Recorded', value: loading ? 'Loading...' : loadError ? 'Unavailable' : (analytics?.totalAwarded ?? 0), icon: Award },
+          ]} />
           {showRoomEconomics && venueId && (
             <div style={{ marginBottom: 20 }}>
               <RoomEconomicsWinBackPanel
@@ -1747,7 +1729,7 @@ export default function PromotionsPage() {
             </>
           )}
         </main>
-      </div>
+      </CobaltWorkspace>
 
       {/* BBJ Payout Split Calculator Modal (Lazy-Loaded) */}
       {payoutJackpot && payoutPreview && (

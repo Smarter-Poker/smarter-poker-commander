@@ -20,6 +20,15 @@ import { join } from 'node:path';
 const ROOT = join(__dirname, '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 
+// The audit module owns a separate vendored SDK client. Keep this API harness
+// isolated from remote audit writes while asserting the emitted audit payload.
+const { auditLog } = vi.hoisted(() => ({ auditLog: vi.fn(async () => null) }));
+vi.mock('../../src/lib/commander/audit', async (importOriginal) => ({
+  ...await importOriginal(),
+  logAudit: auditLog,
+  logAction: vi.fn(async () => null),
+}));
+
 // ─── Shared mutable mock state ───
 let mockStaffAuth = { id: 'staff-1', venue_id: 101, role: 'manager', display_name: 'Floor Boss' };
 let mockManagerAuth = { id: 'staff-1', venue_id: 101, role: 'manager', display_name: 'Floor Boss' };
@@ -144,6 +153,7 @@ function makeReqRes({ method = 'GET', query = {}, body = {}, headers = {} } = {}
 }
 
 beforeEach(() => {
+  auditLog.mockClear();
   mockStaffAuth = { id: 'staff-1', venue_id: 101, role: 'manager', display_name: 'Floor Boss' };
   mockManagerAuth = { id: 'staff-1', venue_id: 101, role: 'manager', display_name: 'Floor Boss' };
   mockTables = {};
@@ -721,6 +731,11 @@ describe('pages/api/membership-plans.js (Manager Auth, Allowlist & Subscriber Co
     expect(upd.venue_id).toBeUndefined();
     expect(upd.tier).toBeUndefined();
     expect(upd.secret_flag).toBeUndefined();
+    expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({
+      venueId: 101,
+      targetType: 'membership_plan',
+      targetId: 'plan-1',
+    }));
   });
 
   it('counts paid plans and excludes legacy rewards stock on GET', async () => {

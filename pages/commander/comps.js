@@ -14,6 +14,10 @@ import { Gift, TrendingUp, RefreshCw, FileText, BarChart3, Receipt, Loader2 } fr
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import PageBar from '../../src/components/commander/shared/PageBar';
+import CobaltWorkspace from '../../src/components/commander/shared/CobaltWorkspace';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
+import DisplayWorkflowTabs from '../../src/components/commander/displays/DisplayWorkflowTabs';
+import cobaltStyles from '../../src/components/commander/displays/CobaltDisplayControls.module.css';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
@@ -91,11 +95,11 @@ const AutomationPauseBanner = dynamic(
 );
 
 const TABS = [
-  { key: 'dashboard', label: 'Dashboard', icon: BarChart3 },
-  { key: 'issue', label: 'Issue Comp', icon: Gift },
-  { key: 'redeem', label: 'Redeem', icon: Receipt },
-  { key: 'log', label: 'Comp Log', icon: FileText },
-  { key: 'rates', label: 'Rates', icon: TrendingUp },
+  { key: 'dashboard', label: 'Dashboard', icon: BarChart3, description: 'Balances, Awards & Liability' },
+  { key: 'issue', label: 'Issue Comp', icon: Gift, description: 'Award A Player Comp' },
+  { key: 'redeem', label: 'Redeem', icon: Receipt, description: 'Use A Player Balance' },
+  { key: 'log', label: 'Comp Log', icon: FileText, description: 'Review Every Award & Redemption' },
+  { key: 'rates', label: 'Rates', icon: TrendingUp, description: 'Configure Earning Rules' },
 ];
 
 export default function CompSystem() {
@@ -915,7 +919,7 @@ export default function CompSystem() {
     <CommanderLayout title="Comp System" backHref="/commander/dashboard?card=displays">
       <>
         <SEOHead title="Commander - Comps & Rewards" description="Club Commander Poker Room Management Tool." noindex={true} />
-        <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
+        <CobaltWorkspace section="displays" className={cobaltStyles.workspace}>
           {(successOverlay || pinContext || rateModalOpen) && <CompsModals ctx={tabCtx} />}
 
           <PageBar
@@ -929,26 +933,14 @@ export default function CompSystem() {
             </span>
             {syncVenueId && <AutomationPauseBanner venueId={syncVenueId} staff={staffRole} onNotify={setToast} />}
             {syncVenueId && <PrintQueueAlertDrawer venueId={syncVenueId} onNotify={setToast} />}
-            <button onClick={fetchData} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42] ml-auto" aria-label="Refresh Comps">
+            <SatinButton onClick={fetchData} className="w-11 h-11 flex items-center justify-center ml-auto" aria-label="Refresh Comps">
               <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
-            </button>
+            </SatinButton>
           </PageBar>
 
-          <div className="bg-[#0A1829] border-b border-[#445E77] px-4 flex gap-1 overflow-x-auto">
-            {TABS.map(t => (
-              <button
-                key={t.key}
-                onClick={() => setTab(t.key)}
-                className={`px-3 py-3 text-sm font-medium flex items-center gap-1.5 border-b-2 -mb-px whitespace-nowrap ${
-                  tab === t.key ? 'text-[#F2F7FF] border-[#1054AE]' : 'text-[#BDD0E2] border-transparent'
-                }`}
-              >
-                <t.icon className="w-4 h-4" /> {t.label}
-              </button>
-            ))}
-          </div>
+          <DisplayWorkflowTabs label="Comp Workflows" items={TABS} activeKey={tab} onSelect={setTab} />
 
-          <div className="p-4 max-w-3xl mx-auto">
+          <div className={cobaltStyles.content}>
             {syncVenueId && (
               <PendingSyncBanner
                 venueId={syncVenueId}
@@ -965,7 +957,7 @@ export default function CompSystem() {
             {tab === 'log' && <CompsLogTab ctx={tabCtx} />}
             {tab === 'rates' && <CompsRatesTab ctx={tabCtx} />}
           </div>
-        </div>
+        </CobaltWorkspace>
       </>
 
       {toast && (

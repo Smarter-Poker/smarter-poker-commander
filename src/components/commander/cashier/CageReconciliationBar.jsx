@@ -7,6 +7,7 @@
  */
 import { useState, useEffect } from 'react';
 import { ChevronDown, RefreshCw, ArrowRight, DollarSign, Layers } from 'lucide-react';
+import { SatinButton, SatinPanel } from '../shared/Satin';
 import CommanderMetricCard from '../shared/CommanderMetricCard';
 import { computeDrawerReconciliation, formatCurrency } from './cashierUtils';
 
@@ -18,6 +19,7 @@ export default function CageReconciliationBar({
   onRefresh,
   onNavigateCloseDay,
   refreshing = false,
+  showClubFeatures = true,
 }) {
   const [expanded, setExpanded] = useState(false);
   const [openingBankInput, setOpeningBankInput] = useState('0');
@@ -50,27 +52,29 @@ export default function CageReconciliationBar({
   const rec = computeDrawerReconciliation(transactions, summary, openingBank);
 
   return (
-    <section
-      className="mx-2 mb-2 bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden"
+    <SatinPanel as="section"
+      className="overflow-hidden"
       aria-label="Daily Cage Drawer Reconciliation"
     >
       {/* Compact KPI Header Row */}
       <div className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-[#445E77]/60">
-        <button
+        <SatinButton
           type="button"
+          variant="ghost"
+          size="sm"
           onClick={() => setExpanded(prev => !prev)}
           className="flex items-center gap-2 text-left min-w-0"
           aria-expanded={expanded}
         >
           <DollarSign className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />
-          <span className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
+          <span className="text-sm font-bold">
             Daily Cage Drawer
           </span>
           <ChevronDown
             className={`w-4 h-4 text-[#BDD0E2] transition-transform ${expanded ? 'rotate-180' : ''}`}
             aria-hidden="true"
           />
-        </button>
+        </SatinButton>
 
         <div className="flex items-center gap-2">
           <div className="px-2.5 py-1 rounded-lg bg-[#0C55C0]/20 border border-[#1054AE]/40 flex items-center gap-1.5">
@@ -78,27 +82,31 @@ export default function CageReconciliationBar({
             <span className="text-sm font-black text-[#F2F7FF]">{formatCurrency(rec.expectedCashDrawer)}</span>
           </div>
           {onRefresh && (
-            <button
+            <SatinButton
               type="button"
               onClick={onRefresh}
               disabled={refreshing}
               aria-label="Refresh Cage Totals"
-              className="p-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] active:bg-[#1B3753] disabled:opacity-50"
+              variant="secondary"
+              size="sm"
+              className="p-1.5"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
-            </button>
+            </SatinButton>
           )}
         </div>
       </div>
 
       {/* Primary Summary Metrics Strip */}
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2 p-2">
+      <div className={`grid grid-cols-2 ${showClubFeatures ? 'md:grid-cols-3 xl:grid-cols-6' : 'xl:grid-cols-4'} gap-2 p-2`}>
         {[
           ['Buy-Ins', formatCurrency(rec.buyIns), '#F2F7FF'],
           ['Cash-Outs', formatCurrency(rec.cashOuts), '#EF4444'],
           ['Net Chip Drop', formatCurrency(rec.netChipDrop), rec.netChipDrop >= 0 ? '#F2F7FF' : '#EF4444'],
-          ['Time', formatCurrency(rec.timeCollected), '#F2F7FF'],
-          ['Memberships', formatCurrency(rec.memberships), '#F2F7FF'],
+          ...(showClubFeatures ? [
+            ['Time', formatCurrency(rec.timeCollected), '#F2F7FF'],
+            ['Memberships', formatCurrency(rec.memberships), '#F2F7FF'],
+          ] : []),
           ['Voids', rec.voidCount > 0 ? `${rec.voidCount} (${formatCurrency(rec.voidTotal)})` : '0', '#EF4444'],
         ].map(([label, value, color]) => (
           <CommanderMetricCard key={label} className="text-sm p-2" label={label} value={value} color={color} labelFirst />
@@ -180,17 +188,19 @@ export default function CageReconciliationBar({
 
           {onNavigateCloseDay && (
             <div className="flex justify-end">
-              <button
+              <SatinButton
                 type="button"
                 onClick={onNavigateCloseDay}
-                className="px-3.5 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold flex items-center gap-1.5 active:opacity-80"
+                variant="primary"
+                size="sm"
+                className="px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
               >
                 Close Day Reconciliation <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
+              </SatinButton>
             </div>
           )}
         </div>
       )}
-    </section>
+    </SatinPanel>
   );
 }

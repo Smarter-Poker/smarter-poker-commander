@@ -16,6 +16,8 @@ import {
 } from '../../src/lib/commander/reportExport.js';
 import { mergeIntervalsMs } from '../../pages/api/reports/summary.js';
 import { mergeTimeIntervals } from '../../pages/api/reports/table-utilization.js';
+import { REPORT_DISCOVERY_TOOLS } from '../../src/components/commander/reports/reportTools';
+import { REPORT_TOOLS } from '../../src/lib/commander/cobaltWorkspaceTools';
 
 const ROOT = process.cwd();
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -301,8 +303,13 @@ describe('UI P0 Regression & #SmarterDesign Parity Checks (All 10 Report Pages)'
     expect(src).toContain('player_acknowledged');
   });
 
-  it('reports/index.js links all 13 reporting & intelligence screens', () => {
+  it('the Reports Hub catalog retains all 13 reporting & intelligence screens within the full 20 tools', () => {
     const src = read('pages/commander/reports/index.js');
+    const destinations = REPORT_DISCOVERY_TOOLS.map((tool) => tool.href);
+    expect(destinations).toEqual(REPORT_TOOLS.map((tool) => tool.href));
+    expect(new Set(destinations).size).toBe(20);
+    expect(src).toContain('<ReportToolCatalog onNavigate={navigateToReport} />');
+    expect(src).toContain('router.push(reportToolHref(report, { range: dateRange, start: customStart, end: customEnd }))');
     for (const target of [
       '/commander/reports/daily-summary',
       '/commander/reports/revenue',
@@ -318,7 +325,7 @@ describe('UI P0 Regression & #SmarterDesign Parity Checks (All 10 Report Pages)'
       '/commander/churn-prediction',
       '/commander/exports',
     ]) {
-      expect(src).toContain(target);
+      expect(destinations).toContain(target);
     }
   });
 });
