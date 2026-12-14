@@ -70,9 +70,13 @@ export function cleanDeskLabel(raw) {
 }
 
 export function generatePairCode() {
-  let code = '';
-  for (let i = 0; i < 6; i += 1) code += DESK_PAIR_CODE_ALPHABET[crypto.randomInt(DESK_PAIR_CODE_ALPHABET.length)];
-  return code;
+  // An all-digit code would be read as an array index in the claim lookup
+  // (desk_customization->desk_display->pending->123456), so never issue one.
+  for (;;) {
+    let code = '';
+    for (let i = 0; i < 6; i += 1) code += DESK_PAIR_CODE_ALPHABET[crypto.randomInt(DESK_PAIR_CODE_ALPHABET.length)];
+    if (/[A-Z]/.test(code)) return code;
+  }
 }
 
 export function generatePairingId() {
@@ -108,7 +112,7 @@ export function normalizeDeskDisplayState(raw, now = Date.now()) {
 export function createPendingCode(rawState, { deskId, deskLabel, now = Date.now(), code = generatePairCode() } = {}) {
   const desk = cleanDeskId(deskId);
   if (!desk) return { error: 'INVALID_DESK' };
-  if (!DESK_PAIR_CODE_RE.test(code)) return { error: 'INVALID_CODE' };
+  if (!DESK_PAIR_CODE_RE.test(code) || !/[A-Z]/.test(code)) return { error: 'INVALID_CODE' };
   const state = normalizeDeskDisplayState(rawState, now);
   for (const [c, rec] of Object.entries(state.pending)) {
     if (rec.desk_id === desk) delete state.pending[c];
