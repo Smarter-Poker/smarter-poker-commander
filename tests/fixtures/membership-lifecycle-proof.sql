@@ -1,4 +1,4 @@
--- Proof for 20261214023000_commander_membership_lifecycle.sql
+-- Proof for 20261214033649_commander_membership_lifecycle.sql
 -- (scripts/ci/test-membership-lifecycle.sh).
 \set ON_ERROR_STOP 1
 

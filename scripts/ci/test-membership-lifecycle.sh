@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Proves the membership lifecycle migration (20261214023000) against a scratch
+# Proves the membership lifecycle migration (20261214033649) against a scratch
 # PostgreSQL 17: early renewal keeps the days left, a plan change credits the
 # unused paid term, promo codes (caps, windows, plan lock, first purchase,
 # per member) and their release on void, membership holds and their early
@@ -36,7 +36,7 @@ fi
   alter table public.commander_members add column if not exists membership_active boolean,
     add column if not exists membership_expires_at timestamptz;
   alter table public.commander_membership_plans add column if not exists guest_passes_per_month integer default 0;"
-migration=supabase/migrations/20261214023000_commander_membership_lifecycle.sql
+migration=supabase/migrations/20261214033649_commander_membership_lifecycle.sql
 "${psql[@]}" -f "$migration" >/dev/null
 "${psql[@]}" -f tests/fixtures/membership-lifecycle-proof.sql >/dev/null
 predicate=$(sed -n '1s/^-- @live-proof: //p' "$migration")

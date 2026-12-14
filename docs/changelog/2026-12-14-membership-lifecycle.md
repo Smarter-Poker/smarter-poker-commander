@@ -22,7 +22,7 @@ Phase 2 of the Membership Plans & Earned Rewards Phase 3 programme.
   manages promo codes; Member Profile has the hold and guest pass panel; the
   cashier shows the quote breakdown and takes a promo code.
 
-Database: `20261214023000_commander_membership_lifecycle.sql`, proved by
+Database: `20261214033649_commander_membership_lifecycle.sql`, proved by
 `scripts/ci/test-membership-lifecycle.sh` (CI postgres job). Helpers and wiring:
 `tests/unit/membershipLifecycle.test.js`.
 
