@@ -22,6 +22,22 @@ export function clockBreakBlinds({ onBreak = false, currentRow = null, blinds = 
   return upcoming ? { title: 'Next Level', row: upcoming } : null;
 }
 
+const sameRound = (a, b) => ['small_blind', 'big_blind', 'ante', 'small_bet', 'big_bet']
+  .every(key => (Number(a?.[key]) || 0) === (Number(b?.[key]) || 0));
+
+/**
+ * Whether the board's own Next Level line should still be drawn (2026-12-14
+ * integration pass). On a break the blinds panel already shows the next level
+ * under the title Next Level, and the line beneath it read the same blinds a
+ * second time ("Next Level 200 / 400" over "Next Level 200 / 400 · BBA 400").
+ * The line stays when it names a different round than the panel shows.
+ */
+export function clockShowsNextRoundLine(breakBlinds, nextBlinds) {
+  if (!nextBlinds || typeof nextBlinds !== 'object' || !Object.keys(nextBlinds).length) return false;
+  if (!breakBlinds?.row || nextBlinds.is_break) return true;
+  return !sameRound(breakBlinds.row, nextBlinds);
+}
+
 /** "200 / 400", or "400 / 800 Limits" for a limit level: the same wording the board uses. */
 export function clockBlindsText(row) {
   const r = row || {};

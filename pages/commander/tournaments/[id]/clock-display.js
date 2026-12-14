@@ -44,7 +44,7 @@ import { clockScreenList, clockScreenView, hasClockScreens } from '../../../../s
 // 2026-12-14: moment animations, per-TV layouts and portrait screens, and the blinds panel on a break.
 import { clockMomentSettings, clockMomentSnapshot, createClockMomentLedger, stepClockMoments } from '../../../../src/lib/commander/clockMoments';
 import { clockPortraitView, resolveTvClockScreen, tvClockIsPortrait, tvClockView } from '../../../../src/lib/commander/clockTvView';
-import { clockBlindsText, clockBreakBlinds } from '../../../../src/lib/commander/clockBreakBlinds';
+import { clockBlindsText, clockBreakBlinds, clockShowsNextRoundLine } from '../../../../src/lib/commander/clockBreakBlinds';
 import ClockMomentLayer from '../../../../src/components/commander/displays/ClockMomentLayer';
 import { resolveTvOrientation } from '../../../../src/lib/commander/displayPrefs';
 import { useClockTileFeeds } from '../../../../src/lib/commander/useClockTileFeeds';
@@ -2514,7 +2514,7 @@ export default function ClockDisplay() {
             ante={formatAnteLabel(breakBlinds ? breakBlinds.row : blinds)} onTimerClick={toggleControls}
             progress={(currentRow?.duration || currentRow?.duration_minutes) > 0 ? 100 * (1 - displaySeconds / ((currentRow.duration || currentRow.duration_minutes) * 60)) : 0}
             nextRoundTitle={nextBlinds.is_break ? tr('Next Round') : tr('Next Level')}
-            nextRound={screenOpts.show_next_round !== false && Object.keys(nextBlinds).length > 0 ? (nextBlinds.is_break
+            nextRound={screenOpts.show_next_round !== false && clockShowsNextRoundLine(breakBlinds, nextBlinds) ? (nextBlinds.is_break
               ? <>{tr('Break')} ({nextBlinds.duration ?? nextBlinds.duration_minutes ?? 0} Min){afterBreakBlinds && <div>After Break: {(afterBreakBlinds.small_blind || 0).toLocaleString()} / {(afterBreakBlinds.big_blind || 0).toLocaleString()} · {formatAnteLabel(afterBreakBlinds)}</div>}</>
               : <>{(nextBlinds.small_blind || 0).toLocaleString()} / {(nextBlinds.big_blind || 0).toLocaleString()} · {formatAnteLabel(nextBlinds)}</>) : null}
             prizePool={prizePool} showPrizePool={screenOpts.show_prize_pool !== false} showPayouts={screenOpts.show_payouts !== false}
