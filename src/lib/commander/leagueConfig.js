@@ -604,8 +604,23 @@ function readSeasonExtensions(obj) {
       if (PLAYER_KEY_RE.test(from) && PLAYER_KEY_RE.test(String(to)) && from !== to) aliases[from] = String(to);
     }
   }
+  const cancelled = Array.isArray(o.cancelled_weeks)
+    ? o.cancelled_weeks
+      .filter(w => w && typeof w === 'object' && /^\d{4}-\d{2}-\d{2}$/.test(String(w.date || '')))
+      .slice(0, 60)
+      .map(w => ({ date: String(w.date), reason: typeof w.reason === 'string' ? w.reason.slice(0, 120) : '' }))
+    : [];
+  const movedOut = {};
+  if (o.moved_out && typeof o.moved_out === 'object' && !Array.isArray(o.moved_out)) {
+    for (const [k, v] of Object.entries(o.moved_out).slice(0, 2000)) {
+      if (PLAYER_KEY_RE.test(k) && /^[0-9a-f-]{36}$/i.test(String(v))) movedOut[k] = String(v);
+    }
+  }
   return {
     player_aliases: aliases,
+    cancelled_weeks: cancelled,
+    moved_out: movedOut,
+    dispute_window_hours: clampNum(o.dispute_window_hours, 48, 0, 336),
     enrollment_mode: pick(ENROLLMENT_MODES, o.enrollment_mode, 'auto'),
     dues_required_for_championship: Boolean(o.dues_required_for_championship),
     deal_chop_rule: pick(DEAL_CHOP_RULES, o.deal_chop_rule, 'official_order'),

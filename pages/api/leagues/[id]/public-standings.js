@@ -90,7 +90,7 @@ export default async function handler(req, res) {
 
     // No sync here: an anonymous read never writes. Finished events reach the
     // league through the tournament-completion hooks and every staff read.
-    const board = await loadLeagueBoard(getSupabase(), String(id), { sync: false, limit: 1000 });
+    const board = await loadLeagueBoard(getSupabase(), String(id), { sync: false, limit: 1000, includeIntegrity: false });
     if (!board || !PUBLIC_LEAGUE_STATUSES.includes(String(board.league.status || '').toLowerCase())) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'League Not Found' } });
     }
