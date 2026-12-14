@@ -102,7 +102,7 @@ export async function declinePrompt(client, userId) {
 export default function StaffTwoFactorPrompt({
   client = supabase, store = localStore(), now = () => new Date(), role = readRole,
   pathname = typeof window !== 'undefined' ? window.location.pathname : '',
-  delayMs = PROMPT_DELAY_MS, openRequest = 0,
+  delayMs = PROMPT_DELAY_MS, openRequest = 0, reminderEnabled = true,
 }) {
   const [visible, setVisible] = useState(null);
   const [dialog, setDialog] = useState(null);
@@ -113,12 +113,13 @@ export default function StaffTwoFactorPrompt({
   const manualOpened = useRef(false);
 
   useEffect(() => {
+    if (!reminderEnabled) return undefined;
     let cancelled = false;
     // Asked only once the page has settled and is being looked at: the
     // page's own reads go first, and a page left within seconds (a tool
     // opened and closed, a redirect) never starts a request it would abort.
     const timer = setTimeout(() => {
-      if (cancelled || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
+      if (cancelled || manualOpened.current || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
       shouldPrompt({ client, store, now, role, pathname })
         .then((r) => { if (!cancelled && r.show && !manualOpened.current) setVisible(r.userId); })
         .catch(() => { /* status unreadable: say nothing; Settings still offers setup */ });
@@ -126,7 +127,7 @@ export default function StaffTwoFactorPrompt({
     return () => { cancelled = true; clearTimeout(timer); };
     // Checked once per page open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [reminderEnabled]);
 
   // A manual menu action is always available, regardless of reminder preference.
   useEffect(() => {
