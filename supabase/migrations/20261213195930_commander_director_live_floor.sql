@@ -16,7 +16,7 @@ create index commander_chest_winners on public.commander_chest_draws(tournament_
 
 create function public.commander_chest_knockout() returns trigger language plpgsql
 set search_path = pg_catalog, public as $$
-declare t public.commander_tournaments%rowtype; w public.commander_tournament_entries%rowtype; lvl integer; available bigint;
+declare t public.commander_tournaments%rowtype; w public.commander_tournament_entries%rowtype; lvl integer; available bigint; gate text;
 begin
   if tg_op='INSERT' then
     -- The linked event can be repriced between the eligibility check and the seeding RPC.
@@ -25,10 +25,26 @@ begin
         and buyin_amount=0 and buyin_fee=0 for share;
       if not found then raise exception 'Paid tournament entries require the cage'; end if;
     end if;
+    if new.metadata ? 'source_satellite_id' and new.metadata->>'satellite_seat_awarded'='true' then
+      perform 1 from public.commander_tournaments target
+        join public.commander_tournaments source on source.id=(new.metadata->>'source_satellite_id')::uuid
+          and source.venue_id=target.venue_id and source.tournament_type='satellite'
+        where target.id=new.tournament_id and target.id<>source.id and target.buyin_amount=0 and target.buyin_fee=0
+          and target.status in ('scheduled','registration','registering') and target.tournament_type<>'mystery_bounty'
+        for share of target,source;
+      if not found then raise exception 'Redeem the satellite voucher at the cage'; end if;
+    end if;
     if new.metadata->>'payment_pending_at_cage'='true' and new.status not in ('registered','alternate')
       then raise exception 'Complete payment at the cage before play'; end if;
     return new;
   end if;
+  -- An intervening cage payment or cancellation wins over a stale prize edit.
+  if (new.payout_amount is distinct from old.payout_amount or new.payout_position is distinct from old.payout_position)
+      and (old.paid_at is not null or old.payout_status='paid' or
+           (old.status in ('cashed','cancelled') and new.status=old.status) or
+           exists(select 1 from public.commander_cash_transactions c where c.tournament_id=old.tournament_id
+             and c.type='cash_out' and c.voided_at is null and split_part(c.idempotency_key,':',1)='tournament-payout' and split_part(c.idempotency_key,':',2)=old.id::text))
+    then raise exception 'Reconcile the settled payout with the cage first'; end if;
   -- A kiosk reservation has an entry ID and a starting stack before any payment.
   -- Check the original flag too, including concurrent verification with stale metadata.
   if (old.metadata->>'payment_pending_at_cage'='true' or new.metadata->>'payment_pending_at_cage'='true')
@@ -50,14 +66,25 @@ begin
     -- Serialize reservations with configuration, the reveal and other knockouts.
     select * into t from public.commander_tournaments where id=new.tournament_id for update;
     if t.tournament_type is distinct from 'mystery_bounty' or
-       t.status not in ('running','paused','final_table','break') or
+       t.status not in ('running','paused','final_table','break','hand_for_hand') or
        (t.settings#>>'{mystery_bounty,enabled}') is distinct from 'true' then return new; end if;
     lvl := coalesce(t.current_level,0)+1;
     if jsonb_typeof(t.blind_structure)='array' then
       select greatest(1,count(*)) into lvl from jsonb_array_elements(t.blind_structure) with ordinality s(v,n)
        where n<=coalesce(t.current_level,0)+1 and coalesce(v->>'is_break','false')<>'true';
     end if;
-    if lvl < coalesce((t.settings#>>'{mystery_bounty,active_from_level}')::int,1) then return new; end if;
+    -- Evaluate before this elimination. The bubble bust itself is not in the money.
+    gate:=coalesce(t.settings->>'mystery_bounty_activation_mode',t.settings->>'mystery_bounty_activation_gate',
+      t.settings->>'mystery_bounty_activation',t.settings#>>'{mystery_bounty,activation_mode}','level');
+    if gate='day2' then
+      if coalesce(t.current_day,1)<2 then return new; end if;
+    elsif gate='itm' then
+      if coalesce(t.players_remaining,0)<1 or t.players_remaining>coalesce(t.paying_places,0) then return new; end if;
+    elsif gate='level' then
+      if lvl<coalesce((t.settings->>'mystery_bounty_activation_level')::int,
+                       (t.settings#>>'{mystery_bounty,active_from_level}')::int,1) then return new; end if;
+    elsif gate<>'immediate' then raise exception 'Check the mystery bounty activation setting';
+    end if;
     select coalesce(sum((tier->>'total_count')::integer-coalesce((tier->>'drawn_count')::integer,0)),0)
       into available from jsonb_array_elements(t.settings#>'{mystery_bounty,tiers}') tier;
     if available <= (select count(*) from public.commander_chest_draws where tournament_id=t.id and picked is null)
@@ -72,7 +99,7 @@ begin
   return new;
 end $$;
 revoke all on function public.commander_chest_knockout() from public,anon,authenticated;
-create trigger commander_chest_knockout before insert or update of status,paid_at,payout_status on public.commander_tournament_entries
+create trigger commander_chest_knockout before insert or update of status,paid_at,payout_status,payout_amount,payout_position on public.commander_tournament_entries
 for each row execute function public.commander_chest_knockout();
 
 -- Only the dedicated manager configuration and draw transaction own this
@@ -121,7 +148,19 @@ begin
        exists(select 1 from jsonb_array_elements(pool->'tiers') x where (x->>'drawn_count')::int>0) or
        exists(select 1 from public.commander_chest_draws where tournament_id=t.id and opened_at is not null)
       then raise exception 'The prize pool is locked after the first draw'; end if;
-    pool:=p_config;
+    pool:=case when pool->>'vault_locked'='true' then p_config || '{"vault_locked":true}'::jsonb else p_config end;
+  elsif p_action in ('lock_vault','unlock_vault') then
+    if t.updated_at is distinct from p_version then raise exception 'Refresh before changing the vault'; end if;
+    if pool->>'enabled' is distinct from 'true' then raise exception 'Configure mystery bounty prizes in Payouts'; end if;
+    -- Pausing presentation never cancels earned tickets or changes level eligibility.
+    if p_action='lock_vault' and exists(select 1 from public.commander_chest_draws
+        where tournament_id=t.id and picked is null and opened_at>clock_timestamp()-interval '3 minutes')
+      then raise exception 'Finish the live draw before locking the vault'; end if;
+    pool:=jsonb_set(pool,'{vault_locked}',to_jsonb(p_action='lock_vault'));
+    perform set_config('commander.chest_write',t.id::text,true);
+    update public.commander_tournaments set settings=jsonb_set(settings,'{mystery_bounty}',pool),updated_at=stamp where id=t.id;
+    perform set_config('commander.chest_write','',true);
+    return jsonb_build_object('locked',p_action='lock_vault','updated_at',stamp);
   elsif p_action in ('open','pick') then
     select * into d from public.commander_chest_draws where tournament_id=t.id and id=p_draw for update;
     if not found then raise exception 'Verified knockout required'; end if;
@@ -129,6 +168,7 @@ begin
       if p_action='pick' and d.picked=p_pick then return jsonb_build_object('id',d.id,'job_id',d.job_id,'replayed',true); end if;
       raise exception 'Prize already awarded';
     end if;
+    if pool->>'vault_locked'='true' then raise exception 'Unlock the vault in Clock Controls'; end if;
     if exists(select 1 from public.commander_chest_draws where tournament_id=t.id and id<>d.id and
        ((picked is null and opened_at>stamp-interval '3 minutes') or revealed_at>stamp-interval '12 seconds'))
       then raise exception 'A draw is already on screen'; end if;
@@ -187,6 +227,7 @@ begin
       if d.choices is null then raise exception 'No remaining prizes'; end if;
     end if;
     -- A timed-out sealed round stays first. Reopening never rerolls its choices.
+    if pool->>'vault_locked'='true' then raise exception 'Unlock the vault in Clock Controls'; end if;
     if exists(select 1 from public.commander_chest_draws where tournament_id=t.id and id<>d.id and picked is null and choices is not null)
       then raise exception 'Resume the unfinished draw first'; end if;
     update public.commander_chest_draws set choices=d.choices,opened_at=stamp,opened_by=p_actor where id=d.id;

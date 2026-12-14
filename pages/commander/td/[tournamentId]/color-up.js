@@ -28,6 +28,7 @@ import { getStaffData } from '../../../../src/lib/commander/clientAuth';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { calculateChipInventory } from '../../../../src/lib/commander/tournamentMath';
 import { calculateChipsetBreakdown } from '../../../../src/lib/commander/tournamentAnalytics';
+import { computeColorUpRaceOff } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import {
   buildActionReceiptsHtml,
   buildThermalReceiptsForJob,
@@ -105,6 +106,32 @@ export default function TDColorUp() {
   const [calcOddInput, setCalcOddInput] = useState('');
   const [calcCopied, setCalcCopied] = useState(false);
   const [showMathDrawer, setShowMathDrawer] = useState(false);
+
+  // Wave 3: TDA Rule #24 Color-Up Race-Off Assistant state
+  const [tda24FromDenom, setTda24FromDenom] = useState(25);
+  const [tda24ToDenom, setTda24ToDenom] = useState(100);
+  const [tda24Seats, setTda24Seats] = useState(() =>
+    Array.from({ length: 9 }, (_, i) => ({
+      seat_number: i + 1,
+      player_name: `Seat ${i + 1}`,
+      small_chips_count: '',
+      has_larger_chips: true,
+    }))
+  );
+
+  const tda24Result = useMemo(
+    () =>
+      computeColorUpRaceOff(
+        tda24Seats.map((s) => ({
+          seat_number: s.seat_number,
+          player_name: s.player_name,
+          small_chips_count: Number(s.small_chips_count) || 0,
+          has_larger_chips: s.has_larger_chips,
+        })),
+        { fromDenom: tda24FromDenom, toDenom: tda24ToDenom }
+      ),
+    [tda24Seats, tda24FromDenom, tda24ToDenom]
+  );
 
   useEffect(() => {
     if (!toast) return;
@@ -927,6 +954,120 @@ ${raceOrder.map(r => `<tr>
               Vault Chip Planner
             </SatinButton>
           </div>
+          {/* ===== TDA RULE #24 COLOR-UP RACE-OFF ASSISTANT (PER-SEAT) ===== */}
+          <div className="bg-[#0D192E] rounded-xl border-2 border-[#1E3A5F] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#F2F7FF]" />
+                <h2 className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
+                  TDA Rule #24 Color-Up Race-Off Assistant
+                </h2>
+              </div>
+              <span className="px-2 py-0.5 rounded-md bg-[#132240] border border-[#1E3A5F] text-[#A9BDD1] text-[11px] font-semibold">
+                Cannot Eliminate Player In Chip Race
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold uppercase text-[#A9BDD1]">Retiring Small Chip</span>
+                <select
+                  value={tda24FromDenom}
+                  onChange={(e) => {
+                    const nextFrom = Number(e.target.value) || 25;
+                    setTda24FromDenom(nextFrom);
+                    if (tda24ToDenom <= nextFrom) {
+                      const nextValid = TDA_REPLACE_DENOMS.find((d) => d > nextFrom) || nextFrom * 4;
+                      setTda24ToDenom(nextValid);
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded-lg bg-[#0A1829] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
+                >
+                  {TDA_REMOVE_DENOMS.map((d) => (
+                    <option key={d} value={d}>{d.toLocaleString()}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold uppercase text-[#A9BDD1]">Replacement Denomination</span>
+                <select
+                  value={tda24ToDenom}
+                  onChange={(e) => setTda24ToDenom(Number(e.target.value) || 100)}
+                  className="w-full px-3 py-2 rounded-lg bg-[#0A1829] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
+                >
+                  {TDA_REPLACE_DENOMS.filter((d) => d > tda24FromDenom).map((d) => (
+                    <option key={d} value={d}>{d.toLocaleString()}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+              <div className="p-2 rounded-lg bg-[#0A1829] border border-[#1E3A5F]">
+                <div className="text-[10px] uppercase text-[#A9BDD1]">Small Chips</div>
+                <div className="text-sm font-bold text-[#F2F7FF]">{tda24Result.totalSmallChips}</div>
+              </div>
+              <div className="p-2 rounded-lg bg-[#0A1829] border border-[#1E3A5F]">
+                <div className="text-[10px] uppercase text-[#A9BDD1]">New {tda24ToDenom}s Needed</div>
+                <div className="text-sm font-bold text-[#F2F7FF]">{tda24Result.totalNewChipsToIssue}</div>
+              </div>
+              <div className="p-2 rounded-lg bg-[#0A1829] border border-[#1E3A5F]">
+                <div className="text-[10px] uppercase text-[#A9BDD1]">Race-Off Pool</div>
+                <div className="text-sm font-bold text-[#F2F7FF]">{tda24Result.raceOffPoolChips} Chip{tda24Result.raceOffPoolChips === 1 ? '' : 's'}</div>
+              </div>
+              <div className="p-2 rounded-lg bg-[#0A1829] border border-[#1E3A5F]">
+                <div className="text-[10px] uppercase text-[#A9BDD1]">Race Cards Dealt</div>
+                <div className="text-sm font-bold text-[#F2F7FF]">{tda24Result.totalOddCards}</div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              {tda24Seats.map((seat, idx) => {
+                const resRow = tda24Result.seats[idx];
+                return (
+                  <div
+                    key={seat.seat_number}
+                    className="p-2 rounded-lg bg-[#0A1829] border flex items-center justify-between gap-2 flex-wrap text-xs"
+                    style={{ borderColor: resRow?.protected_by_tda_24 ? '#F2F7FF' : '#1E3A5F' }}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-[#F2F7FF] w-14">Seat {seat.seat_number}</span>
+                      <input
+                        type="number"
+                        min="0"
+                        value={seat.small_chips_count}
+                        onChange={(e) => setTda24Seats((prev) => prev.map((r, i) => (i === idx ? { ...r, small_chips_count: e.target.value } : r)))}
+                        placeholder={`# of ${tda24FromDenom}s`}
+                        aria-label={`Seat ${seat.seat_number} Small Chip Count`}
+                        className="w-24 px-2 py-1 rounded bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF] text-center"
+                      />
+                      <SatinButton
+                        size="sm"
+                        variant={seat.has_larger_chips ? 'secondary' : 'danger'}
+                        onClick={() => setTda24Seats((prev) => prev.map((r, i) => (i === idx ? { ...r, has_larger_chips: !r.has_larger_chips } : r)))}
+                      >
+                        {seat.has_larger_chips ? 'Has Larger' : 'Small Only'}
+                      </SatinButton>
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[#F2F7FF] font-semibold">
+                        +{resRow?.guaranteed_new_chips || 0} New
+                      </span>
+                      <span className="text-[#A9BDD1]">
+                        {resRow?.race_off_cards || 0} Race Card{resRow?.race_off_cards === 1 ? '' : 's'}
+                      </span>
+                      {resRow?.protected_by_tda_24 && (
+                        <span className="px-2 py-0.5 rounded bg-[#132240] border border-[#F2F7FF] text-[#F2F7FF] font-bold text-[10px] uppercase">
+                          TDA #24 Protected (Min 1 Chip)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           {/* ===== TDA RULE 27 ODD-CHIP RACE CALCULATOR ===== */}
           <div className="bg-[#0A1829] rounded-xl border border-[#1E3A5F] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">

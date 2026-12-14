@@ -77,11 +77,12 @@ export default function ChestStage({ id, director = false }) {
     <SatinPanel className={styles.queue}>
       <strong>Mystery Bounty · {state.remaining ?? '…'} Remaining</strong>
       {error && <span role="alert">{error}</span>}
+      {state.locked && <span>Vault Locked · Unlock In Clock Controls</span>}
       {!state.queue?.length && <span>Waiting For A Dealer Knockout</span>}
       {state.queue?.map(d => (
         <div key={d.id}>
           <span>Table {d.table} · Seat {d.seat} · <b>{d.winner}</b> Eliminated {d.loser}</span>
-          <SatinButton variant="primary" disabled={busy} onClick={()=>submit(d.id)}>Pick A Chest</SatinButton>
+          <SatinButton variant="primary" disabled={busy || state.locked} onClick={()=>submit(d.id)}>Pick A Chest</SatinButton>
         </div>
       ))}
     </SatinPanel>

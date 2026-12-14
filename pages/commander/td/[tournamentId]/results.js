@@ -29,7 +29,7 @@ import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
 import CagePayoutsCard from '../../../../src/components/commander/tournaments/CagePayoutsCard';
 import { isEntryPaid, entryPayoutStatus } from '../../../../src/lib/commander/payoutPayments';
-import { tournamentCageRows } from '../../../../src/lib/commander/tournamentCageRows';
+import { tournamentCageRows, tournamentJournalPool } from '../../../../src/lib/commander/tournamentCageRows';
 import { assessW2G, entryTotalInvested, W2G_NET_THRESHOLD } from '../../../../src/lib/commander/taxEvents';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../../../src/lib/commander/apiShape';
@@ -39,6 +39,7 @@ import {
     autoPrintReceipt,
 } from '../../../../src/lib/commander/receiptTemplates';
 import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
+import { buildAccountingGlJournalCsv } from '../../../../src/lib/commander/tournamentOperationsWave3';
 
 const ACTIVE_STATUSES = ['seated', 'active', 'bagged'];
 
@@ -704,6 +705,83 @@ export default function TDResults() {
         URL.revokeObjectURL(url);
     };
 
+    const exportAccountingGlCsv = () => {
+        setExportOpen(false);
+        const totals = reconciliation?.derivation;
+        const collected = totals?.prize_pool_collected ?? payoutData?.collected_pool;
+        const bounties = totals?.bounty_pool_collected ?? payoutData?.bounty_pool;
+        if (collected == null || (tournament?.tournament_type === 'mystery_bounty' && bounties == null)) {
+            setToast({type:'error',text:'Refresh The Cage Totals Before Exporting'});
+            return;
+        }
+        const recPayload = {
+            prize_pool_collected: tournamentJournalPool(tournament, collected, bounties),
+            house_fees_collected: totals?.house_fees ?? payoutData?.house_fees ?? 0,
+            dealer_bonus_toke_pool: totals?.dealer_bonus_toke_pool ?? 0,
+            overlay_amount: totals?.overlay ?? payoutData?.overlay ?? 0,
+        };
+        const journal = buildAccountingGlJournalCsv(tournament || { id: tournamentId }, recPayload);
+        const blob = new Blob([journal.csv + '\n'], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `gl_journal_quickbooks_xero_${tournamentId}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+        setToast({
+            type: 'success',
+            text: `GL Accounting Journal CSV Downloaded (${journal.rowCount} Lines · ${journal.balanced ? 'Balanced' : 'Check Variance'}).`,
+        });
+    };
+
+    const downloadWinnerSocialCard = () => {
+        setExportOpen(false);
+        const escXml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        const venueBrand = (() => {
+            try { return readActiveReceiptVenueBrand()?.name || getStaffData()?.venue_name || 'Club Commander'; } catch { return 'Club Commander'; }
+        })();
+        const eventTitle = tournament?.name || 'Championship Event';
+        const championName = winner?.player_name || 'Tournament Champion';
+        const championPrize = winner?.amount ? formatMoney(winner.amount) : formatMoney(payoutData?.prize_pool || tournament?.prize_pool || 0);
+        const totalEntriesNum = Number(payoutData?.total_entries ?? liveEntries.length) || 0;
+        const totalPoolStr = formatMoney(payoutData?.prize_pool ?? tournament?.prize_pool ?? 0);
+        const dateLabel = new Date(tournament?.completed_at || tournament?.scheduled_start || Date.now()).toLocaleDateString('en-US', {
+            month: 'short', day: 'numeric', year: 'numeric',
+        });
+
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">
+  <rect width="1200" height="675" fill="#0A1829"/>
+  <rect x="32" y="32" width="1136" height="611" rx="28" fill="#0D192E" stroke="#1E3A5F" stroke-width="4"/>
+  <rect x="32" y="32" width="1136" height="108" rx="28" fill="#132240"/>
+  <text x="80" y="96" font-family="Inter, -apple-system, sans-serif" font-size="28" font-weight="800" fill="#F2F7FF" letter-spacing="3">${escXml(venueBrand.toUpperCase())}</text>
+  <text x="1120" y="96" text-anchor="end" font-family="Inter, -apple-system, sans-serif" font-size="22" font-weight="600" fill="#A9BDD1">${escXml(dateLabel)}</text>
+  <text x="600" y="210" text-anchor="middle" font-family="Inter, -apple-system, sans-serif" font-size="24" font-weight="700" fill="#A9BDD1" letter-spacing="4">OFFICIAL TOURNAMENT CHAMPION</text>
+  <text x="600" y="295" text-anchor="middle" font-family="Inter, -apple-system, sans-serif" font-size="64" font-weight="900" fill="#F2F7FF">${escXml(championName)}</text>
+  <rect x="400" y="330" width="400" height="72" rx="16" fill="#1054AE"/>
+  <text x="600" y="378" text-anchor="middle" font-family="Inter, -apple-system, sans-serif" font-size="38" font-weight="800" fill="#F2F7FF">${escXml(championPrize)}</text>
+  <text x="600" y="458" text-anchor="middle" font-family="Inter, -apple-system, sans-serif" font-size="30" font-weight="700" fill="#F2F7FF">${escXml(eventTitle)}</text>
+  <g transform="translate(180, 505)">
+    <rect x="0" y="0" width="260" height="92" rx="14" fill="#132240" stroke="#1E3A5F" stroke-width="2"/>
+    <text x="130" y="34" text-anchor="middle" font-family="Inter, sans-serif" font-size="16" font-weight="700" fill="#A9BDD1">ENTRIES</text>
+    <text x="130" y="72" text-anchor="middle" font-family="Inter, sans-serif" font-size="30" font-weight="800" fill="#F2F7FF">${escXml(formatCount(totalEntriesNum))}</text>
+    <rect x="290" y="0" width="260" height="92" rx="14" fill="#132240" stroke="#1E3A5F" stroke-width="2"/>
+    <text x="420" y="34" text-anchor="middle" font-family="Inter, sans-serif" font-size="16" font-weight="700" fill="#A9BDD1">PRIZE POOL</text>
+    <text x="420" y="72" text-anchor="middle" font-family="Inter, sans-serif" font-size="30" font-weight="800" fill="#F2F7FF">${escXml(totalPoolStr)}</text>
+    <rect x="580" y="0" width="260" height="92" rx="14" fill="#132240" stroke="#1E3A5F" stroke-width="2"/>
+    <text x="710" y="34" text-anchor="middle" font-family="Inter, sans-serif" font-size="16" font-weight="700" fill="#A9BDD1">POWERED BY</text>
+    <text x="710" y="72" text-anchor="middle" font-family="Inter, sans-serif" font-size="22" font-weight="800" fill="#F2F7FF">SMARTER.POKER</text>
+  </g>
+</svg>`;
+        const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `winner_card_${tournamentId}.svg`;
+        a.click();
+        URL.revokeObjectURL(url);
+        setToast({ type: 'success', text: 'Branded Winner Social Card Downloaded.' });
+    };
+
     const navigateTo = (path) => router.push(`/commander/td/${tournamentId}${path}`);
     const backHref = tournamentId ? `/commander/td/${tournamentId}` : '/commander/tournaments';
 
@@ -859,6 +937,22 @@ export default function TDResults() {
                             className="min-h-[44px] px-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42] disabled:opacity-50"
                         >
                             <FileSpreadsheet className="w-4 h-4 text-[#F2F7FF]" /> Official Results CSV
+                        </SatinButton>
+                        <SatinButton variant="secondary"
+                            type="button"
+                            onClick={exportAccountingGlCsv}
+                            disabled={busy}
+                            className="min-h-[44px] px-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42] disabled:opacity-50"
+                        >
+                            <DollarSign className="w-4 h-4 text-[#F2F7FF]" /> QuickBooks / Xero GL CSV
+                        </SatinButton>
+                        <SatinButton variant="secondary"
+                            type="button"
+                            onClick={downloadWinnerSocialCard}
+                            disabled={busy}
+                            className="min-h-[44px] px-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42] disabled:opacity-50"
+                        >
+                            <Share2 className="w-4 h-4 text-[#F2F7FF]" /> Branded Winner Social Card
                         </SatinButton>
                         {!isCashier && <SatinButton variant="primary"
                             onClick={publishToClubPage}
@@ -1222,6 +1316,20 @@ export default function TDResults() {
                                 subtitle="Exactly What Is Shown Above, Including Provisional Places"
                                 onClick={exportCSV}
                                 disabled={standings.length === 0}
+                            />
+                            <ExportOption
+                                icon={DollarSign}
+                                title="QuickBooks / Xero GL Accounting Journal CSV"
+                                subtitle="Double-Entry Balanced Cash, Prize Liability, Fees, Overlay & Toke Journal"
+                                onClick={exportAccountingGlCsv}
+                                disabled={busy}
+                            />
+                            <ExportOption
+                                icon={Share2}
+                                title="1-Click Branded Winner Social Card"
+                                subtitle="Downloads High-Res Branded Winner Graphic With Event, Entries & Prize Pool"
+                                onClick={downloadWinnerSocialCard}
+                                disabled={busy}
                             />
                             <ExportOption
                                 icon={Printer}

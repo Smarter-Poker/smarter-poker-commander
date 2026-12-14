@@ -1863,18 +1863,24 @@ describe('Table portraits follow the authorized seat roster', () => {
       { id: USER_CASH_UUID, avatar_url: 'https://smarter.poker/avatars/free/lion.webp' },
     ] });
     db.tables.commander_table_sessions[0].table_number = 1;
-    db.tables.commander_members.forEach(m => { m.photo_url = 'https://example.test/enrollment.webp'; });
+    db.tables.commander_members.forEach(m => {
+      m.photo_url = 'https://example.test/enrollment.webp';
+      m.membership_status = 'active';
+      m.membership_tier = 'daily';
+      m.membership_expires = '2001-01-01T00:00:00Z';
+    });
     for (const [table, art] of [[3, 'fox'], [1, 'lion']]) {
       const query = { table: String(table), venue_id: String(VENUE_A) };
       const paired = await call(tabletData, { method: 'GET', query,
         headers: { 'x-device-credential': mintTablet(VENUE_A, table, 1) } });
       expect(paired.statusCode).toBe(200);
       expect(paired.body.data.players[0].avatar_url).toBe('https://smarter.poker/avatars/free/' + art + '.webp');
-      expect(JSON.stringify(paired.body.data.players)).not.toMatch(/enrollment|user_id|member_id/);
+      if (table === 1) expect(paired.body.data.players[0].membership_expired).toBe(true);
+      expect(JSON.stringify(paired.body.data.players)).not.toMatch(/enrollment|user_id|member_id|membership_expires/);
       const publicRead = await call(tabletData, { method: 'GET', query, headers: {} });
       expect(publicRead.statusCode).toBe(200);
       expect(publicRead.body.data.players.length).toBeGreaterThan(0);
-      expect(JSON.stringify(publicRead.body.data.players)).not.toMatch(/avatar_url|enrollment|user_id|member_id/);
+      expect(JSON.stringify(publicRead.body.data.players)).not.toMatch(/avatar_url|enrollment|user_id|member_id|membership_expired|membership_expires/);
     }
   });
 });

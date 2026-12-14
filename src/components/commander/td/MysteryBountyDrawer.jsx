@@ -25,6 +25,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
   // Configure form
   const [editTiers, setEditTiers] = useState(DEFAULT_TIERS);
   const [level, setLevel] = useState(1);
+  const [gate, setGate] = useState(null);
 
   const [nextMinDenom, setNextMinDenom] = useState(500);
 
@@ -37,7 +38,8 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
       if (res.ok && json?.success) {
         const d = apiData(json);
         setPool(d.mystery_bounty || null);
-        setLevel(d.mystery_bounty?.active_from_level || 1);
+        setGate(d.gate || null);
+        setLevel(d.gate?.activationLevel || d.mystery_bounty?.active_from_level || 1);
         setUpdatedAt(d.updated_at || null);
         if (d.mystery_bounty?.tiers?.length > 0) {
           setEditTiers(
@@ -161,8 +163,10 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
               <h4 className="font-bold">Prize Inventory</h4>
               <p>{pool?.remaining_envelopes || 0} Remaining · ${(pool?.remaining_pool_usd || 0).toLocaleString()}</p>
               <p>Record The Knockout At The Dealer Tablet, Then Open Pick A Chest In Control Center.</p>
-              <label>First Eligible Level <input type="number" min="1" className="w-20" value={level}
-                onChange={e=>setLevel(Number(e.target.value))} disabled={!!pool?.drawn_envelopes} /></label>
+              {gate?.managed ? <p>Activation In Tournament Settings · {gate.activationMode === 'level'
+                ? 'Level ' + gate.activationLevel : ({day2:'Day 2',itm:'In The Money',immediate:'Immediate'})[gate.activationMode]}</p>
+                : <label>First Eligible Level <input type="number" min="1" className="w-20" value={level}
+                onChange={e=>setLevel(Number(e.target.value))} disabled={!!pool?.drawn_envelopes} /></label>}
               {pool?.draws?.map(d => <p key={d.id}>{d.winner_name} · Chest {d.chest} · ${d.amount_usd}</p>)}
             </div>
             {/* Configure Tiers */}

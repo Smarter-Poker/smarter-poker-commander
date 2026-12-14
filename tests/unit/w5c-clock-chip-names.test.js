@@ -66,7 +66,24 @@ describe('GET /api/tournaments/[id]/clock?include=chips', () => {
       expect(res.body.data.meta.mystery_bounty_summary).toEqual({
         total_envelopes: 4, drawn_envelopes: 1, remaining_envelopes: 3
       });
-      expect(JSON.stringify(res.body)).not.toMatch(/Longname|private-staff|private-id|Private tier/);
+      expect(res.body.data.wave3_telemetry.mystery_vault).toEqual(res.body.data.meta.mystery_bounty_summary);
+      expect(JSON.stringify(res.body)).not.toMatch(/Longname|private-staff|private-id|Private tier|topRemainingBounty|livePullEv/);
+    }
+  });
+
+  it('restricts operational telemetry to staff of the event venue', async () => {
+    harness.db.tables.commander_tournaments[0].settings = {
+      break_readiness_checks:{first:'private-check'}, global_time_bank_grants:[{granted_by:'private-staff'}]
+    };
+    for (const headers of [{},await staffHeader(TD_B),device(12,1),await staffHeader(TD_A)]) {
+      const r = await call(clock,{method:'GET',query:{id:'t-1',include:'telemetry'},headers});
+      const info = r.body.data.wave3_telemetry;
+      if (headers['x-staff-session'] && headers['x-staff-session'].includes(TD_A.id)) {
+        expect(info.fleet_shot_clock.time_bank_grants).toEqual([{granted_by:'private-staff'}]);
+      } else {
+        expect(info.exception_radar).toBeNull();
+        expect(JSON.stringify(info)).not.toMatch(/private-check|private-staff/);
+      }
     }
   });
 

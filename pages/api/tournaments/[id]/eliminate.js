@@ -30,11 +30,17 @@ import { applyKnockoutBounty, hasBounties } from '../../../../src/lib/commander/
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
-import { isWithinConfiguredRegistrationWindow, displayPlayLevelNumber } from '../../../../src/lib/parseBlindStructure';
+import { mysteryGate } from '../../../../src/lib/commander/mysteryBounty';
+import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { isWithinConfiguredRegistrationWindow } from '../../../../src/lib/parseBlindStructure';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 import { resolveAuditActor } from '../../../../src/lib/commander/auditActor';
+import {
+  resolveSimultaneousBubbleBusts,
+  detectMilestoneQualifiers,
+} from '../../../../src/lib/commander/tournamentAnalytics';
 
 
 let _supabase = null;
@@ -106,6 +112,7 @@ export default async function handler(req, res) {
       // Staff is already validated by guardWriteStaff at the handler level
 
       const {
+        action,
         entry_id,
         eliminated_by_id,
         eliminated_by_entry_id,
@@ -113,6 +120,111 @@ export default async function handler(req, res) {
         retry_payout_receipt,
         expected_seat,
       } = req.body || {};
+
+      // Wave 3: TDA Rule #17 simultaneous Hand-For-Hand multi-table bubble bust resolution
+      if (typeof action === 'string' && action.trim().toLowerCase() === 'resolve_h4h_busts') {
+        if (denyNonDirector(res, _g)) return;
+        const { busted_players, tie_break_mode } = req.body || {};
+
+        if (!Array.isArray(busted_players) || busted_players.length === 0) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'busted_players Array Is Required' },
+          });
+        }
+
+        const { data: h4hTournament, error: h4hTErr } = await getSupabase()
+          .from('commander_tournaments')
+          .select('*')
+          .eq('id', tournamentId)
+          .maybeSingle();
+
+        if (h4hTErr || !h4hTournament) {
+          return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+        }
+        if (denyCrossVenue(res, _g, h4hTournament)) return;
+
+        // This settles the recorded round, never a client-supplied prize list.
+        // Use the normal knockout path first so every mystery ticket has a winner.
+        const round = h4hTournament.settings?.hand_for_hand_state;
+        const recorded = Array.isArray(round?.simultaneous_busts) ? round.simultaneous_busts : [];
+        const selected = new Set(busted_players.map(row => row?.entry_id || row?.id));
+        const stale = () => res.status(409).json({success:false,error:{
+          code:'REVIEW_BUSTS',message:'Verify The Recorded Knockouts And Unpaid Finish Positions Before Resolving'
+        }});
+        if (!round?.active || !['running','paused','final_table','break','hand_for_hand'].includes(h4hTournament.status) ||
+            recorded.length < 2 || recorded.length > 50 || selected.size !== recorded.length ||
+            selected.size !== busted_players.length || new Set(recorded.map(row=>row?.entry_id)).size !== selected.size ||
+            recorded.some(row=>!row?.entry_id || !selected.has(row.entry_id) || !(Number(row.pre_hand_chips)>0))) return stale();
+        const ids = recorded.map(row=>row.entry_id);
+        const [matches,cash,totalEntries,totalRebuys,totalAddons] = await Promise.all([
+          getSupabase().from('commander_tournament_entries')
+            .select('id,status,finish_position,metadata,paid_at,payout_status')
+            .eq('tournament_id',tournamentId).in('id',ids),
+          readAllPages(() => getSupabase().from('commander_cash_transactions').select('id,idempotency_key')
+            .eq('venue_id',h4hTournament.venue_id).eq('tournament_id',tournamentId)
+            .eq('type','cash_out').is('voided_at',null),{maxRows:50000}),
+          getTotalEntries(tournamentId),getTotalRebuys(tournamentId),getTotalAddons(tournamentId)
+        ]);
+        if (matches.error) throw matches.error;
+        if (cash.rows.some(row=>ids.some(id=>row.idempotency_key?.split(':',2).join(':')==='tournament-payout:'+id)) ||
+            matches.data?.length !== ids.length ||
+            matches.data.some(e=>e.status!=='eliminated' || e.paid_at || e.payout_status==='paid' ||
+              e.metadata?.payment_pending_at_cage || !(Number(e.finish_position)>1))) return stale();
+        const first = Math.min(...matches.data.map(e=>Number(e.finish_position)));
+        const collected = collectedPrizePool(h4hTournament,{entries:totalEntries,rebuys:totalRebuys,addons:totalAddons});
+        const table = buildPayoutTable(h4hTournament,poolFor(h4hTournament,collected),totalEntries);
+        const resolution = resolveSimultaneousBubbleBusts(recorded, {
+          payoutSlots: ids.map((_,i)=>Number(table.rows.find(r=>r.position===first+i)?.amount)||0),
+          nextPaidPosition:first, tieBreakMode:tie_break_mode==='split_bubble'?'split_bubble':'starting_stack',
+        });
+        // A different finishing order needs an explicit correction, not a silent reassignment.
+        const positions = new Map(matches.data.map(e=>[e.id,Number(e.finish_position)]));
+        if (resolution.placements.some(p=>positions.get(p.entry_id)!==p.finish_position)) return stale();
+        const payoutRows = resolution.placements.map(p=>({
+          entry_id:p.entry_id,payout_amount:p.payout_amount,
+          payout_position:p.payout_amount>0?p.finish_position:null
+        }));
+        const lockedOut = await recordPayoutsLocked(getSupabase(),tournamentId,payoutRows);
+        if (lockedOut.refused) return res.status(lockedOut.refused.status).json(lockedOut.refused.body);
+        const persistedCount = lockedOut.entries.length;
+        if (persistedCount !== ids.length) return stale();
+        await logAction('h4h_busts_resolved',{staffId:_g.id,venueId:h4hTournament.venue_id,
+          entityType:'tournament',entityId:tournamentId,details:{round:round.round_number,placements:resolution.placements},req});
+        broadcastTableSync({venueId:h4hTournament.venue_id,tournamentId,tableNumber:null,reason:'h4h_busts_resolved'});
+
+        let milestoneQualifiers;
+        if (
+          String(h4hTournament.tournament_type || '').toLowerCase() === 'satellite'
+          && Number(h4hTournament.settings?.milestone_chip_target) > 0
+        ) {
+          const { rows: liveSatEntries } = await readAllPages(
+            () => getSupabase()
+              .from('commander_tournament_entries')
+              .select('id, player_id, player_name, status, table_number, seat_number, current_chips, metadata')
+              .eq('tournament_id', tournamentId)
+              .in('status', LIVE_ENTRY_STATUSES),
+            { maxRows: 50000 }
+          );
+          milestoneQualifiers = detectMilestoneQualifiers(
+            liveSatEntries || [],
+            Number(h4hTournament.settings.milestone_chip_target)
+          );
+        }
+
+        return res.status(200).json({
+          success: true,
+          data: {
+            resolution,
+            placements: resolution.placements,
+            mode: resolution.mode,
+            total_pool_distributed: resolution.totalPoolDistributed,
+            persisted_count: persistedCount,
+            payoutWriteFailure: null,
+            ...(milestoneQualifiers !== undefined ? { milestone_qualifiers: milestoneQualifiers } : {}),
+          },
+        });
+      }
 
       if (!entry_id) {
         return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Entry ID Required' } });
@@ -299,8 +411,7 @@ export default async function handler(req, res) {
       }
 
       if (tournament.tournament_type === 'mystery_bounty' &&
-          displayPlayLevelNumber(tournament.blind_structure, tournament.current_level || 0) >=
-            Number(tournament.settings?.mystery_bounty?.active_from_level || 1) &&
+          mysteryGate(tournament).eligible &&
           (!killerEntry || !entry.table_number || killerEntry.table_number !== entry.table_number)) {
         return res.status(409).json({success:false,error:{
           code:'WINNER_REQUIRED',message:'Use The Dealer Tablet To Select The Winning Player At This Table'
@@ -886,6 +997,30 @@ export default async function handler(req, res) {
       }
 
 
+      let milestoneQualifiers;
+      const activeTourney = freshTournament || tournament;
+      if (
+        String(activeTourney?.tournament_type || '').toLowerCase() === 'satellite'
+        && Number(activeTourney?.settings?.milestone_chip_target) > 0
+      ) {
+        try {
+          const { rows: liveSatEntries } = await readAllPages(
+            () => getSupabase()
+              .from('commander_tournament_entries')
+              .select('id, player_id, player_name, status, table_number, seat_number, current_chips, metadata')
+              .eq('tournament_id', tournamentId)
+              .in('status', LIVE_ENTRY_STATUSES),
+            { maxRows: 50000 }
+          );
+          milestoneQualifiers = detectMilestoneQualifiers(
+            liveSatEntries || [],
+            Number(activeTourney.settings.milestone_chip_target)
+          );
+        } catch (msErr) {
+          console.warn('[eliminate.js] milestone qualifiers lookup warning:', msErr?.message || msErr);
+        }
+      }
+
       return res.status(200).json({
         success: true,
         data: {
@@ -932,7 +1067,8 @@ export default async function handler(req, res) {
             seat_number: promotedAlternate.seat_number
           } : undefined,
           // Included when a table was automatically broken - frontend uses this to print receipts
-          auto_break: autoBreakResult || undefined
+          auto_break: autoBreakResult || undefined,
+          ...(milestoneQualifiers !== undefined ? { milestone_qualifiers: milestoneQualifiers } : {})
         }
       });
     } catch (error) {

@@ -8,6 +8,7 @@ import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBra
  * Clock state is persisted in the tournament row (clock_state JSONB column)
  * so it survives server restarts and works across multiple instances.
  */
+import { toFloorCageRadarEntries } from '../../../../src/lib/commander/floorCageRadarEntries';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../src/lib/commander/auth';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
@@ -35,6 +36,7 @@ import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEnt
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
+import { normalizeClockLayout } from '../../../../src/lib/commander/clockLayout';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import {
   getActiveMixedGame,
@@ -42,10 +44,16 @@ import {
   normalizeShotClockConfig,
   calculateChipsetBreakdown,
   calculateRegistrationVelocityAndOverlay,
-  validateStructurePreflight
+  validateStructurePreflight,
+  evaluateFinalTableStructureAdjustment,
+  computeLiveLateRegMetrics,
+  estimateTournamentFinishTime,
+  evaluateFloorCageExceptions,
+  PRESET_FLOOR_ANNOUNCEMENTS,
 } from '../../../../src/lib/commander/tournamentAnalytics';
 import { publicMysteryCounts } from '../../../../src/lib/commander/mysteryBounty';
 import { sanitizePauseReason } from '../../../../src/lib/commander/announcementVoices';
+import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 
 /**
  * Whether the caller of the public clock may see full player names on the
@@ -55,18 +63,22 @@ import { sanitizePauseReason } from '../../../../src/lib/commander/announcementV
  * "First L." alias the entries list and the chip history give a stranger.
  * "Could not tell" (a refused or unverifiable credential) is a stranger.
  */
-export async function clockCallerSeesFullNames(req, supabase, tournamentVenueId) {
-  if (tournamentVenueId === undefined || tournamentVenueId === null) return false;
+async function clockVenueCaller(req, supabase, tournamentVenueId) {
+  if (tournamentVenueId === undefined || tournamentVenueId === null) return null;
   let caller;
   try {
     caller = await resolveFloorCaller(req, supabase);
   } catch (err) {
     console.warn('[clock.js] caller check failed:', err?.message || err);
-    return false;
+    return null;
   }
-  if (!caller || (caller.kind !== 'staff' && caller.kind !== 'device')) return false;
+  if (!caller || (caller.kind !== 'staff' && caller.kind !== 'device')) return null;
   return caller.venue_id !== undefined && caller.venue_id !== null
-    && String(caller.venue_id) === String(tournamentVenueId);
+    && String(caller.venue_id) === String(tournamentVenueId) ? caller : null;
+}
+
+export async function clockCallerSeesFullNames(req, supabase, tournamentVenueId) {
+  return Boolean(await clockVenueCaller(req, supabase, tournamentVenueId));
 }
 
 // Inlined to avoid a broken CJS re-export shim (src/lib/parseBlindStructure ->
@@ -543,7 +555,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       .split(',')
       .map(s => s.trim().toLowerCase())
       .filter(Boolean);
-    const wantsEntries = include.includes('chips') || include.includes('payouts');
+    const wantsEntries = include.includes('chips') || include.includes('payouts') || include.includes('telemetry');
 
     const [tournamentRes, entriesRes] = await Promise.all([
       getSupabase()
@@ -555,10 +567,8 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         ? readAllPages(
             () => getSupabase()
               .from('commander_tournament_entries')
-              // finish_position and payout_amount were selected here but never
-              // read: the chips list and the payout table are both derived from
-              // the columns below.
-              .select('id, player_name, status, table_number, seat_number, current_chips, rebuy_count, addon_taken, finish_position, payout_amount')
+              // finish_position, payout_amount, created_at, payout_status/paid_at feed chips, payouts & exception radar.
+              .select('id, player_name, status, table_number, seat_number, current_chips, rebuy_count, addon_taken, finish_position, payout_amount, payout_status, paid_at, created_at')
               .eq('tournament_id', tournamentId)
               .neq('status', 'cancelled'),
             { maxRows: 50000 }
@@ -752,15 +762,25 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
     // unless the caller is the room's own staff or paired device.
     let publicChips;
     let publicPayouts;
+    let fullNamesResolved = null;
+    let privateTelemetry = false;
+    let loadedEntries = [];
 
     if (wantsEntries) {
       if (entriesRes?.error) throw entriesRes.error;
       const entries = entriesRes.data || [];
+      loadedEntries = entries;
 
-      if (include.includes('chips')) {
+      if (include.includes('chips') || include.includes('telemetry')) {
         // 2026-12-09: full names only for the room's own staff or paired
         // devices; everyone else gets the public alias (the clock GET is open).
-        const fullNames = await clockCallerSeesFullNames(req, getSupabase(), tournament.venue_id);
+        const verifiedCaller = await clockVenueCaller(req, getSupabase(), tournament.venue_id);
+        fullNamesResolved = Boolean(verifiedCaller);
+        privateTelemetry = verifiedCaller?.kind === 'staff' && include.includes('telemetry');
+      }
+
+      if (include.includes('chips')) {
+        const fullNames = Boolean(fullNamesResolved);
         publicChips = {
           updated_at: tournament.updated_at,
           // Public chip counts board. FIELD list, not seat occupancy: a
@@ -824,6 +844,12 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           tournament_type: tournament.tournament_type || null,
           bounty_pool: collectedBountyPool(tournament, { entries: entries.length, rebuys: totalRebuys }),
           bounty_per_entry: bountyPortionPerEntry(tournament),
+          // Room totals for the wall clock's optional tiles. Counts only, the
+          // same definitions the staff floor view reports.
+          total_rebuys: totalRebuys,
+          total_addons: totalAddons,
+          players_eliminated: entries.filter(e => e.status === 'eliminated').length,
+          tables_active: new Set(entries.filter(e => ['registered', 'seated', 'active'].includes(e.status)).map(e => e.table_number).filter(Boolean)).size,
           places: table
         };
       }
@@ -852,6 +878,9 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         if (Array.isArray(data.display_options?.chip_denominations)) {
           screenPreset.display_options.chip_denominations = data.display_options.chip_denominations.map(chip => pick(chip, ['value','color','label']));
         }
+        // Only a validated custom layout is published: tile ids from the registry, nothing else.
+        const screenLayout = normalizeClockLayout(data.display_options?.layout);
+        if (screenLayout) screenPreset.display_options.layout = screenLayout;
       }
     }
 
@@ -868,6 +897,63 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
     const openPauseEntry = Array.isArray(clockState?.pause_history) && clockState.pause_history.length > 0 && !clockState.pause_history[clockState.pause_history.length - 1]?.resumedAt
       ? clockState.pause_history[clockState.pause_history.length - 1]
       : null;
+
+    // Wave 3 live telemetry bundle (pure deterministic engines, zero PII on public reads)
+    const finalTableAdjustment = evaluateFinalTableStructureAdjustment({
+      playersRemaining: Number(tournament.players_remaining) || 0,
+      totalChipsInPlay: Number(tournament.total_chips_in_play) || 0,
+      blindStructure,
+      currentLevelIndex: currentLevel,
+      ftMinAvgBb: Number(settings.ft_min_avg_bb ?? settings.final_table_rules?.min_avg_bb_rollback) || 25,
+      ftTargetAvgBb: Number(settings.ft_target_avg_bb) || 30,
+      headsUpHalveMinutes: (settings.heads_up_halve_minutes ?? settings.final_table_rules?.heads_up_halve_minutes) !== false,
+      tableMax: Number(settings.table_max) || 9,
+    });
+    const lateRegMetrics = computeLiveLateRegMetrics({
+      startingChips: Number(tournament.starting_chips) || 0,
+      currentBigBlind: Number(currentBlind?.big_blind) || 0,
+      blindStructure,
+      currentLevelIndex: currentLevel,
+      secondsRemainingInLevel: remainingSeconds,
+      lateRegLevels,
+      nowMs: serverNowMs,
+    });
+    const finishEta = estimateTournamentFinishTime({
+      totalChipsInPlay: Number(tournament.total_chips_in_play) || 0,
+      blindStructure,
+      currentLevelIndex: currentLevel,
+      secondsRemainingInLevel: remainingSeconds,
+      nowMs: serverNowMs,
+    });
+    const radarEntries = loadedEntries.length > 0
+      ? loadedEntries.map((e) => ({
+          ...e,
+          player_name: fullNamesResolved ? (e.player_name || 'Player') : publicAlias(e.player_name),
+        }))
+      : [];
+    const exceptionRadar = evaluateFloorCageExceptions({
+      entries: toFloorCageRadarEntries(radarEntries),
+      nowMs: serverNowMs,
+    });
+    // Public feeds carry counts only. The director-only API supplies inventory and EV.
+    const mysteryVaultTelemetry = tournament.tournament_type === 'mystery_bounty'
+      ? publicMysteryCounts(settings.mystery_bounty?.tiers?.length
+          ? settings.mystery_bounty.tiers : settings.mystery_bounty_envelopes)
+      : null;
+    const wave3Telemetry = {
+      final_table_adjustment: finalTableAdjustment,
+      late_reg_metrics: lateRegMetrics,
+      finish_eta: finishEta,
+      exception_radar: privateTelemetry ? exceptionRadar : null,
+      mystery_vault: mysteryVaultTelemetry,
+      break_readiness: privateTelemetry && (settings.break_readiness_checks && typeof settings.break_readiness_checks === 'object' && !Array.isArray(settings.break_readiness_checks))
+        ? settings.break_readiness_checks
+        : {},
+      fleet_shot_clock: {
+        active: Boolean(settings.fleet_shot_clock_active),
+        time_bank_grants: privateTelemetry && Array.isArray(settings.global_time_bank_grants) ? settings.global_time_bank_grants : [],
+      },
+    };
 
     return res.status(200).json({
       success: true,
@@ -915,7 +1001,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         // structure display and the public page - so "Registration Closing"
         // stayed burned onto every screen for the rest of the night.
         currentMessage: (() => {
-          const m = clockState?.current_message || null;
+          const m = clockState?.current_message || settings?.current_message || null;
           if (!m) return null;
           if (m.expires_at && new Date(m.expires_at).getTime() <= Date.now()) return null;
           return m;
@@ -1000,6 +1086,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
             || (Number(settings.bag_and_tag_level) > 0 && displayLevelNumber(blindStructure, currentLevel) >= Number(settings.bag_and_tag_level))
           ),
         },
+        wave3_telemetry: wave3Telemetry,
         // Present only when requested via ?include=
         chips: publicChips,
         payouts: publicPayouts
@@ -1057,6 +1144,205 @@ async function handleClockAction(req, res, tournamentId, staff) {
     const RUNNING_STATES = ['running', 'final_table', 'hand_for_hand'];
     const ACTIVE_STATES = ['running', 'paused', 'final_table', 'hand_for_hand'];
     const isCurrentlyRunning = RUNNING_STATES.includes(tournament.status);
+
+    // Wave 3 TD floor/tablet actions that update settings (or blind_structure) directly
+    if (
+      action === 'fleet_shot_clock_activate'
+      || action === 'fleet_time_bank_grant'
+      || action === 'apply_heads_up_halve'
+      || action === 'table_break_ready'
+      || action === 'broadcast_preset_announcement'
+    ) {
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const nextSettings = { ...settings };
+      let nextBlindStructure = null;
+      let responseExtra = {};
+      let syncReason = action;
+
+      if (action === 'fleet_shot_clock_activate') {
+        const baseShotClock = normalizeShotClockConfig(tournament);
+        const seconds = req.body?.seconds !== undefined
+          ? Math.max(10, Math.min(120, Number(req.body.seconds) || baseShotClock.seconds))
+          : baseShotClock.seconds;
+        const timeBankChips = req.body?.time_bank_chips !== undefined
+          ? Math.max(0, Math.min(20, Number(req.body.time_bank_chips) || 0))
+          : baseShotClock.time_bank_chips;
+        const nextShotClock = {
+          ...baseShotClock,
+          enabled: true,
+          seconds,
+          time_bank_chips: timeBankChips,
+          device_target: 'table_tablet',
+        };
+        nextSettings.fleet_shot_clock_active = true;
+        nextSettings.shot_clock_enabled = true;
+        nextSettings.shot_clock_seconds = nextShotClock.seconds;
+        nextSettings.shot_clock_time_banks = nextShotClock.time_bank_chips;
+        nextSettings.shot_clock = nextShotClock;
+        responseExtra = { fleet_shot_clock: { active: true, shot_clock: nextShotClock } };
+      } else if (action === 'fleet_time_bank_grant') {
+        const grantCount = Math.max(1, Math.min(20, Math.round(Number(req.body?.count) || 1)));
+        const grantReason = (typeof req.body?.reason === 'string' && req.body.reason.trim())
+          ? req.body.reason.trim().slice(0, 200)
+          : 'Director Time Bank Grant';
+        const prevGrants = Array.isArray(settings.global_time_bank_grants) ? settings.global_time_bank_grants : [];
+        const grant = {
+          id: `tbg_${nowMs}`,
+          count: grantCount,
+          reason: grantReason,
+          granted_at: nowIso,
+          granted_by: staff.display_name || staff.name || null,
+        };
+        const nextGrants = [...prevGrants, grant].slice(-100);
+        nextSettings.global_time_bank_grants = nextGrants;
+        responseExtra = { grant, time_bank_grants: nextGrants };
+      } else if (action === 'apply_heads_up_halve') {
+        if (!ACTIVE_STATES.includes(tournament.status)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' },
+          });
+        }
+        const structureRows = parseBlindStructure(tournament.blind_structure);
+        const curIdx = Math.max(0, Math.min(structureRows.length - 1, Number(tournament.current_level) || 0));
+        const curRow = structureRows[curIdx];
+        if (!curRow) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'No Active Blind Level To Halve' },
+          });
+        }
+        const origMinutes = Math.max(1, Number(curRow.duration ?? curRow.duration_minutes ?? 20));
+        const halvedMinutes = Math.max(5, Math.round(origMinutes / 2));
+        nextBlindStructure = structureRows.map((row, idx) => {
+          if (idx < curIdx || row?.is_break) return row;
+          if (idx === curIdx || req.body?.halve_remaining_levels === true) {
+            const m = Math.max(1, Number(row.duration ?? row.duration_minutes ?? origMinutes));
+            const nextM = Math.max(5, Math.round(m / 2));
+            return { ...row, duration: nextM };
+          }
+          return row;
+        });
+
+        const origDurationMs = origMinutes * 60 * 1000;
+        const newDurationMs = halvedMinutes * 60 * 1000;
+        const refMs = (!clockState.isRunning && clockState.pausedAt)
+          ? new Date(clockState.pausedAt).getTime()
+          : nowMs;
+        let currentRemainingMs = origDurationMs;
+        if (clockState.levelStartedAt) {
+          const startedMs = new Date(clockState.levelStartedAt).getTime();
+          const elapsedMs = refMs - startedMs - (clockState.pausedDuration || 0);
+          currentRemainingMs = Math.max(0, origDurationMs - elapsedMs);
+        }
+        const halvedRemainingMs = Math.min(newDurationMs, Math.max(60 * 1000, Math.round(currentRemainingMs / 2)));
+        const nextLevelStartedAt = new Date(nowMs - newDurationMs + halvedRemainingMs).toISOString();
+        const nextClockState = {
+          ...clockState,
+          isRunning: isCurrentlyRunning,
+          levelStartedAt: nextLevelStartedAt,
+          pausedAt: tournament.status === 'paused' ? nowIso : null,
+          pausedDuration: 0,
+        };
+        nextSettings.clock_state = nextClockState;
+        nextSettings.heads_up_halved_at = nowIso;
+        responseExtra = {
+          halved_duration_minutes: halvedMinutes,
+          remaining_seconds: Math.floor(halvedRemainingMs / 1000),
+          clock: nextClockState,
+        };
+      } else if (action === 'table_break_ready') {
+        const tableNum = Number(req.body?.table_number);
+        if (!Number.isInteger(tableNum) || tableNum <= 0) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Valid Positive table_number Required' },
+          });
+        }
+        const prevChecks = (settings.break_readiness_checks && typeof settings.break_readiness_checks === 'object' && !Array.isArray(settings.break_readiness_checks))
+          ? settings.break_readiness_checks
+          : {};
+        const checkEntry = {
+          dealer_seated: Boolean(req.body?.dealer_seated),
+          color_up_verified: Boolean(req.body?.color_up_verified),
+          bags_unbagged: Boolean(req.body?.bags_unbagged),
+          updated_at: nowIso,
+          updated_by: staff.display_name || staff.name || null,
+        };
+        const nextChecks = { ...prevChecks, [String(tableNum)]: checkEntry };
+        nextSettings.break_readiness_checks = nextChecks;
+        responseExtra = { table_number: tableNum, break_readiness: nextChecks };
+      } else if (action === 'broadcast_preset_announcement') {
+        const presetId = typeof req.body?.preset_id === 'string' ? req.body.preset_id.trim() : '';
+        const preset = presetId ? PRESET_FLOOR_ANNOUNCEMENTS.find((p) => p.id === presetId) : null;
+        const customMessage = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+        const messageText = preset ? preset.message : customMessage.slice(0, 500);
+        if (!messageText) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Valid preset_id Or Message Text Required' },
+          });
+        }
+        const rawType = typeof req.body?.type === 'string' && /^[a-z_]{1,32}$/.test(req.body.type)
+          ? req.body.type
+          : null;
+        const durationSec = Math.min(3600, Math.max(10, Number(req.body?.duration_seconds) || 60));
+        const announcement = {
+          id: preset ? preset.id : `custom_${nowMs}`,
+          type: preset ? preset.type : (rawType || 'announcement'),
+          message: messageText,
+          text: messageText,
+          updated_at: nowIso,
+          created_at: nowIso,
+          expires_at: new Date(nowMs + durationSec * 1000).toISOString(),
+        };
+        nextSettings.current_message = announcement;
+        nextSettings.clock_state = {
+          ...clockState,
+          current_message: announcement,
+        };
+        responseExtra = { current_message: announcement };
+      }
+
+      const patchPayload = {
+        settings: nextSettings,
+        ...(nextBlindStructure ? { blind_structure: nextBlindStructure } : {}),
+      };
+      const { data: updatedDirect, error: directErr } = await getSupabase()
+        .from('commander_tournaments')
+        .update(patchPayload)
+        .eq('id', tournamentId)
+        .eq('venue_id', tournament.venue_id)
+        .select('*')
+        .maybeSingle();
+
+      if (directErr) {
+        console.warn(`[clock.js] ${action} update failed:`, directErr.message || directErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DB_ERROR', message: 'Failed To Save Tournament Clock Setting' },
+        });
+      }
+
+      broadcastTableSync({
+        venueId: tournament.venue_id,
+        tournamentId,
+        tableNumber: action === 'table_break_ready' ? Number(req.body?.table_number) : null,
+        reason: syncReason,
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          server_now: nowIso,
+          server_now_ms: nowMs,
+          tournament: updatedDirect || { ...tournament, ...patchPayload },
+          message: `Tournament ${action} Successful`,
+          ...responseExtra,
+        },
+      });
+    }
 
     let updates = {};
 
@@ -1712,6 +1998,46 @@ async function handleClockAction(req, res, tournamentId, staff) {
             final_table_started_at: clockState.final_table_started_at || ftNow,
           };
         }
+        break;
+      }
+
+      case 'apply_ft_rollback': {
+        if (!ACTIVE_STATES.includes(tournament.status)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+          });
+        }
+        const structureRows = parseBlindStructure(tournament.blind_structure);
+        const maxLevel = Math.max(0, structureRows.length - 1);
+        let rollbackTarget = req.body?.target_level_index;
+        if (rollbackTarget === undefined || rollbackTarget === null || rollbackTarget === '') {
+          const evalRes = evaluateFinalTableStructureAdjustment({
+            playersRemaining: Number(tournament.players_remaining) || 0,
+            totalChipsInPlay: Number(tournament.total_chips_in_play) || 0,
+            blindStructure: structureRows,
+            currentLevelIndex: Number(tournament.current_level) || 0,
+            ftMinAvgBb: Number(settings.ft_min_avg_bb) || 25,
+            ftTargetAvgBb: Number(settings.ft_target_avg_bb) || 30,
+            tableMax: Number(settings.table_max) || 9,
+          });
+          rollbackTarget = evalRes.recommendedLevelIndex;
+        }
+        const parsedIdx = Number(rollbackTarget);
+        if (!Number.isInteger(parsedIdx) || parsedIdx < 0 || (structureRows.length > 0 && parsedIdx > maxLevel)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Valid target_level_index Required For Final Table Rollback' }
+          });
+        }
+        const rollbackNowIso = new Date().toISOString();
+        updates = { current_level: parsedIdx };
+        clockState = {
+          isRunning: isCurrentlyRunning,
+          levelStartedAt: rollbackNowIso,
+          pausedAt: tournament.status === 'paused' ? rollbackNowIso : null,
+          pausedDuration: 0
+        };
         break;
       }
 

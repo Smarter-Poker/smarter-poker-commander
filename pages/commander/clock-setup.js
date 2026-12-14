@@ -2,7 +2,9 @@ import VenueBrandMark from '../../src/components/commander/displays/VenueBrandMa
 import useVenueDisplayBrand from '../../src/hooks/useVenueDisplayBrand';
 import { clockDefaultChange, clockPresetOptions } from '../../src/lib/commander/clockPresetOptions';
 import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../src/lib/commander/clockDisplayDefaults';
-import TournamentClockBoard, { ClockThemePreview, ClockDisplayHeader, clockThemeStyle } from '../../src/components/commander/displays/TournamentClockBoard';
+import { ClockSampleBoard, ClockThemePreview, ClockDisplayHeader, clockThemeStyle } from '../../src/components/commander/displays/TournamentClockBoard';
+import ClockElementsBuilder from '../../src/components/commander/displays/ClockElementsBuilder';
+import { applyClockLayoutFlag, normalizeClockPreset } from '../../src/lib/commander/clockLayout';
 import ClockDisplayThemes from '../../src/components/commander/displays/ClockDisplayThemes';
 import ui from '../../styles/ClockGallery.module.css';
 import board from '../../styles/TournamentClockBoard.module.css';
@@ -14,13 +16,12 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import {
     ArrowLeft, ChevronRight, Loader2, Plus, Trash2, Volume2, VolumeX,
-    MonitorPlay, ExternalLink, Palette, Image as ImageIcon, Layers, SlidersHorizontal,
+    MonitorPlay, ExternalLink, Palette, Image as ImageIcon, Layers, LayoutGrid, SlidersHorizontal,
 } from 'lucide-react';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import SdSwatchPicker from '../../src/components/commander/shared/SdSwatchPicker';
-import { normalizeClockPreset } from '../../src/lib/commander/sdPalette';
 import { asArray, apiData, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 import { playSoundPack } from '../../src/lib/commander/soundEngine';
 import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
@@ -83,7 +84,7 @@ const STARTER_THEMES = [
 ];
 
 const TABS = [
-    ['Colors', Palette], ['Brand', ImageIcon], ['Chips', Layers],
+    ['Colors', Palette], ['Elements', LayoutGrid], ['Brand', ImageIcon], ['Chips', Layers],
     ['Audio', Volume2],
 ];
 
@@ -115,13 +116,7 @@ function SampleClock({ scene, theme, displayOptions, venueName, venueLogo, venue
         <div className={board.preview} role="group" aria-label="Clock Theme Preview"
             style={{ ...clockThemeStyle(theme), ...(image ? { backgroundImage: `url(${image})`, backgroundSize: 'cover' } : {}) }}>
             <ClockDisplayHeader venueName={venueName} title="Tournament Preview" logo={venueLogo} fallbackLogo={venueFallbackLogo} />
-            <TournamentClockBoard countdown="7:00" status="BREAK" level={1} totalEntries={128}
-                playersRemaining={64} averageStack={30000} totalChips={1920000} blinds="100 / 200" ante="BBA 200"
-                nextRound={displayOptions.show_next_round === false ? null : '150 / 300 · BBA 300'}
-                nextRoundTitle="Next Level" prizePool={5000} nextBreak="60:00"
-                payouts={[{ place: 1, amount: 2500 }, { place: 2, amount: 1500 }, { place: 3, amount: 1000 }]}
-                showPrizePool={displayOptions.show_prize_pool !== false} showPayouts={displayOptions.show_payouts !== false}
-                leaders={[{ name: 'Sample Player', chips: 45000 }, { name: 'Next Player', chips: 40000 }]} />
+            <ClockSampleBoard displayOptions={displayOptions} scene="break" />
             <div className={board.previewFooter}>Dealer Rotation <span>Powered By Smarter Poker</span></div>
         </div>
     );
@@ -469,6 +464,9 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                     ))}
                                 </div>
                             )}
+                            {tab === 'Elements' && (
+                                <ClockElementsBuilder displayOptions={formDisplay} onChange={setFormDisplay} />
+                            )}
                             {tab === 'Audio' && (
                                 <div className="min-w-0">
                                     <p style={sectionTitle}>Sound Alerts</p>
@@ -654,7 +652,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                                 border: `1px solid ${formDisplay[key] ? 'rgba(16, 84, 174,0.35)' : 'rgba(255,255,255,0.08)'}`,
                                                 cursor: 'pointer', transition: 'all 0.2s'
                                             }}>
-                                                <input type="checkbox" checked={Boolean(formDisplay[key])} onChange={e => setFormDisplay({ ...formDisplay, [key]: e.target.checked })} style={{ accentColor: '#1054AE' }} />
+                                                <input type="checkbox" checked={Boolean(formDisplay[key])} onChange={e => setFormDisplay(applyClockLayoutFlag(formDisplay, key, e.target.checked))} style={{ accentColor: '#1054AE' }} />
                                                 <span style={{ fontSize: 12, fontWeight: 500 }}>{label}</span>
                                             </label>
                                         ))}

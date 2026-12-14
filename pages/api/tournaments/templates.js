@@ -12,7 +12,11 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../src/lib/commander/tournamentRoles';
-import { STARTER_ROOM_PACKS } from '../../../src/lib/commander/tournamentAnalytics';
+import {
+  STARTER_ROOM_PACKS,
+  parseImportedBlindStructure,
+  validateStructurePreflight,
+} from '../../../src/lib/commander/tournamentAnalytics';
 import { TOURNAMENT_TEMPLATES } from '../../../src/components/commander/tournaments/tournamentTemplates';
 
 let _supabase = null;
@@ -152,11 +156,94 @@ async function listTemplates(req, res, staff) {
             }
         }
 
+        // Optional template performance analytics rollup (?analytics=1)
+        let templateAnalytics = null;
+        if (String(req.query.analytics || '') === '1' || String(req.query.analytics || '') === 'true') {
+            const { data: analyticsRows, error: analyticsErr } = await getSupabase()
+                .from('commander_tournaments')
+                .select('id, status, current_entries, buyin_amount, buyin_fee, guaranteed_pool, actual_prizepool, actual_start, ended_at, settings')
+                .eq('venue_id', resolvedVenueId)
+                .order('created_at', { ascending: false })
+                .limit(1000);
+            if (analyticsErr) {
+                console.warn('[templates] template analytics query failed:', analyticsErr.message);
+            }
+
+            const makeBucket = () => ({
+                event_count: 0,
+                total_entries: 0,
+                total_fees: 0,
+                overlay_count: 0,
+                duration_runs: 0,
+                total_duration_minutes: 0,
+            });
+            const finalizeBucket = (b) => ({
+                event_count: b.event_count,
+                avg_entries: b.event_count > 0 ? Math.round((b.total_entries / b.event_count) * 10) / 10 : 0,
+                total_fees: Math.round((b.total_fees + Number.EPSILON) * 100) / 100,
+                overlay_count: b.overlay_count,
+                avg_duration_minutes: b.duration_runs > 0 ? Math.round(b.total_duration_minutes / b.duration_runs) : null,
+            });
+
+            const overall = makeBucket();
+            const byTemplateBuckets = new Map();
+
+            for (const row of (analyticsRows || [])) {
+                if (!row || row.status === 'cancelled') continue;
+                const entriesCount = Math.max(0, Number(row.current_entries) || 0);
+                const buyin = Math.max(0, Number(row.buyin_amount) || 0);
+                const fee = Math.max(0, Number(row.buyin_fee) || 0);
+                const gtd = Math.max(0, Number(row.guaranteed_pool) || 0);
+                const collectedEst = entriesCount * buyin;
+                const actualPool = Number(row.actual_prizepool) || 0;
+                const effectiveCollected = actualPool > 0 ? Math.min(collectedEst || actualPool, actualPool) : collectedEst;
+                const isOverlay = gtd > 0 && effectiveCollected < gtd;
+                const mins = (row.actual_start && row.ended_at)
+                    ? Math.round((Date.parse(row.ended_at) - Date.parse(row.actual_start)) / 60000)
+                    : NaN;
+                const validDuration = Number.isFinite(mins) && mins > 10 && mins <= 2880;
+
+                const applyTo = (bucket) => {
+                    bucket.event_count += 1;
+                    bucket.total_entries += entriesCount;
+                    bucket.total_fees += entriesCount * fee;
+                    if (isOverlay) bucket.overlay_count += 1;
+                    if (validDuration) {
+                        bucket.duration_runs += 1;
+                        bucket.total_duration_minutes += mins;
+                    }
+                };
+
+                applyTo(overall);
+                const tid = row?.settings?.template_id;
+                if (tid) {
+                    const key = String(tid);
+                    if (!byTemplateBuckets.has(key)) byTemplateBuckets.set(key, makeBucket());
+                    applyTo(byTemplateBuckets.get(key));
+                }
+            }
+
+            const byTemplate = {};
+            for (const [k, b] of byTemplateBuckets.entries()) {
+                byTemplate[k] = finalizeBucket(b);
+            }
+            templateAnalytics = {
+                ...finalizeBucket(overall),
+                by_template: byTemplate,
+            };
+        }
+
         const hydrated = (data || []).map((row) => hydrateTemplate(row, calibrationMap));
         // Favorites first, then newest
         hydrated.sort((a, b) => Number(b.is_favorite) - Number(a.is_favorite));
 
-        return res.status(200).json({ success: true, data: { templates: hydrated } });
+        return res.status(200).json({
+            success: true,
+            data: {
+                templates: hydrated,
+                ...(templateAnalytics ? { template_analytics: templateAnalytics } : {}),
+            }
+        });
     } catch (error) {
         console.warn('List templates error:', error);
         return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
@@ -191,6 +278,292 @@ async function createTemplate(req, res, staff) {
         res.setHeader('Cache-Control', 'private, no-store');
         if (!staff || staff === true) {
             return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Staff Authentication Required' } });
+        }
+
+        // Wave 3: Import & preflight-validate blind structure (CSV / TSV / Excel-paste / JSON)
+        if (req.body?.action === 'import_structure') {
+            const resolvedVenueId = req.body.venue_id || staff.venue_id;
+            if (!resolvedVenueId) {
+                return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Venue ID Required' } });
+            }
+            if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Templates')) return;
+
+            const rawInput = req.body?.raw_structure ?? req.body?.structure_text ?? req.body?.input ?? '';
+            const parsed = parseImportedBlindStructure(rawInput, {
+                defaultDuration: Math.max(1, Math.min(180, Number(req.body?.default_duration) || 20)),
+            });
+            if (!parsed.ok || parsed.levels.length === 0) {
+                return res.status(400).json({
+                    success: false,
+                    error: { code: 'INVALID_STRUCTURE', message: parsed.warnings[0] || 'Could Not Parse Any Valid Blind Levels' },
+                    warnings: parsed.warnings,
+                });
+            }
+
+            const startingChipsNum = Math.max(100, Number(req.body?.starting_chips) || 20000);
+            const lateRegNum = Math.max(0, Number(req.body?.late_registration_levels) || 6);
+            const gameVariant = String(req.body?.game_variant || req.body?.variant || 'nlh').trim().toLowerCase();
+            const tournType = String(req.body?.tournament_type || 'freezeout').trim().toLowerCase();
+
+            const preflight = validateStructurePreflight({
+                blindStructure: parsed.levels,
+                startingChips: startingChipsNum,
+                lateRegLevels: lateRegNum,
+                gameVariant,
+                tournamentType: tournType,
+                bountyAmount: Number(req.body?.bounty_amount) || 0,
+                expectedEntries: Number(req.body?.expected_entries) || 50,
+            });
+
+            if (!preflight.ok) {
+                return res.status(400).json({
+                    success: false,
+                    error: {
+                        code: 'PREFLIGHT_FAILED',
+                        message: preflight.errors[0]?.message || 'Imported Structure Failed Preflight Validation',
+                    },
+                    preflight,
+                    warnings: parsed.warnings,
+                });
+            }
+
+            const normalizedLevels = normalizeStructure(parsed.levels);
+            const blindErr = structureRejection(normalizedLevels);
+            if (blindErr) {
+                return res.status(400).json({ success: false, error: blindErr, preflight, warnings: parsed.warnings });
+            }
+
+            if (req.body?.preview_only === true) {
+                return res.status(200).json({
+                    success: true,
+                    data: {
+                        levels: normalizedLevels,
+                        preflight,
+                        warnings: parsed.warnings,
+                    },
+                });
+            }
+
+            const tplName = String(req.body?.name || '').trim() || `Imported Structure (${normalizedLevels.filter((l) => !l.is_break).length} Levels)`;
+            const parsedBuyin = Math.max(0, Number(req.body?.buyin_amount) || 0);
+            const parsedFee = Math.max(0, Number(req.body?.buyin_fee) || 0);
+            const importSettings = {
+                game_variant: gameVariant,
+                variant: gameVariant,
+                currency: String(req.body?.currency || 'USD').toUpperCase(),
+                table_max: Number(req.body?.table_max) || 9,
+                imported_via: 'wave3_structure_importer',
+                preflight_score: preflight.score,
+                template_version: 1,
+                version_history: [],
+            };
+
+            const { data: inserted, error: insErr } = await insertTemplateRow({
+                venue_id: resolvedVenueId,
+                name: tplName.slice(0, 120),
+                tournament_type: tournType,
+                buyin_amount: parsedBuyin,
+                buyin_fee: parsedFee,
+                starting_chips: startingChipsNum,
+                blind_structure: normalizedLevels,
+                break_schedule: [],
+                payout_structure: Array.isArray(req.body?.payout_structure) ? req.body.payout_structure : [],
+                late_registration_levels: lateRegNum,
+                allows_rebuys: Boolean(req.body?.allows_rebuys),
+                allows_addon: Boolean(req.body?.allows_addon),
+                bounty_amount: req.body?.bounty_amount !== undefined && req.body?.bounty_amount !== null && req.body?.bounty_amount !== ''
+                    ? Math.max(0, Number(req.body.bounty_amount) || 0)
+                    : null,
+                settings: importSettings,
+            });
+
+            if (insErr) throw insErr;
+
+            return res.status(201).json({
+                success: true,
+                data: {
+                    template: hydrateTemplate(inserted),
+                    preflight,
+                    warnings: parsed.warnings,
+                },
+            });
+        }
+
+        // Wave 3: Sync an existing template across authorized venues in the staff member's venue group
+        if (req.body?.action === 'sync_to_group') {
+            const templateId = req.body?.template_id ? String(req.body.template_id).trim() : '';
+            if (!templateId) {
+                return res.status(400).json({
+                    success: false,
+                    error: { code: 'VALIDATION_ERROR', message: 'template_id Is Required For Group Sync' },
+                });
+            }
+
+            const { data: sourceTemplate, error: srcErr } = await getSupabase()
+                .from('commander_tournament_templates')
+                .select('*')
+                .eq('id', templateId)
+                .maybeSingle();
+
+            if (srcErr) throw srcErr;
+            if (!sourceTemplate) {
+                return res.status(404).json({
+                    success: false,
+                    error: { code: 'NOT_FOUND', message: 'Source Template Not Found' },
+                });
+            }
+            // Venue scope: caller MUST belong to the source template's venue
+            if (denyCrossVenue(res, staff, sourceTemplate, 'Template')) return;
+
+            const actorUserId = staff.user_id || staff.linked_user_id || null;
+            const authorizedVenueIds = new Set();
+            if (actorUserId) {
+                const DIRECTOR_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor'];
+                const [staffRowsRes, subRowsRes] = await Promise.all([
+                    getSupabase()
+                        .from('commander_staff')
+                        .select('venue_id, role')
+                        .or(`user_id.eq.${actorUserId},linked_user_id.eq.${actorUserId}`)
+                        .eq('is_active', true)
+                        .in('role', DIRECTOR_ROLES)
+                        .limit(100),
+                    getSupabase()
+                        .from('commander_subscriptions')
+                        .select('venue_id')
+                        .eq('owner_id', actorUserId)
+                        .in('status', ['active', 'trialing'])
+                        .limit(100),
+                ]);
+                if (staffRowsRes.error) {
+                    console.warn('[templates] sync_to_group staff group lookup warning:', staffRowsRes.error.message);
+                } else {
+                    for (const r of (staffRowsRes.data || [])) {
+                        if (r?.venue_id != null) authorizedVenueIds.add(String(r.venue_id));
+                    }
+                }
+                if (subRowsRes.error) {
+                    console.warn('[templates] sync_to_group subscription group lookup warning:', subRowsRes.error.message);
+                } else {
+                    for (const r of (subRowsRes.data || [])) {
+                        if (r?.venue_id != null) authorizedVenueIds.add(String(r.venue_id));
+                    }
+                }
+            }
+            authorizedVenueIds.delete(String(sourceTemplate.venue_id));
+
+            const requestedTargets = Array.isArray(req.body?.target_venue_ids) && req.body.target_venue_ids.length > 0
+                ? [...new Set(req.body.target_venue_ids.map((v) => String(v).trim()).filter(Boolean))]
+                : [...authorizedVenueIds];
+
+            // Fail closed: refuse ANY target venue not verified as belonging to this staff member's group
+            const unauthorized = requestedTargets.filter((vid) => !authorizedVenueIds.has(String(vid)));
+            if (unauthorized.length > 0) {
+                return res.status(403).json({
+                    success: false,
+                    error: {
+                        code: 'WRONG_VENUE',
+                        message: 'One Or More Target Venues Are Outside Your Authorized Venue Group',
+                    },
+                });
+            }
+
+            const nowIso = new Date().toISOString();
+            const srcSettings = (sourceTemplate.settings && typeof sourceTemplate.settings === 'object' && !Array.isArray(sourceTemplate.settings))
+                ? { ...sourceTemplate.settings }
+                : {};
+            delete srcSettings.clock_state;
+
+            const syncedVenues = [];
+            const skippedVenues = [];
+
+            for (const targetVidRaw of requestedTargets) {
+                const targetVenueId = Number.isFinite(Number(targetVidRaw)) ? Number(targetVidRaw) : targetVidRaw;
+                const { data: existingMatch, error: existErr } = await getSupabase()
+                    .from('commander_tournament_templates')
+                    .select('id, name')
+                    .eq('venue_id', targetVenueId)
+                    .eq('name', sourceTemplate.name)
+                    .limit(1);
+
+                if (existErr) {
+                    console.warn('[templates] sync_to_group target lookup warning:', existErr.message);
+                    skippedVenues.push({ venue_id: targetVenueId, reason: 'lookup_failed' });
+                    continue;
+                }
+
+                if (Array.isArray(existingMatch) && existingMatch.length > 0 && req.body?.overwrite !== true) {
+                    skippedVenues.push({ venue_id: targetVenueId, template_id: existingMatch[0].id, reason: 'already_exists' });
+                    continue;
+                }
+
+                const copySettings = {
+                    ...srcSettings,
+                    synced_from_template_id: sourceTemplate.id,
+                    synced_from_venue_id: sourceTemplate.venue_id,
+                    synced_at: nowIso,
+                    synced_by: staff.id || null,
+                };
+
+                const copyPayload = {
+                    venue_id: targetVenueId,
+                    name: sourceTemplate.name,
+                    tournament_type: sourceTemplate.tournament_type || 'freezeout',
+                    buyin_amount: sourceTemplate.buyin_amount ?? 0,
+                    buyin_fee: sourceTemplate.buyin_fee ?? 0,
+                    starting_chips: sourceTemplate.starting_chips ?? 20000,
+                    blind_structure: sourceTemplate.blind_structure || [],
+                    break_schedule: sourceTemplate.break_schedule || [],
+                    payout_structure: sourceTemplate.payout_structure || [],
+                    late_registration_levels: sourceTemplate.late_registration_levels ?? 6,
+                    allows_rebuys: Boolean(sourceTemplate.allows_rebuys),
+                    rebuy_amount: sourceTemplate.rebuy_amount ?? null,
+                    rebuy_chips: sourceTemplate.rebuy_chips ?? null,
+                    max_rebuys: sourceTemplate.max_rebuys ?? null,
+                    rebuy_end_level: sourceTemplate.rebuy_end_level ?? null,
+                    allows_addon: Boolean(sourceTemplate.allows_addon),
+                    addon_amount: sourceTemplate.addon_amount ?? null,
+                    addon_chips: sourceTemplate.addon_chips ?? null,
+                    max_entries: sourceTemplate.max_entries ?? null,
+                    bounty_amount: sourceTemplate.bounty_amount ?? null,
+                    settings: copySettings,
+                };
+
+                if (Array.isArray(existingMatch) && existingMatch.length > 0 && req.body?.overwrite === true) {
+                    const { venue_id: _v, ...updateFields } = copyPayload;
+                    const { data: updatedCopy, error: updErr } = await getSupabase()
+                        .from('commander_tournament_templates')
+                        .update(updateFields)
+                        .eq('id', existingMatch[0].id)
+                        .eq('venue_id', targetVenueId)
+                        .select('id, venue_id, name')
+                        .maybeSingle();
+                    if (updErr) {
+                        console.warn('[templates] sync_to_group overwrite warning:', updErr.message);
+                        skippedVenues.push({ venue_id: targetVenueId, reason: 'update_failed' });
+                    } else if (updatedCopy) {
+                        syncedVenues.push({ venue_id: targetVenueId, template_id: updatedCopy.id, mode: 'updated' });
+                    }
+                } else {
+                    const { data: insertedCopy, error: insCopyErr } = await insertTemplateRow(copyPayload);
+                    if (insCopyErr) {
+                        console.warn('[templates] sync_to_group insert warning:', insCopyErr.message);
+                        skippedVenues.push({ venue_id: targetVenueId, reason: 'insert_failed' });
+                    } else if (insertedCopy) {
+                        syncedVenues.push({ venue_id: targetVenueId, template_id: insertedCopy.id, mode: 'created' });
+                    }
+                }
+            }
+
+            return res.status(200).json({
+                success: true,
+                data: {
+                    source_template_id: sourceTemplate.id,
+                    synced_count: syncedVenues.length,
+                    skipped_count: skippedVenues.length,
+                    synced_venues: syncedVenues,
+                    skipped_venues: skippedVenues,
+                },
+            });
         }
 
         // Starter Room Pack batch import

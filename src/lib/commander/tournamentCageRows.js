@@ -1,6 +1,12 @@
 import { isEntryPaid, entryPayoutStatus } from './payoutPayments';
 import { entryTotalInvested } from './taxEvents';
 
+// Mystery prizes remain a cage liability. Table-paid bounties do not.
+export function tournamentJournalPool(event, collected, bountyPool) {
+    const amount = (Number(collected) || 0) + (event?.tournament_type === 'mystery_bounty' ? Number(bountyPool) || 0 : 0);
+    return Math.round((amount + Number.EPSILON) * 100) / 100;
+}
+
 // Keep the ladder separate from cash handed over at the cage. Fixed/PKO
 // knockouts were already paid at the table and are never added here.
 export function tournamentCageGross(event, entry, placePrize = entry?.payout_amount) {

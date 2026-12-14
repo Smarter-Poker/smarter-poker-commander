@@ -5,6 +5,7 @@
  * PUT /api/commander/tournaments/:id/payout - Save bulk final payouts (override mode)
  */
 import { tournamentCageGross } from '../../../../src/lib/commander/tournamentCageRows';
+import crypto from 'crypto';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -30,7 +31,11 @@ import {
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
-import { calculateIcmDeal } from '../../../../src/lib/commander/tournamentAnalytics';
+import {
+  calculateIcmDeal,
+  calculateSatellitePayouts as calculateWave3SatellitePayouts,
+  detectMilestoneQualifiers,
+} from '../../../../src/lib/commander/tournamentAnalytics';
 
 // 2026-12-10 route audit (CMD-B). Recording what a place is paid, saving a
 // deal and clearing one were open to every staff session: a dealer, brush or
@@ -1210,6 +1215,281 @@ async function handleApplyDeal(req, res, tournamentId, staff) {
   }
 }
 
+async function handleSatellitePreview(req, res, tournamentId, staff) {
+  try {
+    const { data: tournament, error: tErr } = await getSupabase()
+      .from('commander_tournaments')
+      .select('*')
+      .eq('id', tournamentId)
+      .maybeSingle();
+
+    if (tErr) throw tErr;
+    if (!tournament) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+    }
+    if (denyCrossVenue(res, staff, tournament)) return;
+
+    const { rows: entries } = await readAllPages(
+      () => getSupabase()
+        .from('commander_tournament_entries')
+        .select('id, player_id, player_name, status, table_number, seat_number, current_chips, rebuy_count, addon_taken, metadata')
+        .eq('tournament_id', tournamentId)
+        .neq('status', 'cancelled'),
+      { maxRows: 50000 }
+    );
+
+    const allEntries = entries || [];
+    const counts = {
+      entries: allEntries.filter((e) => e.status !== 'alternate').length,
+      rebuys: allEntries.reduce((sum, e) => sum + (Number(e.rebuy_count) || 0), 0),
+      addons: allEntries.filter((e) => e.addon_taken).length,
+    };
+    const collected = collectedPrizePool(tournament, counts);
+    const computedPrizePool = effectivePrizePool(tournament, collected);
+    const settings = tournamentSettings(tournament);
+
+    const reqPrizePool = req.body?.prize_pool !== undefined && req.body?.prize_pool !== null && req.body?.prize_pool !== ''
+      ? Number(req.body.prize_pool)
+      : computedPrizePool;
+    const targetSeatCost = Number(
+      req.body?.target_seat_cost
+      ?? req.body?.seat_value
+      ?? settings.satellite?.seat_value
+      ?? settings.target_seat_cost
+      ?? settings.satellite_target_seat_cost
+      ?? 0
+    ) || 0;
+    const milestoneChips = Number(
+      req.body?.milestone_chips
+      ?? settings.milestone_chip_target
+      ?? settings.satellite?.milestone_chips
+      ?? 0
+    ) || 0;
+
+    const activeChipsSum = allEntries
+      .filter((e) => !['cancelled', 'eliminated', 'alternate'].includes(String(e.status || '').toLowerCase()))
+      .reduce((sum, e) => sum + Math.max(0, Number(e.current_chips) || 0), 0);
+    const totalChipsInPlay = activeChipsSum > 0
+      ? activeChipsSum
+      : Math.max(0, Number(tournament.total_chips_in_play) || 0);
+
+    const satellite = calculateWave3SatellitePayouts({
+      prizePool: Number.isFinite(reqPrizePool) ? reqPrizePool : computedPrizePool,
+      targetSeatCost,
+      milestoneChips,
+      totalChipsInPlay,
+    });
+    const milestoneQualifiers = detectMilestoneQualifiers(allEntries, milestoneChips);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        satellite,
+        milestone_qualifiers: milestoneQualifiers,
+        prize_pool: Number.isFinite(reqPrizePool) ? reqPrizePool : computedPrizePool,
+        total_chips_in_play: totalChipsInPlay,
+      },
+    });
+  } catch (error) {
+    console.warn('Satellite preview error:', error);
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Preview Satellite Payouts' } });
+  }
+}
+
+async function handleClaimMilestoneSeat(req, res, tournamentId, staff) {
+  try {
+    const entryId = req.body?.entry_id ? String(req.body.entry_id).trim() : '';
+    if (!entryId) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'entry_id Is Required To Claim A Milestone Seat' },
+      });
+    }
+
+    const { data: tournament, error: tErr } = await getSupabase()
+      .from('commander_tournaments')
+      .select('*')
+      .eq('id', tournamentId)
+      .maybeSingle();
+
+    if (tErr) throw tErr;
+    if (!tournament) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+    }
+    if (denyCrossVenue(res, staff, tournament)) return;
+
+    const { data: entry, error: entryErr } = await getSupabase()
+      .from('commander_tournament_entries')
+      .select('*')
+      .eq('id', entryId)
+      .eq('tournament_id', tournamentId)
+      .maybeSingle();
+
+    if (entryErr) throw entryErr;
+    if (!entry) {
+      return res.status(404).json({ success: false, error: { code: 'ENTRY_NOT_FOUND', message: 'Tournament Entry Not Found' } });
+    }
+    if (entry.status === 'eliminated' || entry.metadata?.milestone_claimed_at) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'ALREADY_CLAIMED', message: 'Milestone Seat Has Already Been Claimed For This Entry' },
+      });
+    }
+
+    const settings = tournamentSettings(tournament);
+    // Only a verified milestone in a satellite can issue a voucher. Never use
+    // a caller-supplied event, chip threshold or face value to create an entry.
+    const threshold = Number(settings.milestone_chip_target ?? settings.satellite?.milestone_chips ?? settings.milestone_chips);
+    if (tournamentType(tournament) !== 'satellite' || !['running','paused','break','final_table'].includes(tournament.status) ||
+        !['active','seated','playing'].includes(entry.status) || entry.metadata?.payment_pending_at_cage ||
+        !Number.isSafeInteger(threshold) || threshold < 1 || !(Number(entry.current_chips) >= threshold)) {
+      return res.status(409).json({ success: false, error: { code: 'NOT_QUALIFIED', message: 'Verify The Satellite And Qualifying Stack' } });
+    }
+    const targetEventId = settings.target_event_id || settings.satellite?.target_event_id || null;
+    let targetEventName = String(settings.target_event_name || settings.satellite?.target_event_name || 'Target Event').trim();
+    const seatValue = Math.max(0, Number(settings.satellite?.seat_value ?? settings.target_seat_cost ?? settings.satellite_target_seat_cost) || 0);
+
+    let targetTournament = null;
+    if (targetEventId && String(targetEventId) !== String(tournamentId)) {
+      const { data: targetRow, error: targetLookupErr } = await getSupabase()
+        .from('commander_tournaments')
+        .select('id, venue_id, name, status, starting_chips, buyin_amount, buyin_fee, tournament_type')
+        .eq('id', targetEventId)
+        .maybeSingle();
+      if (targetLookupErr) {
+        console.warn('[payout] target event lookup warning:', targetLookupErr.message || targetLookupErr);
+      } else if (targetRow && String(targetRow.venue_id) === String(tournament.venue_id)) {
+        targetTournament = targetRow;
+        if (targetRow.name) {
+          targetEventName = targetRow.name;
+        }
+      }
+    }
+
+    if (targetEventId && !targetTournament) {
+      return res.status(409).json({success:false,error:{code:'INVALID_TARGET',message:'Verify The Target Event At This Venue'}});
+    }
+    const claimedAt = new Date().toISOString();
+    const voucherCode = `SAT-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    const prevMeta = (entry.metadata && typeof entry.metadata === 'object' && !Array.isArray(entry.metadata))
+      ? entry.metadata
+      : {};
+
+    const { data: updatedEntry, error: updErr } = await getSupabase()
+      .from('commander_tournament_entries')
+      .update({
+        status: 'eliminated',
+        current_chips: 0,
+        eliminated_at: claimedAt,
+        table_number: null,
+        seat_number: null,
+        metadata: {
+          ...prevMeta,
+          chips_at_milestone_claim: Number(entry.current_chips) || 0,
+          milestone_claimed_at: claimedAt,
+          satellite_seat_awarded: true,
+          target_event_name: targetEventName,
+          target_event_id: targetTournament?.id || targetEventId || null,
+          voucher_code: voucherCode,
+          seat_value: seatValue,
+          claimed_by: staff.id || null,
+        },
+      })
+      .eq('id', entry.id)
+      .eq('tournament_id', tournamentId)
+      .eq('status', entry.status)
+      .eq('current_chips', entry.current_chips)
+      .is('metadata->>milestone_claimed_at', null)
+      .select('*')
+      .maybeSingle();
+
+    if (updErr) throw updErr;
+    if (!updatedEntry) return res.status(409).json({success:false,error:{code:'STALE_ENTRY',message:'Refresh The Qualifying Stack'}});
+
+    let autoRegistered = false;
+    let targetEntryId = null;
+
+    // A voucher for a paid event must go through normal cage settlement.
+    if (targetTournament && ['scheduled','registration','registering'].includes(targetTournament.status)
+        && targetTournament.tournament_type !== 'mystery_bounty'
+        && targetTournament.buyin_amount != null && Number(targetTournament.buyin_amount) === 0
+        && targetTournament.buyin_fee != null && Number(targetTournament.buyin_fee) === 0) {
+      let existingQuery = getSupabase()
+        .from('commander_tournament_entries')
+        .select('id')
+        .eq('tournament_id', targetTournament.id)
+        .neq('status', 'cancelled')
+        .limit(1);
+
+      if (entry.player_id) {
+        existingQuery = existingQuery.eq('player_id', entry.player_id);
+      } else if (entry.player_name) {
+        existingQuery = existingQuery.is('player_id', null).eq('player_name', entry.player_name);
+      }
+
+      const { data: existingInTarget, error: existErr } = await existingQuery;
+      if (existErr) {
+        console.warn('[payout] target event duplicate check warning:', existErr.message || existErr);
+      } else if (!Array.isArray(existingInTarget) || existingInTarget.length === 0) {
+        const { data: createdTargetEntry, error: regErr } = await getSupabase()
+          .from('commander_tournament_entries')
+          .insert({
+            tournament_id: targetTournament.id,
+            player_id: entry.player_id || null,
+            player_name: entry.player_name || 'Player',
+            ...(entry.player_phone ? { player_phone: entry.player_phone } : {}),
+            registration_method: 'app',
+            status: 'registered',
+            current_chips: Math.max(0, Number(targetTournament.starting_chips) || 0),
+            metadata: {
+              source_satellite_id: tournamentId,
+              source_entry_id: entry.id,
+              voucher_code: voucherCode,
+              satellite_seat_awarded: true,
+              auto_registered_at: claimedAt,
+              auto_registered_by: staff.id || null,
+            },
+          })
+          .select('id')
+          .maybeSingle();
+
+        if (regErr) {
+          console.warn('[payout] satellite auto-registration warning:', regErr.message || regErr);
+        } else if (createdTargetEntry) {
+          autoRegistered = true;
+          targetEntryId = createdTargetEntry.id;
+        }
+      }
+    }
+
+    const voucher = {
+      voucher_code: voucherCode,
+      player_name: entry.player_name || 'Player',
+      player_id: entry.player_id || null,
+      target_event_id: targetTournament?.id || targetEventId || null,
+      target_event_name: targetEventName,
+      seat_value: seatValue,
+      claimed_at: claimedAt,
+      source_tournament_id: tournamentId,
+      source_tournament_name: tournament.name || 'Satellite',
+    };
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        entry: updatedEntry,
+        voucher_code: voucherCode,
+        auto_registered: autoRegistered,
+        target_entry_id: targetEntryId,
+        voucher,
+      },
+    });
+  } catch (error) {
+    console.warn('Claim milestone seat error:', error);
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Claim Milestone Seat' } });
+  }
+}
+
 async function handlePayout(req, res, tournamentId, staff) {
   const action = typeof req.body?.action === 'string' ? req.body.action.trim().toLowerCase() : '';
   if (action === 'calculate_deal') {
@@ -1217,6 +1497,12 @@ async function handlePayout(req, res, tournamentId, staff) {
   }
   if (action === 'apply_deal') {
     return handleApplyDeal(req, res, tournamentId, staff);
+  }
+  if (action === 'satellite_preview') {
+    return handleSatellitePreview(req, res, tournamentId, staff);
+  }
+  if (action === 'claim_milestone_seat') {
+    return handleClaimMilestoneSeat(req, res, tournamentId, staff);
   }
 
   const { player_id, place } = req.body || {};

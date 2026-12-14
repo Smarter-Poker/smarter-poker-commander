@@ -19,7 +19,7 @@ import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync'
 import { busEmit } from '../../../../src/engine/EventBus';
 import {
   Trophy, Users, DollarSign, LayoutGrid, Monitor, FileText,
-  Loader2, RefreshCw, Save, Check, AlertTriangle, Coins, Layers, ChevronRight, Printer, QrCode
+  Loader2, RefreshCw, Save, Check, AlertTriangle, Coins, Layers, ChevronRight, Printer, QrCode, Zap, ShieldCheck
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { getVenueId } from '../../../../src/lib/commander/clientAuth';
@@ -29,6 +29,8 @@ import PageBar from '../../../../src/components/commander/shared/PageBar';
 import ChipPlaybackChart from '../../../../src/components/commander/tournaments/ChipPlaybackChart';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { auditChipsInPlay } from '../../../../src/lib/commander/tournamentAnalytics';
+import { detectMilestoneQualifiers } from '../../../../src/lib/commander/tournamentOperationsWave3';
+import { openPrintReport } from '../../../../src/lib/commander/reportExport';
 
 /** One shape for this screen's answer, whatever the server sent (2026-11-28). */
 function normalise(d) {
@@ -105,6 +107,8 @@ export default function TDChipCounts() {
   const [selectedTable, setSelectedTable] = useState('all');
   const [chipScanMode, setChipScanMode] = useState('bag'); // 'bag' | 'unbag'
   const [unbaggedIds, setUnbaggedIds] = useState(() => new Set());
+  const [claimingMilestoneId, setClaimingMilestoneId] = useState(null);
+  const [sealChecklistOpen, setSealChecklistOpen] = useState(false);
   const chipScanModeRef = useRef('bag');
   chipScanModeRef.current = chipScanMode;
   const unbaggedIdsRef = useRef(unbaggedIds);
@@ -690,6 +694,115 @@ ${unseatedBlock}
     router.push(path ? `${base}${path}` : base);
   };
 
+  const milestoneChipTarget = Number(
+    floor?.tournament?.settings?.milestone_chip_target
+    ?? floor?.tournament?.settings?.satellite?.milestone_chips
+    ?? floor?.tournament?.settings?.milestone_chips
+    ?? 0
+  ) || 0;
+  const milestoneQualifiers = useMemo(
+    () => detectMilestoneQualifiers(
+      asArray(floor?.entries).map((e) => ({ ...e, id: e.entry_id || e.id })),
+      milestoneChipTarget
+    ),
+    [floor?.entries, milestoneChipTarget]
+  );
+
+  const handleClaimMilestoneSeat = async (qualifier) => {
+    if (!tournamentId || !qualifier?.entry_id || claimingMilestoneId) return;
+    setClaimingMilestoneId(qualifier.entry_id);
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/payout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'claim_milestone_seat',
+          entry_id: qualifier.entry_id,
+          milestone_chips: qualifier.milestone_chips,
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Failed To Claim Milestone Seat.') });
+        return;
+      }
+      const d = apiData(json);
+      setToast({
+        type: 'success',
+        text: `Awarded Milestone Seat To ${qualifier.player_name} (${qualifier.current_chips.toLocaleString()} Chips).`,
+      });
+      openPrintReport({
+        title: `Milestone Satellite Seat Voucher: ${qualifier.player_name}`,
+        subtitle: floor?.tournament?.name || 'Milestone Satellite',
+        venueName: floor?.tournament?.venue_name || 'Club Commander',
+        summaryPairs: [
+          { label: 'Player', value: qualifier.player_name },
+          { label: 'Milestone Target', value: `${qualifier.milestone_chips.toLocaleString()} Chips` },
+          { label: 'Verified Stack', value: `${qualifier.current_chips.toLocaleString()} Chips` },
+          { label: 'Voucher Code', value: d.voucher_code || d.ticket?.voucher_code || 'AWARDED' },
+        ],
+        sections: [],
+        notice: 'Milestone Chip Threshold Verified. Chips Removed From Play And Target Seat Awarded.',
+      });
+      broadcastChange('tournaments');
+      fetchFloor();
+    } catch {
+      setToast({ type: 'error', text: 'Failed To Claim Milestone Seat.' });
+    } finally {
+      setClaimingMilestoneId(null);
+    }
+  };
+
+  const handlePrintMasterVaultManifest = () => {
+    const manifestRows = [...allPlayers].sort((a, b) => {
+      const tDiff = (Number(a.table_number) || 9999) - (Number(b.table_number) || 9999);
+      if (tDiff !== 0) return tDiff;
+      return (Number(a.seat_number) || 9999) - (Number(b.seat_number) || 9999);
+    });
+    const totalChips = manifestRows.reduce((s, p) => s + (Number(p.current_chips) || 0), 0);
+    const printed = openPrintReport({
+      title: `Master Vault Bag Manifest: ${floor?.tournament?.name || 'Tournament'}`,
+      subtitle: `${manifestRows.length} Active / Bagged Stacks · ${totalChips.toLocaleString()} Total Chips`,
+      venueName: floor?.tournament?.venue_name || 'Club Commander',
+      summaryPairs: [
+        { label: 'Total Bags', value: String(manifestRows.length) },
+        { label: 'Total Chips', value: totalChips.toLocaleString() },
+        { label: 'Verified Seals', value: `${unbaggedIds.size} / ${manifestRows.length}` },
+        { label: 'Printed', value: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) },
+      ],
+      sections: [
+        {
+          title: 'Vault Bag Inventory & Day 2 Unbagging Control',
+          headers: ['Table / Seat', 'Player Name', 'Chip Count', 'Status', 'Seal Intact', 'Floor Sign-Off'],
+          rows: manifestRows.map((p) => {
+            const key = String(p.entry_id || p.id);
+            return [
+              p.table_number ? `T${p.table_number}-S${p.seat_number || '-'}` : 'Bagged',
+              p.player_name || 'Player',
+              Number(p.current_chips || 0).toLocaleString(),
+              String(p.status || 'active').toUpperCase(),
+              unbaggedIds.has(key) ? 'VERIFIED' : '[   ] Check',
+              '____________',
+            ];
+          }),
+        },
+      ],
+      notice: 'Master Vault Custody Record. Tournament Director & Cage Supervisor Must Verify Bag Seals Before Day 2 Start.',
+    });
+    if (!printed) {
+      setToast({ type: 'error', text: 'Popup Blocked. Allow Popups To Print Master Vault Bag Manifest.' });
+    }
+  };
+
+  const toggleBagSealVerified = (entryKey) => {
+    setUnbaggedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(entryKey)) next.delete(entryKey);
+      else next.add(entryKey);
+      return next;
+    });
+  };
+
   // Loading and error states render inside the layout, so the global header
   // and the page image header stay (2026-11-28).
   if (loading) {
@@ -757,6 +870,14 @@ ${unseatedBlock}
               <QrCode className="w-4 h-4 text-[#F2F7FF]" /> Bag Tags QR
             </SatinButton>
             <SatinButton variant="secondary"
+              onClick={handlePrintMasterVaultManifest}
+              disabled={allPlayers.length === 0}
+              className="h-11 px-3 rounded-lg text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
+              title="Print Master Vault Bag Manifest"
+            >
+              <ShieldCheck className="w-4 h-4 text-[#F2F7FF]" /> Vault Manifest
+            </SatinButton>
+            <SatinButton variant="secondary"
               onClick={handlePrintSheet}
               className="h-11 px-3 rounded-lg text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
               title="Print Break Chip Count Sheet"
@@ -774,6 +895,111 @@ ${unseatedBlock}
             <div className="rounded-xl bg-[#0A1829] border border-[#1054AE] px-3.5 py-2 text-xs font-semibold text-[#F2F7FF] flex items-center justify-between gap-2">
               <span>{scanNotice}</span>
               <button type="button" onClick={() => setScanNotice('')} className="text-[#9FB3C8] hover:text-white">Dismiss</button>
+            </div>
+          </div>
+        )}
+
+        {/* Milestone Satellite Auto-Claim Banner */}
+        {milestoneQualifiers.length > 0 && (
+          <div className="px-4 pt-3">
+            <div className="bg-[#0D192E] border-2 border-[#F2F7FF] rounded-xl p-3.5 space-y-2.5">
+              <div className="flex items-center gap-2">
+                <Zap className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
+                <div>
+                  <p className="text-sm font-bold text-[#F2F7FF]">
+                    Milestone Satellite Auto-Claim ({milestoneChipTarget.toLocaleString()} Chip Target)
+                  </p>
+                  <p className="text-xs text-[#A9BDD1]">
+                    {milestoneQualifiers.length} Player{milestoneQualifiers.length === 1 ? '' : 's'} Reached Milestone Stack.
+                  </p>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                {milestoneQualifiers.map((q) => (
+                  <div key={q.entry_id} className="p-2.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F] flex items-center justify-between gap-2 flex-wrap">
+                    <div className="text-xs text-[#F2F7FF]">
+                      <strong>{q.player_name}</strong>
+                      {q.table_number ? ` · T${q.table_number}${q.seat_number ? `-S${q.seat_number}` : ''}` : ''}
+                      <span className="ml-2 font-mono font-bold text-[#F2F7FF]">{q.current_chips.toLocaleString()} Chips</span>
+                    </div>
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
+                      disabled={claimingMilestoneId === q.entry_id}
+                      onClick={() => handleClaimMilestoneSeat(q)}
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      {claimingMilestoneId === q.entry_id ? 'Awarding...' : 'Award Seat & Print Voucher'}
+                    </SatinButton>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Day 2 Unbagging Seal Checklist & Master Vault Manifest Controls */}
+        {allPlayers.length > 0 && (
+          <div className="px-4 pt-3">
+            <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#F2F7FF]" />
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
+                      Day 2 Unbagging Seal Checklist
+                    </p>
+                    <p className="text-[11px] text-[#A9BDD1]">
+                      {unbaggedIds.size} Of {allPlayers.length} Bag Seals Verified Intact
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <SatinButton
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setSealChecklistOpen((v) => !v)}
+                  >
+                    {sealChecklistOpen ? 'Hide Checklist' : 'Toggle Seal Checklist'}
+                  </SatinButton>
+                  <SatinButton
+                    size="sm"
+                    variant="primary"
+                    onClick={handlePrintMasterVaultManifest}
+                  >
+                    <Printer className="w-3.5 h-3.5" /> Print Vault Manifest
+                  </SatinButton>
+                </div>
+              </div>
+              {sealChecklistOpen && (
+                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1 pt-1 border-t border-[#1E3A5F]">
+                  {allPlayers.map((p) => {
+                    const key = String(p.entry_id || p.id);
+                    const verified = unbaggedIds.has(key);
+                    return (
+                      <div
+                        key={key}
+                        className="p-2 rounded-lg bg-[#0A1829] border flex items-center justify-between gap-2"
+                        style={{ borderColor: verified ? '#F2F7FF' : '#1E3A5F' }}
+                      >
+                        <div className="text-xs text-[#F2F7FF] min-w-0 truncate">
+                          <strong>{p.player_name}</strong>
+                          <span className="ml-2 text-[#A9BDD1]">
+                            {p.table_number ? `T${p.table_number}-S${p.seat_number || '-'}` : 'Bagged'} · {Number(p.current_chips || 0).toLocaleString()}
+                          </span>
+                        </div>
+                        <SatinButton
+                          size="sm"
+                          variant={verified ? 'primary' : 'secondary'}
+                          onClick={() => toggleBagSealVerified(key)}
+                        >
+                          {verified ? 'Seal Verified ✓' : 'Verify Seal'}
+                        </SatinButton>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}

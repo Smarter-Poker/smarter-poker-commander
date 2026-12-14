@@ -34,7 +34,8 @@ import useWakeLock from '../../../../src/hooks/useWakeLock';
 import useClientNow from '../../../../src/hooks/useClientNow';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch, commanderFetchJSON } from '../../../../src/lib/commander/commanderFetch';
-import { normalizeClockPreset, normalizeSdColor } from '../../../../src/lib/commander/sdPalette';
+import { normalizeSdColor } from '../../../../src/lib/commander/sdPalette';
+import { normalizeClockPreset, buildClockFacts } from '../../../../src/lib/commander/clockLayout';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
 import { playSoundPack, playTone } from '../../../../src/lib/commander/soundEngine';
@@ -47,6 +48,8 @@ import {
   formatTournamentCurrency,
   getMilestoneAnnouncement,
   normalizeShotClockConfig,
+  summarizeMysteryBountyVault,
+  estimateTournamentFinishTime,
 } from '../../../../src/lib/commander/tournamentAnalytics';
 import {
   DEFAULT_ANNOUNCER_VOICE,
@@ -727,6 +730,12 @@ export default function ClockDisplay() {
               total_chips: mergedTourney.total_chips_in_play ?? 0,
               prize_pool: pubPayouts.prize_pool ?? mergedTourney.actual_prizepool ?? 0,
               overlay_amount: pubPayouts.overlay_amount ?? 0,
+              // Room totals the optional clock tiles read; absent on an older feed.
+              bounty_pool: pubPayouts.bounty_pool,
+              total_rebuys: pubPayouts.total_rebuys,
+              total_addons: pubPayouts.total_addons,
+              players_eliminated: pubPayouts.players_eliminated,
+              tables_active: pubPayouts.tables_active,
               payouts: asArray(pubPayouts.places),
               player_stacks: asArray(pubChips.players).map(p => ({
                 name: p.player_name || 'Player',
@@ -1618,6 +1627,44 @@ export default function ClockDisplay() {
   const mysteryRevealActive = Number(rawMysteryReveal?.amount) > 0 &&
     Date.parse(rawMysteryReveal.expires_at) > effectiveNowMs;
   const mysteryRemainingCount = Number(clockMeta.mystery_bounty_summary?.remaining_envelopes) || 0;
+  const mysteryEnvelopes = asArray(tSettings.mystery_bounty?.tiers?.length ? tSettings.mystery_bounty.tiers : tSettings.mystery_bounty_envelopes);
+  const isMysteryBountyEvent = String(t.tournament_type || '').toLowerCase() === 'mystery_bounty';
+  const mysteryVaultSummary = previewParam && isMysteryBountyEvent && mysteryEnvelopes.length > 0
+    ? summarizeMysteryBountyVault(
+        mysteryEnvelopes.map((tier) => ({
+          ...tier,
+          count: tier?.count ?? tier?.total_count ?? tier?.total ?? 0,
+          drawn: tier?.drawn ?? tier?.drawn_count ?? tier?.claimed ?? 0,
+        })),
+        asArray(tSettings.mystery_bounty?.drawn_history || tSettings.mystery_bounty?.pulls),
+        {
+          activationMode: tSettings.mystery_bounty?.activation_mode || 'itm',
+          activationLevel: Number(tSettings.mystery_bounty?.activation_level) || 0,
+          currentLevel: Number(currentLevel) || 1,
+          isItm: Boolean(payouts.length > 0 && playersIn > 0 && playersIn <= payouts.length),
+          currentDay: Number(t.current_day) || 1,
+        }
+      )
+    : null;
+  const mysteryTopRemaining = !previewParam ? 0 : mysteryVaultSummary?.topRemainingBounty || mysteryEnvelopes.reduce((max, tier) => {
+    const total = Number(tier?.total_count ?? tier?.count) || 0;
+    const drawn = Number(tier?.drawn_count ?? tier?.drawn) || 0;
+    const rem = Math.max(0, total - drawn);
+    return rem > 0 ? Math.max(max, Number(tier?.amount) || 0) : max;
+  }, 0);
+  const isClockRunningForEta = clockState.status === 'running' || t.status === 'running';
+  const estimatedFinish = isClockRunningForEta && totalChips > 0 && blindStructure.length > 0
+    ? estimateTournamentFinishTime({
+        totalChipsInPlay: totalChips,
+        blindStructure,
+        currentLevelIndex: currentLevelIdx,
+        secondsRemainingInLevel: displaySeconds,
+        nowMs: effectiveNowMs || Date.now(),
+      })
+    : null;
+  const estimatedFinishLabel = estimatedFinish?.estimatedFinishIso
+    ? new Date(estimatedFinish.estimatedFinishIso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+    : null;
   const currentIsDinnerBreak = Boolean(currentRow?.is_dinner_break) || /dinner/i.test(String(currentRow?.label || ''));
   const currentIsDayBreak = Boolean(currentRow?.is_day_break) || /bag\s*&\s*tag|end\s+of\s+day/i.test(String(currentRow?.label || ''));
 
@@ -1627,6 +1674,23 @@ export default function ClockDisplay() {
       ? 'DINNER BREAK'
       : (manualBreakSeconds != null ? 'BREAK - PLAY RESUMES IN' : tr('BREAK'));
 
+  // Values for the tiles a room can add. Only what the feed sent; nothing is assumed.
+  const explicitVariant = tSettings.game_variant || t.variant || null;
+  const levelSecondsLeft = loadError && lastConfirmed ? lastConfirmed.seconds
+    : manualBreakSeconds != null ? (seconds ?? clockState.remaining_seconds ?? null) : liveSeconds;
+  const clockFacts = buildClockFacts({
+    tournament: t, stats, blindStructure, levelIndex: currentLevelIdx, levelNumber: currentLevel,
+    levelSeconds: levelSecondsLeft, nowMs: effectiveNowMs,
+    payouts: payouts.map((p, i) => ({ place: p.place || i + 1, amount: resolvePayoutAmount(p, prizePool) })),
+    playersRemaining: playersIn, bigBlind: blinds.big_blind,
+    gameType: explicitVariant ? getGameVariantLabel(explicitVariant) : null,
+    started: !['scheduled', 'registration', 'registering'].includes(t.status),
+  });
+  if (Object.keys(nextBlinds).length > 0) {
+    clockFacts.nextBlindsText = nextBlinds.is_break ? tr('Break')
+      : `${(nextBlinds.small_blind || 0).toLocaleString()} / ${(nextBlinds.big_blind || 0).toLocaleString()}`;
+  }
+
   const showMetaStrip = Boolean(
     (gameVariant && gameVariant !== 'nlh')
     || flightLabel
@@ -1634,6 +1698,8 @@ export default function ClockDisplay() {
     || shotClockCfg.enabled
     || mixedGameInfo
     || mysteryRemainingCount > 0
+    || mysteryTopRemaining > 0
+    || Boolean(estimatedFinishLabel)
   );
 
   return (
@@ -1969,6 +2035,103 @@ export default function ClockDisplay() {
               <span>· Table-Tablet Shot Clock: {shotClockCfg.seconds}s{shotClockCfg.time_bank_chips > 0 ? ` (${shotClockCfg.time_bank_chips} Time Banks)` : ''}</span>
             )}
             {mysteryRemainingCount > 0 && <span>· Mystery Bounties Remaining: {mysteryRemainingCount}</span>}
+            {mysteryTopRemaining > 0 && (
+              <span>· Top Mystery Bounty Remaining: {formatTournamentCurrency(mysteryTopRemaining, clockCurrency)}</span>
+            )}
+            {estimatedFinishLabel && (
+              <span
+                data-testid="clock-estimated-finish-chip"
+                style={{
+                  padding: '2px 9px',
+                  borderRadius: 999,
+                  background: '#132240',
+                  border: '1px solid #445E77',
+                  color: '#F2F7FF',
+                  fontSize: 12,
+                  fontWeight: 800,
+                }}
+              >
+                Est. Finish ~{estimatedFinishLabel}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* ===== READ-ONLY MYSTERY BOUNTY VAULT & LIVE PULL EV STRIP ===== */}
+        {isMysteryBountyEvent && mysteryVaultSummary && (
+          <div
+            data-testid="clock-mystery-bounty-vault-strip"
+            style={{
+              flexShrink: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 12,
+              padding: '7px 20px',
+              background: '#0D192E',
+              borderBottom: '1px solid #1E3A5F',
+              color: '#F2F7FF',
+              fontSize: 13,
+              fontWeight: 700,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <span
+                style={{
+                  padding: '2px 9px',
+                  borderRadius: 999,
+                  background: mysteryVaultSummary.isActivated ? 'rgba(16, 84, 174, 0.28)' : '#132240',
+                  border: `1px solid ${mysteryVaultSummary.isActivated ? '#1054AE' : '#445E77'}`,
+                  color: mysteryVaultSummary.isActivated ? '#F2F7FF' : '#A9BDD1',
+                  fontSize: 11,
+                  fontWeight: 800,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.05em',
+                }}
+              >
+                {mysteryVaultSummary.activationLabel}
+              </span>
+              {mysteryVaultSummary.tiers.filter((tier) => tier.remaining > 0).slice(0, 4).map((tier) => (
+                <span
+                  key={`${tier.index}-${tier.amount}`}
+                  style={{
+                    padding: '2px 8px',
+                    borderRadius: 6,
+                    background: '#0A1829',
+                    border: '1px solid #445E77',
+                    fontSize: 12,
+                    fontWeight: 800,
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  {formatTournamentCurrency(tier.amount, clockCurrency)} × {tier.remaining}
+                </span>
+              ))}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', fontVariantNumeric: 'tabular-nums' }}>
+              <span style={{ color: '#A9BDD1' }}>
+                Envelopes Left:{' '}
+                <strong style={{ color: '#F2F7FF' }}>
+                  {mysteryVaultSummary.totalRemainingEnvelopes} / {mysteryVaultSummary.totalEnvelopes}
+                </strong>
+              </span>
+              {mysteryVaultSummary.isActivated && mysteryVaultSummary.totalRemainingEnvelopes > 0 && (
+                <span
+                  style={{
+                    padding: '2px 10px',
+                    borderRadius: 999,
+                    background: 'rgba(16, 84, 174, 0.28)',
+                    border: '1px solid #1054AE',
+                    color: '#F2F7FF',
+                    fontSize: 12,
+                    fontWeight: 800,
+                  }}
+                >
+                  Live Pull EV: {formatTournamentCurrency(mysteryVaultSummary.livePullEv, clockCurrency)}
+                </span>
+              )}
+            </div>
           </div>
         )}
 
@@ -2072,7 +2235,7 @@ export default function ClockDisplay() {
             payouts={remainingPayouts.map((p, i) => ({ place: p.place || i + 1, amount: resolvePayoutAmount(p, prizePool) }))}
             nextBreak={nextBreakSec ? formatClock(nextBreakSec) : '--:--'} colorUp={nextColorUpLabel}
             leaders={chipLeaders} payoutPage={payoutPage}
-            tr={tr}
+            tr={tr} layout={displayOpts.layout} facts={clockFacts}
             denominations={displayOpts.show_chip_colors && chipDenoms.length > 0 ? <div style={{ display: 'flex', gap: 8, fontSize: '1cqw' }}>{chipDenoms.map((ch, i) => <span key={i}><i style={{ display: 'inline-block', width: '.7em', height: '.7em', borderRadius: '50%', marginRight: 4, background: normalizeSdColor(ch.color, '#1054AE') }} />{ch.label || formatChipCount(ch.value)}</span>)}</div> : null}
             qr={showQr && !previewParam && publicPageUrl ? <><ClockQr target={publicPageUrl} minModulePixels={3} label="Live Tournament Public Page QR Code" /><span>{tr('Live Updates')}</span></> : null}
           />

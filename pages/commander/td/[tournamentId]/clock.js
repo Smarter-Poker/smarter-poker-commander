@@ -16,6 +16,7 @@ import CommanderLayout from '../../../../src/components/commander/shared/Command
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import useClientNow from '../../../../src/hooks/useClientNow';
+import { mysteryGate } from '../../../../src/lib/commander/mysteryBounty';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { Trophy, LayoutGrid, Users, Monitor, Play, Pause, SkipForward, SkipBack, Loader2, RefreshCw, Maximize, Minimize, Coffee, Hand, Star, Volume2, VolumeX, Plus, Minus, DollarSign, FileText, Square, Timer, UserPlus, Coins, Megaphone, Clock, RotateCcw, Keyboard, Layers, CheckCircle2, TrendingUp, BookOpen, ShieldAlert, WifiOff, Bell, Gift, Shuffle, Search, X, Archive } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
@@ -45,6 +46,11 @@ import {
   TDA_2024_QUICK_RULES,
   formatTournamentCurrency,
   getActiveMixedGame,
+  resolveSimultaneousBubbleBusts,
+  evaluateFinalTableStructureAdjustment,
+  estimateTournamentFinishTime,
+  summarizeMysteryBountyVault,
+  PRESET_FLOOR_ANNOUNCEMENTS,
 } from '../../../../src/lib/commander/tournamentAnalytics';
 import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
 
@@ -332,6 +338,18 @@ export default function TDClock() {
   const [penaltyTable, setPenaltyTable] = useState('1');
   const [penaltySeat, setPenaltySeat] = useState('1');
   const [seatPenalties, setSeatPenalties] = useState([]);
+
+  // Wave 3 TD Clock Operations state
+  const [bubbleResolverOpen, setBubbleResolverOpen] = useState(false);
+  const [bubbleMode, setBubbleMode] = useState('starting_stack');
+  const [bubblePayoutSlotsInput, setBubblePayoutSlotsInput] = useState('500, 0');
+  const [bubblePlayers, setBubblePlayers] = useState([
+    { id: 'b1', player_name: 'Seat A', table_number: '1', pre_hand_chips: '25000' },
+    { id: 'b2', player_name: 'Seat B', table_number: '2', pre_hand_chips: '18000' },
+  ]);
+  const [breakRollCall, setBreakRollCall] = useState({});
+  const [mbBusy, setMbBusy] = useState(false);
+  const [presetBusyId, setPresetBusyId] = useState(null);
 
   const filteredTdaRules = useMemo(() => {
     const q = tdaSearch.trim().toLowerCase();
@@ -1427,6 +1445,135 @@ export default function TDClock() {
   const metaVariant = String(runtimeMeta.game_variant || tournament.settings?.game_variant || tournament.variant || 'nlh').toLowerCase();
   const baseMixedGame = runtimeMeta.mixed_game
     || getActiveMixedGame(metaVariant, Math.max(0, (clock.display_level || 1) - 1));
+
+  // Wave 3 derived metrics: Projected Finish, Final Table Rollback / HU Halving, Mystery Bounty Vault, Break Roll-Call, TDA #17 Bubble Resolver
+  const totalChipsInPlay = Number(stats.total_chips_in_play)
+    || Number(stats.total_chips)
+    || ((Number(stats.total_entries) || Number(stats.players_remaining) || 0) * (Number(tournament.starting_chips) || 0));
+
+  const projectedFinish = estimateTournamentFinishTime({
+    totalChipsInPlay,
+    blindStructure,
+    currentLevelIndex: currentLevelIdx,
+    secondsRemainingInLevel: breakSecondsLeft ?? 0,
+    nowMs: syncedNowMs || Date.now(),
+  });
+  const projectedFinishClockLabel = projectedFinish.estimatedFinishIso
+    ? new Date(projectedFinish.estimatedFinishIso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+    : null;
+
+  const ftAdjustment = evaluateFinalTableStructureAdjustment({
+    playersRemaining: Number(stats.players_remaining) || 0,
+    totalChipsInPlay,
+    blindStructure,
+    currentLevelIndex: currentLevelIdx,
+    ftMinAvgBb: tournament.settings?.ft_min_avg_bb ?? 25,
+    headsUpHalveMinutes: tournament.settings?.heads_up_halve_minutes !== false,
+    tableMax: tournament.settings?.table_max ?? 9,
+  });
+
+  const activeTableNumbers = (() => {
+    const fromTables = asArray(floor?.tables)
+      .map((t) => Number(t?.table_number ?? t))
+      .filter((n) => Number.isInteger(n) && n > 0);
+    const merged = [...new Set([...fromTables, ...h4hActiveTables.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0)])];
+    return merged.sort((a, b) => a - b);
+  })();
+
+  const breakReadyCount = activeTableNumbers.filter((tNum) => {
+    const rec = breakRollCall[tNum] || {};
+    return Boolean(rec.dealer_seated && rec.color_up_verified && rec.bags_unbagged);
+  }).length;
+  const allBreakTablesReady = activeTableNumbers.length === 0 || breakReadyCount >= activeTableNumbers.length;
+
+  const toggleBreakCheck = (tableNum, field) => {
+    setBreakRollCall((prev) => ({
+      ...prev,
+      [tableNum]: {
+        dealer_seated: false,
+        color_up_verified: false,
+        bags_unbagged: false,
+        ...(prev[tableNum] || {}),
+        [field]: !prev[tableNum]?.[field],
+      },
+    }));
+  };
+
+  const markAllBreakTablesReady = () => {
+    const next = {};
+    for (const tNum of activeTableNumbers) {
+      next[tNum] = { dealer_seated: true, color_up_verified: true, bags_unbagged: true };
+    }
+    setBreakRollCall(next);
+  };
+
+  const bubbleResolution = resolveSimultaneousBubbleBusts(
+    bubblePlayers.map((p) => ({
+      entry_id: p.id,
+      player_name: p.player_name,
+      table_number: Number(p.table_number) || null,
+      pre_hand_chips: Number(p.pre_hand_chips) || 0,
+    })),
+    {
+      payoutSlots: String(bubblePayoutSlotsInput || '')
+        .split(/[,\s]+/)
+        .map((v) => Number(v))
+        .filter((n) => Number.isFinite(n) && n >= 0),
+      nextPaidPosition: Math.max(1, (Number(stats.players_remaining) || 1) - bubblePlayers.length + 1),
+      tieBreakMode: bubbleMode,
+    }
+  );
+
+  const pool = tournament.settings?.mystery_bounty;
+  const vaultLocked = pool?.vault_locked === true;
+  const mbVault = tournament.tournament_type === 'mystery_bounty' && pool?.enabled
+    ? summarizeMysteryBountyVault(asArray(pool.tiers).map(tier => ({
+        ...tier, total: tier.total_count, drawn: tier.drawn_count,
+      })), pool.draws, mysteryGate({
+        ...tournament, current_level:currentLevelIdx, players_remaining:stats.players_remaining
+      }))
+    : null;
+  const mbActiveState = !vaultLocked && Boolean(mbVault?.isActivated);
+  const handleToggleMysteryActivation = async () => {
+    if (!tournamentId || mbBusy) return;
+    setMbBusy(true);
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/mystery-bounty`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({action: vaultLocked ? 'unlock_vault' : 'lock_vault'}),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success || apiData(json)?.locked !== !vaultLocked) {
+        throw new Error(json?.error?.message || 'Refresh To Confirm Vault Status');
+      }
+      setToast({type:'success',text:vaultLocked ? 'Vault Unlocked' : 'Vault Locked. Pending Draws Are Saved.'});
+    } catch (err) {
+      setToast({type:'error',text:err?.message || 'Refresh To Confirm Vault Status'});
+    } finally {
+      await fetchFloor();
+      setMbBusy(false);
+    }
+  };
+
+  const handleBroadcastPresetAnnouncement = async (preset) => {
+    if (!preset || presetBusyId) return;
+    setPresetBusyId(preset.id);
+    try {
+      await clockAction('broadcast_preset_announcement', {
+        preset_id: preset.id,
+        label: preset.label,
+        message: preset.message,
+        type: preset.type,
+      });
+      if (paEnabled) {
+        announceCustom(preset.message, { force: true, voiceId: announcerVoice });
+      }
+      setToast({ type: 'success', text: `Broadcasted PA Preset: ${preset.label}` });
+    } finally {
+      setPresetBusyId(null);
+    }
+  };
   const activeMixedGame = baseMixedGame && mixedGameStepOffset > 0
     ? getActiveMixedGame(metaVariant, (baseMixedGame.index || 0) + mixedGameStepOffset)
     : baseMixedGame;
@@ -1574,7 +1721,65 @@ export default function TDClock() {
                   </span>
                 </div>
               )}
+              {projectedFinishClockLabel && (
+                <div className="w-full pt-2 mt-1 border-t border-[#1E3A5F] flex items-center gap-2 text-xs text-[#F2F7FF]">
+                  <Clock className="w-3.5 h-3.5 text-[#F2F7FF] flex-shrink-0" />
+                  <span className="font-bold text-[#F2F7FF]">Projected Event Finish:</span>
+                  <span className="font-semibold text-[#F2F7FF]">{projectedFinishClockLabel}</span>
+                  <span className="text-[#A9BDD1]">
+                    (~{Math.floor((projectedFinish.estimatedMinutesRemaining || 0) / 60)}h {(projectedFinish.estimatedMinutesRemaining || 0) % 60}m · Est. L{projectedFinish.projectedEndLevel})
+                  </span>
+                  <span className="ml-auto px-2 py-0.5 rounded bg-[#132240] border border-[#1E3A5F] text-[11px] text-[#A9BDD1]">
+                    {projectedFinish.totalBbNow} Total BB
+                  </span>
+                </div>
+              )}
             </div>
+
+            {/* Final Table Blind Rollback / Heads-Up Level Halving 1-Tap Banner */}
+            {(ftAdjustment.rollbackRecommended || ftAdjustment.headsUpHalvingRecommended) && (
+              <div className="w-full max-w-lg mb-4 p-3.5 rounded-xl bg-[#0D192E] border-2 border-[#1054AE] space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <h3 className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
+                      {ftAdjustment.isHeadsUp ? 'Heads-Up Clock Adjustment Available' : 'Final Table Blind Rollback Recommended'}
+                    </h3>
+                    <p className="text-xs text-[#A9BDD1] mt-0.5">
+                      Current Avg Stack: {ftAdjustment.currentAvgBb} BB
+                      {ftAdjustment.rollbackRecommended && ` · Rollback To Level ${ftAdjustment.recommendedLevelNumber} Restores ${ftAdjustment.projectedAvgBb} BB Avg`}
+                      {ftAdjustment.headsUpHalvingRecommended && ` · Halve Level To ${ftAdjustment.headsUpRecommendedMinutes}m For Heads-Up`}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {ftAdjustment.rollbackRecommended && (
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
+                      disabled={!!actionLoading}
+                      onClick={() => clockAction('apply_ft_rollback', {
+                        target_level_index: ftAdjustment.recommendedLevelIndex,
+                        recommended_level_number: ftAdjustment.recommendedLevelNumber,
+                      })}
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" /> Apply FT Rollback (L{ftAdjustment.recommendedLevelNumber})
+                    </SatinButton>
+                  )}
+                  {ftAdjustment.headsUpHalvingRecommended && (
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
+                      disabled={!!actionLoading}
+                      onClick={() => clockAction('apply_heads_up_halve', {
+                        duration_minutes: ftAdjustment.headsUpRecommendedMinutes,
+                      })}
+                    >
+                      <Timer className="w-3.5 h-3.5" /> Halve Level To {ftAdjustment.headsUpRecommendedMinutes}m (HU)
+                    </SatinButton>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Active Mixed-Game Rotation Switcher (H.O.R.S.E. / Mixed NLH-PLO) */}
             {activeMixedGame && (
@@ -1731,6 +1936,65 @@ export default function TDClock() {
                     </div>
                   )}
                 </div>
+
+                {/* Break-End "All Tables Ready" Roll-Call Gate */}
+                {activeTableNumbers.length > 0 && (
+                  <div className="mt-3 p-3 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div>
+                        <p className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
+                          Break-End &ldquo;All Tables Ready&rdquo; Roll-Call Gate
+                        </p>
+                        <p className="text-[11px]" style={{ color: allBreakTablesReady ? '#F2F7FF' : '#A9BDD1' }}>
+                          {breakReadyCount} / {activeTableNumbers.length} Tables Verified Ready To Resume
+                        </p>
+                      </div>
+                      <SatinButton size="sm" variant="secondary" onClick={markAllBreakTablesReady}>
+                        Mark All Ready
+                      </SatinButton>
+                    </div>
+                    <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                      {activeTableNumbers.map((tNum) => {
+                        const rec = breakRollCall[tNum] || {};
+                        const tableReady = Boolean(rec.dealer_seated && rec.color_up_verified && rec.bags_unbagged);
+                        return (
+                          <div
+                            key={tNum}
+                            className="p-2 rounded-lg bg-[#0A1829] border flex items-center justify-between gap-2 flex-wrap"
+                            style={{ borderColor: tableReady ? '#F2F7FF' : '#1E3A5F' }}
+                          >
+                            <span className="text-xs font-bold text-[#F2F7FF]">
+                              Table {tNum} {tableReady ? <CheckCircle2 className="inline w-3.5 h-3.5 align-[-2px]" aria-label="Ready" /> : null}
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              <SatinButton
+                                size="sm"
+                                variant={rec.dealer_seated ? 'primary' : 'secondary'}
+                                onClick={() => toggleBreakCheck(tNum, 'dealer_seated')}
+                              >
+                                Dealer Seated
+                              </SatinButton>
+                              <SatinButton
+                                size="sm"
+                                variant={rec.color_up_verified ? 'primary' : 'secondary'}
+                                onClick={() => toggleBreakCheck(tNum, 'color_up_verified')}
+                              >
+                                Color-Up Verified
+                              </SatinButton>
+                              <SatinButton
+                                size="sm"
+                                variant={rec.bags_unbagged ? 'primary' : 'secondary'}
+                                onClick={() => toggleBreakCheck(tNum, 'bags_unbagged')}
+                              >
+                                Bags Unbagged
+                              </SatinButton>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 <div className="mt-3 flex gap-2">
                   {manualBreak && (
@@ -2087,6 +2351,106 @@ export default function TDClock() {
                     })}
                   </div>
                 )}
+
+                {/* TDA Rule #17 Simultaneous Bubble Bust Resolver */}
+                <div className="pt-2 border-t border-[#1E3A5F] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
+                      TDA Rule #17 Simultaneous Bubble Bust Resolver
+                    </span>
+                    <SatinButton size="sm" variant="secondary" onClick={() => setBubbleResolverOpen((v) => !v)}>
+                      {bubbleResolverOpen ? 'Hide Resolver' : 'Resolve Multi-Table Bust'}
+                    </SatinButton>
+                  </div>
+                  {bubbleResolverOpen && (
+                    <div className="p-3 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <SatinButton
+                          size="sm"
+                          variant={bubbleMode === 'starting_stack' ? 'primary' : 'secondary'}
+                          onClick={() => setBubbleMode('starting_stack')}
+                        >
+                          Rank By Pre-Hand Stack (TDA #17)
+                        </SatinButton>
+                        <SatinButton
+                          size="sm"
+                          variant={bubbleMode === 'split_bubble' ? 'primary' : 'secondary'}
+                          onClick={() => setBubbleMode('split_bubble')}
+                        >
+                          Even Bubble Split
+                        </SatinButton>
+                      </div>
+                      <label className="block space-y-1">
+                        <span className="text-[11px] uppercase text-[#A9BDD1] font-semibold">
+                          Payout Slots For Spanned Positions (Comma-Separated $, e.g. `500, 0`)
+                        </span>
+                        <input
+                          type="text"
+                          value={bubblePayoutSlotsInput}
+                          onChange={(e) => setBubblePayoutSlotsInput(e.target.value)}
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
+                        />
+                      </label>
+                      <div className="space-y-1.5">
+                        {bubblePlayers.map((bp, idx) => (
+                          <div key={bp.id} className="grid grid-cols-12 gap-1.5 items-center">
+                            <input
+                              type="text"
+                              value={bp.player_name}
+                              onChange={(e) => setBubblePlayers((prev) => prev.map((r, i) => (i === idx ? { ...r, player_name: e.target.value } : r)))}
+                              placeholder="Player Name"
+                              className="col-span-5 px-2 py-1.5 rounded bg-[#0A1829] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
+                            />
+                            <input
+                              type="number"
+                              value={bp.table_number}
+                              onChange={(e) => setBubblePlayers((prev) => prev.map((r, i) => (i === idx ? { ...r, table_number: e.target.value } : r)))}
+                              placeholder="Tbl"
+                              className="col-span-2 px-2 py-1.5 rounded bg-[#0A1829] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
+                            />
+                            <input
+                              type="number"
+                              value={bp.pre_hand_chips}
+                              onChange={(e) => setBubblePlayers((prev) => prev.map((r, i) => (i === idx ? { ...r, pre_hand_chips: e.target.value } : r)))}
+                              placeholder="Pre-Hand Chips"
+                              className="col-span-4 px-2 py-1.5 rounded bg-[#0A1829] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
+                            />
+                            <SatinButton
+                              size="sm"
+                              variant="ghost"
+                              aria-label="Remove Bubble Player"
+                              onClick={() => setBubblePlayers((prev) => prev.filter((_, i) => i !== idx))}
+                              className="col-span-1 px-1"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </SatinButton>
+                          </div>
+                        ))}
+                        <SatinButton
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setBubblePlayers((prev) => [...prev, { id: `b${Date.now()}`, player_name: `Seat ${prev.length + 1}`, table_number: String(prev.length + 1), pre_hand_chips: '10000' }])}
+                        >
+                          <Plus className="w-3.5 h-3.5" /> Add Simultaneous Bust
+                        </SatinButton>
+                      </div>
+                      {bubbleResolution.placements.length > 0 && (
+                        <div className="p-2.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F] space-y-1">
+                          {bubbleResolution.placements.map((pl) => (
+                            <div key={pl.entry_id} className="flex items-center justify-between text-xs text-[#F2F7FF]">
+                              <span>
+                                <strong>#{pl.finish_position}</strong> {pl.player_name} (Pre-Hand: {pl.pre_hand_chips.toLocaleString()})
+                              </span>
+                              <span className="font-bold text-[#F2F7FF]">
+                                {formatTournamentCurrency(pl.payout_amount, metaCurrency)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -2309,8 +2673,133 @@ export default function TDClock() {
                     </SatinButton>
                   </div>
                 </div>
+                {/* TD Fleet Table-Tablet Shot Clock Controls (Table Tablets ONLY, Never TVs) */}
+                <div className="mt-3 pt-3 border-t border-[#1E3A5F] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#F2F7FF]">
+                      TD Fleet Controls: Table Tablets Only (Never TVs)
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
+                      disabled={!!actionLoading}
+                      onClick={() => clockAction('fleet_shot_clock_activate', {
+                        seconds: shotClockPreset,
+                        target: 'table_tablets_only',
+                      })}
+                    >
+                      <Timer className="w-3.5 h-3.5" /> Activate Shot Clock On All Tablets
+                    </SatinButton>
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      disabled={!!actionLoading}
+                      onClick={() => clockAction('fleet_time_bank_grant', {
+                        delta_time_banks: 3,
+                        target: 'table_tablets_only',
+                      })}
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Grant +3 Time Banks Room-Wide
+                    </SatinButton>
+                  </div>
+                </div>
               </div>
             )}
+
+            {/* Mystery Bounty Live Vault & Pull Queue Panel */}
+            {mbVault && (
+              <div className="w-full max-w-lg mt-4 p-4 rounded-2xl bg-[#0D192E] border-2 border-[#1E3A5F] space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <Gift className="w-5 h-5 text-[#F2F7FF]" />
+                    <div>
+                      <h3 className="text-sm font-bold text-[#F2F7FF] uppercase tracking-wider">Mystery Bounty Live Vault</h3>
+                      <p className="text-xs" style={{ color: mbActiveState ? '#F2F7FF' : '#A9BDD1' }}>
+                        {vaultLocked ? 'Locked By Tournament Director' : mbVault.activationLabel}
+                      </p>
+                    </div>
+                  </div>
+                  <SatinButton
+                    size="sm"
+                    variant={vaultLocked ? 'primary' : 'danger'}
+                    disabled={mbBusy}
+                    onClick={handleToggleMysteryActivation}
+                  >
+                    {vaultLocked ? 'Unlock Vault' : 'Lock Vault'}
+                  </SatinButton>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="p-2.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F]">
+                    <div className="text-[10px] uppercase text-[#A9BDD1]">Live Pull EV</div>
+                    <div className="text-base font-bold text-[#F2F7FF]">
+                      {formatTournamentCurrency(mbVault.livePullEv, metaCurrency)}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F]">
+                    <div className="text-[10px] uppercase text-[#A9BDD1]">Remaining</div>
+                    <div className="text-base font-bold text-[#F2F7FF]">
+                      {mbVault.totalRemainingEnvelopes} / {mbVault.totalEnvelopes}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F]">
+                    <div className="text-[10px] uppercase text-[#A9BDD1]">Top Envelope</div>
+                    <div className="text-base font-bold text-[#F2F7FF]">
+                      {formatTournamentCurrency(mbVault.topRemainingBounty, metaCurrency)}
+                    </div>
+                  </div>
+                </div>
+                {mbVault.tiers.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {mbVault.tiers.map((t) => (
+                      <span
+                        key={t.index}
+                        className="px-2 py-1 rounded-md text-xs font-semibold border"
+                        style={{
+                          background: '#0A1829',
+                          borderColor: t.remaining > 0 ? '#1054AE' : '#1E3A5F',
+                          color: t.remaining > 0 ? '#F2F7FF' : '#445E77',
+                        }}
+                      >
+                        {t.label}: {t.remaining}/{t.total}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <SatinButton size="sm" onClick={() => router.push(`/commander/td/${tournamentId}`)}>
+                  View Verified Draw Queue
+                </SatinButton>
+              </div>
+            )}
+
+            {/* Preset Tournament Floor PA Announcement Deck */}
+            <div className="w-full max-w-lg mt-4 p-4 rounded-2xl bg-[#0A1829] border border-[#1E3A5F] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Volume2 className="w-4 h-4 text-[#F2F7FF]" />
+                  <h3 className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">Preset Tournament Floor PA Deck</h3>
+                </div>
+                <span className="text-[11px] text-[#A9BDD1]">1-Tap Broadcast + PA</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {PRESET_FLOOR_ANNOUNCEMENTS.map((preset) => (
+                  <SatinButton
+                    key={preset.id}
+                    variant="secondary"
+                    size="sm"
+                    disabled={!!presetBusyId || !!actionLoading}
+                    onClick={() => handleBroadcastPresetAnnouncement(preset)}
+                    className="justify-start text-left"
+                  >
+                    {presetBusyId === preset.id
+                      ? <Loader2 className="w-3.5 h-3.5 animate-spin flex-shrink-0" />
+                      : <Megaphone className="w-3.5 h-3.5 flex-shrink-0" />}
+                    <span className="truncate">{preset.label}</span>
+                  </SatinButton>
+                ))}
+              </div>
+            </div>
 
             {/* ===== FLOOR ANNOUNCEMENTS (single tap: banner + push) ===== */}
             <div className="w-full max-w-lg mt-6">

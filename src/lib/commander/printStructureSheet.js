@@ -423,3 +423,383 @@ export function openPrintableDealSheet(tournament, dealResult, options = {}) {
   const html = buildPrintableDealSheetHtml(tournament, dealResult, options);
   return openPrintPopup(html, 920, 1050);
 }
+
+/**
+ * End-of-Day Master Vault Bag Manifest (CSP-Safe, XSS-Escaped)
+ */
+// Bag rows arrive from the print station form (bag_number / exact_chips) and from bag-and-tag
+// records (seal_number / bag_seal_number / bag_tag, chip_count / bagged_chips / verified_chips).
+function vaultBagNumber(row) {
+  const v = row?.bag_number ?? row?.seal_number ?? row?.bag_seal_number ?? row?.bag_tag ?? '';
+  return String(v ?? '').trim();
+}
+
+function vaultBagChips(row) {
+  const raw = row?.exact_chips ?? row?.verified_chips ?? row?.chip_count ?? row?.bagged_chips ?? row?.current_chips ?? row?.chips ?? 0;
+  return Number(raw) || 0;
+}
+
+export function buildPrintableVaultBagManifestHtml(
+  tournament = {},
+  baggedEntries = [],
+  audit = {},
+  { venueName = 'Club Commander', directorName = '', flightLabel = '', origin = null } = {}
+) {
+  const t = tournament && typeof tournament === 'object' ? tournament : {};
+  const list = Array.isArray(baggedEntries) ? baggedEntries.filter(Boolean) : [];
+  const auditObj = audit && typeof audit === 'object' ? audit : {};
+  const stamp = new Date();
+  const resolvedFlight = flightLabel || t.flight_label || t.settings?.flight_label || (t.current_day ? `Day ${t.current_day}` : 'End Of Day');
+
+  const sortedBags = [...list].sort((a, b) => {
+    const bagA = vaultBagNumber(a);
+    const bagB = vaultBagNumber(b);
+    if (bagA && bagB && bagA !== bagB) return bagA.localeCompare(bagB, undefined, { numeric: true });
+    return vaultBagChips(b) - vaultBagChips(a);
+  });
+
+  const totalBaggedChips = sortedBags.reduce(
+    (sum, row) => sum + Math.max(0, vaultBagChips(row) || 0),
+    0
+  );
+  const expectedChips = Number(
+    auditObj.expectedTotalChips
+    ?? auditObj.expected_chips
+    ?? t.total_chips_in_play
+    ?? totalBaggedChips
+  ) || 0;
+  const variance = auditObj.variance != null ? Number(auditObj.variance) : (totalBaggedChips - expectedChips);
+  const auditStatus = auditObj.status || (variance === 0 ? 'balanced' : 'discrepancy');
+
+  const rowsHtml = sortedBags.length === 0
+    ? '<tr><td colspan="7" style="text-align:center;padding:16px;color:#445E77;">No Bagged Entries Recorded</td></tr>'
+    : sortedBags.map((row, idx) => {
+        const bagNum = vaultBagNumber(row) || String(idx + 1).padStart(3, '0');
+        const playerName = row?.player_name || row?.name || `Player ${idx + 1}`;
+        const rowFlight = row?.flight_label || row?.source_flight || resolvedFlight;
+        const chips = Math.max(0, vaultBagChips(row) || 0);
+        const day2Tbl = row?.day2_table ?? row?.table_number ?? 'TBD';
+        const day2Seat = row?.day2_seat ?? row?.seat_number ?? 'TBD';
+        return `<tr>
+          <td><strong>#${esc(bagNum)}</strong></td>
+          <td><strong>${esc(playerName)}</strong></td>
+          <td>${esc(rowFlight)}</td>
+          <td>T${esc(day2Tbl)} &middot; S${esc(day2Seat)}</td>
+          <td class="num"><strong>${chips.toLocaleString()}</strong></td>
+          <td style="text-align:center;">&#9744; Sealed</td>
+          <td><span class="sig-inline" style="min-width:96px;"></span></td>
+        </tr>`;
+      }).join('');
+
+  const baseOrigin = safeOrigin(origin);
+  const qrUrl = t.id
+    ? `${baseOrigin}/commander/tournaments/${encodeURIComponent(String(t.id))}/public`
+    : `${baseOrigin}/commander/tournaments`;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Vault Bag Manifest - ${esc(t.name || 'Tournament')}</title>
+<style>${SHARED_PRINT_CSS}</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>End-Of-Day Master Vault Bag Manifest</h1>
+      <div class="sub">${esc(venueName)} &middot; ${esc(t.name || 'Tournament')} &middot; ${esc(resolvedFlight)} &middot; ${esc(stamp.toLocaleDateString('en-US'))} ${esc(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</div>
+      <div class="no-print print-hint">Press Cmd/Ctrl + P To Print Master Vault Custody Manifest</div>
+    </div>
+    ${renderQrBlock(qrUrl, 'Scan For Official Day 2 Seat Draw', 72)}
+  </div>
+  <div class="grid">
+    <div class="box"><label>Total Sealed Bags</label><strong>${sortedBags.length.toLocaleString()}</strong></div>
+    <div class="box"><label>Total Bagged Chips</label><strong>${totalBaggedChips.toLocaleString()}</strong></div>
+    <div class="box"><label>Expected In Play</label><strong>${expectedChips.toLocaleString()}</strong></div>
+    <div class="box"><label>Chip Audit Variance</label><strong>${variance === 0 ? '0 (Balanced)' : `${variance > 0 ? '+' : ''}${variance.toLocaleString()}`}</strong></div>
+  </div>
+  ${auditStatus !== 'balanced' && variance !== 0 ? `<div class="notice-w2g"><strong>Chip Audit Discrepancy Notice:</strong> Counted bag total differs from expected chips in play by <strong>${variance > 0 ? '+' : ''}${variance.toLocaleString()}</strong> chips. Verify color-up roundings, surrendered multi-flight bags, and dealer bag counts before sealing vault.</div>` : ''}
+  <table>
+    <thead>
+      <tr>
+        <th>Bag #</th>
+        <th>Player Name</th>
+        <th>Flight</th>
+        <th>Day 2 Seat</th>
+        <th class="num">Exact Bagged Chips</th>
+        <th style="text-align:center;">Seal Check</th>
+        <th>Vault Initials</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+  <div class="rules">
+    <div><strong>Vault Chain Of Custody:</strong> All bags above have been verified against player-signed bag tags, sealed in tamper-evident pouches, and transferred to locked tournament vault storage until Day 2 unbagging.</div>
+  </div>
+  <div class="sig-grid">
+    <div>
+      <div class="sig-block"></div>
+      <div class="sig-label">Tournament Director Signature${directorName ? ` (${esc(directorName)})` : ''}</div>
+    </div>
+    <div>
+      <div class="sig-block"></div>
+      <div class="sig-label">Cage / Vault Custodian Signature &amp; Badge #</div>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+export function printVaultBagManifest(tournament, baggedEntries = [], audit = {}, options = {}) {
+  const html = buildPrintableVaultBagManifestHtml(tournament, baggedEntries, audit, options);
+  return openPrintPopup(html, 940, 1080);
+}
+
+/**
+ * Final Table Media & Commentator Bio Sheet (CSP-Safe, XSS-Escaped)
+ */
+export function buildPrintableFinalTableMediaSheetHtml(
+  tournament = {},
+  finalTablePlayers = [],
+  { venueName = 'Club Commander', currentBigBlind = 0, prizePool = 0, origin = null } = {}
+) {
+  const t = tournament && typeof tournament === 'object' ? tournament : {};
+  const currency = t.currency || t.settings?.currency || 'USD';
+  const gv = t.game_variant || t.variant || t.settings?.game_variant || 'nlh';
+  const players = Array.isArray(finalTablePlayers) ? finalTablePlayers.filter(Boolean) : [];
+  const sortedBySeat = [...players].sort((a, b) => (Number(a?.seat_number) || 99) - (Number(b?.seat_number) || 99));
+  const totalChips = sortedBySeat.reduce((s, p) => s + Math.max(0, Number(p?.current_chips ?? p?.chips ?? 0) || 0), 0);
+  const bb = Number(currentBigBlind) || Number(t.current_big_blind) || 0;
+  const pool = Number(prizePool) || Number(t.actual_prizepool) || Number(t.guaranteed_pool) || 0;
+  const stamp = new Date();
+
+  const rowsHtml = sortedBySeat.length === 0
+    ? '<tr><td colspan="7" style="text-align:center;padding:16px;color:#445E77;">No Final Table Players Assigned Yet</td></tr>'
+    : sortedBySeat.map((p, idx) => {
+        const seatNum = p?.seat_number ?? (idx + 1);
+        const name = p?.player_name || p?.name || `Seat ${seatNum}`;
+        const chips = Math.max(0, Number(p?.current_chips ?? p?.chips ?? 0) || 0);
+        const bbVal = bb > 0 && chips > 0 ? (Math.round((chips / bb) * 10) / 10).toFixed(1) : '--';
+        const pct = totalChips > 0 && chips > 0 ? `${((chips / totalChips) * 100).toFixed(1)}%` : '--';
+        const hometown = p?.hometown || p?.city || p?.metadata?.hometown || '-';
+        const flight = p?.flight_label || p?.source_flight || p?.metadata?.flight_label || '';
+        const bio = p?.bio || p?.notes || p?.metadata?.bio || p?.notable_results || 'No Media Notes';
+        const bounties = Number(p?.bounties_collected || 0);
+        return `<tr>
+          <td><strong>S${esc(seatNum)}</strong></td>
+          <td><strong>${esc(name)}</strong>${flight ? ` <span class="badge">${esc(flight)}</span>` : ''}</td>
+          <td class="num"><strong>${chips.toLocaleString()}</strong></td>
+          <td class="num">${esc(bbVal)} BB</td>
+          <td class="num">${esc(pct)}</td>
+          <td>${esc(hometown)}${bounties > 0 ? ` &middot; ${bounties} KO` : ''}</td>
+          <td>${esc(bio)}</td>
+        </tr>`;
+      }).join('');
+
+  const baseOrigin = safeOrigin(origin);
+  const qrUrl = t.id
+    ? `${baseOrigin}/commander/tournaments/${encodeURIComponent(String(t.id))}/public`
+    : `${baseOrigin}/commander/tournaments`;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Final Table Media Sheet - ${esc(t.name || 'Tournament')}</title>
+<style>${SHARED_PRINT_CSS}</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>Final Table Media &amp; Commentator Bio Sheet</h1>
+      <div class="sub">${esc(venueName)} &middot; ${esc(t.name || 'Tournament')} &middot; ${esc(getGameVariantLabel(gv))} &middot; ${esc(stamp.toLocaleDateString('en-US'))}</div>
+      <div class="no-print print-hint">Press Cmd/Ctrl + P To Print Booth &amp; Media Reference Sheet</div>
+    </div>
+    ${renderQrBlock(qrUrl, 'Scan For Live Final Table Updates', 72)}
+  </div>
+  <div class="grid">
+    <div class="box"><label>Finalists</label><strong>${sortedBySeat.length} Players</strong></div>
+    <div class="box"><label>Prize Pool</label><strong>${pool > 0 ? esc(formatTournamentCurrency(pool, currency)) : 'TBD'}</strong></div>
+    <div class="box"><label>Total Chips In Play</label><strong>${totalChips.toLocaleString()}</strong></div>
+    <div class="box"><label>Current Big Blind</label><strong>${bb > 0 ? bb.toLocaleString() : 'TBD'}</strong></div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Seat</th>
+        <th>Player</th>
+        <th class="num">Chip Stack</th>
+        <th class="num">Big Blinds</th>
+        <th class="num">Share</th>
+        <th>Hometown / KOs</th>
+        <th>Commentator Bio &amp; Notes</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+  <div class="rules">
+    <div><strong>Broadcast Desk Notes:</strong> Verify seat cards, RFID card-reader alignment, and player pronunciation prior to First Hand Deal. Chip counts reflect official Final Table redraw totals.</div>
+  </div>
+</body>
+</html>`;
+}
+
+export function printFinalTableMediaSheet(tournament, finalTablePlayers = [], options = {}) {
+  const html = buildPrintableFinalTableMediaSheetHtml(tournament, finalTablePlayers, options);
+  return openPrintPopup(html, 960, 1080);
+}
+
+/**
+ * 80mm / Sheet Satellite Seat Award Voucher With Scannable QR Code (CSP-Safe, XSS-Escaped)
+ */
+export function buildPrintableSatelliteVoucherHtml(
+  tournament = {},
+  voucher = {},
+  { venueName = 'Club Commander', origin = null } = {}
+) {
+  const t = tournament && typeof tournament === 'object' ? tournament : {};
+  const v = voucher && typeof voucher === 'object' ? voucher : {};
+  const currency = v.currency || t.currency || t.settings?.currency || 'USD';
+  const playerName = v.player_name || v.winner_name || 'Seat Winner';
+  const targetEvent = v.target_event_name || v.target_event || t.settings?.satellite_target_event || 'Target Championship Event';
+  const seatValue = Math.max(0, Number(v.seat_value ?? v.target_seat_cost ?? v.amount ?? 0) || 0);
+  const oddChipCash = Math.max(0, Number(v.odd_chip_cash ?? v.cash_remainder ?? 0) || 0);
+  const voucherCode = v.voucher_code || v.code || v.id || `SAT-${String(Date.now()).slice(-6)}`;
+  const expiresLabel = v.expires_at
+    ? new Date(v.expires_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+    : (v.expiration_label || 'End Of Series');
+  const finishPlace = v.finish_position ? `#${v.finish_position}` : '';
+  const stamp = v.issued_at ? new Date(v.issued_at) : new Date();
+  const baseOrigin = safeOrigin(origin);
+  const qrPayload = v.qr_payload || `${baseOrigin}/commander/tournaments/${encodeURIComponent(String(t.id || 'satellite'))}/public?voucher=${encodeURIComponent(String(voucherCode))}`;
+  let qrSvg = '';
+  try {
+    qrSvg = generateQrSvg(qrPayload, {
+      size: 132,
+      quietZone: 3,
+      fg: '#0A1829',
+      bg: '#FFFFFF',
+      title: 'Satellite Seat Voucher QR',
+    });
+  } catch {
+    qrSvg = '';
+  }
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Satellite Seat Voucher - ${esc(playerName)}</title>
+<style>
+  @page { margin: 0; size: 80mm auto; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Inter', Arial, sans-serif; background: #FFFFFF; color: #0A1829; font-size: 12px; -webkit-print-color-adjust: exact; }
+  .slip { width: 74mm; margin: 0 auto; padding: 5mm 4mm 7mm; }
+  .venue { text-align: center; font-size: 16px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.06em; }
+  .banner { text-align: center; font-size: 13px; font-weight: 900; text-transform: uppercase; margin: 2.5mm 0; padding: 1.5mm 0; border-top: 2px solid #0A1829; border-bottom: 2px solid #0A1829; }
+  .player { text-align: center; font-size: 18px; font-weight: 900; text-transform: uppercase; margin: 2mm 0; word-break: break-word; }
+  .target-box { border: 2px solid #0A1829; border-radius: 4px; padding: 2.5mm; text-align: center; margin: 2.5mm 0; background: #F2F7FF; }
+  .target-lbl { font-size: 9px; font-weight: 800; text-transform: uppercase; color: #445E77; letter-spacing: 0.06em; }
+  .target-val { font-size: 14px; font-weight: 900; color: #0A1829; margin-top: 1mm; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; margin: 1.5mm 0; gap: 2mm; }
+  .divider { border-top: 1px dashed #445E77; margin: 2.5mm 0; }
+  .qr-wrap { text-align: center; margin: 3mm 0; }
+  .qr-wrap svg { width: 34mm; height: 34mm; display: inline-block; }
+  .code { text-align: center; font-family: monospace; font-size: 13px; font-weight: 900; letter-spacing: 0.08em; }
+  .sig-lbl { font-size: 10px; font-weight: 800; text-transform: uppercase; margin-top: 4mm; color: #445E77; }
+  .sig-line { border-bottom: 1.5px solid #0A1829; height: 7mm; }
+  .foot { text-align: center; font-size: 10px; color: #445E77; margin-top: 2.5mm; line-height: 1.35; }
+</style>
+</head>
+<body>
+  <div class="slip">
+    <div class="venue">${esc(venueName)}</div>
+    <div class="banner">Satellite Seat Award Voucher</div>
+    <div style="text-align:center;font-weight:700;font-size:11px;">${esc(t.name || 'Satellite Qualifier')}${finishPlace ? ` &middot; ${esc(finishPlace)}` : ''}</div>
+    <div class="player">${esc(playerName)}</div>
+    <div class="target-box">
+      <div class="target-lbl">Awarded Target Seat</div>
+      <div class="target-val">${esc(targetEvent)}</div>
+      ${seatValue > 0 ? `<div style="font-size:13px;font-weight:900;margin-top:1mm;">Seat Value: ${esc(formatTournamentCurrency(seatValue, currency))}</div>` : ''}
+    </div>
+    ${oddChipCash > 0 ? `<div class="row"><span>Odd-Chip Cash Remainder:</span><strong>${esc(formatTournamentCurrency(oddChipCash, currency))}</strong></div>` : ''}
+    <div class="row"><span>Voucher Code:</span><strong>${esc(voucherCode)}</strong></div>
+    <div class="row"><span>Valid Through:</span><strong>${esc(expiresLabel)}</strong></div>
+    <div class="row"><span>Issued:</span><span>${esc(stamp.toLocaleDateString('en-US'))} ${esc(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</span></div>
+    ${qrSvg ? `<div class="qr-wrap">${qrSvg}</div>` : ''}
+    <div class="code">${esc(voucherCode)}</div>
+    <div class="divider"></div>
+    <div class="sig-lbl">Winner Signature</div>
+    <div class="sig-line"></div>
+    <div class="sig-lbl">Tournament Director / Cage Authorization</div>
+    <div class="sig-line"></div>
+    <div class="foot">Present Voucher And Photo ID At Tournament Cage To Claim Seat.</div>
+    <div class="foot">Non-Transferable Unless Approved By House Rules &middot; Smarter.Poker</div>
+  </div>
+</body>
+</html>`;
+}
+
+export function printSatelliteVoucher(tournament, voucher = {}, options = {}) {
+  const html = buildPrintableSatelliteVoucherHtml(tournament, voucher, options);
+  return openPrintPopup(html, 460, 820);
+}
+
+/**
+ * Branded 1200x630 Pure-SVG Winner Social Graphic Card (Zero External Image Fetches, XSS-Escaped)
+ */
+export function buildWinnerSocialCardSvg(
+  tournament = {},
+  winner = {},
+  { venueName = 'Club Commander', dateLabel = '' } = {}
+) {
+  const t = tournament && typeof tournament === 'object' ? tournament : {};
+  const w = winner && typeof winner === 'object' ? winner : {};
+  const currency = w.currency || t.currency || t.settings?.currency || 'USD';
+  const eventName = String(t.name || 'Championship Poker Event').slice(0, 56);
+  const winnerName = String(w.player_name || w.name || 'Tournament Champion').slice(0, 38);
+  const payout = Math.max(0, Number(w.payout_amount ?? w.payout ?? w.amount ?? 0) || 0);
+  const entriesCount = Math.max(0, Number(t.current_entries ?? t.total_entries ?? w.total_entries ?? 0) || 0);
+  const prizePool = Math.max(0, Number(t.actual_prizepool ?? t.prize_pool ?? t.guaranteed_pool ?? 0) || 0);
+  const gv = t.game_variant || t.variant || t.settings?.game_variant || 'nlh';
+  const variantLabel = getGameVariantLabel(gv);
+  const resolvedDate = dateLabel || new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+  const payoutText = payout > 0 ? formatTournamentCurrency(payout, currency) : 'Champion';
+  const prizePoolText = prizePool > 0 ? formatTournamentCurrency(prizePool, currency) : '--';
+  const entriesText = entriesCount > 0 ? `${entriesCount.toLocaleString()} Entries` : 'Official Event';
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="${esc(`${winnerName} - ${eventName} Champion`)}">
+  <defs>
+    <linearGradient id="cmdBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0A1829" />
+      <stop offset="55%" stop-color="#0D192E" />
+      <stop offset="100%" stop-color="#132240" />
+    </linearGradient>
+    <linearGradient id="cmdAccent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1054AE" />
+      <stop offset="100%" stop-color="#1E3A5F" />
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#cmdBg)" />
+  <rect x="28" y="28" width="1144" height="574" rx="24" fill="none" stroke="#1E3A5F" stroke-width="3" />
+  <rect x="28" y="28" width="1144" height="10" rx="5" fill="url(#cmdAccent)" />
+  <rect x="64" y="68" width="248" height="40" rx="20" fill="#1054AE" />
+  <text x="188" y="94" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif" font-size="16" font-weight="800" letter-spacing="2.4" fill="#F2F7FF">OFFICIAL CHAMPION</text>
+  <text x="1136" y="94" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif" font-size="20" font-weight="700" fill="#A9BDD1">${esc(venueName)} &#183; ${esc(resolvedDate)}</text>
+  <text x="64" y="176" font-family="-apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif" font-size="34" font-weight="700" fill="#A9BDD1">${esc(eventName)}</text>
+  <text x="64" y="274" font-family="-apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif" font-size="72" font-weight="900" fill="#F2F7FF">${esc(winnerName)}</text>
+  <text x="64" y="346" font-family="-apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif" font-size="52" font-weight="900" fill="#F2F7FF">${esc(payoutText)}</text>
+  <rect x="64" y="406" width="336" height="104" rx="16" fill="#0A1829" stroke="#445E77" stroke-width="2" />
+  <text x="92" y="444" font-family="-apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif" font-size="14" font-weight="700" letter-spacing="1.6" fill="#A9BDD1">TOTAL ENTRIES</text>
+  <text x="92" y="486" font-family="-apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif" font-size="30" font-weight="800" fill="#F2F7FF">${esc(entriesText)}</text>
+  <rect x="432" y="406" width="336" height="104" rx="16" fill="#0A1829" stroke="#445E77" stroke-width="2" />
+  <text x="460" y="444" font-family="-apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif" font-size="14" font-weight="700" letter-spacing="1.6" fill="#A9BDD1">PRIZE POOL</text>
+  <text x="460" y="486" font-family="-apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif" font-size="30" font-weight="800" fill="#F2F7FF">${esc(prizePoolText)}</text>
+  <rect x="800" y="406" width="336" height="104" rx="16" fill="#0A1829" stroke="#445E77" stroke-width="2" />
+  <text x="828" y="444" font-family="-apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif" font-size="14" font-weight="700" letter-spacing="1.6" fill="#A9BDD1">GAME FORMAT</text>
+  <text x="828" y="486" font-family="-apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif" font-size="28" font-weight="800" fill="#F2F7FF">${esc(variantLabel)}</text>
+  <line x1="64" y1="544" x2="1136" y2="544" stroke="#1E3A5F" stroke-width="2" />
+  <text x="64" y="578" font-family="-apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif" font-size="17" font-weight="700" fill="#A9BDD1">Official Verified Result</text>
+  <text x="1136" y="578" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, Inter, Arial, sans-serif" font-size="17" font-weight="800" fill="#F2F7FF">Powered By Smarter.Poker &#183; Club Commander</text>
+</svg>`;
+}

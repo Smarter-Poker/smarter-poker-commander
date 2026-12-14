@@ -108,7 +108,7 @@ async function registrationReport(req, res, tournamentId, staff) {
         const BASE_ENTRY_COLUMNS = `
         id, player_id, player_name, status, table_number, seat_number,
         registration_method, payment_method, cashier_staff_id,
-        rebuy_count, addon_taken, payout_amount, finish_position,
+        rebuy_count, addon_taken, payout_amount, payout_status, paid_at, finish_position,
         registered_at, eliminated_at, current_chips,
         bounties_collected, metadata,
         profiles (id, display_name, avatar_url)`;

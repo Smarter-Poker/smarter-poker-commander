@@ -11,7 +11,7 @@
  *
  * Auth: STAFF (venue-scoped, cashier/director money roles).
  */
-import { tournamentCageGross } from '../../../../src/lib/commander/tournamentCageRows';
+import { tournamentCageGross, tournamentJournalPool } from '../../../../src/lib/commander/tournamentCageRows';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -29,7 +29,10 @@ import {
   effectivePrizePool,
 } from './payout';
 import { entryTotalInvested } from '../../../../src/lib/commander/taxEvents';
-import { simulateTournamentRun } from '../../../../src/lib/commander/tournamentAnalytics';
+import {
+  simulateTournamentRun,
+  buildAccountingGlJournalCsv,
+} from '../../../../src/lib/commander/tournamentAnalytics';
 
 let _supabase = null;
 function getSupabase() {
@@ -227,11 +230,101 @@ export default async function handler(req, res) {
 
     const hendonMobCsv = buildCloseoutHendonCsv(tournament, liveEntries);
 
+    // Wave 3: QuickBooks / Xero balanced Accounting GL Journal CSV
+    const accountingGl = buildAccountingGlJournalCsv(
+      {
+        id: tournament.id,
+        name: tournament.name || 'Tournament',
+        completed_at: tournament.ended_at || tournament.scheduled_start,
+        scheduled_start: tournament.scheduled_start,
+        prize_pool: netPrizePool,
+      },
+      {
+        prize_pool_collected: tournamentJournalPool(tournament, collectedPool, bountyPool),
+        house_fees_collected: fees,
+        dealer_bonus_toke_pool: dealerBonusTokePool,
+        overlay_amount: overlay,
+      }
+    );
+
+    // Wave 3: Final Table Media Packet (active/final-9 player stacks, BB counts, % of chips, flight origin, bounties)
+    const curLevelIdx = Math.max(0, Math.min(Math.max(0, blindStructure.length - 1), Number(tournament.current_level) || 0));
+    const currentLevelRow = blindStructure[curLevelIdx] || null;
+    const lastPlayLevel = [...blindStructure].reverse().find((r) => r && !r.is_break && Number(r.big_blind) > 0) || null;
+    const currentBb = Math.max(0, Number(currentLevelRow?.big_blind || lastPlayLevel?.big_blind || 0));
+
+    const activeChipHolders = liveEntries
+      .filter((e) => ['seated', 'active', 'bagged'].includes(String(e.status || '').toLowerCase()) && Number(e.current_chips) > 0)
+      .sort((a, b) => (Number(b.current_chips) || 0) - (Number(a.current_chips) || 0));
+
+    const mediaCandidates = activeChipHolders.length > 0
+      ? activeChipHolders.slice(0, 9)
+      : liveEntries
+          .filter((e) => Number(e.finish_position) > 0)
+          .sort((a, b) => Number(a.finish_position) - Number(b.finish_position))
+          .slice(0, 9);
+
+    const mediaTotalChips = activeChipHolders.length > 0
+      ? activeChipHolders.reduce((sum, e) => sum + Math.max(0, Number(e.current_chips) || 0), 0)
+      : Math.max(0, Number(tournament.total_chips_in_play) || 0);
+
+    const finalTableMediaPacket = {
+      tournament_name: tournament.name || 'Tournament',
+      current_big_blind: currentBb,
+      total_chips: mediaTotalChips,
+      player_count: mediaCandidates.length,
+      players: mediaCandidates.map((e) => {
+        const chips = Math.max(0, Math.round(Number(e.current_chips) || 0));
+        const flightOrigin = e?.metadata?.flight_label
+          || (Array.isArray(e?.metadata?.source_flight_names) && e.metadata.source_flight_names.length > 0
+            ? e.metadata.source_flight_names.join(', ')
+            : null)
+          || tournament.flight_label
+          || null;
+        return {
+          entry_id: e.id,
+          player_id: e.player_id || null,
+          player_name: nameOf(e),
+          table_number: e.table_number ?? null,
+          seat_number: e.seat_number ?? null,
+          finish_position: Number(e.finish_position) || null,
+          current_chips: chips,
+          big_blinds: currentBb > 0 ? Math.round((chips / currentBb) * 10) / 10 : 0,
+          chip_percentage: mediaTotalChips > 0 ? Math.round((chips / mediaTotalChips) * 1000) / 10 : 0,
+          flight_origin: flightOrigin,
+          bounties_collected: Number(e.bounties_collected) || 0,
+          bounty_winnings: money(e.bounty_winnings),
+          payout_amount: money(e.payout_amount),
+        };
+      }),
+    };
+
+    // Wave 3: Vault Bag Manifest (bagged entries with seal #, chip count, flight origin, verified status)
+    const vaultBagManifest = safeEntries
+      .filter((e) => e && e.status !== 'cancelled' && (
+        String(e.status || '').toLowerCase() === 'bagged'
+        || Boolean(e?.metadata?.bag_seal_number || e?.metadata?.seal_number || e?.metadata?.bagged_at)
+      ))
+      .map((e) => ({
+        entry_id: e.id,
+        player_id: e.player_id || null,
+        player_name: nameOf(e),
+        seal_number: e?.metadata?.bag_seal_number || e?.metadata?.seal_number || null,
+        chip_count: Math.max(0, Math.round(Number(e.current_chips ?? e?.metadata?.bagged_chips ?? 0) || 0)),
+        flight_origin: e?.metadata?.flight_label || tournament.flight_label || null,
+        verified: Boolean(e?.metadata?.bag_verified || e?.metadata?.verified_by || e?.metadata?.verified_at),
+        bagged_at: e?.metadata?.bagged_at || null,
+      }))
+      .sort((a, b) => b.chip_count - a.chip_count);
+
     return res.status(200).json({
       success: true,
       data: {
         tournament_id: tournament.id,
         hendon_mob_csv: hendonMobCsv,
+        accounting_gl: accountingGl,
+        final_table_media_packet: finalTableMediaPacket,
+        vault_bag_manifest: vaultBagManifest,
         financial_summary: {
           total_entries: totalEntries,
           rebuys: totalRebuys,

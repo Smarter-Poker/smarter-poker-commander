@@ -21,6 +21,22 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, extractErrorMessage, readJson } from '../../../lib/commander/apiShape';
 import { openPrintReport } from '../../../lib/commander/reportExport';
 import { getStaffData } from '../../../lib/commander/clientAuth';
+import { reconcileMultiFlightBags } from '../../../lib/commander/tournamentOperationsWave3';
+
+// Group bags exactly like the server merge (merge-flights.js playerMatchKey): player
+// account, then member ID, then name + phone. Name alone never joins two people.
+function withServerMatchKey(entry) {
+  const pid = entry?.player_id ? String(entry.player_id).trim() : '';
+  let key;
+  if (pid) key = `pid:${pid}`;
+  else if (entry?.metadata?.member_id) key = `member:${entry.metadata.member_id}`;
+  else {
+    const name = String(entry?.player_name || '').trim().toLowerCase();
+    const phone = String(entry?.player_phone || '').replace(/\D+/g, '');
+    key = `name:${name}|phone:${phone}`;
+  }
+  return { ...entry, player_id: key };
+}
 
 function resolveVenueContext(propVenueId) {
   let staff = {};
@@ -236,7 +252,10 @@ export default function FlightMergeModal({
 
   // ── Tab 1: Day 2 Flight Merge & Redraw ──
   const [selectedFlightIds, setSelectedFlightIds] = useState([]);
-  const [mergeMode, setMergeMode] = useState('best_stack'); // 'best_stack' | 'cumulative'
+  const [mergeMode, setMergeMode] = useState('best_stack_forward'); // 'best_stack_forward' | 'cumulative'
+  const [doubleBagBonus, setDoubleBagBonus] = useState('0');
+  const [flightEntriesPreview, setFlightEntriesPreview] = useState([]);
+  const [loadingBagPreview, setLoadingBagPreview] = useState(false);
   const [seatsPerTable, setSeatsPerTable] = useState(9);
   const [tableNumbersInput, setTableNumbersInput] = useState('');
   const [merging, setMerging] = useState(false);
@@ -372,6 +391,58 @@ export default function FlightMergeModal({
     };
   }, [isOpen, tournamentId, loadData]);
 
+  // Load survivor bags from selected flights for live Best-Stack-Forward reconciliation preview
+  useEffect(() => {
+    if (!isOpen || selectedFlightIds.length === 0) {
+      setFlightEntriesPreview([]);
+      return;
+    }
+    const controller = new AbortController();
+    setLoadingBagPreview(true);
+    (async () => {
+      try {
+        const flightMap = new Map(venueTournaments.map((f) => [String(f.id), f]));
+        const responses = await Promise.all(
+          selectedFlightIds.map((fid) =>
+            commanderFetch(`/api/commander/tournaments/${fid}/entries`, { signal: controller.signal })
+              .then((r) => readJson(r).then((j) => ({ fid, ok: r.ok, json: j })))
+              .catch(() => ({ fid, ok: false, json: null }))
+          )
+        );
+        if (controller.signal.aborted) return;
+        const bags = [];
+        for (const item of responses) {
+          if (!item.ok || !item.json?.success) continue;
+          const d = apiData(item.json);
+          const rows = asArray(d.entries || d);
+          const meta = flightMap.get(String(item.fid));
+          const flightName = meta?.flight_label || meta?.name || `Flight ${String(item.fid).slice(0, 6)}`;
+          for (const e of rows) {
+            const st = String(e?.status || '').toLowerCase();
+            if (['bagged', 'active', 'seated', 'advanced'].includes(st) && Number(e?.current_chips ?? e?.chips ?? 0) > 0) {
+              bags.push({ ...e, flight_label: e.flight_label || flightName });
+            }
+          }
+        }
+        setFlightEntriesPreview(bags);
+      } catch {
+        if (!controller.signal.aborted) setFlightEntriesPreview([]);
+      } finally {
+        if (!controller.signal.aborted) setLoadingBagPreview(false);
+      }
+    })();
+    return () => controller.abort();
+  }, [isOpen, selectedFlightIds, venueTournaments]);
+
+  const bagReconciliation = useMemo(
+    () =>
+      reconcileMultiFlightBags(flightEntriesPreview.map(withServerMatchKey), {
+        mode: mergeMode === 'cumulative' ? 'cumulative' : 'best_stack_forward',
+        doubleBagBonus: Number(doubleBagBonus) || 0,
+      }),
+    [flightEntriesPreview, mergeMode, doubleBagBonus]
+  );
+
   const toggleFlight = (id) => {
     setSelectedFlightIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
@@ -396,7 +467,8 @@ export default function FlightMergeModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           source_tournament_ids: selectedFlightIds,
-          mode: mergeMode,
+          mode: mergeMode === 'cumulative' ? 'cumulative' : 'best_stack_forward',
+          double_bag_bonus: Math.max(0, Number(doubleBagBonus) || 0),
           seats_per_table: Number(seatsPerTable) || 9,
           table_numbers: parsedTables,
         }),
@@ -877,9 +949,9 @@ export default function FlightMergeModal({
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => setMergeMode('best_stack')}
+                    onClick={() => setMergeMode('best_stack_forward')}
                     className={`p-3 rounded-xl border text-left transition-colors ${
-                      mergeMode === 'best_stack'
+                      mergeMode !== 'cumulative'
                         ? 'bg-[#0C55C0]/25 border-[#1054AE] text-[#F2F7FF]'
                         : 'bg-[#040D18] border-[#2A4560] text-[#BDD0E2]'
                     }`}
@@ -904,6 +976,86 @@ export default function FlightMergeModal({
                     </p>
                   </button>
                 </div>
+              </div>
+
+              {/* Best-Stack-Forward Multi-Bag Detection & Double-Bag Bonus */}
+              <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
+                      Best-Stack-Forward Multi-Bag Detection
+                    </p>
+                    <p className="text-[11px] text-[#A9BDD1]">
+                      {loadingBagPreview
+                        ? 'Scanning Selected Flight Bags...'
+                        : `${bagReconciliation.totalInputBags} Bags Scanned · ${bagReconciliation.advancingCount} Advancing · ${bagReconciliation.multiBagPlayers.length} Multi-Bag Player${bagReconciliation.multiBagPlayers.length === 1 ? '' : 's'}`}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label htmlFor="double-bag-bonus-input" className="text-[11px] font-semibold uppercase text-[#A9BDD1]">
+                      Double-Bag Bonus ($)
+                    </label>
+                    <input
+                      id="double-bag-bonus-input"
+                      type="number"
+                      min="0"
+                      value={doubleBagBonus}
+                      onChange={(e) => setDoubleBagBonus(e.target.value)}
+                      className="w-24 px-2 py-1.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F] text-xs text-[#F2F7FF] text-right"
+                    />
+                  </div>
+                </div>
+
+                {bagReconciliation.totalInputBags > 0 && (
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="p-2 rounded-lg bg-[#0A1829] border border-[#1E3A5F]">
+                      <div className="text-[10px] uppercase text-[#A9BDD1]">Advancing Chips</div>
+                      <div className="text-xs font-bold text-[#F2F7FF]">{bagReconciliation.totalChipsAdvancing.toLocaleString()}</div>
+                    </div>
+                    <div className="p-2 rounded-lg bg-[#0A1829] border border-[#1E3A5F]">
+                      <div className="text-[10px] uppercase text-[#A9BDD1]">Surrendered Chips</div>
+                      <div className="text-xs font-bold" style={{ color: bagReconciliation.totalChipsRemovedFromSurrender > 0 ? '#EF4444' : '#A9BDD1' }}>
+                        {bagReconciliation.totalChipsRemovedFromSurrender.toLocaleString()} ({bagReconciliation.surrenderedCount})
+                      </div>
+                    </div>
+                    <div className="p-2 rounded-lg bg-[#0A1829] border border-[#1E3A5F]">
+                      <div className="text-[10px] uppercase text-[#A9BDD1]">Bonus Payouts</div>
+                      <div className="text-xs font-bold text-[#F2F7FF]">
+                        {formatMoney(bagReconciliation.totalDoubleBagBonuses)}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {bagReconciliation.multiBagPlayers.length > 0 && (
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                    {bagReconciliation.multiBagPlayers.map((mp) => (
+                      <div
+                        key={mp.identity_key}
+                        className="p-2 rounded-lg bg-[#0A1829] border border-[#1054AE] flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-bold text-[#F2F7FF]">{mp.player_name}</span>
+                          <span className="ml-2 px-1.5 py-0.5 rounded bg-[#1054AE] text-[10px] font-bold text-[#F2F7FF]">
+                            {mp.bag_count} Bags
+                          </span>
+                          <div className="text-[11px] text-[#A9BDD1] mt-0.5">
+                            Kept: <strong className="text-[#F2F7FF]">{mp.kept_chips.toLocaleString()}</strong>
+                            {mp.kept_flight ? ` (${mp.kept_flight})` : ''}
+                            {mp.surrendered_chips > 0 && (
+                              <> · Surrendered: <strong className="text-[#EF4444]">{mp.surrendered_chips.toLocaleString()}</strong></>
+                            )}
+                          </div>
+                        </div>
+                        {mp.bonus_owed > 0 && (
+                          <span className="px-2 py-0.5 rounded bg-[#132240] border border-[#F2F7FF] text-[#F2F7FF] font-bold flex-shrink-0">
+                            +{formatMoney(mp.bonus_owed)} Bonus
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Table Configuration */}

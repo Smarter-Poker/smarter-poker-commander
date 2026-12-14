@@ -17,7 +17,7 @@ import CommanderLayout from '../../../../src/components/commander/shared/Command
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import ConnectionPill from '../../../../src/components/commander/shared/ConnectionPill';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
-import { Trophy, LayoutGrid, Users, Monitor, Loader2, RefreshCw, X, ArrowRightLeft, AlertTriangle, Printer, UserX, DollarSign, FileText, Shuffle, Coins, Scale, CheckCircle2, Wrench, Star, ListOrdered, GitMerge, Radar, UserPlus } from 'lucide-react';
+import { Trophy, LayoutGrid, Users, Monitor, Loader2, RefreshCw, X, ArrowRightLeft, AlertTriangle, Printer, UserX, DollarSign, FileText, Shuffle, Coins, Scale, CheckCircle2, Wrench, Star, ListOrdered, GitMerge, Radar, UserPlus, Shield, Plus } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { buildThermalReceiptsForJob, printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
@@ -30,6 +30,7 @@ import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../../src/lib/commander/apiShape';
 import { calculateOverlayRadar, pickNextAlternateToSeat } from '../../../../src/lib/commander/tournamentMath';
 import { computeTableBreakingOrder } from '../../../../src/lib/commander/tournamentAnalytics';
+import { buildKeepApartAvoidancePlan } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import { floorOperationKey, finishFloorOperation } from '../../../../src/lib/commander/floorOperationKey';
 import { SatinPanel, SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
@@ -127,6 +128,12 @@ export default function TDTablesMap() {
   const [balanceLoading, setBalanceLoading] = useState(false);
   const [balanceExecuting, setBalanceExecuting] = useState(false);
   const [balanceFailures, setBalanceFailures] = useState([]);
+  // Wave 3: Keep-Apart Anti-Collusion Pair Manager & Final Table Media Sheet
+  const [keepApartOpen, setKeepApartOpen] = useState(false);
+  const [keepApartPlayerA, setKeepApartPlayerA] = useState('');
+  const [keepApartPlayerB, setKeepApartPlayerB] = useState('');
+  const [savingKeepApart, setSavingKeepApart] = useState(false);
+  const [printingMediaSheet, setPrintingMediaSheet] = useState(false);
   // ── Seat Conflict Repair (seat-conflicts GET -> plan sheet -> POST) ──
   const [conflictPlan, setConflictPlan] = useState(null);
   const [conflictLoading, setConflictLoading] = useState(null);
@@ -1074,6 +1081,100 @@ export default function TDTablesMap() {
     ? floor.tournament.settings.break_order.map(Number).filter(Number.isFinite)
     : [];
   const rawRedrawAlert = balanceSuggestion?.redraw_alert || balanceMeta?.redraw_alert || null;
+  // Plain value, not a hook: this runs after the loading/error early returns above.
+  const keepApartGroups = Array.isArray(floor?.tournament?.settings?.keep_apart_groups)
+    ? floor.tournament.settings.keep_apart_groups
+    : [];
+
+  const persistKeepApartGroups = async (nextGroups) => {
+    if (!tournamentId || savingKeepApart) return;
+    setSavingKeepApart(true);
+    try {
+      const existingSettings = (floor?.tournament?.settings && typeof floor.tournament.settings === 'object')
+        ? floor.tournament.settings
+        : {};
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          settings: {
+            ...existingSettings,
+            keep_apart_groups: nextGroups,
+          },
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Failed To Save Keep-Apart Pairs.') });
+      } else {
+        setToast({ type: 'success', text: 'Updated Keep-Apart Seating Pairs.' });
+        fetchFloor();
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Failed To Save Keep-Apart Pairs.' });
+    } finally {
+      setSavingKeepApart(false);
+    }
+  };
+
+  const handleAddKeepApartPair = async (e) => {
+    e.preventDefault();
+    const a = keepApartPlayerA.trim();
+    const b = keepApartPlayerB.trim();
+    if (!a || !b || a.toLowerCase() === b.toLowerCase()) {
+      setToast({ type: 'error', text: 'Enter Two Distinct Player Names Or IDs.' });
+      return;
+    }
+    await persistKeepApartGroups([...keepApartGroups, [a, b]]);
+    setKeepApartPlayerA('');
+    setKeepApartPlayerB('');
+  };
+
+  const handleRemoveKeepApartPair = async (index) => {
+    const next = keepApartGroups.filter((_, i) => i !== index);
+    await persistKeepApartGroups(next);
+  };
+
+  const handlePrintFinalTableMediaSheet = async () => {
+    if (printingMediaSheet) return;
+    setPrintingMediaSheet(true);
+    try {
+      const ftTable = tables.find((t) => Number(t.table_number) === 1) || tables[0] || null;
+      const ftPlayers = asArray(ftTable?.players).length > 0
+        ? asArray(ftTable.players)
+        : tables.flatMap((t) => asArray(t.players)).slice(0, 10);
+      const printMod = await import('../../../../src/lib/commander/printStructureSheet').catch(() => null);
+      if (typeof printMod?.printFinalTableMediaSheet === 'function') {
+        const ok = printMod.printFinalTableMediaSheet(floor?.tournament || {}, ftPlayers, {
+          venueName: getStaffData()?.venue_name || 'Club Commander',
+          stats: floor?.stats || {},
+        });
+        if (!ok) {
+          setToast({ type: 'error', text: 'Popup Blocked. Allow Popups To Print Media Sheet.' });
+        }
+        return;
+      }
+      // Clean fallback print view if printFinalTableMediaSheet is still loading
+      if (typeof window !== 'undefined') {
+        const win = window.open('about:blank', '_blank', 'width=920,height=1050');
+        if (!win) {
+          setToast({ type: 'error', text: 'Popup Blocked. Allow Popups To Print Media Sheet.' });
+          return;
+        }
+        win.opener = null;
+        const rowsHtml = [...ftPlayers]
+          .sort((a, b) => (Number(a.seat_number) || 0) - (Number(b.seat_number) || 0))
+          .map((p) => `<tr><td>Seat ${p.seat_number ?? '-'}</td><td><strong>${String(p.player_name || 'Player').replace(/[<>&"]/g, '')}</strong></td><td style="text-align:right">${Number(p.current_chips || 0).toLocaleString()}</td></tr>`)
+          .join('');
+        win.document.open();
+        win.document.write(`<!doctype html><html><head><meta charset="utf-8"/><title>Final Table Media Sheet</title><style>body{font-family:sans-serif;margin:24px;color:#0A1829}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{border-bottom:1px solid #A9BDD1;padding:8px;text-align:left}th{background:#0A1829;color:#F2F7FF}</style></head><body><h1>${String(floor?.tournament?.name || 'Tournament').replace(/[<>&"]/g, '')}: Final Table Media &amp; Commentator Sheet</h1><table><thead><tr><th>Seat</th><th>Player</th><th style="text-align:right">Chip Stack</th></tr></thead><tbody>${rowsHtml || '<tr><td colspan="3">No Seated Players</td></tr>'}</tbody></table></body></html>`);
+        win.document.close();
+        setTimeout(() => { try { win.print(); } catch { /* noop */ } }, 250);
+      }
+    } finally {
+      setPrintingMediaSheet(false);
+    }
+  };
   const activeRedrawAlert = rawRedrawAlert && (rawRedrawAlert.triggered !== false) ? rawRedrawAlert : null;
   const deterministicBreakQueue = (() => {
     const apiOrder = asArray(
@@ -1373,6 +1474,87 @@ export default function TDTablesMap() {
                 : <><Star className="w-4 h-4 text-[#F2F7FF]" /> Final Table Redraw ({floor?.stats?.players_remaining} Remaining)</>
               }
             </SatinButton>
+          </div>
+        )}
+
+        {/* Wave 3: Quick Keep-Apart Pair Manager + Final Table Media / Commentator Sheet */}
+        <div className="mx-4 mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <SatinButton
+            variant="secondary"
+            onClick={() => setKeepApartOpen((v) => !v)}
+            className="w-full py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2"
+          >
+            <Shield className="w-4 h-4 text-[#F2F7FF]" />
+            Keep-Apart Seating Pairs ({keepApartGroups.length})
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            disabled={printingMediaSheet || tables.length === 0}
+            onClick={handlePrintFinalTableMediaSheet}
+            className="w-full py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+          >
+            {printingMediaSheet
+              ? <><Loader2 className="w-4 h-4 animate-spin" /> Preparing Sheet...</>
+              : <><Printer className="w-4 h-4 text-[#F2F7FF]" /> Print Final Table Media / Commentator Sheet</>}
+          </SatinButton>
+        </div>
+
+        {keepApartOpen && (
+          <div className="mx-4 mt-3 p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Shield className="w-4 h-4 text-[#F2F7FF]" />
+                <span className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
+                  Keep-Apart Anti-Collusion Pair Manager
+                </span>
+              </div>
+              <SatinButton size="sm" variant="ghost" onClick={() => setKeepApartOpen(false)} aria-label="Close Keep-Apart Manager">
+                <X className="w-4 h-4" />
+              </SatinButton>
+            </div>
+            <form onSubmit={handleAddKeepApartPair} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                type="text"
+                value={keepApartPlayerA}
+                onChange={(e) => setKeepApartPlayerA(e.target.value)}
+                placeholder="Player A Name Or ID"
+                className="px-3 py-2 rounded-lg bg-[#0A1829] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
+              />
+              <input
+                type="text"
+                value={keepApartPlayerB}
+                onChange={(e) => setKeepApartPlayerB(e.target.value)}
+                placeholder="Player B Name Or ID"
+                className="px-3 py-2 rounded-lg bg-[#0A1829] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
+              />
+              <SatinButton type="submit" variant="primary" size="sm" disabled={savingKeepApart}>
+                <Plus className="w-3.5 h-3.5" /> {savingKeepApart ? 'Saving...' : 'Add Keep-Apart Pair'}
+              </SatinButton>
+            </form>
+            {keepApartGroups.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                {keepApartGroups.map((group, idx) => {
+                  const members = Array.isArray(group) ? group : asArray(group?.members);
+                  return (
+                    <div key={idx} className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#0A1829] border border-[#1E3A5F] text-xs text-[#F2F7FF]">
+                      <span>{members.join(' ≠ ')}</span>
+                      <SatinButton
+                        size="sm"
+                        variant="ghost"
+                        disabled={savingKeepApart}
+                        onClick={() => handleRemoveKeepApartPair(idx)}
+                        aria-label={`Remove Keep-Apart Pair ${idx + 1}`}
+                        className="p-0.5"
+                      >
+                        <X className="w-3 h-3" />
+                      </SatinButton>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-xs text-[#A9BDD1]">No Keep-Apart Pairs Configured. Add Spouses, Teammates, Or Staked Pairs To Separate Them On Balance Moves.</p>
+            )}
           </div>
         )}
 
@@ -1898,25 +2080,44 @@ export default function TDTablesMap() {
                   <p className="text-xs font-semibold text-[#9FB3C8] uppercase tracking-wider">
                     Proposed Moves ({(balanceSuggestion.moves || []).length})
                   </p>
-                  {(balanceSuggestion.moves || []).map(m => (
-                    <div key={m.entry_id} className="flex items-center gap-2 px-3 py-2.5 bg-[#132240] border border-[#1E3A5F] rounded-xl">
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-[#F2F7FF] truncate">
-                          {m.player_name || 'Player'}
-                        </p>
-                        <p className="text-xs text-[#9FB3C8]">
-                          Table {m.from_table} Seat {m.from_seat ?? '-'} To Table {m.to_table} Seat {m.to_seat}
-                        </p>
+                  {(balanceSuggestion.moves || []).map(m => {
+                    const keepApartPlan = buildKeepApartAvoidancePlan(
+                      m.player_id || m.player_name || '',
+                      tables,
+                      keepApartGroups
+                    );
+                    const justification = m.tda_reason || m.justification || keepApartPlan.tdaReason;
+                    const isKeepApartApplied = Boolean(m.keep_apart_applied || keepApartPlan.avoidedConflicts);
+                    return (
+                      <div key={m.entry_id} className="flex items-center gap-2 px-3 py-2.5 bg-[#132240] border border-[#1E3A5F] rounded-xl">
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium text-[#F2F7FF] truncate">
+                            {m.player_name || 'Player'}
+                          </p>
+                          <p className="text-xs text-[#9FB3C8]">
+                            Table {m.from_table} Seat {m.from_seat ?? '-'} To Table {m.to_table} Seat {m.to_seat}
+                          </p>
+                          <span
+                            className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold"
+                            style={{
+                              background: isKeepApartApplied ? '#1054AE' : '#0A1829',
+                              color: '#F2F7FF',
+                              border: '1px solid #1E3A5F',
+                            }}
+                          >
+                            <Shield className="w-3 h-3" /> {justification}
+                          </span>
+                        </div>
+                        <span className="px-2 py-0.5 rounded bg-[#EF4444]/15 text-[#EF4444] text-xs font-bold font-mono flex-shrink-0">
+                          T{m.from_table}-S{m.from_seat ?? '-'} (-1)
+                        </span>
+                        <ArrowRightLeft className="w-3.5 h-3.5 text-[#F2F7FF] flex-shrink-0" />
+                        <span className="px-2 py-0.5 rounded bg-[#1054AE]/15 text-[#F2F7FF] text-xs font-bold font-mono flex-shrink-0">
+                          T{m.to_table}-S{m.to_seat} (+1)
+                        </span>
                       </div>
-                      <span className="px-2 py-0.5 rounded bg-[#EF4444]/15 text-[#EF4444] text-xs font-bold font-mono flex-shrink-0">
-                        T{m.from_table}-S{m.from_seat ?? '-'} (-1)
-                      </span>
-                      <ArrowRightLeft className="w-3.5 h-3.5 text-[#F2F7FF] flex-shrink-0" />
-                      <span className="px-2 py-0.5 rounded bg-[#1054AE]/15 text-[#F2F7FF] text-xs font-bold font-mono flex-shrink-0">
-                        T{m.to_table}-S{m.to_seat} (+1)
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 {/* Per-move failures returned by balance-execute */}

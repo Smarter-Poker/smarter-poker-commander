@@ -18,6 +18,48 @@ import { collectedPrizePool } from './payout';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readTournamentRows } from '../../../../src/lib/commander/readTournamentRows';
 
+// Preview of how duplicate Day 1 bags will merge. Uses the same player matching
+// (playerMatchKey) and chip rules as the POST merge so the preview never disagrees.
+function summarizeMultiBagMerge(entries, mode, doubleBagBonus) {
+  const groups = new Map();
+  for (const e of entries) {
+    const key = playerMatchKey(e);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(e);
+  }
+  const cumulative = mode === 'cumulative';
+  const bonus = Math.max(0, Math.round(Number(doubleBagBonus) || 0));
+  const players = [];
+  let surrendered = 0;
+  let chipsAdvancing = 0;
+  for (const bags of groups.values()) {
+    const sorted = [...bags].sort((x, y) => (Number(y.current_chips) || 0) - (Number(x.current_chips) || 0));
+    const chips = cumulative
+      ? sorted.reduce((sum, x) => sum + Math.max(0, Number(x.current_chips) || 0), 0)
+      : Math.max(0, Number(sorted[0].current_chips) || 0) + (sorted.length > 1 ? bonus : 0);
+    chipsAdvancing += chips;
+    if (sorted.length > 1) {
+      if (!cumulative) surrendered += sorted.length - 1;
+      players.push({
+        player_name: sorted[0].player_name || 'Player',
+        bags_count: sorted.length,
+        surrendered_bags: cumulative ? 0 : sorted.length - 1,
+        kept_chips: chips,
+        source_flight_names: [...new Set(sorted.map((x) => x.flight_label).filter(Boolean))],
+      });
+    }
+  }
+  return {
+    mode: cumulative ? 'cumulative' : 'best_stack_forward',
+    total_input_bags: entries.length,
+    advancing_count: groups.size,
+    surrendered_count: surrendered,
+    total_chips_advancing: chipsAdvancing,
+    total_double_bag_bonuses: cumulative ? 0 : players.length * bonus,
+    multi_bag_players: players,
+  };
+}
+
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -283,6 +325,37 @@ export default async function handler(req, res) {
           return String(a.scheduled_start || '').localeCompare(String(b.scheduled_start || ''));
         });
 
+      const previewMode = normalizeOnlineMode(
+        req.query?.merge_mode || req.query?.mode || targetTournament.settings?.merge_mode || 'best_stack'
+      );
+      const previewBonus = Number(req.query?.double_bag_bonus ?? targetTournament.settings?.double_bag_bonus ?? 0) || 0;
+      let multiBagSummary = summarizeMultiBagMerge([], previewMode, previewBonus);
+
+      if (candidates.length > 0) {
+        const candidateIds = candidates.map((c) => c.id);
+        const candidateById = new Map(candidates.map((c) => [String(c.id), c]));
+        const { data: previewEntries, error: previewErr } = await readTournamentRows((options) => supabase
+          .from('commander_tournament_entries')
+          .select('id, tournament_id, player_id, player_name, player_phone, status, current_chips, metadata', options)
+          .in('tournament_id', candidateIds)
+          .in('status', LIVE_ENTRY_STATUSES)
+          .gt('current_chips', 0));
+        if (previewErr) {
+          console.warn('[merge-flights] GET multi-bag preview entries read warning:', previewErr.message || previewErr);
+        } else {
+          const enrichedPreview = (Array.isArray(previewEntries) ? previewEntries : [])
+            .filter(isSurvivingEntry)
+            .map((e) => {
+              const flight = candidateById.get(String(e.tournament_id));
+              return {
+                ...e,
+                flight_label: flight?.flight_label || flight?.name || null,
+              };
+            });
+          multiBagSummary = summarizeMultiBagMerge(enrichedPreview, previewMode, previewBonus);
+        }
+      }
+
       return res.status(200).json({
         success: true,
         data: {
@@ -293,6 +366,7 @@ export default async function handler(req, res) {
           },
           flights: candidates,
           candidate_flights: candidates,
+          multi_bag_summary: multiBagSummary,
         },
       });
     }
@@ -315,7 +389,8 @@ export default async function handler(req, res) {
       body.action === 'import_online_flight' ||
       (Array.isArray(body.online_qualifiers) && (!Array.isArray(body.source_tournament_ids) || body.source_tournament_ids.length === 0));
 
-    const modeRaw = body.mode ? String(body.mode).trim() : (isOnlineImport ? 'best_stack_forward' : 'best_stack');
+    const rawRequestedMode = body.merge_mode ?? body.mode;
+    const modeRaw = rawRequestedMode ? String(rawRequestedMode).trim() : (isOnlineImport ? 'best_stack_forward' : 'best_stack');
     if (!VALID_MODES.includes(modeRaw)) {
       return res.status(400).json({
         success: false,
@@ -470,6 +545,13 @@ export default async function handler(req, res) {
       });
     }
 
+    // Optional Double-Bag Bonus (best-stack only, default 0): a player who bagged in more
+    // than one flight keeps their best stack plus a flat bonus set by the room.
+    const doubleBagBonus = Math.max(
+      0,
+      Math.round(Number(body.double_bag_bonus ?? body.doubleBagBonus ?? targetTournament.settings?.double_bag_bonus ?? 0) || 0)
+    );
+
     // 4. Merge duplicate players across flights
     const grouped = new Map();
     for (const entry of survivors) {
@@ -493,7 +575,7 @@ export default async function handler(req, res) {
       const mergedChips =
         mode === 'cumulative'
           ? sortedBags.reduce((sum, b) => sum + Math.max(0, Number(b.current_chips) || 0), 0)
-          : Math.max(0, Number(best.current_chips) || 0);
+          : Math.max(0, Number(best.current_chips) || 0) + (bagCount > 1 ? doubleBagBonus : 0);
 
       const sourceFlightIds = [...new Set(sortedBags.map((b) => b.tournament_id).filter(Boolean))];
       const sourceFlightNames = sourceFlightIds
@@ -516,6 +598,24 @@ export default async function handler(req, res) {
         source_flight_names: sourceFlightNames,
       });
     }
+
+    const multiBagSummary = {
+      mode: mode === 'cumulative' ? 'cumulative' : 'best_stack_forward',
+      total_input_bags: survivors.length,
+      advancing_count: mergedPlayers.length,
+      surrendered_count: mergedPlayers.reduce((sum, mp) => sum + (Number(mp.surrendered_bags) || 0), 0),
+      total_chips_advancing: mergedPlayers.reduce((sum, mp) => sum + (Number(mp.current_chips) || 0), 0),
+      total_double_bag_bonuses: mode === 'cumulative' ? 0 : mergedPlayers.filter((mp) => mp.bags_count > 1).length * doubleBagBonus,
+      multi_bag_players: mergedPlayers
+        .filter((mp) => mp.bags_count > 1)
+        .map((mp) => ({
+          player_name: mp.player_name,
+          bags_count: mp.bags_count,
+          surrendered_bags: mp.surrendered_bags,
+          kept_chips: mp.current_chips,
+          source_flight_names: mp.source_flight_names,
+        })),
+    };
 
     // 5. Idempotency: inspect existing entries in target tournament
     const { data: existingTargetEntries, error: existingErr } = await day2TargetEntries(supabase, tournamentId);
@@ -681,6 +781,7 @@ export default async function handler(req, res) {
         prize_pool: day2Pool,
         tables_claimed: seating.claimed,
         tables_not_claimed: [],
+        multi_bag_summary: multiBagSummary,
       },
     });
   } catch (err) {

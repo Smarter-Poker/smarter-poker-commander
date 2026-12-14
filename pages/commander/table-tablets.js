@@ -15,7 +15,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Monitor, Users, Loader2, Trophy, Timer, Armchair, ScanLine, Maximize2, ChevronDown, ChevronUp, Link2, Activity, Send, MessageSquare, QrCode, Moon, Sun, Battery, BatteryCharging, BatteryLow, Wifi, WifiOff, Camera, CameraOff, Printer } from 'lucide-react';
+import { Loader2, Battery, BatteryCharging, BatteryLow, Wifi, WifiOff, Camera, CameraOff, Printer } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
@@ -30,7 +30,7 @@ import SeatPortrait from '../../src/components/commander/tablets/SeatPortrait';
 import { computeSeatPositions } from '../../src/components/commander/tablets/landscapeSeats';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray, readJson, apiError } from '../../src/lib/commander/apiShape';
-import { playSuccess, playClockWarning } from '../../src/lib/commander/soundEngine';
+import { playSuccess } from '../../src/lib/commander/soundEngine';
 import { floorAttentionRows, floorFeeds } from '../../src/lib/commander/floorAttention';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
@@ -429,9 +429,6 @@ export default function TableTabletsPage() {
     const seatScannerTimeoutRef = useRef(null);
     const handleSeatScanRef = useRef(null);
     const [movingPlayer, setMovingPlayer] = useState(null); // { seat, player_name, tableNumber }
-    // Call Clock (60-second countdown)
-    const [callClockSeconds, setCallClockSeconds] = useState(null);
-    const callClockRef = useRef(null);
     // Shot Clock (tournament per-hand decision timer)
     const [shotClockSeconds, setShotClockSeconds] = useState(null);
     const [shotClockCollapsed, setShotClockCollapsed] = useState(false);
@@ -542,8 +539,6 @@ export default function TableTabletsPage() {
             // Full reset when closing fullscreen
             setCallFloorStatus(null);
             setCallFloorId(null);
-            if (callClockRef.current) { clearInterval(callClockRef.current); callClockRef.current = null; }
-            setCallClockSeconds(null);
             if (shotClockRef.current) { clearInterval(shotClockRef.current); shotClockRef.current = null; }
             setShotClockSeconds(null);
             setShotClockCollapsed(false);
@@ -561,8 +556,6 @@ export default function TableTabletsPage() {
             if (prevTableNumRef.current !== null && prevTableNumRef.current !== currentNum) {
                 setCallFloorStatus(null);
                 setCallFloorId(null);
-                if (callClockRef.current) { clearInterval(callClockRef.current); callClockRef.current = null; }
-                setCallClockSeconds(null);
                 if (shotClockRef.current) { clearInterval(shotClockRef.current); shotClockRef.current = null; }
                 setShotClockSeconds(null);
                 setShotClockCollapsed(false);
@@ -791,6 +784,7 @@ export default function TableTabletsPage() {
                                 member_id: s.member_id,
                                 membership_tier: s.membership_tier,
                                 membership_status: s.membership_status,
+                                membership_expires: s.membership_expires,
                                 time_remaining: s.time_remaining,
                                 time_balance_minutes: s.time_balance_minutes,
                                 is_low: s.is_low,
@@ -2779,7 +2773,7 @@ const headers = { 'Content-Type': 'application/json' };
                                     )}
                                     {isOccupied && seat.taken?.time_balance_minutes > 0 && (
                                         <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), color: '#F2F7FF', fontWeight: 600 }}>
-                                            {Math.floor(seat.taken.time_balance_minutes / 60)}h Balance
+                                            {Math.floor(seat.taken.time_balance_minutes)}m Balance
                                         </div>
                                     )}
                                 </div>
@@ -2869,70 +2863,70 @@ const headers = { 'Content-Type': 'application/json' };
                         status={loading ? 'Loading Tables' : loadError ? 'Tables Unavailable' : `${tables.length} Tables · ${activeTables.length} Active`}
                         style={{ marginBottom: 16 }}
                     >
-                        {canManageFleet && (
-                            <>
-                                <SatinButton
-                                    variant="primary"
-                                    size="md"
-                                    onClick={() => setDirectiveModalTarget('all')}
-                                    style={{ minHeight: 44 }}
-                                >
-                                    <Send size={15} aria-hidden="true" /> Send Directive
-                                    {totalPendingDirectiveAcks > 0 && (
-                                        <span style={{
-                                            marginLeft: 4, padding: '1px 7px', borderRadius: 999,
-                                            background: '#061321', border: '1px solid #1054AE',
-                                            color: '#F2F7FF', fontSize: 11, fontWeight: 800,
-                                        }}>
-                                            {totalPendingDirectiveAcks}
-                                        </span>
-                                    )}
-                                </SatinButton>
-                                <SatinButton
-                                    variant="secondary"
-                                    size="md"
-                                    onClick={() => setShowPairingQrSheet(true)}
-                                    data-testid="open-pairing-qr-sheet-btn"
-                                    style={{ minHeight: 44 }}
-                                >
-                                    <QrCode size={15} aria-hidden="true" /> Pairing QR Sheet
-                                </SatinButton>
-                                <SatinButton
-                                    variant="secondary"
-                                    size="md"
-                                    disabled={Boolean(powerModeBusy)}
-                                    onClick={() => handleFleetPowerMode('dim')}
-                                    data-testid="fleet-dim-idle-btn"
-                                    style={{ minHeight: 44 }}
-                                >
-                                    {powerModeBusy === 'dim'
-                                        ? <Loader2 size={15} aria-hidden="true" style={{ animation: 'spin 1s linear infinite' }} />
-                                        : <Moon size={15} aria-hidden="true" />}
-                                    Dim Idle
-                                </SatinButton>
-                                <SatinButton
-                                    variant="secondary"
-                                    size="md"
-                                    disabled={Boolean(powerModeBusy)}
-                                    onClick={() => handleFleetPowerMode('wake')}
-                                    data-testid="fleet-wake-all-btn"
-                                    style={{ minHeight: 44 }}
-                                >
-                                    {powerModeBusy === 'wake'
-                                        ? <Loader2 size={15} aria-hidden="true" style={{ animation: 'spin 1s linear infinite' }} />
-                                        : <Sun size={15} aria-hidden="true" />}
-                                    Wake All
-                                </SatinButton>
-                            </>
-                        )}
-                        <SatinButton
-                            variant="secondary"
-                            size="md"
-                            onClick={() => setShowReadinessModal(true)}
-                            style={{ minHeight: 44 }}
-                        >
-                            <Activity size={16} aria-hidden="true" /> Test Floor Readiness
-                        </SatinButton>
+                        <nav aria-label="Tablet Management" className="tt-menu">
+                            <SatinButton variant={showAssignPanel ? 'secondary' : 'primary'} size="lg"
+                                pressed={!showAssignPanel} onClick={() => setShowAssignPanel(false)}>Live Tables</SatinButton>
+                            <SatinButton variant={showAssignPanel ? 'primary' : 'secondary'} size="lg"
+                                aria-expanded={showAssignPanel} onClick={() => setShowAssignPanel(!showAssignPanel)}>Tablet Assignment</SatinButton>
+                            {canManageFleet && (
+                                <>
+                                    <SatinButton
+                                        variant="secondary"
+                                        size="md"
+                                        onClick={() => setDirectiveModalTarget('all')}
+                                        style={{ minHeight: 44 }}
+                                    >
+                                        Send Directive
+                                        {totalPendingDirectiveAcks > 0 && (
+                                            <span style={{
+                                                marginLeft: 4, padding: '1px 7px', borderRadius: 999,
+                                                background: '#061321', border: '1px solid #1054AE',
+                                                color: '#F2F7FF', fontSize: 11, fontWeight: 800,
+                                            }}>
+                                                {totalPendingDirectiveAcks}
+                                            </span>
+                                        )}
+                                    </SatinButton>
+                                    <SatinButton
+                                        variant="secondary"
+                                        size="md"
+                                        onClick={() => setShowPairingQrSheet(true)}
+                                        data-testid="open-pairing-qr-sheet-btn"
+                                        style={{ minHeight: 44 }}
+                                    >
+                                        Pairing QR Sheet
+                                    </SatinButton>
+                                    <SatinButton
+                                        variant="secondary"
+                                        size="md"
+                                        disabled={Boolean(powerModeBusy)}
+                                        onClick={() => handleFleetPowerMode('dim')}
+                                        data-testid="fleet-dim-idle-btn"
+                                        style={{ minHeight: 44 }}
+                                    >
+                                        {powerModeBusy === 'dim' ? 'Dimming...' : 'Dim Idle'}
+                                    </SatinButton>
+                                    <SatinButton
+                                        variant="secondary"
+                                        size="md"
+                                        disabled={Boolean(powerModeBusy)}
+                                        onClick={() => handleFleetPowerMode('wake')}
+                                        data-testid="fleet-wake-all-btn"
+                                        style={{ minHeight: 44 }}
+                                    >
+                                        {powerModeBusy === 'wake' ? 'Waking...' : 'Wake All'}
+                                    </SatinButton>
+                                </>
+                            )}
+                            <SatinButton
+                                variant="secondary"
+                                size="md"
+                                onClick={() => setShowReadinessModal(true)}
+                                style={{ minHeight: 44 }}
+                            >
+                                Test Floor Readiness
+                            </SatinButton>
+                        </nav>
                     </PageBar>
 
                     {toast && !fullscreenTable && (
@@ -2980,22 +2974,8 @@ const headers = { 'Content-Type': 'application/json' };
                     )}
 
                     {/* ── Tablet Assignment & Fleet Panel (lazy body via TabletFleetPanels) ── */}
-                    <SatinPanel depth="raised" style={{ marginBottom: 16, overflow: 'hidden' }}>
-                        <button
-                            type="button"
-                            aria-expanded={showAssignPanel}
-                            onClick={() => setShowAssignPanel(!showAssignPanel)}
-                            style={{
-                                width: '100%', minHeight: 48, padding: '12px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                                background: 'transparent', border: 'none', cursor: 'pointer', color: '#F2F7FF' }}
-                        >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                <Link2 size={16} color="#1054AE" aria-hidden="true" />
-                                <span style={{ fontSize: 14, fontWeight: 700 }}>Tablet Assignment</span>
-                            </div>
-                            {showAssignPanel ? <ChevronUp size={16} style={{ color: 'var(--sd-silver, #BDD0E2)' }} aria-hidden="true" /> : <ChevronDown size={16} style={{ color: 'var(--sd-silver, #BDD0E2)' }} aria-hidden="true" />}
-                        </button>
-                        {showAssignPanel && (
+                    {showAssignPanel && (
+                        <SatinPanel depth="raised" style={{ marginBottom: 16, overflow: 'hidden' }}>
                             <TabletFleetPanels
                                 tables={tables}
                                 venueId={venueId}
@@ -3018,8 +2998,8 @@ const headers = { 'Content-Type': 'application/json' };
                                 onOpenDirective={canManageFleet ? openDirectiveForTable : null}
                                 setToast={setToast}
                             />
-                        )}
-                    </SatinPanel>
+                        </SatinPanel>
+                    )}
 
                     {loading ? (
                         <div style={{ padding: '80px 0', textAlign: 'center' }}>
@@ -3027,7 +3007,7 @@ const headers = { 'Content-Type': 'application/json' };
                         </div>
                     ) : tables.length === 0 ? (
                         <SatinPanel depth="raised" style={{ padding: 40, textAlign: 'center' }}>
-                            <Monitor size={48} color="#445E77" style={{ margin: '0 auto 12px' }} />
+
                             <p style={{ color: '#9FB3C8', marginBottom: 16 }}>No Tables Configured</p>
                             <SatinButton
                                 variant="primary"
@@ -3044,7 +3024,7 @@ const headers = { 'Content-Type': 'application/json' };
                             {activeTournamentTables.length > 0 && (
                                 <>
                                     <h2 style={{ fontSize: 15, fontWeight: 700, color: '#F2F7FF', textTransform: 'uppercase', letterSpacing: 1, margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: 8 }}>
-                                        <Trophy size={20} /> Tournament Tables ({activeTournamentTables.length})
+                                        Tournament Tables ({activeTournamentTables.length})
                                     </h2>
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(510px, 100%), 1fr))', gap: 18, marginBottom: 22 }}>
                                         {activeTournamentTables.map(table => {
@@ -3065,7 +3045,6 @@ const headers = { 'Content-Type': 'application/json' };
                                                     <div className={`${tableHeading.heading} ${tableHeading.tablet}`} style={{ padding: '6px 12px' }}>
                                                         <div>
                                                             <div style={{ fontSize: 18, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                                <Trophy size={22} />
                                                                 {table.tournament?.name || 'Tournament'}
                                                             </div>
                                                             <div style={{ fontSize: 14, opacity: 0.9 }}>
@@ -3074,7 +3053,7 @@ const headers = { 'Content-Type': 'application/json' };
                                                         </div>
                                                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
                                                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 16, fontWeight: 700 }}>
-                                                                <Users size={20} /> {seatedCount}/{maxSeats}
+                                                                {seatedCount}/{maxSeats} Seated
                                                             </div>
                                                             <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                                                                 <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#fff', animation: 'pulse 2s infinite' }} />
@@ -3087,7 +3066,7 @@ const headers = { 'Content-Type': 'application/json' };
                                                                     color: '#F2F7FF', fontSize: 10, fontWeight: 800,
                                                                     display: 'inline-flex', alignItems: 'center', gap: 4,
                                                                 }}>
-                                                                    <MessageSquare size={10} aria-hidden="true" /> {pendingDirectivesByTable[tNum]} Pending
+                                                                    {pendingDirectivesByTable[tNum]} Pending
                                                                 </span>
                                                             )}
                                                         </div>
@@ -3109,7 +3088,7 @@ const headers = { 'Content-Type': 'application/json' };
                             {activeCashTables.length > 0 && (
                                 <>
                                     <h2 style={{ fontSize: 14, fontWeight: 700, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: 1, margin: '0 0 12px', display: 'flex', alignItems: 'center', gap: 8 }}>
-                                        <Timer size={14} /> Active Cash Tables ({activeCashTables.length})
+                                        Active Cash Tables ({activeCashTables.length})
                                     </h2>
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(380px, 100%), 1fr))', gap: 18, marginBottom: 24 }}>
                                         {activeCashTables.map(table => {
@@ -3143,7 +3122,7 @@ const headers = { 'Content-Type': 'application/json' };
                                                                     background: '#061321', border: '1px solid #1054AE', color: '#F2F7FF',
                                                                     display: 'inline-flex', alignItems: 'center', gap: 4,
                                                                 }}>
-                                                                    <MessageSquare size={11} aria-hidden="true" /> {pendingDirectivesByTable[tNum]} Pending
+                                                                    {pendingDirectivesByTable[tNum]} Pending
                                                                 </span>
                                                             )}
                                                             <SatinButton
@@ -3153,15 +3132,15 @@ const headers = { 'Content-Type': 'application/json' };
                                                                 style={{ minHeight: 44 }}
                                                                 title="Scan Dealer QR Code"
                                                             >
-                                                                <ScanLine size={12} aria-hidden="true" /> Dealer
+                                                                Dealer
                                                             </SatinButton>
                                                             <span style={{
                                                                 padding: '4px 10px', borderRadius: 20, fontSize: 11, fontWeight: 700,
                                                                 background: 'rgba(255,255,255,0.2)', textTransform: 'uppercase',
                                                                 display: 'flex', alignItems: 'center', gap: 4 }}>
-                                                                <Users size={13} /> {seatedCount}/{maxSeats}
+                                                                {seatedCount}/{maxSeats} Seated
                                                             </span>
-                                                            <Maximize2 size={14} color="rgba(255,255,255,0.7)" />
+
                                                         </div>
                                                     </div>
 
@@ -3179,7 +3158,7 @@ const headers = { 'Content-Type': 'application/json' };
                             {idleTables.length > 0 && (
                                 <>
                                     <h2 style={{ fontSize: 14, fontWeight: 700, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: 1, margin: '0 0 12px', display: 'flex', alignItems: 'center', gap: 8 }}>
-                                        <Armchair size={14} /> Available Tables ({idleTables.length})
+                                        Available Tables ({idleTables.length})
                                     </h2>
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(215px, 100%), 1fr))', gap: 8 }}>
                                         {idleTables.map(table => {
@@ -3205,7 +3184,7 @@ const headers = { 'Content-Type': 'application/json' };
                                                         </span>
                                                     </div>
                                                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#9FB3C8' }}>
-                                                        <Armchair size={12} /> {maxSeats} Seats
+                                                        {maxSeats} Seats
                                                         {table.table_name && table.table_name !== `Table ${tNum}` && (
                                                             <span>- {table.table_name}</span>
                                                         )}
@@ -3285,10 +3264,6 @@ const headers = { 'Content-Type': 'application/json' };
                     lockedTournamentId={lockedTournamentId}
                     setLockedTournamentId={setLockedTournamentId}
                     setShowTournamentClock={setShowTournamentClock}
-                    callClockSeconds={callClockSeconds}
-                    setCallClockSeconds={setCallClockSeconds}
-                    callClockRef={callClockRef}
-                    playClockWarning={playClockWarning}
                     shotClockSeconds={shotClockSeconds}
                     setShotClockSeconds={setShotClockSeconds}
                     shotClockCollapsed={shotClockCollapsed}
@@ -3299,6 +3274,12 @@ const headers = { 'Content-Type': 'application/json' };
                     onPrintMoveSlip={handlePrintMoveSlip}
                     movingPlayer={movingPlayer}
                     setMovingPlayer={setMovingPlayer}
+                    adjustTime={adjustTime}
+                    onStacksSaved={() => {
+                        broadcastChange('tournaments');
+                        broadcastChange('tables');
+                        fetchAll();
+                    }}
                     renderTableVisual={renderTableVisual}
                 />
             )}

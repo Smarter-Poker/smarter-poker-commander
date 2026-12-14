@@ -32,6 +32,7 @@ import {
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { calculateICM, calculateChipChop, formatPrize } from '../../../../src/lib/commander/icm-utils';
 import { calculateIcmDeal } from '../../../../src/lib/commander/tournamentAnalytics';
+import { calculateSatellitePayouts } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import { roundPayoutsToDenomination } from '../../../../src/lib/commander/payoutRounding';
 import CagePayoutsCard from '../../../../src/components/commander/tournaments/CagePayoutsCard';
 import { tournamentCageRows } from '../../../../src/lib/commander/tournamentCageRows';
@@ -553,18 +554,79 @@ export default function TDPayouts() {
                         </div>
                     )}
 
-                    {isSatellite && (
-                        <div className="bg-[#0C55C0]/10 border border-[#1054AE]/30 rounded-xl px-4 py-3 flex items-center gap-3">
-                            <Ticket className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
-                            <div>
-                                <p className="text-sm font-medium text-[#F2F7FF]">Satellite, Paying Seats</p>
-                                <p className="text-xs text-[#BDD0E2]">
-                                    {seatsAwarded.toLocaleString()} Seat{seatsAwarded === 1 ? '' : 's'} At {formatMoney(seatValue)} Each.
-                                    Any Money Left Over Is Paid To The Next Finisher As A Cash Bubble Prize.
+                    {(isSatellite || tournamentInfo?.tournament_type === 'satellite') && (() => {
+                        const targetSeatCostVal = Number(
+                            tournamentInfo?.settings?.satellite_target_seat_cost
+                            ?? tournamentInfo?.settings?.satellite?.seat_value
+                            ?? calcData?.seat_value
+                            ?? seatValue
+                        ) || 0;
+                        const milestoneChipsVal = Number(
+                            tournamentInfo?.settings?.milestone_chips
+                            ?? calcData?.milestone_chips
+                            ?? 0
+                        ) || 0;
+                        const totalChipsPlay = entries.reduce((s, e) => s + (Number(e?.current_chips) || 0), 0);
+                        const satBreakdown = calculateSatellitePayouts({
+                            prizePool,
+                            targetSeatCost: targetSeatCostVal,
+                            milestoneChips: milestoneChipsVal,
+                            totalChipsInPlay: totalChipsPlay,
+                        });
+                        return (
+                            <div className="bg-[#0D192E] border border-[#1054AE] rounded-xl p-4 space-y-3">
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <div className="flex items-center gap-2">
+                                        <Ticket className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
+                                        <p className="text-sm font-bold text-[#F2F7FF]">Satellite Seats + Odd-Chip Remainder Breakdown</p>
+                                    </div>
+                                    <span className="px-2 py-0.5 rounded-md bg-[#1054AE] text-[#F2F7FF] text-xs font-bold">
+                                        Target Seat: {formatMoney(satBreakdown.targetSeatCost || seatValue)}
+                                    </span>
+                                </div>
+                                <div className="grid grid-cols-3 gap-2 text-center">
+                                    <div className="p-2.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F]">
+                                        <p className="text-[11px] uppercase text-[#A9BDD1]">Full Seats</p>
+                                        <p className="text-lg font-bold text-[#F2F7FF]">
+                                            {satBreakdown.valid ? satBreakdown.seatsAwarded : seatsAwarded}
+                                        </p>
+                                    </div>
+                                    <div className="p-2.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F]">
+                                        <p className="text-[11px] uppercase text-[#A9BDD1]">Odd-Chip Cash</p>
+                                        <p className="text-lg font-bold text-[#F2F7FF]">
+                                            {formatMoney(satBreakdown.oddChipRemainder)}
+                                        </p>
+                                    </div>
+                                    <div className="p-2.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F]">
+                                        <p className="text-[11px] uppercase text-[#A9BDD1]">Cash Bubble Spot</p>
+                                        <p className="text-lg font-bold text-[#F2F7FF]">
+                                            {satBreakdown.bubbleSpot ? `#${satBreakdown.bubbleSpot}` : 'Exact'}
+                                        </p>
+                                    </div>
+                                </div>
+                                {satBreakdown.valid && satBreakdown.payouts.length > 0 && (
+                                    <div className="space-y-1 max-h-40 overflow-y-auto pr-1">
+                                        {satBreakdown.payouts.map((row) => (
+                                            <div key={row.position} className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F] text-xs">
+                                                <span className="font-semibold text-[#F2F7FF]">
+                                                    #{row.position} · {row.label}
+                                                </span>
+                                                <span className="font-bold" style={{ color: row.type === 'seat' ? '#F2F7FF' : '#F2F7FF' }}>
+                                                    {formatMoney(row.amount)}
+                                                </span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                                <p className="text-xs text-[#A9BDD1]">
+                                    {(satBreakdown.valid ? satBreakdown.seatsAwarded : seatsAwarded).toLocaleString()} Seat{(satBreakdown.valid ? satBreakdown.seatsAwarded : seatsAwarded) === 1 ? '' : 's'} At {formatMoney(satBreakdown.targetSeatCost || seatValue)} Each.
+                                    {satBreakdown.oddChipRemainder > 0
+                                        ? ` Odd-Chip Remainder Of ${formatMoney(satBreakdown.oddChipRemainder)} Paid To Place #${satBreakdown.bubbleSpot}.`
+                                        : ' Prize Pool Divides Evenly Into Target Seats.'}
                                 </p>
                             </div>
-                        </div>
-                    )}
+                        );
+                    })()}
 
                     {isBountyEvent && (
                         <div className="bg-[#0A1829] border border-[#1054AE]/40 rounded-xl p-4 space-y-3">

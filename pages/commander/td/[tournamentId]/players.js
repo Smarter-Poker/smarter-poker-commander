@@ -39,6 +39,8 @@ import { apiData, asArray, apiError, readJson } from '../../../../src/lib/comman
 
 import { ticketNumber, assignmentLabel, registrationAttempt } from '../../../../src/lib/commander/tournamentTicket';
 import { SatinPanel, SatinButton, SatinChip } from '../../../../src/components/commander/shared/Satin';
+import { detectMilestoneQualifiers } from '../../../../src/lib/commander/tournamentOperationsWave3';
+import { openPrintReport } from '../../../../src/lib/commander/reportExport';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
 
 const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
@@ -150,6 +152,7 @@ export default function TDPlayers() {
   // Post-bustout 1-tap prompt offering to seat the next waiting alternate
   // whenever an elimination frees a seat without server auto-promotion.
   const [bustoutAlternatePrompt, setBustoutAlternatePrompt] = useState(null);
+  const [claimingMilestoneId, setClaimingMilestoneId] = useState(null);
 
   // ── Toast notification state ──
   const [toast, setToast] = useState(null);
@@ -907,6 +910,62 @@ export default function TDPlayers() {
 
   const navigateTo = (path) => router.push(`/commander/td/${tournamentId}${path}`);
 
+  const milestoneChipTarget = Number(
+    floor?.tournament?.settings?.milestone_chip_target
+    ?? floor?.tournament?.settings?.satellite?.milestone_chips
+    ?? floor?.tournament?.settings?.milestone_chips
+    ?? 0
+  ) || 0;
+  const milestoneQualifiers = detectMilestoneQualifiers(
+    asArray(floor?.entries).map((e) => ({ ...e, id: e.entry_id || e.id })),
+    milestoneChipTarget
+  );
+
+  const handleClaimMilestoneSeat = async (qualifier) => {
+    if (!tournamentId || !qualifier?.entry_id || claimingMilestoneId) return;
+    setClaimingMilestoneId(qualifier.entry_id);
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/payout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'claim_milestone_seat',
+          entry_id: qualifier.entry_id,
+          milestone_chips: qualifier.milestone_chips,
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Failed To Claim Milestone Seat.') });
+        return;
+      }
+      const d = apiData(json);
+      setToast({
+        type: 'success',
+        text: `Awarded Milestone Seat To ${qualifier.player_name} (${qualifier.current_chips.toLocaleString()} Chips).`,
+      });
+      openPrintReport({
+        title: `Milestone Satellite Seat Voucher: ${qualifier.player_name}`,
+        subtitle: floor?.tournament?.name || 'Milestone Satellite',
+        venueName: receiptClubName || 'Club Commander',
+        summaryPairs: [
+          { label: 'Player', value: qualifier.player_name },
+          { label: 'Milestone Target', value: `${qualifier.milestone_chips.toLocaleString()} Chips` },
+          { label: 'Verified Stack', value: `${qualifier.current_chips.toLocaleString()} Chips` },
+          { label: 'Voucher Code', value: d.voucher_code || d.ticket?.voucher_code || 'AWARDED' },
+        ],
+        sections: [],
+        notice: 'Milestone Chip Threshold Verified. Chips Removed From Play And Target Seat Awarded.',
+      });
+      broadcastChange('tournaments');
+      fetchFloor();
+    } catch {
+      setToast({ type: 'error', text: 'Failed To Claim Milestone Seat.' });
+    } finally {
+      setClaimingMilestoneId(null);
+    }
+  };
+
   if (safety.offline || safety.uncertain || (loadError && safety.snapshot)) {
     return (
       <CommanderLayout title="Commander - Seating Review" backHref={`/commander/td/${tournamentId}`}>
@@ -947,6 +1006,47 @@ export default function TDPlayers() {
         {loadError && (
           <div className="px-4">
             <LoadError message={loadError} onRetry={() => fetchFloor()} />
+          </div>
+        )}
+
+        {/* Milestone Satellite Auto-Claim Banner */}
+        {milestoneQualifiers.length > 0 && (
+          <div className="px-4 pt-3">
+            <div className="bg-[#0D192E] border-2 border-[#F2F7FF] rounded-xl p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <Zap className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
+                  <div>
+                    <p className="text-sm font-bold text-[#F2F7FF]">
+                      Milestone Satellite Qualifier{milestoneQualifiers.length === 1 ? '' : 's'} Ready ({milestoneChipTarget.toLocaleString()} Chip Target)
+                    </p>
+                    <p className="text-xs text-[#A9BDD1]">
+                      Award Target Seat Immediately And Print Official Voucher.
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                {milestoneQualifiers.map((q) => (
+                  <div key={q.entry_id} className="p-2.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F] flex items-center justify-between gap-2 flex-wrap">
+                    <div className="text-xs text-[#F2F7FF]">
+                      <strong>{q.player_name}</strong>
+                      {q.table_number ? ` · T${q.table_number}${q.seat_number ? `-S${q.seat_number}` : ''}` : ''}
+                      <span className="ml-2 font-mono font-bold text-[#F2F7FF]">{q.current_chips.toLocaleString()} Chips</span>
+                    </div>
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
+                      disabled={claimingMilestoneId === q.entry_id}
+                      onClick={() => handleClaimMilestoneSeat(q)}
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      {claimingMilestoneId === q.entry_id ? 'Awarding...' : 'Award Seat & Print Voucher'}
+                    </SatinButton>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         )}
 
