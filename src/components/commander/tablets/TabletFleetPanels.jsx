@@ -34,6 +34,7 @@ import {
   Coins,
   Copy,
   ExternalLink,
+  Hand,
   Loader2,
   Lock,
   MessageSquare,
@@ -708,6 +709,28 @@ export function ReassignTabletModal({ target, tables, busy, result = null, onCon
   );
 }
 
+function extractGlobalTimeBankBonus(settings) {
+  const s = settings && typeof settings === 'object' ? settings : {};
+  const raw = s.global_time_bank_grants ?? s.shot_clock?.global_time_bank_grants;
+  if (raw == null) return 0;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? Math.max(0, Math.round(raw)) : 0;
+  if (Array.isArray(raw)) {
+    return raw.reduce((sum, item) => {
+      if (typeof item === 'number') return sum + (Number.isFinite(item) ? Math.max(0, Math.round(item)) : 0);
+      const amt = Number(item?.amount ?? item?.chips ?? item?.count ?? 1);
+      return sum + (Number.isFinite(amt) ? Math.max(0, Math.round(amt)) : 0);
+    }, 0);
+  }
+  if (typeof raw === 'object') {
+    if (Array.isArray(raw.grants)) {
+      return extractGlobalTimeBankBonus({ global_time_bank_grants: raw.grants });
+    }
+    const total = Number(raw.total ?? raw.amount ?? raw.chips ?? raw.count ?? 0);
+    return Number.isFinite(total) ? Math.max(0, Math.round(total)) : 0;
+  }
+  return 0;
+}
+
 /**
  * Fullscreen Table Overlays (Quick-Action Tray, Call Clock, Shot Clock,
  * Tournament Clock, Lock/Unlock Controls, Move Banner) extracted from
@@ -769,17 +792,97 @@ export function FullscreenTableChrome({
   }, []);
 
   const fullscreenTableNum = fullscreenTable ? (fullscreenTable.table_number || fullscreenTable.number) : null;
+  const tournamentData = fullscreenTable?._tournamentData || {};
+  const tournamentSettings = tournamentData.settings && typeof tournamentData.settings === 'object'
+    ? tournamentData.settings
+    : {};
+  const tournamentStatus = String(tournamentData.status || fullscreenTable?.tournament?.status || '').toLowerCase();
   const shotClockCfg = useMemo(
-    () => normalizeShotClockConfig(fullscreenTable?._tournamentData || {}),
-    [fullscreenTable?._tournamentData]
+    () => normalizeShotClockConfig(tournamentData),
+    [tournamentData]
   );
+  const fleetShotClockActive = Boolean(
+    tournamentSettings.fleet_shot_clock_active
+    || tournamentSettings.shot_clock?.fleet_shot_clock_active
+  );
+  const globalTimeBankBonus = useMemo(
+    () => extractGlobalTimeBankBonus(tournamentSettings),
+    [tournamentSettings]
+  );
+  const effectiveShotClockEnabled = Boolean(shotClockCfg.enabled || fleetShotClockActive);
+  const baseTimeBankChips = shotClockCfg.time_bank_chips + globalTimeBankBonus;
   const [seatTimeBanks, setSeatTimeBanks] = useState({});
   const [selectedTimeBankSeat, setSelectedTimeBankSeat] = useState(null);
+  const prevGlobalGrantRef = useRef({ tid: null, bonus: 0 });
+  const prevFleetActiveRef = useRef({ tid: null, active: false });
+
+  const [h4hComplete, setH4hComplete] = useState(false);
+  const [h4hBusy, setH4hBusy] = useState(false);
+  const [breakReady, setBreakReady] = useState({
+    dealer_seated: false,
+    color_up_verified: false,
+    bags_unbagged: false,
+  });
+  const [breakReadyBusy, setBreakReadyBusy] = useState(false);
 
   useEffect(() => {
     setSeatTimeBanks({});
     setSelectedTimeBankSeat(null);
+    prevGlobalGrantRef.current = { tid: fullscreenTable?.tournament_id || null, bonus: globalTimeBankBonus };
+    prevFleetActiveRef.current = { tid: fullscreenTable?.tournament_id || null, active: fleetShotClockActive };
   }, [fullscreenTableNum, fullscreenTable?.tournament_id, shotClockCfg.time_bank_chips]);
+
+  // Apply live global TD +N time-bank refills to already-tracked seats without resetting spent chips
+  useEffect(() => {
+    const tid = fullscreenTable?.tournament_id || null;
+    if (!tid) return;
+    const prev = prevGlobalGrantRef.current;
+    if (prev.tid === tid && globalTimeBankBonus > prev.bonus) {
+      const delta = globalTimeBankBonus - prev.bonus;
+      setSeatTimeBanks((curr) => {
+        const next = {};
+        for (const [k, v] of Object.entries(curr)) {
+          next[k] = Number(v || 0) + delta;
+        }
+        return next;
+      });
+      setToast?.({ type: 'success', text: `TD Granted +${delta} Global Time Bank Chip${delta === 1 ? '' : 's'} To All Seats` });
+    }
+    prevGlobalGrantRef.current = { tid, bonus: globalTimeBankBonus };
+  }, [fullscreenTable?.tournament_id, globalTimeBankBonus, setToast]);
+
+  // Sync live global TD fleet shot clock activation
+  useEffect(() => {
+    const tid = fullscreenTable?.tournament_id || null;
+    if (!tid) return;
+    const prev = prevFleetActiveRef.current;
+    if (prev.tid === tid && !prev.active && fleetShotClockActive) {
+      setToast?.({ type: 'success', text: 'TD Activated Fleet Shot Clock For All Tables' });
+    }
+    prevFleetActiveRef.current = { tid, active: fleetShotClockActive };
+  }, [fullscreenTable?.tournament_id, fleetShotClockActive, setToast]);
+
+  // Sync H4H completed status & break-end readiness from tournament data
+  useEffect(() => {
+    if (!fullscreenTableNum) return;
+    const tNum = Number(fullscreenTableNum);
+    const h4hCompleted = asArray(
+      tournamentData.hand_for_hand_state?.completed_tables
+      || tournamentSettings.hand_for_hand_state?.completed_tables
+    ).map(Number);
+    setH4hComplete(h4hCompleted.includes(tNum));
+
+    const savedReady = tournamentSettings.break_readiness?.[String(tNum)]
+      || tournamentData.clock?.clock_state?.break_readiness?.[String(tNum)]
+      || null;
+    if (savedReady && typeof savedReady === 'object') {
+      setBreakReady({
+        dealer_seated: Boolean(savedReady.dealer_seated),
+        color_up_verified: Boolean(savedReady.color_up_verified),
+        bags_unbagged: Boolean(savedReady.bags_unbagged),
+      });
+    }
+  }, [fullscreenTableNum, tournamentData.hand_for_hand_state, tournamentSettings.hand_for_hand_state, tournamentSettings.break_readiness, tournamentData.clock?.clock_state?.break_readiness]);
 
   const fullscreenSeats = useMemo(() => {
     if (!fullscreenTable) return [];
@@ -818,14 +921,14 @@ export function FullscreenTableChrome({
     if (Object.prototype.hasOwnProperty.call(seatTimeBanks, key)) {
       return seatTimeBanks[key];
     }
-    return shotClockCfg.time_bank_chips;
-  }, [seatTimeBanks, shotClockCfg.time_bank_chips]);
+    return baseTimeBankChips;
+  }, [seatTimeBanks, baseTimeBankChips]);
 
   const spendSeatTimeBank = useCallback((seatNum) => {
     const key = String(seatNum);
     const current = Object.prototype.hasOwnProperty.call(seatTimeBanks, key)
       ? seatTimeBanks[key]
-      : shotClockCfg.time_bank_chips;
+      : baseTimeBankChips;
     if (current <= 0) return;
     haptic?.();
     clearShotClockResetTimeout();
@@ -835,7 +938,82 @@ export function FullscreenTableChrome({
     setSelectedTimeBankSeat(seatNum);
     setShotClockSeconds((prev) => (prev === null ? (shotClockCfg.seconds + addSecs) : (prev + addSecs)));
     setToast?.({ type: 'success', text: `Seat ${seatNum} Used +${addSecs}s Time Bank (${current - 1} Left)` });
-  }, [seatTimeBanks, shotClockCfg, haptic, clearShotClockResetTimeout, shotClockVoiceFired, setShotClockSeconds, setToast]);
+  }, [seatTimeBanks, baseTimeBankChips, shotClockCfg, haptic, clearShotClockResetTimeout, shotClockVoiceFired, setShotClockSeconds, setToast]);
+
+  const handleToggleFullscreenH4h = useCallback(async () => {
+    const tid = fullscreenTable?.tournament_id;
+    const tNum = Number(fullscreenTableNum);
+    if (!tid || !Number.isInteger(tNum) || tNum <= 0 || h4hBusy) return;
+    haptic?.();
+    const nextAction = h4hComplete ? 'table_in_progress' : 'table_complete';
+    setH4hBusy(true);
+    try {
+      const fetchFn = commanderFetchFn || commanderFetch;
+      const r = await fetchFn(`/api/commander/tournaments/${encodeURIComponent(tid)}/hand-for-hand`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: nextAction, table_number: tNum }),
+      });
+      const j = parseApiResponse ? await parseApiResponse(r) : await r.json().catch(() => null);
+      if (r.ok && j?.success) {
+        const nextComplete = nextAction === 'table_complete';
+        setH4hComplete(nextComplete);
+        broadcastChange?.('tournaments');
+        setToast?.({
+          type: 'success',
+          text: nextComplete ? `Table ${tNum} Hand Complete` : `Table ${tNum} Hand In Progress`,
+        });
+      } else {
+        setToast?.({ type: 'error', text: apiError(j, 'Hand-For-Hand Update Failed') });
+      }
+    } catch {
+      setToast?.({ type: 'error', text: 'Network Error Updating Hand-For-Hand' });
+    } finally {
+      setH4hBusy(false);
+    }
+  }, [fullscreenTable?.tournament_id, fullscreenTableNum, h4hBusy, h4hComplete, haptic, commanderFetchFn, parseApiResponse, broadcastChange, setToast]);
+
+  const handleToggleFullscreenBreakReady = useCallback(async (field) => {
+    const tid = fullscreenTable?.tournament_id;
+    const tNum = Number(fullscreenTableNum);
+    if (!tid || !Number.isInteger(tNum) || tNum <= 0 || breakReadyBusy) return;
+    haptic?.('light');
+    const prev = breakReady;
+    const next = { ...prev, [field]: !prev[field] };
+    const allReady = Boolean(next.dealer_seated && next.color_up_verified && next.bags_unbagged);
+    setBreakReady(next);
+    setBreakReadyBusy(true);
+    try {
+      const fetchFn = commanderFetchFn || commanderFetch;
+      const r = await fetchFn(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'table_break_ready',
+          table_number: tNum,
+          dealer_seated: next.dealer_seated,
+          color_up_verified: next.color_up_verified,
+          bags_unbagged: next.bags_unbagged,
+          ready: allReady,
+        }),
+      });
+      const j = parseApiResponse ? await parseApiResponse(r) : await r.json().catch(() => null);
+      if (r.ok && j?.success) {
+        broadcastChange?.('tournaments');
+        if (allReady) {
+          setToast?.({ type: 'success', text: `Table ${tNum} Break-End Readiness Confirmed` });
+        }
+      } else {
+        setBreakReady(prev);
+        setToast?.({ type: 'error', text: apiError(j, 'Break Readiness Sync Failed') });
+      }
+    } catch {
+      setBreakReady(prev);
+      setToast?.({ type: 'error', text: 'Network Error Updating Break Readiness' });
+    } finally {
+      setBreakReadyBusy(false);
+    }
+  }, [fullscreenTable?.tournament_id, fullscreenTableNum, breakReadyBusy, breakReady, haptic, commanderFetchFn, parseApiResponse, broadcastChange, setToast]);
 
   useEffect(() => () => {
     clearShotClockResetTimeout();
@@ -851,6 +1029,22 @@ export function FullscreenTableChrome({
   const defaultBountyAmt = Number(fullscreenTable._tournamentData?.bounty_amount || 0);
   const isBountyMode = defaultBountyAmt > 0
     || ['bounty', 'pko', 'progressive_knockout'].includes(String(fullscreenTable._tournamentData?.tournament_type || '').toLowerCase());
+  const isH4hActive = Boolean(
+    isTournamentTable(fullscreenTable)
+    && fullscreenTable.tournament_id
+    && (tournamentStatus === 'hand_for_hand' || tournamentData.hand_for_hand || tournamentData.alerts?.hand_for_hand)
+  );
+  const isBreakOrPaused = Boolean(
+    isTournamentTable(fullscreenTable)
+    && fullscreenTable.tournament_id
+    && (
+      ['break', 'paused'].includes(tournamentStatus)
+      || tournamentData.alerts?.on_break
+      || tournamentData.on_break
+      || tournamentData.clock?.clock_state?.status === 'paused'
+    )
+  );
+  const allBreakReady = Boolean(breakReady.dealer_seated && breakReady.color_up_verified && breakReady.bags_unbagged);
 
   return (
     <div data-dark-surface="true" className="tt-fullscreen" style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#1a1f22', display: 'flex', flexDirection: 'column', animation: 'fullscreenIn 0.2s ease-out', overscrollBehavior: 'none', touchAction: 'manipulation', overflow: 'hidden', height: '100vh', width: '100vw' }}>
@@ -871,6 +1065,70 @@ export function FullscreenTableChrome({
         >
           <AlertTriangle size={14} color="#EF4444" aria-hidden="true" />
           Next To Break
+        </div>
+      )}
+      {isH4hActive && (
+        <div
+          data-testid="fullscreen-h4h-bar"
+          style={{
+            position: 'absolute', top: 54, left: '50%', transform: 'translateX(-50%)', zIndex: 72,
+            display: 'flex', alignItems: 'center', gap: 10,
+            padding: '6px 12px', borderRadius: 12,
+            background: '#0A1829', border: '1.5px solid #1054AE',
+            boxShadow: '0 6px 20px rgba(0,0,0,0.45)',
+          }}
+        >
+          <span style={{ fontSize: 11, fontWeight: 800, color: '#F2F7FF', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            Hand-For-Hand
+          </span>
+          <SatinButton
+            variant={h4hComplete ? 'primary' : 'danger'}
+            size="sm"
+            disabled={h4hBusy}
+            data-testid="fullscreen-h4h-complete-btn"
+            onClick={handleToggleFullscreenH4h}
+            style={{ minHeight: 40, padding: '6px 14px', fontSize: 12, fontWeight: 800 }}
+          >
+            {h4hComplete ? <CheckCircle size={15} aria-hidden="true" /> : <Hand size={15} aria-hidden="true" />}
+            {h4hBusy ? 'Syncing...' : h4hComplete ? 'Hand Complete (Tap To Undo)' : 'Hand Complete'}
+          </SatinButton>
+        </div>
+      )}
+      {isBreakOrPaused && (
+        <div
+          data-testid="fullscreen-break-readiness-strip"
+          style={{
+            position: 'absolute', bottom: 72, left: '50%', transform: 'translateX(-50%)', zIndex: 72,
+            display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center',
+            padding: '8px 12px', borderRadius: 12,
+            background: '#0D192E', border: `1.5px solid ${allBreakReady ? '#1054AE' : '#445E77'}`,
+            boxShadow: '0 6px 24px rgba(0,0,0,0.5)',
+          }}
+        >
+          <span style={{ fontSize: 11, fontWeight: 800, color: allBreakReady ? '#F2F7FF' : '#A9BDD1', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            {allBreakReady ? 'Break Ready' : 'Break Check-In'}
+          </span>
+          {[
+            { key: 'dealer_seated', label: 'Dealer Seated' },
+            { key: 'color_up_verified', label: 'Color-Up Verified' },
+            { key: 'bags_unbagged', label: 'Bags Unbagged' },
+          ].map((item) => {
+            const active = Boolean(breakReady[item.key]);
+            return (
+              <SatinButton
+                key={item.key}
+                variant={active ? 'primary' : 'secondary'}
+                size="sm"
+                pressed={active}
+                disabled={breakReadyBusy}
+                onClick={() => handleToggleFullscreenBreakReady(item.key)}
+                style={{ minHeight: 38, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
+              >
+                {active && <CheckCircle size={13} aria-hidden="true" />}
+                {item.label}
+              </SatinButton>
+            );
+          })}
         </div>
       )}
       {!lockedTable && (
@@ -1031,8 +1289,8 @@ export function FullscreenTableChrome({
           </div>
         </div>
 
-        {/* Shot Clock Button (Table-Tablet Live Action Clock via normalizeShotClockConfig) */}
-        {isTournamentTable(fullscreenTable) && shotClockCfg.enabled && (() => {
+        {/* Shot Clock Button (Table-Tablet Live Action Clock via normalizeShotClockConfig + TD fleet_shot_clock_active) */}
+        {isTournamentTable(fullscreenTable) && effectiveShotClockEnabled && (() => {
           const scDuration = shotClockCfg.seconds || 30;
           const scActive = shotClockSeconds !== null;
           return (
@@ -1086,6 +1344,11 @@ export function FullscreenTableChrome({
               <span style={{ fontSize: 14, fontWeight: 800 }}>
                 {scActive ? `${shotClockSeconds}s` : `${scDuration}s Shot Clock`}
               </span>
+              {fleetShotClockActive && (
+                <span style={{ fontSize: 10, fontWeight: 800, padding: '2px 6px', borderRadius: 999, background: 'rgba(16, 84, 174, 0.28)', border: '1px solid #1054AE', color: '#F2F7FF' }}>
+                  Fleet Live
+                </span>
+              )}
             </SatinButton>
           );
         })()}
@@ -1219,7 +1482,7 @@ export function FullscreenTableChrome({
             </div>
 
             {/* Per-Seat Time-Bank Chips (+30s) & Live PKO Bounty Values */}
-            {shotClockCfg.time_bank_chips > 0 && (
+            {baseTimeBankChips > 0 && (
               <div
                 onClick={(e) => e.stopPropagation()}
                 style={{
@@ -1229,9 +1492,9 @@ export function FullscreenTableChrome({
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
                   <span style={{ fontSize: 12, fontWeight: 800, color: '#F2F7FF', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
-                    Per-Seat Time Bank (+{tbSeconds}s Per Chip)
+                    Per-Seat Time Bank (+{tbSeconds}s Per Chip){globalTimeBankBonus > 0 ? ` · +${globalTimeBankBonus} TD Refill` : ''}
                   </span>
-                  <span style={{ fontSize: 11, color: '#9FB3C8', fontWeight: 600 }}>
+                  <span style={{ fontSize: 11, color: '#A9BDD1', fontWeight: 600 }}>
                     Tap A Seat To Spend 1 Time-Bank Chip
                   </span>
                 </div>

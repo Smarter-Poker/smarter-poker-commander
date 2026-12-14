@@ -10,7 +10,7 @@ import styles from '../../../styles/TournamentManager.module.css';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
-  Plus, LayoutGrid, MoreHorizontal, ChevronDown, Loader2, RefreshCw, SlidersHorizontal, Copy, X, Search
+  Plus, LayoutGrid, MoreHorizontal, ChevronDown, ChevronUp, Loader2, RefreshCw, SlidersHorizontal, Copy, X, Search, Layers, Clock, ArrowRight
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import CreateTournamentModal from '../../../src/components/commander/modals/CreateTournamentModal';
@@ -34,6 +34,7 @@ const TournamentReadiness = dynamic(() => import('../../../src/components/comman
 const TournamentScheduleDialog = dynamic(() => import('../../../src/components/commander/tournaments/TournamentScheduleDialog'), { ssr: false });
 
 import { isBountyFormat } from '../../../src/lib/commander/tournamentFormat';
+import { estimateTournamentFinishTime } from '../../../src/lib/commander/tournamentOperationsWave3';
 
 const UnfinishedEventsBanner = dynamic(() => import('../../../src/components/commander/tournaments/UnfinishedEventsBanner'), { ssr: false });
 const CopyDayModal = dynamic(() => import('../../../src/components/commander/tournaments/CopyDayModal'), { ssr: false });
@@ -78,7 +79,7 @@ function flight(t) {
   return t.flight_label || (t.is_multi_day ? 'Day ' + (t.current_day || 1) + ' / ' + (t.total_days || 2) : '');
 }
 
-function EventDetails({ t, start, date, venueTz, canDirect, onOpen, onReady, onSchedule, onClone, onSave, saving, onClose }) {
+function EventDetails({ t, start, date, venueTz, finishBadge, canDirect, onOpen, onReady, onSchedule, onClone, onSave, saving, onClose }) {
   const [more, setMore] = useState(false);
   const live = ACTIVE_STATUSES.includes(t.status);
   const upcoming = UPCOMING_STATUSES.includes(t.status);
@@ -92,7 +93,10 @@ function EventDetails({ t, start, date, venueTz, canDirect, onOpen, onReady, onS
     ['Starting Stack', stackText(t.starting_chips)],
   ];
   if (t.bounty_amount > 0 && isBountyFormat(t.tournament_type)) facts.push(['Bounty', '$' + t.bounty_amount]);
-  if (live) facts.push(['Clock', levelLabel(t)], ['Remaining', t.players_remaining ?? t.current_entries ?? 'Unavailable']);
+  if (live) {
+    facts.push(['Clock', levelLabel(t)], ['Remaining', t.players_remaining ?? t.current_entries ?? 'Unavailable']);
+    if (finishBadge) facts.push(['Projected End', finishBadge]);
+  }
 
   return (
     <>
@@ -200,6 +204,89 @@ function levelLabel(t) {
   return `Level ${bs.slice(0, idx + 1).filter(l => !l.is_break).length}`;
 }
 
+function projectedFinishLabel(t, nowMs, timeZone) {
+  if (!t || !ACTIVE_STATUSES.includes(t.status)) return '';
+  const bs = parseBlindStructure(t.blind_structure);
+  if (!bs.length) return '';
+  const entries = Number(t.current_entries) || Number(t.players_remaining) || 0;
+  const startChips = Number(t.starting_chips) || 0;
+  const totalChipsInPlay = Number(t.total_chips_in_play) || (entries * startChips);
+  if (totalChipsInPlay <= 0) return '';
+  const est = estimateTournamentFinishTime({
+    totalChipsInPlay,
+    blindStructure: bs,
+    currentLevelIndex: Number(t.current_level) || 0,
+    secondsRemainingInLevel: Number(t.level_seconds_remaining ?? t.seconds_remaining) || 0,
+    nowMs,
+  });
+  if (!est.estimatedFinishIso) return '';
+  try {
+    const endClock = new Intl.DateTimeFormat('en-US', {
+      timeZone: timeZone || 'UTC',
+      hour: 'numeric',
+      minute: '2-digit',
+    }).format(new Date(est.estimatedFinishIso));
+    const hrs = Math.floor((est.estimatedMinutesRemaining || 0) / 60);
+    const mins = (est.estimatedMinutesRemaining || 0) % 60;
+    const dur = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+    return `Est. End ${endClock} (${dur})`;
+  } catch {
+    return est.estimatedMinutesRemaining ? `~${est.estimatedMinutesRemaining}m left` : '';
+  }
+}
+
+function buildMultiFlightSeriesGroups(tournaments = []) {
+  const byId = new Map(tournaments.map((t) => [String(t.id), t]));
+  const buckets = new Map();
+  for (const t of tournaments) {
+    if (!t?.id) continue;
+    const key = t.schedule_group_id
+      ? `grp:${t.schedule_group_id}`
+      : (t.parent_tournament_id ? `parent:${t.parent_tournament_id}` : null);
+    if (!key) continue;
+    if (!buckets.has(key)) buckets.set(key, new Map());
+    buckets.get(key).set(String(t.id), t);
+    if (t.parent_tournament_id && byId.has(String(t.parent_tournament_id))) {
+      buckets.get(key).set(String(t.parent_tournament_id), byId.get(String(t.parent_tournament_id)));
+    }
+  }
+  const series = [];
+  for (const [groupKey, map] of buckets.entries()) {
+    const flights = Array.from(map.values());
+    if (flights.length < 2) continue;
+    flights.sort((a, b) => (Date.parse(a.scheduled_start) || 0) - (Date.parse(b.scheduled_start) || 0));
+    const day2 = flights.find((f) =>
+      Number(f.current_day) >= 2
+      || /day\s*2|final\s*day|restart/i.test(`${f.flight_label || ''} ${f.name || ''}`)
+      || (!f.parent_tournament_id && flights.some((c) => String(c.parent_tournament_id) === String(f.id)))
+    ) || flights[flights.length - 1];
+    const combinedEntries = flights.reduce((s, f) => s + (Number(f.current_entries) || 0), 0);
+    const combinedPrizePool = flights.reduce((s, f) => s + (Number(f.prize_pool) || 0), 0);
+    const seriesGuarantee = Math.max(
+      ...flights.map((f) => Number(f.guaranteed_pool ?? f.guarantee) || 0),
+      0
+    );
+    const baggedSurvivors = flights.reduce((s, f) => {
+      if (f.id === day2?.id && Number(f.current_day) >= 2) return s;
+      return s + (Number(f.bagged_count ?? f.players_remaining) || 0);
+    }, 0);
+    const baseTitle = (day2?.name || flights[0]?.name || 'Multi-Flight Series')
+      .replace(/\s*[-\u2013\u2014·]\s*(day\s*\d+[a-z]?|flight\s*[a-z0-9]+)$/i, '')
+      .trim();
+    series.push({
+      key: groupKey,
+      title: baseTitle || 'Multi-Flight Series',
+      flights,
+      day2Target: day2,
+      combinedEntries,
+      combinedPrizePool,
+      seriesGuarantee,
+      baggedSurvivors,
+    });
+  }
+  return series;
+}
+
 /* ─── Inline styles ─────────────────────────────────────────── */
 const S = {
   page: { minHeight: '100vh', background: '#040D18', color: '#F2F7FF', fontFamily: 'var(--font-inter), sans-serif' },
@@ -259,6 +346,8 @@ export default function CommanderTournamentsPage() {
 
   const [savingTplId, setSavingTplId] = useState(null);
   const savingTplRef = useRef(false);
+  const [seriesStripOpen, setSeriesStripOpen] = useState(true);
+  const [expandedSeriesKeys, setExpandedSeriesKeys] = useState({});
 
   // Toast state + auto-dismiss
   const [toast, setToast] = useState(null);
@@ -368,6 +457,7 @@ export default function CommanderTournamentsPage() {
   const { lists, initial, nextChange } = useMemo(
     () => tournamentGroups(tournaments, now, venueTz || 'UTC'), [tournaments, now, venueTz]
   );
+  const multiFlightSeries = useMemo(() => buildMultiFlightSeriesGroups(tournaments), [tournaments]);
   // Reclassify locally at the next start, venue midnight or rolling expiry.
   useEffect(() => {
     const advance = () => setNow(Date.now());
@@ -416,6 +506,7 @@ export default function CommanderTournamentsPage() {
 
   const details = selected && (
     <EventDetails key={selected.id} t={selected} start={timeOf(selected)} date={dateOf(selected)} venueTz={venueTz}
+      finishBadge={projectedFinishLabel(selected, now, zone)}
       canDirect={isTournamentDirector(staff)} saving={Boolean(savingTplId)}
       onClose={compact ? () => setDetailsOpen(false) : null}
       onReady={() => { setDetailsOpen(false); setReadinessId(selected.id); }}
@@ -539,6 +630,107 @@ export default function CommanderTournamentsPage() {
         {loadError && <LoadError message={loadError} onRetry={() => fetchTournaments(true)} />}
         {!loadError && <UnfinishedEventsBanner tournaments={tournaments} nowMs={now} onOpen={id => router.push('/commander/td/' + id)} />}
 
+        {!loadError && multiFlightSeries.length > 0 && (
+          <section
+            aria-label="Multi-Flight Series"
+            style={{
+              background: '#0D192E',
+              border: '1px solid #1E3A5F',
+              borderRadius: 14,
+              padding: '12px 14px',
+              marginBottom: 14,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Layers size={17} style={{ color: '#F2F7FF' }} />
+                <strong style={{ fontSize: 13, letterSpacing: 0.4, textTransform: 'uppercase', color: '#F2F7FF' }}>
+                  Multi-Flight Series ({multiFlightSeries.length})
+                </strong>
+              </div>
+              <SatinButton size="sm" onClick={() => setSeriesStripOpen(v => !v)} aria-expanded={seriesStripOpen}>
+                {seriesStripOpen ? <><ChevronUp size={15} /> Collapse</> : <><ChevronDown size={15} /> Expand</>}
+              </SatinButton>
+            </div>
+            {seriesStripOpen && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 10, marginTop: 12 }}>
+                {multiFlightSeries.map((ser) => {
+                  const isOpen = Boolean(expandedSeriesKeys[ser.key]);
+                  const overlay = ser.seriesGuarantee > 0 ? Math.max(0, ser.seriesGuarantee - ser.combinedPrizePool) : 0;
+                  return (
+                    <div
+                      key={ser.key}
+                      style={{
+                        background: '#132240',
+                        border: '1px solid #1E3A5F',
+                        borderRadius: 12,
+                        padding: 12,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {ser.title}
+                          </div>
+                          <div style={{ fontSize: 12, color: '#A9BDD1' }}>{ser.flights.length} Linked Flights</div>
+                        </div>
+                        <SatinButton
+                          size="sm"
+                          onClick={() => setExpandedSeriesKeys(prev => ({ ...prev, [ser.key]: !prev[ser.key] }))}
+                          aria-expanded={isOpen}
+                        >
+                          {isOpen ? 'Hide Flights' : 'Flights'}
+                        </SatinButton>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+                        <div style={{ background: '#0A1829', borderRadius: 8, padding: '6px 8px' }}>
+                          <div style={{ fontSize: 10, color: '#A9BDD1', textTransform: 'uppercase' }}>Entries</div>
+                          <div style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>{ser.combinedEntries.toLocaleString()}</div>
+                        </div>
+                        <div style={{ background: '#0A1829', borderRadius: 8, padding: '6px 8px' }}>
+                          <div style={{ fontSize: 10, color: '#A9BDD1', textTransform: 'uppercase' }}>Pool / GTD</div>
+                          <div style={{ fontSize: 13, fontWeight: 700, color: overlay > 0 ? '#EF4444' : '#F2F7FF' }}>
+                            ${ser.combinedPrizePool.toLocaleString()}{ser.seriesGuarantee > 0 ? ` / $${ser.seriesGuarantee.toLocaleString()}` : ''}
+                          </div>
+                        </div>
+                        <div style={{ background: '#0A1829', borderRadius: 8, padding: '6px 8px' }}>
+                          <div style={{ fontSize: 10, color: '#A9BDD1', textTransform: 'uppercase' }}>Bagged</div>
+                          <div style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>{ser.baggedSurvivors.toLocaleString()}</div>
+                        </div>
+                      </div>
+                      {isOpen && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                          {ser.flights.map((fl) => (
+                            <SatinButton
+                              key={fl.id}
+                              size="sm"
+                              onClick={() => router.push(`/commander/td/${fl.id}`)}
+                            >
+                              {flight(fl) || fl.name} ({fl.current_entries ?? 0})
+                            </SatinButton>
+                          ))}
+                        </div>
+                      )}
+                      {ser.day2Target?.id && (
+                        <SatinButton
+                          variant="primary"
+                          size="sm"
+                          onClick={() => router.push(`/commander/td/${ser.day2Target.id}/tables?merge=1`)}
+                        >
+                          Jump To Day 2 / Flight Merge <ArrowRight size={14} />
+                        </SatinButton>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
         <div className={styles.metrics}>
           {METRICS.map(([key, label, hint]) => (
             <CommanderMetricCard as="button" type="button" key={key} className={styles.metric}
@@ -598,20 +790,42 @@ export default function CommanderTournamentsPage() {
             <div className={styles.left}>
               <div className={styles.schedule}>
                 <div className={styles.columns}><span>Start</span><span>Tournament</span><span>Prize Pool</span></div>
-                {paginated.map(t => (
-                  <SatinButton key={t.id} data-tournament-card="" className={styles.row}
-                    pressed={selected.id === t.id} aria-haspopup={compact ? 'dialog' : undefined}
-                    onClick={() => { setSelectedId(t.id); setFilter(view); setDetailsOpen(compact); }}>
-                    <time title={tournamentStartLabel(t.scheduled_start, venueTz)} dateTime={t.scheduled_start || undefined}>
-                      {dateOf(t) && <small>{dateOf(t)}</small>}{timeOf(t)}
-                    </time>
-                    <span className={styles.event}>
-                      <b>{t.name}{flight(t) && ' · ' + flight(t)}</b>
-                      <span>{STATUS[t.status] || t.status}</span>
-                    </span>
-                    <strong>{poolText(t)}</strong>
-                  </SatinButton>
-                ))}
+                {paginated.map(t => {
+                  const finishBadge = projectedFinishLabel(t, now, zone);
+                  return (
+                    <SatinButton key={t.id} data-tournament-card="" className={styles.row}
+                      pressed={selected.id === t.id} aria-haspopup={compact ? 'dialog' : undefined}
+                      onClick={() => { setSelectedId(t.id); setFilter(view); setDetailsOpen(compact); }}>
+                      <time title={tournamentStartLabel(t.scheduled_start, venueTz)} dateTime={t.scheduled_start || undefined}>
+                        {dateOf(t) && <small>{dateOf(t)}</small>}{timeOf(t)}
+                      </time>
+                      <span className={styles.event}>
+                        <b>{t.name}{flight(t) && ' · ' + flight(t)}</b>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span>{STATUS[t.status] || t.status}</span>
+                          {finishBadge && (
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                fontSize: 11,
+                                fontWeight: 700,
+                                color: '#F2F7FF',
+                                background: '#1054AE',
+                                borderRadius: 999,
+                                padding: '2px 8px',
+                              }}
+                            >
+                              <Clock size={11} /> {finishBadge}
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                      <strong>{poolText(t)}</strong>
+                    </SatinButton>
+                  );
+                })}
               </div>
               <Pagination className="mt-4" currentPage={currentPage} totalPages={totalPages}
                 onPageChange={n => { setPage(n); setSelectedId(null); setDetailsOpen(false); }} />
