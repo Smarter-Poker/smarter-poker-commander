@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 133,
+  "tableCount": 137,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -639,6 +639,19 @@
       "table_id": "string | null",
       "venue_id": "number | null"
     },
+    "commander_guest_pass_uses": {
+      "guest_name": "string",
+      "id": "string",
+      "member_id": "string",
+      "month_key": "string",
+      "operation_id": "string",
+      "plan_tier": "string",
+      "used_at": "string",
+      "used_by": "string",
+      "used_by_name": "string",
+      "venue_id": "number",
+      "voided_at": "string | null"
+    },
     "commander_hand_history": {
       "actions": "Json | null",
       "board": "string[] | null",
@@ -1173,6 +1186,24 @@
       "waiver_version": "string | null",
       "id_exception_approved_at": "string | null"
     },
+    "commander_membership_holds": {
+      "created_at": "string",
+      "created_by": "string",
+      "created_by_name": "string",
+      "days": "number",
+      "days_returned": "number | null",
+      "ended_by": "string | null",
+      "ended_early_at": "string | null",
+      "ends_at": "string",
+      "expires_after": "string",
+      "expires_before": "string",
+      "id": "string",
+      "member_id": "string",
+      "operation_id": "string",
+      "reason": "string",
+      "starts_at": "string",
+      "venue_id": "number"
+    },
     "commander_membership_plans": {
       "color": "string | null",
       "comp_multiplier": "number | null",
@@ -1201,6 +1232,34 @@
       "tournament_discount_pct": "number | null",
       "updated_at": "string | null",
       "venue_id": "number"
+    },
+    "commander_membership_promo_codes": {
+      "code": "string",
+      "created_at": "string",
+      "created_by": "string | null",
+      "ends_at": "string | null",
+      "first_purchase_only": "boolean",
+      "id": "string",
+      "is_active": "boolean",
+      "kind": "string",
+      "label": "string",
+      "max_redemptions": "number | null",
+      "per_member_limit": "number",
+      "plan_id": "string | null",
+      "starts_at": "string | null",
+      "updated_at": "string",
+      "value": "number",
+      "venue_id": "number"
+    },
+    "commander_membership_promo_redemptions": {
+      "created_at": "string",
+      "discount": "number",
+      "id": "string",
+      "member_id": "string",
+      "promo_code_id": "string",
+      "transaction_id": "string",
+      "venue_id": "number",
+      "voided_at": "string | null"
     },
     "commander_notification_log": {
       "announcement_id": "string | null",
@@ -3046,6 +3105,18 @@
       ],
       "sourceMigration": "20261213220000_commander_freerolls_phase2_atomic_rpcs.sql"
     },
+    "commander_guest_pass_redeem": {
+      "params": [
+        "p_venue",
+        "p_member",
+        "p_guest_name",
+        "p_actor",
+        "p_actor_name",
+        "p_operation",
+        "p_timezone"
+      ],
+      "sourceMigration": "20261214023000_commander_membership_lifecycle.sql"
+    },
     "commander_member_cashier_history": {
       "params": [
         "p_venue",
@@ -3073,6 +3144,37 @@
       ],
       "returns": "jsonb"
     },
+    "commander_membership_hold_end": {
+      "params": [
+        "p_venue",
+        "p_member",
+        "p_actor",
+        "p_actor_name"
+      ],
+      "sourceMigration": "20261214023000_commander_membership_lifecycle.sql"
+    },
+    "commander_membership_hold_start": {
+      "params": [
+        "p_venue",
+        "p_member",
+        "p_days",
+        "p_reason",
+        "p_actor",
+        "p_actor_name",
+        "p_operation"
+      ],
+      "sourceMigration": "20261214023000_commander_membership_lifecycle.sql"
+    },
+    "commander_membership_quote": {
+      "params": [
+        "p_venue",
+        "p_member",
+        "p_plan",
+        "p_promo_code",
+        "p_timezone"
+      ],
+      "sourceMigration": "20261214023000_commander_membership_lifecycle.sql"
+    },
     "commander_merge_day2_stacks": {
       "params": [
         "p_tournament_id",
@@ -3080,6 +3182,13 @@
         "p_venue_id"
       ],
       "sourceMigration": "20261211012500_commander_merge_day2_stacks.sql"
+    },
+    "commander_prune_expired_rate_limits": {
+      "params": [
+        "p_older_than_hours",
+        "p_batch_limit"
+      ],
+      "sourceMigration": "20261213200000_commander_phase4_pin_cardtime_hardening.sql"
     },
     "commander_purchase_card_time": {
       "params": [
@@ -3105,9 +3214,11 @@
         "p_actor_name",
         "p_operation",
         "p_day",
-        "p_timezone"
+        "p_timezone",
+        "p_promo_code",
+        "p_apply_credit"
       ],
-      "sourceMigration": "20261211010000_commander_membership_cash_settlement.sql"
+      "sourceMigration": "20261214023000_commander_membership_lifecycle.sql"
     },
     "commander_purge_expired_exports": {
       "params": [],
@@ -3599,14 +3710,7 @@
         "p_user_id",
         "p_pin_hash"
       ]
-    },
-    "commander_prune_expired_rate_limits": {
-      "params": [
-        "p_older_than_hours",
-        "p_batch_limit"
-      ],
-      "sourceMigration": "20261213200000_commander_phase4_pin_cardtime_hardening.sql"
     }
   },
-  "rpcCount": 95
+  "rpcCount": 99
 }

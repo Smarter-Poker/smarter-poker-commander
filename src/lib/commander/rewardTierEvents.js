@@ -9,6 +9,7 @@
  */
 import { isEarnedRewardPlan, tierRank } from './venueRewards';
 import { isPendingKioskMembership } from './kioskMembership';
+import { readGraceHours } from './membershipLifecycle';
 
 /**
  * Authoritative active paid-membership check: a paid plan's perks (seat fee
@@ -28,6 +29,43 @@ export function isActivePaidMembership(member, nowMs = Date.now()) {
   if (!Number.isFinite(expMs) || expMs <= nowMs) return false;
   return true;
 }
+
+const GRACE_CACHE_MS = 60 * 1000;
+const graceCache = new Map();
+const MAX_GRACE_MS = 72 * 60 * 60 * 1000;
+
+/** Venue grace hours (0/24/48/72) from desk_customization, cached for a minute. */
+async function readVenueGraceHours(db, venueId, nowMs) {
+  const key = String(venueId);
+  const hit = graceCache.get(key);
+  if (hit && nowMs - hit.at < GRACE_CACHE_MS) return hit.hours;
+  let hours = 0;
+  try {
+    const { data, error } = await db.from('commander_venue_settings')
+      .select('desk_customization').eq('venue_id', Number(venueId)).maybeSingle();
+    if (!error) hours = readGraceHours(data?.desk_customization);
+  } catch { /* fail closed: no grace */ }
+  graceCache.set(key, { hours, at: nowMs });
+  return hours;
+}
+
+/**
+ * A paid membership that lapsed inside the venue's grace window keeps its
+ * plan perks. Only an active status with a real expiry qualifies; the same
+ * pending-payment and status rules as an unexpired membership still apply.
+ */
+export async function isInVenueGrace(db, venueId, member, nowMs = Date.now()) {
+  const expMs = Date.parse(member?.membership_expires || '');
+  if (!Number.isFinite(expMs) || expMs > nowMs || nowMs - expMs >= MAX_GRACE_MS) return false;
+  // Only a member who would qualify inside the widest window costs a settings read.
+  if (!isActivePaidMembership({ ...member, membership_expires: new Date(expMs + MAX_GRACE_MS).toISOString() }, nowMs)) return false;
+  const hours = await readVenueGraceHours(db, venueId, nowMs);
+  if (!hours) return false;
+  const shifted = { ...member, membership_expires: new Date(expMs + hours * 3600 * 1000).toISOString() };
+  return isActivePaidMembership(shifted, nowMs);
+}
+
+export function __resetGraceCache() { graceCache.clear(); }
 
 const TIER_BY_RANK = { 1: 'Standard', 2: 'Gold', 3: 'Platinum', 4: 'VIP', 5: 'Tier5' };
 const RECENT_MILESTONE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -168,7 +206,13 @@ export async function resolveEffectiveMemberPerks(
     } catch { /* fail closed: do not grant paid plan perks when member status cannot be verified */ }
   }
 
-  if (isActivePaidMembership(authoritativeMember, nowMs) && typeof db.from === 'function') {
+  let paidActive = isActivePaidMembership(authoritativeMember, nowMs);
+  if (!paidActive && authoritativeMember && typeof db.from === 'function') {
+    paidActive = await isInVenueGrace(db, venueId, authoritativeMember, nowMs);
+    if (paidActive) result.in_grace_period = true;
+  }
+
+  if (paidActive && typeof db.from === 'function') {
     const paidTier = String(authoritativeMember.membership_tier).trim().toLowerCase();
     try {
       const { data: plan, error: planErr } = await db

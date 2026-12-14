@@ -40,6 +40,11 @@ const VenueRewardRules = dynamic(
   { ssr: false }
 );
 
+const MembershipLifecycleAdmin = dynamic(
+  () => import('../../src/components/commander/members/MembershipLifecycleAdmin'),
+  { ssr: false }
+);
+
 const DEFAULT_TIER_ORDER = STANDARD_MEMBERSHIP_PERIODS;
 const ACCESS_LABELS = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
 const INTERVAL_LABELS = {
@@ -761,6 +766,15 @@ export default function MembershipPlansPage() {
             hideUntilConfigured
             onStatusChange={setRewardsActive}
           />
+        )}
+        {venueId && !loading && !loadError && paidMembershipsEnabled && (
+          <div className="mb-4">
+            <MembershipLifecycleAdmin
+              venueId={venueId}
+              plans={plans}
+              canManage={['owner', 'manager', 'admin'].includes(String(getStaffSession()?.role || '').toLowerCase())}
+            />
+          </div>
         )}
         {!loading && !loadError && paidMembershipsEnabled && (
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#35506B] bg-[#071420] px-4 py-2.5 text-xs">
