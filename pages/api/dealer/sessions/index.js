@@ -80,11 +80,22 @@ export default async function handler(req, res) {
       if (error) throw error;
       if (tableRowErr) throw tableRowErr;
 
-      const isTournament = isTournamentTableRow(tableRow);
+      // Tournament seats come from tournament entries, never from old cash sessions.
+      if (isTournamentTableRow(tableRow)) return res.status(200).json({ success: true, data: [] });
       const now = new Date();
 
-      // Batch-fetch member balances for sessions with member IDs
-      const memberIds = [...new Set((sessions || []).filter(s => s.member_id).map(s => s.member_id))];
+      // Players seated from the waitlist or floor map hold a seat with no
+      // time-billing session; list them too or the dealer sees an empty table.
+      const held = await fetchSeatOnlyPlayers(supabase, {
+        venueId: resolvedVenueId,
+        tableNumber: tableNum,
+        sessionPlayers: sessions,
+      });
+      if (held.error) throw held.error;
+      const untimed = held.players;
+
+      // Batch-fetch member data for both kinds of seats
+      const memberIds = [...new Set([...(sessions || []), ...untimed].map(s => s.member_id).filter(Boolean))];
       let memberMap = {};
       if (memberIds.length > 0) {
         const { data: members, error: membersErr } = await supabase
@@ -105,7 +116,7 @@ export default async function handler(req, res) {
         const pausedSeconds = (s.total_paused_minutes || 0) * 60
           + (s.paused_at ? Math.max(0, Math.floor((now - new Date(s.paused_at)) / 1000)) : 0);
         const elapsedSeconds = Math.max(0, Math.floor((now - new Date(s.started_at)) / 1000) - pausedSeconds);
-        const timeRemaining = isTournament ? null : Math.max(0, totalAllocatedSeconds - elapsedSeconds);
+        const timeRemaining = Math.max(0, totalAllocatedSeconds - elapsedSeconds);
         const member = memberMap[s.member_id] || null;
 
         return {
@@ -128,27 +139,19 @@ export default async function handler(req, res) {
           time_balance_minutes: member?.time_balance_minutes || 0,
           missed_blinds: s.missed_blinds || 0,
           started_at: s.started_at,
-          is_tournament: isTournament,
-          time_remaining: timeRemaining, // null for tournaments (no clock)
-          is_low: isTournament ? false : (timeRemaining <= 900 && timeRemaining > 0),
-          is_critical: isTournament ? false : (timeRemaining <= 300 && timeRemaining > 0),
-          is_expired: isTournament ? false : (timeRemaining <= 0)
+          is_tournament: false,
+          time_remaining: timeRemaining,
+          is_low: (timeRemaining <= 900 && timeRemaining > 0),
+          is_critical: (timeRemaining <= 300 && timeRemaining > 0),
+          is_expired: (timeRemaining <= 0)
         };
       });
 
-      // Players seated from the waitlist or floor map hold a seat with no
-      // time-billing session; list them too or the dealer sees an empty table.
-      let untimed = [];
-      if (!isTournament) {
-        const held = await fetchSeatOnlyPlayers(supabase, {
-          venueId: resolvedVenueId,
-          tableNumber: tableNum,
-          sessionPlayers: withTimeRemaining,
-        });
-        if (held.error) throw held.error;
-        untimed = held.players;
-      }
-      const allPlayers = [...withTimeRemaining, ...untimed].sort((a, b) => (a.seat_number || 0) - (b.seat_number || 0));
+      const untimedPlayers = untimed.map((seat) => ({
+        ...seat,
+        avatar_url: avatars.get(memberMap[seat.member_id]?.user_id),
+      }));
+      const allPlayers = [...withTimeRemaining, ...untimedPlayers].sort((a, b) => (a.seat_number || 0) - (b.seat_number || 0));
       const responsePlayers = caller.access === 'device'
         ? allPlayers.map((p) => {
             const {

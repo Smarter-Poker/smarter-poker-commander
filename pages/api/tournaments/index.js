@@ -28,6 +28,7 @@ import {
 import { validateTournamentPayload } from '../../../src/lib/commander/tournamentPayload';
 import { isDateKey, businessDayRange } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { weeklyOccurrences, skipDateSet, localDateKey } from '../../../src/lib/commander/weeklySchedule';
 import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
@@ -521,24 +522,24 @@ async function createTournament(req, res, staff) {
       }
       const regOpensMs = registration_opens ? Date.parse(registration_opens) : NaN;
       const resumeMs = resume_time ? Date.parse(resume_time) : NaN;
-      const skipDatesSet = new Set(
-        (Array.isArray(req.body?.skip_dates) ? req.body.skip_dates : [])
-          .map((d) => String(d || '').trim().slice(0, 10))
-          .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
-      );
+      // Weeks are stepped in the venue's own zone (same local wall time, DST
+      // safe) and skip dates match the LOCAL date; src/lib/commander/weeklySchedule.js.
+      const { timeZone: venueTz } = await fetchVenueBusinessContext(getSupabase(), venue_id);
+      const occurrences = weeklyOccurrences({
+        start: new Date(baseStartMs),
+        timeZone: venueTz,
+        weeks: repeatWeeks,
+        skipDates: skipDateSet(req.body?.skip_dates),
+      });
       const batchGroupId = schedule_group_id || randomUUID();
-      const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
       const rowsToInsert = [];
-      for (let weekIdx = 0; weekIdx < repeatWeeks; weekIdx += 1) {
-        const offsetMs = weekIdx * WEEK_MS;
-        const startIso = new Date(baseStartMs + offsetMs).toISOString();
-        const dateKey = startIso.slice(0, 10);
-        if (skipDatesSet.has(dateKey)) continue;
+      for (const occ of occurrences) {
+        if (occ.skipped) continue;
         rowsToInsert.push({
           ...insertRow,
-          scheduled_start: startIso,
-          ...(Number.isFinite(regOpensMs) ? { registration_opens: new Date(regOpensMs + offsetMs).toISOString() } : {}),
-          ...(Number.isFinite(resumeMs) ? { resume_time: new Date(resumeMs + offsetMs).toISOString() } : {}),
+          scheduled_start: occ.start.toISOString(),
+          ...(Number.isFinite(regOpensMs) ? { registration_opens: new Date(regOpensMs + occ.shiftMs).toISOString() } : {}),
+          ...(Number.isFinite(resumeMs) ? { resume_time: new Date(resumeMs + occ.shiftMs).toISOString() } : {}),
           schedule_group_id: batchGroupId,
           settings: { ...baseSettings },
         });
@@ -572,6 +573,21 @@ async function createTournament(req, res, staff) {
           schedule_group_id: batchGroupId,
         }
       });
+    }
+
+    // A single event honours skip_dates too (the Season Console sends a
+    // one-week block for a season of 13, 25, ... weeks): a skipped local date
+    // is refused instead of silently created on a holiday.
+    const singleSkip = skipDateSet(req.body?.skip_dates);
+    if (singleSkip.size > 0 && scheduled_start) {
+      const { timeZone: venueTz } = await fetchVenueBusinessContext(getSupabase(), venue_id);
+      const localKey = localDateKey(scheduled_start, venueTz);
+      if (localKey && singleSkip.has(localKey)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'SKIPPED_DATE', message: 'That Date Is On The Skip List' }
+        });
+      }
     }
 
     // The setup review keeps this UUID across retries. The primary key makes

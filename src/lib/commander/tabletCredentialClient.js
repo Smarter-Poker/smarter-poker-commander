@@ -5,6 +5,8 @@
 
 export const DEVICE_CREDENTIAL_HEADER = 'x-device-credential';
 const STORAGE_KEY = 'commander_device_credentials_v1';
+// Invalidate even a first-time request, when no stored token exists to clear.
+const pendingPairings = new Map();
 
 export function slot(venueId, tableNumber) {
   if (venueId === undefined || venueId === null || venueId === '') return '';
@@ -38,6 +40,7 @@ export function getDeviceCredential(venueId, tableNumber) {
 export function clearDeviceCredential(venueId, tableNumber) {
   const key = slot(venueId, tableNumber);
   if (!key) return;
+  pendingPairings.delete(key);
   const all = readAll();
   if (key in all) {
     delete all[key];
@@ -49,6 +52,7 @@ export function clearDeviceCredential(venueId, tableNumber) {
 export function storeDeviceCredential(venueId, token, expiresAt = null, tableNumber = null) {
   const key = slot(venueId, tableNumber);
   if (!key || typeof token !== 'string' || !token.trim()) return false;
+  pendingPairings.delete(key);
   const all = readAll();
   all[key] = { token: token.trim(), expires_at: expiresAt || null };
   writeAll(all);
@@ -102,6 +106,12 @@ export async function pairDevice({ venueId, tableNumber, staffSession, bearer, k
   let sessionVenue = null;
   try { sessionVenue = JSON.parse(header).venue_id; } catch { return false; }
   if (venueId !== undefined && venueId !== null && venueId !== '' && String(sessionVenue) !== String(venueId)) return false;
+  const targetTable = kind === 'tablet' ? tableNumber : null;
+  const target = slot(sessionVenue, targetTable);
+  if (!target) return false;
+  const previous = readAll()[target]?.token;
+  const attempt = Symbol();
+  pendingPairings.set(target, attempt);
   try {
     const headers = { 'Content-Type': 'application/json', 'x-staff-session': header };
     if (bearer) headers.Authorization = `Bearer ${bearer}`;
@@ -114,12 +124,11 @@ export async function pairDevice({ venueId, tableNumber, staffSession, bearer, k
     const data = json && json.data;
     if (!res.ok || !json.success || !data || typeof data.token !== 'string') return false;
     const key = slot(data.venue_id, kind === 'tablet' ? data.table_number : null);
-    if (!key) return false;
-    const all = readAll();
-    all[key] = { token: data.token, expires_at: data.expires_at || null };
-    writeAll(all);
-    return getDeviceCredential(data.venue_id, kind === 'tablet' ? data.table_number : null) === data.token;
+    if (key !== target || pendingPairings.get(target) !== attempt || readAll()[target]?.token !== previous) return false;
+    return storeDeviceCredential(sessionVenue, data.token, data.expires_at, targetTable);
   } catch {
     return false;
+  } finally {
+    if (pendingPairings.get(target) === attempt) pendingPairings.delete(target);
   }
 }
