@@ -124,6 +124,10 @@ const CageVaultMarkersDrawer = dynamic(
   () => import('../../src/components/commander/cashier/CageVaultMarkersDrawer'),
   { ssr: false }
 );
+const CageLeagueEscrowPanel = dynamic(
+  () => import('../../src/components/commander/cashier/CageLeagueEscrowPanel'),
+  { ssr: false }
+);
 const PrinterHealthBanner = dynamic(
   () => import('../../src/components/commander/print/PrinterHealthBanner'),
   { ssr: false }
@@ -206,6 +210,7 @@ export default function Cashier() {
   const [showComplianceDrawer, setShowComplianceDrawer] = useState(false);
   const [showChipFillsDrawer, setShowChipFillsDrawer] = useState(false);
   const [showVaultMarkersDrawer, setShowVaultMarkersDrawer] = useState(false);
+  const [showLeagueEscrowPanel, setShowLeagueEscrowPanel] = useState(false);
   const [nfcListening, setNfcListening] = useState(false);
   const [thermalConnected, setThermalConnected] = useState(false);
   const stopNfcRef = useRef(null);
@@ -2093,6 +2098,12 @@ export default function Cashier() {
                   pressed: showComplianceDrawer,
                   badge: title31AlertCount,
                 },
+                {
+                  label: 'League Escrow & Dues',
+                  Icon: Trophy,
+                  onClick: () => setShowLeagueEscrowPanel((prev) => !prev),
+                  pressed: showLeagueEscrowPanel,
+                },
               ].map(({ label, Icon, onClick, pressed, badge }) => (
                 <button
                   key={label}
@@ -2113,6 +2124,14 @@ export default function Cashier() {
                 </button>
               ))}
             </section>
+
+            {/* === LEAGUE ESCROW & DUES QUICK-VIEW PANEL (Lazy-Loaded) === */}
+            {showLeagueEscrowPanel && (
+              <CageLeagueEscrowPanel
+                venueId={venueId}
+                onClose={() => setShowLeagueEscrowPanel(false)}
+              />
+            )}
 
             {/* === TRANSACTION LOG (Lazy-Loaded) === */}
             {showLog && (

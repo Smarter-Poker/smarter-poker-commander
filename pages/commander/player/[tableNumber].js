@@ -9,6 +9,7 @@
  * - PIN-gated switch to Dealer Mode (/commander/dealer/[tableNumber]) — never exposes unguarded staff write actions or triggers 401 login redirects
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
@@ -44,6 +45,11 @@ import { useTabletKioskGuard } from '../../../src/lib/commander/tabletKioskGuard
 import TabletStatusStrip, { getTabletCopy, readStoredTabletLang, writeStoredTabletLang } from '../../../src/components/commander/tablets/TabletStatusStrip';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { STAFF_PIN_ENTRY_MAX } from '../../../src/lib/commander/staffPinRules';
+
+const PlayerTableLeaguesDrawer = dynamic(
+  () => import('../../../src/components/commander/player/PlayerTableLeaguesDrawer'),
+  { ssr: false }
+);
 
 function formatCountdown(seconds) {
   if (seconds === null || seconds === undefined) return '--:--';
@@ -173,6 +179,7 @@ function PlayerTable() {
 
   // Table-Side Service & Runner Order Quick Drawer
   const [serviceModalOpen, setServiceModalOpen] = useState(false);
+  const [leaguesDrawerOpen, setLeaguesDrawerOpen] = useState(false);
   const [serviceSeat, setServiceSeat] = useState('');
   const [serviceType, setServiceType] = useState('food');
   const [payWithComps, setPayWithComps] = useState(false);
@@ -217,6 +224,7 @@ function PlayerTable() {
   // Escape closes the topmost dialog (QA wave 2 A18).
   useEscapeToClose([
     [pinModalOpen, () => setPinModalOpen(false)],
+    [leaguesDrawerOpen, () => setLeaguesDrawerOpen(false)],
     [serviceModalOpen, () => setServiceModalOpen(false)],
     [selectedPlayer, () => setSelectedPlayer(null)],
   ]);
@@ -318,6 +326,7 @@ function PlayerTable() {
     setConciergePendingCount(0);
     setSelectedPlayer(null);
     setServiceModalOpen(false);
+    setLeaguesDrawerOpen(false);
     setPinModalOpen(false);
     setPinValue('');
     setRemoteRevoked({
@@ -1151,6 +1160,15 @@ function PlayerTable() {
           <div className="flex items-center gap-2 flex-shrink-0">
             <SatinButton variant="secondary"
               type="button"
+              data-testid="player-tablet-leagues-btn"
+              onClick={(e) => { e.stopPropagation(); setLeaguesDrawerOpen(true); }}
+              className="px-3.5 py-2 rounded-lg border border-[#1054AE]/60 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
+            >
+              <Trophy className="w-4 h-4 text-[#F2F7FF]" />
+              {tabletLang === 'es' ? 'Ligas De Póker' : 'Poker Leagues'}
+            </SatinButton>
+            <SatinButton variant="secondary"
+              type="button"
               onClick={(e) => { e.stopPropagation(); setServiceType('food'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
               className="px-3.5 py-2 rounded-lg border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
             >
@@ -1846,6 +1864,14 @@ function PlayerTable() {
             </div>
           </div>
         </div>
+      )}
+
+      {!remoteRevoked && leaguesDrawerOpen && (
+        <PlayerTableLeaguesDrawer
+          venueId={effectiveVenueId}
+          lang={tabletLang}
+          onClose={() => setLeaguesDrawerOpen(false)}
+        />
       )}
     </>
   );

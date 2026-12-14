@@ -42,6 +42,10 @@ import { SatinPanel, SatinButton, SatinChip } from '../../../../src/components/c
 import { detectMilestoneQualifiers } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import { openPrintReport } from '../../../../src/lib/commander/reportExport';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
+const TdLeagueContextStrip = dynamic(
+  () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
+  { ssr: false }
+);
 
 const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
   typeof err === 'string' ? err : err?.message || fallback;
@@ -1104,6 +1108,17 @@ export default function TDPlayers() {
         {loadError && (
           <div className="px-4">
             <LoadError message={loadError} onRetry={() => fetchFloor()} />
+          </div>
+        )}
+
+        {floor?.tournament && (
+          <div className="px-4 pt-3">
+            <TdLeagueContextStrip
+              tournament={floor.tournament}
+              mode="players"
+              fieldSize={floor?.stats?.total_entries ?? allPlayers.length}
+              playersRemaining={liveSeatedCount}
+            />
           </div>
         )}
 

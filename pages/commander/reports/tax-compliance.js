@@ -16,7 +16,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
   FileText, AlertTriangle, CheckCircle2, Loader2, Printer, ChevronDown, ChevronUp, Download,
-  Plus, RefreshCw, Search, ShieldCheck, Save, X, Copy,
+  Plus, RefreshCw, Search, ShieldCheck, Save, X, Copy, Trophy,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
@@ -33,6 +33,7 @@ import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
 import { stripW2gInternalTags } from '../../../src/lib/commander/irsEfileExport';
 import { buildRestrictedW2gWorksheet, closeRestrictedWorksheet, normalizeTaxpayerTin, printRestrictedWorksheet } from '../../../src/lib/commander/restrictedW2gWorksheet';
 import { canDo } from '../../../src/lib/commander/promotionRoles';
+import { parseLeaguePrizeTaxTag } from '../../../src/lib/commander/leagueEscrow';
 
 const W2gFilingQueuePanel = dynamic(
   () => import('../../../src/components/commander/promotions/W2gFilingQueuePanel'),
@@ -647,13 +648,17 @@ export default function TaxCompliance() {
       ? events.filter((e) => !e.w2g_generated)
       : filter === 'generated'
         ? events.filter((e) => e.w2g_generated)
-        : events;
+        : filter === 'league'
+          ? events.filter((e) => Boolean(parseLeaguePrizeTaxTag(e.notes)))
+          : events;
     if (!q) return byStatus;
-    return byStatus.filter((e) =>
-      String(e.player_name || '').toLowerCase().includes(q)
-      || String(e.event_type || '').toLowerCase().includes(q)
-      || String(e.notes || '').toLowerCase().includes(q)
-    );
+    return byStatus.filter((e) => {
+      const leagueTag = parseLeaguePrizeTaxTag(e.notes);
+      return String(e.player_name || '').toLowerCase().includes(q)
+        || String(e.event_type || '').toLowerCase().includes(q)
+        || String(e.notes || '').toLowerCase().includes(q)
+        || (leagueTag && leagueTag.label.toLowerCase().includes(q));
+    });
   }, [events, search, filter]);
 
   const filteredYtd = useMemo(() => {
@@ -1022,14 +1027,19 @@ export default function TaxCompliance() {
               >
                 {yearOptions.map((y) => <option key={y} value={y}>{y}</option>)}
               </select>
-              {['all', 'pending', 'generated'].map((f) => (
+              {[
+                { key: 'all', label: 'All' },
+                { key: 'pending', label: 'Pending' },
+                { key: 'generated', label: 'Generated' },
+                { key: 'league', label: 'League Season Prize' },
+              ].map((f) => (
                 <SatinChip
-                  key={f}
-                  selected={filter === f}
-                  onClick={() => setFilter(f)}
-                  className="min-h-[44px] px-3.5 py-2 text-xs font-semibold capitalize"
+                  key={f.key}
+                  selected={filter === f.key}
+                  onClick={() => setFilter(f.key)}
+                  className="min-h-[44px] px-3.5 py-2 text-xs font-semibold"
                 >
-                  {f}
+                  {f.label}
                 </SatinChip>
               ))}
               <SatinChip
@@ -1446,9 +1456,11 @@ export default function TaxCompliance() {
               {filteredEvents.map((evt) => {
                 const isExpanded = expandedId === evt.id;
                 const isPending = !evt.w2g_generated;
+                const leaguePrizeTag = parseLeaguePrizeTaxTag(evt.notes);
                 return (
                   <div
                     key={evt.id}
+                    data-league-season-prize={leaguePrizeTag ? 'true' : undefined}
                     className={`bg-[#0A1829] rounded-xl border overflow-hidden ${
                       isPending ? 'border-[#1054AE]/60' : 'border-[#445E77]'
                     }`}
@@ -1467,6 +1479,15 @@ export default function TaxCompliance() {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-semibold text-sm text-white">{evt.player_name}</span>
+                          {leaguePrizeTag && (
+                            <span
+                              data-testid="tax-league-season-prize-badge"
+                              className="text-xs px-2 py-0.5 rounded-full bg-[#1054AE]/30 border border-[#1054AE]/60 text-[#F2F7FF] font-bold inline-flex items-center gap-1"
+                            >
+                              <Trophy className="w-3 h-3" aria-hidden="true" />
+                              League Season Prize{leaguePrizeTag.place ? ` · Place #${leaguePrizeTag.place}` : ''}
+                            </span>
+                          )}
                           {evt.player_acknowledged && (
                             <span className="text-xs px-2 py-0.5 rounded-full bg-[#1054AE]/20 text-[#F2F7FF] inline-flex items-center gap-1">
                               <ShieldCheck className="w-3 h-3" aria-hidden="true" /> Acknowledged
@@ -1474,7 +1495,7 @@ export default function TaxCompliance() {
                           )}
                         </div>
                         <div className="text-xs text-[#BDD0E2] mt-0.5">
-                          {evt.event_date} - {EVENT_TYPE_OPTIONS.find((o) => o.value === evt.event_type)?.label || evt.event_type}
+                          {evt.event_date} - {leaguePrizeTag ? 'League Season Prize' : (EVENT_TYPE_OPTIONS.find((o) => o.value === evt.event_type)?.label || evt.event_type)}
                         </div>
                       </div>
                       <div className="text-right shrink-0">

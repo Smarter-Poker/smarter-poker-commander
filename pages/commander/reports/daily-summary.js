@@ -19,6 +19,7 @@ import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
 import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
 import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
+import RestrictedLeagueEscrowCard from '../../../src/components/commander/reports/RestrictedLeagueEscrowCard';
 
 const CurrencyReportsPanel = dynamic(
   () => import('../../../src/components/commander/reports/CurrencyReportsPanel'),
@@ -708,6 +709,12 @@ export default function DailySummaryReport() {
                 )}
               </div>
             </div>
+
+            {/* Segregated Non-House Custodial League Escrow Liability */}
+            <RestrictedLeagueEscrowCard
+              escrow={dailyReport?.league_escrow}
+              periodLabel={date || 'Today'}
+            />
 
             {/* Title 31 currency reports for this business day (manager read). */}
             {venueId && <CurrencyReportsPanel venueId={venueId} date={requestedDate} variant="section" refreshKey={currencyRefresh} />}

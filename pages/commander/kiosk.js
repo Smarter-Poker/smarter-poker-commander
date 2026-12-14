@@ -25,6 +25,10 @@ const PlayerFreerollProgressPanel = dynamic(
   () => import('../../src/components/commander/player/PlayerFreerollProgressPanel'),
   { ssr: false }
 );
+const MemberLeagueBadges = dynamic(
+  () => import('../../src/components/commander/leagues/MemberLeagueBadges'),
+  { ssr: false }
+);
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Search, Phone, ChevronRight, Loader2, CheckCircle2,
@@ -898,6 +902,9 @@ export default function MembershipKiosk() {
       setSuccessMeta({
         receiptTitle: 'Member Check-In Receipt',
         playerName: titleCase(member.first_name || fullName || 'Player'),
+        fullName: fullName || '',
+        memberId: member.id || null,
+        userId: member.user_id || null,
         playerId: member.user_id || member.id || null,
         gamesLabel: checkedGames.join(', '),
         milestonesAwarded: asArray(checkinResult.data?.milestones_awarded),
@@ -1012,6 +1019,9 @@ export default function MembershipKiosk() {
         setSuccessMeta({
           receiptTitle: 'Member Check-In Receipt',
           playerName: titleCase(displayName),
+          fullName: displayName || '',
+          memberId: matchedMember?.id || null,
+          userId: matchedMember?.user_id || wlMatches[0]?.player_id || null,
           playerId: matchedMember?.user_id || matchedMember?.id || wlMatches[0]?.player_id || null,
           gamesLabel: wlCheckedGames.join(', '),
           milestonesAwarded: asArray(checkinPayload?.milestones_awarded),
@@ -1125,6 +1135,9 @@ export default function MembershipKiosk() {
         setSuccessMeta({
           receiptTitle: 'Member Check-In Receipt',
           playerName: titleCase(displayName),
+          fullName: displayName || '',
+          memberId: matchedMember?.id || null,
+          userId: matchedMember?.user_id || wlMatches[0]?.player_id || null,
           playerId: matchedMember?.user_id || matchedMember?.id || wlMatches[0]?.player_id || null,
           gamesLabel: wlCheckedGames.join(', '),
           milestonesAwarded: asArray(phoneCheckinPayload?.milestones_awarded),
@@ -1606,6 +1619,16 @@ export default function MembershipKiosk() {
               </details>
                 {checkInComplete && <div className="kiosk-checkin-result kiosk-readout">
                   <h2 className="kiosk-result-name">{successMsg}</h2>
+                  {Boolean(staffHeader) && (successMeta?.memberId || successMeta?.userId || successMeta?.fullName || successMeta?.playerName) && (
+                    <div className="my-2.5 flex justify-center" data-testid="kiosk-checkin-league-badges">
+                      <MemberLeagueBadges
+                        memberId={successMeta?.memberId || undefined}
+                        userId={successMeta?.userId || undefined}
+                        name={successMeta?.fullName || successMeta?.playerName || undefined}
+                        className="justify-center"
+                      />
+                    </div>
+                  )}
                   {(successMeta?.winbackRedeemed?.banner || asArray(successMeta?.milestonesAwarded).length > 0) && (
                     <div
                       role="status"

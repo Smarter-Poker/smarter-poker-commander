@@ -5,6 +5,7 @@ import { apiError, readJson } from '../../../lib/commander/apiShape';
 import { classifySeatTimeState } from '../../../lib/commander/timeAlertEngine';
 import { KioskIcon } from './KioskChrome';
 import { SatinButton } from '../shared/Satin';
+import MemberLeagueBadges from '../leagues/MemberLeagueBadges';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 
 const TABS = ['Overview', 'Visit History', 'Transactions', 'Personal Info'];
@@ -114,7 +115,16 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab
     {!member && !busy && <SatinButton variant="primary" className="w-full py-4" onClick={onRescan}>Scan Again</SatinButton>}
     {member && <>
       {tab === 'Overview' && <div className="kiosk-identity"><p>{member.first_name} {member.last_name} · {member.member_number}</p>
-      <p>{member.membership_active ? 'Membership Active' : member.membership_payment_required ? 'Membership Payment Required' : `Membership ${titleCase(String(member.membership_status || 'inactive').replace(/_/g, ' '))}`}{member.membership_expires ? ` · Expires ${date(member.membership_expires)}` : ''}</p></div>}
+      <p>{member.membership_active ? 'Membership Active' : member.membership_payment_required ? 'Membership Payment Required' : `Membership ${titleCase(String(member.membership_status || 'inactive').replace(/_/g, ' '))}`}{member.membership_expires ? ` · Expires ${date(member.membership_expires)}` : ''}</p>
+      {Boolean(staffHeader) && (
+        <MemberLeagueBadges
+          memberId={member.id || undefined}
+          userId={member.user_id || undefined}
+          name={`${member.first_name || ''} ${member.last_name || ''}`.trim() || undefined}
+          className="mt-2"
+        />
+      )}
+      </div>}
       {tab === 'Overview' && <div className="kiosk-stats">{overviewStats.map(([statKey, label, value]) => <div key={statKey} data-stat={statKey} className="kiosk-readout"><span>{label}</span><strong>{value}</strong></div>)}</div>}
       {tab === 'Overview' && <div className="kiosk-tabs" role="tablist" aria-label="Account Sections">{TABS.map(label => <button key={label} type="button" role="tab" aria-selected={tab === label} aria-pressed={tab === label} id={`kiosk-tab-${label.replace(/ /g, '-')}`} aria-controls="kiosk-account-section" onClick={() => { setTab(label); setNotice(''); }}>{label}</button>)}</div>}
       <section role="tabpanel" id="kiosk-account-section" aria-label={tab}>
