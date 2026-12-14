@@ -13,11 +13,18 @@ import { MAX_SLIDE_DATA_URL_BYTES, validateSlideImageUrl } from '../../../lib/co
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 import ui from '../../../../styles/ClockGallery.module.css';
+// Phase 6: Build It For Me, accessibility, and shape cues beside every state shown by colour.
+import ClockBuildForMe from './ClockBuildForMe';
+import ClockAccessibilityFields from './ClockAccessibilityFields';
+import { ClockStateIcon } from './TournamentClockBoard';
+import { CLOCK_STATE_CUES, showWhenCue } from '../../../lib/commander/clockAccessibility';
 
 const IMAGE_TYPES = 'image/png,image/jpeg,image/webp,image/gif';
 
 // The room's own line. Typing is kept locally so spaces survive; the layout stores the cleaned text.
-function CustomTextField({ value, onCommit, label = 'Text', max = CLOCK_TEXT_MAX, placeholder = 'Welcome To The Room', tokens = true }) {
+// Each field sits in its tile's named settings group, so "Label" is announced with the tile it belongs to.
+// `tokenName` names the live value picker; the Spanish text has its own so the two are told apart.
+function CustomTextField({ value, onCommit, label = 'Text', max = CLOCK_TEXT_MAX, placeholder = 'Welcome To The Room', tokens = true, tokenName = 'Insert Live Value' }) {
   const [draft, setDraft] = useState(value || '');
   const stored = useRef(value || '');
   useEffect(() => {
@@ -33,8 +40,8 @@ function CustomTextField({ value, onCommit, label = 'Text', max = CLOCK_TEXT_MAX
     <label className={ui.tileField}><span>{label}</span>
       <input type="text" value={draft} maxLength={max} placeholder={placeholder} onChange={event => change(event.target.value)} />
     </label>
-    {tokens && <label className={ui.tileField}><span>Insert Live Value</span>
-      <select aria-label="Insert Live Value" value="" onChange={event => { if (event.target.value) change(`${draft}${draft && !draft.endsWith(' ') ? ' ' : ''}{${event.target.value}}`); }}>
+    {tokens && <label className={ui.tileField}><span>{tokenName}</span>
+      <select aria-label={tokenName} value="" onChange={event => { if (event.target.value) change(`${draft}${draft && !draft.endsWith(' ') ? ' ' : ''}{${event.target.value}}`); }}>
         <option value="">Choose A Value</option>
         {CLOCK_TEXT_TOKENS.map(token => <option key={token.id} value={token.id}>{token.label}</option>)}
       </select>
@@ -89,7 +96,7 @@ function CustomImageField({ value, slides, venueId, onPick, onSlides, label = 'I
       </select>
     </label>
     <input ref={file} type="file" accept={IMAGE_TYPES} hidden aria-label={uploadLabel} onChange={upload} />
-    <SatinButton size="sm" disabled={busy || !venueId} onClick={() => file.current?.click()}><ImagePlus size={16} /> {busy ? 'Uploading' : 'Upload Image'}</SatinButton>
+    <SatinButton size="sm" disabled={busy || !venueId} onClick={() => file.current?.click()}><ImagePlus size={16} aria-hidden="true" /> {busy ? 'Uploading' : 'Upload Image'}</SatinButton>
     {error && <span role="alert" className={ui.tileError}>{error}</span>}
   </>;
 }
@@ -128,9 +135,10 @@ function GridEditor({ layout, onLayout, warnings }) {
         const [x, y, w, h] = cells[id];
         return <SatinButton key={id} variant="card" size="sm" pressed={id === current} className={ui.gridItem}
           data-grid-item={id} data-grid-cell={`${x},${y},${w},${h}`} data-readability-flag={warnings[id] ? 'small' : undefined}
-          aria-label={`${itemLabel(id)}, Column ${x + 1}, Row ${y + 1}, ${w} By ${h}`}
+          aria-label={`${itemLabel(id)}, Column ${x + 1}, Row ${y + 1}, ${w} By ${h}${warnings[id] ? ', Hard To Read' : ''}`}
           style={{ gridColumn: `${x + 1} / span ${w}`, gridRow: `${y + 1} / span ${h}` }}
-          onClick={() => setSelected(id)} onKeyDown={event => onKey(id, event)}>{itemLabel(id)}</SatinButton>;
+          onClick={() => setSelected(id)} onKeyDown={event => onKey(id, event)}>
+          {warnings[id] && <ClockStateIcon cue="hard_to_read" className={ui.cue} />}{itemLabel(id)}</SatinButton>;
       })}
     </div>
     <div className={ui.gridControls} role="group" aria-label={`Place ${label}`}>
@@ -153,6 +161,8 @@ function TileStyleFields({ tile, options, onOptions }) {
   const label = tile.label;
   return <>
     <CustomTextField label="Label" max={CLOCK_LABEL_MAX} placeholder={label} tokens={false} value={options.label} onCommit={text => onOptions({ label: text }, true)} />
+    <CustomTextField label="Spanish Label" max={CLOCK_LABEL_MAX} placeholder={options.label || label} tokens={false}
+      value={options.labelEs} onCommit={text => onOptions({ labelEs: text }, true)} />
     <label className={ui.tileField}><span>Size</span>
       <select aria-label={`${label} Size`} value={options.size || 'standard'} onChange={event => onOptions({ size: event.target.value === 'standard' ? '' : event.target.value })}>
         {CLOCK_TILE_SIZES.map(size => <option key={size.id} value={size.id}>{size.label}</option>)}
@@ -208,7 +218,7 @@ export function ClockLookFields({ displayOptions, onChange, venueId = null, slid
 // applyClockLayout, so the preview, the saved preset and the TV read one layout.
 // `onChange(next, { typing })`: typing changes are merged into one undo step.
 export default function ClockElementsBuilder({ displayOptions, onChange, venueId = null, slides = null, onSlides = () => {},
-  warnings = {}, undo = null, onRestore = null }) {
+  warnings = {}, undo = null, onRestore = null, theme = null }) {
   const [adding, setAdding] = useState(null);
   const [note, setNote] = useState('');
   const layout = effectiveClockLayout(displayOptions);
@@ -242,10 +252,12 @@ export default function ClockElementsBuilder({ displayOptions, onChange, venueId
       <SatinButton pressed={!grid} onClick={() => grid && save(clockLayoutWithoutGrid(layout))}><Rows3 size={16} /> Four Zones</SatinButton>
       <SatinButton pressed={grid} onClick={() => !grid && save(convertClockLayoutToGrid(layout))}><LayoutGrid size={16} /> Snap Grid</SatinButton>
     </div>
+    <ClockBuildForMe displayOptions={displayOptions} theme={theme || {}} onUse={next => { setAdding(null); setNote(''); save(next); }} />
     {grid && <GridEditor layout={layout} onLayout={save} warnings={warnings} />}
     {note && <p role="status" className={ui.gridNote}>{note}</p>}
     <SatinPanel as="section" depth="inset" aria-label="Readability Check" className={ui.zone} data-tour="cs-readability">
-      <h3 className={ui.zoneHead}>Readability Check<span data-readability-count={flagged.length}>{flagged.length ? `${flagged.length} Hard To Read` : 'All Readable'}</span></h3>
+      <h3 className={ui.zoneHead}>Readability Check<span data-readability-count={flagged.length} className={ui.headIcon}>
+        {flagged.length ? <><ClockStateIcon cue="hard_to_read" className={ui.cue} />{`${flagged.length} Hard To Read`}</> : 'All Readable'}</span></h3>
       <div className={ui.tileSettings}>
         <label className={ui.tileField}><span>TV Size</span>
           <select aria-label="Check TV Size" value={look.screen || CLOCK_CHECK_SCREENS[0]} onChange={event => save(setClockLook(layout, { screen: Number(event.target.value) === CLOCK_CHECK_SCREENS[0] ? '' : Number(event.target.value) }))}>
@@ -259,6 +271,7 @@ export default function ClockElementsBuilder({ displayOptions, onChange, venueId
         </label>
       </div>
     </SatinPanel>
+    <ClockAccessibilityFields layout={layout} look={look} onLayout={save} />
     {CLOCK_ZONES.map(zone => {
       const ids = layout.zones[zone.id];
       const available = CLOCK_TILES.filter(tile => tile.zones.includes(zone.id) && !placed.has(tile.id));
@@ -270,11 +283,13 @@ export default function ClockElementsBuilder({ displayOptions, onChange, venueId
           {ids.map((id, index) => {
             const tile = clockTile(id), label = tile.label, options = clockTileOptions(layout, id), warning = warnings[id];
             return <SatinPanel as="li" depth="row" key={id} className={ui.tile} data-tour={index === 0 && zone.id === 'left' ? 'cs-tile-style' : undefined}>
-              <span>{label}</span>
+              <span>{label}{options.when && showWhenCue(options.when) && <em className={ui.ruleCue} data-rule-cue={options.when}>
+                <ClockStateIcon cue={showWhenCue(options.when)} className={ui.cue} />{CLOCK_STATE_CUES[showWhenCue(options.when)].label}</em>}</span>
               {!grid && <SatinButton size="sm" aria-label={`Move ${label} Up`} disabled={index === 0} onClick={() => move(zone.id, index, -1)}><ArrowUp size={16} /></SatinButton>}
               {!grid && <SatinButton size="sm" aria-label={`Move ${label} Down`} disabled={index === ids.length - 1} onClick={() => move(zone.id, index, 1)}><ArrowDown size={16} /></SatinButton>}
               <SatinButton size="sm" variant="danger" aria-label={`Remove ${label}`} onClick={() => commit(zone.id, ids.filter(item => item !== id))}><X size={16} /></SatinButton>
-              {warning && <p className={ui.tileWarning} role="alert" data-readability-warning={id} data-tv-px={warning.tvPx} data-need-px={warning.needPx}>{hardToRead}</p>}
+              {warning && <p className={ui.tileWarning} role="alert" data-readability-warning={id} data-tv-px={warning.tvPx} data-need-px={warning.needPx}>
+                <ClockStateIcon cue="hard_to_read" className={ui.cue} />{hardToRead}</p>}
               <div className={ui.tileSettings} role="group" aria-label={`${label} Settings`}>
                 <label className={ui.tileField}><span>Show When</span>
                   <select aria-label={`Show ${label} When`} value={options.when || 'always'} onChange={event => setOptions(id, { when: event.target.value })}>
@@ -282,6 +297,8 @@ export default function ClockElementsBuilder({ displayOptions, onChange, venueId
                   </select>
                 </label>
                 {tile.options.includes('text') && <CustomTextField value={options.text} onCommit={text => setOptions(id, { text }, true)} />}
+                {tile.options.includes('text') && <CustomTextField label="Spanish Text" tokenName="Add Live Value To Spanish Text" placeholder={options.text || 'Spanish Version'}
+                  value={options.textEs} onCommit={textEs => setOptions(id, { textEs }, true)} />}
                 {tile.options.includes('image') && <CustomImageField value={options.image} slides={slides} venueId={venueId}
                   onPick={image => setOptions(id, { image })} onSlides={onSlides} />}
                 {zone.id !== 'center' && <TileStyleFields tile={tile} options={options} onOptions={(patch, typing) => setOptions(id, patch, typing)} />}

@@ -8,11 +8,34 @@ import {
   CLOCK_GRID_COLS, CLOCK_GRID_ROWS, CLOCK_LOGO_POSITIONS, CLOCK_TILE_SIZES, DEFAULT_CLOCK_LAYOUT, clockLook, clockSampleFacts, clockShowWhen, clockTile,
   clockTileOptions, isClockGridLayout, normalizeClockLayout,
 } from '../../../lib/commander/clockLayout';
+// Phase 6 accessibility: High Contrast, Larger Text, shape cues and the room's own Spanish words.
+import {
+  CLOCK_HIGH_CONTRAST, CLOCK_LARGE_TEXT, CLOCK_STATE_CUES, clockRegistrationCue, clockStatusCue, formatRoomBilingualText,
+} from '../../../lib/commander/clockAccessibility';
 
 export { DEFAULT_CLOCK_THEME };
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
+// High Contrast (Phase 6): pure black fields, white numerals, black steel bands. The accent glow is
+// switched off (black) so no field is lifted off black; the silver frames come from the stylesheet.
+const HIGH_CONTRAST_BAND = `linear-gradient(180deg, ${CLOCK_HIGH_CONTRAST.band.join(', ')})`;
+const HIGH_CONTRAST_STYLE = Object.freeze({
+  '--clock-bg': CLOCK_HIGH_CONTRAST.field, '--clock-text': CLOCK_HIGH_CONTRAST.text, '--clock-accent': CLOCK_HIGH_CONTRAST.field,
+  '--clock-blinds': CLOCK_HIGH_CONTRAST.text, '--clock-header': CLOCK_HIGH_CONTRAST.field, '--clock-header-face': HIGH_CONTRAST_BAND,
+  '--clock-band-face': HIGH_CONTRAST_BAND, '--clock-level-face': HIGH_CONTRAST_BAND, '--clock-registration-face': HIGH_CONTRAST_BAND,
+  '--clock-progress-face': `linear-gradient(180deg, ${CLOCK_HIGH_CONTRAST.text}, ${CLOCK_HIGH_CONTRAST.frame[1]})`,
+});
+
+/** The theme a board is drawn with: a High Contrast look replaces the room's colours with black and white. */
+export function clockAccessibleTheme(theme = {}, layout = null) {
+  const look = clockLook(normalizeClockLayout(layout));
+  if (look.contrast !== 'high') return theme;
+  return { ...theme, background: CLOCK_HIGH_CONTRAST.field, text: CLOCK_HIGH_CONTRAST.text, blinds: CLOCK_HIGH_CONTRAST.text,
+    headerBg: CLOCK_HIGH_CONTRAST.field, contrast: 'high' };
+}
+
 export function clockThemeStyle(theme = {}) {
+  if (theme.contrast === 'high') return { ...HIGH_CONTRAST_STYLE };
   const accent = theme.accent || DEFAULT_CLOCK_THEME.accent;
   const standardCobalt = String(accent).toUpperCase() === DEFAULT_CLOCK_THEME.accent;
   return { '--clock-bg': theme.background || DEFAULT_CLOCK_THEME.background,
@@ -56,6 +79,26 @@ const money = value => '$' + Number(value || 0).toLocaleString('en-US', { minimu
 function ordinal(value) {
   const n = Number(value), v = n % 100;
   return n + (['th', 'st', 'nd', 'rd'][(v - 20) % 10] || ['th', 'st', 'nd', 'rd'][v] || 'th');
+}
+
+// Shapes that carry a state without colour (CLOCK_STATE_CUES). Drawn in the text colour, 1em square.
+const CUE_PATHS = {
+  circle_check: <><circle cx="12" cy="12" r="9" /><path d="M7.5 12.5l3 3 6-6.5" /></>,
+  circle_slash: <><circle cx="12" cy="12" r="9" /><path d="M5.6 5.6l12.8 12.8" /></>,
+  cup: <><path d="M5 9h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5z" /><path d="M16 10h1.5a2.5 2.5 0 0 1 0 5H16" /><path d="M8 3v3M12 3v3" /></>,
+  pause_bars: <><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></>,
+  hand: <><path d="M8 13V6a1.5 1.5 0 0 1 3 0v5M11 11V4.5a1.5 1.5 0 0 1 3 0V11M14 11V6a1.5 1.5 0 0 1 3 0v8a6 6 0 0 1-6 6h-.5a6 6 0 0 1-5-2.7L3.8 14a1.5 1.5 0 0 1 2.4-1.8L8 14" /></>,
+  trophy: <><path d="M8 4h8v5a4 4 0 0 1-8 0z" /><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 20h8" /></>,
+  target: <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1" /></>,
+  crown: <path d="M4 18h16M4 15l2-9 4 5 2-6 2 6 4-5 2 9z" />,
+  layers: <><path d="M12 4l8 4-8 4-8-4z" /><path d="M4 12l8 4 8-4M4 16l8 4 8-4" /></>,
+  triangle_alert: <><path d="M12 3l10 18H2z" /><path d="M12 10v5M12 18v.5" /></>,
+};
+export function ClockStateIcon({ cue, className }) {
+  const shape = CLOCK_STATE_CUES[cue]?.shape;
+  if (!shape) return null;
+  return <svg className={className || styles.cueIcon} viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" strokeWidth="2.4"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" data-clock-cue={cue} data-cue-shape={shape}>{CUE_PATHS[shape]}</svg>;
 }
 
 // Width of a bold label or value in em: digits are tabular, punctuation is narrow.
@@ -134,8 +177,15 @@ export default function TournamentClockBoard({ layout, ...props }) {
 function ClockBoard({ countdown, level, status, statusDetail, totalEntries, playersRemaining,
   averageStack, totalChips, blinds, ante, nextRound, nextRoundTitle, registration, progress = 0,
   prizePool, payouts = [], nextBreak, colorUp, leaders = [], qr, onTimerClick,
-  showPrizePool = true, showPayouts = true, denominations, payoutPage = 0, tr = (s) => s, layout, facts, screen }) {
+  showPrizePool = true, showPayouts = true, denominations, payoutPage = 0, tr = (s) => s, layout, facts, screen, bilingual = null }) {
   const custom = Boolean(layout);
+  // Phase 6: the board look can switch on High Contrast and Larger Text.
+  const boardLook = custom ? clockLook(layout) : {};
+  const highContrast = boardLook.contrast === 'high', largeText = boardLook.largeText === true;
+  const textBoost = largeText ? CLOCK_LARGE_TEXT.scale : 1;
+  const access = { ...(highContrast ? { 'data-clock-contrast': 'high' } : null), ...(largeText ? { 'data-clock-large-text': 'on' } : null) };
+  // The room's own words with the Spanish it typed, as the TV's bilingual mode shows them.
+  const roomWords = (en, es) => (bilingual && es ? formatRoomBilingualText(en, es, bilingual.mode, bilingual.locale) : en);
   const zones = (layout || DEFAULT_CLOCK_LAYOUT).zones;
   const grid = custom && isClockGridLayout(layout) ? layout.grid : null;
   const top10 = leaders.slice(0, 10);
@@ -180,16 +230,22 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
   const allowed = id => !custom || clockShowWhen(options(id).when, data);
 
   // Per-tile styling a room chose: label, size emphasis and frame finish.
+  // Larger Text: nothing below the Standard size, and every size a step larger.
   const looks = id => {
     const o = options(id);
     const size = CLOCK_TILE_SIZES.find(item => item.id === o.size) || CLOCK_TILE_SIZES[0];
-    return { scale: size.scale, grow: size.grow, finish: o.finish || null, hideLabel: o.hideLabel === true, label: o.label || null };
+    const scale = largeText ? Math.max(1, size.scale) * textBoost : size.scale, grow = largeText ? Math.max(1, size.grow) : size.grow;
+    const label = o.label || (o.labelEs ? clockTile(id)?.label : null);
+    return { scale, grow, finish: o.finish || null, hideLabel: o.hideLabel === true, label: label ? roomWords(label, o.labelEs) : null };
   };
   const entry = id => {
     const tile = clockTile(id);
     if (!tile) return null;
     if ((id === 'prize_pool' && !showPrizePool) || (id === 'payouts' && !showPayouts) || !allowed(id)) return null;
-    const value = tile.select(data, options(id));
+    const o = options(id);
+    let value = tile.select(data, o);
+    // Custom text with a Spanish version: the bilingual TV shows it as the room wrote it.
+    if (typeof value === 'string' && o.textEs && bilingual) value = roomWords(value, tile.select(data, { ...o, text: o.textEs }));
     return value === null || value === undefined ? null : { id, tile, value, look: looks(id) };
   };
 
@@ -248,7 +304,7 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
     const text = String(value);
     if (!custom) return <div className={styles.stat} key={id}><span>{label}</span><strong style={text.length > 9 ? { fontSize: `min(${32 / text.length}em, calc((100cqh - 2.28em) / 1.02))` } : undefined}>{text}</strong></div>;
     return <div className={styles.stat + finish} key={id} {...frame} style={place || undefined}>
-      {showLabel && <span style={{ fontSize: `min(${fitEm(label, 1.9, railEm)}em, 28cqh)`, whiteSpace: 'nowrap' }}>{label}</span>}
+      {showLabel && <span style={{ fontSize: `min(${fitEm(label, 1.9 * textBoost, railEm)}em, ${Math.round(28 * textBoost)}cqh)`, whiteSpace: 'nowrap' }}>{label}</span>}
       <strong style={{ fontSize: `min(${fitEm(text, 5.65 * look.scale, railEm)}em, calc((100cqh - ${showLabel ? 'min(2.28em, 33.6cqh)' : '0em'}) / 1.02))`, whiteSpace: 'nowrap' }}>{text}</strong>
     </div>;
   };
@@ -292,12 +348,12 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
 
   const timerFrame = place => <div className={styles.timeFrame} data-clock-section="timer" style={place || undefined}>
     <div className={styles.level}>{tr(`Level ${level}`)}</div>
-    {status && <div className={styles.status}>{status}</div>}
+    {status && <div className={styles.status}><ClockStateIcon cue={clockStatusCue(status)} />{status}</div>}
     {statusDetail && <div data-clock-pause-reason="1" style={{ fontSize: '1.35cqw', fontWeight: 700, color: '#F2F7FF', letterSpacing: '0.04em', opacity: 0.92, marginTop: '0.15em', textAlign: 'center' }}>{statusDetail}</div>}
     <div className={styles.timerWindow} style={longTimer ? { fontSize: `${87.5 / timerText.length}cqw` } : undefined}>
       <div role="timer" aria-label="Tournament Countdown" className={styles.timer} style={longTimer ? { '--countdown-fit': `${100 / timerWidth}cqw` } : undefined} onClick={onTimerClick}>{countdown}</div>
     </div>
-    {registration && <div className={styles.registration}>{registration}</div>}
+    {registration && <div className={styles.registration}><ClockStateIcon cue={clockRegistrationCue(registration)} />{registration}</div>}
     <div className={styles.progress} role="progressbar" aria-label="Level Progress" aria-valuenow={levelProgress}>
       <span style={{ width: `${levelProgress}%` }} />
     </div>
@@ -320,7 +376,7 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
       return { gridColumn: `${x + 1} / span ${w}`, gridRow: `${y + 1} / span ${h}`, minWidth: 0, minHeight: 0 };
     };
     const tiles = ['left', 'right', 'bottom'].flatMap(zone => zones[zone]).filter(id => grid.cells[id]).map(entry).filter(Boolean);
-    return <div className={`${styles.main} ${styles.gridBoard}`} data-clock-board="premium" data-clock-layout="grid" data-clock-screen={screen || undefined}
+    return <div className={`${styles.main} ${styles.gridBoard}`} data-clock-board="premium" data-clock-layout="grid" data-clock-screen={screen || undefined} {...access}
       style={{ gridTemplateColumns: `repeat(${CLOCK_GRID_COLS}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${CLOCK_GRID_ROWS}, minmax(0, 1fr))` }}>
       {timerFrame(cell('timer'))}
       {blindsFrame(cell('blinds'))}
@@ -340,7 +396,7 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
   const hasLeft = !custom || left.length > 0, hasRight = !custom || right.length > 0;
   const columns = custom ? { gridTemplateColumns: `${hasLeft ? '24.5% ' : ''}minmax(0, 1fr)${hasRight ? ' 26%' : ''}` } : undefined;
   return <>
-    <div className={styles.main} data-clock-board="premium" data-clock-layout={custom ? 'custom' : undefined} data-clock-screen={screen || undefined} style={columns}>
+    <div className={styles.main} data-clock-board="premium" data-clock-layout={custom ? 'custom' : undefined} data-clock-screen={screen || undefined} style={columns} {...access}>
       {hasLeft && <aside className={styles.stats} aria-label="Tournament Statistics">
         {left}
       </aside>}
@@ -352,7 +408,7 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
         {right}
       </aside>}
     </div>
-    {(leadersItem || strip || qr) && <div className={styles.bottom}>
+    {(leadersItem || strip || qr) && <div className={styles.bottom} {...access}>
       {leadersItem ? (custom ? drawStrip(leadersItem) : <section className={styles.leaders} aria-label="Top 10 Chip Leaders"><h2><small>Top 10</small><span>{tr('Chip Leaders')}</span></h2>
         <ContinuousClockTicker axis="x" count={top10.length} viewportClass={styles.leaderViewport} label="Chip Leader List">
           {top10.length ? top10.map((p, i) => <span className={styles.leader} key={i}>
@@ -367,7 +423,7 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
 
 // One place for the sample board both editors and the gallery show.
 // `scene` is a sample moment (CLOCK_SAMPLE_MOMENTS); `facts` adds what the room already has (its chosen image).
-export function ClockSampleBoard({ displayOptions = {}, scene = 'level', facts, screen }) {
+export function ClockSampleBoard({ displayOptions = {}, scene = 'level', facts, screen, bilingual = null }) {
   const sample = { ...clockSampleFacts(scene), ...facts };
   const onBreak = scene === 'break';
   const plain = scene === 'level' || onBreak;
@@ -377,7 +433,7 @@ export function ClockSampleBoard({ displayOptions = {}, scene = 'level', facts, 
     blinds={sample.blindsText} ante={plain ? 'BBA 200' : undefined} nextRound={displayOptions.show_next_round === false ? null : '150 / 300 · BBA 300'} nextRoundTitle="Next Level" progress={onBreak ? 0 : 25}
     prizePool={sample.prizePool} payouts={sample.payouts} nextBreak={sample.nextBreak}
     showPrizePool={displayOptions.show_prize_pool !== false} showPayouts={displayOptions.show_payouts !== false}
-    leaders={sample.leaders} layout={displayOptions.layout} facts={sample} screen={screen}
+    leaders={sample.leaders} layout={displayOptions.layout} facts={sample} screen={screen} bilingual={bilingual}
     denominations={displayOptions.show_chip_colors === true && Array.isArray(displayOptions.chip_denominations) && displayOptions.chip_denominations.length > 0
       ? <ClockChipDenominations chips={displayOptions.chip_denominations} /> : null} />;
 }
@@ -404,11 +460,13 @@ export function clockBackdropStyle(layout, slideImages) {
 /** Where the room logo sits in the clock header ('left' unless the room moved or hid it). */
 export const clockLogoPosition = layout => clockLook(normalizeClockLayout(layout)).logo || 'left';
 
-export function ClockThemePreview({ theme, displayOptions = {}, venueName = 'Club Commander', venueLogo, venueFallbackLogo, scene = 'level', facts, screen }) {
+// `bilingual` ({ mode, locale }) previews the room's own Spanish words the way a bilingual TV shows them.
+export function ClockThemePreview({ theme, displayOptions = {}, venueName = 'Club Commander', venueLogo, venueFallbackLogo, scene = 'level', facts, screen, bilingual = null,
+  label = 'Clock Theme Preview' }) {
   const backdrop = clockBackdropStyle(displayOptions.layout, facts?.slideImages);
-  return <div className={styles.preview} style={{ ...clockThemeStyle(theme), ...(backdrop || (displayOptions.background_image_url ? { backgroundImage: `url(${displayOptions.background_image_url})`, backgroundSize: 'cover' } : {})) }} role="group" aria-label="Clock Theme Preview">
+  return <div className={styles.preview} style={{ ...clockThemeStyle(clockAccessibleTheme(theme, displayOptions.layout)), ...(backdrop || (displayOptions.background_image_url ? { backgroundImage: `url(${displayOptions.background_image_url})`, backgroundSize: 'cover' } : {})) }} role="group" aria-label={label}>
     <ClockDisplayHeader venueName={venueName} title="Tournament Preview" logo={venueLogo} fallbackLogo={venueFallbackLogo} logoPosition={clockLogoPosition(displayOptions.layout)} />
-    <ClockSampleBoard displayOptions={displayOptions} scene={scene} facts={facts} screen={screen} />
+    <ClockSampleBoard displayOptions={displayOptions} scene={scene} facts={facts} screen={screen} bilingual={bilingual} />
     <div className={styles.previewFooter}>Dealer Rotation <span>Powered By Smarter Poker</span></div>
   </div>;
 }

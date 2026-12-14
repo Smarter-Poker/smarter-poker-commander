@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Pause, Play, RotateCcw, X } from 'lucide-react';
 import TournamentClockBoard, {
-  ClockChipDenominations, ClockDisplayHeader, clockBackdropStyle, clockLogoPosition, clockThemeStyle,
+  ClockChipDenominations, ClockDisplayHeader, clockAccessibleTheme, clockBackdropStyle, clockLogoPosition, clockThemeStyle,
 } from './TournamentClockBoard';
 import { SatinButton, SatinChip, SatinDialog } from '../shared/Satin';
 import board from '../../../../styles/TournamentClockBoard.module.css';
@@ -70,7 +70,7 @@ export default function ClockRehearsal({ preset, venueName, venueLogo, venueFall
       </div>
       <div className={rh.stage}>
         <div className={board.preview} role="group" aria-label="Rehearsal Clock" data-rehearsal-moment={reached?.id}
-          style={{ ...clockThemeStyle(theme), ...(backdrop || (image ? { backgroundImage: `url(${image})`, backgroundSize: 'cover' } : {})) }}>
+          style={{ ...clockThemeStyle(clockAccessibleTheme(theme, options.layout)), ...(backdrop || (image ? { backgroundImage: `url(${image})`, backgroundSize: 'cover' } : {})) }}>
           <ClockDisplayHeader venueName={venueName} title="Sample Tournament" logo={venueLogo} fallbackLogo={venueFallbackLogo}
             logoPosition={clockLogoPosition(view.layout)} />
           <TournamentClockBoard {...props} facts={facts} screen={pick?.screen.id}

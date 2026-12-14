@@ -106,9 +106,16 @@ export default function ClockSetup() {
 }
 
 // Sample data stays local. The TV board, header and stylesheet are shared unchanged.
-function SampleClock({ scene, theme, displayOptions, venueName, venueLogo, venueFallbackLogo, facts, screen }) {
+// The room's own Spanish words (Phase 6) previewed the way a bilingual TV shows them.
+const PREVIEW_LANGUAGES = [
+    { id: 'en', label: 'English', bilingual: null },
+    { id: 'es', label: 'Spanish', bilingual: { mode: 'es', locale: 'es' } },
+    { id: 'dual', label: 'Both', bilingual: { mode: 'dual', locale: 'en' } },
+];
+function SampleClock({ scene, theme, displayOptions, venueName, venueLogo, venueFallbackLogo, facts, screen, language = 'en' }) {
     return <ClockThemePreview theme={theme} displayOptions={displayOptions} venueName={venueName}
-        venueLogo={venueLogo} venueFallbackLogo={venueFallbackLogo} scene={scene} facts={facts} screen={screen} />;
+        venueLogo={venueLogo} venueFallbackLogo={venueFallbackLogo} scene={scene} facts={facts} screen={screen}
+        bilingual={PREVIEW_LANGUAGES.find(item => item.id === language)?.bilingual || null} />;
 }
 
 function extractError(json, fallback) {
@@ -132,6 +139,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
     const sampleRef = useRef(null);
     const [previewing, setPreviewing] = useState(true);
     const [sampleScene, setSampleScene] = useState('level');
+    const [previewLanguage, setPreviewLanguage] = useState('en');
     // The screen of the preset the preview shows and the Elements and Brand tabs edit (Phase 4).
     const [editScreen, setEditScreen] = useState('main');
     const [tab, setTab] = useState('Colors');
@@ -371,7 +379,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
         const resize = new ResizeObserver(measure);
         resize.observe(host);
         return () => resize.disconnect();
-    }, [editing, formDisplay, sampleScene, slides, screenId]);
+    }, [editing, formDisplay, sampleScene, slides, screenId, previewLanguage]);
 
     const handleSave = async (anyway = false) => {
         if (!canEditDraft || busy || !editing) return;
@@ -508,13 +516,18 @@ export function ClockPresetStudio({ staff, canEdit }) {
                     displayOptions={editing ? screenView : clockScreenView(galleryOptions, galleryScreen)}
                     screen={editing ? (hasClockScreens(formDisplay) ? screenId : undefined) : (hasClockScreens(galleryOptions) ? galleryScreen : undefined)}
                     venueName={previewBrand.name || staff?.venue_name || 'Club Commander'} venueLogo={previewBrand.logo_url}
-                    venueFallbackLogo={previewBrand.custom_logo_url} facts={sampleFacts} />
+                    venueFallbackLogo={previewBrand.custom_logo_url} facts={sampleFacts} language={previewLanguage} />
             </div>
             <div role="group" aria-label="Sample Scene" className={`${ui.segment} ${ui.moments}`}>
                 {CLOCK_SAMPLE_MOMENTS.map(moment => (
                     <SatinButton key={moment.id} pressed={sampleScene === moment.id} onClick={() => pickMoment(moment.id, formDisplay)}>{moment.label}</SatinButton>
                 ))}
             </div>
+            {editing && <div role="group" aria-label="Preview Language" className={`${ui.segment} ${ui.layoutMode}`} style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+                {PREVIEW_LANGUAGES.map(item => (
+                    <SatinButton key={item.id} pressed={previewLanguage === item.id} onClick={() => setPreviewLanguage(item.id)}>{item.label}</SatinButton>
+                ))}
+            </div>}
         </div>
     );
     // Other presets in this room already used for a tournament type, by name.
@@ -573,7 +586,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                 </div>
                             )}
                             {tab === 'Elements' && (
-                                <ClockElementsBuilder displayOptions={screenView} onChange={changeScreen} warnings={readability}
+                                <ClockElementsBuilder displayOptions={screenView} onChange={changeScreen} warnings={readability} theme={formTheme}
                                     onRestore={entry => changeDisplay(restoreClockLayoutVersion(formDisplay, entry))}
                                     undo={{ canUndo: undoStack.current.past.length > 0, canRedo: undoStack.current.future.length > 0, onUndo: undoDisplay, onRedo: redoDisplay }}
                                     venueId={staff?.venue_id} slides={slides} onSlides={setSlides} />
