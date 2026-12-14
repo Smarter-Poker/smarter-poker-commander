@@ -10,6 +10,7 @@ import rh from '../../../../styles/ClockRehearsal.module.css';
 import {
   REHEARSAL_MOMENTS, REHEARSAL_SPEEDS, REHEARSAL_TOTAL_SECONDS, advanceRehearsal, rehearsalBoardProps, simulateRehearsal,
 } from '../../../lib/commander/clockRehearsalSim';
+import { clockScreenView, hasClockScreens, resolveClockScreen } from '../../../lib/commander/clockScreens';
 
 const hms = s => {
   const v = Math.floor(s), h = Math.floor(v / 3600), m = Math.floor((v % 3600) / 60);
@@ -47,9 +48,15 @@ export default function ClockRehearsal({ preset, venueName, venueLogo, venueFall
   }, [playing, speed]);
 
   const state = simulateRehearsal(elapsed);
-  const { board: props, facts: simulated } = rehearsalBoardProps(state, options, Date.now());
+  const nowMs = Date.now();
+  const base = rehearsalBoardProps(state, options, nowMs);
+  // Clock Builder Phase 4: a multi-screen preset switches screens through the sample event
+  // by the same rules as the TV; rotation turns follow the sample clock.
+  const pick = hasClockScreens(options) ? resolveClockScreen(options, base.facts, { nowMs: state.elapsed * 1000 }) : null;
+  const view = pick ? clockScreenView(options, pick.screen.id) : options;
+  const { board: props, facts: simulated } = pick ? rehearsalBoardProps(state, view, nowMs) : base;
   const facts = slideImages ? { ...simulated, slideImages } : simulated;
-  const backdrop = clockBackdropStyle(options.layout, facts.slideImages);
+  const backdrop = clockBackdropStyle(view.layout, facts.slideImages);
   const jump = moment => { last.current = null; setElapsed(moment.at); };
   const reached = REHEARSAL_MOMENTS.filter(m => m.at <= state.elapsed).pop();
   const image = options.background_image_url;
@@ -65,9 +72,9 @@ export default function ClockRehearsal({ preset, venueName, venueLogo, venueFall
         <div className={board.preview} role="group" aria-label="Rehearsal Clock" data-rehearsal-moment={reached?.id}
           style={{ ...clockThemeStyle(theme), ...(backdrop || (image ? { backgroundImage: `url(${image})`, backgroundSize: 'cover' } : {})) }}>
           <ClockDisplayHeader venueName={venueName} title="Sample Tournament" logo={venueLogo} fallbackLogo={venueFallbackLogo}
-            logoPosition={clockLogoPosition(options.layout)} />
-          <TournamentClockBoard {...props} facts={facts}
-            denominations={options.show_chip_colors === true && Array.isArray(options.chip_denominations) && options.chip_denominations.length
+            logoPosition={clockLogoPosition(view.layout)} />
+          <TournamentClockBoard {...props} facts={facts} screen={pick?.screen.id}
+            denominations={view.show_chip_colors === true && Array.isArray(options.chip_denominations) && options.chip_denominations.length
               ? <ClockChipDenominations chips={options.chip_denominations} /> : null} />
           <div className={board.previewFooter}>Sample Data · Rehearsal <span>Powered By Smarter Poker</span></div>
         </div>

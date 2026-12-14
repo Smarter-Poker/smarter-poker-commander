@@ -10,9 +10,12 @@
  * window whose start equals its end covers the whole day.
  *
  * Which preset a clock shows: the tournament's own preset (its clock settings),
- * then the room schedule, then the room default, then the built-in board.
+ * then the room schedule, then the preset for the tournament's type (Clock
+ * Builder Phase 4, clockPresetTypes.js), then the room default, then the built-in board.
  * Pure and client-safe: the clock feeds and the editor use the same rules.
  */
+
+import { pickClockPresetForType } from './clockPresetTypes';
 
 export const CLOCK_SCHEDULE_DAYS = Object.freeze([
   Object.freeze({ id: 0, short: 'Sun', label: 'Sunday' }),
@@ -24,7 +27,8 @@ export const CLOCK_SCHEDULE_DAYS = Object.freeze([
   Object.freeze({ id: 6, short: 'Sat', label: 'Saturday' }),
 ]);
 export const CLOCK_SCHEDULE_MAX_WINDOWS = 14;
-export const CLOCK_SCHEDULE_SOURCES = Object.freeze(['tournament', 'schedule', 'default', 'none']);
+// 'type' (Clock Builder Phase 4): the preset the room chose for the tournament's type (clockPresetTypes.js).
+export const CLOCK_SCHEDULE_SOURCES = Object.freeze(['tournament', 'schedule', 'type', 'default', 'none']);
 const DAY_MINUTES = 1440;
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const WEEKDAYS = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
@@ -170,7 +174,7 @@ export function nextClockScheduleChange(presets, nowMs, timeZone) {
  * CLOCK_SCHEDULE_SOURCES; nextChangeMs is when the schedule next starts or ends a
  * window (null for a tournament override, which no schedule can change).
  */
-export function resolveClockPresetChoice({ presets = [], overrideId = null, nowMs = Date.now(), timeZone = 'America/Chicago' } = {}) {
+export function resolveClockPresetChoice({ presets = [], overrideId = null, nowMs = Date.now(), timeZone = 'America/Chicago', tournament = null } = {}) {
   const list = Array.isArray(presets) ? presets.filter(p => p && p.id) : [];
   if (overrideId) {
     const own = list.find(p => String(p.id) === String(overrideId));
@@ -179,6 +183,9 @@ export function resolveClockPresetChoice({ presets = [], overrideId = null, nowM
   const nextChangeMs = nextClockScheduleChange(list, nowMs, timeZone);
   const active = activeClockScheduleWindow(list, nowMs, timeZone);
   if (active) return { preset: active.preset, source: 'schedule', window: active.window, nextChangeMs };
+  // Clock Builder Phase 4: the preset the room uses for this tournament's type.
+  const typed = tournament ? pickClockPresetForType(list, tournament) : null;
+  if (typed) return { preset: typed.preset, source: 'type', window: null, nextChangeMs, type: typed.type };
   const fallback = list.find(p => p.is_default);
   if (fallback) return { preset: fallback, source: 'default', window: null, nextChangeMs };
   return { preset: null, source: 'none', window: null, nextChangeMs };
@@ -211,5 +218,6 @@ export function describeClockPresetChoice(choice) {
   const name = choice.preset.name || 'Saved Preset';
   if (choice.source === 'tournament') return `${name} · Tournament Setting`;
   if (choice.source === 'schedule') return `${name} · Schedule ${describeClockScheduleWindow(choice.window)}`;
+  if (choice.source === 'type') return `${name} · Tournament Type`;
   return `${name} · Room Default`;
 }

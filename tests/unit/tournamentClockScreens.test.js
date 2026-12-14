@@ -117,7 +117,7 @@ it('distinguishes a cleared assignment from a missing preset read on both clock 
   }
   harness.db.tables.commander_tournaments[0].settings = {};
   // Scheduled Layouts (2026-12-13): an event without its own preset follows the
-  // room schedule and default, so an unreadable store still keeps the last preset.
+  // room schedule, its type (Clock Builder Phase 4) and the default, so an unreadable store still keeps the last preset.
   for (const res of await reads()) {
     expect(res.statusCode).toBe(200);
     expect(res.body.data.preset).toBeUndefined();
