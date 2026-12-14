@@ -1117,7 +1117,10 @@
       "id": "string",
       "last_name": "string | null",
       "phone": "string",
-      "venue_id": "number"
+      "venue_id": "number",
+      "waiver_signature": "string | null",
+      "waiver_signed_at": "string | null",
+      "waiver_version": "string | null"
     },
     "commander_members": {
       "address": "Json | null",
@@ -3606,7 +3609,11 @@
         "p_batch_limit"
       ],
       "sourceMigration": "20261213200000_commander_phase4_pin_cardtime_hardening.sql"
+    },
+    "commander_purge_expired_member_prefills": {
+      "params": [],
+      "sourceMigration": "20261213233000_commander_prefill_presigned_waiver.sql"
     }
   },
-  "rpcCount": 95
+  "rpcCount": 96
 }

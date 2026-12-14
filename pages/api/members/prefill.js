@@ -6,6 +6,13 @@
  * (or scanned `PREFILL:<venue_id>:<code>` QR payload) strictly within the
  * authenticated staff member's venue and returns the player's self-entered
  * contact fields for instant desk enrollment.
+ *
+ * v2 (2026-12-13): when the player pre-signed the Club Rules & Waiver on their
+ * phone, the response carries `waiver` ({ status: 'signed', version, signed_at,
+ * signature } or, when the club changed its waiver since, { status: 'stale' }
+ * with no signature). The signature leaves the server only here: staff-auth,
+ * same club, holding the single-use code. The row (signature included) is
+ * deleted right after it is read.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
@@ -14,6 +21,8 @@ import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/r
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { deskWaiverFromPrefillRow } from '../../../src/lib/commander/prefillWaiverServer';
+import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 
 const RAW_CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
 const QR_PREFILL_RE = /^PREFILL:(\d{1,10}):([A-HJ-NP-Z2-9]{6})$/;
@@ -93,7 +102,7 @@ export default async function handler(req, res) {
       .eq('code', normalizedCode)
       .is('consumed_at', null)
       .gt('expires_at', nowIso)
-      .select('id, venue_id, email, phone, first_name, last_name')
+      .select('id, venue_id, email, phone, first_name, last_name, waiver_version, waiver_signed_at, waiver_signature')
       .maybeSingle();
 
     if (consumeErr) {
@@ -107,6 +116,46 @@ export default async function handler(req, res) {
         code: 'PREFILL_NOT_FOUND',
         error: 'Pre-Fill Code Is Invalid, Expired, Or Already Used',
       });
+    }
+
+    let waiver = null;
+    if (consumed.waiver_signature) {
+      const { data: settingsRow, error: settingsErr } = await sb
+        .from('commander_venue_settings')
+        .select('desk_customization, house_rules')
+        .eq('venue_id', venueId)
+        .maybeSingle();
+      if (settingsErr) {
+        console.warn('[members/prefill] waiver settings warning:', settingsErr.message || settingsErr);
+        // Without the club's current version we cannot vouch for the signature: ask for a fresh one.
+        waiver = {
+          status: 'stale',
+          version: String(consumed.waiver_version || ''),
+          signed_at: consumed.waiver_signed_at || null,
+          current_version: null,
+        };
+      } else {
+        waiver = deskWaiverFromPrefillRow(consumed, settingsRow || null);
+      }
+      if (waiver) {
+        await recordStaffAction({
+          staff,
+          req,
+          category: 'compliance',
+          action: 'member_prefill_waiver_loaded',
+          targetType: 'member_prefill',
+          targetId: consumed.id,
+          targetName: `${consumed.first_name || ''} ${consumed.last_name || ''}`.trim() || null,
+          metadata: {
+            waiver_status: waiver.status,
+            waiver_version: waiver.version,
+            waiver_current_version: waiver.current_version,
+            waiver_presigned_at: waiver.signed_at,
+          },
+          message: waiver.status === 'signed' ? 'Pre-Signed Waiver Loaded At Desk' : 'Pre-Signed Waiver Needs A Fresh Signature',
+          detail: `Lobby pre-fill waiver ${waiver.version} (${waiver.status})`,
+        });
+      }
     }
 
     // M1: Best-effort cleanup of expired/old consumed pre-fill rows for this venue
@@ -139,6 +188,7 @@ export default async function handler(req, res) {
         phone: consumed.phone || '',
         first_name: consumed.first_name || '',
         last_name: consumed.last_name || '',
+        ...(waiver ? { waiver } : {}),
       },
     });
   } catch (err) {

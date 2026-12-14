@@ -353,7 +353,11 @@ describe('2. Lobby / Counter QR Self-Pre-Fill APIs (/api/public/member-prefill &
     // Public GET validates commander_enabled
     const okClub = await call(publicPrefillHandler, { method: 'GET', query: { venue: String(VENUE_ID) } });
     expect(okClub.statusCode).toBe(200);
-    expect(okClub.body.data).toEqual({ venue_id: VENUE_ID, venue_name: 'Club JAQK' });
+    expect(okClub.body.data).toEqual({
+      venue_id: VENUE_ID,
+      venue_name: 'Club JAQK',
+      waiver: { version: 'v2', text: 'I agree to follow all Club JAQK house rules.' },
+    });
 
     const disabledClub = await call(publicPrefillHandler, { method: 'GET', query: { venue: String(OTHER_VENUE_ID) } });
     expect(disabledClub.statusCode).toBe(404);

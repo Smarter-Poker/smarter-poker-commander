@@ -91,6 +91,8 @@ import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 import DeskDisplayPairControl from './DeskDisplayPairControl';
 import useDeskDisplayLink from '../../../lib/commander/useDeskDisplayLink';
 import { makeDeskSessionNonce, counterSignatureToWaiverPayload } from '../../../lib/commander/deskDisplayMirror';
+import { prefillWaiverToDeskPayload } from '../../../lib/commander/prefillWaiver';
+import PrefillWaiverStatus from './PrefillWaiverStatus';
 
 const SCANNER_BAUD_PREF_KEY = 'commander_id_scanner_baud';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -419,6 +421,8 @@ export default function AddMemberModal({
 
   // Venue ID security policy & house rules (loaded from pre-check / settings)
   const [idSecurity, setIdSecurity] = useState(DEFAULT_ID_SECURITY);
+  const idSecurityRef = useRef(DEFAULT_ID_SECURITY);
+  idSecurityRef.current = idSecurity;
   const [houseRules, setHouseRules] = useState('');
 
   // Step 1: Cross-check, Portrait Quality, Pre-Check, Expired Override & Supervisor Exception
@@ -443,6 +447,9 @@ export default function AddMemberModal({
   const [prefillLoading, setPrefillLoading] = useState(false);
   const prefillLoadingRef = useRef(false);
   const [prefillFeedback, setPrefillFeedback] = useState(null);
+  // Waiver the player pre-signed on their phone at /commander/prefill:
+  // { status: 'signed'|'stale', version, currentVersion, signedAt, preview }.
+  const [prefillWaiver, setPrefillWaiver] = useState(null);
 
   // Step 3: Digital Club Rules & Membership Waiver Signature Pad (RAM-only)
   const [waiverAccepted, setWaiverAccepted] = useState(false);
@@ -579,6 +586,9 @@ export default function AddMemberModal({
 
   const step2Ready = emailReady && phoneReady;
   const requireWaiver = idSecurity.require_waiver_on_enroll !== false;
+  const prefillPresigned = Boolean(
+    prefillWaiver && prefillWaiver.status === 'signed' && waiverAccepted && waiverCapturedInMemory,
+  );
   const step3Ready = Boolean(
     selectedPlan &&
     selectedPlan.price > 0 &&
@@ -604,6 +614,7 @@ export default function AddMemberModal({
 
   const clearWaiverSignature = useCallback(() => {
     pendingWaiverSigRef.current = null;
+    setPrefillWaiver(null);
     waiverDrawingRef.current = false;
     waiverLastPointRef.current = null;
     waiverStrokeLengthRef.current = 0;
@@ -618,6 +629,18 @@ export default function AddMemberModal({
       } catch { /* ignore detached canvas */ }
     }
   }, []);
+
+  // If the club's waiver version changes while a lobby pre-signed waiver is
+  // loaded (settings arriving late), drop that signature and ask for a new one.
+  useEffect(() => {
+    if (!prefillWaiver || prefillWaiver.status !== 'signed') return;
+    const current = idSecurity.waiver_version || 'v1';
+    if (prefillWaiver.version === current) return;
+    pendingWaiverSigRef.current = null;
+    setWaiverCapturedInMemory(false);
+    setWaiverAccepted(false);
+    setPrefillWaiver({ ...prefillWaiver, status: 'stale', currentVersion: current, preview: null });
+  }, [idSecurity.waiver_version, prefillWaiver]);
 
   // M6 + H5: Whenever Step 3 mounts its fresh blank canvas, dynamically size the
   // backing store to rect * dpr (uniform aspect ratio, crisp Retina strokes) and
@@ -1561,7 +1584,52 @@ export default function AddMemberModal({
         last_name: (!prev.last_name.trim() && d.last_name) ? String(d.last_name).trim() : prev.last_name,
       }));
       setPrefillCode('');
-      setPrefillFeedback({ tone: 'ok', text: 'Pre-Fill Contact Details Applied' });
+      // Pre-signed lobby waiver: carried exactly like a counter-iPad signature
+      // (RAM only, uploaded through id-images after enrollment). A signature
+      // for an older waiver version is never carried; the desk re-signs.
+      const pw = d.waiver && typeof d.waiver === 'object' ? d.waiver : null;
+      const currentWaiverVersion = idSecurityRef.current.waiver_version || 'v1';
+      let presignedApplied = false;
+      if (pw && idSecurityRef.current.require_waiver_on_enroll !== false && (pw.status === 'signed' || pw.status === 'stale')) {
+        const sig = prefillWaiverToDeskPayload(pw, currentWaiverVersion);
+        if (sig && isValidIdImagePayload(sig)) {
+          const canvas = waiverCanvasRef.current;
+          if (canvas) {
+            try { canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height); } catch { /* ignore */ }
+          }
+          waiverCanvasDirtyRef.current = false;
+          waiverDrawingRef.current = false;
+          waiverStrokeLengthRef.current = 0;
+          pendingWaiverSigRef.current = sig;
+          setWaiverHasInk(false);
+          setWaiverAccepted(true);
+          setWaiverCapturedInMemory(true);
+          setPrefillWaiver({
+            status: 'signed',
+            version: String(pw.version || ''),
+            currentVersion: currentWaiverVersion,
+            signedAt: pw.signed_at || null,
+            preview: sig.data,
+          });
+          presignedApplied = true;
+        } else {
+          setPrefillWaiver({
+            status: 'stale',
+            version: String(pw.version || ''),
+            currentVersion: currentWaiverVersion,
+            signedAt: pw.signed_at || null,
+            preview: null,
+          });
+        }
+      }
+      setPrefillFeedback({
+        tone: 'ok',
+        text: presignedApplied
+          ? 'Pre-Fill Contact Details And Pre-Signed Waiver Applied'
+          : (pw && pw.status === 'stale') || (pw && pw.status === 'signed' && !presignedApplied)
+            ? 'Pre-Fill Contact Details Applied. The Waiver Needs A Fresh Signature.'
+            : 'Pre-Fill Contact Details Applied',
+      });
     } catch {
       if (mountedRef.current) {
         setPrefillFeedback({ tone: 'error', text: 'Could Not Reach Pre-Fill Lookup' });
@@ -2386,6 +2454,7 @@ export default function AddMemberModal({
       waiverDrawingRef.current = false;
       waiverStrokeLengthRef.current = 0;
       pendingWaiverSigRef.current = sig;
+      setPrefillWaiver(null);
       setWaiverHasInk(false);
       setWaiverAccepted(true);
       setWaiverCapturedInMemory(true);
@@ -4009,6 +4078,13 @@ export default function AddMemberModal({
                         {idSecurity.waiver_text.trim() || houseRules.trim() || DEFAULT_WAIVER_SUMMARY}
                       </div>
 
+                      <PrefillWaiverStatus
+                        prefillWaiver={prefillWaiver}
+                        presigned={prefillPresigned}
+                        onResign={() => { clearWaiverSignature(); setWaiverAccepted(false); setError(''); }}
+                      />
+
+                      {!prefillPresigned && (<>
                       <label className="flex items-start gap-2.5 text-xs text-[#F2F7FF] cursor-pointer select-none">
                         <input
                           type="checkbox"
@@ -4060,6 +4136,7 @@ export default function AddMemberModal({
                           )}
                         </div>
                       </div>
+                      </>)}
                     </SatinPanel>
                   )}
                 </>
