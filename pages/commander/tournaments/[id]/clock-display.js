@@ -32,6 +32,7 @@ import SEOHead from '../../../../src/components/seo/SEOHead';
 import { calculateICM, calculateChipChop } from '../../../../src/lib/commander/icm-utils';
 import { useCommanderSync, broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import useDisplayHeartbeat from '../../../../src/hooks/useDisplayHeartbeat';
+import { useSponsorAirtime } from '../../../../src/lib/commander/useSponsorAirtime';
 import { clockRehearsal } from '../../../../src/lib/commander/clockRehearsal';
 import useWakeLock from '../../../../src/hooks/useWakeLock';
 import useClientNow from '../../../../src/hooks/useClientNow';
@@ -375,6 +376,8 @@ export default function ClockDisplay() {
     disabled: previewParam,
     screenReady: Boolean(data?.tournament?.id === id && !loadError),
   });
+  // Sponsor screen time (Phase 5): a paired room TV only, never a preview or a rehearsal.
+  useSponsorAirtime({ venueId: resolvedVenueId, deviceId, enabled: !previewParam && !rehearsalScene });
   const { staleLabel } = useTvScreen();
   const deviceConfigRef = useRef(deviceConfig);
   deviceConfigRef.current = deviceConfig;

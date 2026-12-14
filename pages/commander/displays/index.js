@@ -3343,7 +3343,7 @@ export default function DisplayManagement() {
         <TvSlidesManager venueId={venueId} onToast={setToast} />
 
         {/* Sponsor & Break Revenue Ad Slots */}
-        <TvSponsorManagerPanel venueId={venueId} onToast={setToast} />
+        <TvSponsorManagerPanel venueId={venueId} onToast={setToast} canViewReport={!staffRole || MANAGER_ROLES.includes(staffRole)} />
 
         {/* Public Website Embed Widget & Promo Links */}
         <PublicEmbedSnippetCard venueId={venueId} origin={getBaseUrl()} copied={copied} onCopy={copyUrl} />
