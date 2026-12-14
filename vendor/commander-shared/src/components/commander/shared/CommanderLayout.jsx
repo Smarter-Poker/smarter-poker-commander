@@ -9,6 +9,7 @@
  *   title       - page title for <Head> tag
  *   children    - page content
  *   renderGlobalHeader - optional renderer receiving { profileAvatar, onOpenMenu }
+ *   renderAccountMenu  - optional personal account menu actions receiving { role, closeMenu }
  */
 import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
@@ -114,7 +115,7 @@ function shouldOfferClubPageReminder({ role, pathname, lastDismissed, now }) {
 }
 // club-page-reminder:end
 
-export default function CommanderLayout({ children, title, renderGlobalHeader }) {
+export default function CommanderLayout({ children, title, renderGlobalHeader, renderAccountMenu }) {
   // ── Cross-tab EventBus bridge ──
   useBusBridge();
   const router = useRouter();
@@ -1559,6 +1560,10 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
                     )}
                   </button>
                 );
+              })}
+              {staff?.role && typeof renderAccountMenu === 'function' && renderAccountMenu({
+                role: staff.role,
+                closeMenu: () => setMenuOpen(false),
               })}
               <div className="cmd-menu-divider" />
               <button type="button" className="cmd-menu-item" onClick={toggleEssentialsOnly}>

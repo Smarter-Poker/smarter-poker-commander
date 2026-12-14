@@ -2798,3 +2798,31 @@ test('member CSV import keeps expiry and original row numbers through preview an
   await expect(page.getByText('Row 1: Missing - Skipped: Last Name Is Missing', { exact: true })).toBeVisible();
   expect(commits).toHaveLength(1);
 });
+
+// Real menus in the local application; fixture is PIN-only and all network
+// calls are intercepted. No real authentication factor or account is changed.
+test('both staff hamburger menus open personal two-factor setup without granting Settings access', async ({ page, dashboard }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await dashboard.open();
+  for (const path of ['/commander/dashboard', '/commander/waitlist/desk']) {
+    if (path !== '/commander/dashboard') await page.goto(path);
+    await expect(page).toHaveURL(new RegExp(path + '$'));
+    await page.getByRole('button', { name: 'Open Menu', exact: true }).click();
+    const entry = page.getByRole('button', { name: 'Two-Factor Sign In', exact: true });
+    await expect(entry).toBeVisible();
+    await entry.click();
+    const dialog = page.getByRole('dialog', { name: 'Two-Factor Needed', exact: true });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText(/A PIN Alone Is Not Enough Here/)).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(path + '$'));
+    await expect(page.getByTestId('staff-two-factor-prompt')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    // Manual setup must remain available after closing the previous dialog.
+    await page.getByRole('button', { name: 'Open Menu', exact: true }).click();
+    await page.getByRole('button', { name: 'Two-Factor Sign In', exact: true }).click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+  }
+});
