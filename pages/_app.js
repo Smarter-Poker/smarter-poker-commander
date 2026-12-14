@@ -154,6 +154,9 @@ const PUBLIC_SCREEN_ROUTES = new Set([
   '/commander/tablet/[tableNumber]',
   '/commander/dealer/[tableNumber]',
   '/commander/tournaments/[id]/public',
+  // Paper output: the league poster prints without the app header. Its data
+  // still comes from staff-only routes.
+  '/commander/leagues/print',
   '/commander/tournaments/[id]/clock-display',
   '/commander/tournaments/[id]/seating-display',
   '/commander/tournaments/[id]/structure-display',
