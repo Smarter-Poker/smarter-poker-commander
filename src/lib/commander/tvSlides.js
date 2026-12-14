@@ -7,6 +7,8 @@
  * config.custom_slides).
  */
 
+import { cleanSponsorWeight, cleanSponsorWindows, inSponsorWindows, SPONSOR_WEIGHT_DEFAULT } from './sponsorSchedule';
+
 export const MAX_DISPLAY_SLIDES = 20;
 export const MAX_SLIDE_DATA_URL_BYTES = 300 * 1024;
 export const MIN_SLIDE_DURATION_SEC = 5;
@@ -171,6 +173,11 @@ export function sanitizeDisplaySlide(raw, index = 0) {
     ? Math.min(MAX_SLIDE_DURATION_SEC, Math.max(MIN_SLIDE_DURATION_SEC, Math.round(rawDur)))
     : DEFAULT_SLIDE_DURATION_SEC;
 
+  // Phase 5 sponsor scheduling: share of rotation and daily time windows.
+  const windowsCheck = cleanSponsorWindows(raw.time_windows);
+  if (!windowsCheck.ok) return { ok: false, slide: null, error: windowsCheck.error };
+  const weight = cleanSponsorWeight(raw.weight);
+
   const rawId = typeof raw.id === 'string' ? raw.id.trim().slice(0, 64) : '';
   const id = rawId || `slide-${index + 1}-${Date.now().toString(36)}`;
 
@@ -193,6 +200,8 @@ export function sanitizeDisplaySlide(raw, index = 0) {
       ...(startsAtCheck.value ? { starts_at: startsAtCheck.value } : {}),
       ...(endsAtCheck.value ? { ends_at: endsAtCheck.value } : {}),
       ...(raw.impressions !== undefined || impressions > 0 ? { impressions } : {}),
+      ...(weight !== SPONSOR_WEIGHT_DEFAULT ? { weight } : {}),
+      ...(windowsCheck.windows.length ? { time_windows: windowsCheck.windows } : {}),
     },
   };
 }
@@ -269,6 +278,7 @@ export function filterEligibleSponsorSlides(
       const eMs = Date.parse(slide.ends_at);
       if (Number.isFinite(eMs) && nowMs > eMs) return false;
     }
+    if (!inSponsorWindows(slide, nowDate)) return false;
     const mode = String(slide.schedule_mode || 'always').trim().toLowerCase();
     if (mode === 'tournament_break') return Boolean(isTournamentBreak);
     if (mode === 'idle_only') return Boolean(isIdle);
