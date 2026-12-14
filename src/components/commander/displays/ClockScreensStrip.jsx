@@ -51,13 +51,13 @@ export function ClockScreensStrip({ displayOptions, selected, onSelect, onChange
       </SatinButton>)}
     </div>
     <div className={ui.tileSettings} role="group" aria-label={`${current.name} Settings`}>
-      <ScreenNameField key={current.id} value={current.name} onCommit={name => update({ name }, { typing: true })} />
+      <ScreenNameField key={`name-${current.id}`} value={current.name} onCommit={name => update({ name }, { typing: true })} />
       <label className={ui.tileField} data-tour="cs-screen-trigger"><span>Show</span>
         <select aria-label="Screen Trigger" value={current.trigger} onChange={event => update({ trigger: event.target.value })}>
           {CLOCK_SCREEN_TRIGGERS.map(trigger => <option key={trigger.id} value={trigger.id}>{trigger.label}</option>)}
         </select>
       </label>
-      {current.trigger === 'rotation' && <ScreenSecondsField key={current.id} value={current.seconds}
+      {current.trigger === 'rotation' && <ScreenSecondsField key={`seconds-${current.id}`} value={current.seconds}
         onCommit={seconds => update({ seconds }, { typing: true })} />}
     </div>
     <div className={ui.builderBar} role="group" aria-label="Screen Actions">

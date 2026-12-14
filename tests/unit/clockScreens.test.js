@@ -236,12 +236,12 @@ describe('Switching between screens', () => {
     expect(buildClockFacts({ blindStructure: rows, levelIndex: 1, started: true })).toMatchObject({ colorUpNow: true, colorUpChip: 25, onBreak: true });
     expect(buildClockFacts({ blindStructure: rows, levelIndex: 0, started: true })).toMatchObject({ colorUpNow: false });
     expect(buildClockFacts({ blindStructure: rows, levelIndex: 0 }).scheduleRows).toEqual([
-      { label: 'Now · Level 1', value: '100 / 200' }, { label: 'Break', value: '15 Min' }, { label: 'Level 2', value: '200 / 400' }]);
+      { label: 'Now', value: '100 / 200' }, { label: 'Break', value: '15 Min' }, { label: 'Level 2', value: '200 / 400' }]);
   });
 
   it('builds the seat map only from real seating records', () => {
     const one = [{ table_number: 3, players: [{ seat_number: 2, player_name: 'Ann B.', current_chips: 40000 }, { seat_number: 1, player_name: 'Cal D.' }] }];
-    expect(buildClockFacts({ tables: one }).seatRows).toEqual([{ label: 'Seat 1', value: 'Cal D.' }, { label: 'Seat 2', value: 'Ann B. · 40,000' }]);
+    expect(buildClockFacts({ tables: one }).seatRows).toEqual([{ label: '1. Cal D.', value: '' }, { label: '2. Ann B.', value: '40,000' }]);
     const two = [{ table_number: 5, players: [{ seat_number: 1 }] }, { table_number: 2, players: [{ seat_number: 1 }, { seat_number: 2 }] }, { table_number: 9, players: [] }];
     expect(buildClockFacts({ tables: two }).seatRows).toEqual([{ label: 'Table 2', value: '2 Players' }, { label: 'Table 5', value: '1 Players' }]);
     expect(buildClockFacts({ tables: [] }).seatRows).toBeUndefined();
@@ -256,7 +256,7 @@ describe('Switching between screens', () => {
     const tile = id => CLOCK_TILES.find(t => t.id === id);
     expect(tile('starts_in').select({ startsInSeconds: 0 })).toBe('Starting Soon');
     expect(tile('starts_in').select({ startsInSeconds: 3725 })).toBe('1:02:05');
-    expect(tile('color_up_notice').select({ colorUpNow: true, colorUpChip: 100 })).toBe('Race Off 100 Chips');
+    expect(tile('color_up_notice').select({ colorUpNow: true, colorUpChip: 100 })).toBe('100 Chips');
     expect(tile('color_up_notice').select({ colorUpNow: true })).toBe('This Break');
     expect(tile('chip_counts').select({ leaders: [{ name: 'Ann B.', chips: 5000 }] })).toEqual([{ label: '1. Ann B.', value: '5,000' }]);
   });

@@ -99,23 +99,26 @@ const zoneLayout = (spec, options = null) => {
 export function clockScreenKindLayout(kind) {
   switch (kind) {
     case 'pre_start': return zoneLayout({
-      left: ['starts_in', 'start_time', 'buy_in'], right: ['prize_pool', 'total_entries', 'starting_stack', 'late_registration'],
-    }, { starts_in: { size: 'large', finish: 'cobalt' } });
+      left: ['starts_in', 'start_time', 'buy_in'], right: ['prize_pool', 'total_entries', 'starting_stack', 'late_registration'], bottom: ['custom_text'],
+    }, { starts_in: { size: 'large', finish: 'cobalt' }, custom_text: { text: 'Welcome · {total_entries} Players Registered · Good Luck' } });
     case 'break': return zoneLayout({
       left: ['color_up_notice', 'players_remaining', 'average_stack'], right: ['sponsor_logos', 'chip_counts'], bottom: ['chip_leaders'],
     }, { color_up_notice: { size: 'large', finish: 'teal_edge' } });
     case 'final_table': return zoneLayout({
-      left: ['players_remaining', 'average_big_blinds', 'seat_map'], right: ['prize_pool', 'payouts', 'next_payout'], bottom: ['chip_leaders'],
+      left: ['seat_map'], right: ['players_remaining', 'payouts', 'next_payout'], bottom: ['chip_leaders'],
     }, { seat_map: { finish: 'cobalt' } });
     case 'payouts': return zoneLayout({
-      left: ['prize_pool', 'places_paid', 'first_place', 'next_payout', 'players_to_money'], right: ['payouts'], bottom: ['chip_leaders'],
+      left: ['prize_pool', 'places_paid', 'first_place', 'players_to_money'], right: ['payouts'], bottom: ['chip_leaders'],
     }, { payouts: { size: 'large' } });
     case 'seating': return zoneLayout({
-      left: ['tables_remaining', 'players_remaining', 'average_stack'], right: ['seat_map', 'seating'],
+      left: ['tables_remaining', 'players_remaining', 'average_stack'], right: ['seat_map', 'seating'], bottom: ['chip_leaders'],
     });
-    case 'schedule': return zoneLayout({
-      left: ['next_break', 'time_to_color_up', 'late_registration', 'elapsed_time'], right: ['blind_schedule'], bottom: ['chip_leaders'],
-    }, { blind_schedule: { size: 'large' } });
+    // The schedule takes a tall column of its own on the snap grid, beside the clock.
+    case 'schedule': return normalizeClockLayout({
+      version: 3, zones: zones({ left: ['next_break', 'elapsed_time'], right: ['blind_schedule'] }),
+      options: { blind_schedule: { size: 'large', finish: 'cobalt' } },
+      grid: { cols: 12, rows: 8, cells: { timer: [0, 0, 7, 4], blinds: [0, 4, 7, 2], next_break: [0, 6, 3, 2], elapsed_time: [3, 6, 4, 2], blind_schedule: [7, 0, 5, 6], qr: [7, 6, 5, 2] } },
+    });
     default: return null;
   }
 }

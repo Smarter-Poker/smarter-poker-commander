@@ -210,11 +210,11 @@ export const CLOCK_TILES = Object.freeze([
     select: d => formatClockDuration(d.colorUpSeconds), sample: { colorUpSeconds: 2700 } },
   // Phase 4: the color-up happening on this break, and a chip count list for a rail.
   { id: 'color_up_notice', label: 'Color Up', category: 'Chips', zones: RAILS, form: 'stat',
-    select: d => (d.colorUpNow !== true ? null : positive(d.colorUpChip) ? `Race Off ${formatClockChips(d.colorUpChip)} Chips` : 'This Break'),
+    select: d => (d.colorUpNow !== true ? null : positive(d.colorUpChip) ? `${formatClockChips(d.colorUpChip)} Chips` : 'This Break'),
     sample: { colorUpNow: true, colorUpChip: 25 } },
   { id: 'chip_counts', label: 'Chip Counts', category: 'Chips', zones: RAILS, form: 'list',
     select: d => (Array.isArray(d.leaders) && d.leaders.length
-      ? d.leaders.slice(0, 10).map((p, i) => ({ label: `${i + 1}. ${p?.name || 'Player'}`, value: formatClockChips(p?.chips) })) : null),
+      ? d.leaders.slice(0, 6).map((p, i) => ({ label: `${i + 1}. ${p?.name || 'Player'}`, value: formatClockChips(p?.chips) })) : null),
     sample: {} },
   // Blinds
   { id: 'next_level', label: 'Next Level', category: 'Blinds', zones: ['center'], form: 'next', flag: 'show_next_round',
@@ -276,10 +276,10 @@ export const CLOCK_TILES = Object.freeze([
     select: rows('mysteryRows'),
     sample: { mysteryRows: [{ label: '$10,000', value: '1 Left' }, { label: '$2,500', value: '2 Left' }, { label: '$500', value: '6 Left' }] } },
   // Room
-  // Phase 4: seats from the real seating records (one table: seat by seat; more: players per table).
+  // Phase 4: seats from the real seating records (one table: seat by seat with chips; more: players per table).
   { id: 'seat_map', label: 'Seat Map', category: 'Room', zones: RAILS, form: 'list',
     select: rows('seatRows'),
-    sample: { seatRows: [{ label: 'Seat 1', value: 'Sample P. · 45,000' }, { label: 'Seat 2', value: 'Next P. · 40,000' }, { label: 'Seat 3', value: 'Third P. · 38,000' }] } },
+    sample: { seatRows: [{ label: '1. Sample P.', value: '45,000' }, { label: '2. Next P.', value: '40,000' }, { label: '3. Third P.', value: '38,000' }] } },
   { id: 'tables_remaining', label: 'Tables Remaining', category: 'Room', zones: RAILS, form: 'stat',
     select: d => (positive(d.tablesRemaining) ? formatClockChips(d.tablesRemaining) : null), sample: { tablesRemaining: 8 } },
   { id: 'game_type', label: 'Game Type', category: 'Room', zones: RAILS, form: 'stat',
@@ -962,7 +962,7 @@ export function buildClockFacts({ tournament = {}, stats = {}, blindStructure = 
     const row = rows[i];
     if (!row) continue;
     const label = row.is_break ? 'Break' : `Level ${numberAt(i)}`;
-    facts.scheduleRows.push({ label: i === index ? `Now · ${label}` : label,
+    facts.scheduleRows.push({ label: i === index ? 'Now' : label,
       value: row.is_break ? `${Number(row.duration ?? row.duration_minutes) || 0} Min` : rowBlinds(row) });
   }
 
@@ -973,6 +973,8 @@ export function buildClockFacts({ tournament = {}, stats = {}, blindStructure = 
   // Phase 4 screen moments. Before Start: the event has not started. At Final Table: the
   // staff called it, or the players left fit one table of the room's final table size.
   facts.beforeStart = !started;
+  // The screen triggers read the players left from the facts (the board's own prop still wins on the board).
+  facts.playersRemaining = remaining;
   const tableSize = positive(finalTableSize) ? Math.floor(Number(finalTableSize)) : 9;
   facts.finalTableSize = tableSize;
   facts.atFinalTable = facts.finalTable || (started && remaining > 0 && remaining <= tableSize);
@@ -1022,7 +1024,7 @@ export function buildClockFacts({ tournament = {}, stats = {}, blindStructure = 
   const seated = (Array.isArray(tables) ? tables : []).filter(table => table && Array.isArray(table.players) && table.players.length > 0);
   if (seated.length === 1) {
     facts.seatRows = [...seated[0].players].filter(p => present(p?.seat_number)).sort((x, y) => Number(x.seat_number) - Number(y.seat_number)).slice(0, 10)
-      .map(p => ({ label: `Seat ${Number(p.seat_number)}`, value: [text(p.player_name) || 'Player', positive(p.current_chips) ? formatClockChips(p.current_chips) : null].filter(Boolean).join(' · ') }));
+      .map(p => ({ label: `${Number(p.seat_number)}. ${text(p.player_name) || 'Player'}`, value: positive(p.current_chips) ? formatClockChips(p.current_chips) : '' }));
     if (!facts.seatRows.length) delete facts.seatRows;
   } else if (seated.length > 1) {
     facts.seatRows = [...seated].sort((x, y) => Number(x.table_number) - Number(y.table_number)).slice(0, 10)

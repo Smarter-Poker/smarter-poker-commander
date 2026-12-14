@@ -212,6 +212,7 @@ export const TV_ES_DICTIONARY = Object.freeze({
   'this break': 'Este Descanso',
   'starting soon': 'Comienza Pronto',
   automatic: 'Automatico',
+  now: 'Ahora',
 });
 
 function isAllCapsLabel(text) {
@@ -258,15 +259,6 @@ export function tvTranslate(en, locale = 'en') {
 
   m = /^Level\s+(\d+)$/i.exec(trimmed);
   if (m) return matchCasing(trimmed, `Nivel ${m[1]}`);
-
-  // Clock Builder Phase 4 list rows: "Seat 3", "Now · Level 5", "Now · Break".
-  m = /^Seat\s+(\d+)$/i.exec(trimmed);
-  if (m) return matchCasing(trimmed, `Asiento ${m[1]}`);
-
-  m = /^Now\s+·\s+Level\s+(\d+)$/i.exec(trimmed);
-  if (m) return matchCasing(trimmed, `Ahora · Nivel ${m[1]}`);
-
-  if (/^Now\s+·\s+Break$/i.test(trimmed)) return matchCasing(trimmed, 'Ahora · Descanso');
 
   m = /^(\d+)\s+Waiting$/i.exec(trimmed);
   if (m) return matchCasing(trimmed, `${m[1]} En Espera`);

@@ -1,0 +1,36 @@
+# Tournament Clock Builder, Phase 4: Multiple Screens, Screen Triggers, Starter Templates And Layouts By Tournament Type
+
+Phase 4 of 6. A room can now give one clock preset several screens, say when each one shows, force a screen from the clock controls, start from eight finished multi-screen templates, and choose which preset each kind of tournament uses.
+
+## What A Room Can Do
+
+- **Multiple screens per preset.** The editor has a Screens strip above the settings tabs: up to eight screens, each with its own layout built with the Phase 1 to 3 tools (four zones or the snap grid, tile settings, styling, background and logo). Add, rename, move earlier or later, duplicate and delete screens; the Main Clock always stays. Built-in kinds: Main Clock, Pre-Start Countdown, Break, Final Table, Payouts, Seating, Upcoming Schedule and Custom, each starting from its own layout.
+- **When each screen shows.** Every screen has a trigger: Always In Rotation (with its own seconds), Before Start, On Break, Final Table, In The Money or Manual. Precedence, documented in `clockScreens.js`: a screen staff forced, then Before Start, On Break, Final Table, In The Money, the rotation, and otherwise the Main Clock. Several screens on the winning trigger take turns by their seconds on the wall clock, so every TV on the same preset changes together. Final Table means players remaining at or below the final table size (the event's `final_table_size` or `table_max` setting, 9 when neither is set) or staff called the final table. The TV switches as the clock feed changes, without a reload.
+- **Force a screen.** The clock controls on the TV list Automatic and every screen of the preset. A forced screen stays through the rotation and changes of moment until staff press Automatic. A multi-screen preset switches by its own triggers only: the older Auto-Rotate key is not offered for it, so there is one rotation. Presets without screens keep the older rotation exactly as before.
+- **Preview by moment.** A new Before Start sample moment joins the others. In the editor each sample moment selects and previews the screen the TV would show then; the gallery preview does the same.
+- **Undo, versions and locking cover the whole preset.** Screen changes are undo steps like any other edit. A saved version keeps the screens with the Main Clock layout and Restore brings both back. Screens live in `display_options`, so preset locking already covers them.
+- **New tiles.** Start Time, Starts In, Color Up (the chip raced off on this break), Chip Counts (top six as a list for a rail), Blind Schedule (the current level and the next seven rows) and Seat Map (seat by seat from the real seating records at one table, players per table at more). Seat Map needs the staff floor view: a public unpaired wall TV has no seating names and hides it.
+- **Eight starter templates.** The Starter Themes gallery adds Home Game, Charity Event, Club Standard, Casino Main Event, Bounty Event, Rebuy Event, Turbo and Deepstack, each a full multi-screen preset built from the same model, with a Screens count on the card. Customize Preset opens a template in the builder like any preset. The six colour themes are unchanged.
+- **Layouts by tournament type.** Under Set As Default Preset, Use For Tournament Types picks Bounty, Rebuy, Turbo, Deepstack, Freezeout or Satellite; the editor notes when another preset already uses a type. Types come from the tournament record's own `tournament_type`, `bounty_amount` and `allows_rebuys`, the event's own type first; when two presets claim one, the first by name wins.
+
+## Preset Order
+
+Intended order: the tournament's own preset, then the room schedule, then the preset for the tournament's type, then the room default, then the built-in board. Scheduled Layouts (PR #637) was not merged when this shipped, so both clock feeds (`/api/tournaments/[id]/clock` and `/floor-view`) apply the tournament's own preset, then the type preset, then the built-in board, exactly as before for a room that maps no types. When #637 lands, the type step belongs between its schedule step and the room default (`clockPresetTypes.js` documents this). While the preset store cannot be read the feeds omit the preset, so a TV keeps its last one.
+
+## Stored Shape
+
+- `display_options.screens`: `{ version: 1, list: [{ id, kind, name, trigger, seconds?, layout? }] }`. The Main Clock is `id: 'main'` and its layout is the preset's own `display_options.layout`, so every reader that predates screens draws exactly what it drew before. Other screens carry a layout validated by the same `normalizeClockLayout`. A preset whose only screen is an unchanged Main Clock stores no `screens` key.
+- `display_options.tournament_types`: a list of type ids, absent when empty.
+- `display_options.layout_history` entries may carry `screens`.
+- One validator (`cleanClockScreens`, `cleanClockTournamentTypes` in `clockLayout.js`) runs on the clock-presets API, import and copy, the public clock feed and every reader. The public clock feed publishes the validated screens and never the type list. Import and Copy To Another Room keep screens and drop the type list, which belongs to the room like the default flag. No migration.
+
+A render of the default board, malformed layouts, saved version 1, 2 and 3 layouts (zones and grid), the previews at every original sample moment and the live board was compared with the code on main before this change: 90 renders, identical apart from the CSS module hash of the file path.
+
+## Tests
+
+- `tests/unit/clockScreens.test.js` (23): kinds, triggers and precedence; the stored shape and its validation; older versions read unchanged with no screens key; a preset without screens drawn byte for byte as its own layout; adding every kind, rename, triggers, seconds, reorder, duplicate and delete; editing another screen without touching the Main Clock or its switches; versions and restore of the whole preset; precedence at every moment, turns by seconds, manual screens, force and return to automatic, a forced screen that no longer exists; moments from the live feed; the seat map from real seating only; the new tiles hidden without data; type detection and type preset choice; import and copy; every template validated and rendered.
+- `tests/unit/tournamentClockScreens.test.js`: with no assignment and an unreadable preset store, both feeds now omit the preset (the TV keeps its last one); with the store readable and no type mapped, both still answer null.
+- `tests/e2e/clock-screens.spec.ts` (added to the browser shard list): building a three-screen preset in the strip with rename, seconds, reorder, duplicate, delete, moment previews, per-screen elements, undo and redo, and the saved shape; every trigger switching a running clock without a reload; forcing a screen from the clock controls and returning to automatic; every starter template, every screen, at 1280x720 and 1920x1080 on the TV clock with every frame on screen, its words inside it and the bevelled frame, plus the readability check (65 inches at 20 feet) for every screen in the editor.
+- `tests/e2e/tournament-clock-screen.spec.ts`: the gallery now has 14 starter cards in 7 rows and six sample moments.
+
+No migration, dependency, vendored file or financial path changed.
