@@ -141,6 +141,8 @@ async function openBuilder(page: Page) {
 }
 
 test('every builder control is reachable by Tab and a layout can be built with the keyboard alone', async ({ page, context, baseURL }) => {
+  // The Tab walk visits every builder control one key at a time.
+  test.setTimeout(60_000);
   const state = await room(context, baseURL, {});
   const { editor, builder } = await openBuilder(page);
   // Build with the keyboard: add a tile and set its rule in the four zones.
