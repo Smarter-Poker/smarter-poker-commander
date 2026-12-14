@@ -1000,6 +1000,45 @@ for (const size of [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }]
   });
 }
 
+// Custom Text and a sponsor with no logo fill their tile: the words grow with the room left, wrap when long and never spill.
+const wordings = { short: 'Good Luck', medium: 'Welcome: {players_remaining} Of {total_entries} Left',
+  long: 'Welcome To Thursday Open: {players_remaining} Players Left, {places_paid} Places Paid, Good Luck Everyone' };
+for (const size of [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }]) {
+  test('custom text and name-only sponsors fill their tile at short, medium and long lengths at ' + size.width, async ({ page, context, baseURL }) => {
+    await page.setViewportSize(size);
+    const { state } = await screens(context, baseURL);
+    await page.route('**/tournaments/' + a + '/floor-view?*', route => route.fulfill(richFloor({ preset: { id: 'navy', theme: {}, display_options: state.presetDisplay } })));
+    await roomRecords(page, a, { slides: [{ id: 'cafe', title: 'Card Room Cafe', sponsor_name: 'Card Room Cafe', category: 'sponsor', image_url: '', active: true, schedule_mode: 'always' }] });
+    const sizes: Record<string, number> = {};
+    for (const [name, text] of Object.entries(wordings)) {
+      state.presetDisplay = { layout: { version: 2, zones: { left: ['total_entries', 'custom_text', 'next_tournament'], center: ['next_level'],
+        right: ['prize_pool', 'sponsor_logos'], bottom: ['chip_leaders'] }, options: { custom_text: { text } } } };
+      await page.goto('/commander/tournaments/' + a + '/clock-display');
+      await expect(page.locator('[data-clock-tile="sponsor_logos"]')).toContainText('Card Room Cafe');
+      const report = await expectRoomTilesFit(page.getByRole('complementary', { name: 'Tournament Statistics' }), ['total_entries', 'custom_text', 'next_tournament']);
+      await expectRoomTilesFit(page.getByRole('complementary', { name: 'Tournament Payouts And Break' }), ['prize_pool', 'sponsor_logos']);
+      sizes[name] = await page.locator('[data-clock-tile="custom_text"] strong').evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+      // The words use the tile: their block takes a fair share of the tile's height.
+      const fill = await page.locator('[data-clock-tile="custom_text"]').evaluate(tile => {
+        const words = tile.querySelector('strong')!.getBoundingClientRect();
+        return words.height / tile.getBoundingClientRect().height;
+      });
+      expect(fill, name + ' custom text fills its tile').toBeGreaterThan(.3);
+      expect(report.length).toBe(3);
+      await page.screenshot({ path: 'test-results/clock-text-fit-' + name + '-' + size.width + '.png' });
+    }
+    // Shorter wording is never drawn smaller than longer wording.
+    expect(sizes.short).toBeGreaterThanOrEqual(sizes.medium);
+    expect(sizes.medium).toBeGreaterThanOrEqual(sizes.long);
+    const sponsor = await page.locator('[data-clock-tile="sponsor_logos"]').evaluate(tile => {
+      const name = tile.querySelector('strong')!.getBoundingClientRect(), box = tile.getBoundingClientRect();
+      return { fill: name.width / box.width, inside: name.left >= box.left && name.right <= box.right && name.bottom <= box.bottom };
+    });
+    expect(sponsor.inside).toBe(true);
+    expect(sponsor.fill, 'a sponsor name takes most of its tile width').toBeGreaterThan(.45);
+  });
+}
+
 test('Show When rules follow the live clock: registration, bubble, money, break, final table and color up', async ({ page, context, baseURL }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   const { state } = await screens(context, baseURL);

@@ -56,13 +56,17 @@ const textUnits = text => [...String(text)].reduce((width, char) =>
 const RAIL_EM = 20.5;
 const fitEm = (text, cap) => Math.min(cap, RAIL_EM / Math.max(1, textUnits(text))).toFixed(2);
 const LIST_FORMS = ['payouts', 'levels', 'list'];
-// Wrapped text: a line count chosen from the length, then the largest type that fits the rail's width and the tile's height.
+// Wrapped text: the first line may wrap onto up to four lines; later lines are single, smaller detail lines.
+// For each wrap count the type is limited by the rail's width and the tile's height, and the largest wins.
 function fitLines(lines, cap, reserve = '0em') {
-  const longest = Math.max(1, ...lines.map(line => textUnits(line)));
-  const total = lines.reduce((sum, line) => sum + textUnits(line), 0);
-  const count = lines.length > 1 ? lines.length : total <= 13 ? 1 : total <= 34 ? 2 : total <= 60 ? 3 : 4;
-  const perLine = lines.length > 1 ? longest : (total / count) * 1.18;
-  return `min(${Math.min(cap, RAIL_EM / perLine).toFixed(2)}em, calc((100cqh - ${reserve}) / ${(count * 1.2).toFixed(2)}))`;
+  const [first, ...rest] = lines.map(String);
+  const words = Math.max(1, ...first.split(' ').map(textUnits));
+  const detail = Math.max(0, ...rest.map(line => textUnits(line) * .72));
+  const choices = [1, 2, 3, 4].map(count => {
+    const widest = Math.max(count === 1 ? textUnits(first) : (textUnits(first) / count) * 1.2, words, detail);
+    return `min(${(RAIL_EM / widest).toFixed(2)}em, calc((100cqh - ${reserve}) / ${((count + rest.length * .8) * 1.2).toFixed(2)}))`;
+  });
+  return `min(${cap}em, max(${choices.join(', ')}))`;
 }
 
 // One sponsor at a time, each for its own saved duration. A single sponsor stays put.
@@ -78,7 +82,7 @@ function ClockSponsors({ sponsors, label }) {
   const sponsor = sponsors[turn % count];
   return <div className={styles.mediaBody} data-clock-sponsor={turn % count}>
     <small>{label}</small>
-    {sponsor.image ? <img src={sponsor.image} alt={sponsor.name || label} /> : <strong style={{ fontSize: fitLines([String(sponsor.name || label)], 3.2, '2.4em') }}>{sponsor.name || label}</strong>}
+    {sponsor.image ? <img src={sponsor.image} alt={sponsor.name || label} /> : <strong style={{ fontSize: fitLines([String(sponsor.name || label)], 3.4, '2.2em') }}>{sponsor.name || label}</strong>}
   </div>;
 }
 
@@ -204,7 +208,7 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
         return <section className={styles.note} aria-label={tile.label} key={id} {...tag(id)} style={{ flexGrow: grow(item) }}>
           {titled && <h2>{label}</h2>}
           <div className={styles.noteBody}>
-            <div style={{ fontSize: fitLines(lines, titled ? 2.6 : 3.4) }}>
+            <div style={{ fontSize: fitLines(lines, titled ? 3 : 3.6) }}>
               {lines.map((line, index) => (index === 0 ? <strong key={index}>{line}</strong> : <span key={index}>{line}</span>))}
             </div>
           </div>
