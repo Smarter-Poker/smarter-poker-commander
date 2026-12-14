@@ -177,7 +177,7 @@ export default function TournamentClockBoard({ layout, ...props }) {
 function ClockBoard({ countdown, level, status, statusDetail, totalEntries, playersRemaining,
   averageStack, totalChips, blinds, ante, nextRound, nextRoundTitle, registration, progress = 0,
   prizePool, payouts = [], nextBreak, colorUp, leaders = [], qr, onTimerClick,
-  showPrizePool = true, showPayouts = true, denominations, payoutPage = 0, tr = (s) => s, layout, facts, bilingual = null }) {
+  showPrizePool = true, showPayouts = true, denominations, payoutPage = 0, tr = (s) => s, layout, facts, screen, bilingual = null }) {
   const custom = Boolean(layout);
   // Phase 6: the board look can switch on High Contrast and Larger Text.
   const boardLook = custom ? clockLook(layout) : {};
@@ -376,7 +376,7 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
       return { gridColumn: `${x + 1} / span ${w}`, gridRow: `${y + 1} / span ${h}`, minWidth: 0, minHeight: 0 };
     };
     const tiles = ['left', 'right', 'bottom'].flatMap(zone => zones[zone]).filter(id => grid.cells[id]).map(entry).filter(Boolean);
-    return <div className={`${styles.main} ${styles.gridBoard}`} data-clock-board="premium" data-clock-layout="grid" {...access}
+    return <div className={`${styles.main} ${styles.gridBoard}`} data-clock-board="premium" data-clock-layout="grid" data-clock-screen={screen || undefined} {...access}
       style={{ gridTemplateColumns: `repeat(${CLOCK_GRID_COLS}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${CLOCK_GRID_ROWS}, minmax(0, 1fr))` }}>
       {timerFrame(cell('timer'))}
       {blindsFrame(cell('blinds'))}
@@ -396,7 +396,7 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
   const hasLeft = !custom || left.length > 0, hasRight = !custom || right.length > 0;
   const columns = custom ? { gridTemplateColumns: `${hasLeft ? '24.5% ' : ''}minmax(0, 1fr)${hasRight ? ' 26%' : ''}` } : undefined;
   return <>
-    <div className={styles.main} data-clock-board="premium" data-clock-layout={custom ? 'custom' : undefined} style={columns} {...access}>
+    <div className={styles.main} data-clock-board="premium" data-clock-layout={custom ? 'custom' : undefined} data-clock-screen={screen || undefined} style={columns} {...access}>
       {hasLeft && <aside className={styles.stats} aria-label="Tournament Statistics">
         {left}
       </aside>}
@@ -423,7 +423,7 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
 
 // One place for the sample board both editors and the gallery show.
 // `scene` is a sample moment (CLOCK_SAMPLE_MOMENTS); `facts` adds what the room already has (its chosen image).
-export function ClockSampleBoard({ displayOptions = {}, scene = 'level', facts, bilingual = null }) {
+export function ClockSampleBoard({ displayOptions = {}, scene = 'level', facts, screen, bilingual = null }) {
   const sample = { ...clockSampleFacts(scene), ...facts };
   const onBreak = scene === 'break';
   const plain = scene === 'level' || onBreak;
@@ -433,7 +433,7 @@ export function ClockSampleBoard({ displayOptions = {}, scene = 'level', facts, 
     blinds={sample.blindsText} ante={plain ? 'BBA 200' : undefined} nextRound={displayOptions.show_next_round === false ? null : '150 / 300 · BBA 300'} nextRoundTitle="Next Level" progress={onBreak ? 0 : 25}
     prizePool={sample.prizePool} payouts={sample.payouts} nextBreak={sample.nextBreak}
     showPrizePool={displayOptions.show_prize_pool !== false} showPayouts={displayOptions.show_payouts !== false}
-    leaders={sample.leaders} layout={displayOptions.layout} facts={sample} bilingual={bilingual}
+    leaders={sample.leaders} layout={displayOptions.layout} facts={sample} screen={screen} bilingual={bilingual}
     denominations={displayOptions.show_chip_colors === true && Array.isArray(displayOptions.chip_denominations) && displayOptions.chip_denominations.length > 0
       ? <ClockChipDenominations chips={displayOptions.chip_denominations} /> : null} />;
 }
@@ -461,12 +461,12 @@ export function clockBackdropStyle(layout, slideImages) {
 export const clockLogoPosition = layout => clockLook(normalizeClockLayout(layout)).logo || 'left';
 
 // `bilingual` ({ mode, locale }) previews the room's own Spanish words the way a bilingual TV shows them.
-export function ClockThemePreview({ theme, displayOptions = {}, venueName = 'Club Commander', venueLogo, venueFallbackLogo, scene = 'level', facts, bilingual = null,
+export function ClockThemePreview({ theme, displayOptions = {}, venueName = 'Club Commander', venueLogo, venueFallbackLogo, scene = 'level', facts, screen, bilingual = null,
   label = 'Clock Theme Preview' }) {
   const backdrop = clockBackdropStyle(displayOptions.layout, facts?.slideImages);
   return <div className={styles.preview} style={{ ...clockThemeStyle(clockAccessibleTheme(theme, displayOptions.layout)), ...(backdrop || (displayOptions.background_image_url ? { backgroundImage: `url(${displayOptions.background_image_url})`, backgroundSize: 'cover' } : {})) }} role="group" aria-label={label}>
     <ClockDisplayHeader venueName={venueName} title="Tournament Preview" logo={venueLogo} fallbackLogo={venueFallbackLogo} logoPosition={clockLogoPosition(displayOptions.layout)} />
-    <ClockSampleBoard displayOptions={displayOptions} scene={scene} facts={facts} bilingual={bilingual} />
+    <ClockSampleBoard displayOptions={displayOptions} scene={scene} facts={facts} screen={screen} bilingual={bilingual} />
     <div className={styles.previewFooter}>Dealer Rotation <span>Powered By Smarter Poker</span></div>
   </div>;
 }

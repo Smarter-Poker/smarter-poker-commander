@@ -92,7 +92,7 @@ describe('clock-presets API validates settings on write', () => {
 describe('Show When', () => {
   it('offers exactly the fixed list, in Title Case', () => {
     expect(CLOCK_SHOW_WHEN.map(rule => rule.label)).toEqual(['Always', 'Registration Open', 'Near The Bubble', 'In The Money', 'On Break', 'Final Table', 'Level Before Color Up']);
-    expect(CLOCK_SAMPLE_MOMENTS.map(moment => moment.label)).toEqual(['Level 1', 'Bubble', 'Break', 'Final Table', 'Large Numbers']);
+    expect(CLOCK_SAMPLE_MOMENTS.map(moment => moment.label)).toEqual(['Before Start', 'Level 1', 'Bubble', 'Break', 'Final Table', 'Large Numbers']);
   });
 
   it('reads real facts only: a moment the feed did not report is not happening', () => {

@@ -252,6 +252,6 @@ describe('clock-presets API validates the layout on every write', () => {
       expect(read(file), file).toMatch(/import \{[^}]*\bnormalizeClockPreset\b[^}]*\} from '[./]+\/src\/lib\/commander\/clockLayout'/);
     }
     expect(read('pages/api/clock-presets.js')).toMatch(/import \{ normalizeClockDisplayOptions \} from '\.\.\/\.\.\/src\/lib\/commander\/clockLayout'/);
-    expect(read('pages/commander/tournaments/[id]/clock-display.js')).toContain('layout={displayOpts.layout} facts={clockFacts}');
+    expect(read('pages/commander/tournaments/[id]/clock-display.js')).toContain('layout={screenOpts.layout} facts={clockFacts}');
   });
 });

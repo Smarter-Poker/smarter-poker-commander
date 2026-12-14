@@ -4,7 +4,10 @@ import { clockDefaultChange, clockPresetOptions } from '../../src/lib/commander/
 import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../src/lib/commander/clockDisplayDefaults';
 import { ClockThemePreview } from '../../src/components/commander/displays/TournamentClockBoard';
 import ClockElementsBuilder, { ClockLookFields } from '../../src/components/commander/displays/ClockElementsBuilder';
-import { CLOCK_SAMPLE_MOMENTS, applyClockLayoutFlag, clockLook, clockReadabilityWarnings, normalizeClockPreset, recordClockLayoutHistory } from '../../src/lib/commander/clockLayout';
+import { CLOCK_SAMPLE_MOMENTS, applyClockLayoutFlag, cleanClockTournamentTypes, clockLook, clockReadabilityWarnings, clockSampleFacts, normalizeClockPreset, recordClockLayoutHistory, restoreClockLayoutVersion } from '../../src/lib/commander/clockLayout';
+import { applyClockScreenView, clockScreenForMoment, clockScreenList, clockScreenView, hasClockScreens } from '../../src/lib/commander/clockScreens';
+import { CLOCK_STARTERS, STARTER_THEMES } from '../../src/lib/commander/clockStarterTemplates';
+import { ClockScreensStrip, ClockTypeFields } from '../../src/components/commander/displays/ClockScreensStrip';
 import { clockSlideImages } from '../../src/lib/commander/useClockTileFeeds';
 import ClockDisplayThemes from '../../src/components/commander/displays/ClockDisplayThemes';
 // Rehearsal Mode and Scheduled Layouts (2026-12-13).
@@ -80,15 +83,6 @@ const SOUND_PACKS = [
     { value: 'voice', label: 'Voice (Chime)', desc: 'Chime Fallback' },
 ];
 
-const STARTER_THEMES = [
-    { name: 'Midnight Blue', theme: { background: '#0D192E', text: '#FFFFFF', accent: '#1054AE', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
-    { name: 'Classic Navy', theme: { background: '#122B46', text: '#FFFFFF', accent: '#1054AE', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
-    { name: 'Royal Blue', theme: { background: '#07377E', text: '#FFFFFF', accent: '#1054AE', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
-    { name: 'Crimson Red', theme: { background: '#2A0A0A', text: '#FFFFFF', accent: '#EF4444', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
-    { name: 'Ice Elite', theme: { background: '#0A1829', text: '#FFFFFF', accent: '#1054AE', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
-    { name: 'Stealth Black', theme: { background: '#000000', text: '#FFFFFF', accent: '#BDD0E2', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
-];
-
 const TABS = [
     ['Colors', Palette], ['Elements', LayoutGrid], ['Brand', ImageIcon], ['Chips', Layers],
     ['Audio', Volume2],
@@ -118,9 +112,9 @@ const PREVIEW_LANGUAGES = [
     { id: 'es', label: 'Spanish', bilingual: { mode: 'es', locale: 'es' } },
     { id: 'dual', label: 'Both', bilingual: { mode: 'dual', locale: 'en' } },
 ];
-function SampleClock({ scene, theme, displayOptions, venueName, venueLogo, venueFallbackLogo, facts, language = 'en' }) {
+function SampleClock({ scene, theme, displayOptions, venueName, venueLogo, venueFallbackLogo, facts, screen, language = 'en' }) {
     return <ClockThemePreview theme={theme} displayOptions={displayOptions} venueName={venueName}
-        venueLogo={venueLogo} venueFallbackLogo={venueFallbackLogo} scene={scene} facts={facts}
+        venueLogo={venueLogo} venueFallbackLogo={venueFallbackLogo} scene={scene} facts={facts} screen={screen}
         bilingual={PREVIEW_LANGUAGES.find(item => item.id === language)?.bilingual || null} />;
 }
 
@@ -146,6 +140,8 @@ export function ClockPresetStudio({ staff, canEdit }) {
     const [previewing, setPreviewing] = useState(true);
     const [sampleScene, setSampleScene] = useState('level');
     const [previewLanguage, setPreviewLanguage] = useState('en');
+    // The screen of the preset the preview shows and the Elements and Brand tabs edit (Phase 4).
+    const [editScreen, setEditScreen] = useState('main');
     const [tab, setTab] = useState('Colors');
     const requestNumber = useRef(0);
     const studio = useRef(null);
@@ -202,6 +198,15 @@ export function ClockPresetStudio({ staff, canEdit }) {
     };
     // Readability on the room's TV: the preview's own text sizes, judged by the TV distance rule.
     const [readability, setReadability] = useState({});
+    // The edited screen, kept to one the preset still has (a deleted or undone screen falls back to the Main Clock).
+    const screenId = clockScreenList(formDisplay).some(item => item.id === editScreen) ? editScreen : 'main';
+    const screenView = clockScreenView(formDisplay, screenId);
+    const changeScreen = (next, meta) => changeDisplay(applyClockScreenView(formDisplay, screenId, next), meta);
+    // A sample moment shows the screen that would be on the TV at that moment.
+    const pickMoment = (moment, options) => {
+        setSampleScene(moment);
+        if (editing) setEditScreen(clockScreenForMoment(options, clockSampleFacts(moment)).id);
+    };
     const [saveCheck, setSaveCheck] = useState(false);
     const [formDefault, setFormDefault] = useState(false);
     const [previewTournamentId, setPreviewTournamentId] = useState('');
@@ -302,7 +307,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
     const choices = clockPresetOptions(presets);
     const selected = saved
         ? choices.find(p => p.id === choice) || choices.find(p => p.is_default)
-        : STARTER_THEMES.find(p => p.name === starter) || STARTER_THEMES[2];
+        : CLOCK_STARTERS.find(p => p.name === starter) || STARTER_THEMES[2];
     const original = saved && selected === choices[0];
     const busy = saving || Boolean(settingDefaultId) || loading || Boolean(loadError);
 
@@ -329,6 +334,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
         undoStack.current = { past: [], future: [], typedAt: 0 };
         setUndoTick(tick => tick + 1);
         setSaveCheck(false);
+        setEditScreen(clockScreenForMoment(draft.display_options, clockSampleFacts(sampleScene)).id);
     };
 
     const startEditing = preset => {
@@ -365,7 +371,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                     .map(el => parseFloat(getComputedStyle(el).fontSize)).filter(size => size > 0);
                 return { id: tile.getAttribute('data-clock-tile'), textPx: sizes.length ? Math.max(...sizes) : 0 };
             }) : [];
-            const next = clockReadabilityWarnings(measures, width, clockLook(formDisplay.layout));
+            const next = clockReadabilityWarnings(measures, width, clockLook(screenView.layout));
             setReadability(current => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
         };
         measure();
@@ -373,7 +379,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
         const resize = new ResizeObserver(measure);
         resize.observe(host);
         return () => resize.disconnect();
-    }, [editing, formDisplay, sampleScene, slides, previewLanguage]);
+    }, [editing, formDisplay, sampleScene, slides, screenId, previewLanguage]);
 
     const handleSave = async (anyway = false) => {
         if (!canEditDraft || busy || !editing) return;
@@ -500,17 +506,21 @@ export function ClockPresetStudio({ staff, canEdit }) {
         if (previewing && !saved) sampleRef.current?.scrollIntoView?.({ block: 'nearest' });
     }, [previewing, saved]);
 
+    // The gallery previews the screen a moment would show; the editor previews the screen being edited.
+    const galleryOptions = selected?.display_options || DEFAULT_DISPLAY_OPTIONS;
+    const galleryScreen = selected ? clockScreenForMoment(galleryOptions, clockSampleFacts(sampleScene)).id : 'main';
     const sample = (editing || selected) && (
         <div className={ui.preview} data-tour="cs-preview" ref={sampleRef}>
             <div className={ui.board}>
                 <SampleClock scene={sampleScene} theme={editing ? formTheme : selected.theme}
-                    displayOptions={editing ? formDisplay : selected.display_options || DEFAULT_DISPLAY_OPTIONS}
+                    displayOptions={editing ? screenView : clockScreenView(galleryOptions, galleryScreen)}
+                    screen={editing ? (hasClockScreens(formDisplay) ? screenId : undefined) : (hasClockScreens(galleryOptions) ? galleryScreen : undefined)}
                     venueName={previewBrand.name || staff?.venue_name || 'Club Commander'} venueLogo={previewBrand.logo_url}
                     venueFallbackLogo={previewBrand.custom_logo_url} facts={sampleFacts} language={previewLanguage} />
             </div>
             <div role="group" aria-label="Sample Scene" className={`${ui.segment} ${ui.moments}`}>
                 {CLOCK_SAMPLE_MOMENTS.map(moment => (
-                    <SatinButton key={moment.id} pressed={sampleScene === moment.id} onClick={() => setSampleScene(moment.id)}>{moment.label}</SatinButton>
+                    <SatinButton key={moment.id} pressed={sampleScene === moment.id} onClick={() => pickMoment(moment.id, formDisplay)}>{moment.label}</SatinButton>
                 ))}
             </div>
             {editing && <div role="group" aria-label="Preview Language" className={`${ui.segment} ${ui.layoutMode}`} style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
@@ -520,6 +530,12 @@ export function ClockPresetStudio({ staff, canEdit }) {
             </div>}
         </div>
     );
+    // Other presets in this room already used for a tournament type, by name.
+    const typeOwners = {};
+    for (const preset of presets) {
+        if (!preset?.id || preset.id === editing?.id) continue;
+        for (const type of cleanClockTournamentTypes(preset.display_options?.tournament_types) || []) typeOwners[type] = typeOwners[type] || preset.name;
+    }
 
     return (
         <section id="clock-templates" ref={studio} aria-label="Clock Presets" className={ui.studio}>
@@ -537,6 +553,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                         placeholder="Friday Night" />
                     {sample}
                     <fieldset className={ui.settings} disabled={saving || !canEditDraft}>
+                        <ClockScreensStrip displayOptions={formDisplay} selected={screenId} onSelect={setEditScreen} onChange={changeDisplay} />
                         <div className={ui.tabs} role="group" aria-label="Preset Settings">
                             {TABS.map(([name, Icon]) => (
                                 <SatinButton key={name} pressed={tab === name} onClick={() => setTab(name)}>
@@ -569,7 +586,8 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                 </div>
                             )}
                             {tab === 'Elements' && (
-                                <ClockElementsBuilder displayOptions={formDisplay} onChange={changeDisplay} warnings={readability} theme={formTheme}
+                                <ClockElementsBuilder displayOptions={screenView} onChange={changeScreen} warnings={readability} theme={formTheme}
+                                    onRestore={entry => changeDisplay(restoreClockLayoutVersion(formDisplay, entry))}
                                     undo={{ canUndo: undoStack.current.past.length > 0, canRedo: undoStack.current.future.length > 0, onUndo: undoDisplay, onRedo: redoDisplay }}
                                     venueId={staff?.venue_id} slides={slides} onSlides={setSlides} />
                             )}
@@ -710,7 +728,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                             )}
                             {tab === 'Brand' && (
                                 <div className="min-w-0">
-                                    <ClockLookFields displayOptions={formDisplay} onChange={changeDisplay} venueId={staff?.venue_id} slides={slides} onSlides={setSlides} />
+                                    <ClockLookFields displayOptions={screenView} onChange={changeScreen} venueId={staff?.venue_id} slides={slides} onSlides={setSlides} />
                                     <p style={sectionTitle}>Custom Branding</p>
                                     <p style={labelStyle}>Venue Logo</p>
                                     <div style={{display:'flex',alignItems:'center',gap:12}}>
@@ -745,6 +763,9 @@ export function ClockPresetStudio({ staff, canEdit }) {
                             <input type="checkbox" checked={formDefault} onChange={e => setFormDefault(e.target.checked)} />
                             Set As Default Preset
                         </label>
+                        <fieldset className="min-w-0" disabled={saving || !canEditDraft}>
+                            <ClockTypeFields displayOptions={formDisplay} onChange={changeDisplay} others={typeOwners} />
+                        </fieldset>
                         <details className={ui.more}>
                             <summary><SlidersHorizontal size={16} /> Display Options</summary>
                             <div className="space-y-4">
@@ -831,7 +852,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                 </section>
             ) : (
                 <section aria-label="Preset Gallery" className={ui.frame} data-dark-surface="">
-                    <ClockDisplayThemes starters={STARTER_THEMES} presets={presets} saved={saved}
+                    <ClockDisplayThemes starters={CLOCK_STARTERS} presets={presets} saved={saved}
                         original={choices[0]} pending={loading || Boolean(loadError)}
                         selected={selected} canEdit={canEdit} busy={busy} previewing={previewing}
                         onGroup={next => { setSaved(next); setPreviewing(next); }}

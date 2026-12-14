@@ -63,4 +63,5 @@ tests/e2e/desk-display-counter.spec.ts
 tests/e2e/clock-preset-sharing.spec.ts
 tests/e2e/clock-sponsor-scheduling.spec.ts
 tests/e2e/clock-rehearsal-schedule-split.spec.ts
+tests/e2e/clock-screens.spec.ts
 tests/e2e/clock-accessibility-build.spec.ts

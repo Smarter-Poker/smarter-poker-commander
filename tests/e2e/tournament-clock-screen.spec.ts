@@ -553,7 +553,8 @@ test('clock gallery and editor preview both scenes without writing the event or 
   await expect(gallery.getByRole('button',{name:'Tournament Clock',exact:true})).toHaveAttribute('aria-pressed','false');
   await gallery.getByRole('button',{name:'Starter Themes'}).click();
   const artwork = gallery.locator('img[src$="/clock-studio.webp"]');
-  await expect(artwork).toHaveCount(6);
+  // Six colour themes and eight multi-screen templates (Clock Builder Phase 4).
+  await expect(artwork).toHaveCount(14);
   await expect(page.locator('[data-header-art="clock-studio"]')).toBeVisible();
   await expect.poll(() => artwork.evaluateAll(images => images.every(img => (img as HTMLImageElement).naturalWidth > 0))).toBe(true);
   await expect(gallery.getByRole('button',{name:'Royal Blue'})).toHaveAttribute('aria-pressed','true');
@@ -572,7 +573,7 @@ test('clock gallery and editor preview both scenes without writing the event or 
         fits: el.scrollWidth <= el.clientWidth + 1 && rects.every(r => r.left >= 0 && r.right <= window.innerWidth + 1),
       };
     });
-    expect(layout, 'Two columns of full-width artwork at ' + width).toEqual({columns:2, rows:3, covered:true, fullTabs:true, fits:true});
+    expect(layout, 'Two columns of full-width artwork at ' + width).toEqual({columns:2, rows:7, covered:true, fullTabs:true, fits:true});
   }
   // Allow the entire staff panel to fit under the fixed Commander navigation.
   await page.setViewportSize({width:850,height:1650});
@@ -1123,7 +1124,7 @@ test('Clock Elements sets Custom Text, a chosen image and Show When rules, previ
   const preview = editor.getByRole('group', { name: 'Clock Theme Preview' });
   const moments = editor.getByRole('group', { name: 'Sample Scene' });
   const tile = (id: string) => preview.locator('[data-clock-tile="' + id + '"]');
-  await expect(moments.getByRole('button')).toHaveText(['Level 1', 'Bubble', 'Break', 'Final Table', 'Large Numbers']);
+  await expect(moments.getByRole('button')).toHaveText(['Before Start', 'Level 1', 'Bubble', 'Break', 'Final Table', 'Large Numbers']);
   await expect(builder.locator('p')).toHaveCount(0);
 
   // Custom Text: the room's own line with a live value, cleaned and capped.

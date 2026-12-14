@@ -218,7 +218,7 @@ export function ClockLookFields({ displayOptions, onChange, venueId = null, slid
 // applyClockLayout, so the preview, the saved preset and the TV read one layout.
 // `onChange(next, { typing })`: typing changes are merged into one undo step.
 export default function ClockElementsBuilder({ displayOptions, onChange, venueId = null, slides = null, onSlides = () => {},
-  warnings = {}, undo = null, theme = null }) {
+  warnings = {}, undo = null, onRestore = null, theme = null }) {
   const [adding, setAdding] = useState(null);
   const [note, setNote] = useState('');
   const layout = effectiveClockLayout(displayOptions);
@@ -325,8 +325,9 @@ export default function ClockElementsBuilder({ displayOptions, onChange, venueId
       <h3 className={ui.zoneHead}>Saved Versions<span>{`${history.length} Of 10`}</span></h3>
       <ul className={ui.tiles}>
         {history.map((entry, index) => <SatinPanel as="li" depth="row" key={`${entry.at}-${index}`} className={ui.tile}>
-          <span><History size={14} aria-hidden="true" /> {[savedWhen(entry.at), index === 0 ? 'Latest' : '', entry.layout ? '' : 'Default Board'].filter(Boolean).join(' · ')}</span>
-          <SatinButton size="sm" aria-label={`Restore Version ${index + 1}`} onClick={() => onChange(restoreClockLayoutVersion(displayOptions, entry))}>Restore</SatinButton>
+          <span><History size={14} aria-hidden="true" /> {[savedWhen(entry.at), index === 0 ? 'Latest' : '', entry.layout ? '' : 'Default Board',
+            entry.screens ? `${entry.screens.list.length} Screens` : ''].filter(Boolean).join(' · ')}</span>
+          <SatinButton size="sm" aria-label={`Restore Version ${index + 1}`} onClick={() => (onRestore ? onRestore(entry) : onChange(restoreClockLayoutVersion(displayOptions, entry)))}>Restore</SatinButton>
         </SatinPanel>)}
       </ul>
     </SatinPanel>}

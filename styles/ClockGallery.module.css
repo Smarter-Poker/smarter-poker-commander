@@ -63,7 +63,8 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.segment.moments { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.segment.moments { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+@container (max-width: 560px) { .segment.moments { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .frame .segment.moments button[data-variant] { overflow-wrap: normal; font-size: calc(var(--label) * .84); padding-inline: 2px; }
 .segment {
   padding: 2px;
@@ -392,6 +393,17 @@
 .scheduleDays > button { padding: 6px 12px; min-height: 38px; min-width: 52px; font-weight: 700; }
 .scheduleForm > button { min-height: 40px; }
 .scheduleList li > button { min-width: 40px; min-height: 36px; }
+/* Clock Builder Phase 4: the Screens strip and the tournament types a preset is used for. */
+.screens { margin-bottom: 12px; }
+.screenStrip { display: flex; flex-wrap: wrap; gap: 6px; }
+.screenStrip > button { flex: 1 1 140px; min-width: 0; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 10px; text-align: left; }
+.screenStrip > button small { font-size: 11px; font-weight: 600; color: #bdd0e2; }
+.screenStrip > button[aria-pressed="true"] small { color: #f2f7ff; }
+.screenName { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 700; }
+.types { display: grid; gap: 6px; padding: 6px 0 10px; }
+.typesHead { margin: 0; font-size: 13px; font-weight: 700; color: #bdd0e2; }
+.templateBadge { position: absolute; top: 6%; left: 4%; display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
+  background: #06101d; border: 1px solid #5f7186; color: #f2f7ff; font-size: 12px; font-weight: 700; box-shadow: inset 0 1px 1px #ffffff26, 0 2px 4px #000a; }
 /* Clock Builder Phase 6: shape cues beside states shown by colour, Build It For Me. */
 .cue { display: inline-block; width: 1.05em; height: 1.05em; flex: none; vertical-align: -.17em; margin-inline-end: .3em; }
 .headIcon { display: inline-flex; align-items: center; gap: 4px; }

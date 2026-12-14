@@ -80,6 +80,10 @@ const CLOCK_STEPS = [
   { title: 'Build It For Me', body: 'Describe The Clock You Want Or Upload A Photo Of Your Current One. Use This Layout Puts The Suggestion In The Editor; Nothing Is Saved Until You Save.', target: '[data-tour="cs-build-for-me"]' },
   { title: 'Accessibility', body: 'High Contrast Draws White Numbers On Black With Silver Frames. Larger Text Makes Every Size A Step Larger And Checks Readability For Older Eyes. Spanish Label And Spanish Text Fill Bilingual TVs.', target: '[data-tour="cs-accessibility"]' },
   { title: 'Undo And Versions', body: 'Undo And Redo, Or Ctrl Z And Ctrl Y, Step Through Your Changes. Every Save Keeps A Version, And Restore Brings Back Any Of The Last Ten.', target: '[data-tour="cs-elements"]' },
+  { title: 'Screens', body: 'A Preset Can Hold Up To Eight Screens. Pick A Screen To Preview And Edit It, Rename It, Move It, Duplicate It Or Delete It. The Main Clock Always Stays.', target: '[data-tour="cs-screens"]' },
+  { title: 'When Each Screen Shows', body: 'Each Screen Shows Always In Rotation For Its Seconds, Before Start, On Break, At The Final Table, In The Money Or Only When Staff Choose It. Before Start Comes First, Then On Break, Final Table, In The Money And The Rotation.', target: '[data-tour="cs-screen-trigger"]' },
+  { title: 'Add A Screen', body: 'Add A Pre-Start Countdown, Break, Final Table, Payouts, Seating, Upcoming Schedule Or Custom Screen. Each Starts With Its Own Layout, And The Sample Moments Show The Screen The TV Would Show.', target: '[data-tour="cs-screen-add"]' },
+  { title: 'Tournament Types', body: 'Choose The Tournament Types This Preset Is For. An Event With No Preset Of Its Own Uses The Preset Chosen For Its Type.', target: '[data-tour="cs-types"]' },
   { title: 'Live Clocks', body: 'Preview An Event, Open Its Display Or Send It To A TV.', target: '#display-clocks' },
   { title: 'Paired Screens', body: 'Check What Each TV Reports And Assign Its Event.', target: '#clock-screens' },
 ];
