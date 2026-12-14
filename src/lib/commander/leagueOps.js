@@ -14,6 +14,25 @@ export function leagueBelongsToVenue(league, venueId) {
   return Array.isArray(league.venues) && league.venues.some(v => String(v) === want);
 }
 
+/**
+ * The room a league row is filed under. A league is stamped with venue_id OR
+ * carries only its venues list (most existing leagues), so a write must never
+ * use venue_id alone: that produced venue 0 rows for list-only leagues. The
+ * acting staff member's room wins when that room is one of the league's.
+ */
+export function leagueHomeVenue(league, staff = null) {
+  const own = staff && staff.venue_id !== undefined && staff.venue_id !== null && leagueBelongsToVenue(league, staff.venue_id) ? Number(staff.venue_id) : null;
+  if (Number.isFinite(own) && own > 0) return own;
+  for (const v of [league?.venue_id, ...(Array.isArray(league?.venues) ? league.venues : [])]) {
+    const n = Number(v);
+    if (v !== null && v !== undefined && v !== '' && Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+}
+
+/** Every status a league may hold. */
+export const VALID_LEAGUE_STATUSES = Object.freeze(['upcoming', 'active', 'completed', 'closed', 'cancelled']);
+
 export const LEAGUE_MANAGER_ROLES = ['owner', 'manager', 'admin'];
 export const LEAGUE_SUPERVISOR_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor', 'td'];
 
@@ -71,7 +90,7 @@ export function requireRole(res, staff, roles, what) {
 export async function writeLeagueAudit(supabase, league, staff, action, summary, payload = {}) {
   const { error } = await supabase.from('commander_league_audit_log').insert({
     league_id: league.id,
-    venue_id: Number(staff?.venue_id ?? league.venue_id) || Number(league.venue_id) || 0,
+    venue_id: leagueHomeVenue(league, staff),
     action: String(action).slice(0, 60),
     actor_id: staffUuid(staff),
     actor_name: `${staffName(staff)}${staffRole(staff) ? ` (${staffRole(staff)})` : ''}`.slice(0, 120),

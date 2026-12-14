@@ -308,7 +308,7 @@ function leagueVenueIds(league) {
 }
 
 /** Active league members (opt-in / paid leagues). Null means "everyone counts". */
-async function readMemberKeys(supabase, league, cfg) {
+export async function readMemberKeys(supabase, league, cfg) {
   if (!cfg || cfg.enrollment_mode === 'auto') return null;
   const { rows } = await readAllPages(
     () => supabase
@@ -486,7 +486,7 @@ function inSeason(league, dateKey) {
   return true;
 }
 
-function matchesEventFilter(cfg, tournament, fieldSize, leagueId = null) {
+export function matchesEventFilter(cfg, tournament, fieldSize, leagueId = null) {
   if (cfg.is_legacy) return true;
   if (cfg.event_filter === 'linked_events') {
     const linked = tournament?.settings?.league_ids;
@@ -642,11 +642,10 @@ export async function applyTournamentToLeagues(supabase, tournamentId, { onlyLea
       if (error) throw error;
     }
     // Drop rows for people no longer in this event (a cancelled entry, a guest).
-    const keys = stamped.map(r => r.player_key);
-    let del = supabase.from('commander_league_event_results').delete()
-      .eq('league_id', league.id).eq('tournament_id', t.id);
-    if (keys.length) del = del.not('player_key', 'in', `(${keys.map(k => `"${String(k).replace(/"/g, '')}"`).join(',')})`);
-    const { error: delErr } = await del;
+    // Stale rows are found in JS and deleted by id. Player keys carry free
+    // text (walk-in names with quotes, commas or backslashes) and must never
+    // be spliced into a PostgREST filter string.
+    const { error: delErr } = await deleteRowsNotIn(supabase, league.id, t.id, stamped.map(r => r.player_key));
     if (delErr) throw delErr;
     if (rebuild) await rebuildLeagueStandings(supabase, league);
     applied.push(league.id);
@@ -690,20 +689,26 @@ export async function syncLeagueWithFinishedEvents(supabase, league, { forceReco
   const start = league.season_start || league.start_date;
   let events = 0;
   const matchedIds = new Set();
+  let readWasTruncated = false;
 
   for (const venue of venues) {
     const { timeZone: venueTz } = await fetchVenueBusinessContext(supabase, venue);
-    const sinceIso = start ? seasonWindowIso(league, venueTz).since : null;
-    const { rows: ts } = await readAllPages(() => {
+    const win = seasonWindowIso(league, venueTz);
+    const sinceIso = start ? win.since : null;
+    // Bounded on BOTH ends of the season (with a day of slack; inSeason()
+    // decides the edge cases), so a long-running room is not re-read back to
+    // its first tournament on every staff view.
+    const { rows: ts, truncated } = await readAllPages(() => {
       let q = supabase
         .from('commander_tournaments')
         .select('id, ended_at')
         .eq('venue_id', venue)
         .eq('status', 'completed');
-      // A day of slack either side of the season start; inSeason() decides.
       if (sinceIso) q = q.gte('scheduled_start', sinceIso);
+      if (win.until) q = q.lte('scheduled_start', win.until);
       return q;
-    }, { maxRows: 5000 });
+    }, { maxRows: 20000 });
+    if (truncated) readWasTruncated = true;
     const toProcess = (ts || []).filter(t => !applied.has(t.id));
     if (!toProcess.length) continue;
     const { timeZone: tz, rolloverHour: rh } = await fetchVenueBusinessContext(supabase, venue);
@@ -718,7 +723,12 @@ export async function syncLeagueWithFinishedEvents(supabase, league, { forceReco
 
   // On forceRecompute, remove event results for tournaments that no longer qualify
   // (e.g. season dates narrowed or min_buyin raised).
-  if (forceRecompute) {
+  // Never delete results on a partial read: an event the read did not reach
+  // is unknown, not "no longer qualifying".
+  if (forceRecompute && readWasTruncated) {
+    console.error('[leagueStandings] season tournament read was truncated; stale-result cleanup skipped', league.id);
+  }
+  if (forceRecompute && !readWasTruncated) {
     const priorTournamentIds = [...new Set(done.map(r => r.tournament_id).filter(Boolean))];
     const removedIds = priorTournamentIds.filter(tid => !matchedIds.has(tid));
     for (let i = 0; i < removedIds.length; i += 100) {
@@ -737,3 +747,96 @@ export async function syncLeagueWithFinishedEvents(supabase, league, { forceReco
   }
   return { events };
 }
+
+/** Ids of an event's stored rows whose player is no longer in it. Pure. */
+export function staleEventRowIds(existingRows, keepKeys) {
+  const keep = new Set(keepKeys || []);
+  return (existingRows || []).filter(r => !keep.has(r.player_key)).map(r => r.id);
+}
+
+async function deleteRowsNotIn(supabase, leagueId, tournamentId, keepKeys) {
+  let data;
+  try {
+    ({ rows: data } = await readAllPages(() => supabase.from('commander_league_event_results')
+      .select('id, player_key').eq('league_id', leagueId).eq('tournament_id', tournamentId), { maxRows: 20000 }));
+  } catch (error) {
+    return { error };
+  }
+  const ids = staleEventRowIds(data, keepKeys);
+  for (let i = 0; i < ids.length; i += 200) {
+    const { error: dErr } = await supabase.from('commander_league_event_results').delete().in('id', ids.slice(i, i + 200));
+    if (dErr) return { error: dErr };
+  }
+  return { error: null };
+}
+
+/**
+ * The league's coming events: scheduled tournaments at its rooms, inside the
+ * season, that its event filter would score (field size is unknown yet, so
+ * the minimum-players rule is not applied). Excluded events are left out and
+ * a major's multiplier is shown.
+ */
+export async function upcomingLeagueEvents(supabase, league, { now = new Date(), limit = 20 } = {}) {
+  const cfg = parseLeagueConfig(league.scoring_system);
+  const venues = leagueVenueIds(league);
+  if (!venues.length) return [];
+  const { until } = seasonWindowIso(league);
+  let q = supabase.from('commander_tournaments')
+    .select('id, name, scheduled_start, buyin_amount, status, venue_id, settings, variant, tournament_type')
+    .in('venue_id', venues)
+    .in('status', ['scheduled', 'registration'])
+    .gte('scheduled_start', now.toISOString())
+    .order('scheduled_start', { ascending: true })
+    .limit(200);
+  if (until) q = q.lte('scheduled_start', until);
+  const { data, error } = await q;
+  if (error) throw error;
+  const eligible = (data || []).filter(t => matchesEventFilter(cfg, t, Number.MAX_SAFE_INTEGER, league.id));
+  const ids = eligible.map(t => t.id);
+  const overrides = new Map();
+  if (ids.length) {
+    const { data: ov, error: oErr } = await supabase.from('commander_league_event_overrides')
+      .select('tournament_id, excluded, points_multiplier, label').eq('league_id', league.id).in('tournament_id', ids);
+    if (oErr) throw oErr;
+    for (const o of ov || []) overrides.set(o.tournament_id, o);
+  }
+  return eligible
+    .filter(t => !overrides.get(t.id)?.excluded)
+    .slice(0, limit)
+    .map(t => {
+      const o = overrides.get(t.id);
+      return {
+        id: t.id,
+        name: o?.label || t.name || 'League Event',
+        scheduled_start: t.scheduled_start,
+        buyin: Number(t.buyin_amount) || 0,
+        status: t.status,
+        multiplier: Number(o?.points_multiplier) || 1,
+      };
+    });
+}
+
+/**
+ * Every completed tournament at the league's rooms inside its season window,
+ * scored or not. The rule-change preview needs the unscored ones too: a
+ * loosened filter brings events IN, which a preview of only the scored
+ * events can never show.
+ */
+export async function seasonTournamentIds(supabase, league) {
+  const ids = new Set();
+  let truncated = false;
+  for (const venue of leagueVenueIds(league)) {
+    const { timeZone } = await fetchVenueBusinessContext(supabase, venue);
+    const win = seasonWindowIso(league, timeZone);
+    const r = await readAllPages(() => {
+      let q = supabase.from('commander_tournaments').select('id').eq('venue_id', venue).eq('status', 'completed');
+      if (win.since) q = q.gte('scheduled_start', win.since);
+      if (win.until) q = q.lte('scheduled_start', win.until);
+      return q;
+    }, { maxRows: 20000 });
+    for (const t of r.rows) ids.add(t.id);
+    if (r.truncated) truncated = true;
+  }
+  return { ids: [...ids], truncated };
+}
+

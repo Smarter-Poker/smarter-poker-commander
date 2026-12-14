@@ -99,8 +99,10 @@ export default async function handler(req, res) {
       // syncLeagueWithFinishedEvents first, bringing the league up to date with
       // every finished event, then ranks it with
       // movement, cut line, CLINCHED, awards, teams and the funded pool.
+      // sync=0: read the stored board without re-scoring (the TV polls every
+      // 30 seconds; the completion hooks already score finished events).
       const board = await loadLeagueBoard(getSupabase(), id, {
-        sync: true,
+        sync: String(req.query.sync ?? '1') !== '0' || canRecalculate,
         forceRecompute: canRecalculate,
         limit: Math.min(parseInt(limit) || 500, 5000),
       });

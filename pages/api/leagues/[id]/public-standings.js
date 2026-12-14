@@ -20,6 +20,8 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { loadLeagueBoard } from '../../../../src/lib/commander/leagueBoard';
 import { PUBLIC_LEAGUE_STATUSES } from '../active';
+import { shortName } from '../../public/league-standings';
+import { payoutPlan } from '../../../../src/lib/commander/leagueIntegrity';
 
 let _supabase = null;
 function getSupabase() {
@@ -69,6 +71,26 @@ function hashKey(key) {
   return (h >>> 0).toString(36);
 }
 
+const PERSON_NAME_KEYS = new Set(['player_name', 'champion_name', 'winner_name']);
+const KEY_FIELDS = new Set(['player_key', 'champion_key', 'player_id', 'member_id']);
+
+/**
+ * The one exit filter for this route. Raw player keys and ids never leave
+ * (they are account and member ids), wherever they sit in the payload, and a
+ * signed-out visitor sees names as first name and last initial. Pure.
+ */
+export function publicPayload(value, { anonymous }) {
+  if (Array.isArray(value)) return value.map(v => publicPayload(v, { anonymous }));
+  if (!value || typeof value !== 'object') return value;
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (KEY_FIELDS.has(k)) continue;
+    if (anonymous && PERSON_NAME_KEYS.has(k) && typeof v === 'string') { out[k] = shortName(v); continue; }
+    out[k] = publicPayload(v, { anonymous });
+  }
+  return out;
+}
+
 function publicAward(a) {
   if (!a) return null;
   const { player_key: _k, ...rest } = a;
@@ -90,7 +112,7 @@ export default async function handler(req, res) {
 
     // No sync here: an anonymous read never writes. Finished events reach the
     // league through the tournament-completion hooks and every staff read.
-    const board = await loadLeagueBoard(getSupabase(), String(id), { sync: false, limit: 1000, includeIntegrity: false });
+    const board = await loadLeagueBoard(getSupabase(), String(id), { sync: false, limit: 1000, includeIntegrity: true });
     if (!board || board.config.practice || !PUBLIC_LEAGUE_STATUSES.includes(String(board.league.status || '').toLowerCase())) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'League Not Found' } });
     }
@@ -104,31 +126,41 @@ export default async function handler(req, res) {
       ? Object.fromEntries(Object.entries(board.secondary_awards).map(([k, v]) => [k, publicAward(v)]))
       : null;
 
-    return res.status(200).json({
-      success: true,
-      data: {
-        standings: board.standings.map(s => publicStandingRow(s, viewerId)),
-        summary: {
-          total_events: board.summary.total_events,
-          planned_events: board.summary.planned_events,
-          events_remaining: board.summary.events_remaining,
-          total_players: board.summary.total_players,
-          qualified_count: board.summary.qualified_count,
-          clinched_count: board.summary.clinched_count,
-          cut_line_rank: board.summary.cut_line_rank,
-          cut_line_points: board.summary.cut_line_points,
-          scoring_label: board.summary.scoring_label,
-          accrued_prize_pool: board.summary.accrued_prize_pool,
-          prize_pool: board.summary.prize_pool,
-        },
-        secondary_awards: awards,
-        team_standings: board.team_standings,
-        hall_of_fame: board.hall_of_fame.map(({ champion_key: _c, ...h }) => h),
-        events: board.events.map(({ winner_name, ...e }) => ({ ...e, winner_name })),
-        payout_ladder: board.payout_ladder.map(({ player_key: _p, ...r }) => r),
-        sponsor: board.config.sponsor,
-      },
+    const anonymous = !viewerId;
+    // Rows keep their own (already safe) shape; the viewer's own row keeps
+    // their full name and id so the page can say "you".
+    const standings = board.standings.map(s => {
+      const row = publicStandingRow(s, viewerId);
+      return anonymous ? { ...row, player_name: shortName(row.player_name) } : row;
     });
+    const rest = publicPayload({
+      league: { id: board.league.id, name: board.league.name, season: board.league.season || '', sponsor: board.config.sponsor },
+      summary: {
+        total_events: board.summary.total_events,
+        planned_events: board.summary.planned_events,
+        events_remaining: board.summary.events_remaining,
+        total_players: board.summary.total_players,
+        qualified_count: board.summary.qualified_count,
+        clinched_count: board.summary.clinched_count,
+        cut_line_rank: board.summary.cut_line_rank,
+        cut_line_points: board.summary.cut_line_points,
+        scoring_label: board.summary.scoring_label,
+        accrued_prize_pool: board.summary.accrued_prize_pool,
+        prize_pool: board.summary.prize_pool,
+        finalized: Boolean(board.finalization.finalized),
+        review_until: board.finalization.finalized ? board.finalization.review_until : null,
+      },
+      secondary_awards: awards,
+      team_standings: board.team_standings,
+      hall_of_fame: board.hall_of_fame,
+      events: board.events,
+      // What each place will be paid: after finalization exactly what the
+      // cage pays (names and amounts players reviewed).
+      payout_ladder: payoutPlan(board).map(({ withheld: _w, ...r }) => r),
+      sponsor: board.config.sponsor,
+    }, { anonymous });
+
+    return res.status(200).json({ success: true, data: { standings, ...rest } });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.error('[leagues/public-standings]', err?.message || err);

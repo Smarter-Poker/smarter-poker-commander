@@ -45,12 +45,13 @@ export default async function handler(req, res) {
 
     const sb = getSupabase();
     const board = await loadLeagueBoard(sb, id, { sync: false, limit: 5000, includeIntegrity: false });
-    if (!board || !PUBLIC_LEAGUE_STATUSES.includes(String(board.league.status || '').toLowerCase())) {
+    if (!board || board.config.practice || !PUBLIC_LEAGUE_STATUSES.includes(String(board.league.status || '').toLowerCase())) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'League Not Found' } });
     }
     const cfg = board.config;
     const myKey = resolvePlayerAlias(`p:${user.id}`, cfg.player_aliases);
     const me = board.standings.find(s => s.player_key === myKey) || null;
+    const membership = board.memberships.find(m => resolvePlayerAlias(m.player_key, cfg.player_aliases) === myKey) || null;
 
     const { rows: adjRows } = await readAllPages(() => sb.from('commander_league_adjustments')
       .select('id, player_key, points_delta, events_delta, wins_delta, cashes_delta, earnings_delta, knockouts_delta')
@@ -70,15 +71,19 @@ export default async function handler(req, res) {
     const projection = me ? projectSeason(board.standings, fullRows, {
       cutN, eventsHeld: board.summary.total_events, eventsRemaining: board.summary.events_remaining, seed: board.summary.total_events + 1,
     }).get(myKey) || null : null;
-    const membership = board.memberships.find(m => resolvePlayerAlias(m.player_key, cfg.player_aliases) === myKey) || null;
 
     return res.status(200).json({
       success: true,
       data: {
+        // An enrolled member who has not played yet still has a season: an
+        // empty one, so the page can show it from the moment they join.
         me: me ? {
           rank: me.rank, points: me.points, player_name: me.player_name, events_played: me.events_played, wins: me.wins,
           qualified: me.qualified, clinched: me.clinched, points_from_cut: me.points_from_cut, rank_delta: me.rank_delta,
-        } : null,
+        } : (membership?.enrolled ? {
+          rank: null, points: 0, player_name: membership.player_name || null, events_played: 0, wins: 0,
+          qualified: false, clinched: false, points_from_cut: null, rank_delta: null,
+        } : null),
         history: me ? rankHistory(fullRows, cfg, myKey, { adjustments: adjRows, names }) : [],
         needed: me ? neededForCut(board.standings, myKey, cfg, { cutN, fieldSize: avgField, buyin: avgBuyin, eventsRemaining: board.summary.events_remaining }) : null,
         rivals: me ? headToHead(fullRows, myKey, { rankedByKey }).map(({ player_key: _k, ...r }) => r) : [],
