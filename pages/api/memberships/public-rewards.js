@@ -19,6 +19,7 @@ import { parseScanPayload, escapeIlikeExact } from '../../../src/lib/commander/m
 import { DEFAULT_REWARD_RULES, getActiveRewardTierFields } from '../../../src/lib/commander/venueRewards';
 import { normalizeSdColor } from '../../../src/lib/commander/sdPaletteRuntime';
 import { nextSeasonReset } from '../../../src/lib/commander/loyaltyAwards';
+import { readMemberPlayRewards } from '../../../src/lib/commander/sisterClubs';
 
 const CARD_QR = /^CMD-(\d{1,10})-([A-Za-z0-9]{6,64})$/i;
 const MISS_ENDPOINT = 'public-rewards:fail';
@@ -207,10 +208,7 @@ export default async function handler(req, res) {
       }
     }
 
-    const { data: rewardRow, error: rewardErr } = await db.rpc('commander_member_play_rewards', {
-      p_venue: venueId,
-      p_member: member.id,
-    });
+    const { data: rewardRow, error: rewardErr } = await readMemberPlayRewards(db, venueId, member.id);
     if (rewardErr) throw rewardErr;
     const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
 

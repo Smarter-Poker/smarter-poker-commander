@@ -10,6 +10,7 @@
 import { isEarnedRewardPlan, tierRank } from './venueRewards';
 import { isPendingKioskMembership } from './kioskMembership';
 import { readGraceHours } from './membershipLifecycle';
+import { applySisterTierFloor } from './sisterClubs';
 
 /**
  * Authoritative active paid-membership check: a paid plan's perks (seat fee
@@ -75,7 +76,7 @@ const RECENT_MILESTONE_MS = 7 * 24 * 60 * 60 * 1000;
  * Standard under an enabled venue rewards program, and return the newest
  * unacknowledged milestone within the last 7 days (or null).
  */
-export async function syncMemberTierMilestone(db, { venueId, memberId, earned } = {}) {
+export async function syncMemberTierMilestone(db, { venueId, memberId, earned, onRecorded = null } = {}) {
   if (!db || !venueId || !memberId || !earned || typeof earned !== 'object') return null;
   if (earned.configured !== true || earned.enabled !== true) return null;
 
@@ -84,7 +85,7 @@ export async function syncMemberTierMilestone(db, { venueId, memberId, earned } 
   const bucket = String(earned.cadence_bucket || 'lifetime');
   try {
     const prevTier = TIER_BY_RANK[rank - 1] || 'Standard';
-    const { error: upsertErr } = await db
+    const upsert = db
       .from('commander_reward_tier_events')
       .upsert(
         {
@@ -98,8 +99,15 @@ export async function syncMemberTierMilestone(db, { venueId, memberId, earned } 
         },
         { onConflict: 'venue_id,member_id,new_tier,cadence_bucket', ignoreDuplicates: true }
       );
+    // With ignoreDuplicates, the returned rows are only the ones this call inserted.
+    const wantsRows = typeof onRecorded === 'function' && upsert && typeof upsert.select === 'function';
+    const { data: insertedRows, error: upsertErr } = await (wantsRows ? upsert.select('id') : upsert);
     if (upsertErr) {
       console.warn('[rewardTierEvents] upsert warning:', upsertErr.message || upsertErr);
+    } else if (wantsRows && Array.isArray(insertedRows) && insertedRows.length > 0) {
+      try { await onRecorded(insertedRows[0]); } catch (hookErr) {
+        console.warn('[rewardTierEvents] milestone hook warning:', hookErr?.message || hookErr);
+      }
     }
 
     const cutoffIso = new Date(Date.now() - RECENT_MILESTONE_MS).toISOString();
@@ -159,7 +167,11 @@ export async function resolveEffectiveMemberPerks(
         p_member: memberId,
       });
       if (!rewardErr && rewardRow) {
-        const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
+        const evaluated = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
+        // Sister-club reciprocity: a linked room's earned tier is a minimum here.
+        const earned = evaluated && typeof evaluated === 'object'
+          ? await applySisterTierFloor(db, venueId, memberId, evaluated, member && member.user_id !== undefined ? { userId: member.user_id } : {})
+          : evaluated;
         if (earned && typeof earned === 'object') {
           result.earned_rewards = earned;
           if (earned.configured !== false && earned.enabled !== false) {

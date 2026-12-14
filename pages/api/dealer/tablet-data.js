@@ -37,6 +37,7 @@ import {
     shortDisplayName,
 } from '../../../src/lib/commander/deviceCredential';
 import { createSeatSlipReference } from '../../../src/lib/commander/seatSlipReference';
+import { resolveEarnedTierBadges } from '../../../src/lib/commander/earnedTierBadges';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { filterActiveDirectivesForTable } from '../floor/directives';
 import { LIVE_SEAT_STATUSES } from '../../../src/lib/commander/tournamentSeating';
@@ -71,7 +72,7 @@ export function shapePlayerForView(player, view) {
     }
     const { member_id: _mid, member_number: _mn, ...deviceView } = player;
     if (view === VIEW_DEVICE) return deviceView;
-    const { membership_expired: _expired, avatar_url: _avatar, verified_by: _vb, entry_id: _eid, member_time_balance_minutes: _mtb, ...publicView } = deviceView;
+    const { membership_expired: _expired, avatar_url: _avatar, verified_by: _vb, entry_id: _eid, member_time_balance_minutes: _mtb, earned_tier: _tier, ...publicView } = deviceView;
     return {
         ...publicView,
         // No row id for a stranger: a stable per-seat key keeps list rendering steady.
@@ -1168,9 +1169,28 @@ export default async function handler(req, res) {
 
           // Tournament tables NEVER fall back to cash sessions (prevents stale cash
           // sessions from leaking onto an empty tournament table).
-          const allPlayers = isTournamentTable
+          const seatedPlayers = isTournamentTable
               ? tournamentPlayers
               : [...playersWithTime, ...seatOnlyPlayers].sort((a, b) => (a.seat_number || 0) - (b.seat_number || 0));
+
+          // Earned-tier badge per seat (Phase 4): one batched lookup per poll, only
+          // for staff and paired devices, nothing when the room's rewards are off.
+          let allPlayers = seatedPlayers;
+          if (trusted && resolvedVenueId && seatedPlayers.length > 0) {
+              try {
+                  const ids = seatedPlayers.map((p) => p?.member_id || p?.player_id).filter(Boolean);
+                  const badges = await resolveEarnedTierBadges(getSupabase(), resolvedVenueId, { memberIds: ids, userIds: ids });
+                  if (badges.enabled) {
+                      allPlayers = seatedPlayers.map((p) => {
+                          const key = String(p?.member_id || p?.player_id || '').toLowerCase();
+                          const badge = key ? (badges.by_member[key] || badges.by_user[key] || null) : null;
+                          return badge ? { ...p, earned_tier: badge } : p;
+                      });
+                  }
+              } catch (badgeErr) {
+                  console.warn('[tablet-data] earned tier badges unavailable:', badgeErr?.message || badgeErr);
+              }
+          }
 
           // 2d. Next upcoming tournament ONLY when this table is available (idle, 0 players)
           let nextTournament = null;
