@@ -1756,3 +1756,26 @@ export {
   PRESET_FLOOR_ANNOUNCEMENTS,
 } from './tournamentOperationsWave3.js';
 
+export {
+  buildBustToCashConversionOffer,
+  summarizeFestivalSeries,
+  detectFestivalTableCapacityConflicts,
+  generateCrossVenueSatelliteVoucher,
+  verifyCrossVenueSatelliteVoucher,
+  computeDealerStringRotationAndTokes,
+  reconcileSplitTenderSettlement,
+  computeMultiDayEscrowLedger,
+  buildTaxComplianceFormsSummary,
+  evaluateFreerollQualification,
+  reconcilePhysicalBountyTokens,
+  computePostEventStructureAutoTune,
+  computeLivePaceDriftAndOverflow,
+  evaluateBubbleProtectionAndVipAlerts,
+  JURISDICTION_COMPLIANCE_PRESETS,
+  applyJurisdictionCompliancePreset,
+  generateSandboxTrainingDrillFixture,
+  PUBLIC_TOURNAMENT_ES_LABELS,
+  translatePublicTournamentLabel,
+} from './tournamentOperationsWave4.js';
+
+

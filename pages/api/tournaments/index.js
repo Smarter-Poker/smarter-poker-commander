@@ -9,7 +9,7 @@ import { filterBatchQuery } from '../../../src/lib/commander/testDataFilter';
 import { createHash, randomUUID } from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { captureException } from '../../../src/lib/commander/errorMonitoring';
-import { guardWriteStaff, verifyStaffSession } from '../../../src/lib/commander/auth';
+import { guardStaff, guardWriteStaff, verifyStaffSession } from '../../../src/lib/commander/auth';
 import { denyCrossVenue, isSameVenue } from '../../../src/lib/commander/venueScope';
 import { collectedPrizePool, effectivePrizePool } from './[id]/payout';
 import { denyNonDirector } from '../../../src/lib/commander/tournamentRoles';
@@ -20,7 +20,10 @@ import { structureRejection, normalizeStructure } from '../../../src/lib/command
 import {
   computePayoutPreset,
   normalizeShotClockConfig,
-  buildShotClockSettingsPatch
+  buildShotClockSettingsPatch,
+  summarizeFestivalSeries,
+  detectFestivalTableCapacityConflicts,
+  generateSandboxTrainingDrillFixture,
 } from '../../../src/lib/commander/tournamentAnalytics';
 // One copy of the payload shape rules. This file and its twin each carried a
 // byte-identical private version, imported by nothing and free to drift - so a
@@ -108,7 +111,18 @@ async function listTournaments(req, res) {
 
       if (error) throw error;
 
-      return res.status(200).json({ success: true, data: { tournaments: data || [] } });
+      const crossRows = data || [];
+      const crossFestival = String(req.query.festival_summary || '') === '1'
+        ? await buildFestivalOverlay(crossRows, null, req.query)
+        : null;
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          tournaments: crossRows,
+          ...(crossFestival || {}),
+        },
+      });
     }
 
     // 2026-08-20 audit fix: guardWriteStaff returns `true` on GET, so this list
@@ -226,12 +240,33 @@ async function listTournaments(req, res) {
 
     if (manager) {
       const rows = (data || []).slice(0, pageSize);
+      const hydratedManagerRows = await withPrizePools(rows);
+      const managerFestival = String(req.query.festival_summary || '') === '1'
+        ? await buildFestivalOverlay(hydratedManagerRows, venue_id, req.query)
+        : null;
       return res.status(200).json({ success: true, data: {
-        tournaments: await withPrizePools(rows),
+        tournaments: hydratedManagerRows,
         next_cursor: data?.length > pageSize ? rows[pageSize - 1].id : null,
+        ...(managerFestival || {}),
       } });
     }
-    return res.status(200).json({ success: true, data: { tournaments: await withPrizePools(data || []) } });
+    if (String(req.query.festival_summary || '') === '1') {
+      const hydratedVenueRows = await withPrizePools(data || []);
+      const venueFestival = await buildFestivalOverlay(hydratedVenueRows, venue_id, req.query);
+      return res.status(200).json({
+        success: true,
+        data: {
+          tournaments: hydratedVenueRows,
+          ...(venueFestival || {}),
+        },
+      });
+    }
+    return res.status(200).json({
+      success: true,
+      data: {
+        tournaments: await withPrizePools(data || []),
+      },
+    });
   } catch (error) {
     captureException(error, { action: 'list_tournaments', endpoint: '/api/commander/tournaments' });
     return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
@@ -303,6 +338,63 @@ async function withPrizePools(list) {
   }
 }
 
+async function buildFestivalOverlay(tournamentsList, venueId, reqQuery) {
+  const list = Array.isArray(tournamentsList) ? tournamentsList : [];
+  const festivalName = reqQuery?.festival_name && String(reqQuery.festival_name).trim()
+    ? String(reqQuery.festival_name).trim()
+    : 'Championship Series';
+  const festivalSummary = summarizeFestivalSeries(list, { festivalName });
+
+  let totalRoomTables = 20;
+  let reservedCashTables = 6;
+  if (venueId) {
+    try {
+      const { data: venueTables, error: vtErr } = await getSupabase()
+        .from('commander_tables')
+        .select('id, status, mode, table_purpose')
+        .eq('venue_id', venueId)
+        .limit(200);
+      if (vtErr) {
+        console.warn('[tournaments] commander_tables capacity lookup warning:', vtErr.message || vtErr);
+      } else if (Array.isArray(venueTables) && venueTables.length > 0) {
+        const usable = venueTables.filter((t) => t && t.status !== 'maintenance');
+        totalRoomTables = Math.max(1, usable.length);
+        const explicitCash = usable.filter((t) => t.mode === 'cash' || t.table_purpose === 'cash').length;
+        reservedCashTables = reqQuery?.reserved_cash_tables !== undefined
+          ? Math.max(0, Number(reqQuery.reserved_cash_tables) || 0)
+          : explicitCash;
+      }
+    } catch (vtCatchErr) {
+      console.warn('[tournaments] commander_tables capacity lookup skipped:', vtCatchErr?.message || vtCatchErr);
+    }
+  } else if (reqQuery?.reserved_cash_tables !== undefined) {
+    reservedCashTables = Math.max(0, Number(reqQuery.reserved_cash_tables) || 0);
+  }
+  if (reqQuery?.total_room_tables !== undefined) {
+    const explicitTotal = Number(reqQuery.total_room_tables);
+    if (Number.isFinite(explicitTotal) && explicitTotal >= 1) {
+      totalRoomTables = Math.round(explicitTotal);
+    }
+  }
+
+  const tableCapacityGuard = detectFestivalTableCapacityConflicts({
+    events: list,
+    totalRoomTables,
+    reservedCashTables,
+  });
+
+  return {
+    festival_summary: festivalSummary,
+    table_capacity_guard: tableCapacityGuard,
+  };
+}
+
+function isMissingIsTestDataColumnError(err) {
+  if (!err) return false;
+  const msg = String(err.message || '');
+  return (err.code === 'PGRST204' || err.code === '42703') && /is_test_data/i.test(msg);
+}
+
 async function createTournament(req, res, staff) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -312,6 +404,112 @@ async function createTournament(req, res, staff) {
     }
     // 2026-12-07 QA sweep: create was open to every staff role.
     if (denyNonDirector(res, staff)) return;
+
+    // Wave 4.13: Sandboxed (is_test_data: true) Multi-Table Staff Training Drill Fixture
+    if (req.body?.action === 'launch_sandbox_drill') {
+      const drillStaff = (staff && typeof staff === 'object') ? staff : await guardStaff(req, res);
+      if (!drillStaff) return;
+      const drillVenueId = req.body?.venue_id ?? drillStaff.venue_id;
+      if (!drillVenueId) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Venue ID Required For Sandbox Training Drill' },
+        });
+      }
+      if (denyCrossVenue(res, drillStaff, { venue_id: drillVenueId }, 'Tournament')) return;
+
+      const nowIso = new Date().toISOString();
+      const batchTag = `sandbox_drill_${Date.now()}`;
+      const fixture = generateSandboxTrainingDrillFixture({
+        venueId: drillVenueId,
+        playerCount: req.body?.player_count,
+        tableMax: req.body?.table_max,
+        nowIso,
+      });
+
+      const defaultDrillBlinds = [
+        { small_blind: 100, big_blind: 200, ante: 200, duration: 20 },
+        { small_blind: 200, big_blind: 400, ante: 400, duration: 20 },
+        { small_blind: 300, big_blind: 600, ante: 600, duration: 20 },
+        { small_blind: 500, big_blind: 1000, ante: 1000, duration: 20 },
+        { is_break: true, duration: 10, label: 'Color-Up & Break' },
+        { small_blind: 1000, big_blind: 2000, ante: 2000, duration: 20 },
+        { small_blind: 1500, big_blind: 3000, ante: 3000, duration: 20 },
+        { small_blind: 2500, big_blind: 5000, ante: 5000, duration: 20 },
+      ];
+
+      const { is_test_data: _ignoreFixtureFlag, ...cleanFixtureTournament } = fixture.tournament || {};
+      const drillTournamentPayload = {
+        ...cleanFixtureTournament,
+        venue_id: drillVenueId,
+        broadcast_to_smarter: false,
+        blind_structure: Array.isArray(fixture.tournament.blind_structure) && fixture.tournament.blind_structure.length > 0
+          ? fixture.tournament.blind_structure
+          : defaultDrillBlinds,
+        created_by: drillStaff.role === 'owner' ? null : (drillStaff.id || null),
+        settings: {
+          ...(fixture.tournament.settings || {}),
+          is_test_data: true,
+          is_sandbox_drill: true,
+          test_batch: batchTag,
+        },
+      };
+
+      const tournInsert = await getSupabase()
+        .from('commander_tournaments')
+        .insert(drillTournamentPayload)
+        .select()
+        .maybeSingle();
+      if (tournInsert.error) throw tournInsert.error;
+      const createdDrillTournament = tournInsert.data;
+      if (!createdDrillTournament) {
+        throw new Error('Failed To Create Sandbox Drill Tournament');
+      }
+
+      const drillEntryRows = fixture.entries.map(({ is_test_data: _ignoreEntryFlag, ...e }) => ({
+        ...e,
+        tournament_id: createdDrillTournament.id,
+        registration_method: 'app',
+        metadata: {
+          ...(e.metadata || {}),
+          is_test_data: true,
+          is_sandbox_drill: true,
+          test_batch: batchTag,
+        },
+      }));
+
+      const entriesInsert = await getSupabase()
+        .from('commander_tournament_entries')
+        .insert(drillEntryRows)
+        .select();
+      if (entriesInsert.error) throw entriesInsert.error;
+      const createdEntries = (entriesInsert.data || []).map((e) => ({ ...e, is_test_data: true }));
+
+      await logAction({ action: 'launch_sandbox_training_drill', category: 'tournament' }, {
+        venueId: drillVenueId,
+        staffId: drillStaff.id,
+        targetId: createdDrillTournament.id,
+        targetType: 'commander_tournaments',
+        targetName: createdDrillTournament.name,
+        metadata: {
+          is_test_data: true,
+          test_batch: batchTag,
+          entries_created: createdEntries.length,
+          tables_needed: fixture.tablesNeeded,
+        },
+        req,
+      });
+
+      return res.status(201).json({
+        success: true,
+        data: {
+          tournament: { ...createdDrillTournament, is_test_data: true },
+          entries: createdEntries,
+          tables_needed: fixture.tablesNeeded,
+          test_batch: batchTag,
+        },
+      });
+    }
 
     const {
       venue_id,

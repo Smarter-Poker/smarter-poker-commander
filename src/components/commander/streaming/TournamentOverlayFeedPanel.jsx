@@ -1,5 +1,5 @@
 /**
- * TournamentOverlayFeedPanel — Live Tournament OBS Browser-Source Metadata & 16:9 Preview
+ * TournamentOverlayFeedPanel - Live Tournament OBS Browser-Source Metadata & 16:9 Preview
  * Feeds game_variant, flight_label, mixed_game rotation, Limit/Stud stakes,
  * remaining Mystery Bounties, and synced live blind clock into streaming overlays.
  */
@@ -38,6 +38,7 @@ export default function TournamentOverlayFeedPanel({
   const [showProjectedEta, setShowProjectedEta] = useState(true);
   const [showBioJson, setShowBioJson] = useState(false);
   const [copiedBioJson, setCopiedBioJson] = useState(false);
+  const [copiedWidgetKey, setCopiedWidgetKey] = useState('');
 
   useEffect(() => {
     if (!overlayTournamentId) {
@@ -233,7 +234,15 @@ export default function TournamentOverlayFeedPanel({
       final_table_media_bios: finalTableRoster,
     };
 
+    const featureMoments = asArray(
+      overlayLiveClock?.wave4_telemetry?.feature_moments
+      || overlayLiveClock?.feature_moments
+      || settingsObj.feature_moments
+      || settingsObj.wave4_telemetry?.feature_moments
+    );
+
     return {
+      tournamentId: mergedT.id || overlayTournamentId || '',
       tournamentName: mergedT.name || 'No Active Tournament Selected',
       gameVariantLabel: getGameVariantLabel(gameVariant),
       flightLabel,
@@ -253,11 +262,41 @@ export default function TournamentOverlayFeedPanel({
       projectedFinish,
       projectedFinishLabel,
       finalTableRoster,
+      featureMoments,
       broadcastFeedJson,
       playersRemaining: playersRem,
       totalEntries: Number(mergedT.current_entries ?? 0),
     };
   }, [tournaments, overlayTournamentId, overlayLiveClock, overlayClockSeconds, finishEtaOn]);
+
+  const obsWidgets = useMemo(() => {
+    const origin = typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://commander.smarter.poker';
+    const tidParam = meta.tournamentId ? `&tournament_id=${encodeURIComponent(String(meta.tournamentId))}` : '';
+    const bgParam = overlayBg === 'chroma' ? '&bg=chroma' : '';
+    const posParam = overlayPosition === 'top' ? '&position=top' : '';
+    return [
+      { key: 'blinds', label: 'Blinds & Clock Lower-Third' },
+      { key: 'top10', label: 'Top 10 Chip Counts Sidebar' },
+      { key: 'payouts', label: 'Official Payout Ladder' },
+      { key: 'mystery-vault', label: 'Mystery Bounty Vault' },
+      { key: 'headsup', label: 'Heads-Up Stack Comparison' },
+    ].map((item) => ({
+      ...item,
+      url: `${origin}/commander/displays/stream-overlay?widget=${item.key}${tidParam}${bgParam}${posParam}`,
+    }));
+  }, [meta.tournamentId, overlayBg, overlayPosition]);
+
+  const handleCopyWidgetUrl = async (widgetKey, url) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedWidgetKey(widgetKey);
+      setTimeout(() => setCopiedWidgetKey((curr) => (curr === widgetKey ? '' : curr)), 2000);
+    } catch {
+      /* clipboard unavailable */
+    }
+  };
 
   const handleCopyBroadcastJson = async () => {
     try {
@@ -457,6 +496,92 @@ export default function TournamentOverlayFeedPanel({
           >
             {JSON.stringify(meta.broadcastFeedJson, null, 2)}
           </pre>
+        )}
+      </div>
+
+      {/* Wave 4: 1-Click Zero-Config OBS / vMix Browser-Source Widget URLs */}
+      <div
+        data-testid="obs-widget-browser-sources"
+        className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-3.5 space-y-2.5"
+      >
+        <div>
+          <p className="text-xs font-extrabold text-[#F2F7FF]">
+            1-Click OBS / vMix Browser-Source Widget URLs
+          </p>
+          <p className="text-[11px] text-[#A9BDD1]">
+            Paste Directly Into Any OBS Or vMix Browser Source (1920x1080 Transparent Alpha).
+          </p>
+        </div>
+        <div className="space-y-1.5">
+          {obsWidgets.map((w) => (
+            <div
+              key={w.key}
+              data-testid={`obs-widget-row-${w.key}`}
+              className="rounded-lg bg-[#0A1829] border border-[#1E3A5F] px-3 py-2 flex items-center justify-between gap-2 flex-wrap"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold text-[#F2F7FF]">{w.label}</p>
+                <p className="text-[11px] font-mono text-[#9FB3C8] truncate">{w.url}</p>
+              </div>
+              <SatinButton
+                type="button"
+                variant={copiedWidgetKey === w.key ? 'primary' : 'secondary'}
+                size="sm"
+                data-testid={`copy-obs-widget-${w.key}`}
+                onClick={() => handleCopyWidgetUrl(w.key, w.url)}
+                className="min-h-[36px] px-3 text-xs font-bold shrink-0"
+              >
+                {copiedWidgetKey === w.key ? 'Copied URL' : 'Copy URL'}
+              </SatinButton>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Wave 4: Live Feature-Table Tagged Moments Feed Preview */}
+      <div
+        data-testid="obs-feature-moments-preview"
+        className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-3.5 space-y-2"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs font-extrabold text-[#F2F7FF]">
+            Feature-Table Tagged Moments Feed
+          </p>
+          <span className="px-2 py-0.5 rounded-full bg-[#0A1829] border border-[#445E77] text-[10px] font-bold text-[#A9BDD1]">
+            {meta.featureMoments.length} Tagged
+          </span>
+        </div>
+        {meta.featureMoments.length === 0 ? (
+          <p className="text-[11px] text-[#9FB3C8]">
+            No Feature-Table Moments Tagged Yet. Dealers Can Tag All-In, Double-Up, Knockout, And Mystery Pull From Table Tablets.
+          </p>
+        ) : (
+          <div className="space-y-1.5 max-h-44 overflow-y-auto">
+            {[...meta.featureMoments].reverse().slice(0, 8).map((m, idx) => {
+              const stampVal = m?.created_at || m?.tagged_at || null;
+              return (
+                <div
+                  key={m?.id || `${stampVal || idx}-${idx}`}
+                  className="rounded-lg bg-[#0A1829] border border-[#1E3A5F] px-3 py-1.5 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="px-2 py-0.5 rounded bg-[#0C55C0] text-[10px] font-extrabold uppercase text-[#FFFFFF] shrink-0">
+                      {m?.label || String(m?.moment_type || 'Moment').replace(/_/g, ' ')}
+                    </span>
+                    <span className="font-semibold text-[#F2F7FF] truncate">
+                      {m?.summary
+                        || `${m?.table_number ? `Table ${m.table_number}` : 'Feature Table'}${m?.player_name ? ` · ${m.player_name}` : ''}${m?.note ? ` · ${m.note}` : ''}`}
+                    </span>
+                  </div>
+                  {stampVal && (
+                    <span className="text-[10px] font-mono text-[#9FB3C8] shrink-0">
+                      {new Date(stampVal).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         )}
       </div>
     </SatinPanel>
