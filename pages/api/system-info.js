@@ -113,6 +113,8 @@ export default async function handler(req, res) {
           // the log later is not sent to the page by default.
           .select('id, action, performed_by_name, created_at')
           .eq('venue_id', venueId)
+          // Sponsor screen time rows (one per TV every ten minutes) are report data, not room activity.
+          .neq('action', 'sponsor_airtime')
           .order('created_at', { ascending: false })
           .limit(20),
       ]);
