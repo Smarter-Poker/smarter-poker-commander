@@ -223,7 +223,7 @@ export function validateTabletOps(raw) {
     if (raw[field] !== undefined) {
       const val = raw[field];
       const n = Number(val);
-      if (typeof val === 'boolean' || val === null || val === '' || !Number.isInteger(n) || n < min || n > max) {
+      if (!['number', 'string'].includes(typeof val) || !Number.isInteger(n) || n < min || n > max) {
         return `${label} Must Be An Integer Between ${min} And ${max}`;
       }
     }
@@ -1163,6 +1163,11 @@ export default async function handler(req, res) {
           });
         }
 
+        // The staff session can change in another tab after the picker opens.
+        if (updates.desk_customization?.tablet_ops !== undefined && req.query?.venue_id !== undefined
+            && (typeof req.query.venue_id !== 'string' || req.query.venue_id !== String(staff.venue_id))) {
+          return res.status(409).json({ success: false, error: 'Club Changed. Reload Before Saving' });
+        }
         const validationError = validateSettingsPayload(updates);
         if (validationError) {
           return res.status(400).json({ success: false, error: validationError });
@@ -1262,6 +1267,7 @@ export default async function handler(req, res) {
             incomingDeskColors.desk_stations = normalizeDeskStations(incomingDeskColors.desk_stations);
           }
 
+          let tabletChanges = null;
           if (incomingTabletOps !== undefined && incomingTabletOps && typeof incomingTabletOps === 'object' && !Array.isArray(incomingTabletOps)) {
             const existingTabletOps =
               currentDesk.tablet_ops && typeof currentDesk.tablet_ops === 'object' && !Array.isArray(currentDesk.tablet_ops)
@@ -1289,6 +1295,8 @@ export default async function handler(req, res) {
             if (incomingTabletOps.idle_tablet_dim_minutes !== undefined) {
               normalizedIncomingTabletOps.idle_tablet_dim_minutes = Number(incomingTabletOps.idle_tablet_dim_minutes);
             }
+            tabletChanges = Object.entries(normalizedIncomingTabletOps)
+              .filter(([key, value]) => existingTabletOps[key] !== value);
             incomingDeskColors.tablet_ops = {
               ...existingTabletOps,
               ...normalizedIncomingTabletOps,
@@ -1503,6 +1511,7 @@ export default async function handler(req, res) {
             ...(hasIdSecurityUpdate ? { id_security: nextIdSecurity } : {}),
           };
           deskPatches = {
+            tabletChanges,
             currentDesk,
             incomingDeskColors,
             nextTcConfig,
@@ -1611,7 +1620,35 @@ export default async function handler(req, res) {
                 : { updated_at: saved.updated_at };
             }
           }
+          // One changed option belongs to its own JSON path. A multi-option edit
+          // must commit as one value against the row version it was built from.
+          const changes = deskPatches.tabletChanges;
+          if (changes?.length) {
+            const write = {venueId: staff.venue_id, updatedBy: staff.id};
+            let saved;
+            if (changes.length === 1) {
+              const [[option, value]] = changes;
+              saved = await setDeskKey(supabase, {...write, path: ['tablet_ops', option], value});
+            } else {
+              if (currentReadRow && !currentReadRow.updated_at) {
+                const initialized = await supabase.from('commander_venue_settings')
+                  .update({ updated_at: new Date().toISOString() }).eq('venue_id', staff.venue_id)
+                  .is('updated_at', null).select('desk_customization, updated_at').maybeSingle();
+                if (initialized.error) return res.status(500).json({ success: false, error: 'Failed To Load Existing Settings' });
+                currentReadRow = initialized.data;
+                if (!currentReadRow?.updated_at || stableObj(currentReadRow.desk_customization?.tablet_ops) !== stableObj(deskPatches.currentDesk.tablet_ops)) {
+                  return res.status(409).json(DESK_CONFLICT_BODY);
+                }
+              }
+              saved = await patchDeskKeyIfUnchanged(supabase, {
+                ...write, readRow: currentReadRow, path: ['tablet_ops'], value: deskPatches.incomingDeskColors.tablet_ops,
+              });
+            }
+            if (saved.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
+            if (saved.error) return res.status(500).json({ success: false, error: 'Failed To Upsert Settings' });
+          }
           for (const [key, value] of Object.entries(deskPatches.incomingDeskColors)) {
+            if (key === 'tablet_ops') continue;
             if (expectedGames !== undefined && key === 'gameTypes') continue;
             if (!key || stableJson(deskPatches.currentDesk[key]) === stableJson(value)) continue;
             const saved = await setDeskKey(supabase, { venueId: staff.venue_id, path: [key], value, updatedBy: staff.id });
