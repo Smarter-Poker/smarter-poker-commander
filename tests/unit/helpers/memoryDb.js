@@ -120,7 +120,10 @@ function evalPgImatch(cell, pattern) {
       ? row.metadata?.[col.slice(11)]
       : typeof col === 'string' && col.startsWith('config->>')
         ? row.config?.[col.slice(9)]
-        : row[col];
+        // Any other `column->>key` on a jsonb column (details->>device_id, ...).
+        : typeof col === 'string' && /^[a-z_]+->>[a-z_]+$/.test(col)
+          ? (row[col.split('->>')[0]] || {})[col.split('->>')[1]]
+          : row[col];
     // PostgREST accepts a JSON-encoded filter for equality on a jsonb column.
     if (kind === 'eq' && ['metadata', 'settings', 'totals'].includes(col) && cell && typeof cell === 'object' && typeof val === 'string') {
       try { return isDeepStrictEqual(cell, JSON.parse(val)); } catch { return false; }

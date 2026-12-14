@@ -12,6 +12,8 @@ import {
   filterEligibleSponsorSlides,
   slideCategoryLabel,
 } from '../../../lib/commander/tvSlides';
+import { weightedSponsorOrder } from '../../../lib/commander/sponsorSchedule';
+import { announceSponsorShown } from '../../../lib/commander/sponsorAirtime';
 import { subscribeTvTakeoverStore } from '../../../lib/commander/tvTakeoverStore';
 import { asArray } from '../../../lib/commander/apiShape';
 import { qrSymbol } from '../../../lib/commander/qrSymbol';
@@ -75,7 +77,8 @@ export function useVenueDisplaySlides(venueId, deviceConfig = null, scheduleCont
 
   const eligibleSlides = useMemo(() => {
     const source = deviceSlides.length > 0 ? deviceSlides : venueSlides;
-    return filterEligibleSponsorSlides(source, { isTournamentBreak, isIdle });
+    // Phase 5: each slide appears by its share of the rotation, spread evenly (equal shares keep the saved order).
+    return weightedSponsorOrder(filterEligibleSponsorSlides(source, { isTournamentBreak, isIdle }));
   }, [deviceSlides, venueSlides, isTournamentBreak, isIdle]);
 
   // Pre-cache active remote slide image URLs into bounded CacheStorage for offline Wi-Fi survival
@@ -269,6 +272,14 @@ export default function TvSlideRotation({
       bag[slideId] = (Number(bag[slideId]) || 0) + 1;
     } catch { /* ignore */ }
   }, [isPreview, slideId]);
+
+  // Sponsor screen time (Phase 5): tell this TV's meter which sponsor is on screen. Previews never count.
+  const isSponsorSlide = Boolean(slide && (slide.category === 'sponsor' || slide.sponsor_name));
+  useEffect(() => {
+    if (isPreview || !isSponsorSlide || !slideId) return undefined;
+    announceSponsorShown('slides', slideId);
+    return () => announceSponsorShown('slides', null);
+  }, [isPreview, isSponsorSlide, slideId]);
 
   // Debounced lightweight impression beacon for authenticated/paired non-preview TVs
   useEffect(() => {

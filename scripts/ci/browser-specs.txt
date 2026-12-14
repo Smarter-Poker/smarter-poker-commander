@@ -61,5 +61,6 @@ tests/e2e/member-card-time.spec.ts
 tests/e2e/qr-chaos-stress.spec.ts
 tests/e2e/desk-display-counter.spec.ts
 tests/e2e/clock-preset-sharing.spec.ts
+tests/e2e/clock-sponsor-scheduling.spec.ts
 tests/e2e/clock-rehearsal-schedule-split.spec.ts
 tests/e2e/clock-phone-overlay.spec.ts

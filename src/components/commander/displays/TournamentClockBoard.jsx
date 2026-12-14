@@ -1,6 +1,7 @@
 import { Component, Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import ContinuousClockTicker from './ContinuousClockTicker';
 import VenueBrandMark from './VenueBrandMark';
+import { announceSponsorShown } from '../../../lib/commander/sponsorAirtime';
 import styles from '../../../../styles/TournamentClockBoard.module.css';
 import { DEFAULT_CLOCK_THEME } from '../../../lib/commander/clockDisplayDefaults';
 import {
@@ -93,6 +94,12 @@ function ClockSponsors({ sponsors, label, showLabel = true, scale = 1 }) {
     return () => clearTimeout(timer);
   }, [count, seconds, turn]);
   const sponsor = sponsors[turn % count];
+  // Phase 5 screen time: the page's meter (paired room TVs only) hears which sponsor is on screen.
+  const shownId = typeof sponsor?.id === 'string' ? sponsor.id : null;
+  useEffect(() => {
+    announceSponsorShown('clock', shownId);
+    return () => announceSponsorShown('clock', null);
+  }, [shownId]);
   return <div className={styles.mediaBody} data-clock-sponsor={turn % count}>
     {showLabel && <small>{label}</small>}
     {sponsor.image ? <img src={sponsor.image} alt={sponsor.name || label} /> : <strong style={{ fontSize: fitLines([String(sponsor.name || label)], 3.4 * scale, showLabel ? '2.2em' : '0em') }}>{sponsor.name || label}</strong>}
