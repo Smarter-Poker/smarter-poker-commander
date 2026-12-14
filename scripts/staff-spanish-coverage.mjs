@@ -143,6 +143,7 @@ export const SPANISH_COVERED_FILES = [
   'src/components/commander/displays/FireTvProControls.jsx',
   'src/components/commander/displays/ClockDisplayThemes.jsx',
   'src/components/commander/displays/ClockPresetTools.jsx',
+  'src/components/commander/displays/ClockScreensStrip.jsx',
   'vendor/commander-shared/src/components/commander/members/IdCaptureModal.jsx',
 ];
 

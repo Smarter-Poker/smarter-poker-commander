@@ -36,6 +36,7 @@ import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch, commanderFetchJSON } from '../../../../src/lib/commander/commanderFetch';
 import { normalizeSdColor } from '../../../../src/lib/commander/sdPalette';
 import { normalizeClockPreset, buildClockFacts } from '../../../../src/lib/commander/clockLayout';
+import { clockScreenList, clockScreenView, hasClockScreens, resolveClockScreen } from '../../../../src/lib/commander/clockScreens';
 import { useClockTileFeeds } from '../../../../src/lib/commander/useClockTileFeeds';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
@@ -341,6 +342,8 @@ export default function ClockDisplay() {
   const [actionLoading, setActionLoading] = useState(false);
   const [preset, setPreset] = useState(null);
   const [activeScreen, setActiveScreen] = useState(SCREENS.CLOCK);
+  // Clock Builder Phase 4: a screen of the preset staff forced from the clock controls (null: automatic).
+  const [forcedScreenId, setForcedScreenId] = useState(null);
   const [handTimerActive, setHandTimerActive] = useState(false);
   const [handTimerSeconds, setHandTimerSeconds] = useState(60);
   const [burnInOffset, setBurnInOffset] = useState({ x: 0, y: 0 });
@@ -578,6 +581,16 @@ export default function ClockDisplay() {
 
   // Hydrate default rotation settings from clock preset unless staff customized them live
   useEffect(() => {
+    // A multi-screen preset switches by its own triggers (clockScreens.js): the older
+    // rotation stays off so the room never has two rotations fighting over the TV.
+    if (hasClockScreens(preset?.display_options)) {
+      presetRotationRef.current = false;
+      rotationUserTouchedRef.current = false;
+      setRotationEnabled(false);
+      setActiveScreen(SCREENS.CLOCK);
+      return;
+    }
+    setForcedScreenId(null);
     if (rotationUserTouchedRef.current) return;
     const opts = preset?.display_options || {};
     const enabled = Boolean(opts.screen_cycle_enabled);
@@ -1452,6 +1465,7 @@ export default function ClockDisplay() {
     tournamentId: id && data?.tournament?.id === id ? id : null,
     venueId: data?.tournament?.venue_id ?? venueId,
     layout: preset?.display_options?.layout,
+    screens: preset?.display_options?.screens,
     onBreak: Boolean(data?.alerts?.on_break),
     refreshKey: `${data?.stats?.players_remaining ?? ''}.${data?.stats?.total_entries ?? ''}`,
   });
@@ -1627,12 +1641,6 @@ export default function ClockDisplay() {
   const headerPlayLabel = playAction === 'pause' ? 'Pause Clock' : playAction === 'start' ? 'Start Clock' : 'Resume Clock';
   const showDirectClockActions = !previewParam && !isPublicMode && !router.query.device_id && canDirectClock && !['completed', 'cancelled'].includes(t.status);
 
-  // A background chosen from the room's image library (Clock Builder Phase 3) wins over the older address field.
-  const backdropStyle = clockBackdropStyle(displayOpts.layout, tileFeeds.feeds.slideImages);
-  const bgStyle = backdropStyle || (displayOpts.background_image_url
-    ? { backgroundImage: `url(${displayOpts.background_image_url})`, backgroundSize: 'cover', backgroundPosition: 'center' }
-    : { background: `linear-gradient(180deg, ${theme.background} 0%, ${adjustColor(theme.background, -20)} 100%)` });
-
   const chipDenoms = asArray(displayOpts.chip_denominations);
 
 
@@ -1749,7 +1757,20 @@ export default function ClockDisplay() {
     started: !['scheduled', 'registration', 'registering'].includes(t.status),
     extras: tileFeeds.extras, feeds: tileFeeds.feeds, lateRegistration: clock.late_registration,
     alerts: { on_break: isBreak || Boolean(currentRow?.is_break), final_table: Boolean(alerts.final_table) || t.status === 'final_table', hand_for_hand: isH4H },
+    tables: tablesList, finalTableSize: tSettings.final_table_size || tSettings.table_max,
   });
+  // Clock Builder Phase 4: the preset screen showing now (forced, by trigger, or the Main Clock).
+  // A preset without screens has none and draws exactly as before.
+  const multiScreen = hasClockScreens(displayOpts);
+  const screenPick = multiScreen ? resolveClockScreen(displayOpts, clockFacts, { forcedId: forcedScreenId, nowMs: effectiveNowMs }) : null;
+  const screenOpts = screenPick ? { ...DEFAULT_CLOCK_DISPLAY_OPTIONS, ...clockScreenView(displayOpts, screenPick.screen.id) } : displayOpts;
+  const presetScreens = multiScreen ? clockScreenList(displayOpts) : [];
+
+  // A background chosen from the room's image library (Clock Builder Phase 3) wins over the older address field.
+  const backdropStyle = clockBackdropStyle(screenOpts.layout, tileFeeds.feeds.slideImages);
+  const bgStyle = backdropStyle || (displayOpts.background_image_url
+    ? { backgroundImage: `url(${displayOpts.background_image_url})`, backgroundSize: 'cover', backgroundPosition: 'center' }
+    : { background: `linear-gradient(180deg, ${theme.background} 0%, ${adjustColor(theme.background, -20)} 100%)` });
   if (Object.keys(nextBlinds).length > 0) {
     clockFacts.nextBlindsText = nextBlinds.is_break ? tr('Break')
       : `${(nextBlinds.small_blind || 0).toLocaleString()} / ${(nextBlinds.big_blind || 0).toLocaleString()}`;
@@ -1877,6 +1898,29 @@ export default function ClockDisplay() {
               Hand Timer
             </SatinButton>
 
+            {/* Preset Screens (Clock Builder Phase 4): force one, or return to automatic switching. */}
+            {multiScreen && (
+              <div role="group" aria-label="Preset Screens" data-clock-screen-controls="1" style={{ display: 'flex', gap: 4, marginLeft: 8, flexWrap: 'wrap' }}>
+                <SatinButton variant={!forcedScreenId && activeScreen === SCREENS.CLOCK ? 'primary' : 'ghost'}
+                  type="button" aria-pressed={!forcedScreenId && activeScreen === SCREENS.CLOCK}
+                  onClick={() => { setForcedScreenId(null); setActiveScreen(SCREENS.CLOCK); }}
+                  style={{ ...S.controlBtn, padding: '8px 12px', fontSize: 13 }}
+                >
+                  {tr('Automatic')}
+                </SatinButton>
+                {presetScreens.map(screen => (
+                  <SatinButton variant={forcedScreenId === screen.id && activeScreen === SCREENS.CLOCK ? 'primary' : 'ghost'}
+                    type="button" key={screen.id} data-clock-force-screen={screen.id}
+                    aria-pressed={forcedScreenId === screen.id && activeScreen === SCREENS.CLOCK}
+                    onClick={() => { setForcedScreenId(screen.id); setActiveScreen(SCREENS.CLOCK); }}
+                    style={{ ...S.controlBtn, padding: '8px 12px', fontSize: 13 }}
+                  >
+                    {screen.name}
+                  </SatinButton>
+                ))}
+              </div>
+            )}
+
             {/* Screen Switcher */}
             <div style={{ display: 'flex', gap: 4, marginLeft: 8, flexWrap: 'wrap' }}>
               {[
@@ -1890,7 +1934,7 @@ export default function ClockDisplay() {
                 <SatinButton variant={activeScreen === key ? 'primary' : 'ghost'}
                   type="button"
                   key={key}
-                  onClick={() => setActiveScreen(key)}
+                  onClick={() => { setActiveScreen(key); if (key === SCREENS.CLOCK) setForcedScreenId(null); }}
                   style={{ ...S.controlBtn, padding: '8px 12px', fontSize: 13, borderColor: activeScreen === key ? '#1054AE' : 'rgba(255,255,255,0.2)' }}
                 >
                   {label}
@@ -1898,9 +1942,9 @@ export default function ClockDisplay() {
               ))}
             </div>
 
-            {/* Auto-Rotation Kiosk Controls */}
+            {/* Auto-Rotation Kiosk Controls (a multi-screen preset switches by its own triggers instead) */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 8, flexWrap: 'wrap' }}>
-              <SatinButton variant={rotationEnabled ? 'primary' : 'ghost'}
+              {!multiScreen && <SatinButton variant={rotationEnabled ? 'primary' : 'ghost'}
                 type="button"
                 onClick={() => {
                   rotationUserTouchedRef.current = true;
@@ -1909,7 +1953,7 @@ export default function ClockDisplay() {
                 style={{ ...S.controlBtn, padding: '8px 12px', fontSize: 13, borderColor: rotationEnabled ? '#1054AE' : 'rgba(255,255,255,0.2)' }}
               >
                 {rotationEnabled ? `Auto-Rotate: On (${rotationIntervalSec}s)` : 'Auto-Rotate: Off'}
-              </SatinButton>
+              </SatinButton>}
               {rotationEnabled && (
                 <>
                   {[10, 15, 30].map((sec) => (
@@ -2024,7 +2068,7 @@ export default function ClockDisplay() {
             title={(t.name || tr('Tournament')) + (rehearsalScene ? ' · Preview' : '')}
             logo={venueBrand.logo_url || roomBrand.logo_url}
             fallbackLogo={roomBrand.custom_logo_url}
-            logoPosition={clockLogoPosition(displayOpts.layout)}
+            logoPosition={clockLogoPosition(screenOpts.layout)}
             tr={tr}
             bilingualBadge={bilingual.badgeLabel}
             bilingualMode={bilingual.mode}
@@ -2329,15 +2373,15 @@ export default function ClockDisplay() {
             ante={formatAnteLabel(blinds)} onTimerClick={toggleControls}
             progress={(currentRow?.duration || currentRow?.duration_minutes) > 0 ? 100 * (1 - displaySeconds / ((currentRow.duration || currentRow.duration_minutes) * 60)) : 0}
             nextRoundTitle={nextBlinds.is_break ? tr('Next Round') : tr('Next Level')}
-            nextRound={displayOpts.show_next_round !== false && Object.keys(nextBlinds).length > 0 ? (nextBlinds.is_break
+            nextRound={screenOpts.show_next_round !== false && Object.keys(nextBlinds).length > 0 ? (nextBlinds.is_break
               ? <>{tr('Break')} ({nextBlinds.duration ?? nextBlinds.duration_minutes ?? 0} Min){afterBreakBlinds && <div>After Break: {(afterBreakBlinds.small_blind || 0).toLocaleString()} / {(afterBreakBlinds.big_blind || 0).toLocaleString()} · {formatAnteLabel(afterBreakBlinds)}</div>}</>
               : <>{(nextBlinds.small_blind || 0).toLocaleString()} / {(nextBlinds.big_blind || 0).toLocaleString()} · {formatAnteLabel(nextBlinds)}</>) : null}
-            prizePool={prizePool} showPrizePool={displayOpts.show_prize_pool !== false} showPayouts={displayOpts.show_payouts !== false}
+            prizePool={prizePool} showPrizePool={screenOpts.show_prize_pool !== false} showPayouts={screenOpts.show_payouts !== false}
             payouts={remainingPayouts.map((p, i) => ({ place: p.place || i + 1, amount: resolvePayoutAmount(p, prizePool) }))}
             nextBreak={nextBreakSec ? formatClock(nextBreakSec) : '--:--'} colorUp={nextColorUpLabel}
             leaders={chipLeaders} payoutPage={payoutPage}
-            tr={tr} layout={displayOpts.layout} facts={clockFacts}
-            denominations={displayOpts.show_chip_colors && chipDenoms.length > 0 ? <div style={{ display: 'flex', gap: 8, fontSize: '1cqw' }}>{chipDenoms.map((ch, i) => <span key={i}><i style={{ display: 'inline-block', width: '.7em', height: '.7em', borderRadius: '50%', marginRight: 4, background: normalizeSdColor(ch.color, '#1054AE') }} />{ch.label || formatChipCount(ch.value)}</span>)}</div> : null}
+            tr={tr} layout={screenOpts.layout} facts={clockFacts} screen={screenPick?.screen.id}
+            denominations={screenOpts.show_chip_colors && chipDenoms.length > 0 ? <div style={{ display: 'flex', gap: 8, fontSize: '1cqw' }}>{chipDenoms.map((ch, i) => <span key={i}><i style={{ display: 'inline-block', width: '.7em', height: '.7em', borderRadius: '50%', marginRight: 4, background: normalizeSdColor(ch.color, '#1054AE') }} />{ch.label || formatChipCount(ch.value)}</span>)}</div> : null}
             qr={showQr && !previewParam && publicPageUrl ? <><ClockQr target={publicPageUrl} minModulePixels={3} label="Live Tournament Public Page QR Code" /><span>{tr('Live Updates')}</span></> : null}
           />
 

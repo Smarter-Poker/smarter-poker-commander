@@ -1,10 +1,11 @@
-import { Check, Copy, Eye, Lock, Plus, Star, Trash2 } from 'lucide-react';
+import { Check, Copy, Eye, Layers, Lock, Plus, Star, Trash2 } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
 import { ClockPresetImportButton, ClockPresetShareTools, ClockTileUsagePanel } from './ClockPresetTools';
 import {
   clockPresetLastUsed, formatClockLastUsed, isClockPresetLocked, mayManageClockPresetLocks,
 } from '../../../lib/commander/clockPresetSharing';
 import { DEFAULT_CLOCK_THEME } from './TournamentClockBoard';
+import { clockScreenList, hasClockScreens } from '../../../lib/commander/clockScreens';
 import styles from '../../../../styles/ClockGallery.module.css';
 
 const art = `${process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || ''}/images/smarterdesign/headers/clock-studio`;
@@ -78,6 +79,9 @@ export default function ClockDisplayThemes({
             {active && <span className={styles.check}><Check size={18} strokeWidth={3.5} /></span>}
             {item.is_default && <span className={styles.default}><Star size={14} /> Default</span>}
             {saved && isClockPresetLocked(item) && <span className={styles.locked}><Lock size={13} /> Locked</span>}
+            {!item.is_default && hasClockScreens(item.display_options) && <span className={styles.templateBadge} data-clock-screen-count={clockScreenList(item.display_options).length}>
+              <Layers size={13} /> {clockScreenList(item.display_options).length} Screens
+            </span>}
             <span className={styles.swatches}>
               {swatches.map(key => <span key={key} style={{ backgroundColor: colors[key] }} />)}
             </span>

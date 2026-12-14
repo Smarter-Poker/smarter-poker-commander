@@ -99,6 +99,7 @@ const SHOW_WHEN_IDS = new Set(CLOCK_SHOW_WHEN.map(rule => rule.id));
 
 // Sample moments the editor preview can switch between.
 export const CLOCK_SAMPLE_MOMENTS = Object.freeze([
+  Object.freeze({ id: 'before_start', label: 'Before Start' }),
   Object.freeze({ id: 'level', label: 'Level 1' }),
   Object.freeze({ id: 'bubble', label: 'Bubble' }),
   Object.freeze({ id: 'break', label: 'Break' }),
@@ -207,6 +208,14 @@ export const CLOCK_TILES = Object.freeze([
     flag: 'show_chip_colors', select: d => (d.hasDenominations ? 'shown' : null), sample: { hasDenominations: true } },
   { id: 'time_to_color_up', label: 'Time To Color Up', category: 'Chips', zones: RAILS, form: 'stat',
     select: d => formatClockDuration(d.colorUpSeconds), sample: { colorUpSeconds: 2700 } },
+  // Phase 4: the color-up happening on this break, and a chip count list for a rail.
+  { id: 'color_up_notice', label: 'Color Up', category: 'Chips', zones: RAILS, form: 'stat',
+    select: d => (d.colorUpNow !== true ? null : positive(d.colorUpChip) ? `Race Off ${formatClockChips(d.colorUpChip)} Chips` : 'This Break'),
+    sample: { colorUpNow: true, colorUpChip: 25 } },
+  { id: 'chip_counts', label: 'Chip Counts', category: 'Chips', zones: RAILS, form: 'list',
+    select: d => (Array.isArray(d.leaders) && d.leaders.length
+      ? d.leaders.slice(0, 10).map((p, i) => ({ label: `${i + 1}. ${p?.name || 'Player'}`, value: formatClockChips(p?.chips) })) : null),
+    sample: {} },
   // Blinds
   { id: 'next_level', label: 'Next Level', category: 'Blinds', zones: ['center'], form: 'next', flag: 'show_next_round',
     select: d => (d.hasNextRound ? 'shown' : null), sample: { hasNextRound: true } },
@@ -215,12 +224,22 @@ export const CLOCK_TILES = Object.freeze([
   { id: 'upcoming_levels', label: 'Upcoming Levels', category: 'Blinds', zones: RAILS, form: 'levels',
     select: d => (Array.isArray(d.upcomingLevels) && d.upcomingLevels.length ? d.upcomingLevels.slice(0, 3) : null),
     sample: { upcomingLevels: [{ label: 'Level 2', value: '150 / 300' }, { label: 'Level 3', value: '200 / 400' }, { label: 'Break', value: '10 Min' }] } },
+  { id: 'blind_schedule', label: 'Blind Schedule', category: 'Blinds', zones: RAILS, form: 'levels',
+    select: d => (Array.isArray(d.scheduleRows) && d.scheduleRows.length ? d.scheduleRows.slice(0, 8) : null),
+    sample: { scheduleRows: [{ label: 'Level 1', value: '100 / 200' }, { label: 'Level 2', value: '150 / 300' }, { label: 'Level 3', value: '200 / 400' },
+      { label: 'Break', value: '10 Min' }, { label: 'Level 4', value: '300 / 600' }, { label: 'Level 5', value: '400 / 800' }] } },
   // Time
   { id: 'next_break', label: 'Next Break', category: 'Time', zones: RAILS, form: 'break',
     select: d => d.nextBreak || '--:--', sample: { nextBreak: '60:00' } },
   { id: 'elapsed_time', label: 'Elapsed Time', category: 'Time', zones: RAILS, form: 'stat',
     select: d => (d.elapsedSeconds === undefined ? null : formatClockDuration(d.elapsedSeconds) || '--:--'),
     sample: { elapsedSeconds: 2700 } },
+  // Phase 4: the scheduled start and a countdown to it, for a pre-start screen.
+  { id: 'start_time', label: 'Start Time', category: 'Time', zones: RAILS, form: 'stat',
+    select: d => d.startTime || null, sample: { startTime: '7:00 PM' } },
+  { id: 'starts_in', label: 'Starts In', category: 'Time', zones: RAILS, form: 'stat',
+    select: d => (!present(d.startsInSeconds) ? null : Number(d.startsInSeconds) > 0 ? formatClockDuration(d.startsInSeconds) : 'Starting Soon'),
+    sample: { startsInSeconds: 1500 } },
   { id: 'current_time', label: 'Current Time', category: 'Time', zones: RAILS, form: 'stat',
     select: d => d.currentTime || null, sample: { currentTime: '7:30 PM' } },
   { id: 'late_registration', label: 'Late Registration', category: 'Time', zones: RAILS, form: 'stat',
@@ -257,6 +276,10 @@ export const CLOCK_TILES = Object.freeze([
     select: rows('mysteryRows'),
     sample: { mysteryRows: [{ label: '$10,000', value: '1 Left' }, { label: '$2,500', value: '2 Left' }, { label: '$500', value: '6 Left' }] } },
   // Room
+  // Phase 4: seats from the real seating records (one table: seat by seat; more: players per table).
+  { id: 'seat_map', label: 'Seat Map', category: 'Room', zones: RAILS, form: 'list',
+    select: rows('seatRows'),
+    sample: { seatRows: [{ label: 'Seat 1', value: 'Sample P. · 45,000' }, { label: 'Seat 2', value: 'Next P. · 40,000' }, { label: 'Seat 3', value: 'Third P. · 38,000' }] } },
   { id: 'tables_remaining', label: 'Tables Remaining', category: 'Room', zones: RAILS, form: 'stat',
     select: d => (positive(d.tablesRemaining) ? formatClockChips(d.tablesRemaining) : null), sample: { tablesRemaining: 8 } },
   { id: 'game_type', label: 'Game Type', category: 'Room', zones: RAILS, form: 'stat',
@@ -511,10 +534,136 @@ export function normalizeClockLayout(raw) {
   return !layout || isDefaultClockLayout(layout) ? null : layout;
 }
 
+/*
+ * MULTIPLE SCREENS (Clock Builder Phase 4, 2026-12-13)
+ *
+ * A preset can hold an ordered set of screens in `display_options.screens`:
+ *   { version: 1, list: [{ id, kind, name, trigger, seconds?, layout? }] }
+ * Exactly one screen is the Main Clock (id 'main', kind 'main'); its layout is
+ * the preset's own `display_options.layout`, so every reader that predates
+ * screens keeps drawing exactly what it drew before. Every other screen carries
+ * its own layout, validated by the same normalizeClockLayout (null or absent
+ * means the default board). A preset whose list is only an unchanged Main Clock
+ * stores no `screens` key at all, so older presets are read and saved unchanged.
+ * Switching rules live in clockScreens.js (resolveClockScreen).
+ */
+export const CLOCK_SCREENS_VERSION = 1;
+export const CLOCK_SCREEN_MAX = 8;
+export const CLOCK_SCREEN_NAME_MAX = 40;
+export const CLOCK_SCREEN_SECONDS_MIN = 5;
+export const CLOCK_SCREEN_SECONDS_MAX = 600;
+export const CLOCK_SCREEN_SECONDS_DEFAULT = 20;
+export const CLOCK_SCREEN_MAIN_ID = 'main';
+// Built-in screen kinds a room can add. `trigger` is the kind's starting trigger.
+export const CLOCK_SCREEN_KINDS = Object.freeze([
+  Object.freeze({ id: 'main', label: 'Main Clock', trigger: 'rotation' }),
+  Object.freeze({ id: 'pre_start', label: 'Pre-Start Countdown', trigger: 'before_start' }),
+  Object.freeze({ id: 'break', label: 'Break', trigger: 'on_break' }),
+  Object.freeze({ id: 'final_table', label: 'Final Table', trigger: 'final_table' }),
+  Object.freeze({ id: 'payouts', label: 'Payouts', trigger: 'rotation' }),
+  Object.freeze({ id: 'seating', label: 'Seating', trigger: 'rotation' }),
+  Object.freeze({ id: 'schedule', label: 'Upcoming Schedule', trigger: 'rotation' }),
+  Object.freeze({ id: 'custom', label: 'Custom', trigger: 'rotation' }),
+]);
+// When each screen shows. The order of CLOCK_SCREEN_PRECEDENCE (clockScreens.js) decides between them.
+export const CLOCK_SCREEN_TRIGGERS = Object.freeze([
+  Object.freeze({ id: 'rotation', label: 'Always In Rotation' }),
+  Object.freeze({ id: 'before_start', label: 'Before Start' }),
+  Object.freeze({ id: 'on_break', label: 'On Break' }),
+  Object.freeze({ id: 'final_table', label: 'Final Table' }),
+  Object.freeze({ id: 'in_money', label: 'In The Money' }),
+  Object.freeze({ id: 'manual', label: 'Manual' }),
+]);
+const SCREEN_KIND_BY_ID = new Map(CLOCK_SCREEN_KINDS.map(kind => [kind.id, kind]));
+const SCREEN_TRIGGER_IDS = new Set(CLOCK_SCREEN_TRIGGERS.map(trigger => trigger.id));
+const SCREEN_ID = /^[a-z0-9_-]{1,24}$/;
+export const clockScreenKind = id => SCREEN_KIND_BY_ID.get(id) || null;
+
+/** One screen as stored: defaults filled, unknown keys dropped. Null when it cannot be read. */
+function cleanClockScreen(raw, seen) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const kind = SCREEN_KIND_BY_ID.get(raw.kind);
+  if (!kind) return null;
+  const id = kind.id === 'main' ? CLOCK_SCREEN_MAIN_ID : typeof raw.id === 'string' && SCREEN_ID.test(raw.id) && raw.id !== CLOCK_SCREEN_MAIN_ID ? raw.id : null;
+  if (!id || seen.has(id)) return null;
+  const name = sanitizeClockText(raw.name).slice(0, CLOCK_SCREEN_NAME_MAX).trim() || kind.label;
+  const trigger = SCREEN_TRIGGER_IDS.has(raw.trigger) ? raw.trigger : kind.trigger;
+  const screen = { id, kind: kind.id, name, trigger };
+  if (trigger === 'rotation') {
+    const seconds = Math.round(Number(raw.seconds));
+    screen.seconds = Number.isFinite(seconds) ? Math.min(CLOCK_SCREEN_SECONDS_MAX, Math.max(CLOCK_SCREEN_SECONDS_MIN, seconds)) : CLOCK_SCREEN_SECONDS_DEFAULT;
+  }
+  if (kind.id !== 'main') {
+    const layout = normalizeClockLayout(raw.layout);
+    if (layout) screen.layout = layout;
+  }
+  return screen;
+}
+
+/** A plain Main Clock that changes nothing: a preset with only this stores no screens. */
+const isPlainMain = screen => screen.kind === 'main' && screen.name === 'Main Clock' && screen.trigger === 'rotation'
+  && screen.seconds === CLOCK_SCREEN_SECONDS_DEFAULT;
+
+/**
+ * The screens validator, used on write (clock-presets API, import and copy) and
+ * by every reader. Returns { version: 1, list } or null when the preset has
+ * only its Main Clock (null means one screen, drawn exactly as before).
+ */
+export function cleanClockScreens(raw) {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) && Array.isArray(raw.list) ? raw.list : null;
+  if (!source) return null;
+  const list = [];
+  const seen = new Set();
+  for (const item of source) {
+    if (list.length >= CLOCK_SCREEN_MAX) break;
+    const screen = cleanClockScreen(item, seen);
+    if (!screen) continue;
+    seen.add(screen.id);
+    list.push(screen);
+  }
+  if (!seen.has(CLOCK_SCREEN_MAIN_ID)) {
+    if (list.length >= CLOCK_SCREEN_MAX) list.pop();
+    list.unshift({ id: CLOCK_SCREEN_MAIN_ID, kind: 'main', name: 'Main Clock', trigger: 'rotation', seconds: CLOCK_SCREEN_SECONDS_DEFAULT });
+  }
+  if (list.length === 1 && isPlainMain(list[0])) return null;
+  return { version: CLOCK_SCREENS_VERSION, list };
+}
+
+/*
+ * LAYOUTS BY TOURNAMENT TYPE (Phase 4): the tournament types a preset is used
+ * for when no tournament override or schedule applies, stored as
+ * `display_options.tournament_types` (a list of ids below; absent when none).
+ */
+export const CLOCK_TOURNAMENT_TYPES = Object.freeze([
+  Object.freeze({ id: 'bounty', label: 'Bounty' }),
+  Object.freeze({ id: 'rebuy', label: 'Rebuy' }),
+  Object.freeze({ id: 'turbo', label: 'Turbo' }),
+  Object.freeze({ id: 'deepstack', label: 'Deepstack' }),
+  Object.freeze({ id: 'freezeout', label: 'Freezeout' }),
+  Object.freeze({ id: 'satellite', label: 'Satellite' }),
+]);
+const TOURNAMENT_TYPE_IDS = CLOCK_TOURNAMENT_TYPES.map(type => type.id);
+/** The stored type list: known ids, in the fixed order, no duplicates. Null when empty. */
+export function cleanClockTournamentTypes(raw) {
+  if (!Array.isArray(raw)) return null;
+  const picked = TOURNAMENT_TYPE_IDS.filter(id => raw.includes(id));
+  return picked.length ? picked : null;
+}
+
 /** Display options with a validated layout; the key is removed when it resolves to the default. */
 export function withNormalizedClockLayout(options) {
   if (!options || typeof options !== 'object') return options;
   let next = options;
+  if ('screens' in next) {
+    const { screens: rawScreens, ...rest } = next;
+    const screens = cleanClockScreens(rawScreens);
+    next = screens ? { ...rest, screens } : rest;
+  }
+  if ('tournament_types' in next) {
+    const { tournament_types: rawTypes, ...rest } = next;
+    const types = cleanClockTournamentTypes(rawTypes);
+    next = types ? { ...rest, tournament_types: types } : rest;
+  }
   if ('layout_history' in next) {
     const { layout_history: rawHistory, ...rest } = next;
     const history = cleanClockLayoutHistory(rawHistory);
@@ -533,13 +682,26 @@ export function withNormalizedClockLayout(options) {
  */
 export function cleanClockLayoutHistory(raw) {
   if (!Array.isArray(raw)) return [];
-  return raw.filter(entry => entry && typeof entry === 'object' && !Array.isArray(entry)).map(entry => ({
-    at: typeof entry.at === 'string' && Number.isFinite(Date.parse(entry.at)) ? new Date(Date.parse(entry.at)).toISOString() : null,
-    layout: normalizeClockLayout(entry.layout),
-  })).slice(0, CLOCK_HISTORY_MAX);
+  return raw.filter(entry => entry && typeof entry === 'object' && !Array.isArray(entry)).map(entry => {
+    const clean = {
+      at: typeof entry.at === 'string' && Number.isFinite(Date.parse(entry.at)) ? new Date(Date.parse(entry.at)).toISOString() : null,
+      layout: normalizeClockLayout(entry.layout),
+    };
+    // Phase 4: a version of a multi-screen preset also keeps its screens.
+    const screens = cleanClockScreens(entry.screens);
+    if (screens) clean.screens = screens;
+    return clean;
+  }).slice(0, CLOCK_HISTORY_MAX);
 }
 
 const sameStoredLayout = (a, b) => JSON.stringify(a || null) === JSON.stringify(b || null);
+// What one saved version holds: the main layout and, for a multi-screen preset, its screens.
+const versionOf = options => {
+  const version = { layout: normalizeClockLayout(options?.layout) };
+  const screens = cleanClockScreens(options?.screens);
+  if (screens) version.screens = screens;
+  return version;
+};
 
 /**
  * The history to store when a preset is saved: the new layout first, then the
@@ -548,11 +710,11 @@ const sameStoredLayout = (a, b) => JSON.stringify(a || null) === JSON.stringify(
  * layout leaves the history as it was.
  */
 export function recordClockLayoutHistory(previous, next, at = new Date().toISOString()) {
-  const before = normalizeClockLayout(previous?.layout), after = normalizeClockLayout(next?.layout);
+  const before = versionOf(previous), after = versionOf(next);
   const list = cleanClockLayoutHistory(previous?.layout_history);
   if (sameStoredLayout(before, after)) return list;
-  const earlier = list.length ? list : [{ at: null, layout: before }];
-  return cleanClockLayoutHistory([{ at, layout: after }, ...earlier]);
+  const earlier = list.length ? list : [{ at: null, ...before }];
+  return cleanClockLayoutHistory([{ at, ...after }, ...earlier]);
 }
 
 /**
@@ -561,8 +723,11 @@ export function recordClockLayoutHistory(previous, next, at = new Date().toISOSt
  */
 export function restoreClockLayoutVersion(displayOptions, entry) {
   const layout = normalizeClockLayout(entry?.layout);
-  const { layout: _current, ...rest } = displayOptions || {};
-  return layout ? applyClockLayout(rest, layout) : rest;
+  const { layout: _current, screens: _screens, ...rest } = displayOptions || {};
+  // The whole preset comes back: its screens too (a version saved with one screen restores one screen).
+  const screens = cleanClockScreens(entry?.screens);
+  const base = screens ? { ...rest, screens } : rest;
+  return layout ? applyClockLayout(base, layout) : base;
 }
 
 /**
@@ -667,10 +832,11 @@ export function applyClockLayoutFlag(displayOptions, flag, checked) {
 
 // What each sample moment changes. Every other value is the tiles' own sample.
 const SAMPLE_MOMENTS = Object.freeze({
+  before_start: { beforeStart: true, registrationOpen: true, level: 1, blindsText: '100 / 200', playersRemaining: 128, playersEliminated: 0 },
   level: { registrationOpen: true, level: 1, blindsText: '100 / 200' },
   bubble: { playersRemaining: 4, playersEliminated: 124, lateRegOpen: false, registrationOpen: false, level: 9, blindsText: '1,000 / 2,000' },
   break: { onBreak: true, registrationOpen: true, level: 1, blindsText: '100 / 200' },
-  final_table: { playersRemaining: 3, playersEliminated: 125, finalTable: true, lateRegOpen: false, registrationOpen: false,
+  final_table: { playersRemaining: 3, playersEliminated: 125, finalTable: true, atFinalTable: true, lateRegOpen: false, registrationOpen: false,
     tablesRemaining: 1, level: 14, blindsText: '5,000 / 10,000' },
   large: { registrationOpen: true, level: 1, blindsText: '100,000 / 200,000', totalEntries: 12480, playersRemaining: 6240, playersEliminated: 6240,
     averageStack: 1250000, totalChips: 7800000000, startingStack: 625000, bigBlind: 200000, prizePool: 12500000, guarantee: 10000000,
@@ -715,7 +881,7 @@ const rowSeconds = row => (Number(row?.duration ?? row?.duration_minutes) || 0) 
  */
 export function buildClockFacts({ tournament = {}, stats = {}, blindStructure = [], levelIndex = 0, levelNumber = null,
   levelSeconds = null, nowMs = null, payouts = [], playersRemaining = null, bigBlind = null, gameType = null, started = false,
-  extras = null, lateRegistration = null, alerts = null, feeds = null } = {}) {
+  extras = null, lateRegistration = null, alerts = null, feeds = null, tables = null, finalTableSize = null } = {}) {
   const t = tournament || {}, s = stats || {};
   const rows = Array.isArray(blindStructure) ? blindStructure : [];
   const index = Math.max(0, Number(levelIndex) || 0);
@@ -790,10 +956,29 @@ export function buildClockFacts({ tournament = {}, stats = {}, blindStructure = 
     }
   }
 
+  // Phase 4: the next levels from the current one, for the Blind Schedule tile.
+  facts.scheduleRows = [];
+  for (let i = index; i < rows.length && facts.scheduleRows.length < 8; i++) {
+    const row = rows[i];
+    if (!row) continue;
+    const label = row.is_break ? 'Break' : `Level ${numberAt(i)}`;
+    facts.scheduleRows.push({ label: i === index ? `Now · ${label}` : label,
+      value: row.is_break ? `${Number(row.duration ?? row.duration_minutes) || 0} Min` : rowBlinds(row) });
+  }
+
   // Moments the "Show When" rules read.
   const a = alerts && typeof alerts === 'object' ? alerts : {};
   facts.onBreak = a.on_break === true || rows[index]?.is_break === true;
   facts.finalTable = a.final_table === true;
+  // Phase 4 screen moments. Before Start: the event has not started. At Final Table: the
+  // staff called it, or the players left fit one table of the room's final table size.
+  facts.beforeStart = !started;
+  const tableSize = positive(finalTableSize) ? Math.floor(Number(finalTableSize)) : 9;
+  facts.finalTableSize = tableSize;
+  facts.atFinalTable = facts.finalTable || (started && remaining > 0 && remaining <= tableSize);
+  const breakRow = rows[index]?.is_break ? rows[index] : null;
+  facts.colorUpNow = Boolean(breakRow) && (positive(breakRow.color_up) || /color[\s-]*up/i.test(String(breakRow.label || '')));
+  facts.colorUpChip = facts.colorUpNow && positive(breakRow.color_up) ? Number(breakRow.color_up) : null;
   facts.handForHand = a.hand_for_hand === true;
   facts.registrationOpen = !started ? true : facts.lateRegOpen === true;
   facts.levelBeforeColorUp = Boolean(rows.length) && !rows[index]?.is_break && rows[index + 1]?.is_break === true
@@ -832,6 +1017,24 @@ export function buildClockFacts({ tournament = {}, stats = {}, blindStructure = 
   if (Array.isArray(f.sponsors) && f.sponsors.length) facts.sponsors = f.sponsors;
   if (Array.isArray(f.announcements) && f.announcements.length) facts.announcements = f.announcements;
   if (f.slideImages && typeof f.slideImages === 'object') facts.slideImages = f.slideImages;
+
+  // Phase 4: seats from the room's real seating records, never invented.
+  const seated = (Array.isArray(tables) ? tables : []).filter(table => table && Array.isArray(table.players) && table.players.length > 0);
+  if (seated.length === 1) {
+    facts.seatRows = [...seated[0].players].filter(p => present(p?.seat_number)).sort((x, y) => Number(x.seat_number) - Number(y.seat_number)).slice(0, 10)
+      .map(p => ({ label: `Seat ${Number(p.seat_number)}`, value: [text(p.player_name) || 'Player', positive(p.current_chips) ? formatClockChips(p.current_chips) : null].filter(Boolean).join(' · ') }));
+    if (!facts.seatRows.length) delete facts.seatRows;
+  } else if (seated.length > 1) {
+    facts.seatRows = [...seated].sort((x, y) => Number(x.table_number) - Number(y.table_number)).slice(0, 10)
+      .map(table => ({ label: `Table ${table.table_number}`, value: `${table.players.length} Players` }));
+  }
+
+  // Phase 4: the scheduled start, and a countdown to it until the event starts.
+  const scheduledMs = Date.parse(t.scheduled_start || '');
+  if (Number.isFinite(scheduledMs)) {
+    facts.startTime = new Date(scheduledMs).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    facts.startsInSeconds = !started && present(nowMs) && Number(nowMs) > 0 ? Math.max(0, Math.floor((scheduledMs - Number(nowMs)) / 1000)) : null;
+  }
 
   const startMs = Date.parse(t.actual_start || t.started_at || '');
   if (present(nowMs) && Number(nowMs) > 0) {

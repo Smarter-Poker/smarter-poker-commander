@@ -9,6 +9,7 @@ import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBra
  * - Imbalance alerts
  * - Stats (entries, rebuys, addons, prize pool, avg stack)
  */
+import { loadTypeClockPreset } from '../../../../src/lib/commander/clockPresetTypes';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -955,7 +956,13 @@ export default async function handler(req, res) {
         // A read failure leaves the clock usable and lets the next
         // refresh try again without erasing the last confirmed preset.
         if (presetRes.error) console.warn('[floor-view] Could not load screen preset:', presetRes.error.message);
-        else data.preset = presetRes.data ?? null;
+        else if (presetRes.data) data.preset = presetRes.data;
+        else {
+          // Clock Builder Phase 4: no preset of its own (or a removed one), so the room
+          // preset mapped to this tournament's type, if any (clockPresetTypes.js has the order).
+          const typed = await loadTypeClockPreset(getSupabase(), tournament);
+          if (typed.row !== undefined) data.preset = typed.row ? { id: typed.row.id, theme: typed.row.theme, display_options: typed.row.display_options } : null;
+        }
       }
 
       const responseBody = { success: true, data };

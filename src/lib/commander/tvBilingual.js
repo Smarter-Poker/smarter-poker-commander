@@ -202,6 +202,16 @@ export const TV_ES_DICTIONARY = Object.freeze({
   'next tournament': 'Proximo Torneo',
   'sponsored by': 'Patrocinado Por',
   'custom image': 'Imagen',
+  // Clock Builder Phase 4 tiles and screen controls
+  'color up': 'Cambio De Fichas',
+  'chip counts': 'Conteo De Fichas',
+  'blind schedule': 'Estructura De Ciegas',
+  'start time': 'Hora De Inicio',
+  'starts in': 'Comienza En',
+  'seat map': 'Mapa De Asientos',
+  'this break': 'Este Descanso',
+  'starting soon': 'Comienza Pronto',
+  automatic: 'Automatico',
 });
 
 function isAllCapsLabel(text) {
@@ -248,6 +258,15 @@ export function tvTranslate(en, locale = 'en') {
 
   m = /^Level\s+(\d+)$/i.exec(trimmed);
   if (m) return matchCasing(trimmed, `Nivel ${m[1]}`);
+
+  // Clock Builder Phase 4 list rows: "Seat 3", "Now · Level 5", "Now · Break".
+  m = /^Seat\s+(\d+)$/i.exec(trimmed);
+  if (m) return matchCasing(trimmed, `Asiento ${m[1]}`);
+
+  m = /^Now\s+·\s+Level\s+(\d+)$/i.exec(trimmed);
+  if (m) return matchCasing(trimmed, `Ahora · Nivel ${m[1]}`);
+
+  if (/^Now\s+·\s+Break$/i.test(trimmed)) return matchCasing(trimmed, 'Ahora · Descanso');
 
   m = /^(\d+)\s+Waiting$/i.exec(trimmed);
   if (m) return matchCasing(trimmed, `${m[1]} En Espera`);
