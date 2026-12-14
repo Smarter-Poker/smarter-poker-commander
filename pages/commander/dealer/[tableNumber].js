@@ -87,6 +87,7 @@ import {
   normalizeShotClockConfig,
   computeTableBreakingOrder,
   formatTournamentCurrency,
+  computeColorUpRaceOff,
 } from '../../../src/lib/commander/tournamentAnalytics';
 
 const GlobalFloorCallOverlay = dynamic(
@@ -149,6 +150,28 @@ function apiMessage(json, fallback) {
 function isTournamentSeatPending(player) {
   if (!player) return false;
   return Boolean(player.pending_verification === true || player.verified === false);
+}
+
+function extractGlobalTimeBankBonus(settings) {
+  const s = settings && typeof settings === 'object' ? settings : {};
+  const raw = s.global_time_bank_grants ?? s.shot_clock?.global_time_bank_grants;
+  if (raw == null) return 0;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? Math.max(0, Math.round(raw)) : 0;
+  if (Array.isArray(raw)) {
+    return raw.reduce((sum, item) => {
+      if (typeof item === 'number') return sum + (Number.isFinite(item) ? Math.max(0, Math.round(item)) : 0);
+      const amt = Number(item?.amount ?? item?.chips ?? item?.count ?? 1);
+      return sum + (Number.isFinite(amt) ? Math.max(0, Math.round(amt)) : 0);
+    }, 0);
+  }
+  if (typeof raw === 'object') {
+    if (Array.isArray(raw.grants)) {
+      return extractGlobalTimeBankBonus({ global_time_bank_grants: raw.grants });
+    }
+    const total = Number(raw.total ?? raw.amount ?? raw.chips ?? raw.count ?? 0);
+    return Number.isFinite(total) ? Math.max(0, Math.round(total)) : 0;
+  }
+  return 0;
 }
 
 export default function DealerTablet() {
@@ -283,6 +306,18 @@ export default function DealerTablet() {
   const dealerShotClockRef = useRef(null);
   const dealerShotClockResetRef = useRef(null);
   const dealerShotClockVoiceRef = useRef(false);
+  const prevGlobalGrantRef = useRef({ tid: null, bonus: 0 });
+  const prevFleetShotClockRef = useRef({ tid: null, active: false });
+  const [breakReadiness, setBreakReadiness] = useState({
+    dealer_seated: false,
+    color_up_verified: false,
+    bags_unbagged: false,
+  });
+  const [breakReadinessBusy, setBreakReadinessBusy] = useState(false);
+  const [colorUpRaceOffOpen, setColorUpRaceOffOpen] = useState(false);
+  const [raceOffFromDenom, setRaceOffFromDenom] = useState(25);
+  const [raceOffToDenom, setRaceOffToDenom] = useState(100);
+  const [raceOffInputs, setRaceOffInputs] = useState({});
 
   // Staff session token for write operations (x-staff-session header)
   // Preserve ONLY non-PII venue_id across revocation wipes so on-device PIN recovery works without ?venue=.
@@ -581,6 +616,7 @@ export default function DealerTablet() {
     setDealerPushMenu(false);
     setBatchVerifyOpen(false);
     setChipCountModalOpen(false);
+    setColorUpRaceOffOpen(false);
     setAuditDrawerOpen(false);
     setAuditStaffSession(null);
     setDealerHandoffBanner(null);
@@ -1241,7 +1277,13 @@ export default function DealerTablet() {
 
   // Live 5s Hand-For-Hand synchronization poll for tournament tables
   const activeTournamentId = tournamentMode?.tournament_id || null;
-  const isDealerH4hActive = Boolean(tournamentMode && (tournamentMode.hand_for_hand || h4hState?.active));
+  const isDealerH4hActive = Boolean(
+    tournamentMode && (
+      tournamentMode.hand_for_hand
+      || String(tournamentMode.status || '').toLowerCase() === 'hand_for_hand'
+      || h4hState?.active
+    )
+  );
   useEffect(() => {
     if (!activeTournamentId || !isDealerH4hActive) return;
     const poll = setInterval(async () => {
@@ -2930,6 +2972,16 @@ export default function DealerTablet() {
   };
 
   const dealerShotClockCfg = normalizeShotClockConfig(tournamentMode || {});
+  const dealerTournamentSettings = tournamentMode?.settings && typeof tournamentMode.settings === 'object'
+    ? tournamentMode.settings
+    : {};
+  const dealerFleetShotClockActive = Boolean(
+    dealerTournamentSettings.fleet_shot_clock_active
+    || dealerTournamentSettings.shot_clock?.fleet_shot_clock_active
+  );
+  const dealerGlobalTimeBankBonus = extractGlobalTimeBankBonus(dealerTournamentSettings);
+  const effectiveDealerShotClockEnabled = Boolean(dealerShotClockCfg.enabled || dealerFleetShotClockActive);
+  const effectiveDealerTimeBankChips = dealerShotClockCfg.time_bank_chips + dealerGlobalTimeBankBonus;
 
   const clearDealerShotClockTimers = useCallback(() => {
     if (dealerShotClockRef.current) {
@@ -2945,7 +2997,9 @@ export default function DealerTablet() {
   useEffect(() => {
     setDealerSeatTimeBanks({});
     setDealerActiveTimeBankSeat(null);
-    if (!tournamentMode?.tournament_id || !dealerShotClockCfg.enabled) {
+    prevGlobalGrantRef.current = { tid: tournamentMode?.tournament_id || null, bonus: dealerGlobalTimeBankBonus };
+    prevFleetShotClockRef.current = { tid: tournamentMode?.tournament_id || null, active: dealerFleetShotClockActive };
+    if (!tournamentMode?.tournament_id || !effectiveDealerShotClockEnabled) {
       clearDealerShotClockTimers();
       setDealerShotClockSec(null);
       setDealerShotClockCollapsed(false);
@@ -2953,7 +3007,85 @@ export default function DealerTablet() {
     return () => {
       clearDealerShotClockTimers();
     };
-  }, [tournamentMode?.tournament_id, dealerShotClockCfg.enabled, dealerShotClockCfg.time_bank_chips, clearDealerShotClockTimers]);
+  }, [tournamentMode?.tournament_id, effectiveDealerShotClockEnabled, dealerShotClockCfg.time_bank_chips, clearDealerShotClockTimers]);
+
+  // Apply live global TD +N time-bank refills to already-tracked seats without resetting spent chips
+  useEffect(() => {
+    const tid = tournamentMode?.tournament_id || null;
+    if (!tid) return;
+    const prev = prevGlobalGrantRef.current;
+    if (prev.tid === tid && dealerGlobalTimeBankBonus > prev.bonus) {
+      const delta = dealerGlobalTimeBankBonus - prev.bonus;
+      setDealerSeatTimeBanks((curr) => {
+        const next = {};
+        for (const [k, v] of Object.entries(curr)) {
+          next[k] = Number(v || 0) + delta;
+        }
+        return next;
+      });
+      setToast({
+        type: 'success',
+        text: `TD Granted +${delta} Global Time Bank Chip${delta === 1 ? '' : 's'} To All Seats`,
+      });
+    }
+    prevGlobalGrantRef.current = { tid, bonus: dealerGlobalTimeBankBonus };
+  }, [tournamentMode?.tournament_id, dealerGlobalTimeBankBonus]);
+
+  // Hydrate break-end readiness check-in state from tournament settings / clock state
+  useEffect(() => {
+    const tNumKey = String(parseInt(tableNumber, 10) || tableNumber || '');
+    if (!tNumKey || !tournamentMode?.tournament_id) return;
+    const saved = dealerTournamentSettings.break_readiness?.[tNumKey]
+      || tournamentMode.clock?.clock_state?.break_readiness?.[tNumKey]
+      || null;
+    if (saved && typeof saved === 'object') {
+      setBreakReadiness({
+        dealer_seated: Boolean(saved.dealer_seated),
+        color_up_verified: Boolean(saved.color_up_verified),
+        bags_unbagged: Boolean(saved.bags_unbagged),
+      });
+    }
+  }, [tableNumber, tournamentMode?.tournament_id, dealerTournamentSettings.break_readiness, tournamentMode?.clock?.clock_state?.break_readiness]);
+
+  const toggleDealerBreakReadiness = useCallback(async (field) => {
+    const tid = tournamentMode?.tournament_id;
+    const parsedTableNum = parseInt(tableNumber, 10);
+    if (isPreview || !tid || !Number.isInteger(parsedTableNum) || parsedTableNum <= 0 || breakReadinessBusy) return;
+    const prev = breakReadiness;
+    const next = { ...prev, [field]: !prev[field] };
+    const allReady = Boolean(next.dealer_seated && next.color_up_verified && next.bags_unbagged);
+    setBreakReadiness(next);
+    setBreakReadinessBusy(true);
+    try {
+      const res = await createDealerFetch()(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'table_break_ready',
+          table_number: parsedTableNum,
+          dealer_seated: next.dealer_seated,
+          color_up_verified: next.color_up_verified,
+          bags_unbagged: next.bags_unbagged,
+          ready: allReady,
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setBreakReadiness(prev);
+        setToast({ type: 'error', text: apiMessage(json, 'Failed To Sync Break-End Readiness.') });
+        return;
+      }
+      broadcastChange('tournaments');
+      if (allReady) {
+        setToast({ type: 'success', text: `Table ${parsedTableNum} Break-End Readiness Confirmed` });
+      }
+    } catch {
+      setBreakReadiness(prev);
+      setToast({ type: 'error', text: 'Network Error Syncing Break-End Readiness.' });
+    } finally {
+      setBreakReadinessBusy(false);
+    }
+  }, [tournamentMode?.tournament_id, tableNumber, isPreview, breakReadinessBusy, breakReadiness, createDealerFetch]);
 
   const startDealerShotClock = useCallback((initialSecondsOverride = null) => {
     const baseDur = dealerShotClockCfg.seconds || 30;
@@ -2987,6 +3119,20 @@ export default function DealerTablet() {
     }, 1000);
   }, [dealerShotClockCfg.seconds, clearDealerShotClockTimers]);
 
+  // Sync live global TD fleet shot clock activation
+  useEffect(() => {
+    const tid = tournamentMode?.tournament_id || null;
+    if (!tid) return;
+    const prev = prevFleetShotClockRef.current;
+    if (prev.tid === tid && !prev.active && dealerFleetShotClockActive) {
+      setToast({ type: 'success', text: 'TD Activated Fleet Shot Clock For All Tables' });
+      if (dealerShotClockSec === null) {
+        startDealerShotClock();
+      }
+    }
+    prevFleetShotClockRef.current = { tid, active: dealerFleetShotClockActive };
+  }, [tournamentMode?.tournament_id, dealerFleetShotClockActive, dealerShotClockSec, startDealerShotClock]);
+
   const stopDealerShotClock = useCallback(() => {
     clearDealerShotClockTimers();
     dealerShotClockVoiceRef.current = false;
@@ -2999,14 +3145,14 @@ export default function DealerTablet() {
     if (Object.prototype.hasOwnProperty.call(dealerSeatTimeBanks, key)) {
       return dealerSeatTimeBanks[key];
     }
-    return dealerShotClockCfg.time_bank_chips;
-  }, [dealerSeatTimeBanks, dealerShotClockCfg.time_bank_chips]);
+    return effectiveDealerTimeBankChips;
+  }, [dealerSeatTimeBanks, effectiveDealerTimeBankChips]);
 
   const spendDealerSeatTimeBank = useCallback((seatNum, playerName = '') => {
     const key = String(seatNum);
     const current = Object.prototype.hasOwnProperty.call(dealerSeatTimeBanks, key)
       ? dealerSeatTimeBanks[key]
-      : dealerShotClockCfg.time_bank_chips;
+      : effectiveDealerTimeBankChips;
     if (current <= 0) return;
     const addSecs = dealerShotClockCfg.time_bank_seconds || 30;
     if (dealerShotClockResetRef.current) {
@@ -3025,7 +3171,7 @@ export default function DealerTablet() {
       type: 'success',
       text: `${playerName || `Seat ${seatNum}`} Used +${addSecs}s Time Bank (${current - 1} Left)`,
     });
-  }, [dealerSeatTimeBanks, dealerShotClockCfg, dealerShotClockSec, startDealerShotClock]);
+  }, [dealerSeatTimeBanks, effectiveDealerTimeBankChips, dealerShotClockCfg, dealerShotClockSec, startDealerShotClock]);
 
   if (loading) return <div className="min-h-screen bg-[#040D18] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" /></div>;
 
@@ -3569,7 +3715,17 @@ export default function DealerTablet() {
                 >
                   <Coins className="w-3.5 h-3.5" aria-hidden="true" /> {copy.breakChipCount}
                 </SatinButton>
-                {dealerShotClockCfg.enabled && (
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setColorUpRaceOffOpen(true)}
+                  data-testid="dealer-color-up-raceoff-btn"
+                  style={{ minHeight: 44 }}
+                  className="px-3 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                >
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" /> Color-Up Race-Off
+                </SatinButton>
+                {effectiveDealerShotClockEnabled && (
                   <SatinButton
                     variant={dealerShotClockSec !== null && dealerShotClockSec <= 5 ? 'danger' : 'primary'}
                     size="sm"
@@ -3588,6 +3744,11 @@ export default function DealerTablet() {
                     {dealerShotClockSec !== null
                       ? `Shot Clock: ${dealerShotClockSec}s`
                       : `Shot Clock (${dealerShotClockCfg.seconds}s)`}
+                    {dealerFleetShotClockActive && (
+                      <span className="ml-1 px-1.5 py-0.5 rounded-full bg-[#1054AE]/25 border border-[#1054AE] text-[9px] font-extrabold text-[#F2F7FF]">
+                        Fleet
+                      </span>
+                    )}
                   </SatinButton>
                 )}
                 {isBreak && (
@@ -3619,6 +3780,45 @@ export default function DealerTablet() {
               {nextText && !isBreak && (
                 <p className="text-[10px] text-[#BDD0E2] mt-1.5 text-center">{nextText}</p>
               )}
+              {(isBreak || ['break', 'paused'].includes(String(tournamentMode.status || '').toLowerCase()) || tournamentMode.clock?.clock_state?.status === 'paused') && (() => {
+                const allBreakReady = Boolean(breakReadiness.dealer_seated && breakReadiness.color_up_verified && breakReadiness.bags_unbagged);
+                return (
+                  <div
+                    data-testid="dealer-break-readiness-strip"
+                    className={`mt-2 rounded-xl px-3 py-2 bg-[#0D192E] border flex items-center justify-between gap-2 flex-wrap ${
+                      allBreakReady ? 'border-[#1054AE]' : 'border-[#445E77]'
+                    }`}
+                  >
+                    <span className={`text-[11px] font-extrabold uppercase tracking-wider ${allBreakReady ? 'text-[#F2F7FF]' : 'text-[#A9BDD1]'}`}>
+                      {allBreakReady ? 'Break-End Ready' : 'Break-End Readiness'}
+                    </span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {[
+                        { key: 'dealer_seated', label: 'Dealer Seated' },
+                        { key: 'color_up_verified', label: 'Color-Up Verified' },
+                        { key: 'bags_unbagged', label: 'Bags Unbagged' },
+                      ].map((item) => {
+                        const checked = Boolean(breakReadiness[item.key]);
+                        return (
+                          <SatinButton
+                            key={item.key}
+                            variant={checked ? 'primary' : 'secondary'}
+                            size="sm"
+                            pressed={checked}
+                            disabled={isPreview || breakReadinessBusy}
+                            onClick={() => toggleDealerBreakReadiness(item.key)}
+                            style={{ minHeight: 36 }}
+                            className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                          >
+                            {checked && <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                            {item.label}
+                          </SatinButton>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           );
         })()}
@@ -3654,6 +3854,7 @@ export default function DealerTablet() {
                 type="button"
                 disabled={h4hBusy}
                 onClick={toggleDealerHandForHand}
+                data-testid="dealer-h4h-complete-btn"
                 className={`w-full min-h-[72px] px-5 py-4 rounded-2xl border-2 text-lg font-extrabold flex items-center justify-center gap-3 active:scale-[0.98] transition-all disabled:opacity-60 ${
                   isThisTableComplete
                     ? 'border-[#F2F7FF] text-white'
@@ -4320,7 +4521,7 @@ export default function DealerTablet() {
         </div>
 
         {/* LIVE TABLE-TABLET SHOT CLOCK + PER-SEAT TIME BANK OVERLAY */}
-        {tournamentMode && dealerShotClockCfg.enabled && dealerShotClockSec !== null && (() => {
+        {tournamentMode && effectiveDealerShotClockEnabled && dealerShotClockSec !== null && (() => {
           const secs = dealerShotClockSec;
           const scDuration = dealerShotClockCfg.seconds || 30;
           const tbSeconds = dealerShotClockCfg.time_bank_seconds || 30;
@@ -4413,13 +4614,13 @@ export default function DealerTablet() {
                 </SatinButton>
               </div>
 
-              {dealerShotClockCfg.time_bank_chips > 0 && (
+              {effectiveDealerTimeBankChips > 0 && (
                 <div className="mt-5 w-full max-w-xl bg-[#0D192E] border border-[#445E77] rounded-2xl p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-xs font-extrabold uppercase tracking-wider text-[#F2F7FF]">
-                      Per-Seat Time Bank (+{tbSeconds}s Per Chip)
+                      Per-Seat Time Bank (+{tbSeconds}s Per Chip){dealerGlobalTimeBankBonus > 0 ? ` · +${dealerGlobalTimeBankBonus} TD Refill` : ''}
                     </span>
-                    <span className="text-[11px] font-semibold text-[#9FB3C8]">
+                    <span className="text-[11px] font-semibold text-[#A9BDD1]">
                       Tap Seat To Spend 1 Time-Bank Chip
                     </span>
                   </div>
@@ -4462,6 +4663,205 @@ export default function DealerTablet() {
                   </div>
                 </div>
               )}
+            </SatinDialog>
+          );
+        })()}
+
+        {/* TDA #24 COLOR-UP RACE-OFF DRAWER */}
+        {tournamentMode && colorUpRaceOffOpen && (() => {
+          const activeSeats = [...displayPlayers]
+            .filter((pl) => pl && pl.status !== 'eliminated')
+            .sort((a, b) => (Number(a.seat_number) || 0) - (Number(b.seat_number) || 0));
+          const rosterSeats = activeSeats.length > 0
+            ? activeSeats
+            : Array.from({ length: maxSeats }, (_, idx) => ({ seat_number: idx + 1, player_name: `Seat ${idx + 1}` }));
+          const seatPayloads = rosterSeats.map((pl) => {
+            const sNum = Number(pl.seat_number);
+            const entry = raceOffInputs[sNum] || { count: 0, hasLarger: true };
+            return {
+              seat_number: sNum,
+              player_name: pl.player_name || `Seat ${sNum}`,
+              small_chips_count: Math.max(0, Number(entry.count) || 0),
+              has_larger_chips: entry.hasLarger !== false,
+            };
+          });
+          const raceResult = computeColorUpRaceOff(seatPayloads, {
+            fromDenom: raceOffFromDenom,
+            toDenom: raceOffToDenom,
+          });
+          const updateSeatRace = (seatNum, patch) => {
+            setRaceOffInputs((prev) => {
+              const cur = prev[seatNum] || { count: 0, hasLarger: true };
+              return { ...prev, [seatNum]: { ...cur, ...patch } };
+            });
+          };
+          return (
+            <SatinDialog
+              id="dealer-color-up-raceoff"
+              open={colorUpRaceOffOpen}
+              onDismiss={() => setColorUpRaceOffOpen(false)}
+              label="TDA #24 Color-Up Race-Off"
+              sheetClassName="w-full max-w-2xl max-h-[90vh] overflow-y-auto p-5 bg-[#0A1829] border border-[#445E77] rounded-2xl space-y-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-extrabold text-[#F2F7FF]">
+                    TDA #24 Color-Up Race-Off · Table {tableNumber}
+                  </h2>
+                  <p className="text-xs text-[#A9BDD1]">
+                    Enter Odd Small Chips Per Seat. TDA Rule #24 Protects Any Short Stack With No Larger Chips From Elimination.
+                  </p>
+                </div>
+                <SatinButton
+                  variant="ghost"
+                  size="sm"
+                  aria-label="Close Color-Up Race-Off"
+                  onClick={() => setColorUpRaceOffOpen(false)}
+                  style={{ minHeight: 40, minWidth: 40 }}
+                >
+                  <X className="w-5 h-5" aria-hidden="true" />
+                </SatinButton>
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                {[
+                  { from: 25, to: 100, label: '25 → 100' },
+                  { from: 100, to: 500, label: '100 → 500' },
+                  { from: 500, to: 1000, label: '500 → 1K' },
+                  { from: 1000, to: 5000, label: '1K → 5K' },
+                ].map((preset) => {
+                  const selected = raceOffFromDenom === preset.from && raceOffToDenom === preset.to;
+                  return (
+                    <SatinButton
+                      key={preset.label}
+                      variant={selected ? 'primary' : 'secondary'}
+                      size="sm"
+                      pressed={selected}
+                      onClick={() => {
+                        setRaceOffFromDenom(preset.from);
+                        setRaceOffToDenom(preset.to);
+                      }}
+                      style={{ minHeight: 38 }}
+                      className="px-3 text-xs font-extrabold"
+                    >
+                      {preset.label}
+                    </SatinButton>
+                  );
+                })}
+                <SatinButton
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setRaceOffInputs({})}
+                  style={{ minHeight: 38 }}
+                  className="ml-auto px-3 text-xs font-bold"
+                >
+                  Reset Counts
+                </SatinButton>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-2.5 text-center">
+                  <p className="text-[10px] uppercase tracking-wider text-[#A9BDD1] font-bold">Total New ({raceResult.toDenom})</p>
+                  <p className="text-xl font-black text-[#F2F7FF] tabular-nums">{raceResult.totalNewChipsToIssue}</p>
+                </div>
+                <div className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-2.5 text-center">
+                  <p className="text-[10px] uppercase tracking-wider text-[#A9BDD1] font-bold">Guaranteed</p>
+                  <p className="text-xl font-black text-[#F2F7FF] tabular-nums">{raceResult.totalGuaranteedNew}</p>
+                </div>
+                <div className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-2.5 text-center">
+                  <p className="text-[10px] uppercase tracking-wider text-[#A9BDD1] font-bold">Race-Off Pool</p>
+                  <p className="text-xl font-black text-[#F2F7FF] tabular-nums">{raceResult.raceOffPoolChips}</p>
+                </div>
+                <div className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-2.5 text-center">
+                  <p className="text-[10px] uppercase tracking-wider text-[#A9BDD1] font-bold">High Cards</p>
+                  <p className="text-xl font-black text-[#F2F7FF] tabular-nums">{raceResult.totalOddCards}</p>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {raceResult.seats.map((row) => {
+                  const sNum = Number(row.seat_number);
+                  const cur = raceOffInputs[sNum] || { count: 0, hasLarger: true };
+                  return (
+                    <div
+                      key={sNum}
+                      className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] px-3 py-2 flex items-center justify-between gap-2 flex-wrap"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-bold text-[#F2F7FF] truncate">
+                          S{sNum} · {row.player_name}
+                        </p>
+                        <div className="flex items-center gap-2 flex-wrap mt-0.5 text-[11px] font-bold">
+                          <span className="text-[#A9BDD1]">
+                            Guaranteed: <strong className="text-[#F2F7FF]">{row.guaranteed_new_chips}</strong>
+                          </span>
+                          {row.protected_by_tda_24 ? (
+                            <span className="px-2 py-0.5 rounded-full bg-[#1054AE]/25 border border-[#1054AE] text-[#F2F7FF]">
+                              TDA #24 Min-1 Protected
+                            </span>
+                          ) : row.race_off_cards > 0 ? (
+                            <span className="px-2 py-0.5 rounded-full bg-[#1054AE]/25 border border-[#1054AE] text-[#F2F7FF]">
+                              Deal {row.race_off_cards} Race Card{row.race_off_cards === 1 ? '' : 's'}
+                            </span>
+                          ) : (
+                            <span className="text-[#A9BDD1]">No Race Cards</span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <SatinButton
+                          variant="secondary"
+                          size="sm"
+                          aria-label={`Decrease Seat ${sNum} Small Chips`}
+                          onClick={() => updateSeatRace(sNum, { count: Math.max(0, (Number(cur.count) || 0) - 1) })}
+                          style={{ minHeight: 36, minWidth: 36 }}
+                        >
+                          -
+                        </SatinButton>
+                        <input
+                          type="number"
+                          min="0"
+                          aria-label={`Seat ${sNum} ${raceOffFromDenom} Chips Count`}
+                          value={cur.count}
+                          onChange={(e) => updateSeatRace(sNum, { count: Math.max(0, parseInt(e.target.value, 10) || 0) })}
+                          className="w-16 text-center min-h-[36px] rounded-lg bg-[#0A1829] border border-[#445E77] text-sm font-bold text-[#F2F7FF] tabular-nums"
+                        />
+                        <SatinButton
+                          variant="secondary"
+                          size="sm"
+                          aria-label={`Increase Seat ${sNum} Small Chips`}
+                          onClick={() => updateSeatRace(sNum, { count: (Number(cur.count) || 0) + 1 })}
+                          style={{ minHeight: 36, minWidth: 36 }}
+                        >
+                          +
+                        </SatinButton>
+                        <SatinButton
+                          variant={cur.hasLarger === false ? 'primary' : 'ghost'}
+                          size="sm"
+                          pressed={cur.hasLarger === false}
+                          onClick={() => updateSeatRace(sNum, { hasLarger: cur.hasLarger === false })}
+                          style={{ minHeight: 36 }}
+                          className="px-2 text-[10px] font-extrabold"
+                          title="Toggle When Player Has No Larger Denomination Chips (TDA #24 Protection)"
+                        >
+                          {cur.hasLarger === false ? 'No Larger' : 'Has Larger'}
+                        </SatinButton>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex justify-end">
+                <SatinButton
+                  variant="primary"
+                  size="md"
+                  onClick={() => setColorUpRaceOffOpen(false)}
+                  style={{ minHeight: 44 }}
+                >
+                  Done
+                </SatinButton>
+              </div>
             </SatinDialog>
           );
         })()}
@@ -4983,7 +5383,7 @@ export default function DealerTablet() {
                       </div>
                     )}
 
-                    {dealerShotClockCfg.enabled && dealerShotClockCfg.time_bank_chips > 0 && !isEliminated && (
+                    {effectiveDealerShotClockEnabled && effectiveDealerTimeBankChips > 0 && !isEliminated && (
                       <SatinButton
                         variant="secondary"
                         disabled={getDealerSeatTimeBanksLeft(p.seat_number) <= 0}

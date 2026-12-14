@@ -83,6 +83,11 @@ import PageHelp from '../../src/components/commander/shared/PageHelp';
 import useClientNow from '../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import useEscapeToClose from '../../src/hooks/useEscapeToClose';
+import {
+  buildPrintableSatelliteVoucherHtml,
+  buildPrintableVaultBagManifestHtml,
+} from '../../src/lib/commander/printStructureSheet';
+import { generateQrSvg } from '../../src/lib/commander/qrSvg';
 
 const PrintStationPosControls = dynamic(
   () => import('../../src/components/commander/print/PrintStationPosControls'),
@@ -550,6 +555,23 @@ function buildHtmlForAnyJob(job) {
   if (firstKind === 'bag_and_tag') return buildBagAndTagLabelHtml(receipts[0]);
   if (firstKind === 'bounty_reentry_voucher') return buildBountyReentryVoucherHtml(receipts[0]);
   if (firstKind === 'payout_w2g_slip') return buildPayoutComplianceSlipHtml(receipts[0]);
+  if (firstKind === 'satellite_voucher') {
+    const r = receipts[0] || {};
+    return buildPrintableSatelliteVoucherHtml(
+      { id: r.tournament_id, name: r.tournament_name || 'Satellite Qualifier' },
+      r,
+      { venueName: r.venue_name || 'Club Commander' }
+    );
+  }
+  if (firstKind === 'vault_bag_manifest') {
+    const r = receipts[0] || {};
+    return buildPrintableVaultBagManifestHtml(
+      { id: r.tournament_id, name: r.tournament_name || 'Tournament', flight_label: r.flight_label },
+      asArray(r.bagged_entries),
+      r.audit || {},
+      { venueName: r.venue_name || 'Club Commander', directorName: r.director_name || '' }
+    );
+  }
   if (firstKind === 'test_slip') return buildTestReceiptHtml(receipts[0]);
   if (firstKind === 'cashier_receipt') {
     const copies = job.source === 'reprint' ? receipts.map((receipt) => ({ ...receipt, isReprint: true })) : receipts;
@@ -606,7 +628,7 @@ export default function PrintStation() {
   const [lanScanNote, setLanScanNote] = useState('');
 
   // Quick-Print Table Captain Suite modals
-  const [quickModal, setQuickModal] = useState(null); // 'cash_seat' | 'member_card' | 'w2g' | 'tournament_seat_addon' | 'bag_and_tag' | 'bounty_reentry_voucher' | 'payout_w2g_slip'
+  const [quickModal, setQuickModal] = useState(null); // 'cash_seat' | 'member_card' | 'w2g' | 'tournament_seat_addon' | 'bag_and_tag' | 'bounty_reentry_voucher' | 'payout_w2g_slip' | 'satellite_voucher' | 'vault_bag_manifest'
   // Escape closes the open quick-print dialog (QA wave 2 A18).
   useEscapeToClose([[quickModal, () => setQuickModal(null)]]);
   const [cashForm, setCashForm] = useState({ player_name: '', game_type: 'NLH', stakes: '$1/$2', table_number: '1', seat_number: '1', from_table: '', buyin_amount: '' });
@@ -614,6 +636,8 @@ export default function PrintStation() {
   const [bagTagForm, setBagTagForm] = useState({ tournament_name: 'Championship Main Event', flight_label: 'Day 1A', player_name: '', exact_chips: '145000', day2_table: '4', day2_seat: '7', bag_number: '', resume_time: 'Sunday 12:00 PM' });
   const [voucherForm, setVoucherForm] = useState({ tournament_name: 'Bounty Hunter', voucher_type: 'bounty', player_name: '', table_number: '2', seat_number: '5', amount: '100', quantity: '1' });
   const [payoutSlipForm, setPayoutSlipForm] = useState({ tournament_name: 'Main Event', player_name: '', finish_position: '1', gross_payout: '6500', buyin_amount: '500', federal_withheld: '0' });
+  const [satVoucherForm, setSatVoucherForm] = useState({ tournament_name: 'Mega Satellite', target_event_name: 'Championship Main Event', player_name: '', finish_position: '1', seat_value: '1100', odd_chip_cash: '0', voucher_code: '', expiration_label: 'End Of Series' });
+  const [vaultManifestForm, setVaultManifestForm] = useState({ tournament_name: 'Championship Main Event', flight_label: 'Day 1A', director_name: '', expected_chips: '', bags_text: '' });
   const [membersList, setMembersList] = useState([]);
   const [memberSearch, setMemberSearch] = useState('');
   const [taxEvents, setTaxEvents] = useState([]);
@@ -1781,6 +1805,57 @@ export default function PrintStation() {
       title = 'Tournament Payout & W-2G Compliance Slip';
       role = 'cage';
       html = buildPayoutComplianceSlipHtml({ ...shared, ...payoutSlipForm });
+    } else if (slipKind === 'satellite_voucher') {
+      if (!satVoucherForm.player_name.trim()) {
+        setToast({ type: 'error', text: 'Winner Name Is Required.' });
+        return;
+      }
+      playerName = satVoucherForm.player_name.trim();
+      title = 'Satellite Seat Award Voucher (80mm + QR)';
+      role = 'cage';
+      const resolvedCode = satVoucherForm.voucher_code.trim() || `SAT-${String(Date.now()).slice(-6)}`;
+      html = buildPrintableSatelliteVoucherHtml(
+        { name: satVoucherForm.tournament_name || 'Satellite Qualifier' },
+        {
+          ...satVoucherForm,
+          player_name: playerName,
+          voucher_code: resolvedCode,
+          seat_value: Number(satVoucherForm.seat_value || 0),
+          odd_chip_cash: Number(satVoucherForm.odd_chip_cash || 0),
+        },
+        { venueName: shared.venue_name }
+      );
+    } else if (slipKind === 'vault_bag_manifest') {
+      const parsedBags = String(vaultManifestForm.bags_text || '')
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line, idx) => {
+          const parts = line.split(',').map((s) => s.trim());
+          return {
+            bag_number: parts[0] || String(idx + 1).padStart(3, '0'),
+            player_name: parts[1] || `Bag #${idx + 1}`,
+            exact_chips: Number(String(parts[2] || '0').replace(/[^0-9]/g, '')) || 0,
+            day2_table: parts[3] || 'TBD',
+            day2_seat: parts[4] || 'TBD',
+            flight_label: vaultManifestForm.flight_label || 'Day 1A',
+          };
+        });
+      if (parsedBags.length === 0) {
+        setToast({ type: 'error', text: 'Add At Least One Bagged Entry Line Before Printing.' });
+        return;
+      }
+      playerName = `${parsedBags.length} Sealed Bags`;
+      title = 'End-Of-Day Master Vault Bag Manifest';
+      role = 'cage';
+      const totalBagged = parsedBags.reduce((sum, b) => sum + b.exact_chips, 0);
+      const expected = Number(vaultManifestForm.expected_chips || 0) || totalBagged;
+      html = buildPrintableVaultBagManifestHtml(
+        { name: vaultManifestForm.tournament_name || 'Tournament', flight_label: vaultManifestForm.flight_label },
+        parsedBags,
+        { expectedTotalChips: expected, variance: totalBagged - expected },
+        { venueName: shared.venue_name, directorName: vaultManifestForm.director_name || '', flightLabel: vaultManifestForm.flight_label }
+      );
     } else {
       return;
     }
@@ -2177,7 +2252,7 @@ export default function PrintStation() {
                 <p className="text-xs font-bold text-[#A9BDD1] uppercase tracking-wider mb-2">
                   Tournament 80mm Thermal Slip Templates (Preview &amp; Print)
                 </p>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
                   <SatinButton variant="secondary"
                     data-testid="quick-print-seat-addon-btn"
                     onClick={() => setQuickModal('tournament_seat_addon')}
@@ -2205,6 +2280,20 @@ export default function PrintStation() {
                     className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
                   >
                     <FileText className="w-4 h-4 shrink-0" /> Payout &amp; W-2G Slip
+                  </SatinButton>
+                  <SatinButton variant="secondary"
+                    data-testid="quick-print-satellite-voucher-btn"
+                    onClick={() => setQuickModal('satellite_voucher')}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <CreditCard className="w-4 h-4 shrink-0" /> Satellite Seat Voucher
+                  </SatinButton>
+                  <SatinButton variant="secondary"
+                    data-testid="quick-print-vault-manifest-btn"
+                    onClick={() => setQuickModal('vault_bag_manifest')}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <FileText className="w-4 h-4 shrink-0" /> Vault Bag Manifest
                   </SatinButton>
                 </div>
               </div>
@@ -2830,7 +2919,8 @@ export default function PrintStation() {
 
         <SatinDialog
           id="print-station-tournament-slip"
-          open={['tournament_seat_addon', 'bag_and_tag', 'bounty_reentry_voucher', 'payout_w2g_slip'].includes(quickModal)}
+          open={['tournament_seat_addon', 'bag_and_tag', 'bounty_reentry_voucher', 'payout_w2g_slip', 'satellite_voucher', 'vault_bag_manifest'].includes(quickModal)}
+          onDismiss={() => setQuickModal(null)}
           onClose={() => setQuickModal(null)}
           className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto"
         >
@@ -3128,6 +3218,176 @@ export default function PrintStation() {
                   Print 80mm Payout &amp; W-2G Compliance Slip
                 </SatinButton>
               </form>
+          );
+        })()}
+
+        {quickModal === 'satellite_voucher' && (() => {
+          const previewCode = satVoucherForm.voucher_code.trim() || 'SAT-PREVIEW';
+          let previewQrUrl = '';
+          try {
+            const svg = generateQrSvg(`CMD-SAT:${previewCode}:${satVoucherForm.target_event_name || 'TARGET'}`, {
+              size: 112,
+              quietZone: 3,
+              fg: '#0A1829',
+              bg: '#FFFFFF',
+              title: 'Satellite Seat Award Voucher QR',
+            });
+            previewQrUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+          } catch {
+            previewQrUrl = '';
+          }
+          return (
+            <form onSubmit={(e) => handlePrintTournamentThermalSlip('satellite_voucher', e)} className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-white">Satellite Seat Award Voucher (80mm + QR)</h2>
+                <SatinButton variant="ghost" size="sm" type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="p-1.5 text-[#A9BDD1]">
+                  <X className="w-5 h-5" />
+                </SatinButton>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Seat Winner Name</label>
+                    <input type="text" value={satVoucherForm.player_name} onChange={(e) => setSatVoucherForm((f) => ({ ...f, player_name: e.target.value }))} placeholder="Winner Name" className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Satellite Event</label>
+                    <input type="text" value={satVoucherForm.tournament_name} onChange={(e) => setSatVoucherForm((f) => ({ ...f, tournament_name: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Awarded Target Event</label>
+                    <input type="text" value={satVoucherForm.target_event_name} onChange={(e) => setSatVoucherForm((f) => ({ ...f, target_event_name: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Seat Value ($)</label>
+                      <input type="number" value={satVoucherForm.seat_value} onChange={(e) => setSatVoucherForm((f) => ({ ...f, seat_value: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Odd-Chip Cash ($)</label>
+                      <input type="number" value={satVoucherForm.odd_chip_cash} onChange={(e) => setSatVoucherForm((f) => ({ ...f, odd_chip_cash: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Voucher Code (Opt.)</label>
+                      <input type="text" value={satVoucherForm.voucher_code} onChange={(e) => setSatVoucherForm((f) => ({ ...f, voucher_code: e.target.value }))} placeholder="Auto-Generated" className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Valid Through</label>
+                      <input type="text" value={satVoucherForm.expiration_label} onChange={(e) => setSatVoucherForm((f) => ({ ...f, expiration_label: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                </div>
+                <div className="bg-white text-black rounded-xl p-4 font-sans text-xs space-y-2 border-2 border-[#445E77]">
+                  <p className="text-center font-black uppercase text-sm">{venueName || 'Poker Room'}</p>
+                  <p className="text-center font-extrabold uppercase border-y-2 border-black py-1">Satellite Seat Award Voucher</p>
+                  <p className="text-center font-bold">{satVoucherForm.tournament_name}</p>
+                  <p className="text-center font-black text-base uppercase">{satVoucherForm.player_name || 'WINNER NAME'}</p>
+                  <div className="border-2 border-black p-2 text-center">
+                    <div className="text-[10px] font-bold uppercase">Awarded Target Seat</div>
+                    <div className="font-black text-sm">{satVoucherForm.target_event_name}</div>
+                    <div className="font-black text-xs mt-0.5">${Number(satVoucherForm.seat_value || 0).toLocaleString()} Seat Value</div>
+                  </div>
+                  {previewQrUrl && (
+                    <img src={previewQrUrl} alt="Satellite Voucher QR Preview" width={104} height={104} className="mx-auto block" />
+                  )}
+                  <p className="text-center font-mono font-bold text-[11px]">{previewCode}</p>
+                </div>
+              </div>
+              <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
+                Print 80mm Satellite Seat Award Voucher (+ QR)
+              </SatinButton>
+            </form>
+          );
+        })()}
+
+        {quickModal === 'vault_bag_manifest' && (() => {
+          const previewBags = String(vaultManifestForm.bags_text || '')
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .map((line, idx) => {
+              const parts = line.split(',').map((s) => s.trim());
+              return {
+                bag_number: parts[0] || String(idx + 1).padStart(3, '0'),
+                player_name: parts[1] || `Bag #${idx + 1}`,
+                exact_chips: Number(String(parts[2] || '0').replace(/[^0-9]/g, '')) || 0,
+                day2_table: parts[3] || 'TBD',
+                day2_seat: parts[4] || 'TBD',
+              };
+            });
+          const totalPreviewChips = previewBags.reduce((s, b) => s + b.exact_chips, 0);
+          const expectedPreview = Number(vaultManifestForm.expected_chips || 0) || totalPreviewChips;
+          const previewVariance = totalPreviewChips - expectedPreview;
+          return (
+            <form onSubmit={(e) => handlePrintTournamentThermalSlip('vault_bag_manifest', e)} className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-white">End-Of-Day Master Vault Bag Manifest</h2>
+                <SatinButton variant="ghost" size="sm" type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="p-1.5 text-[#A9BDD1]">
+                  <X className="w-5 h-5" />
+                </SatinButton>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Tournament</label>
+                      <input type="text" value={vaultManifestForm.tournament_name} onChange={(e) => setVaultManifestForm((f) => ({ ...f, tournament_name: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Flight / Day</label>
+                      <input type="text" value={vaultManifestForm.flight_label} onChange={(e) => setVaultManifestForm((f) => ({ ...f, flight_label: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Director Name</label>
+                      <input type="text" value={vaultManifestForm.director_name} onChange={(e) => setVaultManifestForm((f) => ({ ...f, director_name: e.target.value }))} placeholder="Tournament Director" className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Expected Chips In Play</label>
+                      <input type="number" value={vaultManifestForm.expected_chips} onChange={(e) => setVaultManifestForm((f) => ({ ...f, expected_chips: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#A9BDD1] mb-1">
+                      Bagged Entries (1 Per Line: Bag #, Player Name, Chips, Day 2 Table, Seat)
+                    </label>
+                    <textarea
+                      rows={5}
+                      value={vaultManifestForm.bags_text}
+                      placeholder={"001, Alex Rivera, 245000, 4, 2\n002, Jordan Patel, 205000, 4, 7"}
+                      onChange={(e) => setVaultManifestForm((f) => ({ ...f, bags_text: e.target.value }))}
+                      className="w-full rounded-xl bg-[#0D192E] border border-[#445E77] p-2.5 text-xs font-mono text-white"
+                    />
+                  </div>
+                </div>
+                <div className="bg-white text-black rounded-xl p-4 font-sans text-xs space-y-2 border-2 border-[#445E77]">
+                  <p className="text-center font-black uppercase text-sm">{venueName || 'Poker Room'}</p>
+                  <p className="text-center font-extrabold uppercase border-y-2 border-black py-1">Master Vault Bag Manifest</p>
+                  <p className="text-center font-bold">{vaultManifestForm.tournament_name} · {vaultManifestForm.flight_label}</p>
+                  <div className="grid grid-cols-2 gap-2 text-center border-b border-black pb-2">
+                    <div><span className="block text-[10px] uppercase font-bold">Total Bags</span><span className="text-base font-black">{previewBags.length}</span></div>
+                    <div><span className="block text-[10px] uppercase font-bold">Bagged Chips</span><span className="text-base font-black">{totalPreviewChips.toLocaleString()}</span></div>
+                  </div>
+                  <div className="space-y-1 max-h-36 overflow-y-auto">
+                    {previewBags.map((b, i) => (
+                      <div key={i} className="flex justify-between gap-2 border-b border-dashed border-black/30 pb-0.5">
+                        <span className="font-bold truncate">#{b.bag_number} {b.player_name}</span>
+                        <span className="font-mono font-bold">{b.exact_chips.toLocaleString()}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className={`text-center font-bold text-[11px] pt-1 ${previewVariance !== 0 ? 'text-[#EF4444]' : 'text-[#0A1829]'}`}>
+                    Audit Variance: {previewVariance === 0 ? '0 (Balanced)' : `${previewVariance > 0 ? '+' : ''}${previewVariance.toLocaleString()}`}
+                  </div>
+                </div>
+              </div>
+              <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
+                Print End-Of-Day Master Vault Bag Manifest
+              </SatinButton>
+            </form>
           );
         })()}
         </SatinDialog>

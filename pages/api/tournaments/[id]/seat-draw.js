@@ -27,6 +27,7 @@ import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { runInBatches } from '../../../../src/lib/commander/batchAsync';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
+import { buildKeepApartAvoidancePlan } from '../../../../src/lib/commander/tournamentAnalytics';
 
 let _supabase = null;
 function getSupabase() {
@@ -62,7 +63,7 @@ export default async function handler(req, res) {
 
     const { data: tournament, error: tournamentErr } = await getSupabase()
       .from('commander_tournaments')
-      .select('id, venue_id, name, status, starting_chips')
+      .select('id, venue_id, name, status, starting_chips, settings')
       .eq('id', tournamentId)
       .maybeSingle();
 
@@ -101,7 +102,7 @@ export default async function handler(req, res) {
       ({ rows: allEntries } = await readAllPages(
         () => getSupabase()
           .from('commander_tournament_entries')
-          .select('id, player_name, status, table_number, seat_number, current_chips')
+          .select('id, player_id, player_name, status, table_number, seat_number, current_chips')
           .eq('tournament_id', tournamentId)
           .in('status', ['registered', 'seated', 'active']),
         { maxRows: 50000 }
@@ -237,31 +238,67 @@ export default async function handler(req, res) {
       seatsByTable.get(seat.table_number).push(seat);
     }
     for (const [k, v] of seatsByTable) seatsByTable.set(k, shuffle(v));
-    // Order tables by current occupancy (fewest players first) for the round robin.
+    // Order tables by current occupancy (fewest players first) for the round robin,
+    // while honoring tournament.settings.keep_apart_groups whenever another balanced table exists.
+    const keepApartGroups = Array.isArray(tournament.settings?.keep_apart_groups)
+      ? tournament.settings.keep_apart_groups
+      : [];
     const occupancy = new Map();
-    for (const t of tables) occupancy.set(t.table_number, 0);
+    const playersByTable = new Map();
+    for (const t of tables) {
+      occupancy.set(t.table_number, 0);
+      playersByTable.set(t.table_number, []);
+    }
     for (const e of seated) {
-      if (occupancy.has(e.table_number)) occupancy.set(e.table_number, occupancy.get(e.table_number) + 1);
+      if (occupancy.has(e.table_number)) {
+        occupancy.set(e.table_number, occupancy.get(e.table_number) + 1);
+        playersByTable.get(e.table_number).push({
+          player_id: e.player_id || null,
+          player_name: e.player_name || '',
+        });
+      }
     }
 
     const assignments = [];
     for (const entry of toSeat) {
-      // Pick the least-occupied table that still has an open seat.
-      let target = null;
-      let best = Infinity;
+      const availableTables = [];
+      let minOcc = Infinity;
       for (const [tableNumber, seats] of seatsByTable) {
         if (seats.length === 0) continue;
         const occ = occupancy.get(tableNumber) || 0;
-        if (occ < best) { best = occ; target = tableNumber; }
+        if (occ < minOcc) minOcc = occ;
+        availableTables.push({
+          table_number: tableNumber,
+          player_count: occ,
+          players: playersByTable.get(tableNumber) || [],
+        });
       }
-      if (target === null) break;
+      if (availableTables.length === 0) break;
+
+      // Restrict to balanced candidate tables (within +1 of minimum occupancy)
+      const balancedCandidates = keepApartGroups.length > 0
+        ? availableTables.filter((t) => t.player_count <= minOcc + 1)
+        : availableTables.filter((t) => t.player_count === minOcc);
+      const plan = buildKeepApartAvoidancePlan(
+        entry.player_id || entry.player_name,
+        balancedCandidates,
+        keepApartGroups
+      );
+      const target = plan.preferredTable ?? balancedCandidates[0].table_number;
       const seat = seatsByTable.get(target).pop();
       occupancy.set(target, (occupancy.get(target) || 0) + 1);
+      if (!playersByTable.has(target)) playersByTable.set(target, []);
+      playersByTable.get(target).push({
+        player_id: entry.player_id || null,
+        player_name: entry.player_name || '',
+      });
       assignments.push({
         entry_id: entry.id,
         player_name: entry.player_name,
         table_number: seat.table_number,
-        seat_number: seat.seat_number
+        seat_number: seat.seat_number,
+        tda_reason: plan.tdaReason,
+        ...(plan.avoidedConflicts ? { keep_apart_applied: true } : {}),
       });
     }
 

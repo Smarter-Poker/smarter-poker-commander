@@ -4,7 +4,7 @@
  * Create, edit, activate/deactivate season points leaderboards,
  * inspect per-player event history drilldowns, print standings, and export CSV.
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -24,6 +24,13 @@ import { endOfYearKey, formatDateKey, isDateKey } from '../../src/lib/commander/
 import { downloadCsv, openPrintReport } from '../../src/lib/commander/reportExport';
 import { useBusinessToday } from '../../src/hooks/useVenueTimeZone';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { calculateDynamicPoyPoints } from '../../src/lib/commander/tournamentOperationsWave3';
+
+const POY_FORMULA_OPTIONS = [
+    { id: 'wsop_gpi', label: 'WSOP / GPI Weighted', desc: 'Log(Buy-In) × √(Entries) ÷ √(Finish)' },
+    { id: 'cardplayer', label: 'CardPlayer Weighted', desc: 'Buy-In Tier × √(Entries) ÷ Finish^0.7' },
+    { id: 'fixed_rank', label: 'Fixed Rank Table', desc: 'Static Points By Finishing Place' },
+];
 
 const SeriesPoyPanel = dynamic(
     () => import('../../src/components/commander/tournaments/SeriesPoyPanel'),
@@ -92,9 +99,29 @@ export default function TournamentLeaderboards() {
         season_start: '',
         season_end: '',
         point_for_entry: '1',
+        poy_formula: 'wsop_gpi',
         structure: DEFAULT_STRUCTURE.map(s => ({ ...s })),
         is_active: true
     });
+
+    // Wave 3 Dynamic POY Points Formula Selector + Live Preview
+    const [poyFormula, setPoyFormula] = useState('wsop_gpi');
+    const [poyPreviewEntries, setPoyPreviewEntries] = useState(80);
+    const [poyPreviewBuyin, setPoyPreviewBuyin] = useState(300);
+
+    const poyPreviewRows = useMemo(() => (
+        Array.from({ length: 10 }, (_, idx) => {
+            const pos = idx + 1;
+            const pts = calculateDynamicPoyPoints({
+                finishPosition: pos,
+                totalEntries: poyPreviewEntries,
+                buyinAmount: poyPreviewBuyin,
+                formula: poyFormula,
+                customTable: form.structure,
+            });
+            return { position: pos, points: pts };
+        })
+    ), [poyFormula, poyPreviewEntries, poyPreviewBuyin, form.structure]);
 
     const today = useBusinessToday();
     useEffect(() => {
@@ -214,6 +241,7 @@ export default function TournamentLeaderboards() {
             season_start: today || '',
             season_end: today ? endOfYearKey(today) : '',
             point_for_entry: '1',
+            poy_formula: poyFormula,
             structure: DEFAULT_STRUCTURE.map(s => ({ ...s })),
             is_active: true
         });
@@ -230,6 +258,7 @@ export default function TournamentLeaderboards() {
             season_start: String(board.season_start || '').slice(0, 10),
             season_end: String(board.season_end || '').slice(0, 10),
             point_for_entry: String(board.point_for_entry ?? 1),
+            poy_formula: board.poy_formula || board.settings?.poy_formula || poyFormula,
             structure: struct,
             is_active: Boolean(board.is_active)
         });
@@ -267,6 +296,7 @@ export default function TournamentLeaderboards() {
                     season_start: form.season_start,
                     season_end: form.season_end,
                     point_for_entry: Number(form.point_for_entry) || 0,
+                    poy_formula: form.poy_formula || poyFormula,
                     point_structure: form.structure.map((s, i) => ({
                         position: s.position || i + 1,
                         points: Number(s.points) || 0
@@ -485,6 +515,87 @@ export default function TournamentLeaderboards() {
                             </p>
                         </div>
                     )}
+
+                    {/* Dynamic POY Points Formula Selector & Live Preview */}
+                    <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-4 space-y-3">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div>
+                                <h2 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
+                                    Dynamic POY Points Formula Engine
+                                </h2>
+                                <p className="text-xs text-[#A9BDD1] mt-0.5">
+                                    Compare WSOP / GPI Weighted, CardPlayer Weighted, And Fixed Rank Points Live Before Saving A Season.
+                                </p>
+                            </div>
+                            {showCreate && (
+                                <SatinButton
+                                    size="sm"
+                                    variant="primary"
+                                    onClick={() => {
+                                        setForm((prev) => ({
+                                            ...prev,
+                                            poy_formula: poyFormula,
+                                            structure: poyPreviewRows.map((r) => ({ position: r.position, points: Math.round(r.points) })),
+                                        }));
+                                        setToast({ type: 'success', text: 'Applied Formula Preview To Season Form.' });
+                                    }}
+                                >
+                                    Apply To Season Form
+                                </SatinButton>
+                            )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            {POY_FORMULA_OPTIONS.map((opt) => (
+                                <SatinButton
+                                    key={opt.id}
+                                    variant={poyFormula === opt.id ? 'primary' : 'secondary'}
+                                    onClick={() => {
+                                        setPoyFormula(opt.id);
+                                        setForm((prev) => ({ ...prev, poy_formula: opt.id }));
+                                    }}
+                                    className="flex-col items-start text-left p-2.5 h-auto"
+                                >
+                                    <span className="text-xs font-bold text-[#F2F7FF]">{opt.label}</span>
+                                    <span className="text-[11px] text-[#A9BDD1] font-normal mt-0.5">{opt.desc}</span>
+                                </SatinButton>
+                            ))}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                            <label className="block space-y-1">
+                                <span className="text-[11px] uppercase font-semibold text-[#A9BDD1]">Sample Field Entries</span>
+                                <input
+                                    type="number"
+                                    min="2"
+                                    max="5000"
+                                    value={poyPreviewEntries}
+                                    onChange={(e) => setPoyPreviewEntries(Math.max(2, Number(e.target.value) || 2))}
+                                    className="w-full px-3 py-1.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
+                                />
+                            </label>
+                            <label className="block space-y-1">
+                                <span className="text-[11px] uppercase font-semibold text-[#A9BDD1]">Sample Buy-In ($)</span>
+                                <input
+                                    type="number"
+                                    min="1"
+                                    max="250000"
+                                    value={poyPreviewBuyin}
+                                    onChange={(e) => setPoyPreviewBuyin(Math.max(1, Number(e.target.value) || 1))}
+                                    className="w-full px-3 py-1.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
+                                />
+                            </label>
+                        </div>
+
+                        <div className="grid grid-cols-5 sm:grid-cols-10 gap-1.5 text-center">
+                            {poyPreviewRows.map((row) => (
+                                <div key={row.position} className="p-2 rounded-lg bg-[#0A1829] border border-[#1E3A5F]">
+                                    <div className="text-[10px] text-[#A9BDD1] font-semibold">#{row.position}</div>
+                                    <div className="text-xs font-bold text-[#F2F7FF] mt-0.5">{row.points}</div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
 
                     {/* Create / Edit Season Form */}
                     {showCreate && (

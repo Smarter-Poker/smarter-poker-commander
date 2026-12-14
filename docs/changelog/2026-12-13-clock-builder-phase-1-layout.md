@@ -32,6 +32,6 @@ Prize Pool, Payouts, Next Level and Chip Denominations already had Display Optio
 
 No migration, dependency, vendored file or financial path changed.
 
-## Blocker Repaired On The Way
+## Integration Note
 
-`tests/unit/r7RbacTabletAndOpsSecurity.test.js` (closed business day on session add time) failed on unchanged main every day from 00:00 to 06:00 UTC: the venue time zone is memoised per process, an earlier case left the default Chicago zone cached, and the case's UTC `close_date` was then tomorrow. It would have turned the required check red for this delivery. The case now clears that cache before seeding its UTC venue. Test only; no application code changed.
+While this was in review, `tests/unit/r7RbacTabletAndOpsSecurity.test.js` (closed business day on session add time) failed on unchanged main between 00:00 and 06:00 UTC because of a memoised venue time zone. #601 repaired it on main; this change carries main's version of that test unchanged.
