@@ -294,9 +294,21 @@ export function reconcileFleetWrite(pending, { freshDisplays = null, freshDirect
     return { confirmed: false };
 }
 
+// Resolve against the latest snapshot. A removed table must never remain
+// actionable or silently switch to a different table reusing the same number.
+const resolveTabletSelection = (tables, selection, venueId) => {
+    if (!selection) return null;
+    return tables.find(t => t
+        && (t.venue_id == null || String(t.venue_id) === String(venueId))
+        && String(t.table_number ?? t.number) === String(selection.table_number ?? selection.number)
+        && (selection.id == null || String(t.id) === String(selection.id))
+    ) || null;
+};
+
 function isTournamentTable(table) {
-    const mode = table.mode || table.table_purpose || 'cash';
-    return mode === 'tournament';
+    // Match the server's isTournamentTableRow even during a mode transition.
+    return Boolean(table && (table.mode === 'tournament'
+        || table.table_purpose === 'tournament' || table.tournament_id));
 }
 function formatStakes(stakes) {
     if (!stakes) return '';
@@ -349,7 +361,7 @@ export default function TableTabletsPage() {
     const { succeed: markLoaded, fail: keepLastGood } = lastGood;
     const [venueName, setVenueName] = useState('');
     // Fullscreen table popup
-    const [fullscreenTable, setFullscreenTable] = useState(null);
+    const [selectedTable, setFullscreenTable] = useState(null);
     const [dealerMap, setDealerMap] = useState({}); // table_number -> { name, dealer_id }
     // Dealer scan state
     const [scanningTable, setScanningTable] = useState(null);
@@ -386,6 +398,7 @@ export default function TableTabletsPage() {
     const unseatSubmitRef = useRef(false);
     // Live countdown tick - tracks when API data was last fetched
     const lastFetchAt = useRef(Date.now());
+    const tableRead = useRef(0);
     const [tickCounter, setTickCounter] = useState(0);
     // Tablet assignment & fleet controls
     const [showAssignPanel, setShowAssignPanel] = useState(false);
@@ -409,11 +422,20 @@ export default function TableTabletsPage() {
     const [sendingDirective, setSendingDirective] = useState(false);
     const [dismissingDirectiveId, setDismissingDirectiveId] = useState(null);
     // Tablet lock mode
-    const [lockedTable, setLockedTable] = useState(null); // table_number that is locked
+    const [tableLock, setTableLock] = useState(null);
+    const lockedTable = tableLock?.table_number;
+    const fullscreenTable = resolveTabletSelection(tables, tableLock || selectedTable, venueId);
     const [showPinModal, setShowPinModal] = useState(false);
     const [pinValue, setPinValue] = useState('');
     const [pinError, setPinError] = useState('');
     const [pinLoading, setPinLoading] = useState(false);
+    const unlockRead = useRef(0);
+    useEffect(() => {
+        if (!showPinModal) {
+            unlockRead.current++;
+            setPinLoading(false);
+        }
+    }, [showPinModal]);
     // Player interactions (fullscreen mode)
     const [showPlayerMenu, setShowPlayerMenu] = useState(null); // { number, taken, tableNumber }
     const [playerActionLoading, setPlayerActionLoading] = useState(false);
@@ -492,8 +514,8 @@ export default function TableTabletsPage() {
             if (parsed.venue_name) setVenueName(parsed.venue_name);
             try {
                 const saved = JSON.parse(localStorage.getItem('tablet_locked_table') || 'null');
-                setLockedTable(saved?.venue_id && String(saved.venue_id) === String(parsed.venue_id) ? saved.table_number : null);
-            } catch { setLockedTable(null); }
+                setTableLock(saved?.table_number && String(saved.venue_id) === String(parsed.venue_id) ? saved : null);
+            } catch { setTableLock(null); }
         } catch { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); }
     }, [router]);
 
@@ -511,35 +533,24 @@ export default function TableTabletsPage() {
         else setToast({ type: 'error', text: 'Table Is Unavailable In This Room' });
     }, [router.query.tableId, router.query.panel, venueId, loading, loadError, lockedTable, tables]);
 
-    // When locked table is set, also set it as the fullscreen table
     useEffect(() => {
-        if (lockedTable && tables.length > 0) {
-            const table = tables.find(t => (t.table_number || t.number) === lockedTable);
-            if (table) setFullscreenTable(table);
+        if (!loading && !lockedTable && selectedTable && !fullscreenTable) {
+            setFullscreenTable(null);
+            setToast({ type: 'error', text: 'Table Is Unavailable In This Room' });
         }
-    }, [lockedTable, tables]);
-
-    // ── CRITICAL: Keep fullscreenTable in sync with tables after any data refresh ──
-    // Without this, tournament actions (bust/move/chip update) would call fetchAll()
-    // which updates `tables`, but fullscreenTable would remain stale.
-    useEffect(() => {
-        if (!fullscreenTable || !tables.length) return;
-        const tNum = fullscreenTable.table_number || fullscreenTable.number;
-        const freshTable = tables.find(t => (t.table_number || t.number) === tNum);
-        if (freshTable && freshTable !== fullscreenTable) {
-            setFullscreenTable(freshTable);
-        }
-    }, [tables]);
+    }, [loading, lockedTable, selectedTable, fullscreenTable]);
 
     // SAFEGUARD: When fullscreen table changes, ALWAYS close the tournament clock overlay
     // and clear the locked tournament ID. Also auto-close if the table's tournament_id
     // no longer matches what was locked (e.g., table was reassigned to a different tournament).
     const prevTableNumRef = useRef(null);
+    const prevTournamentRef = useRef(null);
     useEffect(() => {
         if (!fullscreenTable) {
             setShowTournamentClock(false);
             setLockedTournamentId(null);
             prevTableNumRef.current = null;
+            prevTournamentRef.current = null;
             // Full reset when closing fullscreen
             setCallFloorStatus(null);
             setCallFloorId(null);
@@ -557,7 +568,8 @@ export default function TableTabletsPage() {
             }
             // Only reset interactive state when SWITCHING tables (not during data refresh)
             const currentNum = fullscreenTable.table_number || fullscreenTable.number;
-            if (prevTableNumRef.current !== null && prevTableNumRef.current !== currentNum) {
+            if (prevTableNumRef.current !== null && (prevTableNumRef.current !== currentNum
+                || prevTournamentRef.current !== fullscreenTable.tournament_id)) {
                 setCallFloorStatus(null);
                 setCallFloorId(null);
                 if (shotClockRef.current) { clearInterval(shotClockRef.current); shotClockRef.current = null; }
@@ -569,6 +581,7 @@ export default function TableTabletsPage() {
                 setChipCountInput(null);
             }
             prevTableNumRef.current = currentNum;
+            prevTournamentRef.current = fullscreenTable.tournament_id;
         }
     }, [fullscreenTable, lockedTournamentId]);
 
@@ -624,13 +637,19 @@ export default function TableTabletsPage() {
 
     // Lock a table
     const lockToTable = (tableNumber) => {
-        setLockedTable(tableNumber);
-        localStorage.setItem('tablet_locked_table', JSON.stringify({ table_number: tableNumber, venue_id: venueId }));
+        const lock = { table_number: tableNumber, venue_id: venueId, id: fullscreenTable?.id };
+        try {
+            localStorage.setItem('tablet_locked_table', JSON.stringify(lock));
+            setTableLock(lock);
+        } catch {
+            setToast({ type: 'error', text: 'Could Not Lock Tablet' });
+        }
     };
 
     // Unlock with PIN
     const handleUnlockAttempt = async () => {
         if (!pinValue || pinValue.length !== 4) { setPinError('Enter Your 4-Digit PIN'); return; }
+        const attempt = ++unlockRead.current;
         setPinLoading(true);
         setPinError('');
         try {
@@ -639,16 +658,22 @@ export default function TableTabletsPage() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ pin_code: pinValue, venue_id: venueId }) });
             const json = await parseApiResponse(res);
-            if (json.success && json.data?.staff) {
+            if (attempt !== unlockRead.current) return;
+            if (json.success && apiData(json).valid === true && String(apiData(json).staff?.venue_id) === String(venueId)) {
                 const role = apiData(json).staff.role;
                 if (role === 'owner' || role === 'manager' || role === 'admin') {
-                    // Unlock!
+                    try {
+                        localStorage.removeItem('tablet_locked_table');
+                    } catch {
+                        setPinError('Could Not Unlock Tablet');
+                        setPinLoading(false);
+                        return;
+                    }
                     playSuccess();
-                    setLockedTable(null);
+                    setTableLock(null);
                     setFullscreenTable(null);
                     setShowPinModal(false);
                     setPinValue('');
-                    localStorage.removeItem('tablet_locked_table');
                 } else {
                     setPinError('Owner, Manager, Or Admin PIN Required');
                 }
@@ -656,6 +681,7 @@ export default function TableTabletsPage() {
                 setPinError(apiError(json, 'Invalid PIN'));
             }
         } catch {
+            if (attempt !== unlockRead.current) return;
             setPinError('Network Error - Try Again');
         }
         setPinLoading(false);
@@ -663,6 +689,7 @@ export default function TableTabletsPage() {
 
     const fetchAll = useCallback(async (signal) => {
         if (!venueId) return;
+        const readId = ++tableRead.current;
         const validSignal = signal instanceof AbortSignal ? signal : undefined;
         const headers = { };
         const reqOpts = validSignal ? { headers, signal: validSignal } : { headers };
@@ -670,9 +697,10 @@ export default function TableTabletsPage() {
         // Fetch tables - API already joins commander_games + commander_table_seats
         try {
             const json = await commanderFetchJSON(`/api/commander/tables?venue_id=${venueId}`, reqOpts);
-            if (validSignal?.aborted) return;
-            if (json.success) {
+            if (validSignal?.aborted || tableRead.current !== readId) return;
+            if (json?.success && (Array.isArray(json.data) || Array.isArray(apiData(json).tables))) {
                 const payload = apiData(json);
+                let snapshotAt = Date.now();
                 let tablesArr = Array.isArray(json.data) ? json.data : asArray(payload.tables);
 
                 // For active tables, fetch sessions to get time_remaining for countdown clocks
@@ -689,13 +717,14 @@ export default function TableTabletsPage() {
                     const cashTableNums = cashTbls.map(t => t.table_number || t.number);
                     if (cashTableNums.length > 0) {
                         try {
-                            const batchRes = await commanderFetch(`/api/commander/dealer/sessions-batch?tables=${cashTableNums.join(',')}&venue_id=${venueId}`, reqOpts);
+                            const batchRes = await commanderFetch(`/api/commander/dealer/sessions-batch?tables=${cashTableNums.join(',')}&venue_id=${venueId}&include_untimed=1`, reqOpts);
                             if (!batchRes.ok) throw new Error(`Request Failed (${batchRes.status})`);
                             const batchJson = await readJson(batchRes);
-                            if (validSignal?.aborted) return;
+                            if (validSignal?.aborted || tableRead.current !== readId) return;
                             if (batchJson?.success) {
+                                snapshotAt = Date.now();
                                 Object.entries(apiData(batchJson)).forEach(([tNum, sessions]) => {
-                                    if (Array.isArray(sessions) && sessions.length > 0) sessionsByTable[parseInt(tNum)] = sessions;
+                                    if (Array.isArray(sessions)) sessionsByTable[parseInt(tNum)] = sessions;
                                 });
                             }
                         } catch (e) {
@@ -718,11 +747,12 @@ export default function TableTabletsPage() {
                             );
                             if (!fRes.ok) throw new Error(`Request Failed (${fRes.status})`);
                             const fJson = await readJson(fRes);
-                            if (validSignal?.aborted) return;
+                            if (validSignal?.aborted || tableRead.current !== readId) return;
                             const fPayload = apiData(fJson);
                             if (fJson?.success && Array.isArray(fPayload.tables)) {
                                 fPayload.tables.forEach(ft => {
-                                    tournamentEntriesByTable[ft.table_number] = {
+                                    if (!Array.isArray(ft?.players)) return;
+                                    tournamentEntriesByTable[`${tid}:${ft.table_number}`] = {
                                         tournament_id: tid,
                                         tournament: fPayload.tournament,
                                         stats: fPayload.stats,
@@ -734,15 +764,15 @@ export default function TableTabletsPage() {
                             console.warn("[table-tablets.js]", e);
                         }
                     }));
-                    if (validSignal?.aborted) return;
+                    if (validSignal?.aborted || tableRead.current !== readId) return;
 
                     // Merge session data for cash tables
                     tablesArr = tablesArr.map(t => {
                         const tNum = t.table_number || t.number;
 
                         // Tournament table - merge entry data (preserving verification status & chip counts)
-                        if (isTournamentTable(t) && tournamentEntriesByTable[tNum]) {
-                            const tData = tournamentEntriesByTable[tNum];
+                        if (isTournamentTable(t) && tournamentEntriesByTable[`${t.tournament_id}:${tNum}`]) {
+                            const tData = tournamentEntriesByTable[`${t.tournament_id}:${tNum}`];
                             return {
                                 ...t,
                                 _tournamentData: tData.tournament,
@@ -776,11 +806,15 @@ export default function TableTabletsPage() {
                             };
                         }
 
-                        // Cash table - merge session data
+                        // A missing roster is not an empty table. Keep the floor tools
+                        // available, but don't offer made-up seats for scans or moves.
                         const tableSessions = sessionsByTable[tNum];
-                        if (!tableSessions || tableSessions.length === 0) return t;
+                        if (!tableSessions) return t.status === 'in_use'
+                            ? { ...t, seats: [], _seatsUnavailable: true }
+                            : t;
                         return {
                             ...t,
+                            seated_count: tableSessions.length,
                             seats: tableSessions.map(s => ({
                                 seat_number: s.seat_number,
                                 player_name: s.player_name,
@@ -797,27 +831,29 @@ export default function TableTabletsPage() {
                                 session_status: s.session_status || 'active',
                                 missed_blinds: s.missed_blinds || 0,
                                 session_id: s.session_id,
+                                is_untimed_seat: Boolean(s.is_untimed_seat),
                                 member_number: s.member_number,
                                 status: 'occupied' }))
                         };
                     });
                 }
 
+                // Publish the seat snapshot and its time base together, only for the winning read.
+                lastFetchAt.current = snapshotAt;
                 setTables(tablesArr);
                 setLoadError(null);
                 markLoaded();
-            } else if (json && json.success === false) {
+            } else {
                 // After the first load a failed refresh keeps the last tables on screen.
-                if (!keepLastGood()) setLoadError(json.error?.message || (typeof json.error === 'string' ? json.error : null) || 'Could Not Load Table Tablets');
+                if (!keepLastGood()) setLoadError(apiError(json, 'Could Not Load Table Tablets'));
             }
         } catch (err) {
-            if (err?.name === 'AbortError') return;
+            if (validSignal?.aborted || tableRead.current !== readId) return;
             console.warn('Failed to fetch tables:', err);
             if (!keepLastGood()) setLoadError(err?.message || 'Could Not Load Table Tablets');
         }
 
-        if (validSignal?.aborted) return;
-        lastFetchAt.current = Date.now();
+        if (validSignal?.aborted || tableRead.current !== readId) return;
         setLoading(false);
 
         // Fetch active dealer rotations - maps table_number to dealer_name
@@ -825,7 +861,7 @@ export default function TableTabletsPage() {
             const rotRes = await commanderFetch(`/api/commander/dealers/rotations?venue_id=${venueId}`, reqOpts);
             if (!rotRes.ok) throw new Error(`Request Failed (${rotRes.status})`);
             const rotData = await readJson(rotRes);
-            if (validSignal?.aborted) return;
+            if (validSignal?.aborted || tableRead.current !== readId) return;
             if (rotData?.success) {
                 const rotPayload = apiData(rotData);
                 const rots = asArray(rotPayload.rotations).length > 0 ? asArray(rotPayload.rotations) : asArray(rotData.data);
@@ -962,7 +998,7 @@ export default function TableTabletsPage() {
                     action: 'fleet_power_mode',
                     venue_id: venueId,
                     mode,
-                    ...(idleTableNumbers ? { table_numbers: idleTableNumbers } : {}),
+                    ...(idleTableNumbers ? { table_numbers: idleTableNumbers, idle_only: true } : {}),
                 }),
             });
             const json = await parseApiResponse(res);
@@ -970,7 +1006,11 @@ export default function TableTabletsPage() {
                 finishFloorOperation(venueId, opName);
                 const d = apiData(json);
                 const count = Number(d.count);
-                const countSuffix = Number.isFinite(count) && count > 0 ? ` (${count} Tablet${count === 1 ? '' : 's'})` : '';
+                if (mode === 'dim' && count === 0) {
+                    setToast({ type: 'info', text: 'No Idle Tables To Dim' });
+                    return;
+                }
+                const countSuffix = Number.isFinite(count) && count > 0 ? ` (${count} Table${count === 1 ? '' : 's'})` : '';
                 setToast({
                     type: 'success',
                     text: mode === 'dim'
@@ -1107,13 +1147,14 @@ export default function TableTabletsPage() {
         try {
             const res = await commanderFetch('/api/commander/dealer/device-token', {
                 method: 'DELETE',
-                headers: { 'X-Idempotency-Key': opKey },
+                headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': opKey },
+                body: JSON.stringify({ unpair_all: true, venue_id: venueId }),
             });
             const json = await parseApiResponse(res);
-            if (res.ok && json.success) {
+            if (res.ok && json?.success && apiData(json).unpaired === true) {
                 finishFloorOperation(venueId, 'unpair-all-tablets');
                 writeRecovery.clear();
-                setToast({ type: 'success', text: 'All Tablets Unpaired' });
+                setToast({ type: 'success', text: 'All Devices Unpaired' });
                 await fetchDisplayStatus();
             } else {
                 setToast({ type: 'error', text: apiError(json, 'Could Not Unpair Tablets') });
@@ -1136,10 +1177,10 @@ export default function TableTabletsPage() {
             const res = await commanderFetch('/api/commander/dealer/device-token', {
                 method: 'DELETE',
                 headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': opKey },
-                body: JSON.stringify({ device_id: deviceId, table_number: tableNumber }),
+                body: JSON.stringify({ device_id: deviceId, table_number: tableNumber, venue_id: venueId }),
             });
             const json = await parseApiResponse(res);
-            if (res.ok && json.success) {
+            if (res.ok && json?.success && apiData(json).revoked === true && apiData(json).scope === 'device') {
                 finishFloorOperation(venueId, `revoke-device-${tableNumber}`);
                 writeRecovery.clear();
                 setToast({
@@ -1170,10 +1211,10 @@ export default function TableTabletsPage() {
             const res = await commanderFetch('/api/commander/dealer/device-token', {
                 method: 'DELETE',
                 headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': opKey },
-                body: JSON.stringify({ table_number: tableNumber }),
+                body: JSON.stringify({ table_number: tableNumber, venue_id: venueId }),
             });
             const json = await parseApiResponse(res);
-            if (res.ok && json.success) {
+            if (res.ok && json?.success && apiData(json).revoked === true && apiData(json).scope === 'table' && Number(apiData(json).table_number) === Number(tableNumber)) {
                 finishFloorOperation(venueId, `revoke-table-${tableNumber}`);
                 writeRecovery.clear();
                 setToast({ type: 'success', text: `Table ${tableNumber} Tablets Revoked` });
@@ -1201,13 +1242,13 @@ export default function TableTabletsPage() {
             const res = await commanderFetch('/api/commander/dealer/device-token', {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': opKey },
-                body: JSON.stringify({ action: 'ping', table_number: tableNumber, device_id: deviceId || undefined }),
+                body: JSON.stringify({ action: 'ping', table_number: tableNumber, device_id: deviceId || undefined, venue_id: venueId }),
             });
             const json = await parseApiResponse(res);
-            if (res.ok && json.success) {
+            if (res.ok && json?.success && apiData(json).action === 'ping' && Number(apiData(json).table_number) === Number(tableNumber) && apiData(json).ping_requested_at) {
                 finishFloorOperation(venueId, `ping-table-${tableNumber}`);
                 writeRecovery.clear();
-                const pingAt = apiData(json).ping_requested_at || new Date().toISOString();
+                const pingAt = apiData(json).ping_requested_at;
                 setPingTimestamps((prev) => ({ ...prev, [tableNumber]: pingAt }));
                 setToast({ type: 'success', text: `Ping Sent To Table ${tableNumber}` });
             } else {
@@ -1236,10 +1277,10 @@ export default function TableTabletsPage() {
             const res = await commanderFetch('/api/commander/dealer/device-token', {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': opKey },
-                body: JSON.stringify({ action: 'reassign', device_id, from_table, to_table }),
+                body: JSON.stringify({ action: 'reassign', device_id, from_table, to_table, venue_id: venueId }),
             });
             const json = await parseApiResponse(res);
-            if (res.ok && json.success) {
+            if (res.ok && json?.success && apiData(json).action === 'reassign' && Number(apiData(json).to_table) === Number(to_table) && String(apiData(json).venue_id) === String(venueId)) {
                 finishFloorOperation(venueId, `reassign-${from_table}-${to_table}`);
                 writeRecovery.clear();
                 const d = apiData(json);
@@ -1552,17 +1593,18 @@ export default function TableTabletsPage() {
     // invalidated on every tick.
     const getTableGame = useCallback((table) => {
         const games = Array.isArray(table.commander_games) ? table.commander_games : [];
-        return games.find(g => g.status !== 'closed') || games[0] || null;
+        return games.find(g => g && g.status !== 'closed') || null;
     }, []);
 
     const getSeatedCount = useCallback((table) => {
-        if (isTournamentTable(table)) {
-            return Array.isArray(table.seats) ? table.seats.length : 0;
-        }
-        const game = getTableGame(table);
-        if (game && game.current_players) return game.current_players;
-        if (table.seats && table.seats.length > 0) return table.seats.length;
-        return 0;
+        if (table._seatsUnavailable) return '?';
+        const actuallySeated = asArray(table.seats).length;
+        const isTourn = isTournamentTable(table);
+        // A headcount cannot locate a player. Use it only for the summary when
+        // a seat list is unavailable, never for an interactive seat.
+        const gamePlayers = table.seated_count ?? getTableGame(table)?.current_players ?? 0;
+        if (!isTourn && gamePlayers > actuallySeated) return gamePlayers;
+        return actuallySeated;
     }, [getTableGame]);
 
     // 2026-08-19: these four derived lists previously ran three .filter() passes
@@ -2412,40 +2454,13 @@ const headers = { 'Content-Type': 'application/json' };
         const tNum = table.table_number || table.number;
         const maxSeats = table.max_seats || 9;
         const game = getTableGame(table);
-        const seatedCount = getSeatedCount(table);
-        const seatData = table.seats || [];
-        const hasTimed = seatData.some(s => s.time_remaining !== undefined && s.time_remaining !== null);
+        const seatData = asArray(table.seats);
         const { dealerPos, seatPositions } = computeSeatPositions(maxSeats);
-
-        // Build seat array - merge session data, table_seats data, then fill with anonymous badges
-        const seatArr = Array.from({ length: maxSeats }, (_, i) => {
-            const seatNum = i + 1;
-            // Priority 1: session data (from dealer sessions API - has time_remaining)
-            const session = seatData.find(s => s.seat_number === seatNum);
-            if (session) return { number: seatNum, taken: session };
-            // Priority 2: table_seats data (from tables API - has player_name)
-            const tableSeat = (table.seats || []).find(s => s.seat_number === seatNum && s.status === 'occupied');
-            if (tableSeat) return { number: seatNum, taken: { ...tableSeat } };
-            return { number: seatNum, taken: null };
-        });
-
-        // If cash game has current_players but few/no seat records, fill with anonymous players.
-        // Never inject fake P1/P2 placeholders on tournament tables from stale commander_games rows.
         const isTourn = isTournamentTable(table);
-        const gamePlayers = game?.current_players || 0;
-        const actuallySeated = seatArr.filter(s => s.taken).length;
-        if (!isTourn && gamePlayers > actuallySeated) {
-            let toFill = gamePlayers - actuallySeated;
-            let pNum = 1;
-            for (let i = 0; i < seatArr.length && toFill > 0; i++) {
-                if (!seatArr[i].taken) {
-                    seatArr[i].taken = { player_name: `P${pNum}`, seat_number: seatArr[i].number, _anonymous: true };
-                    pNum++;
-                    toFill--;
-                }
-            }
-        }
-        const occupiedCount = seatArr.filter(s => s.taken).length;
+        const seatArr = Array.from({ length: maxSeats }, (_, i) => ({
+            number: i + 1,
+            taken: seatData.find(s => Number(s?.seat_number) === i + 1) || null,
+        }));
 
         // Seat badges scale with the seat box. Fullscreen reaches full size at
         // 1100px. The two-column grid gives each table ~590px on a 1280px
@@ -2480,7 +2495,13 @@ const headers = { 'Content-Type': 'application/json' };
                         {!isTourn && <div style={{ fontSize: sp(isFullscreen ? 20 : 16, 10), color: 'rgba(255,255,255,0.7)', marginTop: 2, fontWeight: 700 }}>
                             {formatStakes(game?.stakes || table.stakes)}
                         </div>}
-                        {isFullscreen && !lockedTable && seatArr.some(s => !s.taken) && (
+                        {table._seatsUnavailable && (
+                            <div role="status">
+                                <p>Could Not Load Table Tablets</p>
+                                {isFullscreen && <SatinButton variant="secondary" size="md" onClick={() => fetchAll()}>Retry</SatinButton>}
+                            </div>
+                        )}
+                        {!table._seatsUnavailable && isFullscreen && !lockedTable && seatArr.some(s => !s.taken) && (
                             <SatinButton variant="primary" size="lg" onClick={() => openSeatScanner(tNum, seatArr.find(s => !s.taken).number)}>
                                 Open Camera
                             </SatinButton>
@@ -2537,7 +2558,7 @@ const headers = { 'Content-Type': 'application/json' };
                     })()}
 
                     {/* Seat badges - matching tables.js avatar style */}
-                    {seatArr.slice(0, seatPositions.length).map((seat, idx) => {
+                    {!table._seatsUnavailable && seatArr.slice(0, seatPositions.length).map((seat, idx) => {
                         const pos = seatPositions[idx];
                         const isOccupied = !!seat.taken;
                         const isPendingVerify = isOccupied && isTourn && isTournamentSeatPendingVerification(seat.taken);
@@ -2857,6 +2878,18 @@ const headers = { 'Content-Type': 'application/json' };
     return (
         <CommanderLayout title="Table Tablets | Commander" backHref="/commander/dashboard?card=floor">
             <SEOHead title="Commander - Table Tablets" description="Dealer tablet view for all tables." noindex={true} />
+            {lockedTable ? (
+                <div data-dark-surface="true" style={{ position: 'fixed', inset: 0, zIndex: 9998, display: 'grid', placeItems: 'center', background: '#061321', color: '#F2F7FF' }}>
+                    {!fullscreenTable && (
+                        <div>
+                            {loading ? <p role="status">Loading Tables</p> : (
+                                <LoadError message={loadError || 'Table Is Unavailable In This Room'} onRetry={() => fetchAll()} />
+                            )}
+                            <SatinButton variant="secondary" size="lg" onClick={() => { setPinValue(''); setPinError(''); setShowPinModal(true); }}>Unlock</SatinButton>
+                        </div>
+                    )}
+                </div>
+            ) : (
             <div style={{ minHeight: '100vh', background: '#061321', color: '#F2F7FF', fontFamily: 'var(--sd-type, system-ui, -apple-system, sans-serif)' }}>
                 <div style={{ maxWidth: 1200, margin: '0 auto', padding: '16px' }}>
 
@@ -3234,6 +3267,7 @@ const headers = { 'Content-Type': 'application/json' };
                     )}
                 </div>
             </div>
+            )}
 
             <InlineStyle css={`
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
@@ -3245,6 +3279,7 @@ const headers = { 'Content-Type': 'application/json' };
             {/* ── FULLSCREEN TABLE POPUP (lazy-loaded via TabletFleetPanels) ── */}
             {fullscreenTable && (
                 <FullscreenTableChrome
+                    key={JSON.stringify([venueId, fullscreenTable.id, fullscreenTable.table_number, fullscreenTable.tournament_id])}
                     roomStyle={tabletRoomStyle(background.current)}
                     fullscreenTable={fullscreenTable}
                     lockedTable={lockedTable}
@@ -3411,7 +3446,7 @@ const headers = { 'Content-Type': 'application/json' };
                 />
             )}
 
-      <FloorQuickJumpBar tables={tables} />
+      {!lockedTable && <FloorQuickJumpBar tables={tables} />}
       <ConfirmDialog />
     </CommanderLayout>
     );
