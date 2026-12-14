@@ -15,17 +15,22 @@ import { commanderFetch } from './commanderFetch';
 import { apiData, asArray } from './apiShape';
 import { clockLayoutFeeds } from './clockLayout';
 import { filterEligibleSponsorSlides } from './tvSlides';
+import { weightedSponsorOrder } from './sponsorSchedule';
 
 export const CLOCK_EXTRAS_POLL_MS = 20000;
 export const CLOCK_SLIDES_POLL_MS = 120000;
 export const CLOCK_ANNOUNCEMENTS_POLL_MS = 30000;
 
-/** Sponsor rows for the tile from the room's slides. Pure. */
+/**
+ * Sponsor rows for the tile from the room's slides, in rotation order: only
+ * sponsors inside their dates and time windows, each repeated by its share of
+ * the rotation (Phase 5 weight) and spread evenly. Pure.
+ */
 export function clockSponsorsFromSlides(slides, { onBreak = false, now = new Date() } = {}) {
-  return filterEligibleSponsorSlides(asArray(slides).filter(slide => slide && (slide.category === 'sponsor' || slide.sponsor_name)),
+  return weightedSponsorOrder(filterEligibleSponsorSlides(asArray(slides).filter(slide => slide && (slide.category === 'sponsor' || slide.sponsor_name)),
     { now, isTournamentBreak: onBreak, isIdle: false })
-    .map(slide => ({ id: slide.id, name: slide.sponsor_name || slide.title || '', image: slide.image_url || null, seconds: slide.duration_seconds }))
-    .filter(sponsor => sponsor.name || sponsor.image);
+    .map(slide => ({ id: slide.id, name: slide.sponsor_name || slide.title || '', image: slide.image_url || null, seconds: slide.duration_seconds, weight: slide.weight }))
+    .filter(sponsor => sponsor.name || sponsor.image));
 }
 
 /** Slide id to image address, for the Custom Image tile. Pure. */
