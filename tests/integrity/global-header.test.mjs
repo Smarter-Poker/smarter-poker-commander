@@ -166,6 +166,7 @@ test('display and TV routes never render the global header while non-display pla
   }
 
   assert.equal(shouldShow('/commander/kiosk'), false, 'the approved kiosk owns its venue header');
+  assert.equal(shouldShow('/commander/desk-display'), false, 'the counter iPad is a device-output route with no staff header');
   // Non-display player self-service / phone screens keep the branding-only header.
   for (const route of [
     '/commander/check-in/[code]',

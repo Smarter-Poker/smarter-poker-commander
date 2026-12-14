@@ -477,6 +477,7 @@ describe('Wave J.4 — Repo-Wide API Security, Rate-Limit, Cache-Control & Dead-
   const EXPLICIT_PUBLIC_ROUTE_ALLOWLIST = new Set([
     'pages/api/admin/pin-logout.js',
     'pages/api/ai/wait-time/[venueId].js',
+    'pages/api/desk-display/device.js',
     'pages/api/desktop-release.js',
     'pages/api/download.js',
     'pages/api/games/live.js',

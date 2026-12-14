@@ -87,6 +87,9 @@ import {
 } from '../../../lib/commander/memberCardPrint';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
+import DeskDisplayPairControl from './DeskDisplayPairControl';
+import useDeskDisplayLink from '../../../lib/commander/useDeskDisplayLink';
+import { makeDeskSessionNonce, counterSignatureToWaiverPayload } from '../../../lib/commander/deskDisplayMirror';
 
 const SCANNER_BAUD_PREF_KEY = 'commander_id_scanner_baud';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -361,7 +364,7 @@ export default function AddMemberModal({
   initialOpenScanner = false,
 }) {
   const router = useRouter();
-  const { logoUrl: venueReceiptLogo } = useClubBranding();
+  const { logoUrl: venueReceiptLogo, clubName: venueClubName } = useClubBranding();
   const [step, setStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -2326,6 +2329,112 @@ export default function AddMemberModal({
     }
   }, [enrollmentComplete?.digitalPassUrl]);
 
+  // ── Counter Screen (customer-facing iPad paired to this desk) ──────────
+  // Mirrors only the player's own name, contact, plan, waiver and finished
+  // card to the paired iPad; the signature and selfie come back into the
+  // same waiver/photo state the desk pad and camera use. With no iPad paired
+  // nothing here changes Add Member.
+  const [deskSessionNonce, setDeskSessionNonce] = useState(null);
+  const [deskSelfieRequested, setDeskSelfieRequested] = useState(false);
+  const [deskFeedback, setDeskFeedback] = useState({});
+  const deskWaiverVersionRef = useRef('v1');
+  deskWaiverVersionRef.current = idSecurity.waiver_version || 'v1';
+  useEffect(() => {
+    if (!isOpen) return;
+    setDeskSessionNonce(makeDeskSessionNonce());
+    setDeskSelfieRequested(false);
+    setDeskFeedback({});
+  }, [isOpen]);
+  useEffect(() => {
+    setDeskFeedback((prev) => (prev.detailsConfirmed ? { ...prev, detailsConfirmed: false } : prev));
+  }, [form.first_name, form.last_name, form.email, form.phone]);
+  const handleDeskResponse = useCallback((r) => {
+    if (r.type === 'details_confirmed') {
+      setDeskFeedback((prev) => ({ ...prev, detailsConfirmed: true, flagged: null }));
+    } else if (r.type === 'details_flagged') {
+      setDeskFeedback((prev) => ({ ...prev, detailsConfirmed: false, flagged: { fields: r.flagged_fields, note: r.correction_note } }));
+    } else if (r.type === 'waiver_signed') {
+      const sig = counterSignatureToWaiverPayload(r, deskWaiverVersionRef.current);
+      if (!sig || !isValidIdImagePayload(sig)) return;
+      // The counter signature is the member's signature: it replaces the desk pad's.
+      const canvas = waiverCanvasRef.current;
+      if (canvas) {
+        try { canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height); } catch { /* ignore */ }
+      }
+      waiverCanvasDirtyRef.current = false;
+      waiverDrawingRef.current = false;
+      waiverStrokeLengthRef.current = 0;
+      pendingWaiverSigRef.current = sig;
+      setWaiverHasInk(false);
+      setWaiverAccepted(true);
+      setWaiverCapturedInMemory(true);
+      setError('');
+      setDeskFeedback((prev) => ({ ...prev, waiverSigned: true }));
+    } else if (r.type === 'selfie_captured') {
+      setPortraitQuality(null);
+      setForm((prev) => ({ ...prev, photo_url: r.selfie_photo }));
+      setDeskSelfieRequested(false);
+      setDeskFeedback((prev) => ({ ...prev, selfieReceived: true }));
+    } else if (r.type === 'selfie_skipped') {
+      setDeskSelfieRequested(false);
+    }
+  }, []);
+  const deskVenueId = useMemo(() => Number(venueId || getStaffData()?.venue_id) || null, [venueId]);
+  const deskLink = useDeskDisplayLink({
+    enabled: isOpen,
+    venueId: deskVenueId,
+    sessionNonce: deskSessionNonce,
+    onResponse: handleDeskResponse,
+  });
+  const deskWaiverText = idSecurity.waiver_text.trim() || houseRules.trim() || DEFAULT_WAIVER_SUMMARY;
+  const deskSnapshot = useMemo(() => {
+    const base = {
+      venue_name: venueClubName || '',
+      club_logo_url: venueReceiptLogo || null,
+      session_nonce: deskSessionNonce,
+    };
+    if (enrollmentComplete) {
+      return {
+        ...base,
+        mode: 'complete',
+        first_name: enrollmentComplete.member?.first_name || '',
+        last_name: enrollmentComplete.member?.last_name || '',
+        plan_name: enrollmentComplete.planName || '',
+        member_number: enrollmentComplete.member?.member_number || null,
+        digital_pass_url: enrollmentComplete.digitalPassUrl || null,
+      };
+    }
+    if (step === 1 && !deskSelfieRequested) return { ...base, mode: 'idle' };
+    let mode = 'review';
+    if (deskSelfieRequested) mode = 'selfie';
+    else if (step === 2) mode = 'details';
+    else if (step === 3 && requireWaiver) mode = 'waiver';
+    return {
+      ...base,
+      mode,
+      first_name: form.first_name,
+      last_name: form.last_name,
+      email: form.email,
+      phone: form.phone,
+      plan_name: selectedPlan?.label || '',
+      plan_price: selectedPlan ? selectedPlan.price : null,
+      total_due: selectedPlan ? selectedPlan.price : null,
+      require_waiver: requireWaiver,
+      waiver_version: idSecurity.waiver_version || 'v1',
+      waiver_text: deskWaiverText,
+      waiver_signed: Boolean(waiverCapturedInMemory || waiverHasInk),
+      selfie_photo_saved: Boolean(form.photo_url),
+    };
+  }, [
+    venueClubName, venueReceiptLogo, deskSessionNonce, enrollmentComplete, step, deskSelfieRequested,
+    form.first_name, form.last_name, form.email, form.phone, form.photo_url, selectedPlan, requireWaiver,
+    idSecurity.waiver_version, deskWaiverText, waiverCapturedInMemory, waiverHasInk,
+  ]);
+  const deskPublish = deskLink.publish;
+  useEffect(() => {
+    if (isOpen && deskLink.paired) deskPublish(deskSnapshot);
+  }, [isOpen, deskLink.paired, deskPublish, deskSnapshot]);
+
   const nextDisabled = (step === 1 && !step1Ready)
     || (step === 2 && !step2Ready)
     || (step === 3 && !step3Ready);
@@ -2374,6 +2483,15 @@ export default function AddMemberModal({
             <X className="w-5 h-5 text-[#BDD0E2]" />
           </SatinButton>
         </div>
+
+        <DeskDisplayPairControl
+          link={deskLink}
+          feedback={{ ...deskFeedback, waiverSigned: Boolean(deskFeedback.waiverSigned && waiverCapturedInMemory) }}
+          canRequestSelfie={!enrollmentComplete}
+          selfieRequested={deskSelfieRequested}
+          onRequestSelfie={() => setDeskSelfieRequested(true)}
+          onCancelSelfie={() => setDeskSelfieRequested(false)}
+        />
 
         {/* Enrollment Complete Confirmation View */}
         {enrollmentComplete ? (
