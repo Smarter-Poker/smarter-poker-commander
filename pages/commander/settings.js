@@ -13,6 +13,7 @@ import { getEffectivePermissions } from '@smarter-poker/commander-shared/lib/com
 import { hasFeature } from '../../src/lib/commander/tierConfig';
 import { SUBSCRIPTION_UPDATED_EVENT } from '../../src/lib/commander/routeGate';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace from '../../src/components/commander/shared/CobaltWorkspace';
 const PageHelp = dynamic(
   () => import('../../src/components/commander/shared/PageHelp'),
   { ssr: false }
@@ -1111,23 +1112,27 @@ export default function CommanderSettingsPage() {
   if (!staff || loading || (!settingsLoaded && !loadError)) {
     return (
       <CommanderLayout title={`Settings | ${venue?.name || 'Commander'}`} backHref="/commander/dashboard?card=reports">
+      <CobaltWorkspace section="reports">
         <div className="cmd-page flex items-center justify-center">
           <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
-      </CommanderLayout>
+      </CobaltWorkspace>
+    </CommanderLayout>
     );
   }
 
   if (loadError && !settingsLoaded) {
     return (
       <CommanderLayout title={`Settings | ${venue?.name || 'Commander'}`} backHref="/commander/dashboard?card=reports">
+      <CobaltWorkspace section="reports">
         <SEOHead title="Commander - Settings" description="Club Commander Poker Room Management Tool." noindex={true} />
         <div className="cmd-page">
           <main className={s.shell}>
             <LoadError message={loadError} onRetry={() => { setLoadError(''); fetchSettings(); }} />
           </main>
         </div>
-      </CommanderLayout>
+      </CobaltWorkspace>
+    </CommanderLayout>
     );
   }
 
@@ -1142,6 +1147,7 @@ export default function CommanderSettingsPage() {
 
   return (
     <CommanderLayout title={`Settings | ${venue?.name || 'Commander'}`} backHref="/commander/dashboard?card=reports">
+      <CobaltWorkspace section="reports">
       <PageHelp
         title="Settings"
         summary="How This Room Runs. Set Branding For TV Displays, Business Hours And Time Zone, Waitlist And Call Rules, Time Billing Rates And Display Colors. Changes Save For The Whole Room And Reach Every Device Within A Few Seconds."
@@ -1210,20 +1216,20 @@ export default function CommanderSettingsPage() {
 <nav aria-label="Settings Sections" className={s.rail}>
   <div role="tablist" aria-label="Settings Sections" className={s.tabs} onKeyDown={onTabListKeyDown}>
     {visibleTabs.map((tab) => (
-      <button
+      <SatinButton
         key={tab.id}
-        type="button"
+        variant={currentTab.id === tab.id ? 'primary' : 'secondary'}
         role="tab"
         id={`settings-tab-${tab.id}`}
         aria-selected={currentTab.id === tab.id}
         aria-controls={`settings-panel-${tab.id}`}
         tabIndex={currentTab.id === tab.id ? 0 : -1}
         onClick={() => selectTab(tab.id)}
-        className={`cmd-btn-secondary ${s.tab}`}
+        className={s.tab}
       >
         <span>{tab.label}</span>
         {dirtyTabs.has(tab.id) && <span className={s.dirtyDot} role="img" aria-label="Unsaved Changes" />}
-      </button>
+      </SatinButton>
     ))}
   </div>
   <p className={s.saveModel}>
@@ -2453,6 +2459,7 @@ export default function CommanderSettingsPage() {
           />
         )}
       </>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

@@ -22,6 +22,8 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import { getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import PageBar from '../../../src/components/commander/shared/PageBar';
+import CobaltWorkspace, { CobaltMetrics, CobaltToolLink } from '../../../src/components/commander/shared/CobaltWorkspace';
+import cobaltStyles from '../../../src/components/commander/displays/CobaltDisplayControls.module.css';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { clockScreenStatus } from '../../../src/lib/commander/clockScreenStatus';
 import { buildScreenUrl } from '../../../src/hooks/useDisplayHeartbeat';
@@ -1338,7 +1340,7 @@ export default function DisplayManagement() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
+      <CobaltWorkspace section="displays" navigation={!clockOnly} className={cobaltStyles.workspace}>
 
         <PageBar
           title={clockOnly ? "Tournament Clocks" : "Display Management"}
@@ -1349,19 +1351,20 @@ export default function DisplayManagement() {
           {!clockOnly && venueId && <AutomationPauseBanner venueId={venueId} staff={staff} onNotify={setToast} />}
         </PageBar>
 
-        {!clockOnly && <nav aria-label="TV Display Sections" className="mx-4 mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          {[
-            ['Connected Devices', '#display-devices', 'Pair TVs And Set Playlists'],
-            ['Room Screens', '#display-boards', 'Waitlist, Announcements And More'],
-            ['Tournament Clocks', '#display-clocks', 'Find A Clock By Event'],
-            ['Combined Screens', '#display-combined', 'Show Multiple Boards Together'],
-          ].map(([label, href, description]) => (
-            <a key={href} href={href} className="rounded-xl border border-[#445E77] bg-[#0A1829] px-4 py-3 focus-visible:outline focus-visible:outline-[#1054AE]">
-              <span className="block font-bold text-[#F2F7FF]">{label}</span>
-              <span className="block text-xs text-[#BDD0E2]">{description}</span>
-            </a>
-          ))}
-        </nav>}
+        {!clockOnly && <div className={cobaltStyles.content}>
+          <CobaltMetrics items={[
+            { label: 'Paired TVs', value: loading ? 'Loading...' : tvList.length, icon: Tv },
+            { label: 'Devices Online', value: loading ? 'Loading...' : onlineCount, icon: Wifi },
+            { label: 'Devices Offline', value: loading ? 'Loading...' : offlineCount, icon: WifiOff, tone: offlineCount > 0 ? 'danger' : undefined },
+            { label: 'TV Updates Available', value: loading ? 'Loading...' : outdatedTvCount, icon: RotateCw },
+          ]} />
+          <nav aria-label="TV Display Sections" className={cobaltStyles.toolGrid}>
+            <CobaltToolLink href="#display-devices" label="Connected Devices" description="Pair TVs And Set Playlists" icon={Tv} />
+            <CobaltToolLink href="#display-boards" label="Room Screens" description="Waitlist, Announcements And More" icon={Monitor} />
+            <CobaltToolLink href="#display-clocks" label="Tournament Clocks" description="Find A Clock By Event" icon={Timer} />
+            <CobaltToolLink href="#display-combined" label="Combined Screens" description="Show Multiple Boards Together" icon={LayoutGrid} />
+          </nav>
+        </div>}
         {toast && (
           <div className="fixed top-24 right-4 left-4 sm:left-auto sm:max-w-sm z-[9999]">
             <div role={toast.type === 'success' ? 'status' : 'alert'} className={`rounded-xl px-4 py-3 text-sm font-semibold border bg-[#0A1829] shadow-2xl ${
@@ -3358,7 +3361,7 @@ export default function DisplayManagement() {
         {/* Public Website Embed Widget & Promo Links */}
         <PublicEmbedSnippetCard venueId={venueId} origin={getBaseUrl()} copied={copied} onCopy={copyUrl} />
         </>}
-      </div>
+      </CobaltWorkspace>
       {showDistanceSim && (
         <TvDistanceSimulatorModal open={true} onClose={() => setShowDistanceSim(false)} />
       )}

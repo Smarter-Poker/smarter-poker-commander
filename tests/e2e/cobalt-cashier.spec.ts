@@ -1,0 +1,139 @@
+/** Local synthetic room only. All APIs and external traffic are intercepted. */
+import { test, expect, type BrowserContext } from '@playwright/test';
+import { fakeRoom, settle, unlockIfGated, MEMBER_ID, TOURNAMENT_ID, VENUE_ID } from './staffDeviceFixtures';
+
+test.use({ serviceWorkers: 'block', video: 'off' });
+test.describe.configure({ timeout: 120_000 });
+
+const member = {
+  id: MEMBER_ID, venue_id: VENUE_ID, first_name: 'Alex', last_name: 'Rivera',
+  member_number: 'M1010', qr_code: 'MBR-1010', membership_tier: 'gold', membership_status: 'active',
+  time_balance_minutes: 120, comp_balance: 45,
+};
+const tournament = {
+  id: TOURNAMENT_ID, venue_id: VENUE_ID, name: 'Monday Open', status: 'completed',
+  scheduled_start: '2026-12-14T18:00:00Z', buyin_amount: 80, buyin_fee: 20,
+};
+const clubLabels = ['Scan Player Card', 'Add Time', 'Tournament Registration', 'Update Membership', 'Cash Game Buy In', 'Cash Out Chips', 'Tournament Cash Out'];
+const standardLabels = ['Scan Player Card', 'Tournament Registration', 'Cash Game Buy In', 'Cash Out Chips', 'Tournament Cash Out'];
+
+async function cashierRoom(context: BrowserContext, baseURL: string | undefined, mode: { type: string }) {
+  await fakeRoom(context, baseURL, (path) => {
+    if (path === '/settings') return {
+      venue_id: VENUE_ID, venue_type: 'texas', room_open: true, time_billing_rate: 12,
+      venue_profile: { id: VENUE_ID, name: 'Cobalt Cashier Fixture', venue_type: mode.type, timezone: 'America/Chicago' },
+    };
+    if (path === '/cashier') return [];
+    if (path === '/members/search') return [member];
+    if (path === '/members/scan' || path === `/members/${MEMBER_ID}`) return { member };
+    if (path === '/membership-plans') return { plans: [{ id: 'gold-plan', name: 'Gold', tier: 'gold', price: 25, is_active: true, duration_days: 30 }] };
+    if (path === '/cashier/chip-preorder') return { orders: [], summary: { requested_count: 0, racked_count: 0, total_value: 0 } };
+    if (path === '/tournaments') return { tournaments: [tournament], next_cursor: null };
+    if (path === `/tournaments/${TOURNAMENT_ID}`) return { tournament };
+    if (path === `/tournaments/${TOURNAMENT_ID}/entries`) return { entries: [{
+      id: 'cashier-fixture-entry', member_id: MEMBER_ID, player_name: 'Alex Rivera', status: 'eliminated', payout_amount: 400, finish_position: 1,
+    }] };
+    return undefined;
+  });
+  await context.route('**/api/health', (route) => route.fulfill({ json: { ok: true, status: 'ok', version: 'local-cobalt-fixture' } }));
+  await context.addInitScript(() => localStorage.setItem('commander_cashier_scan_mode_v1', 'profile_only'));
+}
+
+for (const width of [1440, 390]) {
+  test(`club cashier keeps exact action order, real scan and retained queue draft at ${width}px`, async ({ page, context, baseURL }, info) => {
+    await cashierRoom(context, baseURL, { type: 'club' });
+    await page.setViewportSize({ width, height: 1000 });
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto('/commander/cashier', { waitUntil: 'domcontentloaded' });
+    await settle(page);
+    await unlockIfGated(page);
+    const actions = page.locator('[data-cashier-action]');
+    await expect(actions).toHaveCount(7, { timeout: 30_000 });
+    expect(await actions.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))).toEqual(clubLabels);
+    expect(await actions.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-priority')))).toEqual(['1', '2', '3', '4', '5', '6', '7']);
+    await expect(page.locator('.cmd-sd-header')).toHaveCount(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    await page.screenshot({ path: info.outputPath(`cashier-club-${width}.png`), fullPage: true });
+
+    await page.getByRole('button', { name: 'More Cashier Tools', exact: true }).click();
+    await page.getByRole('button', { name: 'New Chip Pre-Order', exact: true }).click();
+    await page.getByPlaceholder('Player Full Name').fill('Preserved Queue Draft');
+    await page.getByLabel('Station QR Scan Default').selectOption('profile_only');
+    await page.getByRole('button', { name: 'More Cashier Tools', exact: true }).click();
+    await expect(page.getByPlaceholder('Player Full Name')).toBeHidden();
+    await page.getByRole('button', { name: 'More Cashier Tools', exact: true }).click();
+    await expect(page.getByPlaceholder('Player Full Name')).toHaveValue('Preserved Queue Draft');
+    await expect(page.getByLabel('Station QR Scan Default')).toHaveValue('profile_only');
+    await page.getByRole('button', { name: 'More Cashier Tools', exact: true }).click();
+
+    await page.getByRole('button', { name: 'Scan Player Card', exact: true }).click();
+    const search = page.getByRole('textbox', { name: 'Search By Name Or Phone' });
+    await search.fill('MBR-1010');
+    await search.press('Enter');
+    const selected = page.getByRole('region', { name: 'Selected Player Status' });
+    await expect(selected).toContainText('Alex Rivera');
+    await expect(selected).toContainText('Time:');
+    await page.getByRole('button', { name: 'Add Time', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Add Time', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Close Add Time Modal' }).click();
+    await page.getByRole('button', { name: 'Update Membership', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Update Membership', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Close Membership Modal' }).click();
+    await page.getByRole('button', { name: 'Cash Out Chips', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Cash-Out Chips', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Close Modal', exact: true }).click();
+
+    await page.getByRole('button', { name: 'Tournament Cash Out', exact: true }).click();
+    const cashout = page.locator('[data-satin-dialog="cashier-tournament-cash-out"]');
+    await expect(cashout).toBeVisible();
+    await cashout.getByLabel('Tournament', { exact: true }).selectOption(TOURNAMENT_ID);
+    await cashout.getByRole('button', { name: 'Pay', exact: true }).click();
+    await expect(cashout.getByRole('button', { name: /Confirm Pay/ })).toBeVisible();
+    await page.screenshot({ path: info.outputPath(`cashier-payout-${width}.png`), fullPage: false });
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const type of ['charity', 'casino', 'home_game']) {
+  test(`${type} cashier omits every paid club control and player hint`, async ({ page, context, baseURL }, info) => {
+    await cashierRoom(context, baseURL, { type });
+    await page.setViewportSize({ width: 390, height: 1000 });
+    await page.goto('/commander/cashier', { waitUntil: 'domcontentloaded' });
+    await settle(page);
+    await unlockIfGated(page);
+    const actions = page.locator('[data-cashier-action]');
+    await expect(page.locator('[data-cashier-mode="standard"]')).toBeVisible();
+    expect(await actions.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))).toEqual(standardLabels);
+    await page.getByRole('button', { name: 'Scan Player Card', exact: true }).click();
+    await expect(page.getByRole('button', { name: /Alex Rivera/ })).not.toContainText('Gold Member');
+    await page.getByRole('button', { name: /Alex Rivera/ }).click();
+    const selected = page.getByRole('region', { name: 'Selected Player Status' });
+    await expect(selected).toContainText('Alex Rivera');
+    await expect(selected).not.toContainText('Time:');
+    await expect(selected).not.toContainText('Gold');
+    await expect(page.getByRole('button', { name: 'Add Time', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Update Membership', exact: true })).toHaveCount(0);
+    await expect(page.getByText('Memberships', { exact: true })).toHaveCount(0);
+    await page.locator('body').click({ position: { x: 5, y: 500 } });
+    await page.keyboard.press('t');
+    await expect(page.getByRole('heading', { name: 'Add Time', exact: true })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    await page.screenshot({ path: info.outputPath(`cashier-${type}-390.png`), fullPage: true });
+  });
+}
+
+test('a canonical venue type change closes a club-only dialog and removes stale club actions', async ({ page, context, baseURL }) => {
+  const mode = { type: 'club' };
+  await cashierRoom(context, baseURL, mode);
+  await page.goto('/commander/cashier', { waitUntil: 'domcontentloaded' });
+  await settle(page);
+  await unlockIfGated(page);
+  await page.getByRole('button', { name: 'Add Time', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Add Time', exact: true })).toBeVisible();
+  mode.type = 'casino';
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(page.locator('[data-cashier-mode="standard"]')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Add Time', exact: true })).toHaveCount(0);
+  await expect(page.locator('[data-cashier-action]')).toHaveCount(5);
+});

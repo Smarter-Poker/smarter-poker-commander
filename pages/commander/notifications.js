@@ -45,6 +45,9 @@ import {
   composerMemberSelection
 } from '../../src/lib/commander/notificationSendResult';
 import PageBar from '../../src/components/commander/shared/PageBar';
+import CobaltWorkspace, { CobaltMetrics, CobaltSection } from '../../src/components/commander/shared/CobaltWorkspace';
+import DisplayWorkflowTabs from '../../src/components/commander/displays/DisplayWorkflowTabs';
+import cobaltStyles from '../../src/components/commander/displays/CobaltDisplayControls.module.css';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { busEmit } from '../../src/engine/EventBus';
@@ -837,7 +840,7 @@ export default function NotificationCenter() {
         noindex={true}
       />
 
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF]">
+      <CobaltWorkspace section="displays" className={cobaltStyles.workspace}>
         <PageBar
           title="Notifications & Announcements"
           summary="Inspect Venue Alerts, Retry Failed SMS Or Push Deliveries, And Manage Room TV & Tablet Announcements."
@@ -853,7 +856,7 @@ export default function NotificationCenter() {
             Send Broadcast
           </SatinButton>
           <a
-            href="/commander/displays/announcements"
+            href="/commander/displays/announcements?preview=1"
             target="_blank"
             rel="noopener noreferrer"
             className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#1054AE] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 transition-colors"
@@ -864,41 +867,23 @@ export default function NotificationCenter() {
           </a>
         </PageBar>
 
-        {/* Tab Header */}
-        <div className="flex border-b-2 border-[#2A4560] bg-[#0A1829]">
-          {[
-            { id: 'notifications', label: 'Notifications', icon: Bell, count: unreadCount },
-            { id: 'announcements', label: 'TV Announcements', icon: Megaphone, count: announcements.length }
-          ].map(tab => {
-            const TabIcon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <SatinButton variant={isActive ? 'primary' : 'secondary'}
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex-1 min-h-[48px] px-4 py-3 flex items-center justify-center gap-2 text-sm font-semibold border-b-2 transition-colors ${
-                  isActive
-                    ? 'border-[#1054AE] text-white'
-                    : 'border-transparent text-[#93A9C0] hover:text-white'
-                }`}
-              >
-                <TabIcon className="w-4 h-4" />
-                {tab.label}
-                {tab.count > 0 && (
-                  <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${
-                    tab.id === 'notifications' ? 'bg-[#EF4444] text-white' : 'bg-[#0C55C0] text-white'
-                  }`}>
-                    {tab.count}
-                  </span>
-                )}
-              </SatinButton>
-            );
-          })}
-        </div>
+        <DisplayWorkflowTabs
+          label="Notification Workflows"
+          activeKey={activeTab}
+          onSelect={setActiveTab}
+          items={[
+            { key: 'notifications', label: 'Notifications', icon: Bell, description: 'Review Alerts & Delivery Status', count: unreadCount },
+            { key: 'announcements', label: 'TV Announcements', icon: Megaphone, description: 'Publish Messages To Room Screens', count: announcements.length },
+          ]}
+        />
 
-        <main className="max-w-5xl mx-auto px-4 py-5 space-y-4">
+        <main className={`${cobaltStyles.content} space-y-4`}>
+          <CobaltMetrics items={[
+            { label: 'Unread Notifications', value: initialLoading ? 'Loading...' : loadError ? 'Unavailable' : unreadCount, icon: Bell },
+            { label: 'TV Announcements', value: announcementsLoading ? 'Loading...' : announcementsError ? 'Unavailable' : announcements.length, icon: Megaphone },
+          ]} />
           {/* Shared Search Bar */}
+          <CobaltSection title={activeTab === 'notifications' ? 'Find A Notification' : 'Find An Announcement'} icon={Search}>
           <div className="relative">
             <Search className="w-4 h-4 text-[#93A9C0] absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
@@ -906,9 +891,11 @@ export default function NotificationCenter() {
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder={activeTab === 'notifications' ? 'Search Notifications Or Delivery Errors...' : 'Search TV Announcements...'}
+              aria-label={activeTab === 'notifications' ? 'Search Notifications' : 'Search TV Announcements'}
               className="cmd-input w-full pl-10 text-sm"
             />
           </div>
+          </CobaltSection>
 
           {/* ─── NOTIFICATIONS TAB ─── */}
           {activeTab === 'notifications' && (
@@ -1688,7 +1675,7 @@ export default function NotificationCenter() {
             </div>
           </div>
         )}
-      </div>
+      </CobaltWorkspace>
 
       {/* TOAST */}
       {toast && (

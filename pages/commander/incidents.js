@@ -1,3 +1,4 @@
+import CobaltWorkspace, { CobaltMetrics, CobaltSection } from '../../src/components/commander/shared/CobaltWorkspace';
 /**
  * Staff Incident Management Page
  * /commander/incidents
@@ -1333,15 +1334,19 @@ export default function IncidentsPage() {
   if (!staff) {
     return (
       <CommanderLayout title="Incidents" backHref="/commander/dashboard?card=staff">
+      <CobaltWorkspace section="staff">
         <div style={{ minHeight: '100vh', background: '#040D18', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <Loader2 size={28} className="animate-spin" color="#1054AE" />
         </div>
-      </CommanderLayout>
+
+      </CobaltWorkspace>
+    </CommanderLayout>
     );
   }
 
   return (
     <CommanderLayout title="Incidents" backHref="/commander/dashboard?card=staff">
+      <CobaltWorkspace section="staff">
       <SEOHead title="Commander - Incidents" description="Incident Management." noindex={true} />
       <div style={{ minHeight: '100vh', background: '#040D18', fontFamily: 'Inter, system-ui, sans-serif' }}>
         <PageBar
@@ -1382,25 +1387,16 @@ export default function IncidentsPage() {
           </div>
         </PageBar>
 
-        <div style={{ padding: 16, maxWidth: 720, margin: '0 auto' }}>
+        <div style={{ padding: 16, maxWidth: 1280, margin: '0 auto' }}>
           {/* Stats Dashboard */}
-          <div data-tour="inc-stats" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 14 }}>
-            <div style={{ background: '#0A1829', borderRadius: 10, padding: 12, textAlign: 'center', border: openCount > 0 ? '1px solid #EF444440' : '1px solid #2A4560' }}>
-              <div style={{ fontSize: 24, fontWeight: 800, color: openCount > 0 ? '#EF4444' : '#9FB3C8' }}>{openCount}</div>
-              <div style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600 }}>Open</div>
-            </div>
-            <div style={{ background: '#0A1829', borderRadius: 10, padding: 12, textAlign: 'center', border: criticalCount > 0 ? '1px solid #22D3EE40' : '1px solid #2A4560' }}>
-              <div style={{ fontSize: 24, fontWeight: 800, color: criticalCount > 0 ? '#F2F7FF' : '#9FB3C8' }}>{criticalCount}</div>
-              <div style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600 }}>High / Critical</div>
-            </div>
-            <div style={{ background: '#0A1829', borderRadius: 10, padding: 12, textAlign: 'center', border: '1px solid #2A4560' }}>
-              <div style={{ fontSize: 24, fontWeight: 800, color: resolvedCount > 0 ? '#F2F7FF' : '#9FB3C8' }}>{resolvedCount}</div>
-              <div style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600 }}>Resolved</div>
-            </div>
-          </div>
+          <CobaltMetrics data-tour="inc-stats" items={[
+            { label: 'Open', value: openCount, icon: AlertTriangle, tone: openCount > 0 ? 'danger' : undefined },
+            { label: 'High / Critical', value: criticalCount, icon: ShieldAlert, tone: criticalCount > 0 ? 'danger' : undefined },
+            { label: 'Resolved', value: resolvedCount, icon: Check },
+          ]} />
 
           {/* Search + Status + Severity + Type + Follow-Up Filters */}
-          <div data-tour="inc-search" style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
+          <CobaltSection title="Find An Incident" icon={Search} data-tour="inc-search" className="mb-4">
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <div style={{ position: 'relative', flex: 1, minWidth: 200 }}>
                 <Search size={16} color="#9FB3C8" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)' }} />
@@ -1463,7 +1459,7 @@ export default function IncidentsPage() {
                 <Flag size={12} /> Follow-Up Needed
               </SatinChip>
             </div>
-          </div>
+          </CobaltSection>
 
           {/* Load Error OR Incidents List */}
           {loading ? (
@@ -1577,6 +1573,8 @@ export default function IncidentsPage() {
           </button>
         </div>
       )}
+
+      </CobaltWorkspace>
     </CommanderLayout>
   );
 }

@@ -9,6 +9,7 @@ import { useRouter } from 'next/router';
 import { supabase } from '../../../src/lib/supabase';
 import { Loader2, Trophy, Sparkles, AlertTriangle } from 'lucide-react';
 import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
+import CobaltDisplayPreviewTools from '../../../src/components/commander/displays/CobaltDisplayPreviewTools';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
@@ -526,7 +527,11 @@ export default function PromotionsDisplay() {
           flexShrink: 0,
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-            {isPreview && <DisplayPreviewBackButton />}
+            {isPreview && (
+              <CobaltDisplayPreviewTools title="Promotions Display" manageHref="/commander/promotions" manageLabel="Manage Promotions">
+                <DisplayPreviewBackButton />
+              </CobaltDisplayPreviewTools>
+            )}
             <div style={{
               width: 54, height: 54, borderRadius: 14,
               background: 'rgba(255,255,255,0.15)',

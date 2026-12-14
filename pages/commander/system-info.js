@@ -40,6 +40,7 @@ import {
   Layout, Gamepad2, ExternalLink, Copy, Check, Download,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace, { CobaltSection, CobaltMetrics } from '../../src/components/commander/shared/CobaltWorkspace';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
@@ -267,6 +268,7 @@ export default function SystemInfoPage() {
 
   return (
     <CommanderLayout title={`System Info | ${venueName || 'Commander'}`} backHref="/commander/dashboard?card=reports">
+      <CobaltWorkspace section="reports">
       <>
         <SEOHead
           title="Commander - System Info"
@@ -279,7 +281,7 @@ export default function SystemInfoPage() {
             summary="Version, Platform And Health Details For Your Commander Setup. Share This Page With Support When Something Is Not Working. Refresh Reloads The Latest Details."
             status={venueName}
             className="bg-[#0A1829] border-b border-[#445E77] sticky top-0 z-30 px-4 py-1.5"
-            innerClassName="max-w-3xl mx-auto"
+            innerClassName="max-w-7xl mx-auto"
           >
             <div className="flex items-center gap-2 ml-auto">
               <SatinChip
@@ -306,7 +308,7 @@ export default function SystemInfoPage() {
             </div>
           </PageBar>
 
-          <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
+          <main className="max-w-7xl mx-auto px-4 py-5 space-y-5">
             {loading ? (
               <div className="py-16 text-center">
                 <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF] mx-auto" />
@@ -322,9 +324,9 @@ export default function SystemInfoPage() {
             ) : (
               <>
                 {/* P1 #3: Support Diagnostics Export Bar */}
-                <div className="bg-[#0A1829] rounded-2xl border border-[#445E77] p-4 flex flex-wrap items-center justify-between gap-3">
+                <CobaltSection title="Support Diagnostics Bundle">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="text-sm font-semibold text-white">Support Diagnostics Bundle</p>
                     <p className="text-xs text-[#BDD0E2]">
                       Redacted JSON Snapshot Of Version, SHA, Health Checks, And Hardware Fleet
                     </p>
@@ -351,7 +353,8 @@ export default function SystemInfoPage() {
                       Export JSON
                     </SatinButton>
                   </div>
-                </div>
+                  </div>
+                </CobaltSection>
 
                 <GoLiveReadinessCard venueId={staff?.venue_id} />
 
@@ -369,13 +372,7 @@ export default function SystemInfoPage() {
                   onRefreshInfo={() => fetchInfo({ showRefresh: true })}
                 >
                   {/* Version & Platform */}
-                  <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
-                    <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
-                      <div className="w-10 h-10 bg-[#0C55C0]/10 rounded-lg flex items-center justify-center">
-                        <Server className="w-5 h-5 text-[#F2F7FF]" />
-                      </div>
-                      <h2 className="font-semibold text-white">Platform &amp; Build</h2>
-                    </div>
+                  <CobaltSection title="Platform & Build" icon={Server}>
                     <div className="divide-y divide-[#445E77]">
                       <InfoRow label="Platform" value={info.platform || 'Club Commander Cloud'} />
                       <InfoRow label="Version" value={`v${info.version || '1.0.0'}`} mono />
@@ -385,59 +382,33 @@ export default function SystemInfoPage() {
                       <InfoRow label="Server Time" value={safeFormatDateTime(info.server_time)} />
                       <InfoRow label="Availability" value={info.uptime_note || 'Cloud-Hosted'} />
                     </div>
-                  </section>
+                  </CobaltSection>
 
                   {/* Venue */}
                   {info.venue && (
-                    <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
-                      <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
-                        <div className="w-10 h-10 bg-[#1054AE]/10 rounded-lg flex items-center justify-center">
-                          <Layout className="w-5 h-5 text-[#F2F7FF]" />
-                        </div>
-                        <h2 className="font-semibold text-white">Venue</h2>
-                      </div>
+                    <CobaltSection title="Venue" icon={Layout}>
                       <div className="divide-y divide-[#445E77]">
                         <InfoRow label="Name" value={info.venue.name} />
                         <InfoRow label="Venue ID" value={String(info.venue.id)} mono />
                         {info.venue.timezone && <InfoRow label="Timezone" value={info.venue.timezone} mono />}
                         <InfoRow label="Created" value={safeFormatDate(info.venue.created_at)} />
                       </div>
-                    </section>
+                    </CobaltSection>
                   )}
                 </SystemDiagnosticsPanels>
 
-                {/* Resource Counts (clean gap-px separator grid) */}
-                <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
-                  <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
-                    <div className="w-10 h-10 bg-[#1054AE]/10 rounded-lg flex items-center justify-center">
-                      <Gamepad2 className="w-5 h-5 text-[#F2F7FF]" />
-                    </div>
-                    <h2 className="font-semibold text-white">Resources</h2>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-[#445E77]">
-                    {[
-                      { label: 'Tables', value: info.counts.tables ?? 0 },
-                      { label: 'Active Staff', value: info.counts.active_staff ?? 0 },
-                      { label: 'Active Games', value: info.counts.active_games ?? 0 },
-                      { label: 'Members', value: info.counts.total_members ?? 0 },
-                    ].map((item) => (
-                      <div key={item.label} className="bg-[#0A1829] p-4 text-center">
-                        <p className="text-2xl font-bold text-white">{item.value}</p>
-                        <p className="text-xs text-[#BDD0E2] uppercase mt-1">{item.label}</p>
-                      </div>
-                    ))}
-                  </div>
-                </section>
+                <CobaltSection title="Room Resources" icon={Gamepad2}>
+                  <CobaltMetrics items={[
+                    { label: 'Tables', value: info.counts.tables ?? 0 },
+                    { label: 'Active Staff', value: info.counts.active_staff ?? 0 },
+                    { label: 'Active Games', value: info.counts.active_games ?? 0 },
+                    { label: 'Members', value: info.counts.total_members ?? 0 },
+                  ]} />
+                </CobaltSection>
 
                 {/* Recent System Log (P0 #4: null-safe action & timestamp formatting) */}
                 {info.recent_log.length > 0 && (
-                  <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
-                    <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
-                      <div className="w-10 h-10 bg-[#EF4444]/10 rounded-lg flex items-center justify-center">
-                        <Clock className="w-5 h-5 text-[#EF4444]" />
-                      </div>
-                      <h2 className="font-semibold text-white">Recent System Log</h2>
-                    </div>
+                  <CobaltSection title="Recent System Log" icon={Clock}>
                     <div className="divide-y divide-[#445E77] max-h-80 overflow-y-auto">
                       {info.recent_log.map((entry, idx) => (
                         <div key={entry?.id || idx} className="p-3 px-4">
@@ -460,7 +431,7 @@ export default function SystemInfoPage() {
                         </div>
                       ))}
                     </div>
-                  </section>
+                  </CobaltSection>
                 )}
 
                 {/* Self-Serve Distribution Health, Atomic Sync & Fill-This-Table Broadcast */}
@@ -470,13 +441,7 @@ export default function SystemInfoPage() {
                 <SystemSecurityOpsPanel />
 
                 {/* Support */}
-                <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
-                  <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
-                    <div className="w-10 h-10 bg-[#1054AE]/10 rounded-lg flex items-center justify-center">
-                      <HelpCircle className="w-5 h-5 text-[#F2F7FF]" />
-                    </div>
-                    <h2 className="font-semibold text-white">Support &amp; Troubleshooting</h2>
-                  </div>
+                <CobaltSection title="Support & Troubleshooting" icon={HelpCircle}>
                   <div className="divide-y divide-[#445E77]">
                     <Link
                       href="/commander/docs/troubleshooting"
@@ -499,7 +464,7 @@ export default function SystemInfoPage() {
                       </span>
                     </div>
                   </div>
-                </section>
+                </CobaltSection>
               </>
             )}
             {/* Device and owner tools sit below the room's health, and still show when it cannot load. */}
@@ -508,6 +473,7 @@ export default function SystemInfoPage() {
           </main>
         </div>
       </>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

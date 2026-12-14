@@ -1,3 +1,4 @@
+import { cashierPlayerAlerts } from '../../../lib/commander/cashierVenueMode';
 /**
  * Cashier Seat In Cash Game & Tournament QR Registration Modal
  * Lazy-loaded via next/dynamic on /commander/cashier (zero First-Load JS impact).
@@ -45,6 +46,7 @@ function initialsFor(name) {
 
 export default function CashierSeatAndTournamentModal({
   mode = 'seat_cash',
+  showClubFeatures = true,
   onChangeMode,
   venueId,
   businessDate = '',
@@ -96,7 +98,7 @@ export default function CashierSeatAndTournamentModal({
   const playerDisplayName = selectedPlayer
     ? (selectedPlayer.player_name || `${selectedPlayer.first_name || ''} ${selectedPlayer.last_name || ''}`.trim() || 'Member')
     : '';
-  const memberAlerts = selectedPlayer ? evaluateMemberScanAlerts(selectedPlayer) : [];
+  const memberAlerts = cashierPlayerAlerts(selectedPlayer ? evaluateMemberScanAlerts(selectedPlayer) : [], showClubFeatures);
 
   const loadData = useCallback(async () => {
     if (!venueId) return;
@@ -461,7 +463,7 @@ export default function CashierSeatAndTournamentModal({
         title: 'Cash Table Seat Assigned',
         playerName: d.player_name || playerDisplayName,
         compBalance: selectedPlayer.comp_balance || 0,
-        timeRemainingMinutes: selectedPlayer.time_balance_minutes ?? null,
+        timeRemainingMinutes: showClubFeatures ? selectedPlayer.time_balance_minutes ?? null : null,
         items: [{ label: `Table ${d.table_number || tableNum}${seatLabel}` }],
         status: 'completed',
       });
@@ -538,7 +540,7 @@ export default function CashierSeatAndTournamentModal({
         playerName: playerDisplayName,
         total: totalBuyin > 0 ? totalBuyin : undefined,
         compBalance: selectedPlayer.comp_balance || 0,
-        timeRemainingMinutes: selectedPlayer.time_balance_minutes ?? null,
+        timeRemainingMinutes: showClubFeatures ? selectedPlayer.time_balance_minutes ?? null : null,
         items: [
           {
             label: assignedTable && assignedSeat
@@ -639,7 +641,7 @@ export default function CashierSeatAndTournamentModal({
         playerName: playerDisplayName,
         total: amt > 0 ? amt : undefined,
         compBalance: selectedPlayer?.comp_balance || 0,
-        timeRemainingMinutes: selectedPlayer?.time_balance_minutes ?? null,
+        timeRemainingMinutes: showClubFeatures ? selectedPlayer?.time_balance_minutes ?? null : null,
         items: [{ label: `${tournament.name || 'Tournament'} (${kind === 'addon' ? 'Add-On' : 'Rebuy'})`, amount: amt > 0 ? amt : undefined }],
         status: 'completed',
       });
@@ -738,7 +740,7 @@ export default function CashierSeatAndTournamentModal({
                   <p className="text-sm font-bold text-[#F2F7FF] truncate">{playerDisplayName}</p>
                   <p className="text-xs font-mono text-[#BDD0E2] truncate">
                     {selectedPlayer.member_number || qrPayload || 'No Card Code'}
-                    {typeof selectedPlayer.time_balance_minutes === 'number'
+                    {showClubFeatures && typeof selectedPlayer.time_balance_minutes === 'number'
                       ? ` · ${Math.floor(selectedPlayer.time_balance_minutes / 60)}h ${selectedPlayer.time_balance_minutes % 60}m Time`
                       : ''}
                     {typeof selectedPlayer.comp_balance === 'number'

@@ -14,6 +14,7 @@ import {
   Download, Printer, Play, Calendar,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace, { CobaltSection } from '../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
@@ -802,15 +803,18 @@ export default function AnalyticsPage() {
   if (!staff) {
     return (
       <CommanderLayout title="Analytics" backHref="/commander/reports">
+      <CobaltWorkspace section="reports">
         <div className="cmd-page flex items-center justify-center py-20">
           <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
-      </CommanderLayout>
+      </CobaltWorkspace>
+    </CommanderLayout>
     );
   }
 
   return (
     <CommanderLayout title="Analytics" backHref="/commander/reports">
+      <CobaltWorkspace section="reports">
       <SEOHead
         title="Commander - Analytics"
         description="Club Commander Poker Room Management Tool."
@@ -888,7 +892,8 @@ export default function AnalyticsPage() {
         )}
 
         {/* Period selector + custom date range */}
-        <div className="max-w-6xl mx-auto px-4 pt-4 flex flex-wrap items-center justify-between gap-3">
+        <CobaltSection title="Reporting Period" className="mx-4 my-3" data-report-filters="">
+          <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 text-sm text-[#BDD0E2]">
             <Calendar className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
             <span>{stats.periodLabel || 'Selected Period'}</span>
@@ -906,6 +911,7 @@ export default function AnalyticsPage() {
             ))}
           </div>
         </div>
+        </CobaltSection>
 
         {period === 'custom' && (
           <div className="max-w-6xl mx-auto px-4 pt-3">
@@ -1159,6 +1165,7 @@ export default function AnalyticsPage() {
           )}
         </main>
       </div>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }
