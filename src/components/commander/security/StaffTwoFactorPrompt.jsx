@@ -19,6 +19,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { supabase } from '../../../lib/supabase';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData, asObject } from '../../../lib/commander/apiShape';
 import { findVerifiedTotpFactor } from '../../../lib/commander/secondFactor';
 import SecondFactorDialog from './SecondFactorDialog';
 import s from './SecondFactor.module.css';
@@ -60,7 +61,7 @@ async function readRole() {
   if (cached && !PROMPTED_ROLES.includes(cached)) return cached;
   const res = await commanderFetch('/api/commander/staff/second-factor');
   const body = await res.json().catch(() => ({}));
-  return res.ok ? String(body?.data?.role || '').toLowerCase() : '';
+  return res.ok ? String(apiData(body).role || '').toLowerCase() : '';
 }
 
 /**
@@ -92,7 +93,8 @@ export async function declinePrompt(client, userId) {
   if (error || !userId || data?.user?.id !== userId) throw new Error('Account Changed Or Could Not Be Verified');
   if (data.user.user_metadata?.[DECLINED_METADATA_KEY] === userId) return;
   const result = await client.auth.updateUser({ data: { [DECLINED_METADATA_KEY]: userId } });
-  if (result.error || result.data?.user?.id !== userId || result.data.user.user_metadata?.[DECLINED_METADATA_KEY] !== userId) {
+  const updatedUser = asObject(apiData(result).user);
+  if (result?.error || updatedUser.id !== userId || updatedUser.user_metadata?.[DECLINED_METADATA_KEY] !== userId) {
     throw new Error('Two-Factor Reminder Preference Could Not Be Saved');
   }
 }
