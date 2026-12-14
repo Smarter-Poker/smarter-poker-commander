@@ -1102,13 +1102,13 @@ export function FullscreenTableChrome({
               variant="secondary"
               size="md"
               onClick={() => { haptic(); setShowTournamentClock(false); setLockedTournamentId(null); }}
-              style={{ position: 'absolute', top: 12, left: 12, zIndex: 10002, minHeight: 44 }}
+              style={{ flex: 'none', alignSelf: 'flex-start', margin: '4px 10px', minHeight: 44 }}
             >
               <ArrowLeft size={18} color="#F2F7FF" aria-hidden="true" /> Back To Table
             </SatinButton>
             <iframe
               src={'/commander/tournaments/' + lockedTournamentId + '/clock-display'}
-              style={{ flex: 1, width: '100%', border: 'none', display: 'block' }}
+              style={{ flex: 1, minHeight: 0, width: '100%', border: 'none', display: 'block' }}
               allow="autoplay; fullscreen"
               title="Tournament Clock"
             />

@@ -939,18 +939,25 @@ test('Cash alerts separate plan expiry from card time and Call Clock targets the
 test('Full-screen and paired tables can switch clocks and save a break stack against the original count', async ({page, context, baseURL}) => {
   const state = await setupTabletRoom(context, baseURL);
   state.t4Players = [makeCagePlayer(true), {...makeCagePlayer(true), entry_id: ENTRY_SCAN_ID, seat_number: 7, player_name: 'Next Player'}];
-  await page.setViewportSize({width: 1024, height: 768});
   const writes: object[] = [];
   await page.route('**/entries/' + ENTRY_CAGE_ID + '/chips', async route => {
     writes.push(route.request().postDataJSON());
     await route.fulfill({json: {success: true, data: {entry_id: ENTRY_CAGE_ID, current_chips: 5000}}});
   });
-  for (const route of ['table-tablets', 'tablet/4']) {
+  for (const route of ['table-tablets', 'tablet/4', 'dealer/4']) {
+    await page.setViewportSize({width: 800, height: 480});
     await page.goto('/commander/' + route);
     if (route === 'table-tablets') await page.getByText(/Table 4/i).first().click();
     await page.getByRole('button', {name: 'Tournament Clock', exact: true}).click();
-    await expect(page.locator('iframe[title="Tournament Clock"]')).toHaveAttribute('src', '/commander/tournaments/' + TOURNAMENT_ID + '/clock-display');
-    await page.getByRole('button', {name: 'Back To Table'}).click();
+    const clock = page.locator('iframe[title="Tournament Clock"]');
+    await expect(clock).toHaveAttribute('src', '/commander/tournaments/' + TOURNAMENT_ID + '/clock-display');
+    await expect(clock.contentFrame().locator('body')).toContainText(/Evening Deepstack/i, { timeout: 15000 });
+    const back = page.getByRole('button', {name: 'Back To Table'});
+    const button = await back.boundingBox();
+    expect(button!.y + button!.height).toBeLessThanOrEqual((await clock.boundingBox())!.y + 1);
+    await back.click();
+    if (route === 'dealer/4') continue;
+    await page.setViewportSize({width: 1024, height: 768});
     await page.getByRole('button', {name: 'Update Stacks'}).click();
     const sheet = page.getByRole('dialog', {name: /Break Chip Count/});
     for (const key of ['Clear', '5', '000', 'Save & Next']) await sheet.getByRole('button', {name: key, exact: true}).click();
