@@ -73,7 +73,8 @@ describe('semantic tokens, high-contrast floor mode, floor shortcuts, and print 
     const printCss = readFileSync(join(ROOT, 'styles/commander-print.css'), 'utf8');
     expect(host).toContain("e.key === '/'");
     expect(host).toContain('cmd_high_contrast');
-    expect(host).toContain('data-offline-banner=""');
+    expect(host).toContain('<OfflineDeskBanner');
+    expect(readFileSync(join(ROOT, 'src/components/commander/shared/OfflineDeskBanner.jsx'), 'utf8')).toContain('data-offline-banner=""');
     expect(printCss).toContain('[data-offline-banner]');
     expect(printCss).toContain('.cmd-satin-scrim');
   });

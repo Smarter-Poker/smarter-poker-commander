@@ -39,6 +39,10 @@ export const OFFLINE_ACTION_ROUTE_MAP = Object.freeze({
   dealer_hand_count: '/api/commander/dealer/hand-count',
   dealer_unseat: '/api/commander/dealer/player-unseat',
   service_request: '/api/commander/services/request',
+  // Desk Keeps Working When The Internet Drops (2026-12-13, offlineDesk.js).
+  member_checkin: '/api/commander/members/checkin',
+  member_enroll: '/api/commander/members/enroll',
+  membership_renew: '/api/commander/cashier/membership',
 });
 
 export function resolveOfflineActionUrl(actionType, explicitUrl = '') {
@@ -56,6 +60,55 @@ export function resolveOfflineActionUrl(actionType, explicitUrl = '') {
 const ADDITIVE_ACTION_SET = new Set(ADDITIVE_OFFLINE_ACTIONS);
 
 let activeFlushPromise = null;
+
+// ── Credentials are never written to device storage (2026-12-13) ──
+// PINs and signed PIN overrides for a queued item live in this tab's memory
+// only, bound to the staff session that queued them. After a reload the item
+// is held as Needs Attention until staff enter the PIN again.
+const SENSITIVE_HEADERS = new Set(['authorization', 'cookie', 'x-staff-session', 'x-staff-override', 'x-approver-pin', 'x-approver-qr', 'x-csrf-token']);
+const SENSITIVE_BODY = new Set(['override_staff_session', 'staff_pin', 'approver_pin', 'owner_pin', 'pin_code', 'second_staff_pin', 'dual_custody_pin']);
+const memorySecrets = new Map();
+export function rememberQueueSecret(id, secret) {
+  if (!id || !secret) return;
+  memorySecrets.set(id, { ...secret, context: offlineWriteContext() });
+}
+export function readQueueSecret(id) {
+  const s = memorySecrets.get(id);
+  if (!s) return null;
+  if (s.context !== offlineWriteContext()) { memorySecrets.delete(id); return null; }
+  return s;
+}
+export function forgetQueueSecret(id) { memorySecrets.delete(id); }
+export function clearQueueSecrets() { memorySecrets.clear(); }
+
+// Items kept in the queue that staff must act on (PIN, sign-in). Memory only:
+// the next replay attempt works them out again.
+const holds = new Map();
+
+function stripCredentials(id, headers, body) {
+  const safeHeaders = {};
+  let override = null;
+  for (const [k, v] of Object.entries(headers || {})) {
+    if (!SENSITIVE_HEADERS.has(String(k).toLowerCase())) { safeHeaders[k] = v; continue; }
+    if (String(k).toLowerCase() === 'x-staff-override') {
+      try { override = JSON.parse(v); } catch { /* unreadable override is dropped */ }
+    }
+  }
+  let safeBody = body;
+  if (body && typeof body === 'object' && !Array.isArray(body)) {
+    safeBody = {};
+    for (const [k, v] of Object.entries(body)) {
+      if (SENSITIVE_BODY.has(k)) {
+        if (k === 'override_staff_session' && v && typeof v === 'object' && !override) override = v;
+        continue;
+      }
+      safeBody[k] = v;
+    }
+  }
+  const stripped = JSON.stringify(safeHeaders) !== JSON.stringify(headers || {}) || safeBody !== body && JSON.stringify(safeBody) !== JSON.stringify(body);
+  if (override?.sig) rememberQueueSecret(id, { override });
+  return { headers: safeHeaders, body: safeBody, needsOverride: Boolean(stripped && override?.sig) };
+}
 
 // Capture identity before a write starts. A late network failure can arrive
 // after the operator has already moved to another room. Lives in
@@ -76,9 +129,16 @@ function readReceipts(context) {
     return Array.isArray(values) ? values : [];
   } catch { return []; }
 }
-function recordOutcome(item, outcome) {
+function recordOutcome(item, outcome, reason = null) {
   if (!item.staff_context) return;
   const receipt = { ...safeReceipt(item, outcome), resolvedAt: Date.now() };
+  if (reason) {
+    // A refused replay is never dropped silently: it stays listed as Needs
+    // Attention, with what happened, until staff dismiss it.
+    receipt.attention = true;
+    receipt.reason = String(reason).slice(0, 200);
+  }
+  if (item.desk && item.label) receipt.label = String(item.label).slice(0, 80);
   try {
     const history = readReceipts(item.staff_context).filter(row => row.id !== item.id);
     window.localStorage.setItem(receiptKey(item.staff_context), JSON.stringify([receipt, ...history].slice(0, MAX_QUEUE_ITEMS)));
@@ -92,12 +152,39 @@ export async function currentClubOfflineActions() {
   if (offlineWriteContext() !== context) return [];
   const rows = new Map();
   for (const item of pending) {
-    if (canReplayHere(item)) rows.set(item.id, safeReceipt(item, 'Pending'));
+    if (!canReplayHere(item)) continue;
+    const row = safeReceipt(item, 'Pending');
+    if (item.desk && item.label) row.label = String(item.label).slice(0, 80);
+    const hold = holds.get(item.id);
+    if (hold) Object.assign(row, { attention: true, hold: hold.hold, reason: hold.reason });
+    rows.set(item.id, row);
   }
   for (const receipt of readReceipts(context)) {
     if (!rows.has(receipt.id)) rows.set(receipt.id, receipt);
   }
   return [...rows.values()].sort((a,b) => (b.resolvedAt || b.queuedAt) - (a.resolvedAt || a.queuedAt));
+}
+
+/** Staff acknowledge a Needs Attention receipt (the action was already refused by the server). */
+export function dismissOfflineReceipt(id) {
+  const context = offlineWriteContext();
+  if (!context || !id) return;
+  try {
+    const next = readReceipts(context).filter((row) => row.id !== id);
+    window.localStorage.setItem(receiptKey(context), JSON.stringify(next));
+  } catch { /* storage unavailable */ }
+  dispatchQueueChange({ dismissedId: id });
+}
+
+/** Staff discard a held queued item on purpose; it is recorded, never silent. */
+export async function discardOfflineItem(id) {
+  const items = await listIdbMutations();
+  const item = items.find((row) => row.id === id);
+  if (!item || !canReplayHere(item)) return false;
+  recordOutcome(item, 'Discarded By Staff');
+  holds.delete(id);
+  await removeIdbMutation(id);
+  return true;
 }
 
 function canReplayHere(item) {
@@ -289,14 +376,25 @@ function normalizeIdbMutation(input = {}) {
       ? input.idempotencyKey.trim()
       : id);
 
+  const safe = stripCredentials(
+    id,
+    input.headers && typeof input.headers === 'object' ? { ...input.headers } : {},
+    input.body === undefined ? null : input.body,
+  );
+  let desk = input.desk && typeof input.desk === 'object'
+    ? { kind: String(input.desk.kind || actionType), sealed: Boolean(input.desk.sealed), secret: input.desk.secret || null }
+    : null;
+  if (!desk && safe.needsOverride) desk = { kind: actionType || 'generic_mutation', sealed: false, secret: 'override' };
+
   return {
     id,
     staff_context: input.staff_context ?? offlineWriteContext(),
     idempotency_key: idempotencyKey,
     url: resolvedUrl,
     method: String(input.method || 'POST').toUpperCase(),
-    body: input.body === undefined ? null : input.body,
-    headers: input.headers && typeof input.headers === 'object' ? { ...input.headers } : {},
+    body: safe.body,
+    headers: safe.headers,
+    desk,
     label: typeof input.label === 'string' && input.label.trim() ? input.label.trim() : 'Queued Mutation',
     action_type: actionType || 'generic_mutation',
     entity_key: input.entity_key || input.entityKey || input.entity_id || input.entityId || null,
@@ -429,6 +527,8 @@ export async function removeIdbMutation(id) {
   }
 
   const removed = removedFromIdb || removedFromFallback;
+  forgetQueueSecret(targetId);
+  holds.delete(targetId);
   if (removed) {
     dispatchQueueChange({ removedId: targetId });
   }
@@ -671,6 +771,8 @@ export function enqueueOfflineAction({
  */
 export function clearOfflineQueue() {
   memoryIdbFallback = [];
+  memorySecrets.clear();
+  holds.clear();
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.removeItem(STORAGE_KEY);
@@ -700,7 +802,15 @@ export function clearOfflineQueue() {
 }
 
 function isPermanentClientError(status) {
-  return status >= 400 && status < 500 && status !== 408 && status !== 429;
+  return status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
+}
+
+async function refusalReason(res, status) {
+  let json = null;
+  try { json = typeof res?.clone === 'function' ? await res.clone().json() : await res?.json?.(); } catch { json = null; }
+  const err = json?.error;
+  const text = typeof err === 'string' ? err : (err?.message || json?.message || '');
+  return text || `The Server Refused This Change (${status})`;
 }
 
 /**
@@ -717,18 +827,26 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
     const idbSnapshot = await listIdbMutations();
     const legacySnapshot = getPendingOfflineActions();
     if (idbSnapshot.length === 0 && legacySnapshot.length === 0) {
-      return { flushed: 0, failed: 0, remaining: 0 };
+      return { flushed: 0, failed: 0, held: 0, signInRequired: false, remaining: 0 };
     }
 
     const fetcher = typeof fetchImpl === 'function' ? fetchImpl : commanderFetch;
     const processedIdbIds = new Set();
     let flushed = 0;
     let failed = 0;
+    let held = 0;
+    let signInRequired = false;
 
-    // 1. Drain IndexedDB / IDB-fallback mutations
+    // 1. Drain IndexedDB / IDB-fallback mutations, oldest first. Replays need
+    //    the staff session that queued them; without one nothing is sent.
     for (const item of idbSnapshot) {
       processedIdbIds.add(item.id);
       if (!canReplayHere(item)) continue;
+      if (signInRequired) {
+        holds.set(item.id, { hold: 'needs_sign_in', reason: 'Sign In Again, Then Changes Will Sync' });
+        held += 1;
+        continue;
+      }
       const resolvedUrl = resolveOfflineActionUrl(item.action_type, item.url);
       if (!resolvedUrl) {
         recordOutcome(item, 'Invalid Destination');
@@ -748,6 +866,26 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
         init.body = typeof item.body === 'string' ? item.body : JSON.stringify(item.body);
       }
 
+      if (item.desk) {
+        let prepared = null;
+        try {
+          const { prepareDeskReplay } = await import('./offlineDesk');
+          prepared = await prepareDeskReplay(item, fetcher);
+        } catch {
+          prepared = null;
+        }
+        if (!prepared) { failed += 1; continue; }
+        if (prepared.hold) {
+          holds.set(item.id, { hold: prepared.hold, reason: prepared.reason });
+          held += 1;
+          continue;
+        }
+        Object.assign(init, prepared.init);
+        if (item.idempotency_key && !Object.keys(init.headers).some((k) => /idempotency-key$/i.test(k))) {
+          init.headers['X-Idempotency-Key'] = item.idempotency_key;
+        }
+      }
+
       try {
         const isTabletWrite = item.body?.source === 'table_tablet' &&
           (resolvedUrl === '/api/commander/services/request' || resolvedUrl === '/api/commander/floor-call');
@@ -761,12 +899,19 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
         const isSuccess = Boolean(res?.ok) || (status >= 200 && status < 300);
 
         if (isSuccess) {
+          holds.delete(item.id);
           recordOutcome(item, 'Synced');
           flushed += 1;
           await removeIdbMutation(item.id);
+        } else if (status === 401) {
+          // The session expired: keep everything and ask staff to sign in.
+          signInRequired = true;
+          holds.set(item.id, { hold: 'needs_sign_in', reason: 'Sign In Again, Then Changes Will Sync' });
+          held += 1;
         } else if (isPermanentClientError(status)) {
-          recordOutcome(item, 'Rejected (' + status + ')');
+          recordOutcome(item, 'Rejected (' + status + ')', await refusalReason(res, status));
           failed += 1;
+          holds.delete(item.id);
           await removeIdbMutation(item.id);
         } else {
           failed += 1;
@@ -811,7 +956,7 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
           recordOutcome(item, 'Synced');
           flushed += 1;
         } else if (isPermanentClientError(status)) {
-          recordOutcome(item, 'Rejected (' + status + ')');
+          recordOutcome(item, 'Rejected (' + status + ')', await refusalReason(res, status));
           failed += 1;
         } else {
           failed += 1;
@@ -833,7 +978,7 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
 
     const latestIdb = await listIdbMutations();
     const totalRemaining = latestIdb.length + finalLegacyQueue.length;
-    const result = { flushed, failed, remaining: totalRemaining };
+    const result = { flushed, failed, held, signInRequired, remaining: totalRemaining };
     dispatchQueueChange({ count: totalRemaining, ...result });
     return result;
   })();
@@ -869,6 +1014,8 @@ const offlineQueue = {
   listIdbMutations,
   removeIdbMutation,
   getOfflineQueueStats,
+  dismissOfflineReceipt,
+  discardOfflineItem,
 };
 
 export default offlineQueue;

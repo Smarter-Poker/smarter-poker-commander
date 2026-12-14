@@ -22,7 +22,7 @@ import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
 import {
   Search, X, ArrowRight, Bell, Volume2, VolumeX, Keyboard,
-  Table2, Users, CheckCircle2, Command, AlertTriangle, Sparkles, WifiOff, FlaskConical,
+  Table2, Users, CheckCircle2, Command, AlertTriangle, Sparkles, FlaskConical,
   BookOpen, Copy, Contrast, Moon, Sun, Monitor,
 } from 'lucide-react';
 import { SatinButton } from './Satin';
@@ -33,6 +33,7 @@ import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCom
 import { canRoleAccessRoute } from '../../../lib/commander/roleAccess';
 import useClubSwitchFollow, { isFloorRoute } from '../../../lib/commander/useClubSwitchFollow';
 import ClubSwitchNotice from './ClubSwitchNotice';
+import OfflineDeskBanner from './OfflineDeskBanner';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 import { searchTdaRules, formatRuleCitation } from '../../../lib/commander/tdaRules';
 import {
@@ -486,7 +487,8 @@ export default function CommanderPowerHost() {
 
   // Live Offline / Reconnect status & queued action sync
   const [isOnline, setIsOnline] = useState(true);
-  const [queuedCount, setQueuedCount] = useState(0);
+  const [offlineRows, setOfflineRows] = useState([]);
+  const flushRef = useRef(null);
   const [reconnectToast, setReconnectToast] = useState(null);
 
   // Universal 15-second Undo Mis-Tap Toast + Hardware Wedge Scan Banner
@@ -574,22 +576,23 @@ export default function CommanderPowerHost() {
     const syncQueueCount = async () => {
       try {
         const actions = await currentClubOfflineActions();
-        if (active) setQueuedCount(actions.filter(row => row.outcome === 'Pending').length);
+        if (active) setOfflineRows(actions.filter(row => row.outcome === 'Pending' || row.attention));
       } catch {
-        if (active) setQueuedCount(0);
+        if (active) setOfflineRows([]);
       }
     };
 
     const attemptFlush = async () => {
       try {
-        const { flushed, failed } = await flushOfflineQueue(commanderFetch);
+        const { flushed, failed, held } = await flushOfflineQueue(commanderFetch);
         if (!active) return;
         await syncQueueCount();
-        if (failed > 0) setReconnectToast('Review Offline Actions In System Info');
-        if (flushed > 0 && !failed) {
+        if (flushed > 0) {
           playSuccess();
           setReconnectToast(
-            `Reconnected - Synced ${flushed} Queued ${flushed === 1 ? 'Action' : 'Actions'}`
+            failed || held
+              ? `Synced ${flushed} Queued ${flushed === 1 ? 'Change' : 'Changes'} - Some Need Attention`
+              : `Synced: ${flushed} Queued ${flushed === 1 ? 'Change' : 'Changes'} Saved`
           );
         }
       } catch {
@@ -610,6 +613,7 @@ export default function CommanderPowerHost() {
       attemptFlush();
     };
 
+    flushRef.current = attemptFlush;
     if (typeof navigator !== 'undefined') {
       const currentlyOnline = navigator.onLine !== false;
       setIsOnline(currentlyOnline);
@@ -1596,40 +1600,14 @@ export default function CommanderPowerHost() {
         </div>
       )}
 
-      {/* Live Offline Status Pill (top-center) */}
-      {(!isOnline || queuedCount > 0) && (
-        <div
-          role="alert"
-          data-offline-banner=""
-          className="fixed top-3 left-1/2 -translate-x-1/2 z-[75] max-w-[92vw] px-4 py-2 rounded-full bg-[#EF4444] border border-[#F2F7FF]/25 text-[#F2F7FF] text-xs font-bold shadow-2xl flex items-center gap-2 print:hidden"
-        >
-          <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
-          <span>
-            {isOnline ? 'Pending Offline Actions' : 'Offline - Entries Queue And Send On Reconnect'}
-            {queuedCount > 0 ? ` (${queuedCount} Queued)` : ''}
-            {' · '}<a className="underline" href="/commander/system-info#offline-actions">Details</a>
-          </span>
-        </div>
-      )}
-
-      {/* Reconnect Synced Toast (top-center) */}
-      {isOnline && reconnectToast && (
-        <div
-          role="status"
-          className="fixed top-3 left-1/2 -translate-x-1/2 z-[75] max-w-[92vw] px-4 py-2 rounded-full bg-[#0C55C0] border border-[#F2F7FF]/25 text-[#F2F7FF] text-xs font-bold shadow-2xl flex items-center gap-2 print:hidden"
-        >
-          <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-          <span>{reconnectToast}</span>
-          <button
-            type="button"
-            onClick={() => setReconnectToast(null)}
-            aria-label="Dismiss Reconnect Notice"
-            className="p-0.5 hover:opacity-80"
-          >
-            <X className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-        </div>
-      )}
+      {/* Offline Desk Banner: offline status, queued count, Synced, Needs Attention (top-center) */}
+      <OfflineDeskBanner
+        isOnline={isOnline}
+        rows={offlineRows}
+        syncedText={reconnectToast}
+        onDismissSynced={() => setReconnectToast(null)}
+        onRetry={() => flushRef.current?.()}
+      />
 
       {/* Quick Jump dock (bottom-left, desktop): one small button at rest,
           the full toolbar on hover, focus or a first tap. */}

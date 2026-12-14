@@ -138,6 +138,12 @@ const DEFAULT_TIME_DURATIONS = [
   { label: '5 Hr Pack', minutes: 300 },
   { label: '20 Hr Pack', minutes: 1200 },
 ];
+// Offline desk (2026-12-13): only CASH membership renewals and cash buy-ins
+// can wait for the internet. Card payments, refunds, voids and cash-outs are
+// refused offline: card terminals and money movement are never faked.
+const OFFLINE_BLOCKED_TEXT = 'Offline: Card Payments, Refunds, Voids And Cash-Outs Need The Internet. Nothing Was Charged.';
+const deviceOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+
 function buildStaffOverrideHeaders(staff) {
   const headers = { 'Content-Type': 'application/json' };
   if (staff && typeof staff === 'object' && staff.sig) {
@@ -1000,6 +1006,23 @@ export default function Cashier() {
       setPinError('Enter 4-Digit PIN');
       return;
     }
+    if (deviceOffline()) {
+      // The PIN cannot be checked offline. A cash renewal keeps it in memory
+      // only and the server checks it when the renewal syncs.
+      if (pendingAction !== 'membership' || memberPayMethod !== 'cash') {
+        setPinError(OFFLINE_BLOCKED_TEXT);
+        return;
+      }
+      setPinDigits('');
+      setPinStep(false);
+      setDualCustodyRequired(false);
+      try {
+        await executeAction('membership', { offlinePin: clean });
+      } finally {
+        setPendingAction(null);
+      }
+      return;
+    }
     setPinVerifying(true);
     setPinError('');
     try {
@@ -1107,6 +1130,9 @@ export default function Cashier() {
   // === Execute Actions ===
   const executeAction = async (action, staff) => {
     if (!club.current()) return setMessage({ type: 'error', text: CLUB_CHANGED });
+    if (deviceOffline() && !(action === 'membership' && memberPayMethod === 'cash') && !(action === 'buyin' && payMethod === 'cash')) {
+      return setMessage({ type: 'error', text: OFFLINE_BLOCKED_TEXT });
+    }
     if (action === 'buyin') await doBuyIn(staff);
     else if (action === 'addtime') await doAddTime(staff);
     else if (action === 'membership') await doUpdateMembership(staff);
@@ -1173,6 +1199,7 @@ export default function Cashier() {
         {
           actionType: 'cashier_tx',
           label: `Buy-In ${formatCurrency(amt)} (${playerName})`,
+          allowOfflineQueue: payMethod === 'cash',
         }
       );
       if (wr.queuedOffline) {
@@ -1441,17 +1468,45 @@ export default function Cashier() {
 
     setActionLoading(true);
     try {
+      const membershipBody = {
+        venue_id: venueId, player_name: selectedPlayer.player_name, type: 'membership',
+        member_id: memberId, plan_id: tierInfo.planId, operation_id: operation,
+        amount: priceAtConfirmation, payment_method: memberPayMethod,
+      };
+      // Offline: saved on this device under the same operation ID (the server
+      // dedupes on it); the PIN or signed override stays in memory only.
+      const saveOffline = async () => {
+        const { queueOfflineRenewal } = await import('../../src/lib/commander/offlineDesk');
+        const queued = await queueOfflineRenewal(membershipBody, {
+          override: staff?.sig ? staff : null,
+          pin: staff?.offlinePin || null,
+        });
+        if (!queued.ok) {
+          setMessage({ type: 'error', text: queued.error });
+          return;
+        }
+        setShowMembership(false);
+        setMessage({ type: 'warning', text: `Offline: ${tierInfo.label} Membership Saved, Will Sync When Reconnected` });
+      };
+      if (deviceOffline() || staff?.offlinePin) {
+        await saveOffline();
+        return;
+      }
       const headers = buildStaffOverrideHeaders(staff);
-      const res = await commanderFetch('/api/commander/cashier/membership', {
-        method: 'POST',
-        headers: { ...headers, 'X-Idempotency-Key': `membership_${operation}` },
-        body: JSON.stringify({
-          venue_id: venueId, player_name: selectedPlayer.player_name, type: 'membership',
-          member_id: memberId, plan_id: tierInfo.planId, operation_id: operation,
-          amount: priceAtConfirmation, payment_method: memberPayMethod,
-          override_staff_session: staff?.sig ? staff : undefined,
-        }),
-      });
+      let res;
+      try {
+        res = await commanderFetch('/api/commander/cashier/membership', {
+          method: 'POST',
+          headers: { ...headers, 'X-Idempotency-Key': `membership_${operation}` },
+          body: JSON.stringify({ ...membershipBody, override_staff_session: staff?.sig ? staff : undefined }),
+        });
+      } catch (netErr) {
+        if (netErr?.name === 'TypeError' && memberPayMethod === 'cash') {
+          await saveOffline();
+          return;
+        }
+        throw netErr;
+      }
       const json = await readJson(res);
       if (!res.ok || !json?.membership_settled) {
         // Only an explicit database refusal proves this operation made no write.
@@ -1507,6 +1562,10 @@ export default function Cashier() {
 
   const authorizeVoid = async (event) => {
     event.preventDefault();
+    if (deviceOffline()) {
+      setMessage({ type: 'error', text: OFFLINE_BLOCKED_TEXT });
+      return;
+    }
     const reason = voidReason.trim();
     if (!voidDraft || !reason || !club.current()) return;
     const { txId, type, details } = voidDraft;
