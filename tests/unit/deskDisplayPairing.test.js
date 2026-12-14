@@ -152,6 +152,11 @@ describe('pairing state machine', () => {
     expect(second.pairing_id).not.toBe(first.pairing_id);
   });
 
+  it('never issues an all-digit code (the claim lookup would read it as an array index)', () => {
+    for (let i = 0; i < 2000; i += 1) expect(P.generatePairCode()).toMatch(/[A-Z]/);
+    expect(P.createPendingCode({}, { deskId: 'desk-aaaa', code: '234567', now: NOW }).error).toBe('INVALID_CODE');
+  });
+
   it('unpair removes the iPad and any waiting code for that desk only', () => {
     const a = P.createPendingCode({}, { deskId: 'desk-aaaa', now: NOW });
     const paired = P.claimPendingCode(a.state, a.code, { now: NOW });
