@@ -668,11 +668,15 @@ export async function syncLeagueWithFinishedEvents(supabase, league, { forceReco
   const { rows: done } = await readAllPages(
     () => supabase
       .from('commander_league_event_results')
-      .select('id, tournament_id')
+      .select('id, tournament_id, event_date')
       .eq('league_id', league.id),
     { maxRows: 100000 }
   );
-  const applied = forceRecompute ? new Set() : new Set(done.map(r => r.tournament_id));
+  // Rows written before the season-operations columns existed carry no event
+  // date (and no knockouts or entry counts): re-apply those events once so
+  // older leagues get movement arrows, awards and streaks too.
+  const stale = new Set(done.filter(r => !r.event_date).map(r => r.tournament_id));
+  const applied = forceRecompute ? new Set() : new Set(done.map(r => r.tournament_id).filter(t => !stale.has(t)));
   const start = league.season_start || league.start_date;
   let events = 0;
   const matchedIds = new Set();
@@ -718,7 +722,7 @@ export async function syncLeagueWithFinishedEvents(supabase, league, { forceReco
     }
   }
 
-  if (events || forceRecompute) {
+  if (events || forceRecompute || stale.size) {
     await rebuildLeagueStandings(supabase, league);
   }
   return { events };
