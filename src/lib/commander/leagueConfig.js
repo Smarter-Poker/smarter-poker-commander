@@ -127,6 +127,7 @@ export const EVENT_FILTER_OPTIONS = Object.freeze([
   { value: 'all_completed', label: 'All Completed Room Tournaments In Season' },
   { value: 'min_buyin', label: 'Only Tournaments Meeting Min Buy-In' },
   { value: 'matching_game_type', label: 'Only Tournaments Matching Game Variant' },
+  { value: 'linked_events', label: 'Only Events Scheduled For This League' },
 ]);
 
 export const DEFAULT_TIEBREAKERS = Object.freeze(['wins', 'cashes', 'earnings', 'events_played']);
@@ -420,7 +421,7 @@ function normalizeTiebreakers(raw) {
  * legacy place-map object, or v2 structured object) into a complete,
  * normalized configuration object safe for both the UI and scoring engine.
  */
-export function parseLeagueConfig(raw) {
+function parseLeagueConfigCore(raw) {
   let obj = raw;
   if (typeof raw === 'string') {
     const trimmed = raw.trim();
@@ -553,6 +554,88 @@ export function parseLeagueConfig(raw) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Season operations (2026-12-13, leagues phase 2): enrollment, chop, re-entry,
+// guests, rules lock, divisions, teams, awards and hybrid cash-game points.
+// Stored in the same scoring_system JSONB, so no league row changes shape and
+// every older league reads with these defaults. Per-event exclusions and
+// multipliers live in commander_league_event_overrides (one row per event).
+// ---------------------------------------------------------------------------
+export const ENROLLMENT_MODES = Object.freeze([
+  { value: 'auto', label: 'Auto-Enroll Every Entrant' },
+  { value: 'opt_in', label: 'Registered League Members Only' },
+  { value: 'paid_only', label: 'Paid Members Only' },
+]);
+export const DEAL_CHOP_RULES = Object.freeze([
+  { value: 'official_order', label: 'Official Recorded Finish Order' },
+  { value: 'split_equal', label: 'Equal Split Of Remaining Finish Points' },
+  { value: 'chip_leader_order', label: 'Chip Leader Gets 1st, Rest Split' },
+]);
+export const REENTRY_RULES = Object.freeze([
+  { value: 'best_finish_only', label: 'Best Finish Only (One Points Entry Per Event)' },
+  { value: 'first_entry_only', label: 'First Entry Only Counts' },
+]);
+export const FIELD_SIZE_BASES = Object.freeze([
+  { value: 'unique_players', label: 'Unique Players' },
+  { value: 'total_entries', label: 'Total Entries (Re-Entries Count)' },
+]);
+export const GUEST_RULES = Object.freeze([
+  { value: 'hold_slot', label: 'Hold Slot (Members Keep Their Finish)' },
+  { value: 'compress_up', label: 'Compress Up (Members Move Up Past Guests)' },
+]);
+export const EVENT_MULTIPLIERS = Object.freeze([1, 1.5, 2, 3]);
+
+const PLAYER_KEY_RE = /^[pmn]:.{1,200}$/;
+
+/** Follow merge aliases to the surviving player key (cycle-safe). */
+export function resolvePlayerAlias(key, aliases) {
+  let k = key;
+  const seen = new Set();
+  while (aliases && aliases[k] && !seen.has(k)) { seen.add(k); k = aliases[k]; }
+  return k;
+}
+
+function readSeasonExtensions(obj) {
+  const o = obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
+  const pick = (list, v, d) => (list.some(x => x.value === v) ? v : d);
+  const aliases = {};
+  if (o.player_aliases && typeof o.player_aliases === 'object' && !Array.isArray(o.player_aliases)) {
+    for (const [from, to] of Object.entries(o.player_aliases).slice(0, 2000)) {
+      if (PLAYER_KEY_RE.test(from) && PLAYER_KEY_RE.test(String(to)) && from !== to) aliases[from] = String(to);
+    }
+  }
+  return {
+    player_aliases: aliases,
+    enrollment_mode: pick(ENROLLMENT_MODES, o.enrollment_mode, 'auto'),
+    dues_required_for_championship: Boolean(o.dues_required_for_championship),
+    deal_chop_rule: pick(DEAL_CHOP_RULES, o.deal_chop_rule, 'official_order'),
+    reentry_rule: pick(REENTRY_RULES, o.reentry_rule, 'best_finish_only'),
+    field_size_basis: pick(FIELD_SIZE_BASES, o.field_size_basis, 'unique_players'),
+    max_reentries: clampNum(o.max_reentries, 0, 0, 50),
+    freezeout_bonus: clampNum(o.freezeout_bonus, 0, 0, 10000),
+    guest_rule: pick(GUEST_RULES, o.guest_rule, 'hold_slot'),
+    rules_locked: Boolean(o.rules_locked),
+    max_buyin_amount: clampNum(o.max_buyin_amount, 0, 0, 1000000),
+    division_name: typeof o.division_name === 'string' ? o.division_name.slice(0, 60) : '',
+    teams_enabled: Boolean(o.teams_enabled),
+    team_max_size: clampNum(o.team_max_size, 5, 2, 10),
+    team_counting_scores: clampNum(o.team_counting_scores, 0, 0, 10),
+    awards_enabled: o.awards_enabled === undefined ? true : Boolean(o.awards_enabled),
+    cash_points_per_hour: clampNum(o.cash_points_per_hour, 0, 0, 1000),
+    high_hand_points: clampNum(o.high_hand_points, 0, 0, 10000),
+    public_standings: o.public_standings === undefined ? true : Boolean(o.public_standings),
+  };
+}
+
+export function parseLeagueConfig(raw) {
+  const core = parseLeagueConfigCore(raw);
+  let obj = raw;
+  if (typeof raw === 'string' && raw.trim().startsWith('{')) {
+    try { obj = JSON.parse(raw.trim()); } catch { obj = null; }
+  }
+  return { ...core, ...readSeasonExtensions(obj) };
+}
+
 /**
  * Sanitize and prepare a scoring_system payload for DB storage (POST/PUT).
  * Accepts either a legacy string ('points' | 'bounty' | 'chips' | 'custom')
@@ -668,6 +751,18 @@ export function calculateEventPoints(result, configInput, eventContext = {}) {
   if (cfg.itm_bonus > 0 && cashed) {
     pts += cfg.itm_bonus;
   }
+  // Early-bird: registered before the event started (set by the engine from
+  // the entry's own timestamps, never typed by staff).
+  if (cfg.early_bird_bonus > 0 && result?.early_bird) {
+    pts += cfg.early_bird_bonus;
+  }
+  // Freezeout bonus: played the event on a single entry.
+  if (cfg.freezeout_bonus > 0 && Number(result?.entries) === 1) {
+    pts += cfg.freezeout_bonus;
+  }
+  // Major / double-points event multiplier applies to the whole score.
+  const mult = Number(eventContext.multiplier);
+  if (Number.isFinite(mult) && mult > 0 && mult !== 1) pts *= mult;
 
   return Math.max(0, Math.round(pts));
 }
