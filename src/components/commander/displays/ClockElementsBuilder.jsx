@@ -153,10 +153,6 @@ function TileStyleFields({ tile, options, onOptions }) {
   const label = tile.label;
   return <>
     <CustomTextField label="Label" max={CLOCK_LABEL_MAX} placeholder={label} tokens={false} value={options.label} onCommit={text => onOptions({ label: text }, true)} />
-    <label className={ui.tileCheck}>
-      <input type="checkbox" aria-label={`Hide ${label} Label`} checked={options.hideLabel === true} onChange={event => onOptions({ hideLabel: event.target.checked || '' })} />
-      <span>Hide Label</span>
-    </label>
     <label className={ui.tileField}><span>Size</span>
       <select aria-label={`${label} Size`} value={options.size || 'standard'} onChange={event => onOptions({ size: event.target.value === 'standard' ? '' : event.target.value })}>
         {CLOCK_TILE_SIZES.map(size => <option key={size.id} value={size.id}>{size.label}</option>)}
@@ -166,6 +162,10 @@ function TileStyleFields({ tile, options, onOptions }) {
       <select aria-label={`${label} Frame`} value={options.finish || 'steel'} onChange={event => onOptions({ finish: event.target.value === 'steel' ? '' : event.target.value })}>
         {CLOCK_TILE_FINISHES.map(finish => <option key={finish.id} value={finish.id}>{finish.label}</option>)}
       </select>
+    </label>
+    <label className={ui.tileCheck}>
+      <input type="checkbox" aria-label={`Hide ${label} Label`} checked={options.hideLabel === true} onChange={event => onOptions({ hideLabel: event.target.checked || '' })} />
+      <span>Hide Label</span>
     </label>
   </>;
 }
@@ -232,6 +232,7 @@ export default function ClockElementsBuilder({ displayOptions, onChange, venueId
     commit(zoneId, ids);
   };
   const flagged = Object.keys(warnings).filter(id => placed.has(id));
+  const hardToRead = `Hard To Read From ${look.distance || CLOCK_CHECK_DISTANCES[0]} Ft On A ${look.screen || CLOCK_CHECK_SCREENS[0]} In TV`;
   return <section aria-label="Clock Elements" className={ui.elements} data-tour="cs-elements">
     <div className={ui.builderBar} role="group" aria-label="Edit History">
       <SatinButton size="sm" aria-label="Undo" disabled={!undo?.canUndo} onClick={() => undo?.onUndo()}><Undo2 size={16} /> Undo</SatinButton>
@@ -243,6 +244,21 @@ export default function ClockElementsBuilder({ displayOptions, onChange, venueId
     </div>
     {grid && <GridEditor layout={layout} onLayout={save} warnings={warnings} />}
     {note && <p role="status" className={ui.gridNote}>{note}</p>}
+    <SatinPanel as="section" depth="inset" aria-label="Readability Check" className={ui.zone} data-tour="cs-readability">
+      <h3 className={ui.zoneHead}>Readability Check<span data-readability-count={flagged.length}>{flagged.length ? `${flagged.length} Hard To Read` : 'All Readable'}</span></h3>
+      <div className={ui.tileSettings}>
+        <label className={ui.tileField}><span>TV Size</span>
+          <select aria-label="Check TV Size" value={look.screen || CLOCK_CHECK_SCREENS[0]} onChange={event => save(setClockLook(layout, { screen: Number(event.target.value) === CLOCK_CHECK_SCREENS[0] ? '' : Number(event.target.value) }))}>
+            {[...CLOCK_CHECK_SCREENS].sort((a, b) => a - b).map(size => <option key={size} value={size}>{`${size} In TV`}</option>)}
+          </select>
+        </label>
+        <label className={ui.tileField}><span>Viewing Distance</span>
+          <select aria-label="Check Viewing Distance" value={look.distance || CLOCK_CHECK_DISTANCES[0]} onChange={event => save(setClockLook(layout, { distance: Number(event.target.value) === CLOCK_CHECK_DISTANCES[0] ? '' : Number(event.target.value) }))}>
+            {CLOCK_CHECK_DISTANCES.map(feet => <option key={feet} value={feet}>{`${feet} Ft`}</option>)}
+          </select>
+        </label>
+      </div>
+    </SatinPanel>
     {CLOCK_ZONES.map(zone => {
       const ids = layout.zones[zone.id];
       const available = CLOCK_TILES.filter(tile => tile.zones.includes(zone.id) && !placed.has(tile.id));
@@ -258,7 +274,7 @@ export default function ClockElementsBuilder({ displayOptions, onChange, venueId
               {!grid && <SatinButton size="sm" aria-label={`Move ${label} Up`} disabled={index === 0} onClick={() => move(zone.id, index, -1)}><ArrowUp size={16} /></SatinButton>}
               {!grid && <SatinButton size="sm" aria-label={`Move ${label} Down`} disabled={index === ids.length - 1} onClick={() => move(zone.id, index, 1)}><ArrowDown size={16} /></SatinButton>}
               <SatinButton size="sm" variant="danger" aria-label={`Remove ${label}`} onClick={() => commit(zone.id, ids.filter(item => item !== id))}><X size={16} /></SatinButton>
-              {warning && <p className={ui.tileWarning} role="alert" data-readability-warning={id}>{`Small On The TV: ${warning.tvPx}px, Needs ${warning.needPx}px`}</p>}
+              {warning && <p className={ui.tileWarning} role="alert" data-readability-warning={id} data-tv-px={warning.tvPx} data-need-px={warning.needPx}>{hardToRead}</p>}
               <div className={ui.tileSettings} role="group" aria-label={`${label} Settings`}>
                 <label className={ui.tileField}><span>Show When</span>
                   <select aria-label={`Show ${label} When`} value={options.when || 'always'} onChange={event => setOptions(id, { when: event.target.value })}>
@@ -288,21 +304,6 @@ export default function ClockElementsBuilder({ displayOptions, onChange, venueId
         </div>}
       </SatinPanel>;
     })}
-    <SatinPanel as="section" depth="inset" aria-label="Readability Check" className={ui.zone} data-tour="cs-readability">
-      <h3 className={ui.zoneHead}>Readability Check<span data-readability-count={flagged.length}>{flagged.length ? `${flagged.length} Small On The TV` : 'All Readable'}</span></h3>
-      <div className={ui.tileSettings}>
-        <label className={ui.tileField}><span>TV Size</span>
-          <select aria-label="Check TV Size" value={look.screen || CLOCK_CHECK_SCREENS[0]} onChange={event => save(setClockLook(layout, { screen: Number(event.target.value) === CLOCK_CHECK_SCREENS[0] ? '' : Number(event.target.value) }))}>
-            {[...CLOCK_CHECK_SCREENS].sort((a, b) => a - b).map(size => <option key={size} value={size}>{`${size} In TV`}</option>)}
-          </select>
-        </label>
-        <label className={ui.tileField}><span>Viewing Distance</span>
-          <select aria-label="Check Viewing Distance" value={look.distance || CLOCK_CHECK_DISTANCES[0]} onChange={event => save(setClockLook(layout, { distance: Number(event.target.value) === CLOCK_CHECK_DISTANCES[0] ? '' : Number(event.target.value) }))}>
-            {CLOCK_CHECK_DISTANCES.map(feet => <option key={feet} value={feet}>{`${feet} Ft`}</option>)}
-          </select>
-        </label>
-      </div>
-    </SatinPanel>
     {history.length > 0 && <SatinPanel as="section" depth="inset" aria-label="Saved Versions" className={ui.zone} data-tour="cs-versions">
       <h3 className={ui.zoneHead}>Saved Versions<span>{`${history.length} Of 10`}</span></h3>
       <ul className={ui.tiles}>

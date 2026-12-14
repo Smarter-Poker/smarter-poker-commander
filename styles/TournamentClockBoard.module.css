@@ -37,11 +37,11 @@
     linear-gradient(145deg, #e4ebf2, #2a3139 18%, #a9b4c0 42%, #0c1014 72%, #d3dce6) border-box;
   box-shadow: inset 0 1px 1px #ffffff8c, inset 0 -2px 3px #000, 0 2px 5px #000e; }
 .finish[data-clock-finish="teal_edge"] {
-  background: radial-gradient(ellipse at 50% 16%, #14b8a64d, transparent 78%) padding-box,
+  background: radial-gradient(ellipse at 50% 16%, #0e8fa066, transparent 78%) padding-box,
     linear-gradient(180deg, #0004, #000a) padding-box,
     linear-gradient(var(--clock-tile-base, var(--clock-bg)), var(--clock-tile-base, var(--clock-bg))) padding-box,
-    linear-gradient(145deg, #d6fff9, #18a093 18%, #8debe0 42%, #0a5650 72%, #c4fff7) border-box;
-  box-shadow: inset 0 1px 1px #d6fff9b0, inset 0 -2px 3px #000d, 0 2px 4px #000c, 0 0 6px #14b8a633; }
+    linear-gradient(145deg, #d4fbff, #0e8fa0 18%, #9fd0d8 42%, #0b5866 72%, #c6f8ff) border-box;
+  box-shadow: inset 0 1px 1px #d4fbffb0, inset 0 -2px 3px #000d, 0 2px 4px #000c, 0 0 6px #0e8fa04d; }
 .finish[data-clock-finish="cobalt"] {
   background: radial-gradient(ellipse at 50% 16%, #1054ae80, transparent 80%) padding-box,
     linear-gradient(180deg, #0003, #0009) padding-box,

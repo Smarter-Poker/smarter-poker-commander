@@ -1417,14 +1417,17 @@ test('Clock Elements places the board on a snap grid by keyboard, styles tiles, 
   await expect(check.locator('[data-readability-count]')).not.toHaveText('All Readable');
   const flagged = await builder.locator('[data-readability-warning]').evaluateAll(list => list.map(el => el.getAttribute('data-readability-warning')));
   expect(flagged.length).toBeGreaterThan(0);
-  await expect(builder.locator('[data-readability-warning]').first()).toHaveText(/^Small On The TV: \d+px, Needs \d+px$/);
+  await expect(builder.locator('[data-readability-warning]').first()).toHaveText('Hard To Read From 50 Ft On A 65 In TV');
+  // The flag carries the size the words would have on that TV and the size they need.
+  const sizes = await builder.locator('[data-readability-warning]').first().evaluate(el => [Number(el.getAttribute('data-tv-px')), Number(el.getAttribute('data-need-px'))]);
+  expect(sizes[0]).toBeLessThan(sizes[1]);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: 'test-results/clock-builder-phase-3-editor.png', fullPage: true });
 
   // Saving shows the warning and lets the room save anyway.
   await editor.getByRole('button', { name: 'Save Preset', exact: true }).click();
   const warning = editor.getByRole('alert', { name: 'Readability Warning' });
-  await expect(warning).toContainText('Small On The TV');
+  await expect(warning).toContainText('Hard To Read On The TV');
   await expect(page.getByText('Preset Saved.', { exact: true })).toHaveCount(0);
   await warning.getByRole('button', { name: 'Save Anyway' }).click();
   await expect(page.getByText('Preset Saved.', { exact: true })).toBeVisible();
@@ -1461,5 +1464,8 @@ test('Clock Elements places the board on a snap grid by keyboard, styles tiles, 
   await expect(page.getByText('Preset Saved.', { exact: true })).toBeVisible();
   expect(state.presetDisplay).not.toHaveProperty('layout');
   expect(state.presetDisplay.layout_history).toHaveLength(3);
+  // The open clock's sync allows one refresh per 500ms and runs a second one on a timer; this page's clock is frozen, so let it pass.
+  await clock.clock.runFor(600);
   await expect(clock.locator('[data-clock-layout="grid"]')).toHaveCount(0);
+  await expect(clock.locator('[data-clock-board="premium"]')).toBeVisible();
 });

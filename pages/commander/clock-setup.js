@@ -700,7 +700,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
                     </fieldset>
                     {editing.id && <p className="text-sm mt-3">Saving Updates Every Clock Using This Preset.</p>}
                     {saveCheck && Object.keys(readability).length > 0 && <SatinPanel role="alert" depth="inset" className={ui.readabilityAlert} aria-label="Readability Warning">
-                        <strong>{Object.keys(readability).length === 1 ? '1 Tile Is Small On The TV' : `${Object.keys(readability).length} Tiles Are Small On The TV`}</strong>
+                        <strong>{Object.keys(readability).length === 1 ? '1 Tile Is Hard To Read On The TV' : `${Object.keys(readability).length} Tiles Are Hard To Read On The TV`}</strong>
                         <div>
                             <SatinButton onClick={() => setSaveCheck(false)}>Keep Editing</SatinButton>
                             <SatinButton variant="primary" onClick={() => handleSave(true)} disabled={!canEdit || busy}>Save Anyway</SatinButton>
