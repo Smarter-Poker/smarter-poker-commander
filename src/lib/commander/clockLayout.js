@@ -17,6 +17,10 @@
  *
  * The layout is stored in commander_clock_presets.display_options.layout
  * (jsonb, no migration): { version: 1, zones: { left, center, right, bottom } }.
+ * Phase 2: a tile can carry settings. They live in an `options` map keyed by
+ * tile id, { when, text, image }, and a layout that has any is written as
+ * version 2. A layout with no settings is still written exactly as version 1,
+ * so every preset saved before Phase 2 is read and stored unchanged.
  *
  * select() returns null to hide the tile, a string to show it (CLOCK_TILE_PENDING
  * is the neutral placeholder for a value that is not known yet), or an array
@@ -28,7 +32,30 @@ import {
 } from './sdPalette';
 
 export const CLOCK_LAYOUT_VERSION = 1;
+export const CLOCK_LAYOUT_OPTIONS_VERSION = 2;
 export const CLOCK_TILE_PENDING = '--';
+export const CLOCK_TEXT_MAX = 120;
+
+// "Show When": the fixed list a tile's rule is chosen from. `always` is never stored.
+export const CLOCK_SHOW_WHEN = Object.freeze([
+  Object.freeze({ id: 'always', label: 'Always' }),
+  Object.freeze({ id: 'registration_open', label: 'Registration Open' }),
+  Object.freeze({ id: 'near_bubble', label: 'Near The Bubble' }),
+  Object.freeze({ id: 'in_money', label: 'In The Money' }),
+  Object.freeze({ id: 'on_break', label: 'On Break' }),
+  Object.freeze({ id: 'final_table', label: 'Final Table' }),
+  Object.freeze({ id: 'before_color_up', label: 'Level Before Color Up' }),
+]);
+const SHOW_WHEN_IDS = new Set(CLOCK_SHOW_WHEN.map(rule => rule.id));
+
+// Sample moments the editor preview can switch between.
+export const CLOCK_SAMPLE_MOMENTS = Object.freeze([
+  Object.freeze({ id: 'level', label: 'Level 1' }),
+  Object.freeze({ id: 'bubble', label: 'Bubble' }),
+  Object.freeze({ id: 'break', label: 'Break' }),
+  Object.freeze({ id: 'final_table', label: 'Final Table' }),
+  Object.freeze({ id: 'large', label: 'Large Numbers' }),
+]);
 
 export const CLOCK_ZONES = Object.freeze([
   Object.freeze({ id: 'left', label: 'Left Rail', max: 6 }),
@@ -40,6 +67,7 @@ export const CLOCK_ZONES = Object.freeze([
 export const CLOCK_TILE_CATEGORIES = Object.freeze(['Time', 'Blinds', 'Players', 'Chips', 'Prizes', 'Room']);
 
 const RAILS = Object.freeze(['left', 'right']);
+const RAILS_AND_BOTTOM = Object.freeze(['left', 'right', 'bottom']);
 const present = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
 const positive = value => present(value) && Number(value) > 0;
 
@@ -57,6 +85,35 @@ export function formatClockDuration(totalSeconds) {
 
 const count = key => d => (present(d[key]) ? formatClockChips(d[key]) : null);
 const cash = key => d => (positive(d[key]) ? formatClockMoney(d[key]) : null);
+const rows = key => d => (Array.isArray(d[key]) && d[key].length ? d[key] : null);
+
+/** A room's own line: control characters and markup brackets removed, one line, capped. */
+export function sanitizeClockText(raw) {
+  if (typeof raw !== 'string') return '';
+  // eslint-disable-next-line no-control-regex
+  return raw.replace(/[\u0000-\u001F\u007F<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, CLOCK_TEXT_MAX);
+}
+const IMAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * Where the clock is right now, from real facts only. A moment whose facts the
+ * feed did not send is simply not happening, so its tiles stay hidden.
+ */
+export function clockShowWhen(rule, d = {}) {
+  if (!rule || rule === 'always') return true;
+  const paid = positive(d.placesPaid) ? Number(d.placesPaid) : 0;
+  const left = positive(d.playersRemaining) ? Number(d.playersRemaining) : 0;
+  switch (rule) {
+    case 'registration_open': return d.registrationOpen === true;
+    // Within a tenth of the paid places of the money, and never fewer than three players away.
+    case 'near_bubble': return paid > 0 && left > paid && left - paid <= Math.max(3, Math.ceil(paid / 10));
+    case 'in_money': return paid > 0 && left > 0 && left <= paid;
+    case 'on_break': return d.onBreak === true;
+    case 'final_table': return d.finalTable === true;
+    case 'before_color_up': return d.levelBeforeColorUp === true;
+    default: return false;
+  }
+}
 
 // `flag` names the long-standing Display Options switch that also hides the tile.
 export const CLOCK_TILES = Object.freeze([
@@ -71,6 +128,12 @@ export const CLOCK_TILES = Object.freeze([
     select: count('rebuys'), sample: { rebuys: 12 } },
   { id: 'add_ons', label: 'Add-Ons', category: 'Players', zones: RAILS, form: 'stat',
     select: count('addOns'), sample: { addOns: 8 } },
+  { id: 're_entries', label: 'Re-Entries', category: 'Players', zones: RAILS, form: 'stat', feed: 'extras',
+    select: count('reEntries'), sample: { reEntries: 9 } },
+  { id: 'last_eliminated', label: 'Last Player Eliminated', category: 'Players', zones: RAILS, form: 'stat', feed: 'extras',
+    select: d => d.lastEliminated || null, sample: { lastEliminated: 'Sample P.' } },
+  { id: 'hand_for_hand', label: 'Hand For Hand', category: 'Players', zones: RAILS, form: 'stat',
+    select: d => (d.handForHand === true ? 'In Progress' : null), sample: { handForHand: true } },
   { id: 'players_to_money', label: 'Players To The Money', category: 'Players', zones: RAILS, form: 'stat',
     select: d => (!positive(d.placesPaid) || !positive(d.playersRemaining) ? null
       : Number(d.playersRemaining) > Number(d.placesPaid) ? formatClockChips(d.playersRemaining - d.placesPaid) : 'In The Money'),
@@ -141,15 +204,70 @@ export const CLOCK_TILES = Object.freeze([
   { id: 'bounty_pool', label: 'Bounty Pool', category: 'Prizes', zones: RAILS, form: 'stat',
     select: d => (positive(d.bountyValue) && present(d.bountyPool) ? formatClockMoney(d.bountyPool) : null),
     sample: { bountyPool: 3200 } },
+  { id: 'mystery_bounties', label: 'Mystery Bounties', category: 'Prizes', zones: RAILS, form: 'list', feed: 'extras',
+    select: rows('mysteryRows'),
+    sample: { mysteryRows: [{ label: '$10,000', value: '1 Left' }, { label: '$2,500', value: '2 Left' }, { label: '$500', value: '6 Left' }] } },
   // Room
   { id: 'tables_remaining', label: 'Tables Remaining', category: 'Room', zones: RAILS, form: 'stat',
     select: d => (positive(d.tablesRemaining) ? formatClockChips(d.tablesRemaining) : null), sample: { tablesRemaining: 8 } },
   { id: 'game_type', label: 'Game Type', category: 'Room', zones: RAILS, form: 'stat',
     select: d => d.gameType || null, sample: { gameType: "No Limit Hold'em" } },
-].map(tile => Object.freeze({ ...tile, zones: Object.freeze([...tile.zones]) })));
+  { id: 'seating', label: 'Seating', category: 'Room', zones: RAILS, form: 'list', feed: 'extras',
+    select: rows('seatingRows'),
+    sample: { seatingRows: [{ label: 'Tables', value: '8' }, { label: 'Seats Filled', value: '64' }, { label: 'Open Seats', value: '8' }] } },
+  { id: 'league_standings', label: 'League Standings', category: 'Room', zones: RAILS, form: 'list', feed: 'extras',
+    heading: d => d.leagueName || null, select: rows('leagueRows'),
+    sample: { leagueName: 'Sample League', leagueRows: [{ label: '1. Sample P.', value: '1,250' }, { label: '2. Next P.', value: '1,100' }, { label: '3. Third P.', value: '975' }] } },
+  { id: 'next_tournament', label: 'Next Tournament', category: 'Room', zones: RAILS, form: 'text', feed: 'extras',
+    select: d => (d.nextTournament?.name ? { lines: [d.nextTournament.name, d.nextTournament.detail].filter(Boolean) } : null),
+    sample: { nextTournament: { name: 'Sample Deepstack', detail: 'Sat 7:00 PM · $100 + $20' } } },
+  { id: 'sponsor_logos', label: 'Sponsor Logos', category: 'Room', zones: RAILS, form: 'sponsors', feed: 'slides',
+    select: rows('sponsors'), sample: { sponsors: [{ name: 'Sample Sponsor' }, { name: 'Second Sponsor' }] } },
+  { id: 'announcements_ticker', label: 'Announcements Ticker', category: 'Room', zones: ['bottom'], form: 'ticker', feed: 'announcements',
+    select: rows('announcements'), sample: { announcements: ['Sample Announcement', 'Second Sample Announcement'] } },
+  { id: 'custom_text', label: 'Custom Text', category: 'Room', zones: RAILS_AND_BOTTOM, form: 'text', options: ['text'],
+    select: (d, o) => renderClockText(o?.text || (d.sampleMode ? 'Your Text Here' : ''), d) || null, sample: {} },
+  { id: 'custom_image', label: 'Custom Image', category: 'Room', zones: RAILS, form: 'image', options: ['image'], feed: 'slides',
+    select: (d, o) => {
+      const src = o?.image && d.slideImages && typeof d.slideImages[o.image] === 'string' ? d.slideImages[o.image] : null;
+      return src ? { src } : d.sampleMode ? { src: null } : null;
+    }, sample: {} },
+].map(tile => Object.freeze({ ...tile, zones: Object.freeze([...tile.zones]), options: Object.freeze([...(tile.options || [])]) })));
 
 const TILE_BY_ID = new Map(CLOCK_TILES.map(tile => [tile.id, tile]));
 export const clockTile = id => TILE_BY_ID.get(id) || null;
+
+// Live tokens a room can type into Custom Text: every single-value tile, by its id,
+// plus the level and blinds the board already shows.
+const TOKEN_FORMS = ['stat', 'prize', 'break'];
+export const CLOCK_TEXT_TOKENS = Object.freeze([
+  ...CLOCK_TILES.filter(tile => TOKEN_FORMS.includes(tile.form) && tile.options.length === 0).map(tile => Object.freeze({ id: tile.id, label: tile.label })),
+  Object.freeze({ id: 'level', label: 'Level' }), Object.freeze({ id: 'blinds', label: 'Blinds' }),
+]);
+const TOKEN_IDS = new Set(CLOCK_TEXT_TOKENS.map(token => token.id));
+
+/** Custom Text with its {tokens} filled from the same facts the tiles read. An unknown value shows the neutral placeholder. */
+export function renderClockText(text, d = {}) {
+  const clean = sanitizeClockText(text);
+  if (!clean) return '';
+  return clean.replace(/\{([a-z_]+)\}/g, (typed, id) => {
+    if (!TOKEN_IDS.has(id)) return typed;
+    const value = id === 'level' ? (present(d.level) ? String(d.level) : null)
+      : id === 'blinds' ? (typeof d.blindsText === 'string' && d.blindsText ? d.blindsText : null)
+      : TILE_BY_ID.get(id).select(d);
+    return value === null || value === undefined || value === '' ? CLOCK_TILE_PENDING : String(value);
+  });
+}
+
+/** Settings for one placed tile, or null when it has none. Unknown keys and values are dropped. */
+function cleanTileOptions(tile, raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const clean = {};
+  if (typeof raw.when === 'string' && raw.when !== 'always' && SHOW_WHEN_IDS.has(raw.when)) clean.when = raw.when;
+  if (tile.options.includes('text')) { const text = sanitizeClockText(raw.text); if (text) clean.text = text; }
+  if (tile.options.includes('image') && typeof raw.image === 'string' && IMAGE_ID.test(raw.image)) clean.image = raw.image;
+  return Object.keys(clean).length ? clean : null;
+}
 
 export const DEFAULT_CLOCK_LAYOUT = Object.freeze({
   version: CLOCK_LAYOUT_VERSION,
@@ -161,12 +279,20 @@ export const DEFAULT_CLOCK_LAYOUT = Object.freeze({
   }),
 });
 
+const hasOptions = layout => Boolean(layout?.options) && Object.keys(layout.options).length > 0;
+
 export function cloneClockLayout(layout = DEFAULT_CLOCK_LAYOUT) {
-  return { version: CLOCK_LAYOUT_VERSION, zones: Object.fromEntries(CLOCK_ZONES.map(zone => [zone.id, [...layout.zones[zone.id]]])) };
+  const zones = Object.fromEntries(CLOCK_ZONES.map(zone => [zone.id, [...layout.zones[zone.id]]]));
+  if (!hasOptions(layout)) return { version: CLOCK_LAYOUT_VERSION, zones };
+  return { version: CLOCK_LAYOUT_OPTIONS_VERSION, zones,
+    options: Object.fromEntries(Object.entries(layout.options).map(([id, value]) => [id, { ...value }])) };
 }
 
+/** The saved settings of one placed tile ({} when it has none). */
+export const clockTileOptions = (layout, id) => layout?.options?.[id] || {};
+
 export function isDefaultClockLayout(layout) {
-  return Boolean(layout?.zones) && CLOCK_ZONES.every(zone => {
+  return Boolean(layout?.zones) && !hasOptions(layout) && CLOCK_ZONES.every(zone => {
     const a = layout.zones[zone.id], b = DEFAULT_CLOCK_LAYOUT.zones[zone.id];
     return Array.isArray(a) && a.length === b.length && a.every((id, i) => id === b[i]);
   });
@@ -190,7 +316,26 @@ function cleanClockLayout(raw) {
       clean[zone.id].push(id);
     }
   }
-  return { version: CLOCK_LAYOUT_VERSION, zones: clean };
+  // Settings are kept only for tiles that are placed, in placement order.
+  const source = raw.options && typeof raw.options === 'object' && !Array.isArray(raw.options) ? raw.options : null;
+  const options = {};
+  if (source) for (const id of used) {
+    const value = cleanTileOptions(TILE_BY_ID.get(id), source[id]);
+    if (value) options[id] = value;
+  }
+  return Object.keys(options).length
+    ? { version: CLOCK_LAYOUT_OPTIONS_VERSION, zones: clean, options }
+    : { version: CLOCK_LAYOUT_VERSION, zones: clean };
+}
+
+/** Change one placed tile's settings on an edited layout. Empty values clear the key. */
+export function setClockTileOptions(layout, id, patch) {
+  const next = cloneClockLayout(layout);
+  const merged = { ...(next.options?.[id] || {}), ...patch };
+  for (const key of Object.keys(merged)) if (merged[key] === '' || merged[key] === null || merged[key] === undefined || merged[key] === 'always') delete merged[key];
+  const options = { ...(next.options || {}) };
+  if (Object.keys(merged).length) options[id] = merged; else delete options[id];
+  return { ...next, options };
 }
 
 /**
@@ -260,7 +405,7 @@ export function applyClockLayout(displayOptions, edited) {
     const expected = DEFAULT_CLOCK_LAYOUT.zones[zone.id].filter(id => placed.has(id));
     return expected.length === clean.zones[zone.id].length && expected.every((id, i) => id === clean.zones[zone.id][i]);
   });
-  return onlySwitchesDiffer ? next : { ...next, layout: clean };
+  return onlySwitchesDiffer && !hasOptions(clean) ? next : { ...next, layout: clean };
 }
 
 /** A Display Options switch changed: a saved custom layout that dropped the tile gets it back. */
@@ -276,9 +421,33 @@ export function applyClockLayoutFlag(displayOptions, flag, checked) {
   return { ...next, layout };
 }
 
-/** Sample facts for previews: every tile's own sample, merged. */
-export function clockSampleFacts() {
-  return Object.assign({}, ...CLOCK_TILES.map(tile => tile.sample));
+// What each sample moment changes. Every other value is the tiles' own sample.
+const SAMPLE_MOMENTS = Object.freeze({
+  level: { registrationOpen: true, level: 1, blindsText: '100 / 200' },
+  bubble: { playersRemaining: 4, playersEliminated: 124, lateRegOpen: false, registrationOpen: false, level: 9, blindsText: '1,000 / 2,000' },
+  break: { onBreak: true, registrationOpen: true, level: 1, blindsText: '100 / 200' },
+  final_table: { playersRemaining: 3, playersEliminated: 125, finalTable: true, lateRegOpen: false, registrationOpen: false,
+    tablesRemaining: 1, level: 14, blindsText: '5,000 / 10,000' },
+  large: { registrationOpen: true, level: 1, blindsText: '100,000 / 200,000', totalEntries: 12480, playersRemaining: 6240, playersEliminated: 6240,
+    averageStack: 1250000, totalChips: 7800000000, startingStack: 625000, bigBlind: 200000, prizePool: 12500000, guarantee: 10000000,
+    firstPlace: 2500000, nextPayout: 1250000, rebuys: 1248, addOns: 1024, reEntries: 2496, bountyPool: 1250000, tablesRemaining: 694,
+    payouts: [{ place: 1, amount: 2500000 }, { place: 2, amount: 1500000 }, { place: 3, amount: 1000000 }] },
+});
+
+/** Sample facts for previews: every tile's own sample, merged, at the chosen sample moment. */
+export function clockSampleFacts(moment = 'level') {
+  return Object.assign({ sampleMode: true }, ...CLOCK_TILES.map(tile => tile.sample), SAMPLE_MOMENTS[moment] || SAMPLE_MOMENTS.level);
+}
+
+/** The feeds a layout's placed tiles need: which of `extras`, `slides`, `announcements`, and the tile ids per feed. */
+export function clockLayoutFeeds(layout) {
+  const feeds = { extras: [], slides: [], announcements: [] };
+  const clean = normalizeClockLayout(layout);
+  if (clean) for (const zone of CLOCK_ZONES) for (const id of clean.zones[zone.id]) {
+    const feed = TILE_BY_ID.get(id).feed;
+    if (feed) feeds[feed].push(id);
+  }
+  return feeds;
 }
 
 const rowBlinds = row => (Number(row?.big_bet) > 0
@@ -294,9 +463,14 @@ const rowSeconds = row => (Number(row?.duration ?? row?.duration_minutes) || 0) 
  * levelIndex: index of the current row. levelNumber: current playing level.
  * levelSeconds: confirmed seconds left in the current row. nowMs: server-synced now.
  * payouts: the full ladder as [{ place, amount }] with resolved amounts.
+ * extras: the clock feed's `extras` block (re-entries, last elimination, seating,
+ * league, mystery bounties, next tournament). lateRegistration: the feed's own
+ * late registration report. alerts: { on_break, final_table, hand_for_hand }.
+ * feeds: { sponsors, announcements, slideImages } read from the room's existing records.
  */
 export function buildClockFacts({ tournament = {}, stats = {}, blindStructure = [], levelIndex = 0, levelNumber = null,
-  levelSeconds = null, nowMs = null, payouts = [], playersRemaining = null, bigBlind = null, gameType = null, started = false } = {}) {
+  levelSeconds = null, nowMs = null, payouts = [], playersRemaining = null, bigBlind = null, gameType = null, started = false,
+  extras = null, lateRegistration = null, alerts = null, feeds = null } = {}) {
   const t = tournament || {}, s = stats || {};
   const rows = Array.isArray(blindStructure) ? blindStructure : [];
   const index = Math.max(0, Number(levelIndex) || 0);
@@ -362,7 +536,59 @@ export function buildClockFacts({ tournament = {}, stats = {}, blindStructure = 
       if (n === facts.lateRegLevel && !rows[i]?.is_break) { lastRow = i; break; }
     }
     facts.lateRegSeconds = facts.lateRegOpen && started && lastRow >= index ? secondsUntilRow(lastRow + 1) : null;
+    // The clock feed's own report wins: it follows unscheduled breaks, which the schedule cannot.
+    const report = lateRegistration && typeof lateRegistration === 'object' && typeof lateRegistration.open === 'boolean' ? lateRegistration : null;
+    if (report) {
+      facts.lateRegOpen = report.open;
+      const since = report.counting && present(nowMs) && present(report.at_ms) ? Math.max(0, (Number(nowMs) - Number(report.at_ms)) / 1000) : 0;
+      facts.lateRegSeconds = report.open && present(report.seconds_left) ? Math.max(0, Math.floor(Number(report.seconds_left) - since)) : null;
+    }
   }
+
+  // Moments the "Show When" rules read.
+  const a = alerts && typeof alerts === 'object' ? alerts : {};
+  facts.onBreak = a.on_break === true || rows[index]?.is_break === true;
+  facts.finalTable = a.final_table === true;
+  facts.handForHand = a.hand_for_hand === true;
+  facts.registrationOpen = !started ? true : facts.lateRegOpen === true;
+  facts.levelBeforeColorUp = Boolean(rows.length) && !rows[index]?.is_break && rows[index + 1]?.is_break === true
+    && (positive(rows[index + 1].color_up) || /color[\s-]*up/i.test(String(rows[index + 1].label || '')));
+
+  // Tournament and room records the clock feed reports on request. Absent stays absent.
+  const x = extras && typeof extras === 'object' ? extras : {};
+  const text = value => (typeof value === 'string' && value.trim() ? value.trim() : null);
+  facts.reEntries = present(x.reentries) ? Number(x.reentries) : null;
+  facts.lastEliminated = text(x.last_eliminated?.name);
+  if (positive(x.seating?.tables)) facts.seatingRows = [
+    { label: 'Tables', value: formatClockChips(x.seating.tables) },
+    ...(present(x.seating.seated) ? [{ label: 'Seats Filled', value: formatClockChips(x.seating.seated) }] : []),
+    ...(present(x.seating.open_seats) ? [{ label: 'Open Seats', value: formatClockChips(x.seating.open_seats) }] : []),
+  ];
+  const standings = Array.isArray(x.league?.standings) ? x.league.standings.filter(row => text(row?.name) && present(row?.points)) : [];
+  if (standings.length) {
+    facts.leagueName = text(x.league.name);
+    facts.leagueRows = standings.slice(0, 5).map((row, i) => ({ label: `${i + 1}. ${row.name.trim()}`, value: formatClockChips(row.points) }));
+  }
+  const tiers = Array.isArray(x.mystery_bounty?.tiers) ? x.mystery_bounty.tiers.filter(tier => positive(tier?.amount) && positive(tier?.remaining)) : [];
+  if (positive(x.mystery_bounty?.remaining_envelopes)) {
+    facts.mysteryRows = [{ label: 'Remaining', value: formatClockChips(x.mystery_bounty.remaining_envelopes) }];
+  } else if (tiers.length) facts.mysteryRows = tiers.slice(0, 4).map(tier => ({ label: formatClockMoney(tier.amount), value: `${formatClockChips(tier.remaining)} Left` }));
+  if (text(x.next_tournament?.name)) {
+    const starts = Date.parse(x.next_tournament.scheduled_start || '');
+    let when = null;
+    if (Number.isFinite(starts)) {
+      const format = { weekday: 'short', hour: 'numeric', minute: '2-digit' };
+      try { when = new Date(starts).toLocaleString('en-US', { ...format, ...(text(x.next_tournament.time_zone) ? { timeZone: x.next_tournament.time_zone } : {}) }); }
+      catch { when = new Date(starts).toLocaleString('en-US', format); }
+    }
+    const buyIn = positive(x.next_tournament.buyin_amount)
+      ? formatClockMoney(x.next_tournament.buyin_amount) + (positive(x.next_tournament.buyin_fee) ? ` + ${formatClockMoney(x.next_tournament.buyin_fee)}` : '') : null;
+    facts.nextTournament = { name: text(x.next_tournament.name), detail: [when, buyIn].filter(Boolean).join(' · ') || null };
+  }
+  const f = feeds && typeof feeds === 'object' ? feeds : {};
+  if (Array.isArray(f.sponsors) && f.sponsors.length) facts.sponsors = f.sponsors;
+  if (Array.isArray(f.announcements) && f.announcements.length) facts.announcements = f.announcements;
+  if (f.slideImages && typeof f.slideImages === 'object') facts.slideImages = f.slideImages;
 
   const startMs = Date.parse(t.actual_start || t.started_at || '');
   if (present(nowMs) && Number(nowMs) > 0) {

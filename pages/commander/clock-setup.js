@@ -4,7 +4,8 @@ import { clockDefaultChange, clockPresetOptions } from '../../src/lib/commander/
 import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../src/lib/commander/clockDisplayDefaults';
 import { ClockSampleBoard, ClockThemePreview, ClockDisplayHeader, clockThemeStyle } from '../../src/components/commander/displays/TournamentClockBoard';
 import ClockElementsBuilder from '../../src/components/commander/displays/ClockElementsBuilder';
-import { applyClockLayoutFlag, normalizeClockPreset } from '../../src/lib/commander/clockLayout';
+import { CLOCK_SAMPLE_MOMENTS, applyClockLayoutFlag, normalizeClockPreset } from '../../src/lib/commander/clockLayout';
+import { clockSlideImages } from '../../src/lib/commander/useClockTileFeeds';
 import ClockDisplayThemes from '../../src/components/commander/displays/ClockDisplayThemes';
 import ui from '../../styles/ClockGallery.module.css';
 import board from '../../styles/TournamentClockBoard.module.css';
@@ -106,17 +107,17 @@ export default function ClockSetup() {
 }
 
 // Sample data stays local. The TV board, header and stylesheet are shared unchanged.
-function SampleClock({ scene, theme, displayOptions, venueName, venueLogo, venueFallbackLogo }) {
-    if (scene === 'level') {
+function SampleClock({ scene, theme, displayOptions, venueName, venueLogo, venueFallbackLogo, facts }) {
+    if (scene !== 'break') {
         return <ClockThemePreview theme={theme} displayOptions={displayOptions} venueName={venueName}
-            venueLogo={venueLogo} venueFallbackLogo={venueFallbackLogo} />;
+            venueLogo={venueLogo} venueFallbackLogo={venueFallbackLogo} scene={scene} facts={facts} />;
     }
     const image = displayOptions.background_image_url;
     return (
         <div className={board.preview} role="group" aria-label="Clock Theme Preview"
             style={{ ...clockThemeStyle(theme), ...(image ? { backgroundImage: `url(${image})`, backgroundSize: 'cover' } : {}) }}>
             <ClockDisplayHeader venueName={venueName} title="Tournament Preview" logo={venueLogo} fallbackLogo={venueFallbackLogo} />
-            <ClockSampleBoard displayOptions={displayOptions} scene="break" />
+            <ClockSampleBoard displayOptions={displayOptions} scene="break" facts={facts} />
             <div className={board.previewFooter}>Dealer Rotation <span>Powered By Smarter Poker</span></div>
         </div>
     );
@@ -162,6 +163,18 @@ export function ClockPresetStudio({ staff, canEdit }) {
     const [previewScene, setPreviewScene] = useState('level');
     const [previewEventError, setPreviewEventError] = useState('');
     const [toast, setToast] = useState(null);
+    // The room's display image library, read once the editor is open: the Custom Image tile picks from it.
+    const [slides, setSlides] = useState(null);
+    const editorOpen = Boolean(editing);
+    useEffect(() => {
+        if (!editorOpen || !staff?.venue_id) return;
+        const controller = new AbortController();
+        commanderFetch(`/api/commander/displays/slides?venue_id=${encodeURIComponent(staff.venue_id)}`, { signal: controller.signal })
+            .then(res => readJson(res).then(json => { if (!apiFailed(res, json)) setSlides(asArray(apiData(json).slides)); }))
+            .catch(err => { if (err?.name !== 'AbortError') console.warn('Clock Image Library', err?.message || err); });
+        return () => controller.abort();
+    }, [editorOpen, staff?.venue_id]);
+    const sampleFacts = slides ? { slideImages: clockSlideImages(slides) } : undefined;
 
     useEffect(() => {
         if (!toast) return;
@@ -409,11 +422,12 @@ export function ClockPresetStudio({ staff, canEdit }) {
                 <SampleClock scene={sampleScene} theme={editing ? formTheme : selected.theme}
                     displayOptions={editing ? formDisplay : selected.display_options || DEFAULT_DISPLAY_OPTIONS}
                     venueName={previewBrand.name || staff?.venue_name || 'Club Commander'} venueLogo={previewBrand.logo_url}
-                    venueFallbackLogo={previewBrand.custom_logo_url} />
+                    venueFallbackLogo={previewBrand.custom_logo_url} facts={sampleFacts} />
             </div>
-            <div role="group" aria-label="Sample Scene" className={ui.segment}>
-                <SatinButton pressed={sampleScene === 'level'} onClick={() => setSampleScene('level')}>Blind Level</SatinButton>
-                <SatinButton pressed={sampleScene === 'break'} onClick={() => setSampleScene('break')}>Break</SatinButton>
+            <div role="group" aria-label="Sample Scene" className={`${ui.segment} ${ui.moments}`}>
+                {CLOCK_SAMPLE_MOMENTS.map(moment => (
+                    <SatinButton key={moment.id} pressed={sampleScene === moment.id} onClick={() => setSampleScene(moment.id)}>{moment.label}</SatinButton>
+                ))}
             </div>
         </div>
     );
@@ -465,7 +479,8 @@ export function ClockPresetStudio({ staff, canEdit }) {
                                 </div>
                             )}
                             {tab === 'Elements' && (
-                                <ClockElementsBuilder displayOptions={formDisplay} onChange={setFormDisplay} />
+                                <ClockElementsBuilder displayOptions={formDisplay} onChange={setFormDisplay}
+                                    venueId={staff?.venue_id} slides={slides} onSlides={setSlides} />
                             )}
                             {tab === 'Audio' && (
                                 <div className="min-w-0">

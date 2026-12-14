@@ -56,6 +56,7 @@ import {
 import { publicMysteryCounts } from '../../../../src/lib/commander/mysteryBounty';
 import { sanitizePauseReason } from '../../../../src/lib/commander/announcementVoices';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
+import { lateRegistrationFeed, loadClockExtras, requestedClockExtras } from '../../../../src/lib/commander/clockExtras';
 
 /**
  * Whether the caller of the public clock may see full player names on the
@@ -942,6 +943,19 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       ? publicMysteryCounts(settings.mystery_bounty?.tiers?.length
           ? settings.mystery_bounty.tiers : settings.mystery_bounty_envelopes)
       : null;
+    // Clock Builder Phase 2: records the optional tiles read, only for a TV that
+    // asks (?include=extras&tiles=...) and only the tiles it named.
+    let clockExtras;
+    if (include.includes('extras')) {
+      const extraTiles = requestedClockExtras(req.query.tiles);
+      const namesNeeded = extraTiles.includes('last_eliminated') || extraTiles.includes('league_standings');
+      const extraFullNames = namesNeeded
+        ? (fullNamesResolved ?? await clockCallerSeesFullNames(req, getSupabase(), tournament.venue_id))
+        : false;
+      clockExtras = extraTiles.length
+        ? await loadClockExtras(getSupabase(), { tournament, tiles: extraTiles, fullNames: Boolean(extraFullNames), mysteryVault: mysteryVaultTelemetry, nowMs: serverNowMs })
+        : {};
+    }
     const wave3Telemetry = {
       final_table_adjustment: finalTableAdjustment,
       late_reg_metrics: lateRegMetrics,
@@ -994,8 +1008,11 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           // B-30: manual break countdown for the displays.
           onBreak: Boolean(clockState?.on_break),
           breakEndsAt: clockState?.on_break ? (clockState.break_ends_at || null) : null,
-          breakSecondsLeft: breakSecondsLeft(clockState, serverNowMs)
+          breakSecondsLeft: breakSecondsLeft(clockState, serverNowMs),
+          // Late registration as this clock sees it, unscheduled breaks included (null when the event has none).
+          lateRegistration: lateRegistrationFeed({ tournament, blindStructure, currentLevelIndex: currentLevel, remainingSeconds, clockState, nowMs: serverNowMs })
         },
+        ...(clockExtras ? { extras: clockExtras } : {}),
         // 2026-07-25 audit fix: expose the floor message stored in settings.clock_state
         // message.js stamps expires_at on every floor announcement, and this
         // returned it regardless. The TD's own display filters on expiry, but
