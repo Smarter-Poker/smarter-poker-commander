@@ -102,7 +102,9 @@ export const SENSITIVE_SESSION_PREFIXES = [
 ];
 
 /** IndexedDB database names storing offline staff/cage mutations. */
-export const COMMANDER_IDB_DATABASES = ['commander_offline_v1'];
+// commander_offline_keys_v1 holds the key that seals offline enrollment
+// details (offlineDesk.js); deleting it makes any leftover copy unreadable.
+export const COMMANDER_IDB_DATABASES = ['commander_offline_v1', 'commander_offline_keys_v1'];
 
 /** Marker read once by pages/commander/login.js, which then deletes it. */
 export const EXPLICIT_LOGOUT_KEY = 'commander_explicit_logout';

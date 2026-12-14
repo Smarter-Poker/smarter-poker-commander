@@ -1,5 +1,6 @@
 import { membershipPlanStatus } from '../../src/lib/commander/memberDefaults';
 import dynamic from 'next/dynamic';
+import { warmOfflineDesk } from '../../src/lib/commander/warmOfflineDesk';
 /**
  * Club Commander - Members Page
  * Full member management: list, search, quick status filters, sort, CSV import/export,
@@ -253,7 +254,13 @@ export default function MembersPage() {
 
   useEffect(() => { showAddModalRef.current = showAddModal; }, [showAddModal]);
 
-  useEffect(() => { busEmit.sessionStart('commander-members'); }, []);
+  useEffect(() => {
+    busEmit.sessionStart('commander-members');
+    warmOfflineDesk([
+      () => import('../../src/components/commander/members/AddMemberModal'),
+      () => import('../../src/lib/commander/offlineDesk'),
+    ]);
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -1071,12 +1078,32 @@ export default function MembersPage() {
     // A new check-in starts clean: the previous member's league strip must
     // never sit under someone else's check-in (or a failed one).
     setCheckinLeague(null);
+    // Offline desk (2026-12-13): a check-in made while the internet is down is
+    // saved on this device and replays with the same operation ID, which the
+    // server dedupes, so the visit is counted once.
+    const operationId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : null;
+    const queueOffline = async () => {
+      const { queueOfflineCheckin, shortName } = await import('../../src/lib/commander/offlineDesk');
+      const label = shortName(m.first_name, m.last_name);
+      const queued = await queueOfflineCheckin({ memberId: m.id, operationId, name: label });
+      setToast(queued.ok
+        ? { type: 'success', text: `Check-In Saved Offline: ${label}. Will Sync When Reconnected.` }
+        : { type: 'error', text: queued.error });
+      if (queued.ok) setShowScanModal(false);
+    };
     try {
-      const res = await commanderFetch('/api/commander/members/checkin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ member_id: m.id }),
-      });
+      if (operationId && typeof navigator !== 'undefined' && navigator.onLine === false) return await queueOffline();
+      let res;
+      try {
+        res = await commanderFetch('/api/commander/members/checkin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ member_id: m.id, ...(operationId ? { operation_id: operationId } : {}) }),
+        });
+      } catch (netErr) {
+        if (operationId && netErr?.name === 'TypeError') return await queueOffline();
+        throw netErr;
+      }
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
         setToast({ type: 'error', text: extractErrText(json, 'Check-In Failed') });

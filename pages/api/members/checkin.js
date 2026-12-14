@@ -21,6 +21,13 @@ import {
   evaluateAndAwardMemberMilestones,
   attributeFrontDeskWinBackReturn,
 } from '../../../src/lib/commander/playerMilestones';
+import {
+  isFloorRequestId,
+  invalidRequestId,
+  claimFloorReceipt,
+  settleFloorReceipt,
+  receiptConflict,
+} from '../../../src/lib/commander/floorOperationServer';
 
 let _supabase = null;
 function getSupabase() {
@@ -47,10 +54,19 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
+    // Idempotent check-in (2026-12-13): a desk check-in queued while the
+    // internet was down replays with its operation_id. The first request
+    // claims it in commander_floor_operation_receipts; a replay answers from
+    // the stored receipt, so a visit (and any milestone) is counted once.
+    let receipt = null;
     try {
       const { member_id } = req.body || {};
       if (!member_id) {
         return res.status(400).json({ success: false, error: 'Member ID Is Required' });
+      }
+      const operationId = req.body?.operation_id ?? null;
+      if (operationId !== null && operationId !== undefined && !isFloorRequestId(operationId)) {
+        return invalidRequestId(res);
       }
 
       const nowIso = new Date().toISOString();
@@ -149,6 +165,17 @@ export default async function handler(req, res) {
         });
       }
 
+      if (operationId) {
+        const claim = await claimFloorReceipt(getSupabase(), currentMember.venue_id, operationId, 'member_checkin', {
+          member_id: String(member_id),
+        });
+        if (claim.state === 'replay') {
+          return res.status(200).json({ success: true, data: { ...(claim.result?.data || {}), replayed: true } });
+        }
+        if (claim.state !== 'claimed') return receiptConflict(res, claim);
+        receipt = { venueId: currentMember.venue_id, key: operationId };
+      }
+
       const member = await recordMemberVisit(getSupabase(), currentMember, nowIso);
 
       // Log check-in event (non-fatal if table doesn't exist; never call .catch() directly on query builder)
@@ -191,18 +218,23 @@ export default async function handler(req, res) {
 
       const memberName = [member.first_name, member.last_name].filter(Boolean).join(' ') || 'Member';
 
-      return res.status(200).json({
-        success: true,
-        data: {
-          member_id,
-          checked_in_at: nowIso,
-          member_name: memberName,
-          total_visits: member.total_visits,
-          milestones_awarded: milestonesAwarded,
-          winback_redeemed: winbackRedeemed,
-        },
-      });
+      const data = {
+        member_id,
+        checked_in_at: nowIso,
+        member_name: memberName,
+        total_visits: member.total_visits,
+        milestones_awarded: milestonesAwarded,
+        winback_redeemed: winbackRedeemed,
+      };
+      if (receipt) {
+        const settled = await settleFloorReceipt(getSupabase(), receipt.venueId, receipt.key, { status: 'done', data });
+        if (settled.error) console.warn('[members/checkin] receipt settle warning:', settled.error.message || settled.error);
+      }
+      return res.status(200).json({ success: true, data });
     } catch (err) {
+      if (receipt) {
+        try { await settleFloorReceipt(getSupabase(), receipt.venueId, receipt.key, { status: 'failed' }); } catch { /* claim expires */ }
+      }
       console.warn('Check-in error:', err);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
