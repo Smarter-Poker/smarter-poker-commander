@@ -32,6 +32,11 @@ export default function StandaloneGlobalHeader() {
   // The desk is the only authenticated staff workspace using this fallback
   // header. Login, registration, SSO and onboarding must not offer the action.
   const isStaffDesk = router.pathname === '/commander/waitlist/desk';
+  useEffect(() => {
+    // This app-level header survives navigation between standalone routes.
+    // Never replay an old menu click when returning from sign-in or onboarding.
+    if (!isStaffDesk) setOpenTwoFactorRequest(0);
+  }, [isStaffDesk]);
   const [supabase, setSupabase] = useState(PENDING_SUPABASE);
   useEffect(() => {
     let alive = true;
