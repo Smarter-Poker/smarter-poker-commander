@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 137,
+  "tableCount": 139,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -1184,7 +1184,8 @@
       "waiver_signed_at": "string | null",
       "waiver_signer_name": "string | null",
       "waiver_version": "string | null",
-      "id_exception_approved_at": "string | null"
+      "id_exception_approved_at": "string | null",
+      "referred_by_member_id": "string | null"
     },
     "commander_membership_holds": {
       "created_at": "string",
@@ -1553,6 +1554,20 @@
       "source": "string",
       "venue_id": "number"
     },
+    "commander_reward_redemptions": {
+      "cadence_bucket": "string",
+      "cost_points": "number",
+      "created_at": "string",
+      "created_by": "string",
+      "created_by_name": "string",
+      "id": "string",
+      "item_id": "string",
+      "item_name": "string",
+      "member_id": "string",
+      "operation_id": "string",
+      "venue_id": "number",
+      "voided_at": "string | null"
+    },
     "commander_reward_seat_intervals": {
       "ended_at": "string | null",
       "id": "number",
@@ -1560,6 +1575,18 @@
       "seat_number": "number",
       "started_at": "string",
       "table_number": "number",
+      "venue_id": "number"
+    },
+    "commander_reward_store_items": {
+      "cost_points": "number",
+      "created_at": "string",
+      "description": "string",
+      "id": "string",
+      "is_active": "boolean",
+      "name": "string",
+      "sort_order": "number",
+      "stock": "number | null",
+      "updated_at": "string",
       "venue_id": "number"
     },
     "commander_reward_tier_events": {
@@ -2184,7 +2211,14 @@
       "vip_perk": "string",
       "vip_points": "number",
       "vip_priority_waitlist": "boolean",
-      "vip_seat_discount_pct": "number"
+      "vip_seat_discount_pct": "number",
+      "promo_schedule": "Json",
+      "game_multipliers": "Json",
+      "streak_days": "number",
+      "streak_bonus": "number",
+      "referral_bonus": "number",
+      "birthday_bonus": "number",
+      "store_enabled": "boolean"
     },
     "commander_venue_settings": {
       "auto_comp_rate": "number | null",
@@ -3275,6 +3309,45 @@
       ],
       "sourceMigration": "20261210234000_commander_tournament_schedule.sql"
     },
+    "commander_reward_award_birthday": {
+      "params": [
+        "p_venue",
+        "p_member"
+      ],
+      "sourceMigration": "20261214040446_commander_reward_loyalty_mechanics.sql"
+    },
+    "commander_reward_award_referral": {
+      "params": [
+        "p_venue",
+        "p_member"
+      ],
+      "sourceMigration": "20261214040446_commander_reward_loyalty_mechanics.sql"
+    },
+    "commander_reward_redeem": {
+      "params": [
+        "p_venue",
+        "p_member",
+        "p_item",
+        "p_actor",
+        "p_actor_name",
+        "p_operation"
+      ],
+      "sourceMigration": "20261214040446_commander_reward_loyalty_mechanics.sql"
+    },
+    "commander_reward_session_bonus": {
+      "params": [
+        "p_venue",
+        "p_session"
+      ],
+      "sourceMigration": "20261214040446_commander_reward_loyalty_mechanics.sql"
+    },
+    "commander_reward_spendable": {
+      "params": [
+        "p_venue",
+        "p_member"
+      ],
+      "sourceMigration": "20261214040446_commander_reward_loyalty_mechanics.sql"
+    },
     "commander_seat_waitlist_atomic": {
       "params": [
         "p_buyin",
@@ -3712,5 +3785,5 @@
       ]
     }
   },
-  "rpcCount": 99
+  "rpcCount": 104
 }

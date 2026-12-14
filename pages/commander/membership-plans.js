@@ -40,6 +40,10 @@ const VenueRewardRules = dynamic(
   { ssr: false }
 );
 
+const LoyaltyRulesEditor = dynamic(
+  () => import('../../src/components/commander/members/LoyaltyRulesEditor'),
+  { ssr: false }
+);
 const MembershipLifecycleAdmin = dynamic(
   () => import('../../src/components/commander/members/MembershipLifecycleAdmin'),
   { ssr: false }
@@ -774,6 +778,12 @@ export default function MembershipPlansPage() {
               plans={plans}
               canManage={['owner', 'manager', 'admin'].includes(String(getStaffSession()?.role || '').toLowerCase())}
             />
+            <div className="mt-4">
+              <LoyaltyRulesEditor
+                venueId={venueId}
+                canManage={['owner', 'manager', 'admin'].includes(String(getStaffSession()?.role || '').toLowerCase())}
+              />
+            </div>
           </div>
         )}
         {!loading && !loadError && paidMembershipsEnabled && (

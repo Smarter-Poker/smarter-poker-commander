@@ -18,6 +18,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { parseScanPayload, escapeIlikeExact } from '../../../src/lib/commander/memberQrLookup';
 import { DEFAULT_REWARD_RULES, getActiveRewardTierFields } from '../../../src/lib/commander/venueRewards';
 import { normalizeSdColor } from '../../../src/lib/commander/sdPaletteRuntime';
+import { nextSeasonReset } from '../../../src/lib/commander/loyaltyAwards';
 
 const CARD_QR = /^CMD-(\d{1,10})-([A-Za-z0-9]{6,64})$/i;
 const MISS_ENDPOINT = 'public-rewards:fail';
@@ -46,6 +47,13 @@ function formatPublicLadder(rulesRow) {
     promo_multiplier: Number(merged.promo_multiplier || 1),
     promo_multiplier_label: merged.promo_multiplier_label || '',
     reset_cadence: merged.reset_cadence || 'lifetime',
+    // Phase 3 loyalty (2026-12-14): published so players can plan around them.
+    bonus_windows: Array.isArray(rulesRow.promo_schedule) ? rulesRow.promo_schedule : [],
+    game_multipliers: Array.isArray(rulesRow.game_multipliers) ? rulesRow.game_multipliers : [],
+    streak_days: Number(rulesRow.streak_days || 0),
+    streak_bonus: Number(rulesRow.streak_bonus || 0),
+    referral_bonus: Number(rulesRow.referral_bonus || 0),
+    birthday_bonus: Number(rulesRow.birthday_bonus || 0),
     tier_count: merged.tier_count || 4,
     tiers: fields.map((f) => ({
       tier: f.tier,
@@ -124,6 +132,10 @@ export default async function handler(req, res) {
     }
 
     const ladder = formatPublicLadder(rulesRow);
+    if (ladder) {
+      const zone = (await db.from('poker_venues').select('timezone').eq('id', venueId).maybeSingle()).data?.timezone || 'America/Chicago';
+      ladder.season_reset = nextSeasonReset(ladder.reset_cadence, zone);
+    }
 
     if (req.method === 'GET') {
       return res.status(200).json({

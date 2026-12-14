@@ -13,6 +13,7 @@ import { logAudit } from '../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
+import { sweepSessionBonuses } from '../../src/lib/commander/loyaltyAwards';
 import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
 import { parseBreakMeta, encodeNotesWithBreak, computeNetHoursWorked } from './time-clock';
 import { releaseAllTableSeatsForVenue } from '../../src/lib/commander/tableSeatMirror';
@@ -1353,6 +1354,15 @@ async function closeDay(req, res, staff) {
 
       if (error) throw error;
       close = upsertedClose;
+    }
+
+    // Loyalty catch-up: session bonuses for every member session that ended this
+    // business day by any route (stop, seat-hold, must-move, expiry). Idempotent.
+    try {
+      const loyaltyRange = businessDayRange(targetCloseDate, timeZone, rolloverHour);
+      if (loyaltyRange) await sweepSessionBonuses(supabase, venueId, { sinceIso: loyaltyRange.start, untilIso: loyaltyRange.end });
+    } catch (loyaltyErr) {
+      console.warn('[close-day] loyalty sweep skipped:', loyaltyErr?.message || loyaltyErr);
     }
 
     // CD-P0-7: Mark the room closed in commander_venue_settings ONLY when closing today's live business day.

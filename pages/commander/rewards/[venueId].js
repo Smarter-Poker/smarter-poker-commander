@@ -15,6 +15,7 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import { SatinButton, SatinPanel } from '../../../src/components/commander/shared/Satin';
 import { getToken } from '../../../src/lib/commander/clientAuth';
 import { apiData, apiError } from '../../../src/lib/commander/apiShape';
+import { describeWindow } from '../../../src/lib/commander/loyaltyRules';
 
 const CADENCE_LABELS = {
   lifetime: 'Lifetime Points',
@@ -184,6 +185,25 @@ export default function PublicVenueRewardsPage() {
                       : ''}
                     {` · ${CADENCE_LABELS[ladder.reset_cadence] || 'Lifetime Points'}`}
                   </p>
+                  {ladder.season_reset && (
+                    <p data-testid="season-countdown" className="mt-1 text-sm font-bold text-[#F2F7FF]">
+                      {ladder.season_reset.days_left <= 1 ? 'Season Resets Tomorrow' : `Season Resets In ${ladder.season_reset.days_left} Days`}
+                    </p>
+                  )}
+                  {(ladder.bonus_windows || []).length > 0 && (
+                    <ul data-testid="bonus-windows" className="mt-1 space-y-0.5">
+                      {ladder.bonus_windows.map((w, i) => (
+                        <li key={i} className="text-xs font-semibold text-[#F2F7FF]">{describeWindow(w)}</li>
+                      ))}
+                    </ul>
+                  )}
+                  {(ladder.streak_bonus > 0 || ladder.referral_bonus > 0 || ladder.birthday_bonus > 0) && (
+                    <p className="mt-1 text-xs text-[#BDD0E2]">
+                      {[ladder.streak_bonus > 0 && ladder.streak_days > 0 ? `+${ladder.streak_bonus} For Playing ${ladder.streak_days} Days A Week` : '',
+                        ladder.referral_bonus > 0 ? `+${ladder.referral_bonus} Per Friend Who Joins` : '',
+                        ladder.birthday_bonus > 0 ? `+${ladder.birthday_bonus} Birthday Bonus` : ''].filter(Boolean).join(' · ')}
+                    </p>
+                  )}
                 </div>
                 {Number(ladder.promo_multiplier || 1) > 1 && (
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1054AE]/25 border border-[#1054AE] text-xs font-bold text-[#F2F7FF]">

@@ -22,6 +22,7 @@ import {
   hasLegacySessionAutoComp,
 } from '../../../../../src/lib/commander/compRateEarning';
 import { resolveEffectiveMemberPerks } from '../../../../../src/lib/commander/rewardTierEvents';
+import { awardSessionBonus } from '../../../../../src/lib/commander/loyaltyAwards';
 
 let _supabase = null;
 function getSupabase() {
@@ -349,10 +350,13 @@ export default async function handler(req, res) {
         }
       }
 
+      const rewardBonus = session.member_id ? await awardSessionBonus(getSupabase(), session.venue_id, id) : null;
+
       return res.status(200).json({
         success: true,
         data: {
           ...updated,
+          reward_bonus: rewardBonus?.awarded || [],
           receipt_attribution: {
             employee_name: terminalStaff?.display_name || staff?.display_name || null,
             authorized_by: ['pin_override', 'badge_override'].includes(receiptAuthorization) ? staff?.display_name || null : null,

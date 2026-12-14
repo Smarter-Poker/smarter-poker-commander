@@ -5,6 +5,7 @@
  * Enforces staff auth, venue_id ownership, and refuses banned/suspended members.
  */
 import { recordMemberVisit } from '../../../src/lib/commander/recordMemberVisit';
+import { checkBirthday } from '../../../src/lib/commander/loyaltyAwards';
 import { isPendingKioskMembership } from '../../../src/lib/commander/kioskMembership';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
@@ -190,6 +191,7 @@ export default async function handler(req, res) {
       }
 
       const memberName = [member.first_name, member.last_name].filter(Boolean).join(' ') || 'Member';
+      const birthday = member.date_of_birth ? await checkBirthday(getSupabase(), member.venue_id, member_id) : null;
 
       return res.status(200).json({
         success: true,
@@ -200,6 +202,8 @@ export default async function handler(req, res) {
           total_visits: member.total_visits,
           milestones_awarded: milestonesAwarded,
           winback_redeemed: winbackRedeemed,
+          birthday_week: Boolean(birthday?.birthday_week),
+          birthday_bonus_awarded: birthday?.awarded ? Number(birthday.points || 0) : 0,
         },
       });
     } catch (err) {

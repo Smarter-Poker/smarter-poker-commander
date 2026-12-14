@@ -22,6 +22,7 @@ import { PROMO_PAYOUT_PREFIX } from '../../src/lib/commander/cageTags';
 import { refuseIfDayClosed, transactionDayIsClosed, CLOSED_DAY_VOID_MESSAGE } from '../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { normalizePromoCode } from '../../src/lib/commander/membershipLifecycle';
+import { awardReferral } from '../../src/lib/commander/loyaltyAwards';
 import {
   DEFAULT_DUAL_CUSTODY_THRESHOLD,
   refuseWithoutDualCustody as sharedRefuseWithoutDualCustody,
@@ -816,6 +817,7 @@ async function respondMembership(req, res, { data, error }, actor, action) {
     return res.status(500).json({ success: false, error: 'Membership Transaction Unconfirmed. Retry The Same Request.' });
   }
   const saved = normalizeRow(data.transaction);
+  if (action === 'cashier_membership' && data.member_id) await awardReferral(getSupabase(), saved.venue_id, data.member_id);
   if (!data.replayed) await logAction({ action, category: 'cashier' }, {
     venueId: saved.venue_id, staffId: actor.id, targetId: saved.id, targetType: 'commander_cash_transactions',
     targetName: saved.player_name, metadata: { amount: saved.amount, method: saved.payment_method, memberId: data.member_id }, req,

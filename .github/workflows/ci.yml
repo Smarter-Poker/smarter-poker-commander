@@ -319,6 +319,7 @@ jobs:
           bash scripts/ci/test-r5-rg-rls-and-indexes.sh
           bash scripts/ci/test-cashier-settlement.sh
           bash scripts/ci/test-membership-lifecycle.sh
+          bash scripts/ci/test-reward-loyalty.sh
           bash scripts/ci/test-comps-and-promotions.sh
           node scripts/ci/test-tournament-schedule.mjs
           node scripts/qualification/card-time-receipts.mjs
