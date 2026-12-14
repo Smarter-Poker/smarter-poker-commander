@@ -42,6 +42,8 @@ import {
 } from '@smarter-poker/commander-shared/lib/idscan/ephemeralIdImage.mjs';
 const AddMemberModal = dynamic(() => import('../../src/components/commander/members/AddMemberModal'), { ssr: false });
 import ScanMemberModal from '../../src/components/commander/members/ScanMemberModal';
+// Register the lazy WASM QR decoder before the Scan button can open its camera.
+import '../../src/lib/commander/registerQrFallback';
 import useDebounce from '../../src/hooks/useDebounce';
 import Pagination from '../../src/components/commander/shared/Pagination';
 const MemberDetailPanel = dynamic(() => import('../../src/components/commander/members/MemberDetailPanel'), { ssr: false });
@@ -723,12 +725,6 @@ export default function MembersPage() {
       setToast({ type: 'success', text: `Connected: ${label} - Ready To Scan IDs` });
     }
   }, [serialSupported, anyScannerConnected, canCreateMember]);
-
-  // Lazily register cross-browser zxing-wasm camera QR fallback when ScanMemberModal opens
-  useEffect(() => {
-    if (!showScanModal) return;
-    import('../../src/lib/commander/registerQrFallback').catch(() => {});
-  }, [showScanModal]);
 
   const [batchPrinting, setBatchPrinting] = useState(false);
 
