@@ -4,6 +4,7 @@ import useVenueDisplayBrand from '../../../../src/hooks/useVenueDisplayBrand';
 import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../../../src/lib/commander/clockDisplayDefaults';
 import TournamentClockBoard, { ClockDisplayHeader, clockAccessibleTheme, clockBackdropStyle, clockLogoPosition, clockThemeStyle } from '../../../../src/components/commander/displays/TournamentClockBoard';
 import clockStyles from '../../../../styles/TournamentClockBoard.module.css';
+import { CLOCK_HIGH_CONTRAST } from '../../../../src/lib/commander/clockAccessibility';
 import CompactClock from '../../../../src/components/commander/displays/CompactClock';
 import compactStyles from '../../../../styles/ClockCompact.module.css';
 import { compactAnteText, compactBlindsText, compactNextText } from '../../../../src/lib/commander/compactClock';
@@ -1876,6 +1877,12 @@ export default function ClockDisplay() {
   });
   // A High Contrast clock look (Clock Builder Phase 6) draws in black and white whatever the room's colours, per screen.
   const theme = clockAccessibleTheme(roomTheme, screenOpts.layout);
+  // The page's own strips (event info, mystery vault, reveal, announcement ticker) take the same black field,
+  // white words and silver edge as the board. Each is null for every other look, so those strips are unchanged.
+  const highContrast = theme.contrast === 'high';
+  const hcStrip = highContrast ? { background: CLOCK_HIGH_CONTRAST.field, borderBottom: `1px solid ${CLOCK_HIGH_CONTRAST.frame[2]}`, color: CLOCK_HIGH_CONTRAST.text } : null;
+  const hcPill = highContrast ? { background: CLOCK_HIGH_CONTRAST.field, border: `1px solid ${CLOCK_HIGH_CONTRAST.frame[2]}`, color: CLOCK_HIGH_CONTRAST.text } : null;
+  const hcWords = highContrast ? { color: CLOCK_HIGH_CONTRAST.text } : null;
   const presetScreens = multiScreen ? clockScreenList(displayOpts) : [];
 
   // A background chosen from the room's image library (Clock Builder Phase 3) wins over the older address field.
@@ -1962,12 +1969,13 @@ export default function ClockDisplay() {
         onClick={goFullscreen}
         data-clock-orientation={portraitBoard ? 'portrait' : 'landscape'}
         data-clock-tv-screen={tvView?.screen_id || undefined}
+        data-clock-contrast={highContrast ? 'high' : undefined}
       >
         {momentQueue[0] && (
           <ClockMomentLayer moment={momentQueue[0]} intensity={momentSettings.intensity} tr={tr}
             onDone={key => setMomentQueue(queue => queue.filter(item => item.key !== key))} />
         )}
-        {loadError && <div role="status" style={{ position: 'absolute', top: 8, right: 8, zIndex: 5, background: '#071220', padding: 8, color: '#fff' }}>Connection Interrupted{lastConfirmed && <> · Last Confirmed {new Date(lastConfirmed.confirmedAt).toLocaleString()}</>}</div>}
+        {loadError && <div role="status" style={{ position: 'absolute', top: 8, right: 8, zIndex: 5, background: '#071220', padding: 8, color: '#fff', ...hcPill }}>Connection Interrupted{lastConfirmed && <> · Last Confirmed {new Date(lastConfirmed.confirmedAt).toLocaleString()}</>}</div>}
         {/* ===== CLOCK ACTION ERROR NOTICE ===== */}
         {actionError && (
           <div
@@ -2267,10 +2275,10 @@ export default function ClockDisplay() {
 
         {/* ===== EVENT META STRIP (VARIANT / FLIGHT / MIXED ROTATION / STATIC TABLE-TABLET SHOT CLOCK / MYSTERY BOUNTY) ===== */}
         {showMetaStrip && (
-          <div style={{
+          <div data-clock-meta-strip="1" style={{
             display: 'flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 14,
             padding: '6px 18px', background: 'rgba(10, 24, 41, 0.92)', borderBottom: '1px solid rgba(16, 84, 174, 0.45)',
-            fontSize: 14, fontWeight: 700, color: '#F2F7FF', letterSpacing: '0.04em'
+            fontSize: 14, fontWeight: 700, color: '#F2F7FF', letterSpacing: '0.04em', ...hcStrip
           }}>
             <span>{getGameVariantLabel(gameVariant)}</span>
             {flightLabel && <span>· {flightLabel}</span>}
@@ -2295,6 +2303,7 @@ export default function ClockDisplay() {
                   color: '#F2F7FF',
                   fontSize: 12,
                   fontWeight: 800,
+                  ...hcPill,
                 }}
               >
                 Est. Finish ~{estimatedFinishLabel}
@@ -2320,6 +2329,7 @@ export default function ClockDisplay() {
               color: '#F2F7FF',
               fontSize: 13,
               fontWeight: 700,
+              ...hcStrip,
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -2334,6 +2344,7 @@ export default function ClockDisplay() {
                   fontWeight: 800,
                   textTransform: 'uppercase',
                   letterSpacing: '0.05em',
+                  ...hcPill,
                 }}
               >
                 {mysteryVaultSummary.activationLabel}
@@ -2349,6 +2360,7 @@ export default function ClockDisplay() {
                     fontSize: 12,
                     fontWeight: 800,
                     fontVariantNumeric: 'tabular-nums',
+                    ...hcPill,
                   }}
                 >
                   {formatTournamentCurrency(tier.amount, clockCurrency)} × {tier.remaining}
@@ -2356,9 +2368,9 @@ export default function ClockDisplay() {
               ))}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', fontVariantNumeric: 'tabular-nums' }}>
-              <span style={{ color: '#A9BDD1' }}>
+              <span style={{ color: '#A9BDD1', ...hcWords }}>
                 Envelopes Left:{' '}
-                <strong style={{ color: '#F2F7FF' }}>
+                <strong style={{ color: '#F2F7FF', ...hcWords }}>
                   {mysteryVaultSummary.totalRemainingEnvelopes} / {mysteryVaultSummary.totalEnvelopes}
                 </strong>
               </span>
@@ -2372,6 +2384,7 @@ export default function ClockDisplay() {
                     color: '#F2F7FF',
                     fontSize: 12,
                     fontWeight: 800,
+                    ...hcPill,
                   }}
                 >
                   Live Pull EV: {formatTournamentCurrency(mysteryVaultSummary.livePullEv, clockCurrency)}
@@ -2396,6 +2409,7 @@ export default function ClockDisplay() {
               justifyContent: 'space-between',
               gap: 18,
               flexWrap: 'wrap',
+              ...(hcStrip && { ...hcStrip, borderBottomWidth: 2 }),
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
@@ -2409,18 +2423,19 @@ export default function ClockDisplay() {
                 fontWeight: 800,
                 textTransform: 'uppercase',
                 letterSpacing: '0.08em',
+                ...hcPill,
               }}>
                 Mystery Bounty Pull · {mysteryRevealTier}
               </span>
               <span style={{ fontSize: 28, fontWeight: 900, color: '#FFFFFF', fontVariantNumeric: 'tabular-nums' }}>
                 {formatTournamentCurrency(mysteryRevealAmount, clockCurrency)}
               </span>
-              <span style={{ fontSize: 20, fontWeight: 700, color: '#F2F7FF' }}>
+              <span style={{ fontSize: 20, fontWeight: 700, color: '#F2F7FF', ...hcWords }}>
                 Won By {mysteryRevealWinner}
               </span>
             </div>
             {mysteryRevealTopRemaining > 0 && (
-              <div style={{ fontSize: 15, fontWeight: 700, color: '#F2F7FF' }}>
+              <div style={{ fontSize: 15, fontWeight: 700, color: '#F2F7FF', ...hcWords }}>
                 Top Bounty Remaining: <strong style={{ color: '#FFFFFF' }}>{formatTournamentCurrency(mysteryRevealTopRemaining, clockCurrency)}</strong>
               </div>
             )}
@@ -2435,24 +2450,25 @@ export default function ClockDisplay() {
               ...S.messageBanner,
               background: msgStyle.bg,
               borderBottomColor: msgStyle.border,
+              ...(hcStrip && { background: hcStrip.background, borderBottomColor: CLOCK_HIGH_CONTRAST.frame[2], color: hcStrip.color }),
             }}
           >
             {currentMessage.text.length > 65 ? (
               <div style={{ overflow: 'hidden', whiteSpace: 'nowrap', width: '100%' }}>
                 <div className="announce-ticker" style={{ display: 'inline-flex', gap: 48 }}>
                   <span>
-                    <strong style={{ color: '#F2F7FF', marginRight: 12 }}>[{msgStyle.badge.toUpperCase()}]</strong>
+                    <strong style={{ color: '#F2F7FF', marginRight: 12, ...hcWords }}>[{msgStyle.badge.toUpperCase()}]</strong>
                     {currentMessage.text}
                   </span>
                   <span>
-                    <strong style={{ color: '#F2F7FF', marginRight: 12 }}>[{msgStyle.badge.toUpperCase()}]</strong>
+                    <strong style={{ color: '#F2F7FF', marginRight: 12, ...hcWords }}>[{msgStyle.badge.toUpperCase()}]</strong>
                     {currentMessage.text}
                   </span>
                 </div>
               </div>
             ) : (
               <div>
-                <span style={{ color: '#F2F7FF', marginRight: 12, fontSize: 22 }}>[{msgStyle.badge.toUpperCase()}]</span>
+                <span style={{ color: '#F2F7FF', marginRight: 12, fontSize: 22, ...hcWords }}>[{msgStyle.badge.toUpperCase()}]</span>
                 <span>{currentMessage.text}</span>
               </div>
             )}
