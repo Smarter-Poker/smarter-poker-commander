@@ -755,6 +755,14 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         .in('status', ['registered', 'alternate'])
         .is('payment_method', null)
         .is('cashier_staff_id', null)
+        // Still the same online sign-up, and nothing has covered the seat since it was read.
+        .eq('metadata->>self_registered_at', String(convertingSelfRegistration.metadata.self_registered_at))
+        .is('metadata->>cage_registered_at', null)
+        .is('metadata->>satellite_seat_awarded', null)
+        .is('metadata->>satellite_voucher_code', null)
+        .is('metadata->>voucher_code', null)
+        .is('metadata->>source_satellite_id', null)
+        .is('metadata->>satellite_source_tournament_id', null)
         .select('id, status')
         .maybeSingle();
       if (releaseErr) throw releaseErr;

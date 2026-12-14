@@ -74,7 +74,7 @@ describe('sending', () => {
     commander_tournaments: [event()],
     poker_venues: [{ id: 7, name: 'Test Room', source: 'manual' }],
     commander_tournament_entries: [
-      entry('e1', 'p1'),
+      entry('e1', 'p1', { metadata: { self_registered_at: '2026-12-14T10:00:00Z' } }),
       entry('e2', 'p2', { metadata: { alerts_off: true } }),
       entry('e3', 'p3', { payment_method: 'cash' }),
     ],
@@ -110,6 +110,7 @@ describe('sending', () => {
     const tables = base();
     tables.commander_tournaments = [event({ status: 'running', current_level: 1, settings: { clock_state: { isRunning: true, levelStartedAt: new Date(NOW - 10 * 60000).toISOString(), pausedDuration: 0 } } })];
     const s = senders();
+    tables.commander_tournament_entries.push(entry('e4', 'p4', { metadata: { self_registered_at: 't', satellite_seat_awarded: true } }));
     const out = await runTournamentAlerts(fakeDb(tables), { senders: s, nowMs: NOW });
     expect(out.sent).toBe(1);
     expect(tables.commander_notifications[0]).toMatchObject({ player_id: 'p1', metadata: { sub_type: 'late_reg_closing' } });

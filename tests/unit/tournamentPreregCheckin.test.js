@@ -75,7 +75,10 @@ describe('check-in codes', () => {
   it('tell paid from unpaid online registrations', () => {
     expect(isEntryPaid({ payment_method: 'cash' })).toBe(true);
     expect(isEntryPaid({ metadata: { cage_registered_at: 'x' } })).toBe(true);
-    expect(isUnpaidSelfRegistration({ player_id: 'p', status: 'registered', metadata: {} })).toBe(true);
+    expect(isUnpaidSelfRegistration({ player_id: 'p', status: 'registered', metadata: { self_registered_at: 't' } })).toBe(true);
+    expect(isUnpaidSelfRegistration({ player_id: 'p', status: 'registered', metadata: {} })).toBe(false);
+    expect(isUnpaidSelfRegistration({ player_id: 'p', status: 'registered', metadata: { self_registered_at: 't', satellite_seat_awarded: true } })).toBe(false);
+    expect(isEntryPaid({ metadata: { voucher_code: 'SAT-1' } })).toBe(true);
     expect(isUnpaidSelfRegistration({ player_id: 'p', status: 'registered', payment_method: 'cash' })).toBe(false);
     expect(isUnpaidSelfRegistration({ player_id: null, status: 'registered' })).toBe(false);
     expect(isUnpaidSelfRegistration({ player_id: 'p', status: 'seated' })).toBe(false);
@@ -168,5 +171,41 @@ describe('online pre-registration to a paid cage entry', () => {
     expect((await ask(CASHIER, OTHER_T)).body.error.code).toBe('WRONG_EVENT');
     expect((await ask(CASHIER, T, 'pc1.garbage')).body.error.code).toBe('INVALID_CODE');
     expect((await call(lookup, { method: 'POST', query: { id: T }, body: { code } })).statusCode).toBe(401);
+  });
+
+  describe('never charges for a seat that is already covered (independent review of #647)', () => {
+    const cageRegister = async () => call(register, { method: 'POST', query: { id: T }, body: { player_id: PLAYER, payment_method: 'cash' }, headers: await staffHeader(CASHIER) });
+    const seedEntry = (metadata) => {
+      db.tables.commander_tournament_entries = [...(db.tables.commander_tournament_entries || []), {
+        id: 'eeeeeeee-0000-4000-8000-00000000000' + (db.tables.commander_tournament_entries || []).length,
+        tournament_id: T, player_id: PLAYER, player_name: 'Pat Online', status: 'registered', registration_method: 'app',
+        payment_method: null, cashier_staff_id: null, metadata, registered_at: '2026-12-14T10:00:00Z',
+      }];
+      return db.tables.commander_tournament_entries.at(-1);
+    };
+    const expectRefusedAndUncharged = async (seeded) => {
+      const res = await cageRegister();
+      expect(res.statusCode).toBe(400);
+      expect(res.body.error.code).toBe('ALREADY_REGISTERED');
+      expect(cash()).toHaveLength(0);
+      expect(entries().find((e) => e.id === seeded.id).status).toBe('registered');
+    };
+
+    it('a satellite-won seat', async () => {
+      const seat = seedEntry({ satellite_seat_awarded: true, voucher_code: 'SAT-1A2B3C4D', source_satellite_id: OTHER_T });
+      await expectRefusedAndUncharged(seat);
+      const found = (await makeCaller(await staffHeader(CASHIER))(lookup, { query: { id: T }, body: { code: mintCheckinCode(seat.id) } })).data;
+      expect(found.paid).toBe(true);
+    });
+    it('an online sign-up that later received a satellite voucher', async () => {
+      await expectRefusedAndUncharged(seedEntry({ self_registered_at: '2026-12-14T09:00:00Z', satellite_voucher_code: 'SAT-9Z8Y7X6W' }));
+    });
+    it('an older online entry without the sign-up stamp', async () => {
+      await expectRefusedAndUncharged(seedEntry({}));
+    });
+    it('online sign-ups are stamped; staff-entered entries are not', async () => {
+      await call(entriesRoute, { method: 'POST', query: { id: T }, body: {}, headers: player });
+      expect(entries()[0].metadata.self_registered_at).toBeTruthy();
+    });
   });
 });

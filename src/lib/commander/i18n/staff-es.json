@@ -16840,5 +16840,6 @@
   "Alerts Must Be On Or Off": "Las Alertas Deben Estar Activadas O Desactivadas",
   "Your Registration Changed. Please Refresh And Try Again": "Su Inscripción Cambió. Actualice E Intente De Nuevo",
   "Check-In Codes Are Not Available Right Now": "Los Códigos De Registro No Están Disponibles En Este Momento",
-  "Could Not Load Your Check-In Code": "No Se Pudo Cargar Su Código De Registro"
+  "Could Not Load Your Check-In Code": "No Se Pudo Cargar Su Código De Registro",
+  "Failed To Attach The Voucher To The Existing Entry": "No Se Pudo Asociar El Vale A La Inscripción Existente"
 }

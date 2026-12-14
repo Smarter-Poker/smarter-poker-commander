@@ -106,6 +106,8 @@ export async function runTournamentAlerts(sb, { senders, nowMs = Date.now() } = 
     for (const v of vRows || []) venues.set(String(v.id), v);
   }
 
+  // More events than one run reads: say so instead of skipping in silence.
+  if ((events || []).length >= MAX_EVENTS) summary.truncated = true;
   for (const t of events || []) {
     const venue = venues.get(String(t.venue_id));
     if (!venue || SANDBOX_SOURCES.includes(venue.source)) continue;
@@ -173,7 +175,7 @@ export async function runTournamentAlerts(sb, { senders, nowMs = Date.now() } = 
         const tries = [];
         if (channels.push && senders?.push) tries.push(['push', senders.push({ externalUserIds: [e.player_id], title: msg.title, message: msg.body, url, data: { type: kind, tournament_id: t.id } })]);
         if (channels.sms && senders?.sms && profile.phone && profile.phone_verified === true) tries.push(['sms', senders.sms(profile.phone, `${msg.body} Reply STOP To Opt Out.`)]);
-        if (channels.email && senders?.email && profile.email && profile.email_verified !== false) {
+        if (channels.email && senders?.email && profile.email && profile.email_verified === true) {
           tries.push(['email', senders.email({ to: profile.email, subject: msg.title, html: `<p>${escapeHtml(msg.body)}</p>`, text: msg.body, fromName: venue.name || 'Club Commander' })]);
         }
         const results = await Promise.allSettled(tries.map(([, p]) => p));

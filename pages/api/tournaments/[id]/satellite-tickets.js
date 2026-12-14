@@ -256,7 +256,7 @@ export default async function handler(req, res) {
         ({ rows: targetEntries } = await readAllPages(
           () => supabase
             .from('commander_tournament_entries')
-            .select('id, player_id, player_name, status')
+            .select('id, player_id, player_name, status, metadata')
             .eq('tournament_id', targetTournament.id)
             .neq('status', 'cancelled'),
           { maxRows: 50000 }
@@ -280,6 +280,30 @@ export default async function handler(req, res) {
       });
 
       if (existingMatch) {
+        // 2026-12-14: mark the existing entry as covered by this voucher. Left
+        // unmarked, a player's own unpaid online sign-up looked unpaid, and the
+        // cage would convert it and charge a cash buy-in for a seat already won.
+        const { error: stampErr } = await supabase
+          .from('commander_tournament_entries')
+          .update({
+            metadata: {
+              ...(existingMatch.metadata || {}),
+              satellite_voucher_code: voucherCode,
+              satellite_source_tournament_id: tournamentId,
+              satellite_source_tournament_name: tournament.name || 'Satellite',
+            },
+          })
+          .eq('id', existingMatch.id)
+          .eq('tournament_id', targetTournament.id);
+        if (stampErr) {
+          console.error('[satellite-tickets] could not mark the existing entry with the voucher', {
+            tournamentId, targetTournamentId: targetTournament.id, entryId: existingMatch.id, code: stampErr.code, message: stampErr.message,
+          });
+          return res.status(500).json({
+            success: false,
+            error: { code: 'DB_ERROR', message: 'Failed To Attach The Voucher To The Existing Entry' },
+          });
+        }
         autoRegistered = true;
         targetEntryId = existingMatch.id || null;
       } else {

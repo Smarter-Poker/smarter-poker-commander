@@ -42,13 +42,29 @@ export function verifyCheckinCode(code, secret = checkinSecret()) {
   return m[1].toLowerCase();
 }
 
-/** Paid at the cage: the same test the entries route uses for comp minting. */
-export function isEntryPaid(entry) {
-  return Boolean(entry?.payment_method || entry?.cashier_staff_id || entry?.metadata?.cage_registered_at);
+/** Metadata keys that mean the seat is already covered without cash at the cage. */
+export const COVERED_SEAT_MARKERS = Object.freeze([
+  'satellite_seat_awarded', 'satellite_voucher_code', 'voucher_code', 'source_satellite_id', 'satellite_source_tournament_id',
+]);
+
+export function hasCoveredSeatMarker(entry) {
+  const m = entry?.metadata || {};
+  return COVERED_SEAT_MARKERS.some((k) => m[k] !== undefined && m[k] !== null && m[k] !== false && m[k] !== '');
 }
 
-/** An online self-registration the cage has not taken money for yet. */
+/** Paid at the cage, or the seat was won / vouchered (a satellite seat is never charged again). */
+export function isEntryPaid(entry) {
+  return Boolean(entry?.payment_method || entry?.cashier_staff_id || entry?.metadata?.cage_registered_at || hasCoveredSeatMarker(entry));
+}
+
+/**
+ * A player's OWN online sign-up the cage has not taken money for yet: the only
+ * kind of entry the cage converts when it takes the buy-in. It must carry the
+ * stamp the online sign-up writes (metadata.self_registered_at); anything else
+ * that merely looks unpaid (a satellite seat, a voucher, an older entry) is
+ * left alone and the cage answers Already Registered, as before.
+ */
 export function isUnpaidSelfRegistration(entry) {
-  return Boolean(entry && entry.player_id && !isEntryPaid(entry)
+  return Boolean(entry && entry.player_id && entry.metadata?.self_registered_at && !isEntryPaid(entry)
     && ['registered', 'alternate'].includes(entry.status));
 }
