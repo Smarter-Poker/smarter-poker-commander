@@ -225,6 +225,17 @@ export const TV_ES_DICTIONARY = Object.freeze({
   'seat': 'Asiento',
   'no live tournament': 'Sin Torneo En Vivo',
   'add a tournament id to the overlay url': 'Agregue Un ID De Torneo A La URL',
+  // Clock Builder Phase 4 tiles and screen controls
+  'color up': 'Cambio De Fichas',
+  'chip counts': 'Conteo De Fichas',
+  'blind schedule': 'Estructura De Ciegas',
+  'start time': 'Hora De Inicio',
+  'starts in': 'Comienza En',
+  'seat map': 'Mapa De Asientos',
+  'this break': 'Este Descanso',
+  'starting soon': 'Comienza Pronto',
+  automatic: 'Automatico',
+  now: 'Ahora',
 });
 
 function isAllCapsLabel(text) {

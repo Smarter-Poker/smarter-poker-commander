@@ -39,7 +39,7 @@ import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEnt
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
-import { normalizeClockLayout } from '../../../../src/lib/commander/clockLayout';
+import { cleanClockScreens, normalizeClockLayout } from '../../../../src/lib/commander/clockLayout';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import {
   getActiveMixedGame,
@@ -303,7 +303,7 @@ const CLOCK_TOURNAMENT_COLUMNS = [
   'final_payouts', 'tournament_type', 'bounty_amount',
   'variant', 'is_multi_day', 'total_days', 'current_day', 'flight_label',
   'resume_time', 'late_registration_levels', 'late_reg_open', 'starting_chips',
-  'poker_venues(id,name,logo_url)'
+  'allows_rebuys', 'poker_venues(id,name,logo_url)'
 ].join(', ');
 
 // See floor-view.js: the same clock_state backfill used to fire from this
@@ -892,6 +892,9 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         // Only a validated custom layout is published: tile ids from the registry, nothing else.
         const screenLayout = normalizeClockLayout(data.display_options?.layout);
         if (screenLayout) screenPreset.display_options.layout = screenLayout;
+        // Clock Builder Phase 4: the preset's other screens, through the same validator (tile ids and settings only).
+        const presetScreens = cleanClockScreens(data.display_options?.screens);
+        if (presetScreens) screenPreset.display_options.screens = presetScreens;
       }
     }
 

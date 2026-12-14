@@ -2,7 +2,8 @@
  * The preset a tournament clock screen shows, read on the server for the
  * public clock feed and the staff floor view (2026-12-13, Scheduled Layouts).
  * Precedence: the tournament's own preset, then the room schedule in the
- * venue's time zone, then the room default (clockPresetSchedule.js).
+ * venue's time zone, then the preset for the tournament's type (Clock Builder
+ * Phase 4), then the room default (clockPresetSchedule.js).
  *
  * Returns { row, rule }:
  *   row  undefined: the preset store could not be read, keep the last preset.
@@ -39,7 +40,9 @@ async function readScreenClockPreset(db, tournament, { nowMs = Date.now(), colum
     if (data) return { row: data, rule: { source: 'tournament', preset_id: data.id, next_change_ms: null } };
     // A removed tournament preset falls through to the schedule and the room default.
   }
-  const select = columns.split(',').includes('is_default') ? columns : `${columns},is_default`;
+  // is_default picks the room default; the name breaks a tie between presets for one tournament type.
+  const wanted = columns.split(',');
+  const select = [...wanted, ...['is_default', 'name'].filter(column => !wanted.includes(column))].join(',');
   const [{ data: rows, error }, { timeZone }] = await Promise.all([
     db.from('commander_clock_presets').select(select).eq('venue_id', venueId).limit(50),
     fetchVenueBusinessContext(db, venueId),
@@ -48,7 +51,7 @@ async function readScreenClockPreset(db, tournament, { nowMs = Date.now(), colum
     console.warn('[clock] Could not load room presets:', error.message);
     return { row: undefined, rule: NO_RULE };
   }
-  const choice = resolveClockPresetChoice({ presets: rows || [], nowMs, timeZone });
+  const choice = resolveClockPresetChoice({ presets: rows || [], nowMs, timeZone, tournament });
   return {
     row: choice.preset || null,
     rule: { source: choice.source, preset_id: choice.preset?.id || null, next_change_ms: choice.nextChangeMs },

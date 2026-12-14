@@ -77,10 +77,15 @@ const readExtras = json => { const extras = apiData(json).extras; return extras 
 const readSlides = json => asArray(apiData(json).slides);
 const readAnnouncements = json => asArray(json.data);
 
-export function useClockTileFeeds({ tournamentId, venueId, layout, onBreak = false, refreshKey = '' }) {
-  const layoutKey = JSON.stringify(layout || null);
+// `screens` (Clock Builder Phase 4): a multi-screen preset's other layouts, so a
+// screen's records are already read when the clock switches to it.
+export function useClockTileFeeds({ tournamentId, venueId, layout, screens = null, onBreak = false, refreshKey = '' }) {
+  const layoutKey = JSON.stringify([layout || null, screens || null]);
+  const need = useMemo(() => {
+    const all = [layout, ...(Array.isArray(screens?.list) ? screens.list.map(screen => screen?.layout) : [])].map(clockLayoutFeeds);
+    return Object.fromEntries(['extras', 'slides', 'announcements'].map(key => [key, [...new Set(all.flatMap(feed => feed[key]))]]));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const need = useMemo(() => clockLayoutFeeds(layout), [layoutKey]);
+  }, [layoutKey]);
   const venue = venueId === null || venueId === undefined || venueId === '' ? '' : encodeURIComponent(venueId);
   // refreshKey (players left) re-reads the entry records as soon as the field changes.
   const extras = usePolled(tournamentId && need.extras.length
