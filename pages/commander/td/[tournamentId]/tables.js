@@ -1081,10 +1081,10 @@ export default function TDTablesMap() {
     ? floor.tournament.settings.break_order.map(Number).filter(Number.isFinite)
     : [];
   const rawRedrawAlert = balanceSuggestion?.redraw_alert || balanceMeta?.redraw_alert || null;
-  const keepApartGroups = useMemo(
-    () => (Array.isArray(floor?.tournament?.settings?.keep_apart_groups) ? floor.tournament.settings.keep_apart_groups : []),
-    [floor?.tournament?.settings?.keep_apart_groups]
-  );
+  // Plain value, not a hook: this runs after the loading/error early returns above.
+  const keepApartGroups = Array.isArray(floor?.tournament?.settings?.keep_apart_groups)
+    ? floor.tournament.settings.keep_apart_groups
+    : [];
 
   const persistKeepApartGroups = async (nextGroups) => {
     if (!tournamentId || savingKeepApart) return;

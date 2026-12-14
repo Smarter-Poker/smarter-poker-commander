@@ -973,10 +973,8 @@ export default function TDControlCenter() {
   const overlayBadge = overlayRadar
     ? getOverlayRadarBadge(overlayRadar.status, overlayRadar.overlayAmount)
     : null;
-  const floorCageRadar = useMemo(
-    () => evaluateFloorCageExceptions({ entries: toFloorCageRadarEntries(floor?.entries) }),
-    [floor?.entries]
-  );
+  // Plain value, not a hook: this runs after the loading/error early returns above.
+  const floorCageRadar = evaluateFloorCageExceptions({ entries: toFloorCageRadarEntries(floor?.entries) });
 
   const h4hActive = Boolean(alerts.hand_for_hand || h4hState?.active);
   const h4hActiveTables = asArray(h4hState?.active_tables).length > 0
