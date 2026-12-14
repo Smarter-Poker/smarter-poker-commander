@@ -836,6 +836,7 @@ export default function TDRegisterPlayer() {
             if (!res.ok || !json?.success) {
                 const errMsg = extractErrorMessage(json?.error, 'Registration Failed');
                 setMessage({ type: 'error', text: errMsg });
+                if (selectedPlayer.checkin_entry_id) await fetchTournament();
                 return;
             }
 
@@ -918,6 +919,7 @@ export default function TDRegisterPlayer() {
         } catch (err) {
             console.warn('Registration error:', err);
             setMessage({ type: 'error', text: 'Response Unavailable. Retry The Same Registration Or Verify The Ticket And Cage Payment.' });
+            if (selectedPlayer?.checkin_entry_id) await fetchTournament();
         } finally {
             registrationLock.current = false;
             setRegistering(false);

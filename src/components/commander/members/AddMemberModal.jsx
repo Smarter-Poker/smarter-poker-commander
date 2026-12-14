@@ -267,6 +267,13 @@ const FIELD_DEFAULTS = {
   id_type: 'drivers_license',
 };
 
+// A capture is useful only when it contains non-empty identity data, not just images.
+function readIdFieldEntries(fields) {
+  return fields && typeof fields === 'object'
+    ? Object.entries(fields).filter(([key, value]) => AUTHORITATIVE_BARCODE_FIELDS.has(key) && typeof value === 'string' && value.trim().length > 0)
+    : [];
+}
+
 function profileDisplayName(profile) {
   if (!profile) return 'Smarter.Poker Player';
   return profile.display_full_name || profile.full_name || profile.display_name || profile.username || 'Smarter.Poker Player';
@@ -1019,18 +1026,16 @@ export default function AddMemberModal({
       setCrossCheckResult(compareFrontAndBackId(frontOcrFieldsRef.current, backBarcodeFieldsRef.current));
     }
 
-    const incomingEntries = fields && typeof fields === 'object'
-      ? Object.entries(fields).filter(([key, val]) => (key in EMPTY_FORM) && val !== '' && val !== null && val !== undefined)
-      : [];
+    const incomingEntries = readIdFieldEntries(fields);
 
     if (portraitPhotoUrl) {
       setForm((prev) => (prev.photo_url ? prev : { ...prev, photo_url: portraitPhotoUrl }));
     }
 
-    if (!incomingEntries.length) {
+    if (!incomingEntries.some(([key]) => key !== 'id_type')) {
       setIdSource(source || null);
       setIdNotice({
-        tone: attachedNow ? 'ok' : 'warn',
+        tone: 'warn',
         text: attachedNow
           ? 'ID Images Attached For Club Database Only. Enter Member Details Below.'
           : 'No Details Could Be Read. Enter Them By Hand Below.',
@@ -1041,8 +1046,7 @@ export default function AddMemberModal({
     const currentForm = formRef.current || EMPTY_FORM;
     setForm((prev) => {
       const next = { ...prev };
-      for (const [key, value] of Object.entries(fields)) {
-        if (!(key in next)) continue;
+      for (const [key, value] of incomingEntries) {
         const current = String(next[key] || '').trim();
         const untouched = !current || current === FIELD_DEFAULTS[key];
         // Upgrade OCR fields with authoritative AAMVA barcode values across all ID fields
@@ -4262,11 +4266,12 @@ export default function AddMemberModal({
         onComplete={({ fields, meta, source, idImages, portraitPhotoUrl, portraitQuality: capturedPortraitQuality, frontFields }) => {
           if (idImages?.back) playBackCaptureChime();
           else if (idImages?.front) playFrontCaptureChime();
+          const hasReadFields = readIdFieldEntries(fields).some(([key]) => key !== 'id_type');
           recordScannerTelemetryEvent({
-            success: Object.keys(fields || {}).length > 0 || Boolean(idImages?.front || idImages?.back),
+            success: hasReadFields,
             method: meta?.source === 'mrz' ? 'mrz' : (meta?.source === 'face' ? 'ocr' : 'barcode'),
             scanner_type: source === 'camera' ? 'camera' : 'hid_wedge',
-            ...(Object.keys(fields || {}).length > 0 || idImages?.front || idImages?.back ? {} : { error_code: 'no_fields_read' }),
+            ...(!hasReadFields ? { error_code: 'no_fields_read' } : {}),
           });
           applyIdFields(
             fields,
@@ -4277,7 +4282,7 @@ export default function AddMemberModal({
               portraitPhotoUrl: portraitPhotoUrl || null,
               portraitQuality: capturedPortraitQuality || null,
               frontFields: frontFields || null,
-              isBarcode: source === 'camera' && (meta?.source !== 'face' || meta?.source === 'mrz') && Object.keys(fields || {}).length > 0,
+              isBarcode: source === 'camera' && meta?.source !== 'face' && hasReadFields,
             },
           );
         }}

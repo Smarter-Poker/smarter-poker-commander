@@ -48,14 +48,29 @@ export default async function handler(req, res) {
     if (!tournament) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
     if (denyCrossVenue(res, staff, tournament)) return;
 
-    const { data: entry, error: eErr } = await getSupabase()
+    const { data: originalEntry, error: eErr } = await getSupabase()
       .from('commander_tournament_entries')
       .select('id, tournament_id, player_id, player_name, player_phone, status, payment_method, cashier_staff_id, metadata, table_number, seat_number, profiles (id, display_name)')
       .eq('id', entryId)
       .maybeSingle();
     if (eErr) throw eErr;
+    let entry = originalEntry;
     if (!entry || String(entry.tournament_id) !== String(tournament.id)) {
       return res.status(404).json({ success: false, error: { code: 'WRONG_EVENT', message: 'This Check-In Code Is For A Different Tournament' } });
+    }
+    if (entry.status === 'cancelled' && entry.metadata?.converted_to_entry_id && entry.player_id) {
+      // A player may still be showing the original QR when the cage request
+      // committed but its response was lost. Follow only the transaction's
+      // reciprocal link, in this same event and for this same player.
+      const { data: converted, error: convertedError } = await getSupabase()
+        .from('commander_tournament_entries')
+        .select('id, tournament_id, player_id, player_name, player_phone, status, payment_method, cashier_staff_id, metadata, table_number, seat_number, profiles (id, display_name)')
+        .eq('id', entry.metadata.converted_to_entry_id)
+        .eq('tournament_id', tournament.id)
+        .eq('player_id', entry.player_id)
+        .maybeSingle();
+      if (convertedError) throw convertedError;
+      if (converted?.metadata?.converted_from_entry_id === entry.id && isEntryPaid(converted)) entry = converted;
     }
     if (entry.status === 'cancelled') {
       return res.status(409).json({ success: false, error: { code: 'CANCELLED', message: 'This Registration Was Cancelled' } });

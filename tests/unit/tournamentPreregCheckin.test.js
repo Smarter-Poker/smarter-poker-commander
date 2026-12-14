@@ -27,6 +27,7 @@ const { default: myCheckin } = await import('../../pages/api/tournaments/[id]/my
 const { default: lookup } = await import('../../pages/api/tournaments/[id]/checkin-lookup');
 const { default: register } = await import('../../pages/api/tournaments/[id]/register');
 const { default: reconciliation } = await import('../../pages/api/tournaments/[id]/reconciliation');
+const { default: satelliteTickets } = await import('../../pages/api/tournaments/[id]/satellite-tickets');
 const { call } = await import('./helpers/w2cHarness');
 
 const VENUE = 5151;
@@ -56,6 +57,31 @@ function seed() {
   db.users['player-token'] = { id: PLAYER, email: 'pat@example.com' };
   uuidEntries(db);
   honourOrderBy(db);
+  // Route wiring fixture only. The real RPC's rollback, grants, and competing
+  // transactions run against PostgreSQL in test-tournament-prereg-atomic.sh.
+  db.rpcHandlers.commander_convert_tournament_preregistration = async (a) => {
+    const online = (db.tables.commander_tournament_entries || []).find((e) => e.id === a.p_online_entry_id && e.player_id === a.p_player_id && e.tournament_id === a.p_tournament_id);
+    if (!isUnpaidSelfRegistration(online)) return { data: null, error: { code: 'P0001', message: 'PREREGISTRATION_CHANGED' } };
+    const snapshot = structuredClone(db.tables);
+    try {
+      const metadata = { ...a.p_entry.metadata, converted_from_entry_id: online.id };
+      if (online.metadata?.alerts_off === true) metadata.alerts_off = true; else delete metadata.alerts_off;
+      Object.assign(online, { status: 'cancelled', notes: 'Converted To A Paid Cage Registration' });
+      const result = await db.client.from('commander_tournament_entries').insert({ ...a.p_entry, metadata }).select().maybeSingle();
+      if (result.error) throw result.error;
+      const entry = result.data;
+      online.metadata = { ...online.metadata, converted_to_entry_id: entry.id };
+      const receipt = await db.client.from('commander_cash_transactions').insert({
+        ...a.p_cash, type: 'buy_in', payment_method: a.p_entry.payment_method || 'cash',
+        notes: `Tournament: Prereg Friday Deepstack (Buy-In: $100, Fee: $20) (ID: ${entry.id})`,
+      });
+      if (receipt.error) throw receipt.error;
+      return { data: { entry }, error: null };
+    } catch (error) {
+      db.tables = snapshot;
+      return { data: null, error };
+    }
+  };
   return db;
 }
 
@@ -129,6 +155,7 @@ describe('online pre-registration to a paid cage entry', () => {
     const newCode = (await call(myCheckin, { method: 'GET', query: { id: T }, headers: player })).body.data;
     expect(newCode).toMatchObject({ entry_id: live[0].id, paid: true });
     expect((await cashier(lookup, { query: { id: T }, body: { code: newCode.code } })).data.paid).toBe(true);
+    expect((await cashier(lookup, { query: { id: T }, body: { code } })).data).toMatchObject({ entry_id: live[0].id, paid: true });
     const again = await call(register, { method: 'POST', query: { id: T }, body: { player_id: PLAYER, payment_method: 'cash' }, headers: await staffHeader(CASHIER) });
     expect(again.statusCode).toBe(400);
     expect(again.body.error.code).toBe('ALREADY_REGISTERED');
@@ -158,8 +185,90 @@ describe('online pre-registration to a paid cage entry', () => {
     const res = await call(register, { method: 'POST', query: { id: T }, body: { player_id: PLAYER, payment_method: 'cash' }, headers: await staffHeader(CASHIER) });
     expect(res.statusCode).toBeGreaterThanOrEqual(500);
     db.client.from = baseFrom;
-    expect(entries().find((e) => e.id === online.id)).toMatchObject({ status: 'registered', cancelled_at: null });
+    expect(entries().find((e) => e.id === online.id)).toMatchObject({ status: 'registered' });
     expect(entries().filter((e) => e.status !== 'cancelled')).toHaveLength(1);
+  });
+
+  it('a conversion transport failure does not cancel the online entry in the route', async () => {
+    await call(entriesRoute, { method: 'POST', query: { id: T }, body: {}, headers: player });
+    db.rpcHandlers.commander_convert_tournament_preregistration = () => { throw new Error('connection interrupted'); };
+    const res = await call(register, { method: 'POST', query: { id: T }, body: { player_id: PLAYER, payment_method: 'cash' }, headers: await staffHeader(CASHIER) });
+    expect(res.statusCode).toBe(500);
+    expect(entries()).toHaveLength(1);
+    expect(entries()[0].status).toBe('registered');
+    expect(cash()).toHaveLength(0);
+  });
+
+  it('converting an unpaid entry counts the buy-in once against the daily limit', async () => {
+    await call(entriesRoute, { method: 'POST', query: { id: T }, body: {}, headers: player });
+    entries()[0].total_invested = 120; // The live investment trigger stamps this even before cage payment.
+    entries()[0].registered_at = new Date().toISOString();
+    db.tables.commander_spending_limits = [{ player_id: PLAYER, daily_limit: 120 }];
+    const res = await call(register, { method: 'POST', query: { id: T }, body: { player_id: PLAYER, payment_method: 'cash' }, headers: await staffHeader(CASHIER) });
+    expect(res.statusCode).toBe(201);
+    expect(cash()).toHaveLength(1);
+    expect(cash()[0].amount).toBe(120);
+  });
+
+  it('reads back a committed conversion after a lost response and never charges the retry', async () => {
+    await call(entriesRoute, { method: 'POST', query: { id: T }, body: {}, headers: player });
+    const code = mintCheckinCode(entries()[0].id);
+    const convert = db.rpcHandlers.commander_convert_tournament_preregistration;
+    db.rpcHandlers.commander_convert_tournament_preregistration = async (a) => {
+      await convert(a);
+      throw new Error('response lost after commit');
+    };
+    const request = { method: 'POST', query: { id: T }, body: { player_id: PLAYER, payment_method: 'cash' }, headers: await staffHeader(CASHIER) };
+    expect((await call(register, request)).statusCode).toBe(500);
+    const found = await call(lookup, { ...request, body: { code } });
+    expect(found.statusCode).toBe(200);
+    expect(found.body.data.paid).toBe(true);
+    expect((await call(register, request)).body.error.code).toBe('ALREADY_REGISTERED');
+    expect(cash()).toHaveLength(1);
+    expect(cash()[0].amount).toBe(120);
+    expect(entries().filter((e) => e.status !== 'cancelled')).toHaveLength(1);
+  });
+
+  it('a stale voucher write cannot erase the cage conversion or claim a cancelled entry', async () => {
+    await call(entriesRoute, { method: 'POST', query: { id: T }, body: { player_name: 'Pat Online' }, headers: player });
+    const baseFrom = db.client.from;
+    db.client.from = (name) => {
+      const b = baseFrom(name);
+      if (name === 'commander_tournament_entries') {
+        const update = b.update;
+        b.update = (payload) => {
+          entries()[0].status = 'cancelled';
+          entries()[0].metadata = { ...entries()[0].metadata, converted_to_entry_id: 'durable-paid-entry' };
+          return update(payload);
+        };
+      }
+      return b;
+    };
+    const res = await call(satelliteTickets, { method: 'POST', query: { id: OTHER_T }, body: { player_id: PLAYER, player_name: 'Pat Online', target_tournament_id: T, auto_register: true }, headers: await staffHeader(MANAGER) });
+    expect(res.statusCode).toBe(409);
+    expect(entries()[0].metadata.converted_to_entry_id).toBe('durable-paid-entry');
+    expect(entries()[0].metadata.satellite_voucher_code).toBeUndefined();
+    expect((db.tables.satellite_tickets || [])).toHaveLength(0);
+  });
+
+  it('a reminder toggle cannot overwrite newer entry metadata or cancelled state', async () => {
+    await call(entriesRoute, { method: 'POST', query: { id: T }, body: {}, headers: player });
+    const baseFrom = db.client.from;
+    db.client.from = (name) => {
+      const b = baseFrom(name);
+      if (name === 'commander_tournament_entries') {
+        const update = b.update;
+        b.update = (payload) => {
+          entries()[0].metadata = { ...entries()[0].metadata, cage_registered_at: 'newer-payment' };
+          return update(payload);
+        };
+      }
+      return b;
+    };
+    const res = await call(myCheckin, { method: 'PUT', query: { id: T }, body: { alerts: false }, headers: player });
+    expect(res.statusCode).toBe(409);
+    expect(entries()[0].metadata.cage_registered_at).toBe('newer-payment');
+    expect(entries()[0].metadata.alerts_off).toBeUndefined();
   });
 
   it("the lookup is for this room's cashier and floor staff, for this event only", async () => {

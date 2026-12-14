@@ -97,11 +97,18 @@ export default async function handler(req, res) {
       }
       const metadata = { ...(entry.metadata || {}) };
       if (req.body.alerts) delete metadata.alerts_off; else metadata.alerts_off = true;
-      const { data: updated, error: uErr } = await getSupabase()
+      let update = getSupabase()
         .from('commander_tournament_entries')
         .update({ metadata })
         .eq('id', entry.id)
         .eq('player_id', user.id)
+        .eq('tournament_id', tournamentId)
+        .in('status', LIVE);
+      // A cage conversion, seat correction or another preference request may
+      // have changed metadata since this read. Never write its old snapshot
+      // over newer financial/audit markers or a cancelled registration.
+      update = entry.metadata == null ? update.is('metadata', null) : update.eq('metadata', JSON.stringify(entry.metadata));
+      const { data: updated, error: uErr } = await update
         .select('id, tournament_id, player_id, status, payment_method, cashier_staff_id, metadata, registered_at')
         .maybeSingle();
       if (uErr) throw uErr;

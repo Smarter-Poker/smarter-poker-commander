@@ -15,10 +15,13 @@ cashier had no way to take their buy-in.
   - `POST .../checkin-lookup`, cashier and floor roles of the event's own room.
   - It fills in the player. If they already paid, it says so, with their seat.
 - **Taking the buy-in converts the unpaid online entry** (`register.js`). The
-  online entry is released only at the moment the paid entry is written:
-  - the release is conditional on the online entry still being unpaid, so two
-    cashiers can't both win, and the loser gets "Already Registered";
-  - if writing the paid entry fails, the online entry is restored;
+  service-only `commander_convert_tournament_preregistration` function locks
+  the original entry and commits its cancellation, replacement paid entry and
+  matching cash receipt in one transaction:
+  - it rechecks the player, venue, live unpaid stamp and covered-seat markers,
+    so competing cashiers cannot both convert the same registration;
+  - failure of either the replacement or cash receipt rolls back every write;
+  - a network interruption never triggers a compensating cancellation or retry;
   - the field count is unchanged, because it is the same player.
 
 ## Reminders (`src/lib/commander/tournamentAlerts.js`)
@@ -32,10 +35,46 @@ cashier had no way to take their buy-in.
   - an email to their verified address.
   Channels follow the room's existing player notification preferences. Each
   player can switch reminders off per event.
-- **Never twice:** each reminder is recorded in `commander_notifications`
-  before it is sent.
+- **Duplicate prevention:** each reminder is claimed in `commander_notifications`
+  with a deterministic primary key for the event, player and reminder kind
+  before provider calls. Overlapping jobs contend on that same database key.
 - **Schedule:** every 5 minutes, from the World Hub's Open Claw dispatcher,
   through `pages/api/internal/tournament-alerts.js` (signed relay ticket, same
   shape as the tournament watch).
 
-No new database tables are needed.
+No new database tables are needed. The additive function migration must be
+installed and its service-only grant verified before the consumer is merged.
+
+## Release hardening and evidence
+
+The review reproduced duplicate reminder claims under overlapping invocations.
+It also found a cancellation/insert gap in the original conversion and a stale
+metadata write in the reminder toggle. The toggle now compares the exact prior
+metadata and live state, returning a conflict instead of overwriting a newer
+payment, seat correction or cancellation. Conversion excludes the existing
+unpaid entry from the daily-spend subtotal, so the buy-in is counted once.
+The original QR follows the transaction's reciprocal entry link after a lost
+response, and retrying sees the committed registration without another charge.
+Voucher attachment also compares its prior metadata and live status so it
+cannot erase that durable link. The staff page refreshes its roster when an
+online check-in request fails or returns an ambiguous response.
+Late-registration reminders honor an explicit closed-registration flag, and
+provider failures are counted without repeating possibly completed sends.
+
+`test-tournament-prereg-atomic.sh` runs real PostgreSQL sessions in the required
+CI `postgres` job. It proves cash/entry rollback, venue/player isolation,
+covered-seat refusal, competing cashiers, one matching $120 receipt, preserved
+reminder preferences and service-only execution. Route tests cover the player
+QR, staff lookup, conversion, daily limit, stale preference and transport errors.
+Reminder tests reproduce the concurrent claim and exercise channel failures.
+
+Completion ownership: Commander PR #647 is the direct backend dependency of
+World Hub #4098. Publication uses the existing protected-main Vercel Git build;
+live verification checks direct and proxied guarded routes and the natural cron
+record. No synthetic live payments or reminder sends are used as tests.
+
+Policy reading receipt: version 2.9, reread 2026-12-14T16:03:21Z from
+`docs/agent-policy/` in the owned checkout; manifest SHA-256
+`a659f31c5c1c2b0864889508079a635dd5fe2fc98decfbfc9d3f9c80dd45ec3b`.
+The full four policies, `AGENTS.md`, `CLAUDE.md`, `AGENT-PLAYBOOK.md`,
+`PUBLISHING.md`, provider configuration and this checkpoint were read.

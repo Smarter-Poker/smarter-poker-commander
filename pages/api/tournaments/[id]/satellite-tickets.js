@@ -283,7 +283,7 @@ export default async function handler(req, res) {
         // 2026-12-14: mark the existing entry as covered by this voucher. Left
         // unmarked, a player's own unpaid online sign-up looked unpaid, and the
         // cage would convert it and charge a cash buy-in for a seat already won.
-        const { error: stampErr } = await supabase
+        let stamp = supabase
           .from('commander_tournament_entries')
           .update({
             metadata: {
@@ -294,7 +294,10 @@ export default async function handler(req, res) {
             },
           })
           .eq('id', existingMatch.id)
-          .eq('tournament_id', targetTournament.id);
+          .eq('tournament_id', targetTournament.id)
+          .neq('status', 'cancelled');
+        stamp = existingMatch.metadata == null ? stamp.is('metadata', null) : stamp.eq('metadata', JSON.stringify(existingMatch.metadata));
+        const { data: stamped, error: stampErr } = await stamp.select('id').maybeSingle();
         if (stampErr) {
           console.error('[satellite-tickets] could not mark the existing entry with the voucher', {
             tournamentId, targetTournamentId: targetTournament.id, entryId: existingMatch.id, code: stampErr.code, message: stampErr.message,
@@ -302,6 +305,12 @@ export default async function handler(req, res) {
           return res.status(500).json({
             success: false,
             error: { code: 'DB_ERROR', message: 'Failed To Attach The Voucher To The Existing Entry' },
+          });
+        }
+        if (!stamped) {
+          return res.status(409).json({
+            success: false,
+            error: { code: 'ENTRY_CHANGED', message: 'The Target Registration Changed. Refresh Before Issuing This Voucher' },
           });
         }
         autoRegistered = true;

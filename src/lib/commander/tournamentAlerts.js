@@ -18,6 +18,7 @@
  * repeated run never sends it twice. Run every 5 minutes by the World Hub's Open
  * Claw dispatcher through pages/api/internal/tournament-alerts.js.
  */
+import { createHash } from 'node:crypto';
 import { lateRegistrationFeed } from './clockExtras';
 import { parseBlindStructure } from '../parseBlindStructure';
 import { isEntryPaid, isUnpaidSelfRegistration } from './checkinCode';
@@ -31,6 +32,17 @@ const MAX_EVENTS = 100;
 
 export function alertChannelsFromPreferences(prefs) {
   return { push: prefs?.push !== false, sms: prefs?.sms !== false, email: prefs?.email === true };
+}
+
+// The existing notification primary key is the atomic claim. A read before an
+// insert is only an optimization: two overlapping invocations must contend on
+// the same ID before either calls an external provider.
+export function tournamentAlertId(tournamentId, playerId, kind) {
+  const bytes = createHash('sha256').update(JSON.stringify(['commander-tournament-alert', tournamentId, playerId, kind])).digest();
+  bytes[6] = (bytes[6] & 0x0f) | 0x80;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.subarray(0, 16).toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 /** Seconds left in the current level, worked out exactly as the clock route does. */
@@ -55,7 +67,7 @@ export function dueAlerts(tournament, nowMs = Date.now()) {
     const ms = new Date(tournament.scheduled_start).getTime() - nowMs;
     if (ms > 0 && ms <= START_SOON_MINUTES * 60000) out.push({ kind: 'start_soon', minutes: Math.max(1, Math.round(ms / 60000)) });
   }
-  if (['running', 'paused', 'final_table'].includes(tournament.status)) {
+  if (tournament.late_reg_open !== false && ['running', 'paused', 'final_table'].includes(tournament.status)) {
     const rows = parseBlindStructure(tournament.blind_structure) || [];
     const feed = lateRegistrationFeed({
       tournament, blindStructure: rows, currentLevelIndex: Number(tournament.current_level) || 0,
@@ -90,7 +102,7 @@ export function alertMessage(kind, { tournamentName, venueName, minutes, paid })
 export async function runTournamentAlerts(sb, { senders, nowMs = Date.now() } = {}) {
   const horizon = new Date(nowMs + START_SOON_MINUTES * 60000).toISOString();
   const { data: events, error } = await sb.from('commander_tournaments')
-    .select('id, venue_id, name, status, scheduled_start, current_level, blind_structure, late_registration_levels, settings')
+    .select('id, venue_id, name, status, scheduled_start, current_level, blind_structure, late_registration_levels, late_reg_open, settings')
     .is('settings->>test_batch', null)
     .or(`status.in.(running,paused,final_table),and(status.in.(scheduled,registration,registering),scheduled_start.lte.${horizon})`)
     .order('id')
@@ -158,6 +170,7 @@ export async function runTournamentAlerts(sb, { senders, nowMs = Date.now() } = 
         const msg = alertMessage(kind, { tournamentName: t.name || 'Your Tournament', venueName: venue.name, minutes, paid: isEntryPaid(e) });
         // Claim first: the record that stops a second send.
         const { error: claimErr } = await sb.from('commander_notifications').insert({
+          id: tournamentAlertId(t.id, e.player_id, kind),
           player_id: e.player_id,
           venue_id: t.venue_id,
           notification_type: kind === 'start_soon' ? 'tournament_starting' : 'custom',
@@ -168,20 +181,28 @@ export async function runTournamentAlerts(sb, { senders, nowMs = Date.now() } = 
           sent_at: new Date(nowMs).toISOString(),
           metadata: { tournament_id: String(t.id), tournament_name: t.name || null, sub_type: kind, entry_id: e.id },
         });
-        if (claimErr) { summary.failed += 1; continue; }
+        if (claimErr) {
+          if (claimErr.code !== '23505') {
+            summary.ok = false;
+            summary.failed += 1;
+            summary.error = `notification claim failed: ${claimErr.message}`;
+          }
+          continue;
+        }
         summary.sent += 1;
         const profile = profileOf.get(e.player_id) || {};
         const url = `/hub/commander/tournament/${t.id}/my-status`;
         const tries = [];
-        if (channels.push && senders?.push) tries.push(['push', senders.push({ externalUserIds: [e.player_id], title: msg.title, message: msg.body, url, data: { type: kind, tournament_id: t.id } })]);
-        if (channels.sms && senders?.sms && profile.phone && profile.phone_verified === true) tries.push(['sms', senders.sms(profile.phone, `${msg.body} Reply STOP To Opt Out.`)]);
+        if (channels.push && senders?.push) tries.push(['push', Promise.resolve().then(() => senders.push({ externalUserIds: [e.player_id], title: msg.title, message: msg.body, url, data: { type: kind, tournament_id: t.id } }))]);
+        if (channels.sms && senders?.sms && profile.phone && profile.phone_verified === true) tries.push(['sms', Promise.resolve().then(() => senders.sms(profile.phone, `${msg.body} Reply STOP To Opt Out.`))]);
         if (channels.email && senders?.email && profile.email && profile.email_verified === true) {
-          tries.push(['email', senders.email({ to: profile.email, subject: msg.title, html: `<p>${escapeHtml(msg.body)}</p>`, text: msg.body, fromName: venue.name || 'Club Commander' })]);
+          tries.push(['email', Promise.resolve().then(() => senders.email({ to: profile.email, subject: msg.title, html: `<p>${escapeHtml(msg.body)}</p>`, text: msg.body, fromName: venue.name || 'Club Commander' }))]);
         }
         const results = await Promise.allSettled(tries.map(([, p]) => p));
         results.forEach((r, i) => {
           const ok = r.status === 'fulfilled' && r.value && (r.value.ok === true || r.value.success === true || r.value.id);
           if (ok) summary[tries[i][0]] += 1;
+          else summary.failed += 1;
         });
       }
     }

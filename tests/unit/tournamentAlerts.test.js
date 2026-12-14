@@ -23,7 +23,13 @@ function fakeDb(tables) {
       },
       in(c, v) { filters.push((r) => v.map(String).includes(String(r[c]))); return b; },
       not(c, op) { if (op === 'is') filters.push((r) => r[c] != null); return b; },
-      insert(row) { inserts.push({ name, row }); (tables[name] = tables[name] || []).push(row); return Promise.resolve({ error: null }); },
+      insert(row) {
+        if (row.id && (tables[name] || []).some((saved) => saved.id === row.id)) {
+          return Promise.resolve({ error: { code: '23505', message: 'duplicate primary key' } });
+        }
+        inserts.push({ name, row }); (tables[name] = tables[name] || []).push(row);
+        return Promise.resolve({ error: null });
+      },
       then(ok, bad) { return Promise.resolve({ data: (tables[name] || []).filter((r) => filters.every((f) => f(r))), error: null }).then(ok, bad); },
     };
     return b;
@@ -49,6 +55,7 @@ describe('which reminders are due', () => {
     expect(dueAlerts(running, NOW)).toEqual([{ kind: 'late_reg_closing', minutes: 10 }]);
     // Level 1: closes in 10 + 20 = 30 minutes, not yet.
     expect(dueAlerts({ ...running, current_level: 0 }, NOW)).toEqual([]);
+    expect(dueAlerts({ ...running, late_reg_open: false }, NOW)).toEqual([]);
     // Paused clock: no countdown, no alert.
     expect(dueAlerts({ ...running, status: 'paused', settings: { clock_state: { isRunning: false, pausedAt: new Date(NOW).toISOString(), levelStartedAt: new Date(NOW - 10 * 60000).toISOString() } } }, NOW)).toEqual([]);
   });
@@ -116,12 +123,37 @@ describe('sending', () => {
     expect(tables.commander_notifications[0]).toMatchObject({ player_id: 'p1', metadata: { sub_type: 'late_reg_closing' } });
   });
 
+  it('overlapping runs claim a reminder once even when both read an empty history', async () => {
+    const tables = base();
+    const s = senders();
+    const summaries = await Promise.all([
+      runTournamentAlerts(fakeDb(tables), { senders: s, nowMs: NOW }),
+      runTournamentAlerts(fakeDb(tables), { senders: s, nowMs: NOW }),
+    ]);
+    expect(tables.commander_notifications).toHaveLength(2);
+    expect(s.push).toHaveBeenCalledTimes(1);
+    expect(s.sms).toHaveBeenCalledTimes(1);
+    expect(s.email).toHaveBeenCalledTimes(1);
+    expect(summaries.reduce((n, result) => n + result.sent, 0)).toBe(2);
+  });
+
   it('skips sandbox and practice rooms', async () => {
     const tables = base();
     tables.poker_venues = [{ id: 7, name: 'Sandbox', source: 'floor_sandbox_probe' }];
     const s = senders();
     expect(await runTournamentAlerts(fakeDb(tables), { senders: s, nowMs: NOW })).toMatchObject({ checked: 0, sent: 0 });
     expect(s.push).not.toHaveBeenCalled();
+  });
+
+  it('counts refused and throwing providers without repeating an ambiguous delivery', async () => {
+    const tables = base();
+    const s = senders();
+    s.push.mockImplementation(() => { throw new Error('provider unavailable'); });
+    s.sms.mockResolvedValue({ success: false });
+    const result = await runTournamentAlerts(fakeDb(tables), { senders: s, nowMs: NOW });
+    expect(result).toMatchObject({ sent: 2, failed: 2, email: 1, push: 0, sms: 0 });
+    expect((await runTournamentAlerts(fakeDb(tables), { senders: s, nowMs: NOW })).sent).toBe(0);
+    expect(s.push).toHaveBeenCalledTimes(1);
   });
 });
 
