@@ -87,7 +87,7 @@ for (const width of [1440, 390]) {
     await page.getByRole('button', { name: 'Tournament Cash Out', exact: true }).click();
     const cashout = page.locator('[data-satin-dialog="cashier-tournament-cash-out"]');
     await expect(cashout).toBeVisible();
-    await cashout.getByLabel('Tournament', { exact: true }).selectOption(TOURNAMENT_ID);
+    await cashout.getByRole('combobox', { name: 'Tournament', exact: true }).selectOption(TOURNAMENT_ID);
     await cashout.getByRole('button', { name: 'Pay', exact: true }).click();
     const payment = page.getByRole('dialog', { name: 'Alex Rivera', exact: true });
     const confirmPayment = payment.getByRole('button', { name: /Confirm Pay/ });
@@ -100,7 +100,7 @@ for (const width of [1440, 390]) {
     await page.keyboard.press('Escape');
     await expect(payment).toHaveCount(0);
     await expect(cashout).toBeVisible();
-    await expect(cashout.getByLabel('Tournament', { exact: true })).toHaveValue(TOURNAMENT_ID);
+    await expect(cashout.getByRole('combobox', { name: 'Tournament', exact: true })).toHaveValue(TOURNAMENT_ID);
     await expect(cashout.getByRole('button', { name: 'Pay', exact: true })).toBeFocused();
     await cashout.getByRole('button', { name: 'Pay', exact: true }).click();
     await expect(payment).toBeVisible();

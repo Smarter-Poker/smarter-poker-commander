@@ -40,7 +40,7 @@
 .sectionHeading h2 { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--sd-text); font-family: var(--font-rajdhani), var(--sd-type), sans-serif; font-size: 23px; font-weight: 700; line-height: 1.2; }
 .sectionHeading h2 svg { color: var(--sd-silver); flex-shrink: 0; }
 .sectionActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.sectionBody { display: grid; gap: 14px; min-width: 0; }
+.sectionBody { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
 .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 12px; margin: 0 0 18px; }
 .metric { min-width: 0; padding: 15px 18px; }
 .metric dt { display: flex; align-items: center; gap: 8px; color: var(--sd-silver); font-size: 12px; font-weight: 600; line-height: 1.35; }
