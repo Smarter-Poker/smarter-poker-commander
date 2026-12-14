@@ -148,3 +148,20 @@ it('uses the signed-in venue for a participating club and offers only an eligibl
   expect(result.body?.error?.code).toBe('SEAT_CHANGED');
   expect(db.writes).toEqual([]);
 });
+
+it('counts separately paid dues or current paid membership inside the league only',async()=>{
+  const {loadLeagueBoard}=await import('../../src/lib/commander/leagueBoard');
+  const league={id:eventId,venue_id:13,venues:[12],scoring_system:{version:2,championship_enabled:true,championship_qualify_count:10,
+    season_dues:20,dues_included_with_membership:true,dues_required_for_championship:true}};
+  const rows=['Elsewhere','Expired','Participating','Host','Direct','Suspended','Earned'];
+  const db=harness.reset({
+    commander_league_standings:rows.map((player_name,i)=>({league_id:eventId,player_name,member_id:i+1,player_id:'user'+i,
+      player_key:'p:user'+i,points:30-i,events_played:10})),
+    commander_league_memberships:[{league_id:eventId,player_key:'p:user4',dues_paid:true,enrolled:true}],
+    commander_members:rows.map((_,i)=>({id:i+1,user_id:'user'+i,venue_id:[99,13,12,13,99,12,13][i],membership_active:true,
+      membership_tier:i===6?'Gold':'monthly',membership_status:i===5?'suspended':'active',membership_expires:i===1?'2026-01-01':'2027-01-01'})),
+  });
+  const board=await loadLeagueBoard(harness.client(),league,{sync:false,now:new Date('2026-12-13T18:00:00Z')});
+  expect(board.standings.filter(s=>s.qualified).map(s=>s.player_name)).toEqual(['Participating','Host','Direct']);
+  expect(db.writes).toEqual([]);
+});

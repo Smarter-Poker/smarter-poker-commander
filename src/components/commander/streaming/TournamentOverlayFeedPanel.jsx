@@ -3,6 +3,7 @@
  * Feeds game_variant, flight_label, mixed_game rotation, Limit/Stud stakes,
  * remaining Mystery Bounties, and synced live blind clock into streaming overlays.
  */
+import useTournamentToolSwitches from '../../../hooks/useTournamentToolSwitches';
 import { useState, useEffect, useMemo } from 'react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -31,6 +32,8 @@ export default function TournamentOverlayFeedPanel({
   onToggleFlag,
 }) {
   const [overlayLiveClock, setOverlayLiveClock] = useState(null);
+  const toolSwitches = useTournamentToolSwitches();
+  const finishEtaOn = toolSwitches.isOn('finish_eta');
   const [overlayClockSeconds, setOverlayClockSeconds] = useState(null);
   const [showProjectedEta, setShowProjectedEta] = useState(true);
   const [showBioJson, setShowBioJson] = useState(false);
@@ -135,7 +138,7 @@ export default function TournamentOverlayFeedPanel({
     const totalChipsInPlay = Number(mergedT.total_chips_in_play)
       || asArray(overlayLiveClock?.chips?.players).reduce((sum, p) => sum + (Number(p?.chips ?? p?.current_chips) || 0), 0)
       || (Number(mergedT.current_entries || 0) * Number(mergedT.starting_chips || 0));
-    const projectedFinish = totalChipsInPlay > 0 && blindRows.length > 0
+    const projectedFinish = finishEtaOn && totalChipsInPlay > 0 && blindRows.length > 0
       ? estimateTournamentFinishTime({
           totalChipsInPlay,
           blindStructure: blindRows,
@@ -254,7 +257,7 @@ export default function TournamentOverlayFeedPanel({
       playersRemaining: playersRem,
       totalEntries: Number(mergedT.current_entries ?? 0),
     };
-  }, [tournaments, overlayTournamentId, overlayLiveClock, overlayClockSeconds]);
+  }, [tournaments, overlayTournamentId, overlayLiveClock, overlayClockSeconds, finishEtaOn]);
 
   const handleCopyBroadcastJson = async () => {
     try {

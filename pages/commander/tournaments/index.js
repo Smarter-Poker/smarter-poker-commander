@@ -3,6 +3,7 @@
  * List, create, launch from venue templates, clone recurring schedules, and manage tournaments
  * SmarterPoker Dark theme • Club Commander standard
  */
+import useTournamentToolSwitches from '../../../src/hooks/useTournamentToolSwitches';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import PokerToolArtwork from '../../../src/components/commander/dashboard/PokerToolArtwork';
@@ -303,6 +304,7 @@ const S = {
 
 /* ─── Page ──────────────────────────────────────────────────── */
 export default function CommanderTournamentsPage() {
+  const toolSwitches = useTournamentToolSwitches();
   useEffect(() => { busEmit.sessionStart('commander-tournaments-index'); }, []);
   const router = useRouter();
   const { timeZone: venueTz, today: businessToday } = useBusinessDate();
@@ -506,7 +508,7 @@ export default function CommanderTournamentsPage() {
 
   const details = selected && (
     <EventDetails key={selected.id} t={selected} start={timeOf(selected)} date={dateOf(selected)} venueTz={venueTz}
-      finishBadge={projectedFinishLabel(selected, now, zone)}
+      finishBadge={toolSwitches.isOn('finish_eta') ? projectedFinishLabel(selected, now, zone) : null}
       canDirect={isTournamentDirector(staff)} saving={Boolean(savingTplId)}
       onClose={compact ? () => setDetailsOpen(false) : null}
       onReady={() => { setDetailsOpen(false); setReadinessId(selected.id); }}
@@ -791,7 +793,7 @@ export default function CommanderTournamentsPage() {
               <div className={styles.schedule}>
                 <div className={styles.columns}><span>Start</span><span>Tournament</span><span>Prize Pool</span></div>
                 {paginated.map(t => {
-                  const finishBadge = projectedFinishLabel(t, now, zone);
+                  const finishBadge = toolSwitches.isOn('finish_eta') ? projectedFinishLabel(t, now, zone) : null;
                   return (
                     <SatinButton key={t.id} data-tournament-card="" className={styles.row}
                       pressed={selected.id === t.id} aria-haspopup={compact ? 'dialog' : undefined}

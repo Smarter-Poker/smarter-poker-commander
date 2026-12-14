@@ -8,6 +8,8 @@ import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBra
  * Clock state is persisted in the tournament row (clock_state JSONB column)
  * so it survives server restarts and works across multiple instances.
  */
+import { fetchTournamentToolSwitches, isToolOn, TOOL_OFF_BODY } from '../../../../src/lib/commander/tournamentToolSwitches';
+import { applyTournamentSettingsPatch } from '../../../../src/lib/commander/tournamentSettingsPatch';
 import { toFloorCageRadarEntries } from '../../../../src/lib/commander/floorCageRadarEntries';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../src/lib/commander/auth';
@@ -1153,40 +1155,58 @@ async function handleClockAction(req, res, tournamentId, staff) {
       || action === 'table_break_ready'
       || action === 'broadcast_preset_announcement'
     ) {
+      // Per-room switches (Tournament Settings > Tournament Tools).
+      const toolForAction = {
+        fleet_shot_clock_activate: 'shot_clock_fleet',
+        fleet_time_bank_grant: 'shot_clock_fleet',
+        apply_heads_up_halve: 'final_table_rollback',
+        table_break_ready: 'restart_gate',
+        broadcast_preset_announcement: 'floor_pa_deck',
+      }[action];
+      if (!isToolOn(await fetchTournamentToolSwitches(getSupabase(), tournament.venue_id), toolForAction)) {
+        return res.status(403).json(TOOL_OFF_BODY(toolForAction));
+      }
       const nowMs = Date.now();
       const nowIso = new Date(nowMs).toISOString();
       const nextSettings = { ...settings };
       let nextBlindStructure = null;
       let responseExtra = {};
       let syncReason = action;
+      // Actions that only change their own settings keys go through the
+      // compare-and-set patch (never touching clock_state); the two that move
+      // the clock itself write only if the row is unchanged since it was read.
+      let computePatch = null;
 
       if (action === 'fleet_shot_clock_activate') {
-        const baseShotClock = normalizeShotClockConfig(tournament);
-        const seconds = req.body?.seconds !== undefined
-          ? Math.max(10, Math.min(120, Number(req.body.seconds) || baseShotClock.seconds))
-          : baseShotClock.seconds;
-        const timeBankChips = req.body?.time_bank_chips !== undefined
-          ? Math.max(0, Math.min(20, Number(req.body.time_bank_chips) || 0))
-          : baseShotClock.time_bank_chips;
-        const nextShotClock = {
-          ...baseShotClock,
-          enabled: true,
-          seconds,
-          time_bank_chips: timeBankChips,
-          device_target: 'table_tablet',
+        computePatch = (fresh) => {
+          const baseShotClock = normalizeShotClockConfig({ ...tournament, settings: fresh });
+          const seconds = req.body?.seconds !== undefined
+            ? Math.max(10, Math.min(120, Number(req.body.seconds) || baseShotClock.seconds))
+            : baseShotClock.seconds;
+          const timeBankChips = req.body?.time_bank_chips !== undefined
+            ? Math.max(0, Math.min(20, Number(req.body.time_bank_chips) || 0))
+            : baseShotClock.time_bank_chips;
+          const nextShotClock = {
+            ...baseShotClock,
+            enabled: true,
+            seconds,
+            time_bank_chips: timeBankChips,
+            device_target: 'table_tablet',
+          };
+          responseExtra = { fleet_shot_clock: { active: true, shot_clock: nextShotClock } };
+          return {
+            fleet_shot_clock_active: true,
+            shot_clock_enabled: true,
+            shot_clock_seconds: nextShotClock.seconds,
+            shot_clock_time_banks: nextShotClock.time_bank_chips,
+            shot_clock: nextShotClock,
+          };
         };
-        nextSettings.fleet_shot_clock_active = true;
-        nextSettings.shot_clock_enabled = true;
-        nextSettings.shot_clock_seconds = nextShotClock.seconds;
-        nextSettings.shot_clock_time_banks = nextShotClock.time_bank_chips;
-        nextSettings.shot_clock = nextShotClock;
-        responseExtra = { fleet_shot_clock: { active: true, shot_clock: nextShotClock } };
       } else if (action === 'fleet_time_bank_grant') {
         const grantCount = Math.max(1, Math.min(20, Math.round(Number(req.body?.count) || 1)));
         const grantReason = (typeof req.body?.reason === 'string' && req.body.reason.trim())
           ? req.body.reason.trim().slice(0, 200)
           : 'Director Time Bank Grant';
-        const prevGrants = Array.isArray(settings.global_time_bank_grants) ? settings.global_time_bank_grants : [];
         const grant = {
           id: `tbg_${nowMs}`,
           count: grantCount,
@@ -1194,9 +1214,12 @@ async function handleClockAction(req, res, tournamentId, staff) {
           granted_at: nowIso,
           granted_by: staff.display_name || staff.name || null,
         };
-        const nextGrants = [...prevGrants, grant].slice(-100);
-        nextSettings.global_time_bank_grants = nextGrants;
-        responseExtra = { grant, time_bank_grants: nextGrants };
+        computePatch = (fresh) => {
+          const prevGrants = Array.isArray(fresh.global_time_bank_grants) ? fresh.global_time_bank_grants : [];
+          const nextGrants = [...prevGrants, grant].slice(-100);
+          responseExtra = { grant, time_bank_grants: nextGrants };
+          return { global_time_bank_grants: nextGrants };
+        };
       } else if (action === 'apply_heads_up_halve') {
         if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
@@ -1260,9 +1283,6 @@ async function handleClockAction(req, res, tournamentId, staff) {
             error: { code: 'VALIDATION_ERROR', message: 'Valid Positive table_number Required' },
           });
         }
-        const prevChecks = (settings.break_readiness_checks && typeof settings.break_readiness_checks === 'object' && !Array.isArray(settings.break_readiness_checks))
-          ? settings.break_readiness_checks
-          : {};
         const checkEntry = {
           dealer_seated: Boolean(req.body?.dealer_seated),
           color_up_verified: Boolean(req.body?.color_up_verified),
@@ -1270,9 +1290,14 @@ async function handleClockAction(req, res, tournamentId, staff) {
           updated_at: nowIso,
           updated_by: staff.display_name || staff.name || null,
         };
-        const nextChecks = { ...prevChecks, [String(tableNum)]: checkEntry };
-        nextSettings.break_readiness_checks = nextChecks;
-        responseExtra = { table_number: tableNum, break_readiness: nextChecks };
+        computePatch = (fresh) => {
+          const prevChecks = (fresh.break_readiness_checks && typeof fresh.break_readiness_checks === 'object' && !Array.isArray(fresh.break_readiness_checks))
+            ? fresh.break_readiness_checks
+            : {};
+          const nextChecks = { ...prevChecks, [String(tableNum)]: checkEntry };
+          responseExtra = { table_number: tableNum, break_readiness: nextChecks };
+          return { break_readiness_checks: nextChecks };
+        };
       } else if (action === 'broadcast_preset_announcement') {
         const presetId = typeof req.body?.preset_id === 'string' ? req.body.preset_id.trim() : '';
         const preset = presetId ? PRESET_FLOOR_ANNOUNCEMENTS.find((p) => p.id === presetId) : null;
@@ -1305,8 +1330,43 @@ async function handleClockAction(req, res, tournamentId, staff) {
         responseExtra = { current_message: announcement };
       }
 
+      if (computePatch) {
+        const patched = await applyTournamentSettingsPatch(getSupabase(), {
+          tournamentId,
+          venueId: tournament.venue_id,
+          computePatch,
+        });
+        if (patched.notFound) {
+          return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+        }
+        if (patched.conflict) {
+          return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'The Tournament Kept Changing. Nothing Was Saved, Please Try Again' } });
+        }
+        if (patched.error) {
+          console.warn(`[clock.js] ${action} update failed:`, patched.error.message || patched.error);
+          return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Save Tournament Clock Setting' } });
+        }
+        broadcastTableSync({
+          venueId: tournament.venue_id,
+          tournamentId,
+          tableNumber: action === 'table_break_ready' ? Number(req.body?.table_number) : null,
+          reason: syncReason,
+        });
+        return res.status(200).json({
+          success: true,
+          data: {
+            server_now: nowIso,
+            server_now_ms: nowMs,
+            tournament: { ...tournament, settings: patched.settings, updated_at: patched.updated_at },
+            message: `Tournament ${action} Successful`,
+            ...responseExtra,
+          },
+        });
+      }
+
       const patchPayload = {
         settings: nextSettings,
+        updated_at: nowIso,
         ...(nextBlindStructure ? { blind_structure: nextBlindStructure } : {}),
       };
       const { data: updatedDirect, error: directErr } = await getSupabase()
@@ -1314,6 +1374,9 @@ async function handleClockAction(req, res, tournamentId, staff) {
         .update(patchPayload)
         .eq('id', tournamentId)
         .eq('venue_id', tournament.venue_id)
+        // Write only the version that was read, so the clock state and settings
+        // derived from it can never overwrite a newer change.
+        .eq('updated_at', tournament.updated_at)
         .select('*')
         .maybeSingle();
 
@@ -1322,6 +1385,12 @@ async function handleClockAction(req, res, tournamentId, staff) {
         return res.status(500).json({
           success: false,
           error: { code: 'DB_ERROR', message: 'Failed To Save Tournament Clock Setting' },
+        });
+      }
+      if (!updatedDirect) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'TOURNAMENT_CHANGED', message: 'The Clock Changed While This Was Being Saved. Nothing Was Changed, Please Try Again' },
         });
       }
 

@@ -1,4 +1,5 @@
 import { useDirectorTables } from '../../../../src/hooks/useDirectorTables';
+import useTournamentToolSwitches from '../../../../src/hooks/useTournamentToolSwitches';
 import styles from '../../../../styles/Director.module.css';
 import { DirectorNav, PhotoKey } from '../../../../src/components/commander/td/DirectorUI';
 /**
@@ -130,6 +131,7 @@ export default function TDTablesMap() {
   const [balanceFailures, setBalanceFailures] = useState([]);
   // Wave 3: Keep-Apart Anti-Collusion Pair Manager & Final Table Media Sheet
   const [keepApartOpen, setKeepApartOpen] = useState(false);
+  const toolSwitches = useTournamentToolSwitches();
   const [keepApartPlayerA, setKeepApartPlayerA] = useState('');
   const [keepApartPlayerB, setKeepApartPlayerB] = useState('');
   const [savingKeepApart, setSavingKeepApart] = useState(false);
@@ -1082,7 +1084,7 @@ export default function TDTablesMap() {
     : [];
   const rawRedrawAlert = balanceSuggestion?.redraw_alert || balanceMeta?.redraw_alert || null;
   // Plain value, not a hook: this runs after the loading/error early returns above.
-  const keepApartGroups = Array.isArray(floor?.tournament?.settings?.keep_apart_groups)
+  const keepApartGroups = toolSwitches.isOn('keep_apart') && Array.isArray(floor?.tournament?.settings?.keep_apart_groups)
     ? floor.tournament.settings.keep_apart_groups
     : [];
 
@@ -1090,18 +1092,11 @@ export default function TDTablesMap() {
     if (!tournamentId || savingKeepApart) return;
     setSavingKeepApart(true);
     try {
-      const existingSettings = (floor?.tournament?.settings && typeof floor.tournament.settings === 'object')
-        ? floor.tournament.settings
-        : {};
+      // Only the keep-apart list is sent, so no other setting can be overwritten.
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          settings: {
-            ...existingSettings,
-            keep_apart_groups: nextGroups,
-          },
-        }),
+        body: JSON.stringify({ settings_patch: { keep_apart_groups: nextGroups } }),
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
@@ -1479,6 +1474,7 @@ export default function TDTablesMap() {
 
         {/* Wave 3: Quick Keep-Apart Pair Manager + Final Table Media / Commentator Sheet */}
         <div className="mx-4 mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {toolSwitches.isOn('keep_apart') && (
           <SatinButton
             variant="secondary"
             onClick={() => setKeepApartOpen((v) => !v)}
@@ -1487,6 +1483,7 @@ export default function TDTablesMap() {
             <Shield className="w-4 h-4 text-[#F2F7FF]" />
             Keep-Apart Seating Pairs ({keepApartGroups.length})
           </SatinButton>
+          )}
           <SatinButton
             variant="secondary"
             disabled={printingMediaSheet || tables.length === 0}
@@ -1499,7 +1496,7 @@ export default function TDTablesMap() {
           </SatinButton>
         </div>
 
-        {keepApartOpen && (
+        {toolSwitches.isOn('keep_apart') && keepApartOpen && (
           <div className="mx-4 mt-3 p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">

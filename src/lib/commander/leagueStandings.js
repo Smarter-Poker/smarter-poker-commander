@@ -650,6 +650,16 @@ export async function applyTournamentToLeagues(supabase, tournamentId, { onlyLea
     if (delErr) throw delErr;
     if (rebuild) await rebuildLeagueStandings(supabase, league);
     applied.push(league.id);
+    // A newly finished event (the completion hooks, not a season re-sync)
+    // tells players what changed for them.
+    if (!onlyLeague && rebuild) {
+      try {
+        const { sendLeagueAlerts } = await import('./leagueAlerts');
+        await sendLeagueAlerts(supabase, league, t.id);
+      } catch (alertErr) {
+        console.error('[leagueStandings] league alerts failed', alertErr?.message || alertErr);
+      }
+    }
   }
   return { leagues: applied, players: uniquePlayers };
 }

@@ -40,7 +40,20 @@
  *   broadcastChange('tables');
  */
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { supabase } from '../supabase';
+// The Supabase client (~50 kB gzip with Realtime) loads the first time a screen
+// subscribes, after first paint, instead of riding on every staff screen's first
+// load (2026-12-14). Cross-tab broadcastChange never needed it.
+let supabaseClient = null;
+let supabaseLoading = null;
+function ensureSupabaseClient() {
+    if (supabaseClient) return Promise.resolve(supabaseClient);
+    if (!supabaseLoading) {
+        supabaseLoading = import('../supabase')
+            .then((m) => { supabaseClient = m.supabase || null; return supabaseClient; })
+            .catch(() => { supabaseLoading = null; return null; });
+    }
+    return supabaseLoading;
+}
 import { broadcastSync, listenBroadcast } from '../broadcastSync';
 import useAdaptivePoll from '../../hooks/useAdaptivePoll';
 
@@ -137,8 +150,8 @@ const channelManager = {
      */
     subscribe(venueId, tables, callback) {
         const key = String(venueId);
-        const client = supabase;
-        if (!client) return;
+        // Start loading the client now; _connect waits for it.
+        ensureSupabaseClient();
 
         if (!this.venues[key]) {
             // First subscriber for this venue - create the entry
@@ -275,8 +288,13 @@ const channelManager = {
 
     /** @private Connect/reconnect the Supabase channel for a venue */
     _connect(venueKey) {
-        const client = supabase;
-        if (!client) return;
+        const client = supabaseClient;
+        if (!client) {
+            ensureSupabaseClient().then((c) => {
+                if (c && this.venues[venueKey] && !this.venues[venueKey].channel) this._connect(venueKey);
+            });
+            return;
+        }
 
         const entry = this.venues[venueKey];
         if (!entry) return;
@@ -353,7 +371,7 @@ const channelManager = {
 
     /** @private Disconnect a venue's channel */
     _disconnect(venueKey) {
-        const client = supabase;
+        const client = supabaseClient;
         if (!client) return;
 
         const entry = this.venues[venueKey];
