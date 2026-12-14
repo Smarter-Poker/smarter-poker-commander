@@ -61,6 +61,8 @@ import { isReportable } from '../../../../src/lib/commander/w2gRules';
 import { businessDateKey } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { snakeSeatOrder } from '../../../../src/lib/commander/leagueSeeding';
+import { collusionSignals, nextAlternate, disputesFromAudit } from '../../../../src/lib/commander/leagueIntegrity';
+import { entryIdentity } from '../../../../src/lib/commander/playerIdentity';
 import { normalizeCashTxPaymentMethod } from '../../../../src/lib/commander/paymentMethods';
 
 let _supabase = null;
@@ -217,6 +219,10 @@ async function handleView(req, res, league, staff) {
     });
   }
 
+  if (view === 'integrity') {
+    return res.status(200).json({ success: true, data: await integrityView(sb, league) });
+  }
+
   return sendError(res, 400, 'VALIDATION_ERROR', 'Unknown View');
 }
 
@@ -299,6 +305,14 @@ async function handleAction(req, res, league, staff) {
     archive_season: actArchive,
     collect_dues: actCollectDues,
     pay_place: actPayPlace,
+    undo_merge: actUndoMerge,
+    finalize_standings: actFinalize,
+    reopen_standings: actReopen,
+    resolve_dispute: actResolveDispute,
+    cancel_week: actCancelWeek,
+    restore_week: actRestoreWeek,
+    move_player: actMovePlayer,
+    championship_no_show: actNoShow,
   };
   const fn = handlers[action];
   if (!fn) return sendError(res, 400, 'VALIDATION_ERROR', 'Unknown League Action');
@@ -486,11 +500,14 @@ async function actMerge(req, res, league, staff, body) {
       keptEvents.add(r.tournament_id);
     }
   }
+  const { rows: movedAdj } = await readAllPages(() => sb.from('commander_league_adjustments')
+    .select('id, player_key').eq('league_id', league.id).in('player_key', fromKeys), { maxRows: 5000 });
   const { error: adjErr } = await sb.from('commander_league_adjustments').update({ player_key: to }).eq('league_id', league.id).in('player_key', fromKeys);
   if (adjErr) throw adjErr;
   const { rows: mems } = await readAllPages(() => sb.from('commander_league_memberships')
     .select('id, player_key, dues_paid, dues_amount, team_name').eq('league_id', league.id).in('player_key', [to, ...fromKeys]), { maxRows: 1000 });
   const keptMember = mems.find(m => m.player_key === to);
+  const memberChanges = mems.filter(m => m.player_key !== to).map(m => ({ id: m.id, player_key: m.player_key }));
   for (const m of mems.filter(m => m.player_key !== to)) {
     if (keptMember) {
       // Keep paid dues and team from the duplicate when the kept record lacks them.
@@ -519,7 +536,7 @@ async function actMerge(req, res, league, staff, body) {
   for (const tid of touchedEvents) {
     await applyTournamentToLeagues(sb, tid, { onlyLeague: merged, rebuild: false });
   }
-  await writeLeagueAudit(sb, league, staff, 'merge_players', `Merged ${fromKeys.length} duplicate record${fromKeys.length === 1 ? '' : 's'} into ${cleanText(body.to_name, 120) || to}`, { to_key: to, from_keys: fromKeys, events_rescored: touchedEvents.size });
+  await writeLeagueAudit(sb, league, staff, 'merge_players', `Merged ${fromKeys.length} duplicate record${fromKeys.length === 1 ? '' : 's'} into ${cleanText(body.to_name, 120) || to}`, { to_key: to, from_keys: fromKeys, events_rescored: touchedEvents.size, moved_adjustments: movedAdj, member_changes: memberChanges, touched_events: [...touchedEvents] });
   return rebuildAndReply(res, merged, { merged: fromKeys.length, events_rescored: touchedEvents.size });
 }
 
@@ -728,6 +745,7 @@ async function actSeedChampionship(req, res, league, staff, body) {
     return sendError(res, 409, 'ALREADY_SEEDED', 'Qualifiers Are Already Seated In This Event');
   }
   const board = await loadLeagueBoard(sb, league, { sync: true });
+  if (board.summary.exclusion_check_failed) return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', 'The Self-Exclusion Check Is Unavailable. Seating Is Held Until It Answers');
   const qualifiers = board.standings.filter(s => s.qualified);
   if (!qualifiers.length) return sendError(res, 409, 'NO_QUALIFIERS', 'No Players Have Qualified Yet');
   const perTable = Math.min(10, Math.max(2, intOr(body.seats_per_table, 9, 2, 10)));
@@ -867,6 +885,20 @@ async function actPayPlace(req, res, league, staff, body) {
   if (pErr) throw pErr;
   if ((prior || []).some(p => Number(p.payload?.place) === place)) return sendError(res, 409, 'ALREADY_PAID', `Place ${place} Was Already Paid`);
   const board = await loadLeagueBoard(sb, league, { sync: false });
+  if (board.summary.exclusion_check_failed) return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', 'The Self-Exclusion Check Is Unavailable. Payouts Are Held Until It Answers');
+  if (!board.finalization.finalized) return sendError(res, 409, 'NOT_FINALIZED', 'Finalize The Standings First So Players Can Review Them');
+  if (board.finalization.window_open) return sendError(res, 409, 'REVIEW_WINDOW_OPEN', `Players Can Review The Final Standings Until ${new Date(board.finalization.review_until).toLocaleString('en-US')}`);
+  if (board.finalization.open_disputes > 0) return sendError(res, 409, 'OPEN_DISPUTES', 'Resolve Every Open Dispute Before Paying');
+  // Pay the finalized order, not whatever the live board says today.
+  const snap = board.finalization.snapshot;
+  if (Array.isArray(snap) && snap.length) {
+    const byRank = new Map(snap.map(r => [Number(r.rank), r]));
+    for (const r of board.payout_ladder) {
+      const fr = byRank.get(r.place);
+      r.player_key = fr?.player_key || null;
+      r.player_name = fr?.player_name || null;
+    }
+  }
   const row = board.payout_ladder.find(r => r.place === place);
   if (!row || !row.player_key || !(row.amount > 0)) return sendError(res, 409, 'NOTHING_TO_PAY', 'No Prize Is Owed For That Place');
   const venueId = Number(staff.venue_id ?? league.venue_id);
@@ -906,4 +938,230 @@ async function actPayPlace(req, res, league, staff, body) {
     place, player_key: row.player_key, player_name: row.player_name, amount: row.amount, cash_transaction_id: ledger.row?.id || null, tax_event_id: taxEventId,
   });
   return res.status(200).json({ success: true, data: { place, amount: row.amount, player_name: row.player_name, cash_transaction_id: ledger.row?.id || null, tax_event_id: taxEventId } });
+}
+
+
+// ───────────────────────────────────────────── integrity (leagues phase 3) ──
+
+async function saveScoring(sb, league, patch) {
+  const base = typeof league.scoring_system === 'object' && league.scoring_system ? league.scoring_system : {};
+  const next = sanitizeScoringSystemInput({ ...base, ...patch });
+  const { error } = await sb.from('commander_leagues').update({ scoring_system: next }).eq('id', league.id);
+  if (error) throw error;
+  return { ...league, scoring_system: next };
+}
+
+/** Put a merge back: the duplicate's events, adjustments and roster row return to it. */
+async function actUndoMerge(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_MANAGER_ROLES, 'Undoing A Merge')) return;
+  const from = String(body.from_key || '');
+  if (!KEY_RE.test(from)) return sendError(res, 400, 'VALIDATION_ERROR', 'Choose The Merged Record To Restore');
+  const sb = getSupabase();
+  const cfg = parseLeagueConfig(league.scoring_system);
+  if (!cfg.player_aliases[from]) return sendError(res, 404, 'NOT_MERGED', 'That Record Is Not Merged');
+  const { data: merges, error } = await sb.from('commander_league_audit_log')
+    .select('id, payload, created_at').eq('league_id', league.id).eq('action', 'merge_players')
+    .order('created_at', { ascending: false }).limit(200);
+  if (error) throw error;
+  const rec = (merges || []).find(m => Array.isArray(m.payload?.from_keys) && m.payload.from_keys.includes(from));
+  for (const a of (rec?.payload?.moved_adjustments || []).filter(a => a.player_key === from)) {
+    const { error: e } = await sb.from('commander_league_adjustments').update({ player_key: from }).eq('id', a.id).eq('league_id', league.id);
+    if (e) throw e;
+  }
+  for (const m of (rec?.payload?.member_changes || []).filter(m => m.player_key === from)) {
+    const { error: e } = await sb.from('commander_league_memberships').update({ player_key: from, enrolled: true, updated_at: new Date().toISOString() }).eq('id', m.id).eq('league_id', league.id);
+    if (e && String(e.code) !== '23505') throw e;
+  }
+  const aliases = { ...cfg.player_aliases };
+  delete aliases[from];
+  const restored = await saveScoring(sb, league, { player_aliases: aliases });
+  // Re-score the season from the entries so each person's finishes land on their own record again.
+  const { syncLeagueWithFinishedEvents } = await import('../../../../src/lib/commander/leagueStandings');
+  await syncLeagueWithFinishedEvents(sb, restored, { forceRecompute: true });
+  await writeLeagueAudit(sb, league, staff, 'merge_undone', `Merge undone: ${cleanText(body.from_name, 120) || from} is a separate player again`, { from_key: from, merge_audit_id: rec?.id || null });
+  return res.status(200).json({ success: true, data: { restored: from } });
+}
+
+/** Freeze the final standings and open the player review window before any payout. */
+async function actFinalize(req, res, league, staff) {
+  if (!requireRole(res, staff, LEAGUE_MANAGER_ROLES, 'Finalizing Standings')) return;
+  const sb = getSupabase();
+  const board = await loadLeagueBoard(sb, league, { sync: true });
+  if (board.summary.exclusion_check_failed) return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', 'The Self-Exclusion Check Is Unavailable. Try Again Shortly');
+  if (!board.standings.length) return sendError(res, 409, 'NO_STANDINGS', 'There Are No Standings To Finalize');
+  const cfg = parseLeagueConfig(league.scoring_system);
+  const reviewUntil = new Date(Date.now() + (Number(cfg.dispute_window_hours) || 0) * 3600000).toISOString();
+  await writeLeagueAudit(sb, league, staff, 'standings_finalized', `Final standings published for review until ${new Date(reviewUntil).toLocaleString('en-US')}`, {
+    review_until: reviewUntil,
+    standings: board.standings.map(s => ({ rank: s.rank, player_key: s.player_key, player_name: s.player_name, points: s.points })),
+    cut_line_tie: board.summary.cut_line_tie,
+  });
+  return res.status(200).json({ success: true, data: { review_until: reviewUntil } });
+}
+
+async function actReopen(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_MANAGER_ROLES, 'Reopening Standings')) return;
+  const reason = cleanText(body.reason, 300);
+  if (reason.length < 3) return sendError(res, 400, 'VALIDATION_ERROR', 'A Reason Is Required To Reopen');
+  await writeLeagueAudit(getSupabase(), league, staff, 'standings_reopened', `Final standings reopened: ${reason}`, { reason });
+  return res.status(200).json({ success: true, data: { reopened: true } });
+}
+
+async function actResolveDispute(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_SUPERVISOR_ROLES, 'Resolving A Dispute')) return;
+  const id = String(body.dispute_id || '');
+  const resolution = cleanText(body.resolution, 500);
+  if (!UUID_RE.test(id) || resolution.length < 3) return sendError(res, 400, 'VALIDATION_ERROR', 'Choose The Dispute And Write The Resolution');
+  const sb = getSupabase();
+  const { data, error } = await sb.from('commander_league_audit_log').select('id, action, payload, summary, created_at')
+    .eq('league_id', league.id).in('action', ['dispute_opened', 'dispute_resolved']).limit(1000);
+  if (error) throw error;
+  const d = disputesFromAudit(data || []).find(x => x.id === id);
+  if (!d) return sendError(res, 404, 'NOT_FOUND', 'Dispute Not Found');
+  if (d.status !== 'open') return sendError(res, 409, 'ALREADY_RESOLVED', 'That Dispute Is Already Resolved');
+  await writeLeagueAudit(sb, league, staff, 'dispute_resolved', `Dispute from ${d.player_name} resolved: ${resolution}`, { dispute_id: id, player_key: d.player_key, resolution });
+  return res.status(200).json({ success: true, data: { resolved: id } });
+}
+
+async function actCancelWeek(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_SUPERVISOR_ROLES, 'Cancelling A League Week')) return;
+  const date = String(body.date || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return sendError(res, 400, 'VALIDATION_ERROR', 'Choose The Date Of The Cancelled Week');
+  const reason = cleanText(body.reason, 120) || 'Cancelled';
+  const cfg = parseLeagueConfig(league.scoring_system);
+  if (cfg.cancelled_weeks.some(w => w.date === date)) return sendError(res, 409, 'ALREADY_CANCELLED', 'That Week Is Already Cancelled');
+  const sb = getSupabase();
+  await saveScoring(sb, league, { cancelled_weeks: [...cfg.cancelled_weeks, { date, reason }] });
+  await writeLeagueAudit(sb, league, staff, 'week_cancelled', `Week of ${date} cancelled: ${reason}. Events left in the season reduced by one`, { date, reason });
+  return res.status(200).json({ success: true, data: { cancelled: date } });
+}
+
+async function actRestoreWeek(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_SUPERVISOR_ROLES, 'Restoring A League Week')) return;
+  const date = String(body.date || '');
+  const cfg = parseLeagueConfig(league.scoring_system);
+  if (!cfg.cancelled_weeks.some(w => w.date === date)) return sendError(res, 404, 'NOT_CANCELLED', 'That Week Is Not Cancelled');
+  const sb = getSupabase();
+  await saveScoring(sb, league, { cancelled_weeks: cfg.cancelled_weeks.filter(w => w.date !== date) });
+  await writeLeagueAudit(sb, league, staff, 'week_restored', `Week of ${date} back on the schedule`, { date });
+  return res.status(200).json({ success: true, data: { restored: date } });
+}
+
+/** Move a player to another division league, carrying their totals if the room says so. */
+async function actMovePlayer(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_MANAGER_ROLES, 'Moving A Player To Another Division')) return;
+  const key = String(body.player_key || '');
+  const toId = String(body.to_league_id || '');
+  if (!KEY_RE.test(key) || !UUID_RE.test(toId) || toId === league.id) return sendError(res, 400, 'VALIDATION_ERROR', 'Choose The Player And The Division To Move Them To');
+  const sb = getSupabase();
+  const target = await loadLeagueForStaff(sb, res, toId, staff);
+  if (!target) return;
+  const { data: st, error } = await sb.from('commander_league_standings').select('player_key, player_id, member_id, player_name, points, events_played, wins, cashes, earnings, knockouts')
+    .eq('league_id', league.id).eq('player_key', key).maybeSingle();
+  if (error) throw error;
+  if (!st) return sendError(res, 404, 'NOT_FOUND', 'That Player Has No Standing In This League');
+  const carry = body.carry_points === true;
+  if (carry && (Number(st.points) || 0) !== 0) {
+    const { error: aErr } = await sb.from('commander_league_adjustments').insert({
+      league_id: target.id, venue_id: Number(staff.venue_id ?? target.venue_id) || 0,
+      player_key: key, player_id: st.player_id, member_id: st.member_id, player_name: st.player_name,
+      adjustment_type: 'import', points_delta: Number(st.points) || 0, events_delta: Number(st.events_played) || 0,
+      wins_delta: Number(st.wins) || 0, cashes_delta: Number(st.cashes) || 0, earnings_delta: Number(st.earnings) || 0,
+      knockouts_delta: Number(st.knockouts) || 0,
+      reason: `Carried over from ${league.name}`, staff_id: staffUuid(staff), staff_name: staffName(staff),
+    });
+    if (aErr) throw aErr;
+  }
+  const { error: mErr } = await sb.from('commander_league_memberships').upsert({
+    league_id: target.id, venue_id: Number(staff.venue_id ?? target.venue_id) || 0,
+    player_key: key, player_id: st.player_id, member_id: st.member_id, player_name: st.player_name, enrolled: true, updated_at: new Date().toISOString(),
+  }, { onConflict: 'league_id,player_key' });
+  if (mErr) throw mErr;
+  const cfg = parseLeagueConfig(league.scoring_system);
+  await saveScoring(sb, league, { moved_out: { ...cfg.moved_out, [key]: target.id } });
+  await rebuildLeagueStandings(sb, target);
+  await writeLeagueAudit(sb, league, staff, 'player_moved', `${st.player_name || key} moved to ${target.name}${carry ? ` with ${st.points} pts carried over` : ''}`, { player_key: key, to_league_id: target.id, carried_points: carry ? st.points : 0 });
+  await writeLeagueAudit(sb, target, staff, 'player_joined_division', `${st.player_name || key} joined from ${league.name}${carry ? ` with ${st.points} pts` : ''}`, { player_key: key, from_league_id: league.id });
+  return res.status(200).json({ success: true, data: { moved: key, to: target.id } });
+}
+
+/** A qualifier did not show: free the seat and offer it to the next player below the cut. */
+async function actNoShow(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_MANAGER_ROLES.concat(['td', 'floor']), 'Replacing A No-Show')) return;
+  const tid = String(body.tournament_id || '');
+  const entryId = String(body.entry_id || '');
+  if (!UUID_RE.test(tid) || !entryId) return sendError(res, 400, 'VALIDATION_ERROR', 'Choose The Event And The No-Show');
+  const sb = getSupabase();
+  const { data: t, error: tErr } = await sb.from('commander_tournaments').select('id, venue_id, name, status, starting_chips, settings').eq('id', tid).maybeSingle();
+  if (tErr) throw tErr;
+  if (!t || String(t.settings?.league_championship_of) !== String(league.id)) return sendError(res, 404, 'NOT_FOUND', 'That Event Is Not This League\'s Final');
+  if (['completed', 'cancelled'].includes(String(t.status))) return sendError(res, 409, 'EVENT_OVER', 'The Final Is Already Over');
+  const { rows: entries } = await readAllPages(() => sb.from('commander_tournament_entries')
+    .select('id, player_id, player_name, metadata, status, table_number, seat_number, current_chips').eq('tournament_id', tid), { maxRows: 5000 });
+  const gone = entries.find(e => String(e.id) === entryId);
+  if (!gone || gone.status === 'cancelled') return sendError(res, 404, 'NOT_FOUND', 'That Seat Is Not Active');
+  const board = await loadLeagueBoard(sb, league, { sync: false });
+  if (board.summary.exclusion_check_failed) return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', 'The Self-Exclusion Check Is Unavailable. Seating Is Held Until It Answers');
+  const seatedKeys = entries.filter(e => e.status !== 'cancelled').map(e => entryIdentity(e)?.player_key).filter(Boolean);
+  const alt = nextAlternate(board.standings, seatedKeys);
+  const { error: cErr } = await sb.from('commander_tournament_entries').update({ status: 'cancelled', cancelled_at: new Date().toISOString(), notes: 'League Final no-show; seat offered to the next alternate' }).eq('id', gone.id);
+  if (cErr) throw cErr;
+  let altRow = null;
+  if (alt) {
+    const { data: ins, error: iErr } = await sb.from('commander_tournament_entries').insert({
+      tournament_id: tid, player_id: alt.player_id || null, player_name: alt.player_name || 'Alternate',
+      registration_method: 'walk_in', payment_method: 'comp', status: 'seated',
+      table_number: gone.table_number, seat_number: gone.seat_number,
+      current_chips: Math.max(1, Number(alt.championship_chips) || Number(t.starting_chips) || 1),
+      metadata: { ...(alt.member_id ? { member_id: alt.member_id } : {}), league_qualifier_of: league.id, league_rank: alt.rank, league_points: alt.points, alternate_for: gone.id },
+    }).select('id, player_name, table_number, seat_number, current_chips').maybeSingle();
+    if (iErr) throw iErr;
+    altRow = ins;
+  }
+  await writeLeagueAudit(sb, league, staff, 'championship_no_show', `${gone.player_name} did not show for ${t.name}${altRow ? `; seat went to ${altRow.player_name} (#${alt.rank})` : '; no alternate was eligible'}`, { tournament_id: tid, no_show_entry_id: gone.id, alternate: altRow });
+  return res.status(200).json({ success: true, data: { no_show: gone.player_name, alternate: altRow ? { player_name: altRow.player_name, rank: alt.rank, table: altRow.table_number, seat: altRow.seat_number, chips: altRow.current_chips } : null } });
+}
+
+/** Director's integrity view: disputes, removed players, finalization and soft-play signals. */
+export async function integrityView(sb, league) {
+  const board = await loadLeagueBoard(sb, league, { sync: false });
+  const { rows: evRows } = await readAllPages(() => sb.from('commander_league_event_results')
+    .select('id, tournament_id, player_key, player_name').eq('league_id', league.id), { maxRows: 100000 });
+  const cfg = parseLeagueConfig(league.scoring_system);
+  const names = new Map(evRows.map(r => [r.player_key, r.player_name]));
+  const tIds = [...new Set(evRows.map(r => r.tournament_id))];
+  const events = [];
+  for (const tid of tIds.slice(0, 120)) {
+    const [{ data: t, error: tErr }, { rows: entries }] = await Promise.all([
+      sb.from('commander_tournaments').select('id, settings').eq('id', tid).maybeSingle(),
+      readAllPages(() => sb.from('commander_tournament_entries').select('id, player_id, player_name, metadata, status, finish_position, eliminated_by').eq('tournament_id', tid), { maxRows: 5000 }),
+    ]);
+    if (tErr) throw tErr;
+    const keyOfEntry = new Map();
+    const keyOf = (e) => {
+      const id = entryIdentity(e);
+      return id ? resolvePlayerAlias(id.player_key, cfg.player_aliases) : null;
+    };
+    for (const e of entries) keyOfEntry.set(String(e.id), keyOf(e));
+    const dealIds = Array.isArray(t?.settings?.approved_deal?.players) ? t.settings.approved_deal.players.map(p => String(p.entry_id ?? p.id ?? '')) : [];
+    events.push({
+      tournament_id: tid,
+      deal_keys: dealIds.map(id => keyOfEntry.get(id)).filter(Boolean),
+      entries: entries.filter(e => e.status !== 'cancelled').map(e => ({
+        player_key: keyOfEntry.get(String(e.id)),
+        finish_position: Number(e.finish_position) || null,
+        eliminated_by_key: e.eliminated_by ? (keyOfEntry.get(String(e.eliminated_by)) || null) : null,
+      })).filter(e => e.player_key),
+    });
+  }
+  return {
+    signals: collusionSignals(events, { names }),
+    disputes: board.disputes,
+    removed: board.removed,
+    finalization: { ...board.finalization, snapshot: undefined },
+    cut_line_tie: board.summary.cut_line_tie,
+    cancelled_weeks: cfg.cancelled_weeks,
+    exclusion_check_failed: board.summary.exclusion_check_failed,
+    merges: Object.entries(cfg.player_aliases).map(([from, to]) => ({ from_key: from, to_key: to, from_name: names.get(from) || null, to_name: names.get(to) || null })),
+  };
 }
