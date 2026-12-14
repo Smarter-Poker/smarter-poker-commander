@@ -843,7 +843,7 @@ export function ClockPresetStudio({ staff, canEdit }) {
             )}
             {!editing && !loading && !loadError && <ClockSchedulePanel presets={presets} timeZone={timeZone} canEdit={canEdit} busy={busy}
                 onToast={setToast} onChanged={() => { fetchPresets(); broadcastChange('tournaments'); }} />}
-            {rehearsing && <ClockRehearsal preset={rehearsing} onClose={() => setRehearsing(null)}
+            {rehearsing && <ClockRehearsal preset={rehearsing} onClose={() => setRehearsing(null)} slideImages={sampleFacts?.slideImages}
                 venueName={previewBrand.name || staff?.venue_name || 'Club Commander'} venueLogo={previewBrand.logo_url}
                 venueFallbackLogo={previewBrand.custom_logo_url} />}
             <SatinPanel as="section" aria-label="Clock Preview" className="p-4">

@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Pause, Play, RotateCcw, X } from 'lucide-react';
-import TournamentClockBoard, { ClockChipDenominations, ClockDisplayHeader, clockThemeStyle } from './TournamentClockBoard';
+import TournamentClockBoard, {
+  ClockChipDenominations, ClockDisplayHeader, clockBackdropStyle, clockLogoPosition, clockThemeStyle,
+} from './TournamentClockBoard';
 import { SatinButton, SatinChip, SatinDialog } from '../shared/Satin';
 import board from '../../../../styles/TournamentClockBoard.module.css';
 import rh from '../../../../styles/ClockRehearsal.module.css';
@@ -20,7 +22,8 @@ const hms = s => {
  * reacts through the live clock's own board. Nothing is read or written, no
  * sound plays and no usage is counted: this component makes no requests.
  */
-export default function ClockRehearsal({ preset, venueName, venueLogo, venueFallbackLogo, onClose }) {
+// `slideImages` is the room's display image library the page already read, for a background picture.
+export default function ClockRehearsal({ preset, venueName, venueLogo, venueFallbackLogo, slideImages, onClose }) {
   const [elapsed, setElapsed] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [speed, setSpeed] = useState(60);
@@ -44,7 +47,9 @@ export default function ClockRehearsal({ preset, venueName, venueLogo, venueFall
   }, [playing, speed]);
 
   const state = simulateRehearsal(elapsed);
-  const { board: props, facts } = rehearsalBoardProps(state, options, Date.now());
+  const { board: props, facts: simulated } = rehearsalBoardProps(state, options, Date.now());
+  const facts = slideImages ? { ...simulated, slideImages } : simulated;
+  const backdrop = clockBackdropStyle(options.layout, facts.slideImages);
   const jump = moment => { last.current = null; setElapsed(moment.at); };
   const reached = REHEARSAL_MOMENTS.filter(m => m.at <= state.elapsed).pop();
   const image = options.background_image_url;
@@ -58,8 +63,9 @@ export default function ClockRehearsal({ preset, venueName, venueLogo, venueFall
       </div>
       <div className={rh.stage}>
         <div className={board.preview} role="group" aria-label="Rehearsal Clock" data-rehearsal-moment={reached?.id}
-          style={{ ...clockThemeStyle(theme), ...(image ? { backgroundImage: `url(${image})`, backgroundSize: 'cover' } : {}) }}>
-          <ClockDisplayHeader venueName={venueName} title="Sample Tournament" logo={venueLogo} fallbackLogo={venueFallbackLogo} />
+          style={{ ...clockThemeStyle(theme), ...(backdrop || (image ? { backgroundImage: `url(${image})`, backgroundSize: 'cover' } : {})) }}>
+          <ClockDisplayHeader venueName={venueName} title="Sample Tournament" logo={venueLogo} fallbackLogo={venueFallbackLogo}
+            logoPosition={clockLogoPosition(options.layout)} />
           <TournamentClockBoard {...props} facts={facts}
             denominations={options.show_chip_colors === true && Array.isArray(options.chip_denominations) && options.chip_denominations.length
               ? <ClockChipDenominations chips={options.chip_denominations} /> : null} />
