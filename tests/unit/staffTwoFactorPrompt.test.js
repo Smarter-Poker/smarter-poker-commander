@@ -157,4 +157,41 @@ describe('StaffTwoFactorPrompt', () => {
     expect(await screen.findByRole('dialog')).toBeTruthy();
     expect(c.auth.updateUser).not.toHaveBeenCalled();
   });
+
+  it('manual-only host does not consume the daily reminder or perform an automatic auth read', async () => {
+    const c = client();
+    const store = memoryStore();
+    const role = vi.fn(async () => 'owner');
+    const props = { client: c, store, now: NOW, role, pathname: '/commander/waitlist/desk', delayMs: 0, reminderEnabled: false };
+    const view = render(h(StaffTwoFactorPrompt, props));
+    await tick();
+    expect(c.auth.getUser).not.toHaveBeenCalled();
+    expect(role).not.toHaveBeenCalled();
+    expect(store.m.size).toBe(0);
+    view.rerender(h(StaffTwoFactorPrompt, { ...props, openRequest: 1 }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    expect(store.m.size).toBe(0);
+    expect(c.auth.updateUser).not.toHaveBeenCalled();
+  });
+
+  it('does not confirm permanent dismissal from an invalid or unacknowledged response', async () => {
+    for (const response of [null, { data: [] }, { data: { user: null } }, { data: { user: { id: 'u1', user_metadata: {} } } }]) {
+      const c = client();
+      c.auth.updateUser.mockResolvedValueOnce(response);
+      await expect(declinePrompt(c, 'u1')).rejects.toThrow('Two-Factor Reminder Preference Could Not Be Saved');
+    }
+  });
+
+  it('a retry after a lost save response recognizes the already persisted choice without another write', async () => {
+    const account = {};
+    const c = client({ account });
+    c.auth.updateUser.mockImplementationOnce(async ({ data }) => {
+      Object.assign(account, data);
+      throw new Error('lost response');
+    });
+    await expect(declinePrompt(c, 'u1')).rejects.toThrow();
+    await expect(declinePrompt(c, 'u1')).resolves.toBeUndefined();
+    expect(c.auth.updateUser).toHaveBeenCalledTimes(1);
+    expect(account[DECLINED_METADATA_KEY]).toBe('u1');
+  });
 });
