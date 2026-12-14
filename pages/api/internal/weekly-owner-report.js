@@ -24,6 +24,11 @@
  * The same ticket run also sends the WEEKLY scheduled reports rooms chose in
  * Settings > Notifications (src/lib/commander/scheduledReports.js), each
  * room's week recorded once in commander_system_log (2026-12-11).
+ *
+ * Since 2026-12-14 the email carries a "Memberships & Rewards" block (new
+ * signups, renewals, lapses, expiring in the next 7 days, tier-ups, promo and
+ * upgrade credit totals, rewards anomalies; src/lib/commander/rewardsEconomics.js).
+ * The schedule is unchanged.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { verifyRelayTicket, RELAY_PURPOSE_WEEKLY_REPORT } from '../../../src/lib/relay/relayTicket.js';
@@ -36,6 +41,8 @@ import {
 } from '../../../src/lib/commander/weeklyOwnerReport';
 import { sendCommanderEmail, emailConfigured } from '../../../src/lib/commander/emailSender';
 import { runScheduledReports } from '../../../src/lib/commander/scheduledReports';
+import { gatherMembershipDigest } from '../../../src/lib/commander/rewardsEconomicsServer';
+import { detectExpiredMemberships } from '../../../src/lib/commander/memberEvents';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { guardManager } from '../../../src/lib/commander/auth';
 
@@ -129,7 +136,16 @@ async function runVenues(sb, venues, { dry, resend }) {
       // outside the database. A failed read says Unavailable; it never stops the email.
       const fingerprint = await fetchAuditChainFingerprint(sb, venue.id);
       row.audit_fingerprint = fingerprint.status;
-      const email = buildWeeklyOwnerEmail({ venueName: venue.name, week, current: cur, prev, fingerprint });
+      // Memberships & Rewards block (Phase 5): null when its reads fail, which
+      // the email shows as Unavailable; it never stops the email.
+      const memberships = await gatherMembershipDigest(sb, venue.id, {
+        start: windows.current.start, endInclusive: windows.current.endInclusive, timeZone: windows.tz,
+      });
+      row.memberships = memberships ? 'ok' : 'unavailable';
+      if (!dry) {
+        await detectExpiredMemberships(sb, venue.id, { sinceIso: windows.current.start, nowIso: new Date().toISOString() });
+      }
+      const email = buildWeeklyOwnerEmail({ venueName: venue.name, week, current: cur, prev, fingerprint, memberships });
       if (dry) { row.skipped = 'dry_run'; row.subject = email.subject; row.revenue = cur.revenue; results.push(row); continue; }
 
       const errors = [];

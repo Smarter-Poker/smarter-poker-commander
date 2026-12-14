@@ -13,6 +13,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { ALL_REWARD_TIERS } from '../../../src/lib/commander/venueRewards';
 import { syncMemberTierMilestone } from '../../../src/lib/commander/rewardTierEvents';
+import { emitMemberEvent } from '../../../src/lib/commander/memberEvents';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_SOURCES = new Set(['manager_bonus', 'status_match', 'promo_bonus', 'correction']);
@@ -170,6 +171,11 @@ export default async function handler(req, res) {
       .select('*')
       .maybeSingle();
     if (insErr || !inserted) throw insErr || new Error('Insert returned no row');
+    await emitMemberEvent(db, {
+      venueId, type: 'reward.adjustment_created', memberId, subjectId: inserted.id,
+      dedupeKey: `reward.adjustment_created:${inserted.id}`,
+      payload: { source, points_delta: pointsDelta, floor_tier: floorTier, floor_expires_at: floorExpiresAt },
+    });
 
     // Recompute live play rewards & record milestone if upgraded.
     const { data: updatedRewards, error: rewErr } = await db.rpc('commander_member_play_rewards', {

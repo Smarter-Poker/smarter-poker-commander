@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 139,
+  "tableCount": 140,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -2845,6 +2845,16 @@
       "updated_at": "string | null",
       "voluntary_straddle": "boolean | null",
       "wait_for_big_blind": "boolean"
+    },
+    "commander_member_events": {
+      "id": "number",
+      "venue_id": "number",
+      "event_type": "string",
+      "member_id": "string | null",
+      "subject_id": "string | null",
+      "dedupe_key": "string | null",
+      "payload": "Json",
+      "created_at": "string"
     }
   },
   "rpcs": {
@@ -3783,7 +3793,21 @@
         "p_user_id",
         "p_pin_hash"
       ]
+    },
+    "commander_membership_economics": {
+      "params": [
+        "p_from",
+        "p_to",
+        "p_venue"
+      ],
+      "sourceMigration": "20261214051500_commander_rewards_economics_and_member_events.sql"
+    },
+    "commander_reward_points_outstanding": {
+      "params": [
+        "p_venue"
+      ],
+      "sourceMigration": "20261214051500_commander_rewards_economics_and_member_events.sql"
     }
   },
-  "rpcCount": 104
+  "rpcCount": 106
 }
