@@ -20,6 +20,7 @@
  * No response carries member_number, dealer employee id or skill rating;
  * member_id goes to staff sessions only.
  */
+import { normalizeToolSwitches } from '../../../src/lib/commander/tournamentToolSwitches';
 import { membershipPlanStatus } from '../../../src/lib/commander/memberDefaults';
 import { tableProfileAvatars } from '../../../src/lib/commander/tableProfileAvatars';
 import { DEALER_REQUESTS, OPEN_REQUESTS } from '../../../src/lib/commander/dealerRequests';
@@ -1265,6 +1266,8 @@ export default async function handler(req, res) {
                   incoming_holds: incomingHolds,
                   next_tournament: nextTournament,
                   tablet_ops: tabletOps,
+                  // Wave 3 per-room tool switches (only OFF tools listed).
+                  tournament_tools: normalizeToolSwitches(deskCustomization?.tournament_tools),
                   ping_requested_at: pingRequestedAt,
                   active_directives: activeDirectives,
               }

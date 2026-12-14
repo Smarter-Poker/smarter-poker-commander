@@ -22,6 +22,7 @@ import { apiData, asArray, extractErrorMessage, readJson } from '../../../lib/co
 import { openPrintReport } from '../../../lib/commander/reportExport';
 import { getStaffData } from '../../../lib/commander/clientAuth';
 import { reconcileMultiFlightBags } from '../../../lib/commander/tournamentOperationsWave3';
+import { LIVE_ENTRY_STATUSES } from '../../../lib/commander/tournamentEntryStatus';
 
 // Group bags exactly like the server merge (merge-flights.js playerMatchKey): player
 // account, then member ID, then name + phone. Name alone never joins two people.
@@ -419,7 +420,8 @@ export default function FlightMergeModal({
           const flightName = meta?.flight_label || meta?.name || `Flight ${String(item.fid).slice(0, 6)}`;
           for (const e of rows) {
             const st = String(e?.status || '').toLowerCase();
-            if (['bagged', 'active', 'seated', 'advanced'].includes(st) && Number(e?.current_chips ?? e?.chips ?? 0) > 0) {
+            // Same survivors as the server merge (merge-flights.js isSurvivingEntry).
+            if (LIVE_ENTRY_STATUSES.includes(st) && Number(e?.current_chips ?? e?.chips ?? 0) > 0) {
               bags.push({ ...e, flight_label: e.flight_label || flightName });
             }
           }

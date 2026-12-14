@@ -7,6 +7,7 @@ import { readActiveReceiptVenueBrand } from '../../../../src/lib/commander/recei
  * the tournament, and prints or queues floor chip race sheets.
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets
  */
+import useTournamentToolSwitches from '../../../../src/hooks/useTournamentToolSwitches';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
@@ -86,6 +87,7 @@ export default function TDColorUp() {
   const { tournamentId } = router.query;
 
   const [floor, setFloor] = useState(null);
+  const toolSwitches = useTournamentToolSwitches();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -963,6 +965,7 @@ ${raceOrder.map(r => `<tr>
             </SatinButton>
           </div>
           {/* ===== TDA RULE #24 COLOR-UP RACE-OFF ASSISTANT (PER-SEAT) ===== */}
+          {toolSwitches.isOn('color_up_raceoff') && (
           <div className="bg-[#0D192E] rounded-xl border-2 border-[#1E3A5F] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2">
@@ -1075,6 +1078,7 @@ ${raceOrder.map(r => `<tr>
               })}
             </div>
           </div>
+          )}
 
           {/* ===== TDA RULE 27 ODD-CHIP RACE CALCULATOR ===== */}
           <div className="bg-[#0A1829] rounded-xl border border-[#1E3A5F] p-4 space-y-3">

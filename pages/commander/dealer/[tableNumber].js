@@ -13,6 +13,7 @@
  * 
  * Designed for tablet mounted at dealer position
  */
+import { isToolOn } from '../../../src/lib/commander/tournamentToolSwitches';
 import { CallClock, CashAlerts, TournamentClockButton } from '../../../src/components/commander/tablets/DealerTools';
 import SeatPortrait from '../../../src/components/commander/tablets/SeatPortrait';
 import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
@@ -289,6 +290,7 @@ export default function DealerTablet() {
   const [bountyPickerActive, setBountyPickerActive] = useState(false);
   const [highHandTicker, setHighHandTicker] = useState(null);
   const [tabletOps, setTabletOps] = useState(null);
+  const [tabletToolSwitches, setTabletToolSwitches] = useState({});
   const [nextTournament, setNextTournament] = useState(null);
   const [syncStatus, setSyncStatus] = useState('polling');
   const syncStatusRef = useRef('polling');
@@ -753,6 +755,7 @@ export default function DealerTablet() {
       setRunnerRequests(asArray(d.runner_requests));
       setHighHandTicker(d.high_hand_ticker || d.high_hand || null);
       setTabletOps(d.tablet_ops && typeof d.tablet_ops === 'object' ? d.tablet_ops : {});
+      setTabletToolSwitches(d.tournament_tools && typeof d.tournament_tools === 'object' ? d.tournament_tools : {});
       setNextTournament(d.next_tournament || null);
       setLastSyncedAtMs(Date.now());
       setTabletPingAt(d.ping_requested_at || null);
@@ -3709,6 +3712,7 @@ export default function DealerTablet() {
                   <Coins className="w-3.5 h-3.5" aria-hidden="true" /> {copy.breakChipCount}
                 </SatinButton>
                 <TournamentClockButton key={requestScope + activeTournamentId} tournamentId={activeTournamentId} />
+                {isToolOn(tabletToolSwitches, 'color_up_raceoff') && (
                 <SatinButton
                   variant="secondary"
                   size="sm"
@@ -3719,6 +3723,7 @@ export default function DealerTablet() {
                 >
                   <Sparkles className="w-3.5 h-3.5" aria-hidden="true" /> Color-Up Race-Off
                 </SatinButton>
+                )}
                 {effectiveDealerShotClockEnabled && (
                   <SatinButton
                     variant={dealerShotClockSec !== null && dealerShotClockSec <= 5 ? 'danger' : 'primary'}
@@ -4662,7 +4667,7 @@ export default function DealerTablet() {
         })()}
 
         {/* TDA #24 COLOR-UP RACE-OFF DRAWER */}
-        {tournamentMode && colorUpRaceOffOpen && (() => {
+        {tournamentMode && colorUpRaceOffOpen && isToolOn(tabletToolSwitches, 'color_up_raceoff') && (() => {
           const activeSeats = [...displayPlayers]
             .filter((pl) => pl && pl.status !== 'eliminated')
             .sort((a, b) => (Number(a.seat_number) || 0) - (Number(b.seat_number) || 0));

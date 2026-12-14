@@ -1,4 +1,5 @@
 import styles from '../../../../styles/Director.module.css';
+import useTournamentToolSwitches from '../../../../src/hooks/useTournamentToolSwitches';
 import { DirectorNav, Scene, money } from '../../../../src/components/commander/td/DirectorUI';
 import { CLUB_CHANGED, useConfirmationClub } from '../../../../src/lib/commander/clubConfirmation';
 /**
@@ -84,6 +85,7 @@ export default function TDRegisterPlayer() {
   const club = useConfirmationClub();
     const router = useRouter();
   const [task, setTask] = useState(null);
+  const toolSwitches = useTournamentToolSwitches();
     const { tournamentId, reentry, member_id: queryMemberId } = router.query;
     useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-register'); }, []);
 
@@ -1146,7 +1148,7 @@ export default function TDRegisterPlayer() {
                 )}
 
                 {/* Live Starting Stack in BBs + Exact Wall-Clock Late-Reg Cutoff */}
-                {!isTournamentEnded && liveLateReg.startingStackBb > 0 && (
+                {toolSwitches.isOn('late_reg_stack') && !isTournamentEnded && liveLateReg.startingStackBb > 0 && (
                     <div style={{
                         padding: '10px 14px',
                         borderRadius: 12,
@@ -1187,7 +1189,7 @@ export default function TDRegisterPlayer() {
                 )}
 
                 {/* Low-Stack Late-Reg Warning Banner */}
-                {!isTournamentEnded && liveLateReg.isLowStackWarning && (
+                {toolSwitches.isOn('late_reg_stack') && !isTournamentEnded && liveLateReg.isLowStackWarning && (
                     <div
                         role="alert"
                         style={{
