@@ -863,7 +863,20 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
     let screenPreset;
     let presetRule;
     if (include.includes('preset')) {
-      const loaded = await loadScreenClockPreset(getSupabase(), tournament, { nowMs: serverNowMs, columns: 'id,theme,display_options,is_default', tvPresetId: typeof req.query.tv_preset === 'string' ? req.query.tv_preset : null });
+      // ?preset_id= lets a stream overlay show another of this room's presets (Phase 5, 2026-12-13);
+      // the lookup is scoped to the event's own room, so another room's preset reads as none.
+      const askedPreset = typeof req.query.preset_id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.query.preset_id)
+        ? req.query.preset_id : null;
+      let loaded;
+      if (askedPreset) {
+        const { data: asked, error: askedError } = await getSupabase().from('commander_clock_presets')
+          .select('id,theme,display_options,is_default').eq('venue_id', tournament.venue_id).eq('id', askedPreset).maybeSingle();
+        if (askedError) console.warn('[clock] Could not load the asked preset:', askedError.message);
+        loaded = { row: askedError ? undefined : (asked || null), rule: undefined };
+      } else {
+        // A paired TV's own preset (2026-12-14, clockTvView.js) comes first in the usual order.
+        loaded = await loadScreenClockPreset(getSupabase(), tournament, { nowMs: serverNowMs, columns: 'id,theme,display_options,is_default', tvPresetId: typeof req.query.tv_preset === 'string' ? req.query.tv_preset : null });
+      }
       const data = loaded.row;
       presetRule = loaded.rule;
       if (data === null) screenPreset = null;
