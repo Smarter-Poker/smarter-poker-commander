@@ -8,7 +8,7 @@
  *  - Item #21: Seated-players API fail-closed self-exclusion + 1-tap eligibility chips in RecordHighHandModal
  *  - Clean Phase 4 UI mounts for Automation Pause (#23), W-2G Queue (#9), and Solvency Forecast (#19)
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -77,6 +77,7 @@ import { hourlyRateComp, sessionRateComp } from '../../src/lib/commander/compRat
 import { chooseSeatAward } from '../../src/lib/commander/compRateEarning';
 import { simulateCompPayout } from '../../src/components/commander/comps/CompRateSimulatorPanel';
 import {
+  PENDING_ACTIONS_PREFIX,
   isNetworkWriteError,
   listPendingActions,
   enqueuePendingAction,
@@ -291,7 +292,19 @@ describe('Item #6 - CompRateSimulatorPanel math parity with compRateRules & comp
 // ===========================================================================
 describe('Item #15 - Explicit Weak-Wi-Fi Pending Action Queue (zero auto-retry loops)', () => {
   beforeEach(() => {
-    globalThis.localStorage = createMemoryStorage();
+    const storage = createMemoryStorage();
+    vi.stubGlobal('localStorage', storage);
+    vi.stubGlobal('window', { localStorage: storage });
+  });
+
+  afterEach(() => {
+    try {
+      clearPendingActions(42);
+      clearPendingActions(99);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('persists actions per venue, deduplicates by idempotencyKey, and supports explicit Discard', () => {
@@ -322,6 +335,11 @@ describe('Item #15 - Explicit Weak-Wi-Fi Pending Action Queue (zero auto-retry l
   });
 
   it('strips sensitive auth headers and PIN fields before localStorage persistence, flags requiresPinReauth, and replays exact Idempotency-Key with ephemeral re-auth', async () => {
+    // Reproduce the CI UUID whose legitimate identifier contains the PIN digits.
+    const queueId = 'd064792e-57e8-406c-8b90-688b9ba41234';
+    const createdAt = 1700123499999;
+    vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce(queueId);
+    vi.spyOn(Date, 'now').mockReturnValue(createdAt);
     const entry = enqueuePendingAction(42, {
       url: '/api/commander/comps/redeem',
       method: 'POST',
@@ -345,21 +363,32 @@ describe('Item #15 - Explicit Weak-Wi-Fi Pending Action Queue (zero auto-retry l
       label: 'Redeem $15 For Bob',
     });
 
-    // Zero sensitive credentials stored in localStorage!
+    // Inspect bytes before listPendingActions can scrub legacy records on read.
+    // Exact fields reject leaked credentials without mistaking IDs or timestamps
+    // containing 1234 / 9999 for a persisted PIN.
     expect(entry.requiresPinReauth).toBe(true);
-    const rawStored = JSON.stringify(listPendingActions(42));
-    expect(rawStored).not.toContain('secret-jwt');
-    expect(rawStored).not.toContain('secret-override');
-    expect(rawStored).not.toContain('x-staff-override');
-    expect(rawStored).not.toContain('x-staff-session');
-    expect(rawStored).not.toContain('1234');
-    expect(rawStored).not.toContain('9999');
-    expect(rawStored).not.toContain('csrf-123');
+    const storageKey = `${PENDING_ACTIONS_PREFIX}42`;
+    const stored = JSON.parse(localStorage.getItem(storageKey));
+    expect(stored).toEqual([{
+      id: queueId,
+      venueId: '42',
+      url: '/api/commander/comps/redeem',
+      method: 'POST',
+      body: { member_id: 'm2', amount: 15, idempotency_key: 'redeem_m2_key99' },
+      headers: { 'x-custom-safe': 'keep-me' },
+      idempotencyKey: 'redeem_m2_key99',
+      label: 'Redeem $15 For Bob',
+      requiresPinReauth: true,
+      createdAt,
+      lastError: null,
+    }]);
+    expect(entry).toEqual(stored[0]);
+    expect(listPendingActions(42)).toEqual(stored);
     expect(entry.headers['x-custom-safe']).toBe('keep-me');
 
     const calls = [];
     const mockFetch = async (url, opts) => {
-      calls.push({ url, opts });
+      calls.push({ url, opts, persisted: JSON.parse(localStorage.getItem(storageKey)) });
       return {
         ok: true,
         status: 200,
@@ -377,13 +406,21 @@ describe('Item #15 - Explicit Weak-Wi-Fi Pending Action Queue (zero auto-retry l
     expect(calls[0].opts.method).toBe('POST');
     expect(calls[0].opts.headers['Idempotency-Key']).toBe('redeem_m2_key99');
     expect(calls[0].opts.headers['x-staff-override']).toBe('{"sig":"fresh-pin"}');
-    expect(JSON.parse(calls[0].opts.body)).toMatchObject({
+    expect(calls[0].opts.headers).toEqual({
+      'Content-Type': 'application/json',
+      'x-custom-safe': 'keep-me',
+      'x-staff-override': '{"sig":"fresh-pin"}',
+      'Idempotency-Key': 'redeem_m2_key99',
+    });
+    expect(JSON.parse(calls[0].opts.body)).toEqual({
       member_id: 'm2',
       amount: 15,
       idempotency_key: 'redeem_m2_key99',
       override_staff_session: '{"sig":"fresh-pin"}',
     });
+    expect(calls[0].persisted).toEqual(stored);
     expect(listPendingActions(42)).toHaveLength(0);
+    expect(localStorage.getItem(storageKey)).toBeNull();
   });
 
   it('resolves 409 idempotent replays cleanly and classifies 401 authExpired, 403 forbidden, and 409 conflicts', async () => {
