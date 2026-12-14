@@ -16164,5 +16164,7 @@
   "Elements": "Elementos",
   "Clock Elements": "Elementos Del Reloj",
   "Add Element": "Agregar Elemento",
-  "Reset To Default Layout": "Restablecer Diseño Predeterminado"
+  "Reset To Default Layout": "Restablecer Diseño Predeterminado",
+  "Hands-Free: Scan As Soon As An ID Is Placed": "Manos Libres: Escanear En Cuanto Se Coloque Una Identificación",
+  "Place The ID Face-Down On The Glass. It Scans By Itself. Lift, Flip And Place It Again For The Back": "Coloque La Identificación Boca Abajo Sobre El Cristal. Se Escanea Sola. Levántela, Gírela Y Vuelva A Colocarla Para El Reverso"
 }
