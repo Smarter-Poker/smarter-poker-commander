@@ -2,7 +2,7 @@ import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBra
 import { isToolOn } from '../../../../src/lib/commander/tournamentToolSwitches';
 import useVenueDisplayBrand from '../../../../src/hooks/useVenueDisplayBrand';
 import { DEFAULT_CLOCK_THEME, DEFAULT_CLOCK_DISPLAY_OPTIONS } from '../../../../src/lib/commander/clockDisplayDefaults';
-import TournamentClockBoard, { ClockDisplayHeader, clockThemeStyle } from '../../../../src/components/commander/displays/TournamentClockBoard';
+import TournamentClockBoard, { ClockDisplayHeader, clockBackdropStyle, clockLogoPosition, clockThemeStyle } from '../../../../src/components/commander/displays/TournamentClockBoard';
 import clockStyles from '../../../../styles/TournamentClockBoard.module.css';
 import CompactClock from '../../../../src/components/commander/displays/CompactClock';
 import compactStyles from '../../../../styles/ClockCompact.module.css';
@@ -1649,9 +1649,11 @@ export default function ClockDisplay() {
   const headerPlayLabel = playAction === 'pause' ? 'Pause Clock' : playAction === 'start' ? 'Start Clock' : 'Resume Clock';
   const showDirectClockActions = !previewParam && !isPublicMode && !router.query.device_id && canDirectClock && !['completed', 'cancelled'].includes(t.status);
 
-  const bgStyle = displayOpts.background_image_url
+  // A background chosen from the room's image library (Clock Builder Phase 3) wins over the older address field.
+  const backdropStyle = clockBackdropStyle(displayOpts.layout, tileFeeds.feeds.slideImages);
+  const bgStyle = backdropStyle || (displayOpts.background_image_url
     ? { backgroundImage: `url(${displayOpts.background_image_url})`, backgroundSize: 'cover', backgroundPosition: 'center' }
-    : { background: `linear-gradient(180deg, ${theme.background} 0%, ${adjustColor(theme.background, -20)} 100%)` };
+    : { background: `linear-gradient(180deg, ${theme.background} 0%, ${adjustColor(theme.background, -20)} 100%)` });
 
   const chipDenoms = asArray(displayOpts.chip_denominations);
 
@@ -2066,6 +2068,7 @@ export default function ClockDisplay() {
             title={(t.name || tr('Tournament')) + (rehearsalScene ? ' · Preview' : '')}
             logo={venueBrand.logo_url || roomBrand.logo_url}
             fallbackLogo={roomBrand.custom_logo_url}
+            logoPosition={clockLogoPosition(displayOpts.layout)}
             tr={tr}
             bilingualBadge={bilingual.badgeLabel}
             bilingualMode={bilingual.mode}
