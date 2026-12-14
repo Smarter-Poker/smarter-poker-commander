@@ -1,3 +1,4 @@
+-- @live-proof: NOT EXISTS (SELECT 1 FROM information_schema.role_table_grants WHERE table_schema = 'public' AND table_name IN ('commander_league_standings', 'commander_leagues') AND grantee IN ('anon', 'authenticated') AND privilege_type = 'SELECT')
 -- ═══════════════════════════════════════════════════════════════════════
 -- 20261214040500_commander_leagues_close_raw_public_reads.sql
 -- ═══════════════════════════════════════════════════════════════════════
@@ -29,6 +30,7 @@
 -- ═══════════════════════════════════════════════════════════════════════
 
 BEGIN;
+SET LOCAL lock_timeout = '5s';
 
 DROP POLICY IF EXISTS standings_public ON public.commander_league_standings;
 DROP POLICY IF EXISTS leagues_public ON public.commander_leagues;
