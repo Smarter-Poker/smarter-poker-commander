@@ -1,9 +1,9 @@
-import { Component, Fragment, useEffect, useLayoutEffect, useRef } from 'react';
+import { Component, Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import ContinuousClockTicker from './ContinuousClockTicker';
 import VenueBrandMark from './VenueBrandMark';
 import styles from '../../../../styles/TournamentClockBoard.module.css';
 import { DEFAULT_CLOCK_THEME } from '../../../lib/commander/clockDisplayDefaults';
-import { CLOCK_ZONES, DEFAULT_CLOCK_LAYOUT, clockSampleFacts, clockTile, normalizeClockLayout } from '../../../lib/commander/clockLayout';
+import { DEFAULT_CLOCK_LAYOUT, clockSampleFacts, clockShowWhen, clockTile, clockTileOptions, normalizeClockLayout } from '../../../lib/commander/clockLayout';
 
 export { DEFAULT_CLOCK_THEME };
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
@@ -55,7 +55,32 @@ const textUnits = text => [...String(text)].reduce((width, char) =>
 // tile for the label, the rest for the number, so six tiles stay number-first.
 const RAIL_EM = 20.5;
 const fitEm = (text, cap) => Math.min(cap, RAIL_EM / Math.max(1, textUnits(text))).toFixed(2);
-const LIST_FORMS = ['payouts', 'levels'];
+const LIST_FORMS = ['payouts', 'levels', 'list'];
+// Wrapped text: a line count chosen from the length, then the largest type that fits the rail's width and the tile's height.
+function fitLines(lines, cap, reserve = '0em') {
+  const longest = Math.max(1, ...lines.map(line => textUnits(line)));
+  const total = lines.reduce((sum, line) => sum + textUnits(line), 0);
+  const count = lines.length > 1 ? lines.length : total <= 13 ? 1 : total <= 34 ? 2 : total <= 60 ? 3 : 4;
+  const perLine = lines.length > 1 ? longest : (total / count) * 1.18;
+  return `min(${Math.min(cap, RAIL_EM / perLine).toFixed(2)}em, calc((100cqh - ${reserve}) / ${(count * 1.2).toFixed(2)}))`;
+}
+
+// One sponsor at a time, each for its own saved duration. A single sponsor stays put.
+function ClockSponsors({ sponsors, label }) {
+  const [turn, setTurn] = useState(0);
+  const count = sponsors.length;
+  const seconds = Math.max(5, Number(sponsors[turn % count]?.seconds) || 10);
+  useEffect(() => {
+    if (count < 2) return undefined;
+    const timer = setTimeout(() => setTurn(value => (value + 1) % count), seconds * 1000);
+    return () => clearTimeout(timer);
+  }, [count, seconds, turn]);
+  const sponsor = sponsors[turn % count];
+  return <div className={styles.mediaBody} data-clock-sponsor={turn % count}>
+    <small>{label}</small>
+    {sponsor.image ? <img src={sponsor.image} alt={sponsor.name || label} /> : <strong style={{ fontSize: fitLines([String(sponsor.name || label)], 3.2, '2.4em') }}>{sponsor.name || label}</strong>}
+  </div>;
+}
 
 /**
  * A custom layout must never blank a TV. If any tile throws while rendering,
@@ -122,21 +147,27 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
   // Everything a tile can read. The board's own props win over `facts`, and the
   // default board never reads `facts`, so it stays a safe fallback.
   const data = { ...(custom ? facts : null), totalEntries, playersRemaining, averageStack, totalChips, prizePool, payouts, nextBreak,
-    leaders: top10, hasNextRound: Boolean(nextRound), hasDenominations: Boolean(denominations) };
+    leaders: top10, hasNextRound: Boolean(nextRound), hasDenominations: Boolean(denominations),
+    ...(custom ? { level, blindsText: typeof blinds === 'string' ? blinds : undefined } : null) };
   const tag = id => (custom ? { 'data-clock-tile': id } : null);
+  // A tile's own settings, and its "Show When" rule read from the same facts.
+  const options = id => clockTileOptions(layout, id);
+  const allowed = id => !custom || clockShowWhen(options(id).when, data);
 
   const rail = zone => {
     const shown = zones[zone].map(id => {
       const tile = clockTile(id);
       if (!tile) return null;
-      if ((id === 'prize_pool' && !showPrizePool) || (id === 'payouts' && !showPayouts)) return null;
-      const value = tile.select(data);
+      if ((id === 'prize_pool' && !showPrizePool) || (id === 'payouts' && !showPayouts) || !allowed(id)) return null;
+      const value = tile.select(data, options(id));
       return value === null || value === undefined ? null : { id, tile, value };
     }).filter(Boolean);
     // Prize Pool and Next Break keep their slim band beside a list; alone they stand as full tiles.
     const hasList = shown.some(item => LIST_FORMS.includes(item.tile.form));
     const slim = item => ['prize', 'break'].includes(item.tile.form) && (!custom || hasList);
-    const grow = item => (slim(item) ? 0 : !custom ? 1 : item.tile.form === 'payouts' ? (shown.length > 3 ? 2.5 : 2) : item.tile.form === 'levels' ? 2 : 1);
+    const grow = item => (slim(item) ? 0 : !custom ? 1 : item.tile.form === 'payouts' ? (shown.length > 3 ? 2.5 : 2)
+      : ['levels', 'list'].includes(item.tile.form) || (item.tile.form === 'text' && typeof item.value !== 'string') ? 2
+      : ['image', 'sponsors'].includes(item.tile.form) ? 1.5 : 1);
     const total = shown.reduce((sum, item) => sum + grow(item), 0) || 1;
     const slimShare = shown.filter(slim).length * .1;
     // A payout list that owns less of the rail shows fewer, larger rows and scrolls the rest.
@@ -156,13 +187,34 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
           </div>) : <p className={styles.pending}>Payouts TBD</p>}
         </ContinuousClockTicker>
       </section>;
-      if (tile.form === 'levels') return <section className={styles.payouts} aria-label={tile.label} key={id} {...tag(id)}
-        style={{ flexGrow: grow(item), '--clock-list-rows': 3 }}><h2>{label}</h2>
-        <div className={styles.payoutViewport}>
-          {value.map((row, index) => <div className={styles.payoutRow} key={index}>
-            <span>{tr(row.label)}</span><strong>{row.value}</strong>
-          </div>)}
-        </div>
+      if (tile.form === 'levels' || tile.form === 'list') {
+        const heading = tile.form === 'list' && tile.heading ? tile.heading(data) : null;
+        return <section className={styles.payouts} aria-label={tile.label} key={id} {...tag(id)}
+          style={{ flexGrow: grow(item), '--clock-list-rows': Math.max(3, value.length) }}><h2>{heading || label}</h2>
+          <div className={styles.payoutViewport}>
+            {value.map((row, index) => <div className={styles.payoutRow} key={index}>
+              <span>{tr(row.label)}</span><strong>{row.value}</strong>
+            </div>)}
+          </div>
+        </section>;
+      }
+      if (tile.form === 'text') {
+        const lines = typeof value === 'string' ? [value] : value.lines;
+        const titled = typeof value !== 'string';
+        return <section className={styles.note} aria-label={tile.label} key={id} {...tag(id)} style={{ flexGrow: grow(item) }}>
+          {titled && <h2>{label}</h2>}
+          <div className={styles.noteBody}>
+            <div style={{ fontSize: fitLines(lines, titled ? 2.6 : 3.4) }}>
+              {lines.map((line, index) => (index === 0 ? <strong key={index}>{line}</strong> : <span key={index}>{line}</span>))}
+            </div>
+          </div>
+        </section>;
+      }
+      if (tile.form === 'image') return <section className={styles.media} aria-label={tile.label} key={id} {...tag(id)} style={{ flexGrow: grow(item) }}>
+        <div className={styles.mediaBody}>{value.src ? <img src={value.src} alt={label} /> : <small>{label}</small>}</div>
+      </section>;
+      if (tile.form === 'sponsors') return <section className={styles.media} aria-label={tile.label} key={id} {...tag(id)} style={{ flexGrow: grow(item) }}>
+        <ClockSponsors sponsors={value} label={tr('Sponsored By')} />
       </section>;
       const text = String(value);
       if (!custom) return <div className={styles.stat} key={id}><span>{label}</span><strong style={text.length > 9 ? { fontSize: `min(${32 / text.length}em, calc((100cqh - 2.28em) / 1.02))` } : undefined}>{text}</strong></div>;
@@ -174,12 +226,27 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
   };
 
   const left = rail('left'), right = rail('right');
-  const showLeaders = zones.bottom.includes('chip_leaders');
-  // An emptied rail gives its column back to the timer.
-  const columns = custom ? { gridTemplateColumns: `${zones.left.length ? '24.5% ' : ''}minmax(0, 1fr)${zones.right.length ? ' 26%' : ''}` } : undefined;
+  const showLeaders = zones.bottom.includes('chip_leaders') && allowed('chip_leaders');
+  // The bottom strip can hold the room's notices or its own line instead of the chip leaders.
+  const strip = !custom ? null : zones.bottom.map(id => {
+    const tile = clockTile(id);
+    if (!tile || id === 'chip_leaders' || !allowed(id)) return null;
+    const value = tile.select(data, options(id));
+    if (value === null || value === undefined) return null;
+    const items = Array.isArray(value) ? value.map(String) : [String(value)];
+    return <section className={styles.leaders} aria-label={tile.label} key={id} {...tag(id)}>
+      {tile.form === 'ticker' && <h2><span>{tr('Announcements')}</span></h2>}
+      <ContinuousClockTicker axis="x" count={items.length} viewportClass={`${styles.leaderViewport} ${tile.form === 'ticker' ? '' : styles.stripText}`} label={tile.label}>
+        {items.map((item, i) => <span className={styles.leader} key={i}><strong>{item}</strong></span>)}
+      </ContinuousClockTicker>
+    </section>;
+  }).filter(Boolean)[0] || null;
+  // A rail with nothing to show gives its column back to the timer.
+  const hasLeft = !custom || left.length > 0, hasRight = !custom || right.length > 0;
+  const columns = custom ? { gridTemplateColumns: `${hasLeft ? '24.5% ' : ''}minmax(0, 1fr)${hasRight ? ' 26%' : ''}` } : undefined;
   return <>
     <div className={styles.main} data-clock-board="premium" data-clock-layout={custom ? 'custom' : undefined} style={columns}>
-      {(!custom || zones.left.length > 0) && <aside className={styles.stats} aria-label="Tournament Statistics">
+      {hasLeft && <aside className={styles.stats} aria-label="Tournament Statistics">
         {left}
       </aside>}
       <section className={styles.center} aria-label="Clock And Current Blinds">
@@ -198,36 +265,38 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
         <div className={styles.blindsFrame} data-clock-section="blinds">
           <h2>{tr('Current Blinds')}</h2><strong className={styles.blinds} style={String(blinds).length > 11 ? { fontSize: `min(${68 / String(blinds).length}em, 38cqh)` } : undefined}>{blinds}</strong>
           {anteLabel && <div className={styles.ante}>{anteLabel}</div>}
-          {zones.center.map(id => (id === 'next_level'
+          {zones.center.filter(allowed).map(id => (id === 'next_level'
             ? nextRound && <div className={styles.nextRound} key={id} {...tag(id)}>{nextRoundTitle && <h3>{nextRoundTitle}</h3>}{nextRound}</div>
             : id === 'chip_denominations' && denominations ? <Fragment key={id}>{denominations}</Fragment> : null))}
         </div>
       </section>
-      {(!custom || zones.right.length > 0) && <aside className={styles.right} aria-label="Tournament Payouts And Break">
+      {hasRight && <aside className={styles.right} aria-label="Tournament Payouts And Break">
         {right}
       </aside>}
     </div>
-    {(showLeaders || qr) && <div className={styles.bottom}>
+    {(showLeaders || strip || qr) && <div className={styles.bottom}>
       {showLeaders ? <section className={styles.leaders} aria-label="Top 10 Chip Leaders" {...tag('chip_leaders')}><h2><small>Top 10</small><span>{tr('Chip Leaders')}</span></h2>
         <ContinuousClockTicker axis="x" count={top10.length} viewportClass={styles.leaderViewport} label="Chip Leader List">
           {top10.length ? top10.map((p, i) => <span className={styles.leader} key={i}>
             <span>{i + 1}</span><strong>{p.name || 'Player'}</strong><b>{chips(p.chips)}</b>
           </span>) : <span className={styles.pending}>Awaiting Chip Counts</span>}
         </ContinuousClockTicker>
-      </section> : <span style={{ flex: 1 }} />}
+      </section> : strip || <span style={{ flex: 1 }} />}
       {qr && <div className={styles.qr} ref={qrPanel} data-clock-qr-panel>{qr}</div>}
     </div>}
   </>;
 }
 
 // One place for the sample board both editors and the gallery show.
-export function ClockSampleBoard({ displayOptions = {}, scene = 'level' }) {
-  const sample = clockSampleFacts();
+// `scene` is a sample moment (CLOCK_SAMPLE_MOMENTS); `facts` adds what the room already has (its chosen image).
+export function ClockSampleBoard({ displayOptions = {}, scene = 'level', facts }) {
+  const sample = { ...clockSampleFacts(scene), ...facts };
   const onBreak = scene === 'break';
-  return <TournamentClockBoard countdown={onBreak ? '7:00' : '15:00'} status={onBreak ? 'BREAK' : undefined} level={1}
-    registration={onBreak ? undefined : 'Registration Open'} totalEntries={sample.totalEntries} playersRemaining={sample.playersRemaining}
+  const plain = scene === 'level' || onBreak;
+  return <TournamentClockBoard countdown={onBreak ? '7:00' : '15:00'} status={onBreak ? 'BREAK' : undefined} level={sample.level}
+    registration={sample.registrationOpen && !onBreak ? 'Registration Open' : undefined} totalEntries={sample.totalEntries} playersRemaining={sample.playersRemaining}
     averageStack={sample.averageStack} totalChips={sample.totalChips}
-    blinds="100 / 200" ante="BBA 200" nextRound={displayOptions.show_next_round === false ? null : '150 / 300 · BBA 300'} nextRoundTitle="Next Level" progress={onBreak ? 0 : 25}
+    blinds={sample.blindsText} ante={plain ? 'BBA 200' : undefined} nextRound={displayOptions.show_next_round === false ? null : '150 / 300 · BBA 300'} nextRoundTitle="Next Level" progress={onBreak ? 0 : 25}
     prizePool={sample.prizePool} payouts={sample.payouts} nextBreak={sample.nextBreak}
     showPrizePool={displayOptions.show_prize_pool !== false} showPayouts={displayOptions.show_payouts !== false}
     leaders={sample.leaders} layout={displayOptions.layout} facts={sample}
@@ -240,10 +309,10 @@ export function ClockChipDenominations({ chips: list, color = value => value }) 
   return <div style={{ display: 'flex', gap: 8, fontSize: '1cqw' }}>{list.map((ch, i) => <span key={i}><i style={{ display: 'inline-block', width: '.7em', height: '.7em', borderRadius: '50%', marginRight: 4, background: color(ch.color) }} />{ch.label || chips(ch.value)}</span>)}</div>;
 }
 
-export function ClockThemePreview({ theme, displayOptions = {}, venueName = 'Club Commander', venueLogo, venueFallbackLogo }) {
+export function ClockThemePreview({ theme, displayOptions = {}, venueName = 'Club Commander', venueLogo, venueFallbackLogo, scene = 'level', facts }) {
   return <div className={styles.preview} style={{ ...clockThemeStyle(theme), ...(displayOptions.background_image_url ? { backgroundImage: `url(${displayOptions.background_image_url})`, backgroundSize: 'cover' } : {}) }} role="group" aria-label="Clock Theme Preview">
     <ClockDisplayHeader venueName={venueName} title="Tournament Preview" logo={venueLogo} fallbackLogo={venueFallbackLogo} />
-    <ClockSampleBoard displayOptions={displayOptions} />
+    <ClockSampleBoard displayOptions={displayOptions} scene={scene} facts={facts} />
     <div className={styles.previewFooter}>Dealer Rotation <span>Powered By Smarter Poker</span></div>
   </div>;
 }

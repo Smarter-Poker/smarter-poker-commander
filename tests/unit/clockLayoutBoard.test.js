@@ -68,7 +68,13 @@ describe('the board never blanks a TV', () => {
       act(() => root.render(React.createElement(ClockThemePreview, { theme: {}, displayOptions: applyClockLayout({ chip_denominations: [{ value: 25, color: '#FFFFFF', label: '25' }] }, layout) })));
       const expected = [...layout.zones.left, ...layout.zones.right];
       expect(tiles().filter(id => id !== 'chip_leaders' && id !== 'next_level')).toEqual(expected);
-      for (const id of expected) expect(host.querySelector(`[data-clock-tile="${id}"]`).textContent.length, id).toBeGreaterThan(clockTile(id).label.length);
+      // An image tile with no picture chosen previews as its own labelled frame; every other tile shows more than its label.
+      for (const id of expected) {
+        const text = host.querySelector(`[data-clock-tile="${id}"]`).textContent;
+        if (clockTile(id).form === 'image') expect(text, id).toBe(clockTile(id).label);
+        else if (!['text', 'sponsors'].includes(clockTile(id).form)) expect(text.length, id).toBeGreaterThan(clockTile(id).label.length);
+        else expect(text.length, id).toBeGreaterThan(0);
+      }
     }
   });
 });

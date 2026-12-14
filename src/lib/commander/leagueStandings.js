@@ -198,6 +198,29 @@ function matchesEventFilter(league, tournament, fieldSize) {
   return true;
 }
 
+/**
+ * The league a tournament that is still being played counts toward: the first
+ * ACTIVE league of its room whose season covers the event's business date and
+ * whose event filter it passes, by the same rules a finished event is applied
+ * with. Null when the room has none. Read only.
+ */
+export async function leagueForLiveTournament(supabase, t) {
+  const venue = Number(t?.venue_id);
+  if (!t || !Number.isFinite(venue)) return null;
+  const { data, error } = await supabase
+    .from('commander_leagues')
+    .select('id, name, venue_id, venues, status, scoring_system, season_start, season_end, start_date, end_date, created_at')
+    .or(`venue_id.eq.${venue},venues.cs.[${venue}]`)
+    .eq('status', 'active')
+    .order('created_at', { ascending: true })
+    .limit(100);
+  if (error) throw error;
+  if (!data?.length) return null;
+  const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, t.venue_id);
+  const dateKey = businessDateKey(new Date(t.scheduled_start || t.actual_start || Date.now()), timeZone, rolloverHour);
+  return data.find(league => inSeason(league, dateKey) && matchesEventFilter(league, t, Number(t.current_entries) || 0)) || null;
+}
+
 async function rebuildLeagueStandings(supabase, leagueId, scoringSystem = null) {
   let sys = scoringSystem;
   if (sys === null) {

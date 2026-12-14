@@ -586,7 +586,7 @@ test('clock gallery and editor preview both scenes without writing the event or 
   await gallery.getByRole('button',{name:'Customize Preset'}).click();
   const editor = page.getByRole('region',{name:'Preset Editor'});
   await expect(editor.getByLabel('Preset Name')).toHaveValue('Royal Blue');
-  await editor.getByRole('button',{name:'Blind Level'}).click();
+  await editor.getByRole('button',{name:'Level 1'}).click();
   await expect(editor.getByRole('timer')).toHaveText('15:00');
   const rows = editor.locator('[data-tour="cs-colors"] button[aria-expanded="false"]');
   await expect(rows).toHaveCount(4);
@@ -812,7 +812,8 @@ test('Clock Elements builds a layout, saves it through the preset API, reaches o
   await openBuilder();
   const builder = editor.getByRole('region', { name: 'Clock Elements' });
   const zone = (name: string) => builder.getByRole('region', { name, exact: true });
-  const listed = (name: string) => zone(name).getByRole('listitem').allInnerTexts().then(rows => rows.map(row => row.trim()));
+  // The tile's name; its settings (Phase 2) sit beside it in the same row.
+  const listed = (name: string) => zone(name).getByRole('listitem').locator(':scope > span').allInnerTexts().then(rows => rows.map(row => row.trim()));
   const preview = editor.getByRole('group', { name: 'Clock Theme Preview' });
   const previewLeft = preview.getByRole('complementary', { name: 'Tournament Statistics' });
   expect(await listed('Left Rail')).toEqual(['Total Entries', 'Players Remaining', 'Average Stack', 'Chips In Play']);
@@ -886,4 +887,284 @@ test('Clock Elements builds a layout, saves it through the preset API, reaches o
   await expect(page.getByText('Preset Saved.', { exact: true })).toBeVisible();
   expect(state.presetDisplay).not.toHaveProperty('layout');
   expect(state.presetDisplay).toMatchObject({ show_payouts: true, show_prize_pool: true });
+});
+
+// ---- Clock Builder Phase 2: room tiles, tile settings and Show When rules ----
+const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const roomSlides = [
+  { id: 'sponsor-1', title: 'Felt Supply Co', sponsor_name: 'Felt Supply Co', category: 'sponsor', image_url: pixel, active: true, schedule_mode: 'always', duration_seconds: 5 },
+  { id: 'sponsor-2', title: 'Card Room Cafe', sponsor_name: 'Card Room Cafe', category: 'sponsor', image_url: '', active: true, schedule_mode: 'always', duration_seconds: 5 },
+  { id: 'break-only', title: 'Break Sponsor', sponsor_name: 'Break Sponsor', category: 'sponsor', image_url: '', active: true, schedule_mode: 'tournament_break' },
+  { id: 'img-1', title: 'Series Poster', category: 'flyer', image_url: pixel, active: false },
+];
+const roomExtras = {
+  reentries: 47, last_eliminated: { name: 'Jordan P.', place: 641 }, seating: { tables: 71, seated: 640, open_seats: 12 },
+  league: { name: 'Winter League', standings: [{ rank: 1, name: 'Alex R.', points: 1250 }, { rank: 2, name: 'Sam T.', points: 1100 }, { rank: 3, name: 'Riley M.', points: 975 }] },
+  mystery_bounty: { tiers: [{ amount: 10000, remaining: 1 }, { amount: 2500, remaining: 2 }, { amount: 500, remaining: 6 }] },
+  next_tournament: { name: 'Saturday Deepstack', scheduled_start: '2026-12-19T19:00:00-06:00', buyin_amount: 100, buyin_fee: 20, time_zone: 'America/Chicago' },
+};
+const roomLayout = { version: 2, zones: {
+  left: ['re_entries', 'last_eliminated', 'hand_for_hand', 'seating', 'custom_text', 'late_registration'], center: ['next_level'],
+  right: ['sponsor_logos', 'custom_image', 'league_standings', 'mystery_bounties', 'next_tournament'], bottom: ['announcements_ticker'] },
+  options: { custom_text: { text: 'Welcome: {players_remaining} Of {total_entries} Left' }, custom_image: { image: 'img-1' } } };
+
+// Room records the Phase 2 tiles read: the clock feed's extras, the display slides and the announcements.
+async function roomRecords(page: Page, event: string, over: { extras?: unknown; slides?: unknown[]; notices?: unknown[]; status?: number } = {}) {
+  const asked: string[] = [];
+  await page.route(url => url.pathname.endsWith('/tournaments/' + event + '/clock') && (url.searchParams.get('include') || '').split(',').includes('extras'), route => {
+    asked.push(new URL(route.request().url()).searchParams.get('tiles') || '');
+    return over.status ? route.fulfill({ status: over.status, json: { success: false } }) : route.fulfill({ json: { success: true, data: { extras: over.extras ?? roomExtras } } });
+  });
+  await page.route('**/displays/slides?*', route => route.fulfill({ json: { success: true, data: { slides: over.slides ?? roomSlides } } }));
+  await page.route('**/announcements?*', route => route.fulfill({ json: { success: true, data: over.notices ?? [
+    { id: 1, message: 'Dinner Break After Level 6' }, { id: 2, title: 'Bounty Chips Are Blue' }, { id: 3, message: 'Expired Notice', expires_at: '2020-01-01T00:00:00Z' }] } }));
+  return asked;
+}
+
+// Added tile forms: inside the rail, the shared bevelled frame, and nothing clipped or spilling out.
+async function expectRoomTilesFit(rail: Locator, ids: string[]) {
+  const report = await rail.evaluate(node => {
+    const outer = node.getBoundingClientRect();
+    return [...node.querySelectorAll(':scope > [data-clock-tile]')].map(tile => {
+      const box = tile.getBoundingClientRect(), style = getComputedStyle(tile);
+      const texts = [...tile.querySelectorAll('h2, strong, span, small')].filter(el => el.children.length === 0 && el.textContent);
+      const inside = (el: Element) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const text = range.getBoundingClientRect();
+        return text.width > 0 && text.left >= box.left - .5 && text.right <= box.right + .5 && text.top >= box.top - .5 && text.bottom <= box.bottom + .5;
+      };
+      const image = tile.querySelector('img');
+      const picture = image?.getBoundingClientRect();
+      return { id: tile.getAttribute('data-clock-tile'), height: box.height,
+        inRail: box.top >= outer.top - .5 && box.bottom <= outer.bottom + .5 && box.left >= outer.left - .5 && box.right <= outer.right + .5,
+        fits: texts.every(inside) && (!picture || (picture.width > 8 && picture.height > 8 && picture.top >= box.top && picture.bottom <= box.bottom + .5)),
+        smallest: Math.min(...texts.map(el => parseFloat(getComputedStyle(el).fontSize)), 999),
+        raised: style.boxShadow.includes('inset') && style.backgroundImage.includes('radial-gradient') && style.borderTopWidth === '2px' };
+    });
+  });
+  expect(report.map(tile => tile.id)).toEqual(ids);
+  const width = await rail.evaluate(el => (el.closest('[data-clock-board]') as HTMLElement).offsetWidth);
+  for (const tile of report) {
+    expect(tile.inRail, tile.id + ' stays inside its rail').toBe(true);
+    expect(tile.fits, tile.id + ' content stays inside its frame').toBe(true);
+    expect(tile.raised, tile.id + ' keeps the bevelled frame and glow').toBe(true);
+    expect(tile.smallest, tile.id + ' text is readable').toBeGreaterThanOrEqual(width * .0078);
+  }
+  return report;
+}
+
+for (const size of [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }]) {
+  test('room tiles show the room records, fit and keep the frame at ' + size.width, async ({ page, context, baseURL }) => {
+    await page.setViewportSize(size);
+    const { state } = await screens(context, baseURL);
+    state.presetDisplay = { layout: roomLayout };
+    await page.route('**/tournaments/' + a + '/floor-view?*', route => route.fulfill(richFloor({
+      alerts: { hand_for_hand: true }, preset: { id: 'navy', theme: {}, display_options: state.presetDisplay },
+      clock: { current_level: 0, current_blinds: blinds[0], next_blinds: blinds[1], clock_state: { status: 'paused', remaining_seconds: 600 },
+        late_registration: { open: true, seconds_left: 2015, counting: false, at_ms: Date.now() } } })));
+    const asked = await roomRecords(page, a);
+    await page.goto('/commander/tournaments/' + a + '/clock-display');
+    const left = page.getByRole('complementary', { name: 'Tournament Statistics' });
+    const right = page.getByRole('complementary', { name: 'Tournament Payouts And Break' });
+    const tile = (id: string) => page.locator('[data-clock-tile="' + id + '"]');
+    await expect(tile('re_entries')).toHaveText('Re-Entries47');
+    await expect(tile('last_eliminated')).toHaveText('Last Player EliminatedJordan P.');
+    await expect(tile('hand_for_hand')).toHaveText('Hand For HandIn Progress');
+    await expect(tile('seating')).toHaveText('SeatingTables71Seats Filled640Open Seats12');
+    await expect(tile('custom_text')).toHaveText('Welcome: 640 Of 1,280 Left');
+    // The feed's own countdown: 33:35 with the unscheduled break included, held while the clock is stopped.
+    await expect(tile('late_registration')).toHaveText('Late Registration33:35');
+    await expect(tile('sponsor_logos')).toContainText('Sponsored By');
+    await expect(tile('sponsor_logos').locator('img')).toHaveAttribute('alt', 'Felt Supply Co');
+    await expect(tile('custom_image').locator('img')).toHaveAttribute('src', pixel);
+    await expect(tile('league_standings')).toHaveText('Winter League1. Alex R.1,2502. Sam T.1,1003. Riley M.975');
+    await expect(tile('mystery_bounties')).toHaveText('Mystery Bounties$10,0001 Left$2,5002 Left$5006 Left');
+    await expect(tile('next_tournament')).toHaveText('Next TournamentSaturday DeepstackSat 7:00 PM · $100 + $20');
+    const ticker = page.getByRole('region', { name: 'Announcements Ticker' });
+    await expect(ticker).toContainText('Dinner Break After Level 6');
+    await expect(ticker).toContainText('Bounty Chips Are Blue');
+    await expect(ticker).not.toContainText('Expired Notice');
+    await expect(page.getByRole('region', { name: 'Top 10 Chip Leaders' })).toHaveCount(0);
+    // Only the tiles the layout places are asked of the clock feed.
+    expect(asked[0].split(',').sort()).toEqual(['last_eliminated', 'league_standings', 'mystery_bounties', 'next_tournament', 're_entries', 'seating']);
+    await expectRoomTilesFit(left, roomLayout.zones.left);
+    await expectRoomTilesFit(right, roomLayout.zones.right);
+    const footer = await page.locator('[data-tv-bottom-bar]').boundingBox();
+    expect(footer!.y + footer!.height).toBeLessThanOrEqual(size.height + 1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight)).toBe(true);
+    await page.screenshot({ path: 'test-results/clock-builder-room-' + size.width + '.png' });
+    // The second sponsor has no logo: its name takes the frame when its turn comes. A break-only sponsor is not shown.
+    await expect(tile('sponsor_logos')).toContainText('Card Room Cafe', { timeout: 9000 });
+    await expect(tile('sponsor_logos')).not.toContainText('Break Sponsor');
+  });
+}
+
+test('Show When rules follow the live clock: registration, bubble, money, break, final table and color up', async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const { state } = await screens(context, baseURL);
+  state.presetDisplay = { layout: { version: 2, zones: {
+    left: ['total_entries', 'players_remaining', 'rebuys', 'add_ons', 'players_eliminated', 'chips_in_play'], center: ['next_level'], right: ['buy_in'], bottom: ['chip_leaders'] },
+    options: { players_remaining: { when: 'registration_open' }, rebuys: { when: 'near_bubble' }, add_ons: { when: 'in_money' },
+      players_eliminated: { when: 'on_break' }, chips_in_play: { when: 'final_table' }, buy_in: { when: 'before_color_up' }, chip_leaders: { when: 'on_break' } } } };
+  const moment = { left: 640, level: 0, lateOpen: true, alerts: {} as Record<string, unknown> };
+  await page.route('**/tournaments/' + a + '/floor-view?*', route => {
+    const base = richFloor({ preset: { id: 'navy', theme: {}, display_options: state.presetDisplay }, alerts: moment.alerts }).json.data as any;
+    return route.fulfill({ json: { success: true, data: { ...base, stats: { ...base.stats, players_remaining: moment.left },
+      clock: { current_level: moment.level, current_blinds: blinds[moment.level], next_blinds: blinds[moment.level + 1], clock_state: { status: 'paused', remaining_seconds: 300 },
+        late_registration: { open: moment.lateOpen, seconds_left: moment.lateOpen ? 900 : null, counting: false, at_ms: Date.now() } } } } });
+  });
+  const shown = () => page.locator('[data-clock-tile]').evaluateAll(tiles => tiles.map(tile => tile.getAttribute('data-clock-tile')).filter(id => id !== 'next_level'));
+  const at = async (change: Partial<typeof moment>, expected: string[]) => {
+    Object.assign(moment, change);
+    await page.reload();
+    await expect(page.locator('[data-clock-layout="custom"]')).toBeVisible();
+    await expect.poll(shown, JSON.stringify(change)).toEqual(expected);
+  };
+  await page.goto('/commander/tournaments/' + a + '/clock-display');
+  // Level 1 of a late registration event, the level before the color up break.
+  await at({}, ['total_entries', 'players_remaining', 'buy_in']);
+  await expect(page.getByRole('complementary', { name: 'Tournament Payouts And Break' })).toBeVisible();
+  // Thirty places paid: two players away is near the bubble, ten away is not.
+  await at({ left: 40, lateOpen: false }, ['total_entries', 'buy_in']);
+  await at({ left: 32 }, ['total_entries', 'rebuys', 'buy_in']);
+  await at({ left: 20 }, ['total_entries', 'add_ons', 'buy_in']);
+  // The break row: its tiles appear, the bottom strip returns, and the emptied right rail gives its column back.
+  await at({ level: 1 }, ['total_entries', 'add_ons', 'players_eliminated', 'chip_leaders']);
+  await expect(page.getByRole('complementary', { name: 'Tournament Payouts And Break' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Top 10 Chip Leaders' })).toBeVisible();
+  await at({ level: 2, left: 9, alerts: { final_table: true } }, ['total_entries', 'add_ons', 'chips_in_play']);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight)).toBe(true);
+  await expect(page.locator('[data-tv-error-boundary]')).toHaveCount(0);
+});
+
+test('an unpaired wall clock reads the room tiles from the public clock feed and hides what it is refused', async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await screens(context, baseURL, true);
+  const layout = { version: 1, zones: { left: ['re_entries', 'last_eliminated', 'late_registration'], center: ['next_level'], right: ['sponsor_logos', 'seating'], bottom: ['announcements_ticker'] } };
+  await page.route(url => url.pathname.endsWith('/tournaments/' + b + '/clock') && (url.searchParams.get('include') || '').includes('preset'), route => route.fulfill({ json: { success: true, data: {
+    tournament: { ...events[1], venue_name: 'Screen Test Room', late_registration_levels: 2 }, server_now_ms: Date.now(),
+    clock: { isPaused: true, timeRemaining: 43, lateRegistration: { open: true, seconds_left: 763, counting: false, at_ms: Date.now() } },
+    currentBlind: { smallBlind: 75, bigBlind: 150, ante: 150, duration: 12 }, preset: { id: 'navy', theme: {}, display_options: { layout } } } } }));
+  await roomRecords(page, b, { extras: { reentries: 5, last_eliminated: { name: 'Jordan P.', place: 12 }, seating: { tables: 2, seated: 11, open_seats: 7 } } });
+  // The room's slides and announcements need a staff session or a paired TV credential.
+  await page.route('**/displays/slides?*', route => route.fulfill({ status: 401, json: { success: false } }));
+  await page.route('**/announcements?*', route => route.fulfill({ status: 401, json: { success: false } }));
+  await page.goto('/commander/tournaments/' + b + '/clock-display');
+  await expect(page.locator('[data-clock-tile="re_entries"]')).toHaveText('Re-Entries5');
+  await expect(page.locator('[data-clock-tile="last_eliminated"]')).toHaveText('Last Player EliminatedJordan P.');
+  await expect(page.locator('[data-clock-tile="late_registration"]')).toHaveText('Late Registration12:43');
+  await expect(page.locator('[data-clock-tile="seating"]')).toContainText('Open Seats7');
+  await expect(page.locator('[data-clock-tile="sponsor_logos"]')).toHaveCount(0);
+  await expect(page.locator('[data-clock-tile="announcements_ticker"]')).toHaveCount(0);
+  await expect(page.getByRole('timer')).toBeVisible();
+});
+
+test('Clock Elements sets Custom Text, a chosen image and Show When rules, previews each sample moment and persists them', async ({ page, context, baseURL }) => {
+  const { state } = await screens(context, baseURL);
+  let library = roomSlides.slice();
+  const saves: any[] = [];
+  await page.route('**/displays/slides*', route => {
+    if (route.request().method() === 'PUT') { saves.push(route.request().postDataJSON()); library = saves[saves.length - 1].slides; }
+    return route.fulfill({ json: { success: true, data: { slides: library } } });
+  });
+  await page.setViewportSize({ width: 1100, height: 1500 });
+  await page.goto('/commander/displays?filter=clock');
+  const editor = page.getByRole('region', { name: 'Preset Editor' });
+  const openBuilder = async () => {
+    const gallery = page.getByRole('region', { name: 'Preset Gallery' });
+    await gallery.getByRole('button', { name: /My Presets/ }).click();
+    await gallery.getByRole('button', { name: 'Screen Theme', exact: true }).click();
+    await gallery.getByRole('button', { name: 'Customize Preset' }).click();
+    await editor.getByRole('button', { name: 'Elements', exact: true }).click();
+  };
+  await openBuilder();
+  const builder = editor.getByRole('region', { name: 'Clock Elements' });
+  const zone = (name: string) => builder.getByRole('region', { name, exact: true });
+  const preview = editor.getByRole('group', { name: 'Clock Theme Preview' });
+  const moments = editor.getByRole('group', { name: 'Sample Scene' });
+  const tile = (id: string) => preview.locator('[data-clock-tile="' + id + '"]');
+  await expect(moments.getByRole('button')).toHaveText(['Level 1', 'Bubble', 'Break', 'Final Table', 'Large Numbers']);
+  await expect(builder.locator('p')).toHaveCount(0);
+
+  // Custom Text: the room's own line with a live value, cleaned and capped.
+  await zone('Left Rail').getByRole('button', { name: 'Add Element To Left Rail' }).click();
+  await zone('Left Rail').getByRole('group', { name: 'Room', exact: true }).getByRole('button', { name: 'Custom Text', exact: true }).click();
+  await expect(tile('custom_text')).toHaveText('Your Text Here');
+  const settings = zone('Left Rail').getByRole('group', { name: 'Custom Text Settings' });
+  await settings.getByLabel('Text', { exact: true }).fill('Good <b>Luck');
+  await settings.getByLabel('Insert Live Value').selectOption({ label: 'Players Remaining' });
+  await expect(settings.getByLabel('Text', { exact: true })).toHaveValue('Good <b>Luck {players_remaining}');
+  await expect(tile('custom_text')).toHaveText('Good b Luck 64');
+  await expect(settings.getByLabel('Text', { exact: true })).toHaveAttribute('maxlength', '120');
+
+  // Show When: each rule is checked against the sample moment under the preview.
+  await builder.getByLabel('Show Custom Text When').selectOption({ label: 'On Break' });
+  await builder.getByLabel('Show Total Entries When').selectOption({ label: 'Final Table' });
+  await builder.getByLabel('Show Average Stack When').selectOption({ label: 'Near The Bubble' });
+  await expect(preview.locator('[data-clock-tile="total_entries"], [data-clock-tile="custom_text"], [data-clock-tile="average_stack"]')).toHaveCount(0);
+  await moments.getByRole('button', { name: 'Break', exact: true }).click();
+  await expect(editor.getByRole('group', { name: 'Clock Theme Preview' }).locator('[data-clock-tile="custom_text"]')).toHaveText('Good b Luck 64');
+  await moments.getByRole('button', { name: 'Bubble', exact: true }).click();
+  await expect(tile('average_stack')).toBeVisible();
+  await expect(tile('custom_text')).toHaveCount(0);
+  await moments.getByRole('button', { name: 'Final Table', exact: true }).click();
+  await expect(tile('total_entries')).toBeVisible();
+  await expect(tile('average_stack')).toHaveCount(0);
+  await moments.getByRole('button', { name: 'Large Numbers', exact: true }).click();
+  await expect(tile('players_remaining')).toHaveText('Players Remaining6,240');
+  await expect(tile('chips_in_play')).toHaveText('Chips In Play7,800,000,000');
+  await expectTilesFit(page, preview.getByRole('complementary', { name: 'Tournament Statistics' }), 2);
+  await moments.getByRole('button', { name: 'Level 1', exact: true }).click();
+
+  // Custom Image: pick from the room's display images, or upload through the same slide library.
+  await zone('Right Rail').getByRole('button', { name: 'Add Element To Right Rail' }).click();
+  await zone('Right Rail').getByRole('button', { name: 'Custom Image', exact: true }).click();
+  const image = zone('Right Rail').getByRole('group', { name: 'Custom Image Settings' });
+  await image.getByLabel('Image', { exact: true }).selectOption({ label: 'Series Poster' });
+  await expect(tile('custom_image').locator('img')).toHaveAttribute('src', pixel);
+  await image.getByLabel('Upload Clock Image').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not an image') });
+  await expect(image.getByRole('alert')).toHaveText('Image Must Be PNG, JPG, WEBP, Or GIF');
+  await image.getByLabel('Upload Clock Image').setInputFiles({ name: 'big.png', mimeType: 'image/png', buffer: Buffer.alloc(300 * 1024 + 1) });
+  await expect(image.getByRole('alert')).toHaveText('Image Must Be 300KB Or Smaller');
+  expect(saves).toHaveLength(0);
+  await image.getByLabel('Upload Clock Image').setInputFiles({ name: 'Final Table Art.png', mimeType: 'image/png', buffer: Buffer.from(pixel.split(',')[1], 'base64') });
+  await expect.poll(() => saves.length).toBe(1);
+  const added = saves[0].slides[saves[0].slides.length - 1];
+  expect(saves[0].slides).toHaveLength(roomSlides.length + 1);
+  expect(added).toMatchObject({ title: 'Final Table Art', category: 'flyer', active: false, image_url: pixel });
+  await expect(image.getByLabel('Image', { exact: true })).toHaveValue(added.id);
+  await expect(image.getByRole('alert')).toHaveCount(0);
+
+  // The bottom strip takes the room's announcements in place of the chip leaders.
+  await zone('Bottom Strip').getByRole('button', { name: 'Remove Chip Leaders' }).click();
+  await zone('Bottom Strip').getByRole('button', { name: 'Add Element To Bottom Strip' }).click();
+  await zone('Bottom Strip').getByRole('button', { name: 'Announcements Ticker', exact: true }).click();
+  await expect(preview.getByRole('region', { name: 'Announcements Ticker' })).toContainText('Sample Announcement');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: 'test-results/clock-builder-phase-2-editor.png', fullPage: true });
+
+  await editor.getByRole('button', { name: 'Save Preset', exact: true }).click();
+  await expect(page.getByText('Preset Saved.', { exact: true })).toBeVisible();
+  expect(state.presetDisplay.layout).toEqual({ version: 2, zones: {
+    left: ['total_entries', 'players_remaining', 'average_stack', 'chips_in_play', 'custom_text'], center: ['next_level'],
+    right: ['prize_pool', 'payouts', 'next_break', 'custom_image'], bottom: ['announcements_ticker'] },
+    options: { total_entries: { when: 'final_table' }, average_stack: { when: 'near_bubble' },
+      custom_text: { when: 'on_break', text: 'Good b Luck {players_remaining}' }, custom_image: { image: added.id } } });
+
+  // Reload: the settings are what the editor starts from.
+  await page.reload();
+  await openBuilder();
+  await expect(builder.getByLabel('Show Custom Text When')).toHaveValue('on_break');
+  await expect(builder.getByLabel('Show Total Entries When')).toHaveValue('final_table');
+  await expect(builder.getByLabel('Show Players Remaining When')).toHaveValue('always');
+  await expect(zone('Left Rail').getByRole('group', { name: 'Custom Text Settings' }).getByLabel('Text', { exact: true })).toHaveValue('Good b Luck {players_remaining}');
+  await expect(zone('Right Rail').getByRole('group', { name: 'Custom Image Settings' }).getByLabel('Image', { exact: true })).toHaveValue(added.id);
+
+  // Reset To Default Layout clears every setting and stores no layout at all.
+  await builder.getByRole('button', { name: 'Reset To Default Layout' }).click();
+  await expect(builder.getByLabel('Show Total Entries When')).toHaveValue('always');
+  await editor.getByRole('button', { name: 'Save Preset', exact: true }).click();
+  await expect(page.getByText('Preset Saved.', { exact: true })).toBeVisible();
+  expect(state.presetDisplay).not.toHaveProperty('layout');
 });

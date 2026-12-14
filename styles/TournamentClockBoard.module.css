@@ -22,7 +22,7 @@
 .screenLabel { padding-inline-start: .8em; font-size: 1.75cqw; color: var(--clock-text); border-left: 1px solid #7f97b0; }
 .main { flex: 1; min-height: 0; display: grid; grid-template-columns: 24.5% minmax(0, 1fr) 26%; gap: .75%; padding: .42% .95%; }
 .stats, .right { display: flex; flex-direction: column; gap: 1.35%; min-width: 0; min-height: 0; }
-.stat, .timeFrame, .blindsFrame, .compact, .payouts, .leaders, .qr { border: 2px solid transparent; border-radius: 9px;
+.stat, .timeFrame, .blindsFrame, .compact, .payouts, .leaders, .qr, .note, .media { border: 2px solid transparent; border-radius: 9px;
   background: radial-gradient(ellipse at 50% 16%, color-mix(in srgb, var(--clock-accent) 29%, transparent), transparent 78%) padding-box,
     linear-gradient(180deg, #0004, #000a) padding-box,
     linear-gradient(var(--clock-bg), var(--clock-bg)) padding-box,
@@ -64,8 +64,24 @@
 .prizePool > span { min-width: 0; border-right: 0; padding: .12em .5em; font-size: 1.3cqw; line-height: 1.1; }
 .prizePool > strong { flex: none; text-align: center; padding: .07em .3em; font-size: 2.45cqw; line-height: 1.05; }
 .payouts { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.payouts h2, .leaders h2 { background: var(--clock-band-face); box-shadow: inset 0 1px 1px #b4d7ff80, 0 2px 4px #000a; margin: 0; padding: .2em .5em; font-size: 1.8cqw; line-height: 1.12; font-weight: 800; text-align: center; }
-.payouts h2 { text-transform: uppercase; }
+.payouts h2, .leaders h2, .note h2 { background: var(--clock-band-face); box-shadow: inset 0 1px 1px #b4d7ff80, 0 2px 4px #000a; margin: 0; padding: .2em .5em; font-size: 1.8cqw; line-height: 1.12; font-weight: 800; text-align: center; }
+.payouts h2, .note h2 { text-transform: uppercase; }
+/* Tiles a room adds for its own words, image and sponsors: the same frame as every other tile. */
+.note, .media { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* The heading band gives height back to the words in a short tile (units are the tile's own). */
+.note { container-type: size; }
+.note h2 { flex: none; font-size: min(7.2cqw, 27cqh); }
+.noteBody { flex: 1; min-height: 0; container-type: size; font-size: 3.96cqw; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 4%; text-align: center; line-height: 1.16; overflow: hidden; }
+.noteBody > div { display: flex; flex-direction: column; align-items: center; gap: .1em; max-width: 100%; }
+.noteBody strong { font-weight: 850; text-wrap: balance; overflow-wrap: anywhere; }
+.noteBody span { font-size: .72em; font-weight: 700; color: #dce8f5; white-space: nowrap; }
+.mediaBody { flex: 1; min-height: 0; container-type: size; font-size: 1cqw; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3em; padding: 3% 5%; text-align: center; }
+.mediaBody small { flex: none; font-size: clamp(.82em, 24cqh, 1.15em); font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #bdd0e2; }
+.mediaBody img { flex: 1; min-height: 0; width: 100%; object-fit: contain; filter: drop-shadow(0 2px 3px #000b); }
+.mediaBody strong { font-weight: 850; line-height: 1.12; text-wrap: balance; overflow-wrap: anywhere; }
+.stripText { flex: 1; justify-content: center; }
+.stripText[data-scrolling="true"] { justify-content: flex-start; }
+.stripText .leader { border-right: 0; }
 .payoutViewport { flex: 1; min-height: 0; container-type: size; font-size: 1cqw; overflow: auto; scrollbar-width: none; padding: 0 7%; }
 .payoutList { display: flex; flex-direction: column; }
 /* Keep ten complete rows even when staff actions take extra header height.
