@@ -56,6 +56,8 @@ import {
   FloorWriteRecoveryBanner,
   isNetworkInterruptionError,
 } from '../../src/lib/commander/floorReconnectRecovery';
+import { HARDWARE_SCAN_EVENT, isStaffBadgeScan } from '../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
 
 // Shared with Needs Attention so both screens call a dealer Push Due at the same point.
 const PUSH_THRESHOLD = DEALER_PUSH_DUE_MINUTES;
@@ -134,6 +136,53 @@ export default function DealerRotation() {
   const [pushAdvance, setPushAdvance] = useState({ block: null, canAdvance: false, advancing: false });
   const [panelRefreshKey, setPanelRefreshKey] = useState(0);
   const [toast, setToast] = useState(null);
+
+  // Direct STAFF- Dealer Badge QR Spotlight on Dealer Rotation Manager
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const onHardwareScan = (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isStaffBadgeScan(parsed)) return;
+      const code = String(parsed.code || parsed.raw || '').trim();
+      if (!code) return;
+      event.preventDefault();
+      const lower = code.toLowerCase();
+      const suffix = lower.replace(/^(?:staff|dlr|emp)-/i, '');
+      const matched = (dealers || []).find((d) => {
+        const candidates = [d?.qr_code, d?.badge_code, d?.employee_id, d?.staff_id, d?.id]
+          .filter(Boolean)
+          .map((v) => String(v).trim().toLowerCase());
+        return candidates.includes(lower) || (suffix.length >= 4 && candidates.some((c) => c.endsWith(suffix)));
+      });
+      if (!matched) {
+        playScanTone('error');
+        setToast({ type: 'error', text: `Dealer Badge ${code} Not Found On Active Shift Roster` });
+        return;
+      }
+      playScanTone('success');
+      const dName = matched.name || matched.display_name || 'Dealer';
+      const activeRot = (rotations || []).find(
+        (r) => !r.ended_at && String(r.dealer_id) === String(matched.id)
+      );
+      if (activeRot) {
+        setPushTarget(matched.id);
+        setToast({ type: 'success', text: `Dealer ${dName} (Table ${activeRot.table_number}) Ready To Push` });
+      } else {
+        setDealerQuery(dName);
+        setAssignTarget(matched.id);
+        setToast({ type: 'success', text: `Dealer ${dName} Selected - Pick Table To Assign` });
+      }
+      recordScanTelemetry({
+        venueId,
+        eventType: 'dealer_rotation_qr_scan',
+        message: `Dealer Rotation Badge Scan: ${dName}`,
+        ...(activeRot?.table_number ? { tableNumber: Number(activeRot.table_number) } : {}),
+      });
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [venueId, dealers, rotations]);
   const lastGood = useLastGoodData();
   const { succeed: markLoaded, fail: keepLastGood } = lastGood;
 

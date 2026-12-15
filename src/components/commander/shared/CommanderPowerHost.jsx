@@ -66,7 +66,9 @@ import {
   isHardwareWedgeIgnoredTarget,
   isMemberCardScan,
   isReceiptVerifyScan,
+  isSatelliteVoucherScan,
   isStaffBadgeScan,
+  isWorldHubProfileScan,
 } from '../../../lib/commander/hardwareWedge';
 import {
   clearMemoryScanCache,
@@ -81,6 +83,7 @@ import {
   playScanTone,
   recordScanTelemetry,
   stashPendingAamvaMember,
+  stashPendingWorldHubProfile,
 } from '../../../lib/commander/scanFeedback';
 import { startFirstPartyVitalsObserver } from '../../../lib/commander/perfTelemetry';
 import {
@@ -950,6 +953,13 @@ export default function CommanderPowerHost() {
           return;
         }
         if (parsed.kind === 'member_card') {
+          if (/^SP-/i.test(code)) {
+            const fallbackHandled = await resolveWorldHubProfileScan({
+              ...parsed,
+              profileRef: code.replace(/^SP-/i, '').trim(),
+            });
+            if (fallbackHandled) return;
+          }
           playScanTone('error');
           setScanHud({ tone: 'error', title: 'Member Card Not Found', subtitle: errMsg || 'Member Card Not Found At This Club', alerts: [] });
           return;
@@ -1069,6 +1079,136 @@ export default function CommanderPowerHost() {
       }
     };
 
+    const resolveSatelliteVoucherScan = async (parsed) => {
+      const token = parsed.token || parsed.code || parsed.raw;
+      if (!token) return;
+      try {
+        const res = await commanderFetch(
+          `/api/commander/tournaments/satellite-voucher?token=${encodeURIComponent(token)}&venue_id=${encodeURIComponent(venueId)}`
+        );
+        const json = await res.json().catch(() => null);
+        if (!active) return;
+        const d = apiData(json);
+        const ticket = d.ticket;
+        if (!res.ok || !json?.success || !ticket) {
+          playScanTone('error');
+          const errMsg =
+            (typeof json?.error === 'string' && json.error.trim()) ||
+            (json?.error && typeof json.error.message === 'string' && json.error.message.trim()) ||
+            'Satellite Voucher Could Not Be Verified';
+          setScanHud({
+            tone: 'error',
+            title: 'Invalid Satellite Voucher',
+            subtitle: errMsg,
+            alerts: [{ code: 'VOUCHER_INVALID', severity: 'danger', label: 'Invalid Voucher' }],
+          });
+          return;
+        }
+        const isRedeemed = String(ticket.status || '').toLowerCase() === 'redeemed';
+        const valText = Number.isFinite(Number(ticket.buyin_value))
+          ? `$${Number(ticket.buyin_value).toLocaleString()}`
+          : '';
+        const targetHref = ticket.target_tournament_id
+          ? `/commander/td/${encodeURIComponent(ticket.target_tournament_id)}/register?voucher=${encodeURIComponent(token)}`
+          : `/commander/cashier?voucher=${encodeURIComponent(token)}`;
+        playScanTone(isRedeemed ? 'alert' : 'success');
+        setScanHud({
+          tone: isRedeemed ? 'error' : 'success',
+          title: isRedeemed
+            ? `Voucher Already Redeemed (${ticket.voucher_code})`
+            : `Satellite Seat Voucher ${valText}`.trim(),
+          subtitle: [
+            ticket.voucher_code,
+            ticket.player_name,
+            ticket.target_tournament_name ? `Target: ${ticket.target_tournament_name}` : '',
+          ].filter(Boolean).join(' · '),
+          alerts: [
+            {
+              code: isRedeemed ? 'VOUCHER_REDEEMED' : 'VOUCHER_READY',
+              severity: isRedeemed ? 'warn' : 'info',
+              label: isRedeemed ? 'Redeemed' : (d.signature_verified ? 'Signed Voucher Ready' : 'Voucher Ready'),
+            },
+          ],
+          ...(!isRedeemed ? {
+            actionLabel: ticket.target_tournament_id ? 'Redeem At TD Desk' : 'Redeem At Cashier',
+            actionHref: targetHref,
+            secondaryActionLabel: 'Open Cashier',
+            secondaryHref: `/commander/cashier?voucher=${encodeURIComponent(token)}`,
+          } : {}),
+        });
+        recordScanTelemetry({
+          venueId,
+          eventType: 'satellite_voucher_qr_lookup',
+          message: `Satellite Voucher Scanned: ${ticket.voucher_code} (${ticket.status || 'issued'})`,
+          detail: routerRef.current.pathname,
+          metadata: {
+            voucher_code: ticket.voucher_code,
+            status: ticket.status || 'issued',
+            signature_verified: Boolean(d.signature_verified),
+          },
+        });
+      } catch {
+        if (!active) return;
+        playScanTone('error');
+        setScanHud({
+          tone: 'error',
+          title: 'Voucher Lookup Offline',
+          subtitle: 'Could Not Reach Satellite Voucher Service',
+          alerts: [],
+        });
+      }
+    };
+
+    const resolveWorldHubProfileScan = async (parsed) => {
+      const ref = String(parsed.profileRef || parsed.code || '').trim();
+      if (!ref || ref.length < 2) return false;
+      try {
+        const res = await commanderFetch(
+          `/api/commander/members/profiles-search?q=${encodeURIComponent(ref)}&venue_id=${encodeURIComponent(venueId)}&limit=5`
+        );
+        const json = await res.json().catch(() => null);
+        if (!active || !res.ok || !json?.success) return false;
+        const profiles = asArray(apiData(json).profiles);
+        const lower = ref.toLowerCase();
+        const match = profiles.find((p) => (
+          String(p.id || '').toLowerCase() === lower ||
+          String(p.username || '').toLowerCase() === lower
+        )) || profiles[0];
+        if (!match) return false;
+        if (match.linked_member?.id) {
+          playScanTone('success');
+          setScanHud({
+            tone: 'success',
+            title: match.display_full_name || match.full_name || match.display_name || 'Linked Member',
+            subtitle: 'Smarter.Poker Profile Linked - Opening Club Member Record',
+            alerts: [{ code: 'HUB_LINKED', severity: 'info', label: 'World Hub Linked' }],
+          });
+          routerRef.current.push(`/commander/members/${encodeURIComponent(match.linked_member.id)}`);
+          return true;
+        }
+        stashPendingWorldHubProfile(match, staff);
+        playScanTone('success');
+        const pName = match.display_full_name || match.full_name || match.display_name || match.username || 'Smarter.Poker Player';
+        setScanHud({
+          tone: 'success',
+          title: pName,
+          subtitle: 'Smarter.Poker Profile Matched - Opening Club Enrollment',
+          alerts: [{ code: 'HUB_PROFILE_READY', severity: 'info', label: 'Auto-Link Ready' }],
+        });
+        recordScanTelemetry({
+          venueId,
+          eventType: 'world_hub_profile_qr_link',
+          message: `World Hub Profile QR Matched: ${pName}`,
+          detail: routerRef.current.pathname,
+          metadata: { profile_id: match.id },
+        });
+        routerRef.current.push('/commander/members?link_hub_profile=1');
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
     if (typeof window !== 'undefined') {
       window.__commanderPowerHostActive = true;
       try { window.dispatchEvent(new CustomEvent('commander-power-host-ready')); } catch { /* ignore */ }
@@ -1113,6 +1253,24 @@ export default function CommanderPowerHost() {
         }
         if (isReceiptVerifyScan(parsed)) {
           resolveReceiptVerifyScan(parsed);
+          return;
+        }
+        if (isSatelliteVoucherScan(parsed)) {
+          resolveSatelliteVoucherScan(parsed);
+          return;
+        }
+        if (isWorldHubProfileScan(parsed)) {
+          resolveWorldHubProfileScan(parsed).then((handled) => {
+            if (!handled && active) {
+              playScanTone('error');
+              setScanHud({
+                tone: 'error',
+                title: 'Player Profile Not Found',
+                subtitle: 'No Smarter.Poker Account Matched That Profile QR',
+                alerts: [],
+              });
+            }
+          });
           return;
         }
         if (isDriverLicenseScan(parsed)) {
@@ -1177,7 +1335,7 @@ export default function CommanderPowerHost() {
           return;
         }
       }
-      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !isTypingTarget(e.target)) {
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !isTypingTarget(e.target) && !isHardwareWedgeBurstActive()) {
         const searchField = Array.from(
           document.querySelectorAll('input[type="search"], input[placeholder*="Search" i]')
         ).find((el) => {

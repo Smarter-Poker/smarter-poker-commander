@@ -15,7 +15,11 @@ import {
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getVenueId } from '../../../lib/commander/clientAuth';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
-import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../lib/commander/hardwareWedge';
+import {
+  HARDWARE_SCAN_EVENT,
+  isMemberCardScan,
+  isSatelliteVoucherScan,
+} from '../../../lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
 import { SatinButton, SatinChip } from '../shared/Satin';
 
@@ -56,9 +60,57 @@ export default function TdQrActionBar({
     const onHardwareScan = async (event) => {
       if (event?.defaultPrevented) return;
       const parsed = event?.detail;
+      const resolvedVenueId = venueId || getVenueId();
+      if (isSatelliteVoucherScan(parsed)) {
+        const vTok = parsed.token || parsed.code || parsed.raw;
+        if (!vTok || !resolvedVenueId) return;
+        event.preventDefault();
+        setBusy(true);
+        setErrorMsg('');
+        setStatusMsg('');
+        try {
+          const res = await commanderFetch('/api/commander/tournaments/satellite-voucher', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              token: vTok,
+              venue_id: resolvedVenueId,
+              target_tournament_id: String(tournamentId),
+              ...(scannedMember?.user_id ? { player_id: scannedMember.user_id } : {}),
+              ...(scannedMember?.id ? { member_id: scannedMember.id } : {}),
+            }),
+          });
+          const json = await readJson(res);
+          if (!mountedRef.current) return;
+          if (!res.ok || !json?.success) {
+            playScanTone('error');
+            setErrorMsg((typeof json?.error === 'string' && json.error) || json?.error?.message || 'Could Not Redeem Satellite Voucher');
+            return;
+          }
+          const d = apiData(json);
+          const holder = d?.entry?.player_name || d?.ticket?.player_name || 'Player';
+          const vCode = d?.ticket?.voucher_code || 'SAT Voucher';
+          playScanTone('success');
+          setStatusMsg(`Redeemed ${vCode} - Registered ${holder}`);
+          recordScanTelemetry({
+            venueId: resolvedVenueId,
+            eventType: 'satellite_voucher_qr_redeem',
+            message: `TD Desk Voucher Redeemed: ${vCode} (${holder})`,
+            metadata: { tournament_id: tournamentId, voucher_code: vCode },
+          });
+          onRefresh?.();
+        } catch {
+          if (mountedRef.current) {
+            playScanTone('error');
+            setErrorMsg('Network Error Redeeming Satellite Voucher');
+          }
+        } finally {
+          if (mountedRef.current) setBusy(false);
+        }
+        return;
+      }
       if (!isMemberCardScan(parsed)) return;
       const code = parsed.code || parsed.raw;
-      const resolvedVenueId = venueId || getVenueId();
       if (!code || !resolvedVenueId) return;
       event.preventDefault();
       try { scanCtrlRef.current?.abort(); } catch { /* ignore */ }
@@ -132,7 +184,7 @@ export default function TdQrActionBar({
       try { scanCtrlRef.current?.abort(); } catch { /* ignore */ }
       scanCtrlRef.current = null;
     };
-  }, [tournamentId, venueId]);
+  }, [tournamentId, venueId, scannedMember, onRefresh]);
 
   if (!scannedMember && !errorMsg && !busy && !rapidReg) return null;
 

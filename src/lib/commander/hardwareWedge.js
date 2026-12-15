@@ -40,6 +40,8 @@ const STRUCTURED_SCAN_KINDS = new Set([
   'seat_transfer',
   'receipt_verify',
   'satellite_voucher',
+  'bounty_envelope',
+  'world_hub_profile',
   'aamva_id',
   'magstripe',
 ]);
@@ -189,6 +191,128 @@ export function isReceiptVerifyScan(parsed) {
   return Boolean(parsed && parsed.kind === 'receipt_verify' && parsed.token);
 }
 
+const SIGNED_SATELLITE_TOKEN_RE = /^SAT1\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}$/;
+const LEGACY_SATELLITE_CODE_RE = /^SAT-[A-Za-z0-9-]{4,64}$/i;
+
+/**
+ * Extract a signed (`SAT1.<payload>.<sig>`) or tracked (`SAT-XXXXXX`) Satellite Seat Voucher
+ * token from a raw QR string or URL (`?voucher=...` / `?sat_voucher=...`).
+ */
+export function extractSatelliteVoucherToken(raw) {
+  const value = String(raw || '').replace(/[\x00-\x1F\x7F]+/g, '').trim();
+  if (!value) return '';
+  if (SIGNED_SATELLITE_TOKEN_RE.test(value)) return value;
+  if (/^sat1\./i.test(value)) {
+    const fixed = `SAT1.${value.slice(5)}`;
+    if (SIGNED_SATELLITE_TOKEN_RE.test(fixed)) return fixed;
+  }
+  if (LEGACY_SATELLITE_CODE_RE.test(value)) return value.toUpperCase();
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      const u = new URL(value);
+      const q = String(u.searchParams.get('voucher') || u.searchParams.get('sat_voucher') || '').trim();
+      if (q) return extractSatelliteVoucherToken(q);
+    } catch { /* ignore */ }
+  }
+  const qMatch = value.match(/[?&](?:voucher|sat_voucher)=([^&#]+)/i);
+  if (qMatch && qMatch[1]) {
+    let decoded = qMatch[1].trim();
+    try { decoded = decodeURIComponent(decoded).trim(); } catch { /* keep raw */ }
+    if (SIGNED_SATELLITE_TOKEN_RE.test(decoded)) return decoded;
+    if (LEGACY_SATELLITE_CODE_RE.test(decoded)) return decoded.toUpperCase();
+  }
+  return '';
+}
+
+/**
+ * True when a parsed hardware scan represents a Satellite Seat Voucher (`SAT1...` or `SAT-...`).
+ * @param {object} parsed
+ */
+export function isSatelliteVoucherScan(parsed) {
+  if (!parsed) return false;
+  if (parsed.kind === 'satellite_voucher') return true;
+  return Boolean(extractSatelliteVoucherToken(parsed.token || parsed.code || parsed.raw || ''));
+}
+
+const SIGNED_BOUNTY_TOKEN_RE = /^BOUNTY1\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}$/;
+const LEGACY_BOUNTY_CODE_RE = /^BOUNTY-[A-Za-z0-9-]{3,64}$/i;
+
+/**
+ * Extract a signed (`BOUNTY1.<payload>.<sig>`) or physical envelope (`BOUNTY-XXXX`) Mystery Bounty
+ * token from a raw QR string or URL (`?bounty=...`).
+ */
+export function extractBountyEnvelopeToken(raw) {
+  const value = String(raw || '').replace(/[\x00-\x1F\x7F]+/g, '').trim();
+  if (!value) return '';
+  if (SIGNED_BOUNTY_TOKEN_RE.test(value)) return value;
+  if (/^bounty1\./i.test(value)) {
+    const fixed = `BOUNTY1.${value.slice(8)}`;
+    if (SIGNED_BOUNTY_TOKEN_RE.test(fixed)) return fixed;
+  }
+  if (LEGACY_BOUNTY_CODE_RE.test(value)) return value.toUpperCase();
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      const u = new URL(value);
+      const q = String(u.searchParams.get('bounty') || u.searchParams.get('bounty_envelope') || '').trim();
+      if (q) return extractBountyEnvelopeToken(q);
+    } catch { /* ignore */ }
+  }
+  const qMatch = value.match(/[?&](?:bounty|bounty_envelope)=([^&#]+)/i);
+  if (qMatch && qMatch[1]) {
+    let decoded = qMatch[1].trim();
+    try { decoded = decodeURIComponent(decoded).trim(); } catch { /* keep raw */ }
+    if (SIGNED_BOUNTY_TOKEN_RE.test(decoded)) return decoded;
+    if (LEGACY_BOUNTY_CODE_RE.test(decoded)) return decoded.toUpperCase();
+  }
+  return '';
+}
+
+/**
+ * True when a parsed hardware scan represents a Mystery Bounty Envelope QR (`BOUNTY1...` or `BOUNTY-...`).
+ * @param {object} parsed
+ */
+export function isBountyEnvelopeScan(parsed) {
+  if (!parsed) return false;
+  if (parsed.kind === 'bounty_envelope') return true;
+  return Boolean(extractBountyEnvelopeToken(parsed.token || parsed.code || parsed.raw || ''));
+}
+
+const WORLD_HUB_PREFIX_RE = /^(?:SP-HUB|SP-USER|HUB-USER)-([A-Za-z0-9_.-]{2,64})$/i;
+
+/**
+ * Extract a Smarter.Poker World Hub player profile reference (username or UUID) from
+ * `/hub/user/<ref>`, `/hub/profile/<ref>`, `?hub_user=<ref>`, or `SP-HUB-<ref>` / `SP-USER-<ref>`.
+ * Preserves `SP-<venueId>-<hex>` club member cards as `member_card`.
+ */
+export function extractWorldHubProfileRef(raw) {
+  const value = String(raw || '').replace(/[\x00-\x1F\x7F]+/g, '').trim();
+  if (!value) return '';
+  const prefixMatch = value.match(WORLD_HUB_PREFIX_RE);
+  if (prefixMatch && prefixMatch[1]) return prefixMatch[1].trim();
+  const pathMatch = value.match(/\/hub\/(?:user|profile)\/([A-Za-z0-9_.-]{2,64})(?:[/?#]|$)/i);
+  if (pathMatch && pathMatch[1]) {
+    try { return decodeURIComponent(pathMatch[1]).trim(); } catch { return pathMatch[1].trim(); }
+  }
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      const u = new URL(value);
+      const q = String(u.searchParams.get('hub_user') || u.searchParams.get('sp_profile') || '').trim();
+      if (q && /^[A-Za-z0-9_.-]{2,64}$/.test(q)) return q;
+    } catch { /* ignore */ }
+  }
+  const qMatch = value.match(/[?&](?:hub_user|sp_profile)=([A-Za-z0-9_.-]{2,64})(?:[&#]|$)/i);
+  if (qMatch && qMatch[1]) return qMatch[1].trim();
+  return '';
+}
+
+/**
+ * True when a parsed hardware scan represents a Smarter.Poker World Hub Player Profile QR.
+ * @param {object} parsed
+ */
+export function isWorldHubProfileScan(parsed) {
+  return Boolean(parsed && parsed.kind === 'world_hub_profile' && (parsed.profileRef || parsed.code));
+}
+
 /**
  * Normalize minor hardware-wedge quirks (STX/ETX wrappers, stray leading/trailing
  * prefix characters on structured prefixes, and Caps-Lock prefix inversion).
@@ -197,17 +321,21 @@ export function normalizeHardwareToken(raw) {
   let value = String(raw || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/g, '').trim();
   if (!value) return '';
   // Strip stray leading '?' or ']' prefix some scanners inject before structured tokens
-  const strippedNoise = value.replace(/^[?\]~]+(?=(?:https?:\/\/|CMDV2\.|CMD-|STAFF-|DLR-|EMP-|MBR-|SP-|SAT-|BAG-|SEAT-MOVE-|v1\.))/i, '');
+  const strippedNoise = value.replace(/^[?\]~]+(?=(?:https?:\/\/|CMDV2\.|SAT1\.|BOUNTY1\.|CMD-|STAFF-|DLR-|EMP-|MBR-|SP-|HUB-USER-|SAT-|BOUNTY-|BAG-|SEAT-MOVE-|v1\.))/i, '');
   if (strippedNoise !== value) {
     value = strippedNoise.replace(/[?~]+$/, '').trim();
   }
-  // Normalize rotating mobile pass prefix casing ("cmdv2." -> "CMDV2.")
+  // Normalize rotating mobile pass and signed voucher/bounty prefix casing
   if (/^cmdv2\./i.test(value)) {
     value = `CMDV2.${value.slice(6)}`;
+  } else if (/^sat1\./i.test(value)) {
+    value = `SAT1.${value.slice(5)}`;
+  } else if (/^bounty1\./i.test(value)) {
+    value = `BOUNTY1.${value.slice(8)}`;
   }
   // Normalize known structured prefix casing (e.g. "cmd-1996-abc" -> "CMD-1996-abc")
   // while preserving the suffix case so lowercase hex QR codes stay exact.
-  const prefixMatch = value.match(/^(cmd|staff|dlr|emp|mbr|sp|sat|bag)-([A-Za-z0-9-]{2,})$/i);
+  const prefixMatch = value.match(/^(cmd|staff|dlr|emp|mbr|sp|sat|bounty|bag)-([A-Za-z0-9-]{2,})$/i);
   if (prefixMatch) {
     value = `${prefixMatch[1].toUpperCase()}-${prefixMatch[2]}`;
   }
@@ -335,10 +463,46 @@ export function classifyHardwareScan(raw) {
     } catch { /* fall through */ }
   }
 
-  // Club Commander satellite voucher codes
-  if (/^SAT-[A-Z0-9-]{4,}$/i.test(value)) {
-    const up = value.toUpperCase();
-    return { kind: 'satellite_voucher', raw: up, code: up, lookupQuery: up };
+  // Signed or tracked Club Commander satellite seat voucher codes (`SAT1.<payload>.<sig>` or `SAT-XXXXXX`)
+  const satToken = extractSatelliteVoucherToken(value);
+  if (satToken) {
+    const signed = satToken.startsWith('SAT1.');
+    const code = signed ? satToken : satToken.toUpperCase();
+    return {
+      kind: 'satellite_voucher',
+      raw: signed ? value : code,
+      token: code,
+      code,
+      signed,
+      lookupQuery: code,
+    };
+  }
+
+  // Signed or tracked Mystery Bounty envelope QR codes (`BOUNTY1.<payload>.<sig>` or `BOUNTY-XXXX`)
+  const bountyToken = extractBountyEnvelopeToken(value);
+  if (bountyToken) {
+    const signed = bountyToken.startsWith('BOUNTY1.');
+    const code = signed ? bountyToken : bountyToken.toUpperCase();
+    return {
+      kind: 'bounty_envelope',
+      raw: signed ? value : code,
+      token: code,
+      code,
+      signed,
+      lookupQuery: code,
+    };
+  }
+
+  // Smarter.Poker World Hub player profile QR (`/hub/user/<ref>`, `?hub_user=<ref>`, `SP-HUB-<ref>`, `SP-USER-<ref>`)
+  const hubProfileRef = extractWorldHubProfileRef(value);
+  if (hubProfileRef) {
+    return {
+      kind: 'world_hub_profile',
+      raw: value,
+      profileRef: hubProfileRef,
+      code: hubProfileRef,
+      lookupQuery: hubProfileRef,
+    };
   }
 
   // Must-Move / Table-Break Seat Transfer QR tickets
@@ -710,23 +874,14 @@ export function isDirectHardwareScannerSupported() {
   return typeof navigator !== 'undefined' && Boolean(navigator.serial && typeof navigator.serial.requestPort === 'function');
 }
 
-/**
- * Optional Direct Serial Companion Mode (Chromium/Electron):
- * Reads newline-delimited barcode/QR payloads from a paired serial scanner port
- * and dispatches HARDWARE_SCAN_EVENT completely decoupled from keyboard focus,
- * even while staff are actively typing inside an input field.
- *
- * Returns an async disconnect() handle.
- */
-export async function connectDirectSerialScanner({ onScan, onStatus, onError, baudRate = 9600 } = {}) {
-  if (!isDirectHardwareScannerSupported()) {
-    throw new Error('Direct Serial Mode Requires Desktop Chrome, Edge, Or Commander Desktop App');
-  }
-  const port = await navigator.serial.requestPort();
+async function openSerialScannerPort(port, { onScan, onStatus, onError, baudRate = 9600 } = {}) {
   await port.open({ baudRate });
   let closed = false;
   let reader = null;
   let buffer = '';
+  if (typeof window !== 'undefined') {
+    try { window.localStorage?.setItem(DIRECT_SCANNER_PREF_KEY, 'true'); } catch { /* ignore */ }
+  }
   if (typeof onStatus === 'function') onStatus('connected');
 
   const emitLine = (rawLine) => {
@@ -770,13 +925,65 @@ export async function connectDirectSerialScanner({ onScan, onStatus, onError, ba
 
   pump();
 
-  return async () => {
+  return async ({ rememberDisabled = false } = {}) => {
     closed = true;
+    if (rememberDisabled && typeof window !== 'undefined') {
+      try { window.localStorage?.setItem(DIRECT_SCANNER_PREF_KEY, 'false'); } catch { /* ignore */ }
+    }
     try { await reader?.cancel(); } catch { /* ignore */ }
     try { reader?.releaseLock?.(); } catch { /* ignore */ }
     try { await port.close(); } catch { /* ignore */ }
     if (typeof onStatus === 'function') onStatus('disconnected');
   };
+}
+
+/**
+ * Optional Direct Serial Companion Mode (Chromium/Electron):
+ * Reads newline-delimited barcode/QR payloads from a paired serial scanner port
+ * and dispatches HARDWARE_SCAN_EVENT completely decoupled from keyboard focus,
+ * even while staff are actively typing inside an input field.
+ *
+ * Returns an async disconnect() handle.
+ */
+export async function connectDirectSerialScanner({ onScan, onStatus, onError, baudRate = 9600 } = {}) {
+  if (!isDirectHardwareScannerSupported()) {
+    throw new Error('Direct Serial Mode Requires Desktop Chrome, Edge, Or Commander Desktop App');
+  }
+  const port = await navigator.serial.requestPort();
+  return openSerialScannerPort(port, { onScan, onStatus, onError, baudRate });
+}
+
+/**
+ * Silently auto-reconnects a previously granted Web Serial scanner port via
+ * `navigator.serial.getPorts()` on shift load without requiring a user picker prompt.
+ * Returns an async disconnect() handle when a granted port is opened, or `null` otherwise.
+ */
+export async function autoReconnectDirectSerialScanner({
+  onScan,
+  onStatus,
+  onError,
+  baudRate = 9600,
+  force = false,
+} = {}) {
+  if (typeof navigator === 'undefined' || !navigator.serial || typeof navigator.serial.getPorts !== 'function') {
+    return null;
+  }
+  if (!force && typeof window !== 'undefined') {
+    try {
+      const pref = window.localStorage?.getItem(DIRECT_SCANNER_PREF_KEY);
+      if (pref === 'false') return null;
+    } catch { /* ignore */ }
+  }
+  try {
+    const ports = await navigator.serial.getPorts();
+    if (!Array.isArray(ports) || ports.length === 0) return null;
+    const candidate = ports.find((p) => p && !p.readable) || ports[0];
+    if (!candidate || candidate.readable) return null;
+    return await openSerialScannerPort(candidate, { onScan, onStatus, onError, baudRate });
+  } catch (err) {
+    if (typeof onError === 'function') onError(err);
+    return null;
+  }
 }
 
 export default {
@@ -797,6 +1004,12 @@ export default {
   isDriverLicenseScan,
   extractReceiptVerifyToken,
   isReceiptVerifyScan,
+  extractSatelliteVoucherToken,
+  isSatelliteVoucherScan,
+  extractBountyEnvelopeToken,
+  isBountyEnvelopeScan,
+  extractWorldHubProfileRef,
+  isWorldHubProfileScan,
   isHardwareWedgeBurstActive,
   resetHardwareWedgeBurstStateForTests,
   normalizeHardwareToken,
@@ -807,4 +1020,5 @@ export default {
   attachWindowHardwareWedge,
   isDirectHardwareScannerSupported,
   connectDirectSerialScanner,
+  autoReconnectDirectSerialScanner,
 };

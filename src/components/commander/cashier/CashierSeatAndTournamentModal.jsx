@@ -15,12 +15,17 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import {
   X, QrCode, Loader2, Armchair, Trophy, CheckCircle2, AlertTriangle, ExternalLink,
-  Printer, ShieldAlert, RefreshCw, PlusCircle,
+  Printer, ShieldAlert, RefreshCw, PlusCircle, Ticket,
 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 import { getMemberCardQrPayload } from '../../../lib/commander/memberCardQr';
-import { classifyHardwareScan } from '../../../lib/commander/hardwareWedge';
+import {
+  HARDWARE_SCAN_EVENT,
+  classifyHardwareScan,
+  extractSatelliteVoucherToken,
+  isSatelliteVoucherScan,
+} from '../../../lib/commander/hardwareWedge';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 import { resolveConfiguredReceiptCopies } from '../../../lib/commander/receiptCopyPolicy';
@@ -51,6 +56,8 @@ export default function CashierSeatAndTournamentModal({
   venueId,
   businessDate = '',
   selectedPlayer = null,
+  initialVoucherToken = '',
+  onClearVoucher,
   onSelectPlayer,
   onClearPlayer,
   onMirrorDisplay,
@@ -93,6 +100,10 @@ export default function CashierSeatAndTournamentModal({
 
   // Title 31 cumulative player status for the scanned member
   const [title31Row, setTitle31Row] = useState(null);
+  const [voucherToken, setVoucherToken] = useState(initialVoucherToken || '');
+  const [voucherInfo, setVoucherInfo] = useState(null);
+  const [voucherLoading, setVoucherLoading] = useState(false);
+  const [voucherTargetId, setVoucherTargetId] = useState('');
 
   const qrPayload = getMemberCardQrPayload(selectedPlayer);
   const playerDisplayName = selectedPlayer
@@ -286,9 +297,139 @@ export default function CashierSeatAndTournamentModal({
     };
   }, [mode, selectedPlayer, tournaments, playerDisplayName]);
 
+  const lookupSatelliteVoucher = useCallback(async (rawTok) => {
+    const cleanTok = extractSatelliteVoucherToken(rawTok);
+    if (!cleanTok || !venueId) return false;
+    setVoucherLoading(true);
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      const res = await commanderFetch(
+        `/api/commander/tournaments/satellite-voucher?token=${encodeURIComponent(cleanTok)}&venue_id=${encodeURIComponent(venueId)}`
+      );
+      const json = await readJson(res);
+      const d = apiData(json);
+      if (!res.ok || !json?.success || !d.ticket) {
+        playScanTone('error');
+        setVoucherInfo(null);
+        setErrorMsg(extractErrorMessage(json, 'Satellite Voucher Not Recognized'));
+        return true;
+      }
+      setVoucherToken(cleanTok);
+      setVoucherInfo({
+        ticket: d.ticket,
+        signatureVerified: Boolean(d.signature_verified),
+        eligibleTournaments: asArray(d.eligible_tournaments),
+      });
+      const defaultTarget = d.ticket.target_tournament_id
+        || asArray(d.eligible_tournaments)[0]?.id
+        || '';
+      setVoucherTargetId(defaultTarget ? String(defaultTarget) : '');
+      playScanTone(String(d.ticket.status || '').toLowerCase() === 'redeemed' ? 'alert' : 'success');
+      return true;
+    } catch {
+      playScanTone('error');
+      setErrorMsg('Network Error Looking Up Satellite Voucher');
+      return true;
+    } finally {
+      setVoucherLoading(false);
+    }
+  }, [venueId]);
+
+  useEffect(() => {
+    if (initialVoucherToken) {
+      lookupSatelliteVoucher(initialVoucherToken);
+    }
+  }, [initialVoucherToken, lookupSatelliteVoucher]);
+
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const onHardwareScan = (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isSatelliteVoucherScan(parsed)) return;
+      const tok = parsed.token || parsed.code || parsed.raw;
+      if (!tok) return;
+      event.preventDefault();
+      if (mode !== 'register_tournament' && typeof onChangeMode === 'function') {
+        onChangeMode('register_tournament');
+      }
+      lookupSatelliteVoucher(tok);
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [venueId, mode, onChangeMode, lookupSatelliteVoucher]);
+
+  const handleRedeemSatelliteVoucher = async () => {
+    if (!voucherInfo?.ticket || !voucherToken || submitting) return;
+    const targetId = voucherTargetId || voucherInfo.ticket.target_tournament_id || tournaments[0]?.id || '';
+    if (!targetId) {
+      setErrorMsg('Select A Target Tournament To Redeem Voucher');
+      return;
+    }
+    setSubmitting(true);
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      const res = await commanderFetch('/api/commander/tournaments/satellite-voucher', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token: voucherToken,
+          venue_id: venueId,
+          target_tournament_id: targetId,
+          ...(selectedPlayer?.user_id ? { player_id: selectedPlayer.user_id } : {}),
+          ...(selectedPlayer?.id ? { member_id: selectedPlayer.id } : {}),
+          player_name: playerDisplayName || voucherInfo.ticket.player_name,
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        playScanTone('error');
+        setErrorMsg(extractErrorMessage(json, 'Could Not Redeem Satellite Voucher'));
+        return;
+      }
+      const d = apiData(json);
+      const tName = d.target_tournament?.name || voucherInfo.ticket.target_tournament_name || 'Tournament';
+      const holder = d.entry?.player_name || playerDisplayName || voucherInfo.ticket.player_name || 'Player';
+      const text = `Redeemed ${voucherInfo.ticket.voucher_code} - Registered ${holder} In ${tName}`;
+      playScanTone('success');
+      recordScanTelemetry({
+        venueId,
+        eventType: 'satellite_voucher_qr_redeem',
+        message: text,
+        memberId: selectedPlayer?.id || null,
+        metadata: { voucher_code: voucherInfo.ticket.voucher_code, target_tournament_id: targetId },
+      });
+      onMirrorDisplay?.({
+        title: 'Satellite Seat Voucher Redeemed',
+        playerName: holder,
+        total: Number(voucherInfo.ticket.buyin_value) || undefined,
+        items: [{ label: `${tName} (${voucherInfo.ticket.voucher_code})`, amount: Number(voucherInfo.ticket.buyin_value) || undefined }],
+        status: 'completed',
+      });
+      setVoucherInfo((prev) => prev ? { ...prev, ticket: { ...prev.ticket, status: 'redeemed' } } : null);
+      onClearVoucher?.();
+      setSuccessMsg(text);
+      onNotify?.({ type: 'success', text });
+      broadcastChange('tournaments');
+      broadcastChange('tables');
+    } catch {
+      playScanTone('error');
+      setErrorMsg('Network Error Redeeming Satellite Voucher');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const lookupByCode = useCallback(async (rawCode) => {
     const trimmed = String(rawCode || '').trim();
     if (!trimmed || !venueId || scanningCode) return;
+    if (extractSatelliteVoucherToken(trimmed)) {
+      await lookupSatelliteVoucher(trimmed);
+      setScanInput('');
+      return;
+    }
     setScanningCode(true);
     setErrorMsg('');
     try {
@@ -342,6 +483,14 @@ export default function CashierSeatAndTournamentModal({
     }
     if (trimmed === lastAutoScanRef.current) return undefined;
     const parsed = classifyHardwareScan(trimmed);
+    if (parsed.kind === 'satellite_voucher' && parsed.code) {
+      const t = setTimeout(() => {
+        lastAutoScanRef.current = trimmed;
+        lookupSatelliteVoucher(parsed.code);
+        setScanInput('');
+      }, 260);
+      return () => clearTimeout(t);
+    }
     if (parsed.kind !== 'member_card' || !parsed.code) return undefined;
     const t = setTimeout(() => {
       lastAutoScanRef.current = trimmed;
@@ -839,6 +988,83 @@ export default function CashierSeatAndTournamentModal({
         <div role="alert" className="mb-3 p-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/50 text-xs font-semibold text-[#EF4444] flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {(voucherLoading || voucherInfo?.ticket) && (
+        <div
+          data-testid="cashier-satellite-voucher-banner"
+          className="mb-4 p-3.5 rounded-xl bg-[#132A42] border border-[#1054AE] space-y-2.5 text-xs"
+        >
+          {voucherLoading ? (
+            <div className="flex items-center gap-2 text-[#BDD0E2]">
+              <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" />
+              <span>Verifying Satellite Seat Voucher...</span>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-bold text-sm text-[#F2F7FF] flex items-center gap-1.5">
+                    <Ticket className="w-4 h-4 shrink-0 text-[#F2F7FF]" />
+                    <span>{voucherInfo.ticket.voucher_code}</span>
+                    {voucherInfo.signatureVerified && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] bg-[#0C55C0] text-white">
+                        Signed QR
+                      </span>
+                    )}
+                  </p>
+                  <p className="text-[#BDD0E2] mt-0.5">
+                    Holder: <strong className="text-[#F2F7FF]">{voucherInfo.ticket.player_name || 'Unassigned'}</strong>
+                    {' · '}Seat Value: <strong className="text-[#F2F7FF]">${Number(voucherInfo.ticket.buyin_value || 0).toLocaleString()}</strong>
+                    {' · '}Status: <strong className="text-[#F2F7FF] uppercase">{voucherInfo.ticket.status || 'issued'}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVoucherInfo(null);
+                    setVoucherToken('');
+                    onClearVoucher?.();
+                  }}
+                  aria-label="Clear Satellite Voucher"
+                  className="p-1 rounded-lg text-[#BDD0E2] hover:bg-[#0A1829]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {String(voucherInfo.ticket.status || '').toLowerCase() !== 'redeemed' && (
+                <div className="space-y-2 pt-1">
+                  {tournaments.length > 1 && !voucherInfo.ticket.target_tournament_id && (
+                    <select
+                      aria-label="Target Tournament For Satellite Voucher"
+                      value={voucherTargetId}
+                      onChange={(e) => setVoucherTargetId(e.target.value)}
+                      className="w-full bg-[#040D18] border border-[#445E77] rounded-lg px-2.5 py-1.5 text-xs text-[#F2F7FF]"
+                    >
+                      <option value="">Select Target Tournament...</option>
+                      {tournaments.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name} (${Number(t.buyin_amount || 0).toLocaleString()})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <SatinButton
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    disabled={submitting}
+                    onClick={handleRedeemSatelliteVoucher}
+                    data-testid="cashier-redeem-satellite-voucher-btn"
+                    className="w-full justify-center"
+                  >
+                    {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Redeem Satellite Voucher & Register'}
+                  </SatinButton>
+                </div>
+              )}
+            </>
+          )}
         </div>
       )}
 
