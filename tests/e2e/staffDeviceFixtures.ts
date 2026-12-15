@@ -268,6 +268,46 @@ export async function settle(page: Page) {
 }
 
 /**
+ * The approved landing console deliberately replaces the legacy scene masthead.
+ * Verify the real independent header and the six framed room artworks instead,
+ * not a placeholder or a generic "page rendered" marker.
+ */
+export async function expectCobaltLanding(page: Page) {
+  const header = page.locator('[data-commander-header="landing"]');
+  await expect(header).toHaveCount(1);
+  await expect(header).toBeVisible();
+  await expect(header.getByRole('link', { name: 'Club Commander Dashboard' })).toBeVisible();
+  await expect(header.getByRole('button', { name: 'Open Menu', exact: true })).toBeVisible();
+  await expect(page.locator('.cmd-sd-header')).toHaveCount(0);
+  await expect(page.locator('[data-cobalt-page-header] h1')).toBeVisible();
+  await expect(page.locator('[data-dashboard-help] [data-page-help]')).toBeVisible();
+  const cards = page.locator('[data-room-card]');
+  await expect(cards).toHaveCount(6);
+  for (const id of ['waitlist', 'tournaments', 'floor', 'staff', 'displays', 'reports']) {
+    const card = cards.and(page.locator(`[data-room-card="${id}"]`));
+    await card.scrollIntoViewIfNeeded();
+    const art = card.locator('img').first();
+    await expect.poll(() => art.evaluate((image: HTMLImageElement) => {
+      const r = image.getBoundingClientRect();
+      const c = image.closest('[data-room-card]')!.getBoundingClientRect();
+      return image.complete && image.naturalWidth > 0 && r.width > 8 && r.height > 8
+        && r.left >= c.left - 1 && r.right <= c.right + 1
+        && r.top >= c.top - 1 && r.bottom <= c.bottom + 1
+        && c.left >= -1 && c.right <= document.documentElement.clientWidth + 1
+        && getComputedStyle(image).objectFit === 'contain';
+    }), { message: `${id}: loaded artwork fits its Cobalt frame and viewport` }).toBe(true);
+    await expect(card.getByRole('button', { name: /^All .* Tools$/ })).toBeVisible();
+  }
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect.poll(() => header.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height >= 44 && r.left >= -1
+      && r.right <= document.documentElement.clientWidth + 1
+      && el.scrollWidth <= el.clientWidth + 1;
+  }), { message: 'independent Commander header fits the viewport' }).toBe(true);
+}
+
+/**
  * Unlocks Commander's PIN gates (`.cmd-pin-gate-overlay` and server-side
  * `main[data-admin-pin-gate]`) in synthetic local mode and asserts that
  * neither gate remains visible before the caller inspects the real page.

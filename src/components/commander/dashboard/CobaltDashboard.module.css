@@ -75,3 +75,9 @@
 @media(min-width:1100px) {
  .dashboard .cardTitle::before { content: ''; display: block; width: clamp(22px,2.4vw,38px); height: clamp(23px,2.2vw,38px); margin-right: 8px; background: var(--room-icon) center/contain no-repeat; flex: none; }
 }
+
+/* Light Mode keeps the approved illustrated cards but uses the existing
+   accessible light workspace palette for unframed headings and search. */
+:global(html[data-sd-theme="light"]) .dashboard { background: var(--sd-surface-base, #e4ecf5); color: var(--sd-text, #0b1c2e); }
+:global(html[data-sd-theme="light"]) .venueHeading,
+:global(html[data-sd-theme="light"]) .sectionHeading { color: var(--sd-text, #0b1c2e); text-shadow: none; }

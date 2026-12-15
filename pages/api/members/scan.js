@@ -231,6 +231,49 @@ export default async function handler(req, res) {
       digitalPassUrl = null;
     }
 
+    // Non-fatal rolling 24h Title 31 / MTL pre-transaction early warning for Cage scans
+    let title31Rolling24h = null;
+    try {
+      const fullName = [member.first_name, member.last_name].filter(Boolean).join(' ').trim();
+      if (fullName) {
+        const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+        const { data: txRows, error: txErr } = await getSupabase()
+          .from('commander_cash_transactions')
+          .select('type, amount, voided_at, player_name')
+          .eq('venue_id', effectiveVenueId)
+          .ilike('player_name', fullName)
+          .is('voided_at', null)
+          .gte('created_at', since24h)
+          .limit(100);
+        if (txErr) {
+          console.warn('[members/scan] title31 24h lookup warning:', txErr.message || txErr);
+        } else if (Array.isArray(txRows) && txRows.length > 0) {
+          let totalIn = 0;
+          let totalOut = 0;
+          for (const tx of txRows) {
+            const amt = Math.abs(Number(tx?.amount || 0));
+            if (!Number.isFinite(amt) || amt <= 0) continue;
+            const t = String(tx?.type || '').toLowerCase();
+            if (t.includes('cash_out') || t.includes('cashout') || t.includes('payout')) {
+              totalOut += amt;
+            } else {
+              totalIn += amt;
+            }
+          }
+          const maxSide = Math.max(totalIn, totalOut);
+          if (maxSide >= 2000) {
+            title31Rolling24h = {
+              total_in: Math.round(totalIn * 100) / 100,
+              total_out: Math.round(totalOut * 100) / 100,
+              max_side: Math.round(maxSide * 100) / 100,
+              approaching_mtl: maxSide >= 2000,
+              approaching_ctr: maxSide >= 8500,
+            };
+          }
+        }
+      }
+    } catch { /* non-fatal */ }
+
     const scannedPayload = memberRowFor(_authResult, record_visit !== false
       ? { ...visitedMember, comp_balance: latestCompBalance }
       : member);
@@ -247,6 +290,9 @@ export default async function handler(req, res) {
       }
       if (anomalyWarning) {
         scannedPayload.anomaly_warning = anomalyWarning;
+      }
+      if (title31Rolling24h) {
+        scannedPayload.title31_rolling_24h = title31Rolling24h;
       }
     }
 

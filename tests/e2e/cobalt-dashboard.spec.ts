@@ -438,6 +438,30 @@ for (const viewport of [
       const hero = dialog.locator('[data-cobalt-tools-hero]');
       await expect.poll(() => hero.locator('img').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
       const close = dialog.getByRole('button', { name: 'Close Tools', exact: true });
+      if (card.id !== 'reports') {
+        const categoryArt = hero.locator('[data-cobalt-category-title-art]');
+        await expect(categoryArt).toBeVisible();
+        await expect(categoryArt).toHaveCSS('background-image', new RegExp(`/cobalt-edge/${card.id}-approved-icon\\.webp`));
+        const presentation = await dialog.evaluate(async element => {
+          const titleArt = element.querySelector<HTMLElement>('[data-cobalt-category-title-art]')!;
+          const url = getComputedStyle(titleArt).backgroundImage.match(/url\(["']?(.*?)["']?\)/)![1];
+          const image = new Image();
+          image.src = url;
+          await image.decode();
+          const hero = element.querySelector('[data-cobalt-tools-hero]')!.getBoundingClientRect();
+          const scene = element.querySelector('[data-cobalt-tools-hero] img')!.getBoundingClientRect();
+          const action = element.querySelector('[data-cobalt-tool-action]')!.getBoundingClientRect();
+          const copy = element.querySelector('[data-cobalt-tool-action]')!.parentElement!.getBoundingClientRect();
+          return { iconLoaded: image.naturalWidth > 0, sceneRatio: scene.width / hero.width,
+            actionRatio: action.width / copy.width, centerError: Math.abs((action.left + action.right - copy.left - copy.right) / 2) };
+        });
+        expect(presentation.iconLoaded).toBe(true);
+        expect(presentation.centerError, 'Open Tool action is centered in its copy column').toBeLessThanOrEqual(1);
+        if (viewport.width >= 880) {
+          expect(presentation.sceneRatio, 'desktop artwork spans the approved wide hero').toBeGreaterThanOrEqual(.95);
+          expect(presentation.actionRatio, 'desktop Open Tool action is compact rather than full-width').toBeLessThan(1);
+        }
+      }
       if (card.id === 'displays') {
         const covered = await hero.evaluate(element => {
           const labels = [...element.querySelectorAll(':scope > span, button, h2')].map(item => item.getBoundingClientRect());
@@ -579,7 +603,9 @@ test('closing an opened tools menu leaves one Back step to the previous visit', 
     await expect(menu).toHaveCount(0);
     await expect(page).toHaveURL(dashboardUrl);
   }
-  await page.getByRole('button', { name: 'Go Back', exact: true }).first().click();
+  // The approved landing header has World Hub, not a redundant local Back
+  // control. Browser Back must still leave exactly one previous visit.
+  await page.goBack();
   await expect(page).toHaveURL(/dashboard\?visit=previous$/);
 });
 

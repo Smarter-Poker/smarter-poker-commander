@@ -6,6 +6,7 @@ import FloorAttention from '../floor/FloorAttention';
 import styles from './DashboardToolsDialog.module.css';
 
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
+const approvedHeroCategories = new Set(['tournaments', 'floor', 'staff']);
 
 const toolDescriptions = {
   "waitlist-desk": "Live Waiting List, Check-Ins And Player Status.",
@@ -72,6 +73,7 @@ const toolDescriptions = {
 
 export default function DashboardToolsDialog({ card, staff, tier, onClose, onSelect, isLocked, badges }) {
   const dialogRef = useRef(null);
+  const heroImage = approvedHeroCategories.has(card.id) ? `${card.image}-approved` : card.image;
   const containTab = (event) => {
     if (event.key !== 'Tab') return;
     const controls = [...dialogRef.current.querySelectorAll('button:not([disabled]), a[href], summary')].filter(control => control.getClientRects().length);
@@ -104,13 +106,13 @@ export default function DashboardToolsDialog({ card, staff, tier, onClose, onSel
           {card.id === 'reports' ? <picture className={styles.artwork}>
             <img src={`${ASSET_PREFIX}/images/commander/cobalt-dashboard-tools/reports-hero.webp`} alt="" width="1394" height="194" decoding="async" draggable={false} />
           </picture> : card.id === 'displays' ? <DisplayWallArtwork assetPrefix={ASSET_PREFIX} className={styles.displayWall} /> : <picture className={styles.artwork}>
-            <source srcSet={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-480.webp 480w, ${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-960.webp 960w`} sizes="(min-width: 1008px) 980px, calc(100vw - 28px)" />
-            <img src={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-960.webp`} alt="" width="960" height="400" decoding="async" draggable={false} />
+            <source srcSet={`${ASSET_PREFIX}/images/commander/cobalt-edge/${heroImage}-480.webp 480w, ${ASSET_PREFIX}/images/commander/cobalt-edge/${heroImage}-960.webp 960w`} sizes="(min-width: 1008px) 980px, calc(100vw - 28px)" />
+            <img src={`${ASSET_PREFIX}/images/commander/cobalt-edge/${heroImage}-960.webp`} alt="" width="960" height="400" decoding="async" draggable={false} />
           </picture>}
           <span className={styles.categoryPill}>Room Tools</span>
           <button type="button" onClick={onClose} className={styles.close} aria-label="Close Tools" autoFocus><X size={22} aria-hidden="true" /></button>
           <div className={styles.heroCopy}>
-            <h2 id="dashboard-tools-title">{card.id === 'reports' && <span className={styles.reportTitleArt} aria-hidden="true" style={{ backgroundImage: `url("${ASSET_PREFIX}/images/commander/cobalt-dashboard-tools/reports-title.webp")` }} />}{card.title}</h2>
+            <h2 id="dashboard-tools-title">{card.id === 'reports' && <span className={styles.reportTitleArt} aria-hidden="true" style={{ backgroundImage: `url("${ASSET_PREFIX}/images/commander/cobalt-dashboard-tools/reports-title.webp")` }} />}{card.id !== 'reports' && <span className={styles.categoryTitleArt} data-cobalt-category-title-art="" aria-hidden="true" style={{ backgroundImage: `url("${ASSET_PREFIX}/images/commander/cobalt-edge/${card.id}-approved-icon.webp")` }} />}{card.title}</h2>
             <p id="dashboard-tools-description">{card.subtitle}</p>
           </div>
         </header>
@@ -129,7 +131,7 @@ export default function DashboardToolsDialog({ card, staff, tier, onClose, onSel
                   <span className={styles.illustration}><PokerToolArtwork feature={feature} popup className={styles.toolArtwork} /></span>
                   <span className={styles.toolCopy}><span className={styles.toolLabel} data-cobalt-tool-title="">{feature.label}</span>
                   <span className={styles.toolDescription}>{toolDescriptions[feature.art]}</span>
-                  <span className={styles.toolMeta}>
+                  <span className={styles.toolMeta} data-cobalt-tool-action="">
                     {locked ? <span className={styles.lock}><Lock size={12} aria-hidden="true" />Upgrade Required</span> : <><span className={styles.openLabel}>Open Tool</span>{count > 0 && <span className={styles.badge} aria-label={`${count} Active`}>{count > 99 ? '99+' : count}<span aria-hidden="true"> Active</span></span>}</>}
                     <span className={styles.arrow} aria-hidden="true"><ArrowRight size={16} /></span>
                   </span></span>
