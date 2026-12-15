@@ -117,7 +117,7 @@ test('1. Cashier SAT- satellite voucher scan opens voucher panel and atomically 
   });
 
   await page.goto('/commander/cashier');
-  await expect(page.getByTestId('cashier-station-scan-mode')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole('heading', { name: /Cashier/i, level: 1 })).toBeVisible({ timeout: 15000 });
 
   await sendHardwareBurst(page, 'SAT-1996-MAIN01');
 
