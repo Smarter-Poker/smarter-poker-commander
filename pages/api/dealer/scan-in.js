@@ -28,6 +28,7 @@ import {
   isDealerEligibleRole,
   matchActiveDealerRow,
 } from '../../../src/lib/commander/staffQrResolver';
+import { escapeIlikeExact } from '../../../src/lib/commander/memberQrLookup';
 import {
   resolveTableTabletCaller,
   denyWrongDeviceTable,
@@ -69,16 +70,17 @@ export default async function handler(req, res) {
       if (!caller.ok) return;
 
       const body = req.body && typeof req.body === 'object' ? req.body : {};
-      const { qr_code, table_number, venue_id, confirm_replace, guard_recent_swap, scan_source: rawScanSource } = body;
+      const { qr_code, table_number, venue_id, confirm_replace, guard_recent_swap, dry_run, scan_source: rawScanSource } = body;
+      const isDryRun = dry_run === true;
       const VALID_SCAN_SOURCES = new Set(['camera_native', 'camera_zxing', 'hardware_wedge', 'nfc', 'manual_code', 'offline_replay']);
       const scanSource = VALID_SCAN_SOURCES.has(String(rawScanSource || '').trim().toLowerCase())
           ? String(rawScanSource).trim().toLowerCase()
           : null;
 
-      if (!qr_code || typeof qr_code !== 'string' || !table_number) {
+      if (!qr_code || typeof qr_code !== 'string' || (!isDryRun && !table_number)) {
           return res.status(400).json({
               success: false,
-              error: 'QR Code And Table Number Are Required'
+              error: isDryRun ? 'QR Code Is Required' : 'QR Code And Table Number Are Required'
           });
       }
 
@@ -88,29 +90,37 @@ export default async function handler(req, res) {
           : caller.venueId;
       if (denyCrossVenue(res, { venue_id: caller.venueId }, { venue_id: resolvedVenueId }, 'Dealer Scan-In')) return;
 
-      const tableNum = parseInt(table_number, 10);
-      if (!Number.isInteger(tableNum) || tableNum < 1) {
-          return res.status(400).json({ success: false, error: 'Table Number Must Be A Positive Integer' });
+      let tableNum = null;
+      if (!isDryRun) {
+          tableNum = parseInt(table_number, 10);
+          if (!Number.isInteger(tableNum) || tableNum < 1) {
+              return res.status(400).json({ success: false, error: 'Table Number Must Be A Positive Integer' });
+          }
+          if (denyWrongDeviceTable(res, caller, tableNum)) return;
       }
-      if (denyWrongDeviceTable(res, caller, tableNum)) return;
 
       try {
-          // Verify table exists at this venue
-          const { data: tableRow, error: tableErr } = await getSupabase()
-              .from('commander_tables')
-              .select('id, venue_id')
-              .eq('venue_id', resolvedVenueId)
-              .eq('table_number', tableNum)
-              .maybeSingle();
-          if (tableErr) throw tableErr;
-          if (!tableRow) {
-              return res.status(404).json({ success: false, error: 'Table Not Found At This Venue' });
+          // Verify table exists at this venue (skipped on read-only desk dry_run badge check)
+          let tableRow = null;
+          if (!isDryRun) {
+              const { data: foundTable, error: tableErr } = await getSupabase()
+                  .from('commander_tables')
+                  .select('id, venue_id')
+                  .eq('venue_id', resolvedVenueId)
+                  .eq('table_number', tableNum)
+                  .maybeSingle();
+              if (tableErr) throw tableErr;
+              if (!foundTable) {
+                  return res.status(404).json({ success: false, error: 'Table Not Found At This Venue' });
+              }
+              tableRow = foundTable;
           }
 
           // Support signed, time-boxed Guest / Tournament Series Dealer Passes
           let staffBadge = null;
           let member = null;
           let guestPass = null;
+          let staffMatchSource = null;
           if (isGuestDealerPassToken(qr_code)) {
               const verifiedGuest = verifyGuestDealerPass(qr_code, resolvedVenueId);
               if (!verifiedGuest.ok) {
@@ -144,7 +154,7 @@ export default async function handler(req, res) {
                       const { data: otherVenueStaff, error: otherVenueErr } = await getSupabase()
                           .from('commander_staff')
                           .select('venue_id, poker_venues ( name )')
-                          .ilike('qr_code', rawTrim)
+                          .ilike('qr_code', escapeIlikeExact(rawTrim))
                           .neq('venue_id', resolvedVenueId)
                           .limit(1)
                           .maybeSingle();
@@ -168,6 +178,7 @@ export default async function handler(req, res) {
 
               staffBadge = resolved.staff;
               member = resolved.member;
+              staffMatchSource = resolved.matchSource || null;
           }
 
           if (staffBadge) {
@@ -239,6 +250,22 @@ export default async function handler(req, res) {
           if (matchedDealer?.id) {
               dealerId = matchedDealer.id;
           } else if (guestPass) {
+              if (isDryRun) {
+                  return res.status(200).json({
+                      success: true,
+                      data: {
+                          dry_run: true,
+                          verified: true,
+                          dealer: {
+                              id: null,
+                              name: dealerName,
+                              role: 'dealer',
+                              is_guest_pass: true,
+                              match_source: 'guest_pass',
+                          },
+                      },
+                  });
+              }
               const { data: createdGuestDealer, error: guestDealerErr } = await getSupabase()
                   .from('commander_dealers')
                   .insert({
@@ -264,7 +291,7 @@ export default async function handler(req, res) {
               return res.status(422).json({
                   success: false,
                   code: 'DEALER_RECORD_NOT_FOUND',
-                  error: 'Dealer Record Not Found In Active Roster — Add This Employee In Dealers First.',
+                  error: 'Dealer Record Not Found In Active Roster - Add This Employee In Dealers First.',
               });
           }
 
@@ -272,37 +299,28 @@ export default async function handler(req, res) {
               return res.status(500).json({ success: false, error: 'Could Not Resolve Dealer Record' });
           }
 
-          // Optional Idempotency-Key deduplication for >60s offline Wi-Fi replay safety
-          const rawIdemHeader = req.headers?.['idempotency-key'] || req.headers?.['x-idempotency-key'] || '';
-          const rawIdem = String(Array.isArray(rawIdemHeader) ? rawIdemHeader[0] : rawIdemHeader || '').trim();
-          const receiptKey = rawIdem
-              ? (isFloorRequestId(rawIdem) ? rawIdem : floorStepKey(rawIdem, 'dealer_scan_in'))
-              : null;
-          let receiptClaimed = false;
-          if (receiptKey) {
-              try {
-                  const claim = await claimFloorReceipt(
-                      getSupabase(),
-                      venueId,
-                      receiptKey,
-                      'dealer_scan_in',
-                      { qr_code: String(qr_code || '').trim(), table_number: tableNum },
-                  );
-                  if (claim.state === 'replay' && claim.result) {
-                      return res.status(200).json({ success: true, data: { ...claim.result, replayed: true } });
-                  }
-                  if (claim.state === 'pending' || claim.state === 'changed') {
-                      return receiptConflict(res, claim);
-                  }
-                  receiptClaimed = true;
-              } catch (receiptErr) {
-                  console.warn('[dealer/scan-in] idempotency receipt warning (non-fatal):', receiptErr?.message || receiptErr);
-              }
+          if (isDryRun) {
+              return res.status(200).json({
+                  success: true,
+                  data: {
+                      dry_run: true,
+                      verified: true,
+                      dealer: {
+                          id: dealerId,
+                          name: dealerName,
+                          role: staffBadge?.role || 'dealer',
+                          certified_games: matchedDealer?.certified_games || [],
+                          is_guest_pass: Boolean(guestPass),
+                          match_source: staffMatchSource || (guestPass ? 'guest_pass' : 'staff_badge'),
+                      },
+                  },
+              });
           }
 
-          // Capture outgoing dealer on this table so push completion is auditable
-          // and guard against accidental same-dealer double-scans within 60 seconds,
-          // keeping duration_minutes + current_status in sync with tables/dealer-scan.
+          // Check outgoing dealer rotation & guard against same-dealer 60s double-scans
+          // and <15s accidental dealer replacements BEFORE claiming the Idempotency-Key
+          // receipt, so a 409 RECENT_DEALER_SWAP or 200 already_active never leaves a
+          // receipt stuck pending for 60 seconds when the dealer taps Replace.
           const SAME_DEALER_RESCAN_COOLDOWN_MS = 60_000;
           const nowMs = Date.now();
           const nowIso = new Date(nowMs).toISOString();
@@ -317,8 +335,14 @@ export default async function handler(req, res) {
               .order('started_at', { ascending: false })
               .limit(10);
           if (prevRotErr) {
-              console.warn('[dealer/scan-in] previous rotation read warning:', prevRotErr.message || prevRotErr);
-          } else if (Array.isArray(prevRot) && prevRot.length > 0) {
+              console.error('[dealer/scan-in] previous rotation read error:', prevRotErr.message || prevRotErr);
+              return res.status(503).json({
+                  success: false,
+                  code: 'ROTATION_CHECK_FAILED',
+                  error: 'Unable To Verify Active Table Dealer. Please Try Again.',
+              });
+          }
+          if (Array.isArray(prevRot) && prevRot.length > 0) {
               const activeRow = prevRot[0];
               const activeStartedMs = activeRow.started_at ? Date.parse(activeRow.started_at) : NaN;
               const sameDealer = activeRow.dealer_id && String(activeRow.dealer_id) === String(dealerId);
@@ -359,6 +383,38 @@ export default async function handler(req, res) {
                       error: `${currentName} Just Scanned In ${secondsAgo}s Ago. Tap Replace To Confirm.`,
                   });
               }
+          }
+
+          // Optional Idempotency-Key deduplication for >60s offline Wi-Fi replay safety
+          const rawIdemHeader = req.headers?.['idempotency-key'] || req.headers?.['x-idempotency-key'] || '';
+          const rawIdem = String(Array.isArray(rawIdemHeader) ? rawIdemHeader[0] : rawIdemHeader || '').trim();
+          const receiptKey = rawIdem
+              ? (isFloorRequestId(rawIdem) ? rawIdem : floorStepKey(rawIdem, 'dealer_scan_in'))
+              : null;
+          let receiptClaimed = false;
+          if (receiptKey) {
+              try {
+                  const claim = await claimFloorReceipt(
+                      getSupabase(),
+                      venueId,
+                      receiptKey,
+                      'dealer_scan_in',
+                      { qr_code: String(qr_code || '').trim(), table_number: tableNum },
+                  );
+                  if (claim.state === 'replay' && claim.result) {
+                      return res.status(200).json({ success: true, data: { ...claim.result, replayed: true } });
+                  }
+                  if (claim.state === 'pending' || claim.state === 'changed') {
+                      return receiptConflict(res, claim);
+                  }
+                  receiptClaimed = true;
+              } catch (receiptErr) {
+                  console.warn('[dealer/scan-in] idempotency receipt warning (non-fatal):', receiptErr?.message || receiptErr);
+              }
+          }
+
+          const closedRotationIds = [];
+          if (Array.isArray(prevRot) && prevRot.length > 0) {
               for (const row of prevRot) {
                   const startedMs = row.started_at ? new Date(row.started_at).getTime() : NaN;
                   const durMins = Number.isFinite(startedMs) ? Math.max(0, Math.round((nowMs - startedMs) / 60000)) : null;
@@ -367,6 +423,7 @@ export default async function handler(req, res) {
                       .update({ ended_at: nowIso, ...(durMins !== null ? { duration_minutes: durMins } : {}) })
                       .eq('id', row.id)
                       .eq('venue_id', venueId), 'dealer/scan-in:commander_dealer_rotations.update');
+                  closedRotationIds.push(row.id);
                   const isDifferentDealer = row.dealer_id
                       ? String(row.dealer_id) !== String(dealerId)
                       : (row.dealer_name && row.dealer_name !== dealerName);
@@ -439,6 +496,7 @@ export default async function handler(req, res) {
                       .update({ ended_at: nowIso, ...(pDurMins !== null ? { duration_minutes: pDurMins } : {}) })
                       .eq('id', priorRow.id)
                       .eq('venue_id', venueId), 'dealer/scan-in:commander_dealer_rotations.prior');
+                  closedRotationIds.push(priorRow.id);
               }
           }
 
@@ -466,7 +524,23 @@ export default async function handler(req, res) {
               .select()
               .maybeSingle();
 
-          if (rotationError) throw rotationError;
+          if (rotationError) {
+              if (closedRotationIds.length > 0) {
+                  try {
+                      const { error: compUpdateErr } = await getSupabase()
+                          .from('commander_dealer_rotations')
+                          .update({ ended_at: null, duration_minutes: null })
+                          .in('id', closedRotationIds)
+                          .eq('venue_id', venueId);
+                      if (compUpdateErr) {
+                          console.error('[dealer/scan-in] rotation compensation error:', compUpdateErr.message || compUpdateErr);
+                      }
+                  } catch (compErr) {
+                      console.error('[dealer/scan-in] rotation compensation failed:', compErr?.message || compErr);
+                  }
+              }
+              throw rotationError;
+          }
 
           // Sync active game dealer_staff_id (only when we have a real staff id) and dealer current_status
           if (tableRow?.id && staffBadge?.id) {

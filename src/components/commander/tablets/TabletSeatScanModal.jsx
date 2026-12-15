@@ -335,10 +335,6 @@ export default function TabletSeatScanModal({
       clearTimeout(scanTimerRef.current);
       scanTimerRef.current = null;
     }
-    if (idleSleepTimerRef.current) {
-      clearTimeout(idleSleepTimerRef.current);
-      idleSleepTimerRef.current = null;
-    }
     const activeSession = cameraSessionRef.current;
     const delay = computeAdaptiveScanDelayMs(Date.now() - cameraStartMsRef.current, {
       hidden: typeof document !== 'undefined' && document.hidden,
@@ -359,14 +355,14 @@ export default function TabletSeatScanModal({
         const decoded = await decoderRef.current(videoEl);
         if (!streamRef.current || !mountedRef.current || !openRef.current || cameraSessionRef.current !== activeSession) return;
         if (decoded?.ok && decoded.value) {
-          const hasNative = typeof window !== 'undefined' && 'BarcodeDetector' in window && typeof window.BarcodeDetector === 'function';
-          if (hasNative) {
+          const isNative = decoded.via === 'native';
+          if (isNative) {
             const t1 = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
             recordCameraScanMetric({ engine: 'native', decodeMs: Math.max(0, Math.round(t1 - t0)) });
           }
           const normalized = parseCardPayload(decoded.value) || String(decoded.value).trim();
           if (normalized) {
-            await seatByCodeRef.current?.(normalized, { scanSource: hasNative ? 'camera_native' : 'camera_zxing' });
+            await seatByCodeRef.current?.(normalized, { scanSource: isNative ? 'camera_native' : 'camera_zxing' });
             return;
           }
         }
@@ -1675,6 +1671,28 @@ export default function TabletSeatScanModal({
                 </SatinButton>
               </div>
             </div>
+          ) : cameraPaused ? (
+            <div
+              data-testid="tablet-camera-resume-overlay"
+              className="rounded-xl bg-[#040D18] border border-[#445E77] flex flex-col items-center justify-center gap-2.5 p-6 text-center"
+            >
+              <p className="text-sm font-bold text-[#F2F7FF]">
+                {cameraPauseReason === 'battery'
+                  ? 'Camera Paused To Save Battery'
+                  : cameraPauseReason === 'other_tab'
+                    ? 'Camera In Use By Another Tab'
+                    : 'Camera Paused After Screen Wake'}
+              </p>
+              <SatinButton
+                variant="primary"
+                size="sm"
+                onClick={() => startCamera(facingMode)}
+                style={{ minHeight: 44 }}
+                className="text-xs font-bold px-4 py-2"
+              >
+                Resume Camera
+              </SatinButton>
+            </div>
           ) : (
             <SatinButton
               variant="primary"
@@ -1683,7 +1701,9 @@ export default function TabletSeatScanModal({
               className="w-full py-6 flex flex-col items-center justify-center gap-2"
             >
               <Camera className="w-8 h-8" aria-hidden="true" />
-              <span className="text-sm font-bold">Open Camera To Sit Player</span>
+              <span className="text-sm font-bold">
+                {scanIntent === 'dealer' ? 'Open Camera To Scan Dealer' : 'Open Camera To Sit Player'}
+              </span>
             </SatinButton>
           )}
 

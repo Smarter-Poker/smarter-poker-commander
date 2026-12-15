@@ -706,3 +706,188 @@ describe('8. Wave 3 Hardware, Telemetry, Quick-Replace, Revocation & Desk Parity
     expect(resPlayer.code).toBe('NOT_STAFF_MEMBER');
   });
 });
+
+describe('9. Wave 4 Forensic Hardening (Behavioral Regression Locks)', () => {
+  it('resolveStaffByQrScan returns 403 BADGE_REVOKED for reissued STAFF- badges and 403 STAFF_INACTIVE for deactivated staff linked only by phone or display_name', async () => {
+    const { resolveStaffByQrScan } = await import('../../src/lib/commander/staffQrResolver.js');
+
+    // Case 1: Reissued STAFF- badge (scanned STAFF-1996-ABCDEF12, current qr_code is STAFF-1996-ABCDEF12-V2) -> 403 BADGE_REVOKED
+    const sbReissued = {
+      from(table) {
+        const filters = [];
+        const chain = {
+          select() { return chain; },
+          eq(k, v) { filters.push([k, v]); return chain; },
+          ilike(k, v) { filters.push([k, v]); return chain; },
+          in() { return chain; },
+          limit() {
+            if (table === 'commander_staff') {
+              const isInactive = filters.some(([k, v]) => k === 'is_active' && v === false);
+              const isQr = filters.some(([k]) => k === 'qr_code');
+              if (isInactive || isQr) return Promise.resolve({ data: [], error: null });
+              return Promise.resolve({
+                data: [{ id: 'abcdef12-3456-7890-abcd-ef1234567890', venue_id: 1996, qr_code: 'STAFF-1996-ABCDEF12-V2', is_active: true }],
+                error: null,
+              });
+            }
+            return Promise.resolve({ data: [], error: null });
+          },
+          maybeSingle() { return Promise.resolve({ data: null, error: null }); },
+        };
+        return chain;
+      },
+    };
+    const resRevoked = await resolveStaffByQrScan(sbReissued, {
+      venueId: 1996,
+      rawInput: 'STAFF-1996-ABCDEF12',
+      allowLegacyEmployeeMember: true,
+    });
+    expect(resRevoked.ok).toBe(false);
+    expect(resRevoked.status).toBe(403);
+    expect(resRevoked.code).toBe('BADGE_REVOKED');
+
+    // Case 2: Deactivated staff linked only by display_name with stale member_type='staff' -> 403 STAFF_INACTIVE (never legacy_employee_member bypass)
+    const sbInactiveByName = {
+      from(table) {
+        const filters = [];
+        const chain = {
+          select() { return chain; },
+          eq(k, v) { filters.push([k, v]); return chain; },
+          ilike(k, v) { filters.push([k, v]); return chain; },
+          in() { return chain; },
+          limit() {
+            if (table === 'commander_members') {
+              return Promise.resolve({
+                data: [{ id: 'm-fired', venue_id: 1996, first_name: 'Former', last_name: 'Dealer', member_type: 'staff', membership_status: 'active', qr_code: 'CMD-1996-FIRED001' }],
+                error: null,
+              });
+            }
+            if (table === 'commander_staff') {
+              const isInactive = filters.some(([k, v]) => k === 'is_active' && v === false);
+              const isQr = filters.some(([k]) => k === 'qr_code');
+              const isMemberId = filters.some(([k]) => k === 'member_id');
+              if (isInactive && !isQr && !isMemberId) {
+                return Promise.resolve({
+                  data: [{ id: 'st-fired', venue_id: 1996, display_name: 'Former Dealer', phone: null, is_active: false }],
+                  error: null,
+                });
+              }
+              return Promise.resolve({ data: [], error: null });
+            }
+            return Promise.resolve({ data: [], error: null });
+          },
+          maybeSingle() { return Promise.resolve({ data: null, error: null }); },
+        };
+        return chain;
+      },
+    };
+    const resInactive = await resolveStaffByQrScan(sbInactiveByName, {
+      venueId: 1996,
+      rawInput: 'CMD-1996-FIRED001',
+      allowLegacyEmployeeMember: true,
+    });
+    expect(resInactive.ok).toBe(false);
+    expect(resInactive.status).toBe(403);
+    expect(resInactive.code).toBe('STAFF_INACTIVE');
+  });
+
+  it('serializes camera_metrics in tabletTelemetry query/headers and triggers readiness-check warn on slow_camera > 0', async () => {
+    const { appendTelemetryQueryParams, buildTelemetryHeaders } = await import('../../src/lib/commander/tabletTelemetry.js');
+    const telemetry = {
+      battery_pct: 80,
+      camera_permission: 'granted',
+      camera_metrics: { native_decodes: 4, wasm_decodes: 2, avg_decode_ms: 1120, last_decode_ms: 1250, error_count: 1 },
+    };
+    const url = appendTelemetryQueryParams('/api/commander/dealer/tablet-data?table_number=1', telemetry);
+    expect(url).toContain('camera_metrics=4,2,1120,1250,1');
+    const headers = buildTelemetryHeaders(telemetry);
+    expect(headers['x-tablet-camera-metrics']).toBe('4,2,1120,1250,1');
+
+    const { computeOverallStatus } = await import('../../pages/api/floor/readiness-check.js');
+    const status = computeOverallStatus({
+      dbLatencyMs: 50,
+      webpushConfigured: true,
+      staffHasPush: true,
+      roomOpen: true,
+      tablets: { total_paired: 2, online: 2, offline: 0, low_battery: 0, camera_denied: 0, slow_camera: 1 },
+    });
+    expect(status).toBe('warn');
+  });
+
+  it('createCameraTabLease yields via BroadcastChannel when another tab claims the camera', async () => {
+    const { createCameraTabLease } = await import('../../src/lib/commander/cameraErrors.js');
+    const channels = [];
+    class FakeBroadcastChannel {
+      constructor(name) {
+        this.name = name;
+        this.onmessage = null;
+        channels.push(this);
+      }
+      postMessage(data) {
+        for (const ch of channels) {
+          if (ch !== this && ch.name === this.name && typeof ch.onmessage === 'function') {
+            ch.onmessage({ data });
+          }
+        }
+      }
+      close() {}
+    }
+    const origWindow = globalThis.window;
+    globalThis.window = { ...(origWindow || {}), BroadcastChannel: FakeBroadcastChannel };
+    try {
+      const yielded = [];
+      const leaseA = createCameraTabLease({ onYield: () => yielded.push('A') });
+      const leaseB = createCameraTabLease({ onYield: () => yielded.push('B') });
+      leaseA.claim();
+      leaseB.claim();
+      expect(yielded).toEqual(['B', 'A']);
+      leaseA.close();
+      leaseB.close();
+    } finally {
+      if (origWindow === undefined) delete globalThis.window;
+      else globalThis.window = origWindow;
+    }
+  });
+
+  it('enforces Wave 4 UI, offline-sync, SW, and API regression invariants', () => {
+    const modal = readRepo('src/components/commander/tablets/TabletSeatScanModal.jsx');
+    expect(modal).toContain("decoded.via === 'native'");
+    expect(modal).toContain(') : cameraPaused ? (');
+    expect(modal).toContain('Open Camera To Scan Dealer');
+    // scheduleDetect must not cancel idleSleepTimerRef on every frame tick
+    const scheduleDetectBlock = modal.slice(modal.indexOf('const scheduleDetect ='), modal.indexOf('const startCamera ='));
+    expect(scheduleDetectBlock).not.toContain('clearTimeout(idleSleepTimerRef.current)');
+
+    const tableTablets = readRepo('pages/commander/table-tablets.js');
+    expect(tableTablets).toContain('isStaffBadgeScan(classifyHardwareScan(trimmedCode))');
+    expect(tableTablets).toContain('tableNumberOverride: tableNumber');
+    expect(tableTablets).toContain('collectTabletTelemetry(');
+    expect(tableTablets).toContain('it.lastError');
+    expect(tableTablets).not.toContain('it.conflict');
+
+    const cashTablet = readRepo('pages/commander/tablet/[tableNumber].js');
+    expect(cashTablet).toContain("ep.includes('/tables/dealer-scan')");
+    expect(cashTablet).toContain('commander-pending-actions-change');
+    expect(cashTablet).toContain('GUEST-DEALER\\.');
+
+    const dealerTablet = readRepo('pages/commander/dealer/[tableNumber].js');
+    expect(dealerTablet).toContain('isStaffBadgeScan(classifyHardwareScan(normalized))');
+    expect(dealerTablet).toContain('setCurrentDealer(null)');
+    expect(dealerTablet).toContain('RECENT_DEALER_SWAP');
+
+    const dealersPage = readRepo('pages/commander/dealers.js');
+    expect(dealersPage).toContain('dry_run: true');
+
+    const scanIn = readRepo('pages/api/dealer/scan-in.js');
+    expect(scanIn).toContain('escapeIlikeExact(rawTrim)');
+    expect(scanIn).toContain('closedRotationIds');
+    expect(scanIn.indexOf('RECENT_DEALER_SWAP')).toBeLessThan(scanIn.indexOf('claimFloorReceipt('));
+
+    const dealerScan = readRepo('pages/api/tables/dealer-scan.js');
+    expect(dealerScan).toContain('if (!resolvedDealerId && guestPass)');
+    expect(dealerScan).toContain('if (game && staff?.id)');
+
+    const sw = readRepo('public/sw.js');
+    expect(sw).toContain('ignoreSearch: true');
+  });
+});

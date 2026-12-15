@@ -310,11 +310,16 @@ export function extractTelemetryFromConfig(config) {
   );
   if (!hasAnySignal) return null;
 
+  const rawCamMetrics = nested?.camera_metrics && typeof nested.camera_metrics === 'object' && !Array.isArray(nested.camera_metrics)
+    ? nested.camera_metrics
+    : null;
+
   return {
     battery_pct: batteryPct,
     battery_charging: batteryCharging,
     wake_lock: wakeLock,
     camera_permission: cameraPermission,
+    ...(rawCamMetrics ? { camera_metrics: rawCamMetrics } : {}),
     sync_mode: syncMode,
     app_version: appVersion,
     telemetry_at: telemetryAt,
@@ -874,7 +879,11 @@ async function handleHeartbeat(req, res) {
   const mergedConfig = telemetry
     ? {
         ...baseConfig,
-        telemetry: { ...telemetry, camera_permission: resolvedCameraPermission },
+        telemetry: {
+          ...(baseConfig.telemetry && typeof baseConfig.telemetry === 'object' && !Array.isArray(baseConfig.telemetry) ? baseConfig.telemetry : {}),
+          ...telemetry,
+          camera_permission: resolvedCameraPermission,
+        },
         ...(telemetry.battery_pct !== null ? { battery_pct: telemetry.battery_pct, battery_level: telemetry.battery_pct } : {}),
         ...(telemetry.battery_charging !== null ? { battery_charging: telemetry.battery_charging, is_charging: telemetry.battery_charging } : {}),
         battery_reported_at: nowIso,

@@ -243,7 +243,28 @@ export default async function handler(req, res) {
               return res.status(500).json({ success: false, error: 'Failed To Verify Active Dealer Roster' });
           }
           const matchedDealer = matchActiveDealerRow(dealerRows, { staff, member: matchedMember });
-          if (!matchedDealer?.id) {
+          let resolvedDealerId = matchedDealer?.id || null;
+          if (!resolvedDealerId && guestPass) {
+              const { data: createdGuestDealer, error: guestDealerErr } = await sb
+                  .from('commander_dealers')
+                  .insert({
+                      venue_id,
+                      name: staff.display_name,
+                      is_active: true,
+                      current_status: 'available',
+                  })
+                  .select('id')
+                  .maybeSingle();
+              if (guestDealerErr || !createdGuestDealer?.id) {
+                  return res.status(422).json({
+                      success: false,
+                      code: 'DEALER_RECORD_NOT_FOUND',
+                      error: 'Could Not Register Guest Series Dealer On Active Roster.',
+                  });
+              }
+              resolvedDealerId = createdGuestDealer.id;
+          }
+          if (!resolvedDealerId) {
               return res.status(422).json({
                   success: false,
                   code: 'DEALER_RECORD_NOT_FOUND',
@@ -251,16 +272,17 @@ export default async function handler(req, res) {
               });
           }
 
-          const resolvedDealerId = matchedDealer.id;
-
-          // Optional Idempotency-Key deduplication for >60s offline Wi-Fi replay safety
+          // Optional Idempotency-Key deduplication for >60s offline Wi-Fi replay safety.
+          // Claim is deferred until AFTER already_active (60s) and RECENT_DEALER_SWAP (409)
+          // checks so an early 200/409 never leaves a receipt stuck pending for 60s.
           const rawIdemHeader = req.headers?.['idempotency-key'] || req.headers?.['x-idempotency-key'] || '';
           const rawIdem = String(Array.isArray(rawIdemHeader) ? rawIdemHeader[0] : rawIdemHeader || '').trim();
           const receiptKey = rawIdem
               ? (isFloorRequestId(rawIdem) ? rawIdem : floorStepKey(rawIdem, 'tables_dealer_scan'))
               : null;
           let receiptClaimed = false;
-          if (receiptKey) {
+          const claimIdempotencyReceipt = async () => {
+              if (!receiptKey || receiptClaimed) return null;
               try {
                   const claim = await claimFloorReceipt(
                       sb,
@@ -279,7 +301,8 @@ export default async function handler(req, res) {
               } catch (receiptErr) {
                   console.warn('[tables/dealer-scan] idempotency receipt warning (non-fatal):', receiptErr?.message || receiptErr);
               }
-          }
+              return null;
+          };
 
           // Live push-string mismatch check before closing incoming dealer's prior rotation
           let pushStringWarning = null;
@@ -392,6 +415,7 @@ export default async function handler(req, res) {
                       });
                   }
               }
+              if (await claimIdempotencyReceipt()) return;
               if (outgoingRows.length > 0) {
                   const primaryOutgoing = outgoingRows[0];
                   outgoingDealerName = primaryOutgoing.dealer_name || null;
@@ -553,15 +577,18 @@ export default async function handler(req, res) {
               }
           }
 
-          // Assign dealer to cash game if one is active
-          if (game) {
+          // Assign dealer to cash game if one is active (only when we have a real staff.id)
+          if (game && staff?.id) {
               const { error: updateError } = await sb
                   .from('commander_games')
                   .update({ dealer_staff_id: staff.id })
                   .eq('id', game.id)
                   .eq('venue_id', venue_id);
 
-              if (updateError) throw updateError;
+              if (updateError) {
+                  await compensateClosedRotations();
+                  throw updateError;
+              }
           }
 
           // Compute zero-PII table handoff summary (counts only + outgoing dealer name)

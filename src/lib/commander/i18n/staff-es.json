@@ -17732,5 +17732,11 @@
   "{{1}} Commissioned {{2}} Offline": "{{1}} {{2}} En Servicio Desconectados",
   "Pre-Shift TV Wall Readiness": "Preparación Del Muro De TVs Pre-Turno",
   "No Recent TV Activity Recorded Yet": "Aún No Hay Actividad Reciente De TVs Registrada",
-  "Replaced": "Reemplazado"
+  "Replaced": "Reemplazado",
+  "Open Camera To Scan Dealer": "Abrir Cámara Para Escanear Crupier",
+  "Waiting For Connection": "Esperando Conexión",
+  "Current Dealer": "Crupier Actual",
+  "Error: {{1}}": "Fallo: {{1}}",
+  "Current Dealer Just Scanned In. Confirm Replacement": "El Crupier Actual Acaba De Escanear. Confirma El Reemplazo",
+  "This Dealer Badge Was Revoked Or Reissued. Use The Current Printed Badge": "Esta Credencial De Crupier Fue Revocada O Reemitida. Usa La Credencial Impresa Actual"
 }

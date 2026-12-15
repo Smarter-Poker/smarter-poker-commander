@@ -51,7 +51,7 @@ import {
     isNetworkInterruptionError,
 } from '../../src/lib/commander/floorReconnectRecovery';
 import { supabase } from '../../src/lib/supabase';
-import { HARDWARE_SCAN_EVENT, isStaffBadgeScan } from '../../src/lib/commander/hardwareWedge';
+import { HARDWARE_SCAN_EVENT, classifyHardwareScan, isStaffBadgeScan } from '../../src/lib/commander/hardwareWedge';
 import { formatTableMoveSlip, autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
 import {
     DEVICE_CREDENTIAL_HEADER,
@@ -77,12 +77,14 @@ import {
 } from '../../src/lib/commander/tabletKioskGuards';
 import { startNfcBadgeListener } from '../../src/lib/commander/nfcBadgeReader';
 import TabletKioskErrorBoundary from '../../src/components/commander/tablets/TabletKioskErrorBoundary';
-import { listPendingActions, retryPendingAction } from '../../src/lib/commander/offlineActionQueue';
+import { listPendingActions, removePendingAction, retryPendingAction } from '../../src/lib/commander/offlineActionQueue';
 import {
     acquireTabletCameraStream,
     computeAdaptiveScanDelayMs,
     formatCameraError,
+    recordCameraScanMetric,
 } from '../../src/lib/commander/cameraErrors';
+import { collectTabletTelemetry } from '../../src/lib/commander/tabletTelemetry';
 import {
     getPreferredTabletCameraFacing,
     playScanTone,
@@ -832,7 +834,7 @@ export default function TableTabletsPage() {
                     body: JSON.stringify({
                         action: 'heartbeat',
                         table_number: Number(lockedTable),
-                        telemetry: { sync_mode: 'live', wake_lock: true },
+                        telemetry: collectTabletTelemetry({ syncMode: 'live', wakeLock: true }),
                     }),
                 });
                 if (res.status === 401) {
@@ -2473,14 +2475,26 @@ export default function TableTabletsPage() {
         setScanCameraActive(false);
     };
 
-    const handleDealerScan = async (qrCode, { fromCamera = false } = {}) => {
-        if (!fromCamera && dealerScanSubmitRef.current) return;
+    const handleDealerScan = async (qrCode, opts = {}) => {
+        const normalizedOpts = typeof opts === 'number'
+            ? { tableNumberOverride: opts, fromCamera: true }
+            : (opts && typeof opts === 'object' ? opts : {});
+        const { fromCamera = false, tableNumberOverride = null, confirmReplace = false } = normalizedOpts;
+        const targetTable = tableNumberOverride ?? scanningTable;
+        if (!fromCamera && !confirmReplace && dealerScanSubmitRef.current) return;
         clearDealerCloseTimer();
         dealerScanSubmitRef.current = true;
         setDealerScanSubmitting(true);
         setScanError('');
         setScanResult(null);
-        const payload = { venue_id: venueId, qr_code: qrCode, table_number: scanningTable };
+        const payload = {
+            venue_id: venueId,
+            qr_code: qrCode,
+            table_number: targetTable,
+            guard_recent_swap: true,
+            ...(confirmReplace ? { confirm_replace: true } : {}),
+            scan_source: fromCamera ? 'camera_native' : 'manual_code',
+        };
         try {
             const res = await commanderFetch('/api/commander/dealer/scan-in', {
                 method: 'POST',
@@ -2504,7 +2518,7 @@ export default function TableTabletsPage() {
                 }
                 setScanResult({
                     dealer_name: data.data?.dealer?.name || data.data?.dealer_name || 'Dealer',
-                    table_number: data.data?.table_number || scanningTable,
+                    table_number: data.data?.table_number || targetTable,
                     already_active: Boolean(data.data?.already_active),
                     previous_dealer_ended: data.data?.previous_dealer_ended || null,
                     push_string_warning: data.data?.push_string_warning || null,
@@ -2517,6 +2531,21 @@ export default function TableTabletsPage() {
                     dealerCloseTimerRef.current = null;
                     closeDealerScan();
                 }, data.data?.push_string_warning ? 6000 : 4000);
+            } else if (res.status === 409 && data?.code === 'RECENT_DEALER_SWAP') {
+                playScanTone('error');
+                triggerTabletScanFeedback('error');
+                setScanError(data?.error || 'Current Dealer Just Scanned In. Confirm Replacement.');
+                setScanResult({
+                    recent_swap_prompt: true,
+                    qr_code: qrCode,
+                    table_number: targetTable,
+                    current_dealer_name: data?.current_dealer_name || 'Current Dealer',
+                    seconds_ago: data?.seconds_ago || 1,
+                });
+            } else if (res.status === 403 && data?.code === 'BADGE_REVOKED') {
+                playScanTone('error');
+                triggerTabletScanFeedback('error');
+                setScanError('This Dealer Badge Was Revoked Or Reissued. Use The Current Printed Badge.');
             } else {
                 playScanTone('error');
                 triggerTabletScanFeedback('error');
@@ -2528,13 +2557,13 @@ export default function TableTabletsPage() {
                     url: '/api/commander/dealer/scan-in',
                     method: 'POST',
                     body: payload,
-                    label: `Dealer Scan-In Table ${scanningTable}`,
+                    label: `Dealer Scan-In Table ${targetTable}`,
                 });
                 playScanTone('success');
                 triggerTabletScanFeedback('success');
                 setScanResult({
                     dealer_name: 'Dealer Scan Queued',
-                    table_number: scanningTable,
+                    table_number: targetTable,
                     queued: true,
                 });
                 dealerCloseTimerRef.current = setTimeout(() => {
@@ -3161,11 +3190,11 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
     const handleSeatScan = async (qrData, tableNumber, seatNumber) => {
         if (!qrData || !tableNumber) return;
         const trimmedCode = String(qrData).trim();
-        if (/^(?:STAFF|DLR)-/i.test(trimmedCode)) {
+        if (isStaffBadgeScan(classifyHardwareScan(trimmedCode))) {
             closeSeatScanner();
             seatSubmitRef.current = false;
             setScanningTable(tableNumber);
-            await handleDealerScan(trimmedCode, tableNumber);
+            await handleDealerScan(trimmedCode, { fromCamera: true, tableNumberOverride: tableNumber });
             return;
         }
         // Previously this cleared playerActionLoading at the end without ever
@@ -3258,9 +3287,14 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                             }
                             if (seatScannerVideoRef.current.readyState >= 2) {
                                 try {
+                                    const t0 = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
                                     const decoded = await decodeQrFromSource(seatScannerVideoRef.current);
                                     if (scannerGenRef.current !== gen) return;
                                     if (decoded?.ok && decoded.value) {
+                                        if (decoded.via === 'native') {
+                                            const t1 = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+                                            recordCameraScanMetric({ engine: 'native', decodeMs: Math.max(0, Math.round(t1 - t0)) });
+                                        }
                                         if (seatSubmitRef.current) return;
                                         seatSubmitRef.current = true;
                                         handleSeatScanRef.current?.(decoded.value, tableNumber, seatNumber);
@@ -3536,8 +3570,8 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                 {isFullscreen && <SatinButton variant="secondary" size="md" onClick={() => fetchAll()}>Retry</SatinButton>}
                             </div>
                         )}
-                        {!table._seatsUnavailable && isFullscreen && !lockedTable && seatArr.some(s => !s.taken) && (
-                            <SatinButton className="tt-center-camera" variant="secondary" size="sm" onClick={() => openSeatScanner(tNum, seatArr.find(s => !s.taken).number)}>
+                        {!table._seatsUnavailable && isFullscreen && !lockedTable && (
+                            <SatinButton className="tt-center-camera" variant="secondary" size="sm" onClick={() => openSeatScanner(tNum, seatArr.find(s => !s.taken)?.number || 1)}>
                                 Open Camera
                             </SatinButton>
                         )}
@@ -4282,6 +4316,29 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                         )}
                     </div>
                 )}
+                {!lockedTable && offlineQueueCount > 0 && (
+                    <div style={{ position: 'fixed', bottom: 12, left: 12, zIndex: 2147482799 }}>
+                        <SatinButton
+                            variant="primary"
+                            size="sm"
+                            data-testid="unlocked-offline-queue-pill"
+                            onClick={() => {
+                                let items = [];
+                                try {
+                                    const listed = listPendingActions(venueId);
+                                    items = Array.isArray(listed) ? listed : [];
+                                } catch {
+                                    items = [];
+                                }
+                                setOfflineQueueItems(items);
+                                setOfflineQueueDrawerOpen((v) => !v);
+                            }}
+                            style={{ minHeight: 34, borderRadius: 999, fontSize: 11, fontWeight: 800 }}
+                        >
+                            {offlineQueueCount} Queued Offline
+                        </SatinButton>
+                    </div>
+                )}
                 {/* Offline Queue & Conflict Drawer */}
                 {offlineQueueDrawerOpen && (
                     <div
@@ -4342,11 +4399,29 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                         ) : (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 180, overflowY: 'auto' }}>
                                 {offlineQueueItems.map((it, idx) => (
-                                    <div key={it.id || idx} style={{ padding: '6px 8px', borderRadius: 8, background: '#061220', border: '1px solid #2A4560', fontSize: 11 }}>
-                                        <div style={{ fontWeight: 700, color: '#F2F7FF' }}>{it.label || it.type || 'Queued Action'}</div>
-                                        <div style={{ color: it.conflict ? '#FCA5A5' : '#BDD0E2' }}>
-                                            {it.conflict ? `Conflict: ${it.conflict}` : 'Waiting For Connection'}
+                                    <div key={it.id || idx} style={{ padding: '6px 8px', borderRadius: 8, background: '#061220', border: '1px solid #2A4560', fontSize: 11, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                                        <div style={{ minWidth: 0 }}>
+                                            <div style={{ fontWeight: 700, color: '#F2F7FF' }}>{it.label || it.type || 'Queued Action'}</div>
+                                            <div style={{ color: it.lastError ? '#FCA5A5' : '#BDD0E2' }}>
+                                                {it.lastError ? `Error: ${it.lastError}` : 'Waiting For Connection'}
+                                            </div>
                                         </div>
+                                        {it.id && (
+                                            <SatinButton
+                                                variant="ghost"
+                                                size="sm"
+                                                onClick={() => {
+                                                    removePendingAction(venueId, it.id);
+                                                    const remaining = listPendingActions(venueId);
+                                                    const safeList = Array.isArray(remaining) ? remaining : [];
+                                                    setOfflineQueueItems(safeList);
+                                                    setOfflineQueueCount(safeList.length);
+                                                }}
+                                                style={{ minHeight: 28, fontSize: 11, flexShrink: 0 }}
+                                            >
+                                                Discard
+                                            </SatinButton>
+                                        )}
                                     </div>
                                 ))}
                             </div>

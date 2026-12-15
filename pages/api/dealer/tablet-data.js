@@ -279,9 +279,37 @@ export function parseTabletTelemetry(req) {
     const trimVer = typeof rawAppVer === 'string' ? rawAppVer.trim() : '';
     const app_version = trimVer && APP_VERSION_RE.test(trimVer) ? trimVer : null;
 
+    const rawCamMetrics = q.camera_metrics !== undefined && q.camera_metrics !== ''
+        ? q.camera_metrics
+        : readHeaderCaseInsensitive(h, 'x-tablet-camera-metrics');
+    let camera_metrics = null;
+    if (typeof rawCamMetrics === 'string' && rawCamMetrics.trim()) {
+        const parts = rawCamMetrics.trim().split(',');
+        if (parts.length === 5) {
+            const nums = parts.map((p) => Number(p));
+            if (nums.every((n) => Number.isFinite(n) && n >= 0)) {
+                const nd = Math.min(100000, Math.round(nums[0]));
+                const wd = Math.min(100000, Math.round(nums[1]));
+                const avg = Math.min(60000, Math.round(nums[2]));
+                const last = Math.min(60000, Math.round(nums[3]));
+                const err = Math.min(10000, Math.round(nums[4]));
+                if (nd > 0 || wd > 0 || err > 0) {
+                    camera_metrics = {
+                        native_decodes: nd,
+                        wasm_decodes: wd,
+                        avg_decode_ms: avg,
+                        last_decode_ms: last,
+                        error_count: err,
+                    };
+                }
+            }
+        }
+    }
+
     const hasTelemetry = battery.hasBattery
         || wake_lock !== null
         || camera_permission !== null
+        || camera_metrics !== null
         || sync_mode !== null
         || app_version !== null;
 
@@ -293,6 +321,7 @@ export function parseTabletTelemetry(req) {
         is_charging: battery.is_charging,
         wake_lock,
         camera_permission,
+        camera_metrics,
         sync_mode,
         app_version,
     };
@@ -310,6 +339,14 @@ function didTelemetryChangeSignificantly(deviceId, telemetry) {
     }
     if (telemetry.wake_lock !== null && telemetry.wake_lock !== prev.wake_lock) return true;
     if (telemetry.camera_permission !== null && telemetry.camera_permission !== prev.camera_permission) return true;
+    if (telemetry.camera_metrics) {
+        const pcm = prev.camera_metrics;
+        if (!pcm || pcm.error_count !== telemetry.camera_metrics.error_count
+            || pcm.native_decodes !== telemetry.camera_metrics.native_decodes
+            || pcm.wasm_decodes !== telemetry.camera_metrics.wasm_decodes) {
+            return true;
+        }
+    }
     if (telemetry.sync_mode !== null && telemetry.sync_mode !== prev.sync_mode) return true;
     if (telemetry.app_version !== null && telemetry.app_version !== prev.app_version) return true;
     return false;
@@ -324,6 +361,7 @@ function recordTelemetrySnapshot(deviceId, telemetry) {
         battery_charging: telemetry.battery_charging !== null ? telemetry.battery_charging : (prev.battery_charging ?? null),
         wake_lock: telemetry.wake_lock !== null ? telemetry.wake_lock : (prev.wake_lock ?? null),
         camera_permission: telemetry.camera_permission !== null ? telemetry.camera_permission : (prev.camera_permission ?? null),
+        camera_metrics: telemetry.camera_metrics || prev.camera_metrics || null,
         sync_mode: telemetry.sync_mode !== null ? telemetry.sync_mode : (prev.sync_mode ?? null),
         app_version: telemetry.app_version !== null ? telemetry.app_version : (prev.app_version ?? null),
     });
@@ -503,6 +541,7 @@ export default async function handler(req, res) {
                   is_charging: null,
                   wake_lock: null,
                   camera_permission: null,
+                  camera_metrics: null,
                   sync_mode: null,
                   app_version: null,
               };
@@ -542,6 +581,7 @@ export default async function handler(req, res) {
                           ...(telemetry.battery_charging !== null ? { battery_charging: telemetry.battery_charging } : {}),
                           ...(telemetry.wake_lock !== null ? { wake_lock: telemetry.wake_lock } : {}),
                           ...(telemetry.camera_permission !== null ? { camera_permission: telemetry.camera_permission } : {}),
+                          ...(telemetry.camera_metrics ? { camera_metrics: telemetry.camera_metrics } : {}),
                           ...(telemetry.sync_mode !== null ? { sync_mode: telemetry.sync_mode } : {}),
                           ...(telemetry.app_version !== null ? { app_version: telemetry.app_version } : {}),
                           telemetry_at: heartbeatNow,
@@ -553,6 +593,7 @@ export default async function handler(req, res) {
                           ...(telemetry.battery_charging !== null ? { is_charging: telemetry.battery_charging, battery_charging: telemetry.battery_charging } : {}),
                           ...(telemetry.wake_lock !== null ? { wake_lock: telemetry.wake_lock } : {}),
                           ...(telemetry.camera_permission !== null ? { camera_permission: telemetry.camera_permission } : {}),
+                          ...(telemetry.camera_metrics ? { camera_metrics: telemetry.camera_metrics } : {}),
                           ...(telemetry.sync_mode !== null ? { sync_mode: telemetry.sync_mode } : {}),
                           ...(telemetry.app_version !== null ? { app_version: telemetry.app_version } : {}),
                           ...(telemetry.hasBattery ? { battery_reported_at: heartbeatNow } : {}),

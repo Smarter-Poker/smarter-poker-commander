@@ -243,22 +243,25 @@ self.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/media/') ||
     url.pathname.startsWith('/zxing/')
   ) {
-    const targetCache = url.pathname.startsWith('/zxing/') ? ZXING_WASM_CACHE_NAME : CACHE_NAME;
+    const isZxing = url.pathname.startsWith('/zxing/');
+    const targetCache = isZxing ? ZXING_WASM_CACHE_NAME : CACHE_NAME;
     event.respondWith(
-      caches.match(request).then((cached) => {
+      caches.match(request, isZxing ? { ignoreSearch: true } : undefined).then((cached) => {
         if (cached) return cached;
-        return fetch(request).then((response) => {
-          const cacheControl = String(response?.headers?.get('cache-control') || '').toLowerCase();
-          const isNoStore = cacheControl.includes('no-store') || cacheControl.includes('private');
-          if (response && response.ok && response.type === 'basic' && !isNoStore) {
-            const copy = response.clone();
-            caches
-              .open(targetCache)
-              .then((cache) => cache.put(request, copy))
-              .catch(() => {});
-          }
-          return response;
-        });
+        return fetch(request)
+          .then((response) => {
+            const cacheControl = String(response?.headers?.get('cache-control') || '').toLowerCase();
+            const isNoStore = cacheControl.includes('no-store') || cacheControl.includes('private');
+            if (response && response.ok && response.type === 'basic' && !isNoStore) {
+              const copy = response.clone();
+              caches
+                .open(targetCache)
+                .then((cache) => cache.put(request, copy))
+                .catch(() => {});
+            }
+            return response;
+          })
+          .catch(() => new Response('', { status: 503, statusText: 'Offline' }));
       })
     );
     return;
