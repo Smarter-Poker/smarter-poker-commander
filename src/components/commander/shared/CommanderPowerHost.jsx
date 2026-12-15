@@ -481,6 +481,10 @@ export default function CommanderPowerHost() {
   // every page and lift above a page's own bottom bar (see quickJumpDock.js).
   const [bottomBar, setBottomBar] = useState(0);
   useEffect(() => {
+    if (tabletKioskLocked) {
+      setBottomBar(0);
+      return undefined;
+    }
     const dock = installDock(document);
     let last = -1;
     const check = () => {
@@ -499,7 +503,7 @@ export default function CommanderPowerHost() {
       window.removeEventListener('resize', check);
       dock.remove();
     };
-  }, []);
+  }, [tabletKioskLocked]);
   const dockBottom = { bottom: `${DOCK_GAP_PX + bottomBar}px` };
 
   // The toolbar rests as one small button and opens on hover, focus or a
@@ -758,7 +762,7 @@ export default function CommanderPowerHost() {
   const routerRef = useRef(router);
   routerRef.current = router;
   useEffect(() => {
-    if (!venueId) return undefined;
+    if (!venueId || tabletKioskLocked) return undefined;
     let active = true;
 
     const showMemberHud = (scannedMember, actionText, extraHud = {}) => {
@@ -1323,7 +1327,7 @@ export default function CommanderPowerHost() {
       if (typeof window !== 'undefined') window.__commanderPowerHostActive = false;
       detach();
     };
-  }, [venueId, staff]);
+  }, [venueId, staff, tabletKioskLocked]);
 
   useEffect(() => {
     if (!scanHud) return undefined;

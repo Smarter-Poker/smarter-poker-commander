@@ -1021,7 +1021,7 @@ export default function MembersPage() {
         }
         return;
       }
-      if (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id') return;
+      if (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id' && parsed.kind !== 'staff_badge') return;
       const code = parsed.code || parsed.raw;
       if (!code) return;
       event.preventDefault();
@@ -1075,7 +1075,7 @@ export default function MembersPage() {
     }
     if (!venueId || wedgeScanning || trimmed === lastAutoScannedRef.current) return undefined;
     const parsed = classifyHardwareScan(trimmed);
-    if (parsed.kind !== 'member_card' || !parsed.code) return undefined;
+    if ((parsed.kind !== 'member_card' && parsed.kind !== 'staff_badge') || !parsed.code) return undefined;
     const t = setTimeout(() => {
       if (lastAutoScannedRef.current === trimmed) return;
       lastAutoScannedRef.current = trimmed;
