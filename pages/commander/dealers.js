@@ -1156,11 +1156,15 @@ export default function DealersPage() {
         <SatinDialog
           id="dealer-test-scan-modal"
           open={testScanOpen}
-          onClose={() => setTestScanOpen(false)}
-          title="Test-Scan Dealer Badge"
-          maxWidth="max-w-md"
+          onDismiss={() => setTestScanOpen(false)}
+          label="Test-Scan Dealer Badge"
+          sheetClassName="max-w-md w-full p-5"
         >
           <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-[#F2F7FF]">Test-Scan Dealer Badge</h2>
+              <button type="button" onClick={() => setTestScanOpen(false)} className="text-xs text-[#BDD0E2] hover:text-white px-2 py-1">Close</button>
+            </div>
             <p className="text-xs text-[#BDD0E2]">
               Scan Or Paste A Printed STAFF- Dealer QR Code To Verify Active Roster Matching Before Going To The Floor.
             </p>
