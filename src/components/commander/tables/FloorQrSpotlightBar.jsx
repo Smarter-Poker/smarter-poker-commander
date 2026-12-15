@@ -23,6 +23,7 @@ import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import {
   HARDWARE_SCAN_EVENT,
   isMemberCardScan,
+  isSeatPlaqueScan,
   isStaffBadgeScan,
 } from '../../../lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
@@ -52,6 +53,8 @@ export default function FloorQrSpotlightBar({
 }) {
   const router = useRouter();
   const [spotlight, setSpotlight] = useState(null); // { kind: 'member'|'dealer', member, code, statusMsg, errorMsg }
+  const spotlightRef = useRef(spotlight);
+  spotlightRef.current = spotlight;
   const [busy, setBusy] = useState(false);
   const mountedRef = useRef(true);
   const onSelectTableRef = useRef(onSelectTable);
@@ -158,6 +161,75 @@ export default function FloorQrSpotlightBar({
       if (event?.defaultPrevented) return;
       const parsed = event?.detail;
       if (!parsed) return;
+
+      // 2-Scan Table Move: Scan #1 Player QR -> Scan #2 Destination Seat Plaque QR
+      if (isSeatPlaqueScan(parsed)) {
+        const plaque = parsed.seatPlaque;
+        if (!plaque) return;
+        event.preventDefault();
+        if (plaque.venueId && String(plaque.venueId) !== String(venueId)) {
+          playScanTone('error');
+          const msg = 'Destination Seat Plaque Belongs To A Different Venue';
+          setSpotlight((prev) => prev ? { ...prev, errorMsg: msg, statusMsg: '' } : { kind: 'member', member: null, code: plaque.code, statusMsg: '', errorMsg: msg });
+          onToastRef.current?.({ type: 'error', text: msg });
+          return;
+        }
+        const activeMember = spotlightRef.current?.kind === 'member' ? spotlightRef.current.member : null;
+        if (!activeMember?.id) {
+          playScanTone('alert');
+          const msg = `Destination Table ${plaque.tableNumber} Seat ${plaque.seatNumber} Ready - Scan Player Card First To Move`;
+          onToastRef.current?.({ type: 'info', text: msg });
+          return;
+        }
+        const qrPayload = getMemberCardQrPayload(activeMember) || spotlightRef.current?.code;
+        setBusy(true);
+        try {
+          const moveRes = await commanderFetch('/api/commander/dealer/player-scan-in', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              qr_code: qrPayload,
+              venue_id: venueId,
+              table_number: plaque.tableNumber,
+              seat_number: plaque.seatNumber,
+              move_existing: true,
+            }),
+          });
+          const moveJson = await readJson(moveRes);
+          if (!mountedRef.current) return;
+          if (!moveRes.ok || !moveJson?.success) {
+            playScanTone('error');
+            const err = extractErr(moveJson, `Seat ${plaque.seatNumber} At Table ${plaque.tableNumber} Unavailable`);
+            setSpotlight((prev) => prev ? { ...prev, errorMsg: err, statusMsg: '' } : null);
+            onToastRef.current?.({ type: 'error', text: err });
+            return;
+          }
+          const fullName = `${activeMember.first_name || ''} ${activeMember.last_name || ''}`.trim() || 'Player';
+          const msg = `Moved ${fullName} To Table ${plaque.tableNumber} Seat ${plaque.seatNumber} Via Seat Plaque`;
+          playScanTone('success');
+          recordScanTelemetry({
+            venueId,
+            eventType: 'table_move_plaque_scan',
+            message: msg,
+            memberId: activeMember.id,
+            tableNumber: plaque.tableNumber,
+            metadata: { seat_number: plaque.seatNumber, plaque_code: plaque.code },
+          });
+          setSpotlight((prev) => prev ? { ...prev, statusMsg: msg, errorMsg: '' } : null);
+          broadcastChange('tables');
+          broadcastChange('waitlist');
+          onToastRef.current?.({ type: 'success', text: msg });
+          await onRefreshTables?.();
+        } catch {
+          if (mountedRef.current) {
+            playScanTone('error');
+            setSpotlight((prev) => prev ? { ...prev, errorMsg: 'Network Error Executing Seat-Plaque Move' } : null);
+          }
+        } finally {
+          if (mountedRef.current) setBusy(false);
+        }
+        return;
+      }
 
       if (isStaffBadgeScan(parsed)) {
         const code = parsed.code || parsed.raw;

@@ -347,6 +347,18 @@ export default function DigitalMemberPassPage() {
             </div>
           )}
 
+          {passData?.valid && qrDataUrl && !showAppleWallet && !showGoogleWallet && (
+            <div
+              data-testid="digital-member-pass-homescreen-guide"
+              className="rounded-xl border border-[#2A4560] bg-[#0D1E31] px-4 py-3 text-center text-xs text-[#BDD0E2]"
+            >
+              <p className="font-bold text-[#F2F7FF]">Save Pass For 1-Tap Check-In</p>
+              <p className="mt-1 text-[#9FB3C8]">
+                Tap Share &rarr; Add To Home Screen (iOS) Or Menu &rarr; Add To Home Screen (Android) To Keep This Pass Ready On Your Lock Screen.
+              </p>
+            </div>
+          )}
+
           {passData?.valid && qrDataUrl && (
             <p className="text-center text-xs text-[#9FB3C8] px-2">
               Increase Screen Brightness And Present This QR Code At The Front Desk, Cashier Cage, Cash Table, Or Tournament Registration. Valid At {passData.venue_name || 'Issuing Club'} Only.

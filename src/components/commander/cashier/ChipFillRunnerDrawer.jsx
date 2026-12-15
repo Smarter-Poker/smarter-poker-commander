@@ -24,6 +24,12 @@ import {
   isDirectPrintSupported,
 } from '../../../lib/commander/escposPrinter';
 import { extractErrorMessage, formatCurrency } from './cashierUtils';
+import {
+  HARDWARE_SCAN_EVENT,
+  isCustodyTicketScan,
+  isStaffBadgeScan,
+} from '../../../lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
 
 import { buildFillReceiptConfig, DUAL_SIGNOFF_THRESHOLD } from './chipFillReceipt';
 
@@ -109,6 +115,66 @@ export default function ChipFillRunnerDrawer({
   const [printerConnected, setPrinterConnected] = useState(false);
   const [directPrintAvailable, setDirectPrintAvailable] = useState(false);
   const [localToast, setLocalToast] = useState(null);
+  const [armedCustodyToken, setArmedCustodyToken] = useState('');
+
+  // 2-Scan Table Fill / Credit / Drop-Box Custody Handoff Listener
+  // Scan #1: Custody ticket QR (CUST1. / FILL- / CRED- / DROP-) -> arms ticket
+  // Scan #2: Runner / Dealer / Floor STAFF- / DLR- badge -> verifies custody via /api/commander/custody/sign-ticket
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const onCustodyScan = async (ev) => {
+      if (ev?.defaultPrevented) return;
+      const parsed = ev?.detail;
+      if (!parsed) return;
+      if (isCustodyTicketScan(parsed)) {
+        const tok = parsed.token || parsed.code || parsed.raw;
+        if (!tok) return;
+        ev.preventDefault();
+        setArmedCustodyToken(tok);
+        playScanTone('alert');
+        notify('info', 'Custody Ticket Armed - Now Scan Runner Or Dealer Staff Badge QR To Confirm Handoff');
+        return;
+      }
+      if (armedCustodyToken && isStaffBadgeScan(parsed)) {
+        const badgeCode = parsed.code || parsed.raw;
+        if (!badgeCode) return;
+        ev.preventDefault();
+        try {
+          const res = await commanderFetch('/api/commander/custody/sign-ticket', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'verify_handoff',
+              venue_id: venueId,
+              token: armedCustodyToken,
+              badge_code: badgeCode,
+              stage: 'runner_custody_scan',
+            }),
+          });
+          const json = await readJson(res);
+          if (!res.ok || !json?.success) {
+            playScanTone('error');
+            notify('error', extractErrorMessage(json, 'Custody Ticket Verification Failed'));
+            return;
+          }
+          playScanTone('success');
+          recordScanTelemetry({
+            venueId,
+            eventType: 'custody_scan_handoff',
+            message: `2-Scan Custody Confirmed By ${badgeCode}`,
+          });
+          setArmedCustodyToken('');
+          notify('success', `2-Scan Custody Handoff Verified (${badgeCode})`);
+          broadcastChange('cashier');
+        } catch {
+          playScanTone('error');
+          notify('error', 'Network Error Verifying Custody Handoff');
+        }
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onCustodyScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onCustodyScan);
+  }, [venueId, armedCustodyToken, notify]);
 
   useEffect(() => {
     setDirectPrintAvailable(isDirectPrintSupported());

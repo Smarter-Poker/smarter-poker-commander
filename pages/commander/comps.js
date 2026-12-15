@@ -57,10 +57,8 @@ const TabLoadingFallback = () => (
   </div>
 );
 
-const CompsDashboardTab = dynamic(
-  () => import('../../src/components/commander/comps/tabs/CompsDashboardTab'),
-  { ssr: false, loading: TabLoadingFallback }
-);
+const CompsDashboardTab = dynamic(() => import('../../src/components/commander/comps/tabs/CompsDashboardTab'), { ssr: false, loading: TabLoadingFallback });
+const QuickCompSpendModal = dynamic(() => import('../../src/components/commander/comps/QuickCompSpendModal'), { ssr: false });
 const CompsIssueTab = dynamic(
   () => import('../../src/components/commander/comps/tabs/CompsIssueTab'),
   { ssr: false, loading: TabLoadingFallback }
@@ -144,6 +142,7 @@ export default function CompSystem() {
   const [redeeming, setRedeeming] = useState(false);
   const [redeemedVoucher, setRedeemedVoucher] = useState(null);
   const [redeemError, setRedeemError] = useState('');
+  const [quickCompSpendOpen, setQuickCompSpendOpen] = useState(false);
 
   const [pinContext, setPinContext] = useState(null);
   const [pinCode, setPinCode] = useState('');
@@ -931,6 +930,7 @@ export default function CompSystem() {
             <span className="text-xs px-2 py-0.5 rounded-full bg-[#1054AE]/20 text-[#F2F7FF] font-medium">
               ${autoCompRate.toFixed(2)}/hr Rake-Back
             </span>
+            <SatinButton type="button" variant="secondary" size="sm" onClick={() => setQuickCompSpendOpen(true)} data-testid="open-quick-comp-spend-btn">Table F&amp;B Scan</SatinButton>
             {syncVenueId && <AutomationPauseBanner venueId={syncVenueId} staff={staffRole} onNotify={setToast} />}
             {syncVenueId && <PrintQueueAlertDrawer venueId={syncVenueId} onNotify={setToast} />}
             <SatinButton onClick={fetchData} className="w-11 h-11 flex items-center justify-center ml-auto" aria-label="Refresh Comps">
@@ -976,6 +976,7 @@ export default function CompSystem() {
           </button>
         </div>
       )}
+      {quickCompSpendOpen && <QuickCompSpendModal open={quickCompSpendOpen} onClose={() => setQuickCompSpendOpen(false)} venueId={syncVenueId || getVenueId()} onRedeemed={() => { setToast({ type: 'success', text: 'Table-Side F&B Comp Spend Completed' }); fetchData(); }} />}
       <ConfirmDialog />
     </CommanderLayout>
   );

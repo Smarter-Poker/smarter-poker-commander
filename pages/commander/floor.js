@@ -52,6 +52,10 @@ const FloorQrSpotlightBar = dynamic(
   () => import('../../src/components/commander/tables/FloorQrSpotlightBar'),
   { ssr: false }
 );
+const TableConciergeQueuePanel = dynamic(
+  () => import('../../src/components/commander/floor/TableConciergeQueuePanel'),
+  { ssr: false }
+);
 
 const STATUS_CONFIG = {
   in_use: { color: '#F2F7FF', glow: '0 0 12px rgba(16, 84, 174,0.45)', label: 'Active' },
@@ -1411,6 +1415,13 @@ export default function FloorMap() {
             }}
             onError={(msg) => setToast({ type: 'error', text: msg })}
           />
+        )}
+
+        {/* Lazy-Loaded Live Seat-Plaque Concierge Queue (Chip Runner / Table Change / Floor Call) */}
+        {venueId && !editMode && (
+          <div style={{ maxWidth: 1200, margin: '12px auto 0', padding: '0 16px' }}>
+            <TableConciergeQueuePanel venueId={venueId} />
+          </div>
         )}
 
         {/* Lazy-Loaded Floor QR & Dealer Badge Spotlight (mounted only after first hardware scan) */}

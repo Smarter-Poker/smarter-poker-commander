@@ -19,6 +19,7 @@ import {
 import {
   emitBlockedScanSecurityAlert,
   evaluateCardSharingAnomaly,
+  evaluateScanVelocityLock,
 } from '../../../src/lib/commander/blockedScanAlert';
 import { buildMemberDigitalPassUrl } from '../../../src/lib/commander/memberPassToken';
 import {
@@ -92,6 +93,31 @@ export default async function handler(req, res) {
       });
     }
     const member = lookup.member;
+    const overrideGranted = Boolean(
+      req.headers?.['x-staff-override']
+      || req.body?.manager_override === true
+    );
+    const doorLabel = req.body?.source === 'kiosk' ? 'Player Kiosk' : 'Front Desk Scanner';
+    const stationId = String(req.body?.station_id || req.headers?.['x-station-id'] || doorLabel).trim();
+
+    // 3b. Velocity Anomaly Auto-Lock check (unlocks cleanly with manager override)
+    const velocityVerdict = await evaluateScanVelocityLock(getSupabase(), {
+      venueId: effectiveVenueId,
+      memberId: member.id,
+      memberName: [member.first_name, member.last_name].filter(Boolean).join(' ').trim(),
+      stationId,
+      doorLabel,
+      overrideGranted,
+    });
+    if (velocityVerdict.locked) {
+      return res.status(423).json({
+        success: false,
+        code: velocityVerdict.code,
+        requires_manager_override: true,
+        retry_after_seconds: velocityVerdict.retryAfterSeconds,
+        error: 'Scan Velocity Anomaly Auto-Lock Active — Manager Badge Or PIN Override Required',
+      });
+    }
 
     // 4-5. Fail-closed compliance gate: banned, suspended, note-tag & DB self-exclusion
     const elig = await checkMemberScanEligibility(getSupabase(), {

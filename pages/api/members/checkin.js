@@ -24,6 +24,10 @@ import {
   evaluateAndAwardMemberMilestones,
   attributeFrontDeskWinBackReturn,
 } from '../../../src/lib/commander/playerMilestones';
+import { emitBlockedScanSecurityAlert } from '../../../src/lib/commander/blockedScanAlert';
+
+const recentCheckinIdempotency = new Map();
+const CHECKIN_IDEMPOTENCY_TTL_MS = 10 * 60_000;
 
 let _supabase = null;
 function getSupabase() {
@@ -51,9 +55,23 @@ export default async function handler(req, res) {
     }
 
     try {
-      const { member_id } = req.body || {};
+      const { member_id, idempotency_key, station_id } = req.body || {};
       if (!member_id) {
         return res.status(400).json({ success: false, error: 'Member ID Is Required' });
+      }
+      const cleanIdempotencyKey = typeof idempotency_key === 'string' && idempotency_key.trim()
+        ? idempotency_key.trim().slice(0, 128)
+        : '';
+      if (cleanIdempotencyKey) {
+        const nowCheck = Date.now();
+        const prev = recentCheckinIdempotency.get(cleanIdempotencyKey);
+        if (prev && nowCheck - prev.at <= CHECKIN_IDEMPOTENCY_TTL_MS) {
+          return res.status(200).json({
+            success: true,
+            idempotent_replay: true,
+            data: prev.payload,
+          });
+        }
       }
 
       const nowIso = new Date().toISOString();
@@ -81,7 +99,16 @@ export default async function handler(req, res) {
 
       if (isPendingKioskMembership(currentMember)) return res.status(403).json({ success: false, code: 'MEMBERSHIP_PAYMENT_REQUIRED', error: 'Please Pay For Your Membership At The Desk Before Checking In' });
       const status = (currentMember.membership_status || '').toLowerCase();
+      const displayName = [currentMember.first_name, currentMember.last_name].filter(Boolean).join(' ').trim();
+      const doorLabel = station_id ? `Check-In (${String(station_id).slice(0, 40)})` : 'Member Check-In';
       if (status === 'banned') {
+        await emitBlockedScanSecurityAlert(getSupabase(), {
+          venueId: currentMember.venue_id,
+          code: 'MEMBER_BANNED',
+          memberName: displayName,
+          memberId: currentMember.id,
+          doorLabel,
+        });
         return res.status(403).json({ success: false, code: 'MEMBER_BANNED', error: 'Member Is Banned From This Venue' });
       }
       if (status === 'suspended') {
@@ -91,6 +118,13 @@ export default async function handler(req, res) {
       // Refuse members marked self_excluded or carrying an active [SELF_EXCLUSION:...] note tag
       const memberLevelVerdict = evaluateMemberExclusionRecord({ member: currentMember });
       if (memberLevelVerdict.excluded) {
+        await emitBlockedScanSecurityAlert(getSupabase(), {
+          venueId: currentMember.venue_id,
+          code: 'SELF_EXCLUDED',
+          memberName: displayName,
+          memberId: currentMember.id,
+          doorLabel,
+        });
         return res.status(403).json({
           success: false,
           code: 'SELF_EXCLUDED',
@@ -145,6 +179,13 @@ export default async function handler(req, res) {
       );
 
       if (hasActiveExclusion) {
+        await emitBlockedScanSecurityAlert(getSupabase(), {
+          venueId: currentMember.venue_id,
+          code: 'SELF_EXCLUDED',
+          memberName: displayName,
+          memberId: currentMember.id,
+          doorLabel,
+        });
         return res.status(403).json({
           success: false,
           code: 'SELF_EXCLUDED',
@@ -153,6 +194,13 @@ export default async function handler(req, res) {
       }
 
       const member = await recordMemberVisit(getSupabase(), currentMember, nowIso);
+      if (cleanIdempotencyKey) {
+        recentCheckinIdempotency.set(cleanIdempotencyKey, { at: Date.now(), payload: { member_id: currentMember.id, checked_in_at: nowIso } });
+        if (recentCheckinIdempotency.size > 500) {
+          const oldest = recentCheckinIdempotency.keys().next().value;
+          if (oldest) recentCheckinIdempotency.delete(oldest);
+        }
+      }
 
       // Log check-in event (non-fatal if table doesn't exist; never call .catch() directly on query builder)
       try {

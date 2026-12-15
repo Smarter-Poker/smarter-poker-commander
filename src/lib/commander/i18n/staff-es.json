@@ -17308,5 +17308,13 @@
   "Synced {{1}} Dealer{{2}} To Active Roster": "Se Sincronizaron {{1}} Crupier{{2}} A La Lista Activa",
   "Dealer Scan-In Table {{1}}": "Registro De Crupier Mesa {{1}}",
   "Dealer Scan Queued": "Escaneo De Crupier En Cola",
-  "Dealer Push Undone": "Cambio De Crupier Deshecho"
+  "Dealer Push Undone": "Cambio De Crupier Deshecho",
+  "Network Error Revoking Card": "Error De Red Al Revocar La Tarjeta",
+  "Revoking...": "Revocando...",
+  "Revoke Lost & Reissue": "Revocar Perdida Y Reemitir",
+  "Table-Side F&B Comp Spend Completed": "Consumo De Comps En Mesa Completado",
+  "Signed High-Hand Verification Pass": "Pase Firmado De Verificación De Mano Alta",
+  "Calibration & Emergency": "Calibración Y Emergencia",
+  "Venue Emergency & Scanner Calibration Sheet": "Hoja De Emergencia Y Calibración Del Escáner",
+  "Revoking": "Revocando"
 }

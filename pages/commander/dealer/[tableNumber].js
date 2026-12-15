@@ -1983,21 +1983,52 @@ export default function DealerTablet() {
 
   useEffect(() => {
     if (isPreview || typeof window === 'undefined' || !router.isReady || !tableNumber) return undefined;
-    const handleBadgeScan = (parsed) => {
+    const handleBackgroundScan = (parsed) => {
       if (anyDealerModalOpenRef.current) return false;
-      if (!isStaffBadgeScan(parsed)) return false;
-      const code = parsed.code || parsed.raw;
-      if (!code) return false;
-      handleBackgroundDealerBadge(code);
-      return true;
+      if (isStaffBadgeScan(parsed)) {
+        const code = parsed.code || parsed.raw;
+        if (!code) return false;
+        handleBackgroundDealerBadge(code);
+        return true;
+      }
+      // Hands-Free Always-Armed Player QR Seat-In (no modal tap required)
+      if (isMemberCardScan(parsed)) {
+        const code = parsed.code || parsed.raw;
+        if (!code) return false;
+        const vid = resolveVenueId();
+        createDealerFetch(vid)('/api/commander/dealer/player-scan-in', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            qr_code: code,
+            table_number: parseInt(tableNumber, 10),
+            venue_id: vid || undefined,
+          }),
+        })
+          .then((r) => r.json().catch(() => null))
+          .then((json) => {
+            if (json?.success) {
+              const pName = json?.data?.player_name || json?.data?.member_name || 'Player';
+              const sNum = json?.data?.seat_number;
+              setDealerHandoffBanner({
+                dealerName: sNum ? `${pName} Seated (Seat ${sNum})` : `${pName} Checked In`,
+                downNumber: null,
+              });
+              broadcastChange('tables');
+            }
+          })
+          .catch(() => {});
+        return true;
+      }
+      return false;
     };
     const onHardwareEvent = (event) => {
-      if (handleBadgeScan(event?.detail)) event.preventDefault();
+      if (handleBackgroundScan(event?.detail)) event.preventDefault();
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareEvent);
     let detachWedge = null;
     if (!window.__commanderPowerHostActive && !scannerOpen) {
-      detachWedge = attachWindowHardwareWedge({ onScan: handleBadgeScan });
+      detachWedge = attachWindowHardwareWedge({ onScan: handleBackgroundScan });
     }
     const onPowerHostReady = () => {
       if (detachWedge) {
