@@ -43,8 +43,6 @@ function getSupabase() {
     }
     return _supabase;
 }
-/** Escape SQL LIKE wildcards */
-function escapeIlike(s) { return (s || '').replace(/[%_\\]/g, c => '\\' + c); }
 
 export default async function handler(req, res) {
   try {
@@ -127,6 +125,7 @@ export default async function handler(req, res) {
                   const parts = String(staffBadge.display_name || 'Dealer').trim().split(/\s+/);
                   member = {
                       id: staffBadge.member_id || staffBadge.id,
+                      staff_id: staffBadge.id,
                       member_id: staffBadge.member_id || null,
                       user_id: staffBadge.user_id || null,
                       _is_staff_badge: true,
@@ -156,41 +155,29 @@ export default async function handler(req, res) {
           );
           const venueId = resolvedVenueId;
 
-          // Resolve the dealer record in commander_dealers (FK target)
+          // Resolve the dealer record in commander_dealers (FK target).
+          // Match by staff id, linked user_id, employee_id, exact name, or non-empty
+          // first+last name parts — preferring active roster rows.
           let dealerId = null;
           const { data: venueDealers, error: venueDealersErr } = await getSupabase()
               .from('commander_dealers')
               .select('id, user_id, name, employee_id, is_active')
               .eq('venue_id', venueId)
-              .eq('is_active', true)
               .limit(200);
           if (venueDealersErr) throw venueDealersErr;
 
-          const matchedDealer = matchActiveDealerRow(venueDealers, { staff: staffBadge, member });
+          const activeDealers = (venueDealers || []).filter((d) => d.is_active !== false);
+          const matchedDealer = matchActiveDealerRow(activeDealers, { staff: staffBadge, member });
           if (matchedDealer?.id) {
               dealerId = matchedDealer.id;
-          } else if (staffBadge && isDealerEligibleRole(staffBadge.role)) {
-              // Authenticated tablet/staff scan for a verified active venue staff member
-              // with a dealer-eligible role who does not yet have a commander_dealers row.
-              const { data: createdDealer, error: createDealerErr } = await getSupabase()
-                  .from('commander_dealers')
-                  .insert({
-                      venue_id: venueId,
-                      name: dealerName,
-                      user_id: staffBadge.user_id || member?.user_id || null,
-                      employee_id: staffBadge.id,
-                      skill_level: 3,
-                      certified_games: ['nlh'],
-                      is_active: true,
-                  })
-                  .select('id')
-                  .maybeSingle();
-              if (createDealerErr) throw createDealerErr;
-              dealerId = createdDealer?.id || null;
           } else {
-              return res.status(404).json({
+              // Recognized venue employee/staff badge, but not yet added to the
+              // active dealer roster. Return an actionable 422 instead of a
+              // misleading 404 "QR Code Not Recognized".
+              return res.status(422).json({
                   success: false,
-                  error: 'Employee Not Found. QR Code Not Recognized.'
+                  code: 'DEALER_RECORD_NOT_FOUND',
+                  error: 'Dealer Record Not Found In Active Roster — Add This Employee In Dealers First.',
               });
           }
 

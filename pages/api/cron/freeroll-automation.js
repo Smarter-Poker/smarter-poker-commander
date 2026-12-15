@@ -3,11 +3,11 @@
  * GET / POST /api/cron/freeroll-automation
  *
  * Scheduled hourly Vercel cron handling per-freeroll opt-in automations:
- *   1. Auto-Freeze at Cutoff (immutable snapshot + status -> 'closed')
- *   2. Auto 24-Hr RSVP Blast (fail-closed self-exclusion + signed 1-tap RSVP links + Web Push)
- *   3. Auto 48-Hr Bubble Nudges (fail-closed self-exclusion + players within 15% of threshold)
- *   4. Nightly Auto-Sync timestamp & progressive prize pool accrual
- *   5. Recurring Auto-Rollover for completed freerolls without an existing child event
+ *   1. Hourly/Nightly Real Qualification Auto-Sync (`runFreerollQualificationSync`, 55m throttle)
+ *   2. Auto-Freeze at Cutoff (immutable snapshot + status -> 'closed')
+ *   3. Auto 24-Hr RSVP Blast (fail-closed self-exclusion + dual Confirm/Decline signed 1-tap RSVP links + Web Push/SMS/Email)
+ *   4. Auto 48-Hr Bubble Nudges (fail-closed self-exclusion + players within 15% of threshold)
+ *   5. Recurring Auto-Rollover (`spawnNextRecurringFreeroll` with cadence shift & progressive carryover)
  */
 // Auth: CRON_SECRET - Vercel scheduled hourly automation
 import crypto from 'crypto';
@@ -17,20 +17,17 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { getExcludedPlayerIdsForVenue } from '../../../src/lib/commander/selfExclusionGuard';
 import { QUALIFICATION_COLUMNS } from '../../../src/lib/commander/rewardPointsRetirement';
+import { normalizeFreerollSettings } from '../../../src/lib/commander/freerollTemplates';
 import {
-  normalizeFreerollSettings,
-  computeNextScheduledLocal,
-  evaluateQualification,
-} from '../../../src/lib/commander/freerollTemplates';
-import {
-  computeRolloverHours,
-  computeProgressivePool,
-} from '../../../src/lib/commander/freerollOperations';
-import {
-  createSignedRsvpToken,
-  buildRsvpDeepLink,
+  createDualSignedRsvpLinks,
   deliverFreerollNotifications,
 } from '../../../src/lib/commander/freerollDelivery';
+import {
+  runFreerollQualificationSync,
+  spawnNextRecurringFreeroll,
+} from '../../../src/lib/commander/freerollSyncEngine';
+
+const AUTO_SYNC_THROTTLE_MS = 55 * 60 * 1000; // 55 minutes
 
 let _supabase = null;
 function getSupabase() {
@@ -63,13 +60,6 @@ function verifyCronSecret(req) {
     return { ok: false, status: 401, code: 'UNAUTHORIZED', message: 'Invalid Cron Credentials' };
   }
   return { ok: true };
-}
-
-function scheduleRuleForCadence(cadence) {
-  if (cadence === 'monthly') return { kind: 'first_saturday_next_month', hour: 13, minute: 0 };
-  if (cadence === 'quarterly') return { kind: 'next_quarter_finale', hour: 12, minute: 0 };
-  if (cadence === 'biweekly') return { kind: 'default', hour: 14, minute: 0 };
-  return { kind: 'next_weekday', weekday: 0, hour: 14, minute: 0 };
 }
 
 async function loadQualificationsWithAttendance(supabase, freerollId) {
@@ -125,8 +115,10 @@ export default async function handler(req, res) {
 
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
+    const forceSync = String(req.query?.force_sync || '') === '1';
 
     let processed = 0;
+    let autoSynced = 0;
     let frozen = 0;
     let rsvpBlasted = 0;
     let bubbleNudged = 0;
@@ -143,7 +135,9 @@ export default async function handler(req, res) {
             auto.auto_bubble_48h ||
             auto.auto_sync_nightly
         );
-      const hasRolloverAuto = fr.status === 'completed' && Boolean(settings.recurring?.auto_rollover);
+      const hasRolloverAuto =
+        fr.status === 'completed' &&
+        Boolean(settings.recurring?.auto_rollover || fr.recurrence_rule?.auto_rollover);
 
       if (!hasActiveAuto && !hasRolloverAuto) continue;
 
@@ -165,6 +159,45 @@ export default async function handler(req, res) {
           cachedExcluded = new Set(ids.map((id) => String(id)));
           return cachedExcluded;
         };
+
+        // (d) Nightly / Hourly Real Qualification Auto-Sync (runs before freeze/blasts while active & unfrozen)
+        if (
+          (fr.status === 'upcoming' || fr.status === 'qualifying') &&
+          !fr.frozen_at &&
+          auto.auto_sync_nightly
+        ) {
+          const lastSyncMs = fr.last_auto_sync_at ? new Date(fr.last_auto_sync_at).getTime() : NaN;
+          const shouldSync =
+            forceSync ||
+            !fr.last_auto_sync_at ||
+            !Number.isFinite(lastSyncMs) ||
+            nowMs - lastSyncMs >= AUTO_SYNC_THROTTLE_MS;
+
+          if (shouldSync) {
+            const syncSummary = await runFreerollQualificationSync(supabase, fr, { asOfIso: nowIso });
+            cachedQuals = null;
+            const syncPatch = {
+              last_auto_sync_at: nowIso,
+              updated_at: nowIso,
+              ...(settings.progressive_pool?.enabled
+                ? { progressive_pool_accrued: syncSummary.progressive_pool_accrued }
+                : {}),
+            };
+            const { error: syncUpdErr } = await supabase
+              .from('commander_freerolls')
+              .update(syncPatch)
+              .eq('id', fr.id)
+              .eq('venue_id', fr.venue_id);
+            if (syncUpdErr) throw syncUpdErr;
+
+            fr.last_auto_sync_at = nowIso;
+            fr.last_full_sync_at = syncSummary.last_full_sync_at || nowIso;
+            if (settings.progressive_pool?.enabled) {
+              fr.progressive_pool_accrued = syncSummary.progressive_pool_accrued;
+            }
+            autoSynced += 1;
+          }
+        }
 
         // (a) Auto-Freeze at Cutoff
         if (
@@ -215,7 +248,7 @@ export default async function handler(req, res) {
           }
         }
 
-        // (b) Auto 24-Hr RSVP Blast
+        // (b) Auto 24-Hr RSVP Blast (Dual Confirm/Decline Signed Single-Use Links + Multi-Channel)
         if (
           fr.status !== 'completed' &&
           auto.auto_rsvp_24h &&
@@ -243,14 +276,13 @@ export default async function handler(req, res) {
                 if (!q.player_id) continue;
                 if (excludedSet.has(String(q.player_id))) continue;
 
-                const token = createSignedRsvpToken({
+                const links = createDualSignedRsvpLinks({
                   freerollId: fr.id,
                   qualificationId: q.id,
                   playerId: q.player_id,
                   venueId: fr.venue_id,
-                  status: 'confirmed',
+                  scheduledDate: fr.scheduled_date || null,
                 });
-                const actionUrl = buildRsvpDeepLink(token);
 
                 notifications.push({
                   venue_id: fr.venue_id,
@@ -258,7 +290,7 @@ export default async function handler(req, res) {
                   notification_type: 'promotion',
                   channel: 'in_app',
                   title: `RSVP Required: ${fr.name}`,
-                  message: `You Have Qualified For ${fr.name}! Confirm Your RSVP To Lock In Your Seat And Starting Stack.`,
+                  message: `You Have Qualified For ${fr.name}! Confirm Your Seat: ${links.confirmUrl} | Can't Make It: ${links.declineUrl}`,
                   status: 'sent',
                   sent_at: nowIso,
                   metadata: {
@@ -267,14 +299,21 @@ export default async function handler(req, res) {
                     freeroll_id: fr.id,
                     qualification_id: q.id,
                     freeroll_name: fr.name,
-                    action_url: actionUrl,
+                    action_url: links.confirmUrl,
+                    confirm_url: links.confirmUrl,
+                    decline_url: links.declineUrl,
+                    expires_at_ms: links.expiresAtMs,
                     auto_dispatched: true,
                   },
                 });
               }
 
               if (notifications.length > 0) {
-                await deliverFreerollNotifications(supabase, notifications, { pushTag: 'freeroll-rsvp' });
+                await deliverFreerollNotifications(supabase, notifications, {
+                  pushTag: 'freeroll-rsvp',
+                  smsEnabled: settings.messaging?.sms_enabled !== false,
+                  emailEnabled: Boolean(settings.messaging?.email_enabled),
+                });
               }
 
               const { error: rsvpUpdErr } = await supabase
@@ -381,137 +420,11 @@ export default async function handler(req, res) {
           }
         }
 
-        // (d) Nightly Auto-Sync & Progressive Pool Accrual
-        if (fr.status !== 'completed' && auto.auto_sync_nightly) {
-          const lastSyncMs = fr.last_auto_sync_at ? new Date(fr.last_auto_sync_at).getTime() : 0;
-          const staleSync = !fr.last_auto_sync_at || !Number.isFinite(lastSyncMs) || nowMs - lastSyncMs > 20 * 3600 * 1000;
-
-          if (staleSync) {
-            const syncPatch = { last_auto_sync_at: nowIso, updated_at: nowIso };
-            if (settings.progressive_pool?.enabled) {
-              const quals = await getQuals();
-              const totalHoursLogged = quals.reduce((sum, q) => sum + (Number(q.hours_logged) || 0), 0);
-              const prog = computeProgressivePool(fr, totalHoursLogged);
-              syncPatch.progressive_pool_accrued = prog.accruedAmount;
-            }
-            const { error: syncUpdErr } = await supabase
-              .from('commander_freerolls')
-              .update(syncPatch)
-              .eq('id', fr.id)
-              .eq('venue_id', fr.venue_id);
-            if (syncUpdErr) throw syncUpdErr;
-          }
-        }
-
         // (e) Recurring Auto-Rollover for Completed Events
         if (hasRolloverAuto) {
-          const { data: existingChildren, error: childErr } = await supabase
-            .from('commander_freerolls')
-            .select('id')
-            .eq('venue_id', fr.venue_id)
-            .eq('parent_series_id', fr.id)
-            .limit(1);
-          if (childErr) throw childErr;
-
-          if (!existingChildren || existingChildren.length === 0) {
-            // Fail-closed self-exclusion lookup BEFORE creating rollover rows when hour rollover is enabled.
-            let excludedSet = new Set();
-            let exclusionReady = true;
-            if (settings.hour_rollover?.enabled) {
-              try {
-                excludedSet = await getExcludedSetFailClosed();
-              } catch (exErr) {
-                exclusionReady = false;
-                console.warn('[cron/freeroll-automation] Rollover self-exclusion unavailable for venue', fr.venue_id, exErr?.message || exErr);
-              }
-            }
-
-            if (exclusionReady) {
-              const cadence = settings.recurring?.cadence || fr.qualification_period || 'weekly';
-              const nextScheduledDate = computeNextScheduledLocal(scheduleRuleForCadence(cadence), new Date(nowMs));
-              const clonedSettings = {
-                ...settings,
-                linked_tournament_id: null,
-              };
-
-              const { data: created, error: createErr } = await supabase
-                .from('commander_freerolls')
-                .insert({
-                  venue_id: fr.venue_id,
-                  name: fr.name,
-                  description: fr.description || null,
-                  template_id: fr.template_id || null,
-                  qualification_type: fr.qualification_type,
-                  qualification_threshold: fr.qualification_threshold,
-                  qualification_period: fr.qualification_period,
-                  qualification_game_types: fr.qualification_game_types,
-                  qualification_min_stakes: fr.qualification_min_stakes,
-                  qualification_rules_text: fr.qualification_rules_text,
-                  qualification_start: nowIso,
-                  qualification_end: null,
-                  scheduled_date: nextScheduledDate,
-                  prize_pool: fr.prize_pool,
-                  prize_description: fr.prize_description,
-                  max_qualifiers: fr.max_qualifiers,
-                  status: 'qualifying',
-                  is_public: Boolean(fr.is_public),
-                  frozen_at: null,
-                  rsvp_sent_at: null,
-                  bubble_nudged_at: null,
-                  last_auto_sync_at: null,
-                  progressive_pool_accrued: 0,
-                  promo_fund_pool_key: fr.promo_fund_pool_key || null,
-                  parent_series_id: fr.id,
-                  settings: clonedSettings,
-                  created_by: fr.created_by || null,
-                })
-                .select('*')
-                .maybeSingle();
-              if (createErr) throw createErr;
-
-              if (created?.id && settings.hour_rollover?.enabled) {
-                const sourceQuals = await getQuals();
-                const rolloverRows = [];
-                for (const q of sourceQuals) {
-                  if (q.player_id && excludedSet.has(String(q.player_id))) continue;
-                  const rolledHours = computeRolloverHours(
-                    q.hours_logged,
-                    fr.qualification_threshold,
-                    settings.hour_rollover
-                  );
-                  if (rolledHours <= 0) continue;
-
-                  const evalRes = evaluateQualification(created, {
-                    hours_logged: rolledHours,
-                    points_earned: 0,
-                  });
-
-                  rolloverRows.push({
-                    freeroll_id: created.id,
-                    player_id: q.player_id || null,
-                    player_name: q.player_name || 'Club Player',
-                    hours_logged: rolledHours,
-                    points_earned: 0,
-                    tier_label: evalRes.tierLabel || null,
-                    starting_chips: evalRes.startingChips || 0,
-                    bonus_chips: evalRes.bonusChips || 0,
-                    is_qualified: evalRes.isQualified,
-                    qualified_at: evalRes.isQualified ? nowIso : null,
-                    notes: `Excess Hour Rollover From ${fr.name}`,
-                    updated_at: nowIso,
-                  });
-                }
-
-                if (rolloverRows.length > 0) {
-                  const { error: rollErr } = await supabase
-                    .from('commander_freeroll_qualifications')
-                    .insert(rolloverRows);
-                  if (rollErr) throw rollErr;
-                }
-              }
-
-              rolledOver += 1;
-            }
+          const rollResult = await spawnNextRecurringFreeroll(supabase, fr, { nowIso });
+          if (rollResult?.spawned) {
+            rolledOver += 1;
           }
         }
       } catch (itemErr) {
@@ -523,6 +436,8 @@ export default async function handler(req, res) {
       success: true,
       data: {
         processed,
+        auto_synced: autoSynced,
+        autoSynced,
         frozen,
         rsvp_blasted: rsvpBlasted,
         bubble_nudged: bubbleNudged,
