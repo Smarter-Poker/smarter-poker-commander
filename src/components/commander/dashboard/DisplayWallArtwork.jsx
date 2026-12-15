@@ -5,7 +5,12 @@ const screens = [
   { x: 703, title: 'BBJ AND', secondLine: 'PROMOTIONS' },
 ];
 
-export default function DisplayWallArtwork({ assetPrefix, className }) {
+export default function DisplayWallArtwork({ assetPrefix, className, landing = false }) {
+  if (landing) {
+    const smallAsset = assetPrefix + '/images/commander/cobalt-edge/displays-approved-480.webp';
+    const largeAsset = assetPrefix + '/images/commander/cobalt-edge/displays-approved-960.webp';
+    return <div className={className} aria-hidden="true" data-display-wall="" data-landing-approved-wall=""><img src={smallAsset} srcSet={smallAsset + ' 480w, ' + largeAsset + ' 960w'} sizes="(min-width:1100px) 30vw, 47vw" width="960" height="400" alt="" loading="lazy" decoding="async" draggable={false} /></div>;
+  }
   return (
     <div className={className} aria-hidden="true" data-display-wall="">
       <img src={`${assetPrefix}/images/commander/cobalt-edge/displays-960.webp`} width="960" height="400" alt="" loading="lazy" decoding="async" draggable={false} />

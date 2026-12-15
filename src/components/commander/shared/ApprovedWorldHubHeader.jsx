@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { useRouter } from 'next/router';
-import { ArrowLeft, Bell, Building2, ChevronDown, Crown, Gem, Menu, MessageCircle, Spade } from 'lucide-react';
+import { ArrowLeft, Bell, Building2, ChevronDown, Crown, Ellipsis, Menu, MessageCircle } from 'lucide-react';
 import styles from './CommanderHeader.module.css';
 import { approvedHeaderAssets, approvedHeaderAssetVars, HEADER_DEFAULT_AVATAR } from './approvedHeaderSkin';
 
@@ -19,6 +19,7 @@ export default function ApprovedWorldHubHeader({
   onOpenMenu,
   publicScreen = false,
   dashboardVenueName,
+  dashboardHelp,
 }) {
   const router = useRouter();
   const [isVip, setIsVip] = useState(false);
@@ -87,11 +88,11 @@ export default function ApprovedWorldHubHeader({
     <header className={`approved-global-header ${styles.header}`} data-artwork="approved-global-header" data-cobalt-global-header="" data-commander-header={landing ? 'landing' : popup ? 'popup' : 'subpage'}>
       <div className={styles.frame}>
         <button type="button" className={styles.icon} onClick={onOpenMenu} aria-label="Open Menu"><Menu aria-hidden="true" size={24} /></button>
-        {landing ? <a className={styles.hub} href={`${HUB}/hub`} aria-label="Smarter.Poker" title="Go To The Hub"><Spade aria-hidden="true" size={27} /><span>Smarter.Poker&reg;</span></a> : !popup && <button type="button" className={styles.icon} onClick={() => router.back()} aria-label="Go Back"><ArrowLeft aria-hidden="true" size={22} /></button>}
-        <a href="/commander/dashboard" className={styles.brand} aria-label="Club Commander Dashboard">{popup && <Spade aria-hidden="true" size={30} />}Club Commander<sup>&trade;</sup></a>
-        {dashboard && dashboardVenueName && <button className={styles.venue} type="button" aria-label={`Change Club: ${dashboardVenueName}`} onClick={onOpenMenu}><Building2 size={19} aria-hidden="true" /><span>{dashboardVenueName}</span><ChevronDown size={18} aria-hidden="true" /></button>}
-        <details className={styles.extras}><summary aria-label="Account Tools"><Gem size={18} aria-hidden="true" /></summary><div><a href={`${HUB}/hub/diamond-store`} aria-label="Diamond Wallet"><Gem size={18} />Diamond Wallet</a>{isVip && <a href={`${HUB}/hub/vip-membership`} aria-label="VIP Membership Active"><Crown size={18} />VIP Membership</a>}<a href={`${HUB}/hub/messenger`} aria-label="Messages"><MessageCircle size={18} />Messages</a></div></details>
-        <a className={styles.icon} href={`${HUB}/hub/notifications`} aria-label="Notifications"><Bell size={21} aria-hidden="true" /></a>
+        {landing ? <a className={styles.hub} href={`${HUB}/hub`} aria-label="Smarter.Poker" title="Go To The Hub"><span>Smarter.Poker</span></a> : !popup && <button type="button" className={styles.icon} onClick={() => router.back()} aria-label="Go Back"><ArrowLeft aria-hidden="true" size={22} /></button>}
+        <a href="/commander/dashboard" className={styles.brand} aria-label="Club Commander Dashboard">Club Commander</a>
+        {dashboard && dashboardVenueName && <div className={styles.venueGroup} data-cobalt-page-header=""><h1><button className={styles.venue} type="button" aria-label={`Change Club: ${dashboardVenueName}`} onClick={onOpenMenu}><Building2 size={19} aria-hidden="true" /><span>{dashboardVenueName}</span><ChevronDown size={18} aria-hidden="true" /></button></h1><a className={styles.icon} href={`${HUB}/hub/notifications`} aria-label="Notifications"><Bell size={21} aria-hidden="true" /></a>{dashboardHelp && <span className={styles.help} data-dashboard-help="">{dashboardHelp}</span>}</div>}
+        {!landing && <details className={styles.extras}><summary aria-label="Account Tools"><Ellipsis size={18} aria-hidden="true" /></summary><div>{isVip && <a href={`${HUB}/hub/vip-membership`} aria-label="VIP Membership Active"><Crown size={18} />VIP Membership</a>}<a href={`${HUB}/hub/messenger`} aria-label="Messages"><MessageCircle size={18} />Messages</a></div></details>}
+        {!dashboard && <a className={styles.icon} href={`${HUB}/hub/notifications`} aria-label="Notifications"><Bell size={21} aria-hidden="true" /></a>}
         <a className={styles.profile} href={`${HUB}/hub/profile`} aria-label="My Profile"><img src={avatarSrc} alt="" width="36" height="36" onError={event => { if (event.currentTarget.getAttribute('src') !== HEADER_DEFAULT_AVATAR) event.currentTarget.src = HEADER_DEFAULT_AVATAR; }} /></a>
       </div>
     </header>

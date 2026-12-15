@@ -102,8 +102,9 @@ test('Commander uses the independent Cobalt header and keeps the original menu o
   assert.match(skin, /right-icons-atlas\.a496f231f1\.avif/);
   for (const label of [
     'Smarter.Poker', 'Open Menu', 'Go Back', 'Go To The Hub', 'My Profile',
-    'Diamond Wallet', 'VIP Membership Active', 'Messages', 'Notifications',
+    'VIP Membership Active', 'Messages', 'Notifications',
   ]) assert.ok(bar.includes(`"${label}"`) || bar.includes(`'${label}'`), label);
+  assert.doesNotMatch(bar, /Diamond Wallet|diamond-store|Smarter.Poker&reg;|Club Commander<sup>/);
   const publicStart = bar.indexOf('if (publicScreen) {');
   const publicBranch = bar.slice(publicStart, bar.indexOf('\n  return (', publicStart));
   assert.ok(publicBranch.includes('data-public-commander-header'));

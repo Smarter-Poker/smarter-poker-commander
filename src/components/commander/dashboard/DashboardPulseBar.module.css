@@ -98,3 +98,51 @@
  .roomControls { grid-column: 1/-1; grid-row: 3; justify-content: flex-start; padding: 0 9px 6px; }
 }
 .metric { box-shadow: inset 0 1px 1px #7199b5,0 2px 3px #020a16; border-radius: 5px; }
+
+/* Match the approved single-row pulse on desktop. Operational actions and
+   secondary metrics remain a disclosure, not a permanent second toolbar. */
+.pulse { margin-bottom: 10px; border-radius: 10px; display: grid; grid-template-columns: minmax(0,1fr) auto; overflow: visible; background: linear-gradient(115deg,#0a2743,#061725 55%,#081c2c); }
+.header { grid-row: 1; grid-column: 1/-1; display: flex; flex-wrap: wrap; align-items: center; padding: 6px 10px; gap: 4px 8px; }
+.title { font-size: clamp(17px,1.5vw,22px); line-height: 1.12; }
+.title svg { color: #1054AE; filter: drop-shadow(0 0 3px #1054AE); }
+.roomStatus { justify-content: flex-start; }
+.roomOpen .roomDot { background: #1054AE; box-shadow: 0 0 5px #1054AE; }
+.refresh { min-height: 26px; padding: 3px 6px; margin-left: auto; }
+.refresh span { display: none; }
+.metrics { grid-column: 1/-1; grid-row: 2; grid-template-columns: repeat(2,minmax(0,1fr)); padding: 4px 5px; gap: 4px; border: 0; }
+.metric { display: flex; justify-content: center; align-items: center; gap: 7px; min-height: 46px; padding: 4px; background: linear-gradient(#113655,#061b2d); border: 0; border-right: 1px solid #4a99c6; border-radius: 4px; }
+.metric > svg { color: #F2F7FF; flex: 0 0 auto; }
+.metricText { display: flex; flex-direction: column; text-align: left; min-width: 0; }
+.metricValue { font-size: clamp(20px,1.85vw,28px); }
+.metricLabel { font-size: clamp(10px,.9vw,14px); font-weight: 600; }
+.dataStatus { grid-row: 3; grid-column: 1; display: flex; align-items: center; gap: 6px; padding: 4px 10px; color: #d8edf8; font-size: 12px; line-height: 1.15; font-weight: 650; }
+.dataStatus svg { color: #1054AE; flex: none; }
+.dataStatus svg.lucide-circle-alert { color: #ffd287; }
+.moreToggle { grid-row: 3; grid-column: 2; display: inline-flex; align-self: center; min-height: 30px; margin: 3px 5px; padding: 3px 8px; white-space: nowrap; }
+.operations { grid-column: 1/-1; grid-row: 4; border-top: 1px solid #305a7d; }
+.operations[hidden] { display: none !important; }
+.extraMetrics { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 5px; padding: 5px 9px; }
+.operations .toolbar { padding: 7px 9px; border: 0; display: flex; }
+.operations .roomControls { display: flex; padding: 0 9px 8px; background: transparent; }
+.operations .additionalActions { display: grid; }
+@media(min-width:768px) { .metrics { grid-template-columns: repeat(4,minmax(0,1fr)); }.operations .additionalActions { display: flex; } }
+@media(min-width:1100px) {
+ .pulse { grid-template-columns: minmax(115px,1.3fr) minmax(0,3.4fr) minmax(82px,.82fr) auto; grid-template-rows: auto auto; align-items: stretch; }
+ .header { grid-row: 1; grid-column: 1; position: relative; display: grid; grid-template-columns: minmax(0,1fr) auto; padding: 4px 5px 4px 8px; gap: 1px 4px; align-content: center; }
+ .title { font-size: clamp(14px,1.5vw,21px); grid-column: 1/-1; white-space: nowrap; gap: 4px; }
+ .title svg { width: clamp(22px,2.4vw,33px); height: auto; }
+ .roomStatus { padding-left: 6px; font-size: 11px; }
+ .refresh { margin-left: 0; grid-column: 2; min-height: 23px; padding: 3px; }
+ .hardStop { grid-column: 1/-1; padding-left: 0; border: 0; }
+ .metrics { grid-row: 1; grid-column: 2; border: 0; padding: 4px 0; gap: 4px; }
+ .metric { min-height: 46px; }
+ .metric > svg { width: clamp(21px,2.2vw,29px); }
+ .dataStatus { grid-row: 1; grid-column: 3; align-self: center; font-size: 11px; padding: 0 5px; }
+ .dataStatus svg { width: 20px; }
+ .moreToggle { grid-row: 1; grid-column: 4; min-width: 28px; min-height: 30px; padding: 4px; }
+ .moreToggle span { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+ .operations { grid-row: 2; }
+}
+.metricArt { display: block; width: clamp(24px,3vw,38px); height: auto; object-fit: contain; flex: 0 0 auto; mix-blend-mode: screen; }
+.statusArt { width: 24px; height: 24px; object-fit: contain; flex: 0 0 auto; mix-blend-mode: screen; }
+@media(min-width:1100px) { .metricArt { width: clamp(25px,2.9vw,39px); } }

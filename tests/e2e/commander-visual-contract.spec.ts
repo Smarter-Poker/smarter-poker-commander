@@ -1262,6 +1262,8 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
 
     // Dashboard Quick-Jump search bar switches back to Light Mode
     const quickJump = page.locator('input[placeholder*="Quick-Jump"]').first();
+    await page.keyboard.press('/');
+    await expect(quickJump).toBeFocused();
     await expect(quickJump).toBeVisible({ timeout: 5_000 });
     await quickJump.fill('Switch To Light Mode');
     await page.waitForTimeout(150);

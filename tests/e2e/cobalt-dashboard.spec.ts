@@ -317,6 +317,61 @@ const roomDialog = (page: Page, title: string) => page.getByRole('dialog', { nam
 const roomTrigger = (page: Page, title: string) => page.getByRole('button', { name: `Open ${title} Tools`, exact: true });
 const dashboardUrl = /\/commander\/dashboard$/;
 
+for (const [width, height] of [[1170, 661], [1440, 810]]) {
+  test(`approved compact landing composition at ${width}x${height}`, async ({ page, dashboard }, info) => {
+    await page.setViewportSize({ width, height });
+    await dashboard.open();
+    const header = page.locator('[data-commander-header="landing"]');
+    await expect(header.getByRole('link', { name: 'Smarter.Poker', exact: true })).toHaveText('Smarter.Poker');
+    await expect(header.getByRole('link', { name: 'Club Commander Dashboard' })).toHaveText('Club Commander');
+    await expect(header.getByRole('link', { name: 'Diamond Wallet' })).toHaveCount(0);
+    await expect(header.getByRole('button', { name: 'Help For Dashboard' })).toBeVisible();
+    const pulse = page.getByRole('region', { name: 'Live Room Pulse And Quick Search' });
+    await expect(pulse.getByText('Room Data Online', { exact: true })).toBeVisible();
+    await expect(pulse.getByRole('button', { name: 'More Actions' })).toHaveAttribute('aria-expanded', 'false');
+    await expect(pulse.getByRole('textbox', { name: 'Quick-Jump Features' })).toBeHidden();
+    await expect(pulse.getByRole('button', { name: 'Open Cash Game', exact: true })).toBeHidden();
+    await expect(pulse.getByRole('button', { name: 'Active Floor Calls: 0' })).toBeHidden();
+    const geometry = await page.evaluate(() => {
+      const header = document.querySelector('[data-commander-header="landing"]')!.getBoundingClientRect();
+      const pulse = document.querySelector('[aria-label="Live Room Pulse And Quick Search"]')!.getBoundingClientRect();
+      const cards = [...document.querySelectorAll('[data-room-card]')].map(e => e.getBoundingClientRect());
+      return { headerHeight: header.height, pulseHeight: pulse.height, gap: pulse.top - header.bottom,
+        firstCardTop: cards[0].top, lastCardBottom: cards[5].bottom, overflow: document.documentElement.scrollWidth - innerWidth };
+    });
+    expect(geometry.headerHeight).toBeLessThanOrEqual(65);
+    expect(geometry.pulseHeight, 'single row Room Pulse on desktop').toBeLessThanOrEqual(75);
+    expect(geometry.gap, 'no redundant venue-title row').toBeLessThanOrEqual(22);
+    expect(geometry.firstCardTop).toBeLessThanOrEqual(200);
+    expect(geometry.lastCardBottom, 'all six cards visible without scrolling at approved desktop proportions').toBeLessThanOrEqual(height);
+    expect(geometry.overflow).toBeLessThanOrEqual(1);
+    const railLabels = await page.getByRole('complementary', { name: 'Room Navigation' }).locator(':scope > button, :scope > details > summary').evaluateAll(elements => elements.map(element => {
+      const range = document.createRange();
+      const label = [...element.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim());
+      if (!label) return { name: element.textContent, lines: 0, fits: false };
+      range.selectNode(label);
+      const text = range.getBoundingClientRect(), button = element.getBoundingClientRect();
+      const iconsFit = [...element.querySelectorAll('svg')].every(icon => { const r = icon.getBoundingClientRect(); return r.left >= button.left && r.right <= button.right; });
+      return { name: label.textContent, lines: range.getClientRects().length, fits: text.left >= button.left && text.right <= button.right && iconsFit };
+    }));
+    expect(railLabels).toHaveLength(7);
+    expect(railLabels.filter(label => label.lines !== 1 || !label.fits)).toEqual([]);
+    await page.screenshot({ path: info.outputPath(`approved-landing-${width}.png`), fullPage: true });
+  });
+}
+
+
+test('Room Pulse does not report online when a successful response has missing metrics', async ({ page, dashboard }) => {
+  await dashboard.open();
+  const pulse = page.getByRole('region', { name: 'Live Room Pulse And Quick Search' });
+  await expect(pulse.getByText('Room Data Online', { exact: true })).toBeVisible();
+  await page.route('**/api/commander/tournaments?*', route => route.fulfill({ json: { success: true, data: {} } }));
+  await pulse.getByRole('button', { name: 'Refresh Room Pulse' }).click();
+  await expect(pulse.getByText('Room Data Limited', { exact: true })).toBeVisible();
+  await expect(pulse.getByText('Room Data Online', { exact: true })).toHaveCount(0);
+});
+
+
 for (const width of [320, 360, 375, 393, 430, 768, 1024, 1440]) {
   test(`responsive dashboard at ${width}px keeps full titles, six artworks and Pulse first`, async ({ page, dashboard }, info) => {
     await page.setViewportSize({ width, height: width === 1440 ? 1100 : 900 });
@@ -336,9 +391,15 @@ for (const width of [320, 360, 375, 393, 430, 768, 1024, 1440]) {
     await expect(page.locator('[data-room-card] button')).toHaveCount(12);
     for (const card of EXPECTED_CARDS) await expect(page.getByRole('button', {name: `All ${card.title} Tools`, exact: true})).toBeVisible();
     await expect(page.locator('[data-room-card-title]')).toHaveText(EXPECTED_CARDS.map(card => card.title));
-    for (const label of ['Seated Players: 7', 'Waitlist Depth: 3', 'Active Floor Calls: 0', 'Active Tournaments: 2', 'Daily Cage Net: $1,250']) {
+    for (const label of ['Seated Players: 7', 'Waitlist Depth: 3', 'Active Tournaments: 2']) {
       await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
     }
+    const moreActions = page.getByRole('button', { name: 'More Actions', exact: true });
+    await expect(moreActions).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByRole('textbox', { name: 'Quick-Jump Features' })).toBeHidden();
+    await moreActions.click();
+    for (const label of ['Active Floor Calls: 0', 'Daily Cage Net: $1,250']) await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Fewer Actions', exact: true }).click();
     // Clubs/casinos/home games do not display Hard Stop (Charity accounts only).
     await expect(page.getByText('Hard Stop 2:00 AM', { exact: true })).toHaveCount(0);
 
@@ -762,6 +823,7 @@ test('keyboard feature search and all five quick actions dispatch their preserve
   await expect(search).not.toBeFocused();
   await expect(page.locator('[data-room-card]')).toHaveCount(6);
 
+  await page.getByRole('button', { name: 'Fewer Actions', exact: true }).click();
   const more = page.getByRole('button', { name: 'More Actions', exact: true });
   await expect(more).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('group', { name: 'More Quick Launch Actions', exact: true, includeHidden: true })).toBeHidden();
@@ -811,9 +873,11 @@ test.describe('dealer permissions', () => {
     await page.setViewportSize({ width: 393, height: 900 });
     await dashboard.open();
     await expect(page.locator('[data-room-card-title]')).toHaveText(['Tables & Floor', 'Staff & Operations']);
+    await page.getByRole('button', { name: 'More Actions', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Open Cash Game', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Add Walk-In', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Clock-In / Out', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Fewer Actions', exact: true }).click();
     await roomTrigger(page, 'Tables & Floor').click();
     const floor = roomDialog(page, 'Tables & Floor');
     await expect(floor.getByRole('button')).toHaveCount(2);
@@ -828,6 +892,7 @@ test.describe('dealer permissions', () => {
     await expect(staff.getByRole('button', { name: 'Employee Maintenance', exact: true })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(staff).toHaveCount(0);
+    await page.getByRole('button', { name: 'More Actions', exact: true }).click();
     await page.getByRole('textbox', { name: 'Quick-Jump Features', exact: true }).fill('Revenue Report');
     await expect(page.getByText('No Tools Match Your Search.', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Revenue Report', exact: true })).toHaveCount(0);
@@ -956,7 +1021,12 @@ test('complete Unicode and long venue names stay accessible without markup or pa
     await dashboard.updateProfile({ id: 990001, name });
     await expect(venueHeading(page)).toHaveText(name);
     await readyDesk(page);
-    await expect(venueHeading(page).locator('*')).toHaveCount(0);
+    // The approved masthead now contains the actual club-selector button.
+    // The venue label itself must stay text-only, never executable markup.
+    const label = venueHeading(page).locator('button > span');
+    await expect(label).toHaveText(name);
+    await expect(label.locator('*')).toHaveCount(0);
+    await expect(venueHeading(page).locator('img, script, iframe, [onerror]')).toHaveCount(0);
     expect(await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - innerWidth)).toBeLessThanOrEqual(1);
     expect(await page.evaluate(() => Boolean((window as Window & { __deskInjected?: boolean }).__deskInjected))).toBe(false);
   }
@@ -1074,6 +1144,7 @@ base('both staff menus switch accounts and open staff tabs follow the selected c
   await expect(page.getByRole('button', { name: 'Second Club (Current)' })).toBeDisabled();
   await page.getByRole('button', { name: 'First Club', exact: true }).click();
   await page.waitForFunction(() => JSON.parse(localStorage.getItem('commander_staff') || 'null')?.venue_id === 10);
+  await page.getByRole('button', { name: 'More Actions', exact: true }).click();
   await page.getByRole('button', { name: 'Sign-In Club' }).click();
   await page.getByLabel('Sign-In Preference').selectOption('ask');
   await page.getByRole('button', { name: 'Save Preference' }).click();
@@ -1084,6 +1155,7 @@ base('both staff menus switch accounts and open staff tabs follow the selected c
   await page.getByRole('button', { name: 'Open Club' }).click();
   await expect(page).toHaveURL(/\/commander\/dashboard$/);
   await page.waitForFunction(() => JSON.parse(localStorage.getItem('commander_staff') || 'null')?.role === 'floor');
+  await page.getByRole('button', { name: 'More Actions', exact: true }).click();
   await page.getByRole('button', { name: 'Sign-In Club' }).click();
   await page.getByLabel('Sign-In Preference').selectOption('10');
   await page.getByRole('button', { name: 'Save Preference' }).click();
@@ -2000,6 +2072,9 @@ test.describe('independent Club Commander header', () => {
     await dashboard.open();
     const header = page.locator('[data-artwork="approved-global-header"]');
     await expect(header).toHaveCount(1);
+    await expect(header.getByRole('link', { name: 'Smarter.Poker', exact: true })).toHaveText('Smarter.Poker');
+    await expect(header.getByRole('link', { name: 'Club Commander Dashboard' })).toHaveText('Club Commander');
+    await expect(header.getByRole('link', { name: 'Diamond Wallet' })).toHaveCount(0);
     await expect(header.getByRole('link', { name: 'Smarter.Poker', exact: true })).toHaveAttribute('href','https://smarter.poker/hub');
     await expect(header.getByRole('link', { name: 'Club Commander Dashboard' })).toHaveAttribute('href','/commander/dashboard');
 
@@ -2012,6 +2087,7 @@ test.describe('independent Club Commander header', () => {
         await expect(header.getByRole('link', { name: 'Smarter.Poker', exact: true })).toHaveCount(0);
         await expect(header.getByRole('link', { name: 'Club Commander Dashboard' })).toHaveAttribute('href','/commander/dashboard');
         await expect(header.getByRole('link', { name: 'My Profile', exact: true })).toBeVisible();
+        await expect(header.getByRole('link', { name: 'Diamond Wallet' })).toHaveCount(0);
         await expect(page.getByRole('navigation', { name: 'Mobile Commander Navigation' })).toHaveCount(0);
         await header.getByRole('button', { name: 'Open Menu', exact: true }).click();
         const drawer = page.locator('.cmd-menu-panel, .standalone-approved-menu');
@@ -2675,13 +2751,12 @@ test('Membership Plans hides Earned Venue Rewards until configured and excludes 
     .toHaveText(['StandardStarting Tier', 'Gold100 Points~10 Hrs Play', 'Platinum250 Points~25 Hrs Play', 'VIP500 Points~50 Hrs Play']);
 });
 
-test('the Promotions & Displays artwork shows all four screens on the card and tool panel', async ({ page, dashboard }) => {
+test('the Promotions & Displays card matches the approved three-screen image and the tool panel retains four screens', async ({ page, dashboard }) => {
   await dashboard.open();
   const card = page.locator('[data-room-card="displays"]');
   const screenTitles = ['WAITING LIST', 'TOURNAMENT 1', 'LEADERBOARDS 2', 'BBJ AND PROMOTIONS'];
-  await expect(card.locator('[data-display-wall] svg')).toHaveAttribute('preserveAspectRatio', 'xMidYMid meet');
-  await expect(card.locator('[data-wall-screen]')).toHaveCount(4);
-  for (const title of screenTitles) await expect(card.locator(`[data-wall-screen="${title}"]`)).toBeVisible();
+  await expect(card.locator('[data-landing-approved-wall] img')).toHaveAttribute('src', /displays-approved-480.webp/);
+  await expect(card.locator('[data-wall-screen]')).toHaveCount(0);
   await card.getByRole('button', { name: 'Open Promotions & Displays Tools' }).click();
   const dialog = page.getByRole('dialog', { name: 'Promotions & Displays' });
   for (const title of screenTitles) await expect(dialog.locator(`[data-wall-screen="${title}"]`)).toBeVisible();
@@ -2733,7 +2808,7 @@ for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
     await dashboard.open();
     const pulse = page.getByRole('region', { name: 'Live Room Pulse And Quick Search' });
-    if (width < 768) await pulse.getByRole('button', { name: 'More Actions', exact: true }).click();
+    await pulse.getByRole('button', { name: 'More Actions', exact: true }).click();
     await expect(pulse.getByRole('group', { name: 'Room Controls' })).toBeVisible();
     const metrics = pulse.getByRole('button', { name: /^(Open Tables|Seated Players|Waitlist Depth|Active Floor Calls|Active Tournaments|Daily Cage Net):/ });
     await expect(metrics).toHaveCount(6);
@@ -2757,7 +2832,7 @@ for (const width of [390, 1440]) {
       };
     }));
     // The mobile disclosure adds one control to the desktop set.
-    expect(controls.length).toBeGreaterThanOrEqual(width < 768 ? 16 : 15);
+    expect(controls.length).toBeGreaterThanOrEqual(16);
     expect(controls.filter(control => !control.upper || !control.lower), 'all visible pulse controls retain upper and lower relief').toEqual([]);
     await pulse.getByRole('button', { name: 'Clear Search' }).click();
     await expect(pulse.getByRole('textbox', { name: 'Quick-Jump Features' })).toHaveValue('');

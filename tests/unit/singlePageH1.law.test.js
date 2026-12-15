@@ -73,10 +73,6 @@ function localImports(file, src) {
 
 // Exact counts. Each reason is verified below; changing a page means changing this list.
 const ALLOWED = {
-  'pages/commander/dashboard.js': {
-    count: 1,
-    reason: 'The dashboard suppresses the shared masthead (PageHeaderSlotContext value noImageHeader) and draws its own cmd-sd-header whose h1 is the venue name.',
-  },
   'pages/commander/qr-code.js': {
     count: 1,
     reason: 'The fullscreen check-in screen returns without CommanderLayout, so it has no masthead and its venue name is the only h1.',
@@ -108,6 +104,10 @@ describe('a Commander page with the masthead has exactly one h1', () => {
   it('the dashboard exception still suppresses the masthead', () => {
     const src = fs.readFileSync('pages/commander/dashboard.js', 'utf8');
     expect(src).toMatch(/<PageHeaderSlotContext\.Provider value=\{noImageHeader\}>/);
+    const header = fs.readFileSync('src/components/commander/shared/ApprovedWorldHubHeader.jsx', 'utf8');
+    expect(jsxH1s(header)).toHaveLength(1);
+    expect(header).toMatch(/dashboard && dashboardVenueName && <div[^>]*data-cobalt-page-header=""><h1>/);
+    expect(src).toMatch(/dashboardVenueName=\{venueName\}/);
   });
 
   it('the qr-code exception h1 sits in a return without CommanderLayout', () => {

@@ -1,6 +1,6 @@
 import dynamic from 'next/dynamic';
 import { useState } from 'react';
-import { Shield } from 'lucide-react';
+import { Shield, MessageCircle, Crown } from 'lucide-react';
 import SharedCommanderLayout from '@smarter-poker/commander-shared/components/commander/shared/CommanderLayout';
 import GlobalHeader from './GlobalHeader';
 
@@ -13,21 +13,27 @@ const HostAlertsBar = dynamic(() => import('./HostAlertsBar'), { ssr: false });
 
 
 
-export default function CommanderLayout({ dashboardCardIds: _unusedIds, dashboardOpenTools: _unusedOpen, dashboardVenueName, ...props }) {
+export default function CommanderLayout({ dashboardCardIds: _unusedIds, dashboardOpenTools: _unusedOpen, dashboardVenueName, dashboardHelp, ...props }) {
   const [openRequest, setOpenRequest] = useState(0);
   const renderAccountMenu = ({ closeMenu }) => (
+    <>
+    {dashboardVenueName && <>
+      <a className="cmd-menu-item" href="https://smarter.poker/hub/messenger"><MessageCircle size={18} /> Messages</a>
+      <a className="cmd-menu-item" href="https://smarter.poker/hub/vip-membership"><Crown size={18} /> VIP Membership</a>
+    </>}
     <button type="button" className="cmd-menu-item" onClick={() => {
       closeMenu();
       setOpenRequest((request) => request + 1);
     }}>
       <Shield size={18} /> Two-Factor Sign In
     </button>
+    </>
   );
   return (
     <>
       <GlobalFloorCallOverlay positionMode="sticky" />
       <HostAlertsBar />
-      <SharedCommanderLayout {...props} renderGlobalHeader={headerProps => <GlobalHeader {...headerProps} dashboardVenueName={dashboardVenueName} />} renderAccountMenu={renderAccountMenu} />
+      <SharedCommanderLayout {...props} renderGlobalHeader={headerProps => <GlobalHeader {...headerProps} dashboardVenueName={dashboardVenueName} dashboardHelp={dashboardHelp} />} renderAccountMenu={renderAccountMenu} />
       <StaffTwoFactorPrompt openRequest={openRequest} />
     </>
   );
