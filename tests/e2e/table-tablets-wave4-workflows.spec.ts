@@ -1410,6 +1410,22 @@ for (const { mode, theme } of referenceThemeCases) {
     if (mode === 'tournament') await expect(page.getByRole('button', { name: 'Update Chip Count', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: 'Close Player Action Menu', exact: true })).toHaveCount(0);
+
+    // The reference is the locked tablet, not the manager's unlocked fleet.
+    // Exercise the real lock action and validate that the artwork is delivered
+    // as actual layered assets, with the roster and service controls still live.
+    await fullscreen.getByRole('button', { name: 'Lock Table Kiosk', exact: true }).click();
+    await expect(fullscreen.getByRole('button', { name: 'Unlock', exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 1536, height: 960 });
+    await expect(fullscreen.locator('[data-seat]')).toHaveCount(9);
+    await expect(fullscreen.getByRole('button', { name: 'Open Camera', exact: true })).toHaveCount(0);
+    await expect(fullscreen.getByRole('button', { name: 'Update Stacks', exact: true })).toHaveCount(0);
+    if (mode === 'tournament') await expect(fullscreen.locator('.tt-tray button')).toHaveCount(6);
+    await expect(fullscreen.locator('[data-tablet-theme-art]').first()).toHaveCSS('background-image', /tablet-reference-atlas/);
+    await expect(fullscreen.locator('[data-seat="1"]')).toHaveCSS('background-image', /tablet-reference-atlas/);
+    const lockedScreenshot = testInfo.outputPath(`${mode}-${theme || 'cobalt-edge'}-locked-reference.png`);
+    await page.screenshot({ path: lockedScreenshot, animations: 'disabled' });
+    await testInfo.attach('locked-reference', { path: lockedScreenshot, contentType: 'image/png' });
     expect(errors).toEqual([]);
   });
 }
