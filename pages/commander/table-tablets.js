@@ -13,6 +13,7 @@ import tableHeading from '../../src/components/commander/tables/TableSessionHead
 import FloorTableNumber from '../../src/components/commander/tables/FloorTableNumber';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
+import Head from 'next/head';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import { Loader2, Battery, BatteryCharging, BatteryLow, Wifi, WifiOff, Camera, CameraOff, Printer, Tablet, ScanLine } from 'lucide-react';
@@ -64,10 +65,18 @@ import {
 import {
     IPAD_PWA_HINT_DISMISSED_KEY,
     computeFleetHealthAlerts,
+    computeScheduledDimLevel,
     createTabletTabGuard,
+    detectWeakCharger,
+    formatDealerDownMinutes,
+    readTabletDimLevel,
     shouldShowIpadPwaInstallHint,
     triggerTabletScanFeedback,
+    writeTabletDimLevel,
 } from '../../src/lib/commander/tabletKioskGuards';
+import { startNfcBadgeListener } from '../../src/lib/commander/nfcBadgeReader';
+import TabletKioskErrorBoundary from '../../src/components/commander/tablets/TabletKioskErrorBoundary';
+import { listPendingActions } from '../../src/lib/commander/offlineActionQueue';
 import {
     acquireTabletCameraStream,
     computeAdaptiveScanDelayMs,
@@ -113,6 +122,10 @@ const FleetPairingQrSheetModal = dynamic(
 );
 const TabletQuickPairModal = dynamic(
     () => import('../../src/components/commander/tablets/TabletQuickPairModal'),
+    { ssr: false }
+);
+const TabletKioskEnhancementsModal = dynamic(
+    () => import('../../src/components/commander/tablets/TabletKioskEnhancementsModal'),
     { ssr: false }
 );
 
@@ -489,7 +502,21 @@ export default function TableTabletsPage() {
     const [showIpadPwaHint, setShowIpadPwaHint] = useState(false);
     const [resyncingFleet, setResyncingFleet] = useState(false);
     const [idleScreenSaverActive, setIdleScreenSaverActive] = useState(false);
+    const [fleetToolsTab, setFleetToolsTab] = useState(null); // null | 'roll_call' | 'activity' | 'ipad_kiosk'
+    const [dimLevel, setDimLevel] = useState(100);
+    const [portraitWarning, setPortraitWarning] = useState(false);
+    const [offlineQueueCount, setOfflineQueueCount] = useState(0);
+    const [offlineQueueDrawerOpen, setOfflineQueueDrawerOpen] = useState(false);
+    const [offlineQueueItems, setOfflineQueueItems] = useState([]);
+    const [unclockedDealerPrompt, setUnclockedDealerPrompt] = useState(null);
+    const [clockingInDealer, setClockingInDealer] = useState(false);
+    const [outgoingNextFlash, setOutgoingNextFlash] = useState(null);
+    const [assetTags, setAssetTags] = useState({});
+    const [dimSchedule, setDimSchedule] = useState(null);
+    const [nfcReady, setNfcReady] = useState(false);
     const tabGuardRef = useRef(null);
+    const prevChargingByTableRef = useRef({});
+    const batterySamplesByTableRef = useRef({});
     const [pinValue, setPinValue] = useState('');
     const [pinError, setPinError] = useState('');
     const [pinLoading, setPinLoading] = useState(false);
@@ -641,10 +668,36 @@ export default function TableTabletsPage() {
         }
     }, [fullscreenTable, lockedTournamentId]);
 
+    const isTableScreenActive = Boolean(lockedTable || fullscreenTable);
+    // The table is a dark surface even when the staff dashboard follows the
+    // light theme. Keep the iPad status area in sync through focus and theme
+    // changes, without changing the staff member's saved theme.
+    useEffect(() => {
+        if (!isTableScreenActive) return;
+        const root = document.documentElement;
+        const tint = document.querySelector('meta[name="theme-color"]');
+        root.setAttribute('data-tablet-fullscreen', '');
+        let restoreTint = tint?.content;
+        const dark = '#040D18';
+        const keepTableTint = () => {
+            if (!tint || tint.content === dark) return;
+            restoreTint = tint.content;
+            tint.content = dark;
+        };
+        keepTableTint();
+        const observer = new MutationObserver(keepTableTint);
+        if (tint) observer.observe(tint, { attributes: true, attributeFilter: ['content'] });
+        return () => {
+            observer.disconnect();
+            root.removeAttribute('data-tablet-fullscreen');
+            if (tint) tint.content = root.dataset.sdTheme === 'dark' ? dark : restoreTint;
+        };
+    }, [isTableScreenActive]);
+
     // ── Body scroll lock when fullscreen is active ──
     // Prevents iOS rubber-band overscroll from revealing the page underneath
     useEffect(() => {
-        if (!fullscreenTable && !lockedTable) return;
+        if (!isTableScreenActive) return;
         const orig = document.body.style.overflow;
         document.body.style.overflow = 'hidden';
         // Also prevent touch-move on body to stop pull-to-refresh / overscroll on tablets
@@ -663,7 +716,7 @@ export default function TableTabletsPage() {
             document.documentElement.style.overscrollBehavior = '';
             document.body.style.overscrollBehavior = '';
         };
-    }, [fullscreenTable, lockedTable]);
+    }, [isTableScreenActive]);
 
     // ── Cleanup camera streams on unmount - prevents tablet camera resource leaks ──
     const dealerCloseTimerRef = useRef(null);
@@ -1053,7 +1106,16 @@ export default function TableTabletsPage() {
                     if (number != null && number !== '') (map[String(number)] ||= []).push(device);
                 }
             }
-            const merged = tokenJson?.success ? mergeDeviceTokenTelemetry(map, apiData(tokenJson)) : map;
+            const tokenPayload = tokenJson?.success ? apiData(tokenJson) : null;
+            const merged = tokenPayload ? mergeDeviceTokenTelemetry(map, tokenPayload) : map;
+            if (tokenPayload?.asset_tags && typeof tokenPayload.asset_tags === 'object') {
+                setAssetTags(tokenPayload.asset_tags);
+            }
+            if (tokenPayload?.dim_schedule && typeof tokenPayload.dim_schedule === 'object') {
+                setDimSchedule(tokenPayload.dim_schedule);
+                const scheduledLvl = computeScheduledDimLevel(tokenPayload.dim_schedule);
+                if (scheduledLvl) setDimLevel(scheduledLvl);
+            }
             setRegistryError(false);
             setDisplayStatus(merged);
             return merged;
@@ -1631,10 +1693,30 @@ export default function TableTabletsPage() {
                 .channel(`commander-table-sync-${venueId}`)
                 .on('broadcast', { event: 'table_sync' }, (msg) => {
                     const payload = msg?.payload || {};
+                    if (payload?.reason === 'fleet_sleep') {
+                        if (tableLock?.table_number) setIdleScreenSaverActive(true);
+                        return;
+                    }
+                    if (payload?.reason === 'fleet_wake') {
+                        setIdleScreenSaverActive(false);
+                        return;
+                    }
+                    if (payload?.reason === 'dim_schedule_updated') {
+                        fetchDisplayStatus();
+                        return;
+                    }
                     if (payload?.reason === 'fleet_resync') {
                         const targetTbl = Number(payload?.table_number || 0);
                         const myLockedNum = Number(tableLock?.table_number || 0);
                         if (!targetTbl || !myLockedNum || targetTbl === myLockedNum) {
+                            if (payload?.reload_idle === true && myLockedNum && fullscreenTable) {
+                                const seatsNow = asArray(fullscreenTable.seats).filter((s) => s && (s.player_name || s.member_id || s.player_id)).length;
+                                const gameNow = getTableGame(fullscreenTable);
+                                if (seatsNow === 0 && (!gameNow || gameNow.status === 'closed') && typeof window !== 'undefined') {
+                                    window.location.reload();
+                                    return;
+                                }
+                            }
                             fetchAll();
                             fetchDisplayStatus();
                             fetchDirectives();
@@ -1654,18 +1736,51 @@ export default function TableTabletsPage() {
         };
     }, [venueId, fetchAll, fetchDisplayStatus, fetchDirectives, tableLock]);
 
-    // Duplicate-tab guard + iPadOS Add-To-Home-Screen hint detection
+    // Duplicate-tab guard + iPadOS Add-To-Home-Screen hint detection + local glare dimmer + orientation guard
     useEffect(() => {
         setShowIpadPwaHint(shouldShowIpadPwaInstallHint());
+        setDimLevel(readTabletDimLevel());
         const guard = createTabletTabGuard({
             onDuplicateChange: (isDup) => setDuplicateTabActive(Boolean(isDup)),
         });
         tabGuardRef.current = guard;
+        const syncOrientation = () => {
+            if (typeof window === 'undefined') return;
+            const isNarrowPortrait = window.innerHeight > window.innerWidth && window.innerWidth < 1024;
+            setPortraitWarning(Boolean(isNarrowPortrait));
+        };
+        syncOrientation();
+        window.addEventListener('resize', syncOrientation);
+        window.addEventListener('orientationchange', syncOrientation);
         return () => {
             guard.destroy();
             tabGuardRef.current = null;
+            window.removeEventListener('resize', syncOrientation);
+            window.removeEventListener('orientationchange', syncOrientation);
         };
     }, []);
+
+    // Track offline action queue count for visible indicator on locked kiosk view
+    useEffect(() => {
+        if (!venueId || typeof window === 'undefined') { setOfflineQueueCount(0); return undefined; }
+        const syncCount = () => {
+            try {
+                const list = listPendingActions(venueId);
+                setOfflineQueueCount(Array.isArray(list) ? list.length : 0);
+            } catch {
+                setOfflineQueueCount(0);
+            }
+        };
+        syncCount();
+        const timer = setInterval(syncCount, 8000);
+        window.addEventListener('online', syncCount);
+        window.addEventListener('offline', syncCount);
+        return () => {
+            clearInterval(timer);
+            window.removeEventListener('online', syncCount);
+            window.removeEventListener('offline', syncCount);
+        };
+    }, [venueId]);
 
     // Memoized modal callbacks so 1-second timer ticks never reset modal effects
     const closeReadinessModal = useCallback(() => setShowReadinessModal(false), []);
@@ -1891,8 +2006,55 @@ export default function TableTabletsPage() {
         }
     }, [venueId, applyLocalTableLock, fetchDisplayStatus]);
 
+    // Manager 1-tap replacement of an active/broken tablet (no 5-minute offline wait)
+    const replaceActiveTable = useCallback(async (tableNumber) => {
+        const parsedNum = Number(tableNumber);
+        if (!venueId || !Number.isInteger(parsedNum) || parsedNum < 1) return false;
+        setClaimingTable(parsedNum);
+        try {
+            const res = await commanderFetch('/api/commander/dealer/device-token', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'replace_active',
+                    table_number: parsedNum,
+                    venue_id: venueId,
+                }),
+            });
+            const json = await parseApiResponse(res);
+            if (res.ok && json.success) {
+                const payload = apiData(json);
+                const mintedToken = String(payload?.token || payload?.device_token || '').trim();
+                if (mintedToken) {
+                    storeDeviceCredential(venueId, mintedToken, payload?.expires_at || null, parsedNum);
+                }
+                applyLocalTableLock(parsedNum, {
+                    pairing_id: payload?.pairing_id || null,
+                    device_id: payload?.device_id || null,
+                });
+                setQuickPairMode(null);
+                setShowAssignPanel(false);
+                playSuccess();
+                setToast({ type: 'success', text: `Replaced Active Table ${parsedNum} Tablet And Locked This Device` });
+                fetchDisplayStatus();
+                return true;
+            }
+            setToast({
+                type: 'error',
+                text: apiError(json, `Could Not Replace Table ${parsedNum} Tablet`),
+            });
+            fetchDisplayStatus();
+            return false;
+        } catch {
+            setToast({ type: 'error', text: 'Network Error Replacing Active Tablet' });
+            return false;
+        } finally {
+            setClaimingTable(null);
+        }
+    }, [venueId, applyLocalTableLock, fetchDisplayStatus]);
+
     // Manager 1-tap remote fleet refresh across all paired tablets via Realtime
-    const handleResyncFleet = useCallback(async (tableNumber = null) => {
+    const handleResyncFleet = useCallback(async (tableNumber = null, { reloadIdle = false } = {}) => {
         if (!venueId || resyncingFleet) return;
         setResyncingFleet(true);
         try {
@@ -1903,15 +2065,18 @@ export default function TableTabletsPage() {
                     action: 'resync_fleet',
                     venue_id: venueId,
                     ...(tableNumber ? { table_number: Number(tableNumber) } : {}),
+                    ...(reloadIdle ? { reload_idle: true } : {}),
                 }),
             });
             const json = await parseApiResponse(res);
             if (res.ok && json.success) {
                 setToast({
                     type: 'success',
-                    text: tableNumber
-                        ? `Re-Sync Sent To Table ${tableNumber} Tablet`
-                        : 'Re-Sync Sent To All Paired Tablets',
+                    text: reloadIdle
+                        ? 'Update Signal Sent To All Idle Tablets'
+                        : tableNumber
+                            ? `Re-Sync Sent To Table ${tableNumber} Tablet`
+                            : 'Re-Sync Sent To All Paired Tablets',
                 });
                 fetchAll();
                 fetchDisplayStatus();
@@ -2299,6 +2464,22 @@ export default function TableTabletsPage() {
             if (data.success) {
                 playScanTone('success');
                 triggerTabletScanFeedback('success');
+                const scanPayload = apiData(data);
+                if (scanPayload?.clocked_in === false && scanPayload?.staff_id) {
+                    setUnclockedDealerPrompt({
+                        staff_id: scanPayload.staff_id,
+                        dealer_name: scanPayload?.dealer?.name || scanPayload?.dealer_name || 'Dealer',
+                    });
+                } else {
+                    setUnclockedDealerPrompt(null);
+                }
+                if (scanPayload?.previous_dealer_ended && scanPayload?.outgoing_next_assignment?.label) {
+                    setOutgoingNextFlash({
+                        dealerName: scanPayload.previous_dealer_ended,
+                        nextLabel: scanPayload.outgoing_next_assignment.label,
+                    });
+                    setTimeout(() => setOutgoingNextFlash(null), 5000);
+                }
                 setScanResult({
                     dealer_name: data.data?.dealer?.name || data.data?.dealer_name || 'Dealer',
                     table_number: data.data?.table_number || scanningTable,
@@ -3139,6 +3320,80 @@ const headers = { 'Content-Type': 'application/json' };
         return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     }, [showPinModal, pinLoading, handleBadgeUnlock]);
 
+    // Always-listening hands-free dealer push-in on locked table screen:
+    // If a USB/Bluetooth scanner emits a STAFF- badge while locked with no modal open,
+    // push the dealer in directly without requiring a tap on the dealer puck.
+    useEffect(() => {
+        const lockedNum = Number(lockedTable);
+        if (!Number.isInteger(lockedNum) || lockedNum < 1 || !venueId || typeof window === 'undefined') return undefined;
+        const anyModalOpen = Boolean(
+            showPinModal || scanningTable || seatScanner || quickPairMode !== null
+            || showPlayerMenu || highHandModal || addTimeModal || crossTableMoveFor
+        );
+        if (anyModalOpen) return undefined;
+        const onHardwareScan = async (event) => {
+            const parsed = event?.detail;
+            if (!parsed || parsed.kind !== 'staff_badge') return;
+            const code = String(parsed.code || parsed.raw || '').trim();
+            if (!code || dealerScanSubmitRef.current) return;
+            event.preventDefault();
+            dealerScanSubmitRef.current = true;
+            try {
+                const res = await commanderFetch('/api/commander/dealer/scan-in', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ venue_id: venueId, qr_code: code, table_number: lockedNum }),
+                });
+                const json = await parseApiResponse(res);
+                if (json.success) {
+                    playScanTone('success');
+                    triggerTabletScanFeedback('success');
+                    const scanPayload = apiData(json);
+                    const dName = scanPayload?.dealer?.name || 'Dealer';
+                    setToast({ type: 'success', text: `${dName} Scanned In At Table ${lockedNum}` });
+                    if (scanPayload?.clocked_in === false && scanPayload?.staff_id) {
+                        setUnclockedDealerPrompt({ staff_id: scanPayload.staff_id, dealer_name: dName });
+                    }
+                    if (scanPayload?.previous_dealer_ended && scanPayload?.outgoing_next_assignment?.label) {
+                        setOutgoingNextFlash({
+                            dealerName: scanPayload.previous_dealer_ended,
+                            nextLabel: scanPayload.outgoing_next_assignment.label,
+                        });
+                        setTimeout(() => setOutgoingNextFlash(null), 5000);
+                    }
+                    fetchAll();
+                    broadcastChange('dealers');
+                    broadcastChange('tables');
+                } else {
+                    playScanTone('error');
+                    triggerTabletScanFeedback('error');
+                    setToast({ type: 'error', text: apiError(json, 'Could Not Scan Dealer In') });
+                }
+            } catch {
+                playScanTone('error');
+                triggerTabletScanFeedback('error');
+            } finally {
+                dealerScanSubmitRef.current = false;
+            }
+        };
+        window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+        let nfcStop = () => {};
+        startNfcBadgeListener({
+            onScan: (code) => {
+                if (typeof window !== 'undefined' && code) {
+                    window.dispatchEvent(new CustomEvent(HARDWARE_SCAN_EVENT, { detail: { code, source: 'web_nfc' } }));
+                }
+            },
+        }).then((handle) => {
+            if (handle?.supported) setNfcReady(true);
+            if (typeof handle?.stop === 'function') nfcStop = handle.stop;
+        }).catch(() => {});
+        return () => {
+            window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+            nfcStop();
+        };
+    }, [lockedTable, venueId, showPinModal, scanningTable, seatScanner, quickPairMode, showPlayerMenu, highHandModal, addTimeModal, crossTableMoveFor, fetchAll]);
+
     // Idle / closed-table screen saver: dims OLED/LCD if locked table has 0 seated
     // players and no active game for 15+ minutes; tap anywhere to wake immediately.
     useEffect(() => {
@@ -3169,10 +3424,46 @@ const headers = { 'Content-Type': 'application/json' };
         };
     }, [lockedTable, fullscreenTable]);
 
-    const fleetHealthAlerts = useMemo(
-        () => computeFleetHealthAlerts(displayStatus),
-        [displayStatus]
-    );
+    const fleetHealthAlerts = useMemo(() => {
+        const nowMs = Date.now();
+        const weakChargerTables = new Set();
+        if (displayStatus && typeof displayStatus === 'object') {
+            for (const [key, rawEntry] of Object.entries(displayStatus)) {
+                const entry = Array.isArray(rawEntry) ? rawEntry[0] : rawEntry;
+                const tNum = Number(entry?.table_number ?? key);
+                const pct = entry?.telemetry?.battery_pct ?? entry?.battery_pct;
+                const chg = entry?.telemetry?.battery_charging ?? entry?.battery_charging;
+                if (Number.isInteger(tNum) && typeof chg === 'boolean' && Number.isFinite(Number(pct))) {
+                    const samples = (batterySamplesByTableRef.current[tNum] || []).slice(-11);
+                    if (chg) {
+                        samples.push({ ts: nowMs, batteryPct: Number(pct), charging: true });
+                        batterySamplesByTableRef.current[tNum] = samples;
+                        if (detectWeakCharger(samples).isWeak) weakChargerTables.add(tNum);
+                    } else {
+                        batterySamplesByTableRef.current[tNum] = [];
+                    }
+                }
+            }
+        }
+        const result = computeFleetHealthAlerts(displayStatus, nowMs, {
+            prevChargingByTable: prevChargingByTableRef.current,
+            weakChargerTables,
+            assetTagsByTable: assetTags,
+        });
+        if (displayStatus && typeof displayStatus === 'object') {
+            const nextMap = { ...prevChargingByTableRef.current };
+            for (const [key, rawEntry] of Object.entries(displayStatus)) {
+                const entry = Array.isArray(rawEntry) ? rawEntry[0] : rawEntry;
+                const tNum = Number(entry?.table_number ?? key);
+                const chg = entry?.telemetry?.battery_charging ?? entry?.battery_charging;
+                if (Number.isInteger(tNum) && typeof chg === 'boolean') {
+                    nextMap[tNum] = chg;
+                }
+            }
+            prevChargingByTableRef.current = nextMap;
+        }
+        return result;
+    }, [displayStatus, assetTags]);
 
     // ── Renders a single table visualization (reused in grid and fullscreen) ──
     const renderTableVisual = (table, isFullscreen = false) => {
@@ -3262,9 +3553,16 @@ const headers = { 'Content-Type': 'application/json' };
                                     <div className="ca-seat__avatar" style={clubArenaDealerPuckStyle(avatarSize)}>
                                         <SeatPortrait player={dealerMap[tNum]} />
                                     </div>
-                                    {/* Name + DEALER label */}
+                                    {/* Name + DEALER label + live down timer */}
                                     <div className="ca-seat__text" style={{ overflow: 'hidden' }}>
-                                        <span className="tt-dealer-label">Dealer</span>
+                                        {(() => {
+                                            const downInfo = formatDealerDownMinutes(dealerMap[tNum]?.started_at);
+                                            return (
+                                                <span className="tt-dealer-label" style={downInfo?.overdue ? { color: '#F2F7FF', fontWeight: 900 } : undefined}>
+                                                    Dealer{downInfo ? ` · ${downInfo.label}` : ''}
+                                                </span>
+                                            );
+                                        })()}
                                         <div className="ca-seat__name" style={{
                                             fontSize, fontWeight: 600, lineHeight: 1.2,
                                             color: '#F2F7FF',
@@ -3615,14 +3913,11 @@ const headers = { 'Content-Type': 'application/json' };
         );
     };
 
-    const isTableScreenActive = Boolean(lockedTable || fullscreenTable);
-
     const sharedOverlays = (
         <>
             <InlineStyle css={`
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
         button:hover { border-color: rgba(16, 84, 174,0.4) !important; }
-        @keyframes fullscreenIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
         @keyframes pulse { from { transform: scale(1); opacity: 1; } to { transform: scale(1.08); opacity: 0.85; } }
       `} />
 
@@ -3698,6 +3993,7 @@ const headers = { 'Content-Type': 'application/json' };
                     claimingTable={claimingTable}
                     onClaimTable={claimTableForThisDevice}
                     onTakeoverOfflineTable={canManageFleet ? takeoverOfflineTable : null}
+                    onReplaceActiveTable={canManageFleet ? replaceActiveTable : null}
                     onRedeemQrPairing={redeemQrPairingForThisDevice}
                     onRefreshStatus={refreshDisplayStatus}
                     onClose={closeQuickPairModal}
@@ -3721,6 +4017,24 @@ const headers = { 'Content-Type': 'application/json' };
                     venueName={venueName}
                     onClose={closePairingQrSheet}
                     setToast={setToast}
+                />
+            )}
+
+            {fleetToolsTab !== null && (
+                <TabletKioskEnhancementsModal
+                    open={fleetToolsTab !== null}
+                    initialTab={fleetToolsTab}
+                    venueId={venueId}
+                    venueName={venueName}
+                    tables={tables}
+                    displayStatus={displayStatus}
+                    fleetAlerts={fleetHealthAlerts}
+                    assetTags={assetTags}
+                    dimSchedule={dimSchedule}
+                    onPingTable={canManageFleet ? pingTableTablet : null}
+                    onRefreshStatus={refreshDisplayStatus}
+                    onResyncFleet={canManageFleet ? handleResyncFleet : null}
+                    onClose={() => setFleetToolsTab(null)}
                 />
             )}
 
@@ -3830,8 +4144,10 @@ const headers = { 'Content-Type': 'application/json' };
     );
 
     if (isTableScreenActive) {
-        const lockedTableNum = Number(lockedTable?.table_number || fullscreenTable?.table_number || fullscreenTable?.number || 0);
+        const lockedTableNum = Number(lockedTable || fullscreenTable?.table_number || fullscreenTable?.number || 0);
+        const dimOpacity = dimLevel === 50 ? 0.45 : dimLevel === 75 ? 0.22 : 0;
         return (
+            <TabletKioskErrorBoundary>
             <div
                 data-kiosk-locked={lockedTable ? 'true' : 'false'}
                 style={{
@@ -3845,6 +4161,9 @@ const headers = { 'Content-Type': 'application/json' };
                 }}
             >
                 <SEOHead title="Commander - Table Tablets" description="Dealer tablet view for all tables." noindex={true} />
+                <Head>
+                    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+                </Head>
                 {lockedTable && !fullscreenTable && (
                     <div data-dark-surface="true" style={{ position: 'fixed', inset: 0, zIndex: 9998, display: 'grid', placeItems: 'center', background: '#061321', color: '#F2F7FF' }}>
                         <div>
@@ -3856,6 +4175,227 @@ const headers = { 'Content-Type': 'application/json' };
                     </div>
                 )}
                 {sharedOverlays}
+                {/* Local Glare Dimmer Mask */}
+                {dimOpacity > 0 && (
+                    <div
+                        data-testid="tablet-glare-dimmer-mask"
+                        aria-hidden="true"
+                        style={{
+                            position: 'fixed',
+                            inset: 0,
+                            zIndex: 2147482000,
+                            background: `rgba(0, 0, 0, ${dimOpacity})`,
+                            pointerEvents: 'none',
+                        }}
+                    />
+                )}
+                {/* Compact Glare Dimmer + Offline Queue Pill on Locked Table */}
+                {lockedTable && (
+                    <div style={{ position: 'fixed', bottom: 12, left: 12, zIndex: 2147482500, display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <SatinButton
+                            variant="ghost"
+                            size="sm"
+                            data-testid="tablet-glare-dimmer-btn"
+                            onClick={() => {
+                                const next = dimLevel === 100 ? 75 : dimLevel === 75 ? 50 : 100;
+                                setDimLevel(writeTabletDimLevel(next));
+                            }}
+                            style={{ minHeight: 36, fontSize: 11, fontWeight: 700, background: 'rgba(6, 19, 33, 0.85)', border: '1px solid #2A4560' }}
+                        >
+                            Dim {dimLevel}%
+                        </SatinButton>
+                        {nfcReady && (
+                            <span
+                                data-testid="locked-nfc-ready-pill"
+                                style={{
+                                    padding: '6px 10px',
+                                    borderRadius: 999,
+                                    fontSize: 11,
+                                    fontWeight: 800,
+                                    background: 'rgba(6, 19, 33, 0.88)',
+                                    border: '1px solid #1054AE',
+                                    color: '#F2F7FF',
+                                }}
+                            >
+                                NFC Ready
+                            </span>
+                        )}
+                        {offlineQueueCount > 0 && (
+                            <SatinButton
+                                variant="primary"
+                                size="sm"
+                                data-testid="locked-offline-queue-pill"
+                                onClick={async () => {
+                                    const items = await listPendingActions().catch(() => []);
+                                    setOfflineQueueItems(Array.isArray(items) ? items : []);
+                                    setOfflineQueueDrawerOpen((v) => !v);
+                                }}
+                                style={{
+                                    minHeight: 34,
+                                    borderRadius: 999,
+                                    fontSize: 11,
+                                    fontWeight: 800,
+                                }}
+                            >
+                                {offlineQueueCount} Queued Offline
+                            </SatinButton>
+                        )}
+                    </div>
+                )}
+                {/* Offline Queue & Conflict Drawer */}
+                {offlineQueueDrawerOpen && (
+                    <div
+                        role="region"
+                        aria-label="Offline Queue Log"
+                        data-testid="offline-queue-drawer"
+                        style={{
+                            position: 'fixed',
+                            bottom: 58,
+                            left: 12,
+                            zIndex: 2147482800,
+                            width: 320,
+                            maxWidth: 'calc(100vw - 24px)',
+                            padding: 12,
+                            borderRadius: 12,
+                            background: '#0A1829',
+                            border: '2px solid #1054AE',
+                            color: '#F2F7FF',
+                            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.65)',
+                        }}
+                    >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                            <span style={{ fontSize: 12, fontWeight: 800 }}>Offline Queue &amp; Sync Log ({offlineQueueItems.length})</span>
+                            <SatinButton variant="ghost" size="sm" onClick={() => setOfflineQueueDrawerOpen(false)} style={{ minHeight: 30, fontSize: 11 }}>
+                                Close
+                            </SatinButton>
+                        </div>
+                        {offlineQueueItems.length === 0 ? (
+                            <div style={{ fontSize: 11, color: '#BDD0E2' }}>All Offline Actions Synced.</div>
+                        ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 180, overflowY: 'auto' }}>
+                                {offlineQueueItems.map((it, idx) => (
+                                    <div key={it.id || idx} style={{ padding: '6px 8px', borderRadius: 8, background: '#061220', border: '1px solid #2A4560', fontSize: 11 }}>
+                                        <div style={{ fontWeight: 700, color: '#F2F7FF' }}>{it.label || it.type || 'Queued Action'}</div>
+                                        <div style={{ color: it.conflict ? '#FCA5A5' : '#BDD0E2' }}>
+                                            {it.conflict ? `Conflict: ${it.conflict}` : 'Waiting For Connection'}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                )}
+                {/* Outgoing Dealer Next Table / Break Flash */}
+                {outgoingNextFlash && (
+                    <div
+                        role="status"
+                        data-testid="outgoing-dealer-next-banner"
+                        style={{
+                            position: 'fixed',
+                            top: 64,
+                            left: '50%',
+                            transform: 'translateX(-50%)',
+                            zIndex: 2147482800,
+                            padding: '10px 18px',
+                            borderRadius: 12,
+                            background: '#1054AE',
+                            border: '2px solid #F2F7FF',
+                            color: '#F2F7FF',
+                            fontSize: 14,
+                            fontWeight: 900,
+                            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.6)',
+                        }}
+                    >
+                        Outgoing: {outgoingNextFlash.dealerName} → Next: {outgoingNextFlash.nextLabel}
+                    </div>
+                )}
+                {/* Unclocked-In Dealer 1-Tap Clock-In Prompt */}
+                {unclockedDealerPrompt && (
+                    <div
+                        role="status"
+                        data-testid="unclocked-dealer-banner"
+                        style={{
+                            position: 'fixed',
+                            top: 14,
+                            left: '50%',
+                            transform: 'translateX(-50%)',
+                            zIndex: 2147482800,
+                            padding: '10px 14px',
+                            borderRadius: 12,
+                            background: '#0A1829',
+                            border: '2px solid #1054AE',
+                            color: '#F2F7FF',
+                            fontSize: 13,
+                            fontWeight: 700,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 10,
+                            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.6)',
+                        }}
+                    >
+                        <span>{unclockedDealerPrompt.dealer_name} Is Not Clocked In Yet.</span>
+                        <SatinButton
+                            variant="primary"
+                            size="sm"
+                            disabled={clockingInDealer}
+                            data-testid="unclocked-dealer-clock-in-btn"
+                            onClick={async () => {
+                                if (clockingInDealer || !venueId) return;
+                                setClockingInDealer(true);
+                                try {
+                                    const res = await commanderFetch('/api/commander/time-clock', {
+                                        method: 'POST',
+                                        headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify({
+                                            venue_id: venueId,
+                                            staff_id: unclockedDealerPrompt.staff_id,
+                                            action: 'clock_in',
+                                        }),
+                                    });
+                                    const json = await parseApiResponse(res);
+                                    if (res.ok && json.success) {
+                                        setToast({ type: 'success', text: `${unclockedDealerPrompt.dealer_name} Clocked In` });
+                                        setUnclockedDealerPrompt(null);
+                                    } else {
+                                        setToast({ type: 'error', text: apiError(json, 'Could Not Clock In Dealer') });
+                                    }
+                                } catch {
+                                    setToast({ type: 'error', text: 'Network Error Clocking In Dealer' });
+                                } finally {
+                                    setClockingInDealer(false);
+                                }
+                            }}
+                            style={{ minHeight: 36 }}
+                        >
+                            {clockingInDealer ? 'Clocking In...' : 'Clock In Now'}
+                        </SatinButton>
+                        <SatinButton variant="ghost" size="sm" onClick={() => setUnclockedDealerPrompt(null)} style={{ minHeight: 36 }}>
+                            Dismiss
+                        </SatinButton>
+                    </div>
+                )}
+                {/* Portrait Orientation Guard */}
+                {portraitWarning && lockedTable && (
+                    <div
+                        role="status"
+                        data-testid="tablet-portrait-orientation-guard"
+                        style={{
+                            position: 'fixed',
+                            bottom: 12,
+                            right: 12,
+                            zIndex: 2147482600,
+                            padding: '8px 12px',
+                            borderRadius: 10,
+                            background: 'rgba(10, 24, 41, 0.94)',
+                            border: '1px solid #1054AE',
+                            color: '#F2F7FF',
+                            fontSize: 12,
+                            fontWeight: 700,
+                        }}
+                    >
+                        Rotate Tablet To Landscape For Best Table View
+                    </div>
+                )}
                 {idleScreenSaverActive && lockedTable && (
                     <div
                         role="button"
@@ -3891,6 +4431,7 @@ const headers = { 'Content-Type': 'application/json' };
                     </div>
                 )}
             </div>
+            </TabletKioskErrorBoundary>
         );
     }
 
@@ -3988,6 +4529,15 @@ const headers = { 'Content-Type': 'application/json' };
                                     >
                                         {resyncingFleet ? 'Re-Syncing...' : 'Re-Sync Fleet'}
                                     </SatinButton>
+                                    <SatinButton
+                                        variant="secondary"
+                                        size="md"
+                                        onClick={() => setFleetToolsTab('roll_call')}
+                                        data-testid="fleet-tools-nav-btn"
+                                        style={{ minHeight: 44 }}
+                                    >
+                                        Fleet Tools
+                                    </SatinButton>
                                 </>
                             )}
                             <SatinButton
@@ -4076,8 +4626,8 @@ const headers = { 'Content-Type': 'application/json' };
                         </div>
                     )}
 
-                    {/* Proactive Low-Battery & Offline Fleet Alert Strip */}
-                    {(fleetHealthAlerts.lowBattery.length > 0 || fleetHealthAlerts.offline.length > 0) && (
+                    {/* Proactive Low-Battery, Weak Charger, Unplugged Cord, Stale Version & Offline Fleet Alert Strip */}
+                    {(fleetHealthAlerts.lowBattery.length > 0 || fleetHealthAlerts.weakCharger?.length > 0 || fleetHealthAlerts.offline.length > 0 || fleetHealthAlerts.unplugged.length > 0 || fleetHealthAlerts.staleVersion.length > 0) && (
                         <div
                             role="status"
                             data-testid="fleet-health-alert-strip"
@@ -4103,9 +4653,24 @@ const headers = { 'Content-Type': 'application/json' };
                                         Low Battery: {fleetHealthAlerts.lowBattery.map((item) => `Table ${item.tableNumber} (${item.batteryPct}%)`).join(', ')}
                                     </span>
                                 )}
+                                {fleetHealthAlerts.weakCharger?.length > 0 && (
+                                    <span>
+                                        Weak Charger: {fleetHealthAlerts.weakCharger.map((item) => `Table ${item.tableNumber}${item.assetTag ? ` (${item.assetTag})` : ''}`).join(', ')}
+                                    </span>
+                                )}
+                                {fleetHealthAlerts.unplugged.length > 0 && (
+                                    <span>
+                                        Unplugged: {fleetHealthAlerts.unplugged.map((item) => `Table ${item.tableNumber}`).join(', ')}
+                                    </span>
+                                )}
                                 {fleetHealthAlerts.offline.length > 0 && (
                                     <span>
                                         Offline Tablets: {fleetHealthAlerts.offline.map((item) => `Table ${item.tableNumber}`).join(', ')}
+                                    </span>
+                                )}
+                                {fleetHealthAlerts.staleVersion.length > 0 && (
+                                    <span>
+                                        Update Available: {fleetHealthAlerts.staleVersion.map((item) => `Table ${item.tableNumber}`).join(', ')}
                                     </span>
                                 )}
                             </div>

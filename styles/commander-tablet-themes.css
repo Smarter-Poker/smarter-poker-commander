@@ -192,3 +192,220 @@
 .tt-cash-time[data-urgent="true"] { animation: tt-clock-warning 1s ease-in-out infinite; border-radius: 6px; }
 @keyframes tt-clock-warning { 0%, 100% { border-color: #ef4444; box-shadow: inset 0 2px 2px #ffffff55, 0 0 0 3px #ef444477, 0 8px 25px #0008; } 50% { border-color: #f2f7ff; box-shadow: inset 0 2px 2px #ffffffaa, 0 0 0 7px #ef444433, 0 8px 25px #0008; } }
 @media (prefers-reduced-motion: reduce) { .tt-clock-instrument[data-urgent="true"] .tt-clock-dial, .tt-cash-time[data-urgent="true"] { animation: none; border-color: #ef4444; } }
+
+/* A standalone iPad draws its status bar on top of the page. The opaque
+   border reserves the same safe rectangle for flex and positioned children. */
+html[data-tablet-fullscreen],
+html[data-tablet-fullscreen] body.cmd-sd,
+html[data-tablet-fullscreen] [data-kiosk-locked] {
+  color-scheme: dark !important;
+  background: #040d18 !important;
+}
+html[data-tablet-fullscreen] body.cmd-sd::before { display: none; }
+.tt-fullscreen.tt-premium {
+  box-sizing: border-box;
+  border: solid #040d18;
+  border-width: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+                env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+.tt-fullscreen .tt-header {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* A light staff dashboard supplies pale button faces. Keep the white
+   fullscreen symbols on dark keys when the underlying account uses it. */
+html[data-sd-theme="light"] :is(.tt-fullscreen .tt-header, .tt-call-toolbar) {
+  --sd-control: var(--tt-panel, linear-gradient(#1d354f, #0a1829));
+  --sd-text: #f2f7ff;
+  --sd-key-depth: inset 0 1px 1px #bdd0e299, inset 0 -2px 1px #040d1880, 0 2px 4px #0009;
+}
+html[data-sd-theme="light"] .tt-premium-clock:not(.tt-counting) .tt-eyebrow { color: var(--sd-text); }
+
+/* A called decision owns the viewport. The setup form and shot clocks retain
+   their independent sizing. Keep every control above the measured dial area. */
+.tt-counting.tt-premium-clock.cmd-satin-scrim {
+  padding: 0;
+  background: #040d18;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.tt-counting.tt-premium-clock .tt-decision.cmd-satin-sheet {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  place-items: stretch;
+  gap: 0;
+  height: 100dvh;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+           env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: radial-gradient(ellipse at top, #132a42, #040d18 80%) !important;
+  color: #f2f7ff;
+}
+.tt-call-toolbar {
+  display: flex;
+  align-items: center;
+  gap: clamp(8px, 1.5vw, 26px);
+  padding: 8px clamp(8px, 1.6vw, 28px);
+  background: linear-gradient(#1d354f, #0a1829);
+  box-shadow: inset 0 1px #bdd0e266, 0 3px 10px #0009;
+  border-bottom: 1px solid #46627d;
+  white-space: nowrap;
+}
+.tt-call-toolbar .tt-eyebrow {
+  margin: 0;
+  font-size: clamp(12px, 1.55vw, 21px);
+  letter-spacing: .05em;
+  color: #bdd0e2;
+}
+.tt-counting .tt-decision .tt-call-toolbar h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: clamp(16px, 2.15vw, 32px);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #f2f7ff;
+}
+.tt-call-toolbar .tt-clock-announcement {
+  min-height: 0;
+  font-size: clamp(13px, 1.5vw, 21px);
+  line-height: 1.2;
+}
+.tt-call-toolbar .tt-decision-buttons { display: flex; gap: 8px; }
+.tt-call-toolbar button { min-width: 44px; min-height: 44px; }
+.tt-call-toolbar .tt-decision-buttons button {
+  padding: 8px clamp(8px, 1.3vw, 22px);
+  font-size: clamp(14px, 1.5vw, 20px);
+}
+.tt-counting .tt-clock-instrument {
+  container-type: size;
+  min-width: 0;
+  min-height: 0;
+  margin: 10px;
+  gap: 0;
+}
+.tt-counting .tt-clock-dial {
+  width: min(95vw, calc(100dvh - 90px));
+  /* WebKit's grid auto minimum can add the ring padding to the height. */
+  width: 100cqmin;
+  height: 100cqmin;
+  min-width: 0;
+  min-height: 0;
+  padding: clamp(6px, 1.65cqmin, 24px);
+}
+.tt-counting .tt-clock-dial__digits {
+  font-size: 48vmin;
+  font-size: 71cqmin;
+  line-height: 1;
+  letter-spacing: -.035em;
+  padding-right: .035em;
+}
+.tt-counting .tt-clock-dial__digits[data-digits="3"] {
+  font-size: 34vmin;
+  font-size: 48cqmin;
+}
+@media (max-width: 890px) {
+  .tt-call-toolbar { gap: 6px; padding-inline: 6px; }
+  .tt-call-toolbar .tt-eyebrow { font-size: 12px; letter-spacing: .025em; }
+  .tt-call-toolbar .tt-decision-buttons button { padding-inline: 7px; font-size: 14px; }
+}
+@media (max-width: 639px) {
+  .tt-call-toolbar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 8px; }
+  .tt-call-toolbar .tt-feedback-controls { grid-column: 1; }
+  .tt-call-toolbar .tt-decision-buttons { grid-column: 2 / -1; justify-self: end; }
+}
+@media (max-width: 479px) {
+  .tt-call-toolbar { grid-template-columns: auto minmax(0, 1fr); }
+  .tt-call-toolbar .tt-clock-announcement { grid-column: 1 / -1; }
+  .tt-call-toolbar .tt-decision-buttons button { font-size: 13px; padding-inline: 6px; }
+}
+/* Long-press player menu. Keep the dismissal control outside the scrolling
+   actions and reserve safe area space even in a standalone tablet window. */
+.cmd-satin-scrim.tt-player-menu-layer {
+  position:fixed; inset:0; z-index:10002; box-sizing:border-box;
+  display:flex; align-items:center; justify-content:center;
+  height:100vh; height:100dvh;
+  background:rgba(0,0,0,.8)!important; -webkit-backdrop-filter:none!important; backdrop-filter:none!important;
+  padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right))
+          max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));
+}
+.tt-player-menu-layer .cmd-satin-sheet.tt-player-menu {
+  --menu-gap:clamp(10px,1.8dvh,16px);
+  --sd-text:#F2F7FF; --sd-silver:#BDD0E2; --sd-surface:#0A1829; --sd-border:#445E77;
+  --sd-navy:none; color-scheme:dark;
+  position:relative; box-sizing:border-box; display:flex; flex-direction:column;
+  width:100%; max-width:644px; max-height:100%; min-width:0; overflow:hidden;
+  padding:var(--menu-gap); gap:var(--menu-gap);
+  color:#F2F7FF; background:#0A1829!important; border:2px solid #445E77; border-radius:20px;
+  box-shadow:inset 0 1px 0 #9FB3C859,0 20px 60px #0009;
+}
+.tt-player-menu__header {
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto 44px;
+  flex:none; gap:6px 14px; align-items:center; overflow-wrap:anywhere;
+  max-height:30dvh; overflow-y:auto; overscroll-behavior:contain;
+}
+.tt-player-menu .tt-player-menu__close {grid-column:-2; grid-row:1; width:44px; min-height:44px; padding:0}
+html[data-sd-theme="light"] .tt-player-menu .cmd-satin-btn[data-variant="secondary"] {background:#132A42; color:#F2F7FF}
+html[data-sd-theme="light"] .tt-player-menu .cmd-satin-input {background:#040D18; color:#F2F7FF; color-scheme:dark}
+.tt-player-menu__header .tt-portrait {
+  position:relative; display:block; width:clamp(44px,8dvh,68px); height:clamp(44px,8dvh,68px);
+  border-radius:50%; border:2px solid #9FB3C8; background:#132A42; overflow:hidden;
+}
+.tt-player-menu__header .tt-portrait img {position:absolute; inset:0; width:100%; height:100%; object-fit:cover}
+.tt-player-menu__header .tt-number {display:none}
+.tt-player-menu__header h3 {margin:0; color:#F2F7FF; font-size:20px; font-weight:800; line-height:1.2}
+.tt-player-menu__header p {margin:4px 0 0; font-size:14px; color:#BDD0E2; line-height:1.3}
+.tt-player-menu__badges {display:flex; justify-content:flex-end; gap:5px; flex-wrap:wrap; max-width:294px}
+.tt-player-menu__body {
+  min-height:0; display:grid; grid-template-columns:minmax(0,1fr); align-items:start;
+  gap:var(--menu-gap); overflow-y:auto; overscroll-behavior:contain; scroll-padding-block:4px;
+}
+.tt-player-menu__actions {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,252px),1fr)); gap:8px;
+}
+.tt-player-menu__actions > * {min-width:0; overflow-wrap:anywhere}
+.tt-player-menu__actions > div,
+.tt-player-menu__actions > button.tt-player-menu__absent:first-of-type:nth-last-of-type(odd) {
+  grid-column:1/-1;
+}
+.tt-player-menu__actions > button {
+  display:flex; align-items:center; justify-content:flex-start; gap:10px; min-height:52px;
+  padding:10px 14px; text-align:left; white-space:normal; font-size:15px; font-weight:700; line-height:1.25;
+}
+.tt-player-menu__actions > button > :first-child {flex:none}
+.tt-player-menu__action,.tt-player-menu__cancel {
+  border:1px solid #445E77; border-radius:12px; color:#F2F7FF; background:#132A42;
+  background-image:linear-gradient(180deg,#ffffff13,transparent 38%,#040D1866);
+  box-shadow:inset 0 1px 1px #BDD0E299,inset 0 -3px 2px #040D1880,0 2px 3px #040D18; cursor:pointer;
+}
+.tt-player-menu__action {border-left-width:3px}
+.tt-player-menu__action:disabled {opacity:.6; cursor:wait}
+.tt-player-menu__cancel {
+  flex:none; width:100%; min-height:48px; padding:10px; font-size:16px; font-weight:750; background-color:#2A4560;
+}
+.tt-player-menu :is(.tt-player-menu__action,.tt-player-menu__cancel):enabled:active {background:#1054AE}
+.tt-player-menu button:focus-visible {outline:3px solid #F2F7FF; outline-offset:-4px}
+.tt-player-menu__runners {max-height:min(24dvh,194px); overflow-y:auto}
+.tt-player-menu__runners > div {flex:none; flex-wrap:wrap}
+.tt-player-menu__runners > div > div {overflow-wrap:anywhere}
+.tt-player-menu__keypad {min-width:0; overflow-wrap:anywhere}
+@media (min-width:940px) {
+  .tt-player-menu-layer .cmd-satin-sheet.tt-player-menu--editing {max-width:980px}
+  .tt-player-menu--editing .tt-player-menu__body {grid-template-columns:minmax(0,1fr) 298px}
+}
+@media (max-width:600px) {
+  .tt-player-menu__header {grid-template-columns:auto minmax(0,1fr) 44px}
+  .tt-player-menu__badges {grid-column:1/-1; justify-content:flex-start; max-width:none}
+  .tt-player-menu .cmd-cash-chip-editor form > div {flex-wrap:wrap}
+}
+@media (max-height:660px) {
+  .tt-player-menu-layer .cmd-satin-sheet.tt-player-menu {--menu-gap:8px}
+  .tt-player-menu__actions {gap:6px}
+  .tt-player-menu__runners {max-height:clamp(96px,19dvh,124px)}
+  .tt-player-menu__actions > button,.tt-player-menu__cancel {min-height:44px; padding-block:7px}
+}
