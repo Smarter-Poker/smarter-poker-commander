@@ -285,26 +285,34 @@ export default async function handler(req, res) {
           // Live push-string mismatch check (using active rotations BEFORE closing prior table rotation)
           let pushStringWarning = null;
           try {
-              const { data: inUseTables } = await getSupabase()
+              const { data: inUseTables, error: inUseTablesErr } = await getSupabase()
                   .from('commander_tables')
                   .select('table_number')
                   .eq('venue_id', venueId)
                   .eq('status', 'in_use')
                   .limit(100);
-              const { data: dealerActiveRots } = await getSupabase()
+              if (inUseTablesErr) {
+                  console.warn('[dealer/scan-in] in-use tables read warning:', inUseTablesErr.message || inUseTablesErr);
+              }
+              const { data: dealerActiveRots, error: dealerActiveRotsErr } = await getSupabase()
                   .from('commander_dealer_rotations')
                   .select('dealer_id, table_number, ended_at')
                   .eq('venue_id', venueId)
                   .eq('dealer_id', dealerId)
                   .is('ended_at', null)
                   .limit(5);
-              pushStringWarning = computePushStringMismatch({
-                  dealerId,
-                  dealerName,
-                  targetTableNumber: tableNum,
-                  inUseTables: Array.isArray(inUseTables) ? inUseTables : [],
-                  activeRotations: Array.isArray(dealerActiveRots) ? dealerActiveRots : [],
-              });
+              if (dealerActiveRotsErr) {
+                  console.warn('[dealer/scan-in] active dealer rotation read warning:', dealerActiveRotsErr.message || dealerActiveRotsErr);
+              }
+              if (!inUseTablesErr && !dealerActiveRotsErr) {
+                  pushStringWarning = computePushStringMismatch({
+                      dealerId,
+                      dealerName,
+                      targetTableNumber: tableNum,
+                      inUseTables: Array.isArray(inUseTables) ? inUseTables : [],
+                      activeRotations: Array.isArray(dealerActiveRots) ? dealerActiveRots : [],
+                  });
+              }
           } catch (psErr) {
               console.warn('[dealer/scan-in] live push-string check warning:', psErr?.message || psErr);
           }
