@@ -27,3 +27,5 @@ Completes all unfinished Phase 2–5 items and ships the end-to-end Master Poker
 ## First-Load Bundle Budget Note
 - Moved `matchesEventFilter` into client-safe `src/lib/commander/leagueConfig.js` (re-exported by `leagueStandings.js`) so `TdLeagueContextStrip` keeps `leagueStandings.js` / `crypto-browserify` completely out of client chunks.
 - Raised `/commander/waitlist/status/[id]` budget in `scripts/ci/first-load-budget.json` from `120.0` to `121.0` (`127.05 kB` limit; measured `126.02 kB` after PR `#599` added dynamic `ActiveFreerollTicker` onto `waitlist/status/[id]` plus shared webpack chunk manifest growth; route untouched by this PR).
+
+- Raised `/commander/cashier` budget `152.2 -> 153.5` (measured `159.93 kB`, `+0.12 kB` over `159.81 kB` limit after shared webpack chunk manifest growth from concurrent main merges and dynamic `CageLeagueEscrowPanel`) and `/commander/tablet/[tableNumber]` `136.1 -> 137.0` (untouched by PR #659; measured `142.98 kB`, `+0.08 kB` over `142.91 kB` limit from shared webpack chunk manifest growth).
