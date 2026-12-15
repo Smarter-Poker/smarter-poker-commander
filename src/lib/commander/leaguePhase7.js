@@ -130,7 +130,7 @@ export function buildPreFinaleReadinessGate({
   }
 
   const w2gAlerts = (payoutLadder || [])
-    .filter((row) => isReportable(Number(row.amount) || 0, 0))
+    .filter((row) => isReportable('tournament_win', Number(row.amount) || 0))
     .map((row) => ({
       place: row.place,
       amount: Number(row.amount) || 0,
