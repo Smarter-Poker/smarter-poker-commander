@@ -17,7 +17,7 @@ const NEW_GAME = { game_type: '', stakes: '', multiplier: 1.25 };
 export default function LoyaltyRulesEditor({ venueId, canManage = false }) {
   const [state, setState] = useState(null);
   const [draft, setDraft] = useState(null);
-  const [item, setItem] = useState({ name: '', cost_points: '', stock: '' });
+  const [item, setItem] = useState({ name: '', cost_points: '', stock: '', fair_market_value_usd: '' });
   const [error, setError] = useState('');
   const [saved, setSaved] = useState('');
   const [busy, setBusy] = useState(false);
@@ -36,6 +36,10 @@ export default function LoyaltyRulesEditor({ venueId, canManage = false }) {
         game_multipliers: Array.isArray(s.game_multipliers) ? s.game_multipliers : [],
         streak_days: s.streak_days ?? 0, streak_bonus: s.streak_bonus ?? 0,
         referral_bonus: s.referral_bonus ?? 0, birthday_bonus: s.birthday_bonus ?? 0,
+        anniversary_bonus: s.anniversary_bonus ?? 0,
+        soft_landing_mode: s.soft_landing_mode || 'none',
+        carryover_pct: s.carryover_pct ?? 0,
+        points_inactivity_expiry_months: s.points_inactivity_expiry_months ?? 0,
         store_enabled: Boolean(s.store_enabled),
       });
       setError('');
@@ -140,12 +144,28 @@ export default function LoyaltyRulesEditor({ venueId, canManage = false }) {
           ['streak_bonus', 'Streak Bonus Points', 100000],
           ['referral_bonus', 'Referral Bonus Points', 100000],
           ['birthday_bonus', 'Birthday Bonus Points', 100000],
+          ['anniversary_bonus', 'Club Anniversary Bonus Points', 100000],
+          ['points_inactivity_expiry_months', 'Spendable Points Dormancy Expiry (Months, 0 = Off)', 36],
         ].map(([key, label, max]) => (
           <label key={key} className="text-xs font-semibold text-[#BDD0E2]">{label}
             <input type="number" min="0" max={max} step="1" value={draft[key]} disabled={!canManage}
               onChange={(e) => set({ [key]: num(e.target.value) })} className={`mt-1 w-full ${FIELD}`} />
           </label>
         ))}
+        <label className="text-xs font-semibold text-[#BDD0E2]">Season Rollover Soft-Landing
+          <select value={draft.soft_landing_mode || 'none'} disabled={!canManage}
+            onChange={(e) => set({ soft_landing_mode: e.target.value })} className={`mt-1 w-full bg-[#0A1829] border border-[#334A61] ${FIELD}`}>
+            <option value="none">None (Full Season Reset)</option>
+            <option value="drop_one_tier">Drop At Most One Tier</option>
+            <option value="carryover_pct">Carry Over Percentage Of Prior Points</option>
+          </select>
+        </label>
+        {draft.soft_landing_mode === 'carryover_pct' && (
+          <label className="text-xs font-semibold text-[#BDD0E2]">Points Carryover Percentage (0-50%)
+            <input type="number" min="0" max="50" step="1" value={draft.carryover_pct ?? 0} disabled={!canManage}
+              onChange={(e) => set({ carryover_pct: num(e.target.value) })} className={`mt-1 w-full ${FIELD}`} />
+          </label>
+        )}
       </section>
 
       <section className="space-y-2" aria-labelledby="loyalty-store">
@@ -177,8 +197,22 @@ export default function LoyaltyRulesEditor({ venueId, canManage = false }) {
               onChange={(e) => setItem({ ...item, cost_points: e.target.value })} className={`${FIELD} w-28`} />
             <input type="number" placeholder="Stock" aria-label="Stock (Blank For Unlimited)" min="0" step="1" value={item.stock}
               onChange={(e) => setItem({ ...item, stock: e.target.value })} className={`${FIELD} w-24`} />
+            <input type="number" placeholder="FMV $" aria-label="Fair Market Value USD (For 1099-MISC)" min="0" step="0.01" value={item.fair_market_value_usd}
+              onChange={(e) => setItem({ ...item, fair_market_value_usd: e.target.value })} className={`${FIELD} w-24`} />
             <SatinButton disabled={busy || !item.name || !item.cost_points}
-              onClick={async () => { if (await send({ action: 'store_item', item: { name: item.name, cost_points: Number(item.cost_points), stock: item.stock === '' ? null : Number(item.stock) } }, 'Reward Added')) setItem({ name: '', cost_points: '', stock: '' }); }}>
+              onClick={async () => {
+                if (await send({
+                  action: 'store_item',
+                  item: {
+                    name: item.name,
+                    cost_points: Number(item.cost_points),
+                    stock: item.stock === '' ? null : Number(item.stock),
+                    fair_market_value_usd: item.fair_market_value_usd === '' ? null : Number(item.fair_market_value_usd),
+                  },
+                }, 'Reward Added')) {
+                  setItem({ name: '', cost_points: '', stock: '', fair_market_value_usd: '' });
+                }
+              }}>
               Add Reward
             </SatinButton>
           </div>

@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 143,
+  "tableCount": 145,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -1122,7 +1122,8 @@
       "processed_by": "string | null",
       "reason": "string | null",
       "type": "string",
-      "venue_id": "number"
+      "venue_id": "number",
+      "applied_comp_multiplier": "numeric"
     },
     "commander_member_events": {
       "created_at": "string",
@@ -1224,7 +1225,16 @@
       "waiver_signature_storage_path": "string | null",
       "waiver_signed_at": "string | null",
       "waiver_signer_name": "string | null",
-      "waiver_version": "string | null"
+      "waiver_version": "string | null",
+      "earned_tier": "text",
+      "earned_tier_label": "text",
+      "earned_tier_color": "text",
+      "earned_points": "integer",
+      "earned_spendable_points": "integer",
+      "earned_cadence_bucket": "text",
+      "earned_rules_revision": "text",
+      "earned_computed_at": "timestamp with time zone",
+      "household_primary_member_id": "uuid"
     },
     "commander_membership_holds": {
       "created_at": "string",
@@ -1271,7 +1281,8 @@
       "tier": "string",
       "tournament_discount_pct": "number | null",
       "updated_at": "string | null",
-      "venue_id": "number"
+      "venue_id": "number",
+      "duo_discount_pct": "integer"
     },
     "commander_membership_promo_codes": {
       "code": "string",
@@ -1609,7 +1620,9 @@
       "member_id": "string",
       "operation_id": "string",
       "venue_id": "number",
-      "voided_at": "string | null"
+      "voided_at": "string | null",
+      "fair_market_value_usd": "numeric",
+      "void_reason": "text"
     },
     "commander_reward_seat_intervals": {
       "ended_at": "string | null",
@@ -1630,7 +1643,8 @@
       "sort_order": "number",
       "stock": "number | null",
       "updated_at": "string",
-      "venue_id": "number"
+      "venue_id": "number",
+      "fair_market_value_usd": "numeric"
     },
     "commander_reward_tier_events": {
       "acknowledged_at": "string | null",
@@ -1927,7 +1941,8 @@
       "total_charge": "number | null",
       "total_paused_minutes": "number | null",
       "updated_at": "string",
-      "venue_id": "number | null"
+      "venue_id": "number | null",
+      "applied_seat_discount_pct": "numeric"
     },
     "commander_tables": {
       "assigned_at": "string | null",
@@ -2034,7 +2049,9 @@
       "status": "string | null",
       "table_number": "number | null",
       "total_invested": "number | null",
-      "tournament_id": "string | null"
+      "tournament_id": "string | null",
+      "applied_tournament_discount_pct": "numeric",
+      "applied_tournament_discount_amount": "numeric"
     },
     "commander_tournament_leaderboards": {
       "created_at": "string | null",
@@ -2279,7 +2296,11 @@
       "vip_perk": "string",
       "vip_points": "number",
       "vip_priority_waitlist": "boolean",
-      "vip_seat_discount_pct": "number"
+      "vip_seat_discount_pct": "number",
+      "soft_landing_mode": "text",
+      "carryover_pct": "integer",
+      "anniversary_bonus": "integer",
+      "points_inactivity_expiry_months": "integer"
     },
     "commander_venue_settings": {
       "auto_comp_rate": "number | null",
@@ -2906,6 +2927,41 @@
       "updated_at": "string | null",
       "voluntary_straddle": "boolean | null",
       "wait_for_big_blind": "boolean"
+    },
+    "commander_reward_season_archives": {
+      "id": "uuid",
+      "venue_id": "bigint",
+      "member_id": "uuid",
+      "cadence_bucket": "text",
+      "final_points": "integer",
+      "final_tier": "text",
+      "final_tier_label": "text",
+      "carryover_points": "integer",
+      "soft_landing_tier": "text",
+      "archived_at": "timestamp with time zone"
+    },
+    "commander_membership_gift_passes": {
+      "id": "uuid",
+      "venue_id": "bigint",
+      "plan_id": "uuid",
+      "plan_name": "text",
+      "plan_tier": "text",
+      "gift_code": "text",
+      "amount_paid": "numeric",
+      "payment_method": "text",
+      "purchaser_member_id": "uuid",
+      "purchaser_name": "text",
+      "recipient_name": "text",
+      "status": "text",
+      "operation_id": "uuid",
+      "transaction_id": "uuid",
+      "redeemed_by_member_id": "uuid",
+      "redeemed_at": "timestamp with time zone",
+      "voided_at": "timestamp with time zone",
+      "expires_at": "timestamp with time zone",
+      "issued_by_staff_id": "uuid",
+      "issued_by_name": "text",
+      "created_at": "timestamp with time zone"
     }
   },
   "rpcs": {
@@ -3272,7 +3328,7 @@
         "p_venue",
         "p_tier"
       ],
-      "sourceMigration": "20261214044512_commander_reward_staff_tools.sql"
+      "sourceMigration": "20261214184912_commander_reward_staff_tools.sql"
     },
     "commander_membership_economics": {
       "params": [
@@ -3280,7 +3336,7 @@
         "p_to",
         "p_venue"
       ],
-      "sourceMigration": "20261214051500_commander_rewards_economics_and_member_events.sql"
+      "sourceMigration": "20261214190538_commander_rewards_economics_and_member_events.sql"
     },
     "commander_membership_hold_end": {
       "params": [
@@ -3437,7 +3493,7 @@
         "p_actor_name",
         "p_operation"
       ],
-      "sourceMigration": "20261214044512_commander_reward_staff_tools.sql"
+      "sourceMigration": "20261214184912_commander_reward_staff_tools.sql"
     },
     "commander_reward_kiosk_redeem": {
       "params": [
@@ -3454,7 +3510,7 @@
       "params": [
         "p_venue"
       ],
-      "sourceMigration": "20261214051500_commander_rewards_economics_and_member_events.sql"
+      "sourceMigration": "20261214190538_commander_rewards_economics_and_member_events.sql"
     },
     "commander_reward_redeem": {
       "params": [
@@ -3475,7 +3531,7 @@
         "p_actor",
         "p_actor_name"
       ],
-      "sourceMigration": "20261214044512_commander_reward_staff_tools.sql"
+      "sourceMigration": "20261214184912_commander_reward_staff_tools.sql"
     },
     "commander_reward_session_bonus": {
       "params": [
@@ -3602,7 +3658,7 @@
       "params": [
         "p_venue"
       ],
-      "sourceMigration": "20261214044512_commander_reward_staff_tools.sql"
+      "sourceMigration": "20261214184912_commander_reward_staff_tools.sql"
     },
     "commander_venue_rewards_summary": {
       "params": [
@@ -3940,7 +3996,87 @@
         "p_user_id",
         "p_pin_hash"
       ]
+    },
+    "commander_multirange_seconds": {
+      "params": [
+        "p_mr"
+      ]
+    },
+    "commander_prev_cadence_bucket": {
+      "params": [
+        "p_cadence",
+        "p_tz",
+        "p_at"
+      ]
+    },
+    "commander_refresh_member_earned_snapshot": {
+      "params": [
+        "p_venue",
+        "p_member"
+      ]
+    },
+    "commander_backfill_venue_earned_snapshots": {
+      "params": [
+        "p_venue"
+      ]
+    },
+    "commander_archive_previous_season": {
+      "params": [
+        "p_venue"
+      ]
+    },
+    "commander_reward_award_anniversary": {
+      "params": [
+        "p_venue",
+        "p_member"
+      ]
+    },
+    "commander_refund_expired_kiosk_vouchers": {
+      "params": [
+        "p_venue",
+        "p_max_age_hours"
+      ]
+    },
+    "commander_fulfill_mobile_membership_checkout": {
+      "params": [
+        "p_venue",
+        "p_member",
+        "p_plan",
+        "p_paid_cents",
+        "p_session_id",
+        "p_operation",
+        "p_timezone",
+        "p_promo_code",
+        "p_apply_credit"
+      ]
+    },
+    "commander_issue_membership_gift_pass": {
+      "params": [
+        "p_venue",
+        "p_plan",
+        "p_price",
+        "p_method",
+        "p_purchaser_member",
+        "p_purchaser_name",
+        "p_recipient_name",
+        "p_gift_code",
+        "p_expires_days",
+        "p_actor",
+        "p_actor_name",
+        "p_operation"
+      ]
+    },
+    "commander_redeem_membership_gift_pass": {
+      "params": [
+        "p_venue",
+        "p_gift_code",
+        "p_member",
+        "p_actor",
+        "p_actor_name",
+        "p_timezone",
+        "p_operation"
+      ]
     }
   },
-  "rpcCount": 115
+  "rpcCount": 125
 }

@@ -207,6 +207,18 @@ export default async function handler(req, res) {
 
       const memberName = [member.first_name, member.last_name].filter(Boolean).join(' ') || 'Member';
       const birthday = member.date_of_birth ? await checkBirthday(getSupabase(), member.venue_id, member_id) : null;
+      let anniversary = null;
+      try {
+        const sb = getSupabase();
+        if (typeof sb.rpc === 'function') {
+          const { data: annData, error: annErr } = await sb.rpc('commander_reward_award_anniversary', {
+            p_venue: Number(member.venue_id),
+            p_member: member_id,
+          });
+          if (annErr) console.warn('[members/checkin] anniversary warning:', annErr.message || annErr);
+          else if (annData?.anniversary_week) anniversary = annData;
+        }
+      } catch { /* non-fatal */ }
 
       return res.status(200).json({
         success: true,
@@ -219,6 +231,8 @@ export default async function handler(req, res) {
           winback_redeemed: winbackRedeemed,
           birthday_week: Boolean(birthday?.birthday_week),
           birthday_bonus_awarded: birthday?.awarded ? Number(birthday.points || 0) : 0,
+          anniversary_week: Boolean(anniversary?.anniversary_week),
+          anniversary_bonus_awarded: anniversary?.awarded ? Number(anniversary.points || 0) : 0,
           host_alerted: Boolean(hostAlert),
         },
       });

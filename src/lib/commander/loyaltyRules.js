@@ -89,11 +89,26 @@ export function parseLoyaltySettings(body) {
     if (r.error) return r;
     changes.game_multipliers = r.value;
   }
-  for (const [key, max] of [['streak_days', 7], ['streak_bonus', 100000], ['referral_bonus', 100000], ['birthday_bonus', 100000]]) {
+  for (const [key, max] of [
+    ['streak_days', 7],
+    ['streak_bonus', 100000],
+    ['referral_bonus', 100000],
+    ['birthday_bonus', 100000],
+    ['anniversary_bonus', 100000],
+    ['carryover_pct', 50],
+    ['points_inactivity_expiry_months', 36],
+  ]) {
     if (body[key] === undefined) continue;
     const n = bonus(body[key], max);
-    if (n === null) return { error: `Enter A Whole Number For ${key.replace('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase())}` };
+    if (n === null) return { error: `Enter A Whole Number For ${key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}` };
     changes[key] = n;
+  }
+  if (body.soft_landing_mode !== undefined) {
+    const mode = String(body.soft_landing_mode || '').trim().toLowerCase();
+    if (!['none', 'drop_one_tier', 'carryover_pct'].includes(mode)) {
+      return { error: 'Soft Landing Mode Must Be None, Drop One Tier, Or Carryover Percentage' };
+    }
+    changes.soft_landing_mode = mode;
   }
   if (body.store_enabled !== undefined) {
     if (typeof body.store_enabled !== 'boolean') return { error: 'Invalid Store Setting' };
@@ -113,7 +128,20 @@ export function parseStoreItem(raw) {
     stock = Number(raw.stock);
     if (!Number.isInteger(stock) || stock < 0 || stock > 1000000) return { error: 'Stock Must Be A Whole Number' };
   }
-  return { value: { name, description: String(raw?.description || '').trim().slice(0, 200), cost_points: cost, stock } };
+  let fmv = null;
+  if (raw?.fair_market_value_usd !== undefined && raw?.fair_market_value_usd !== null && raw?.fair_market_value_usd !== '') {
+    fmv = Math.round(Number(raw.fair_market_value_usd) * 100) / 100;
+    if (!Number.isFinite(fmv) || fmv < 0 || fmv > 1000000) return { error: 'Fair Market Value Must Be Between $0 And $1,000,000' };
+  }
+  return {
+    value: {
+      name,
+      description: String(raw?.description || '').trim().slice(0, 200),
+      cost_points: cost,
+      stock,
+      ...(fmv !== null ? { fair_market_value_usd: fmv } : {}),
+    },
+  };
 }
 
 /** "Mon-Thu 10:00-14:00 2x" style summary for lists and the kiosk. */

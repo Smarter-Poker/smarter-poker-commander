@@ -65,9 +65,10 @@ async function sisterRows(venueId, desk) {
 }
 
 async function getSettings(res, staff, venueId) {
+  const sb = db();
   const [row, rulesRes] = await Promise.all([
     readSettingsRow(venueId),
-    db().from('commander_venue_reward_rules').select('*').eq('venue_id', venueId).maybeSingle(),
+    sb.from('commander_venue_reward_rules').select('*').eq('venue_id', venueId).maybeSingle(),
   ]);
   if (rulesRes.error) throw rulesRes.error;
   const rules = rulesRes.data || null;

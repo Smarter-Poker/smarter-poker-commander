@@ -81,7 +81,7 @@ create index if not exists idx_commander_reward_redemptions_member
 
 alter table public.commander_reward_store_items enable row level security;
 alter table public.commander_reward_redemptions enable row level security;
-revoke all on public.commander_reward_store_items, public.commander_reward_redemptions from public, anon, authenticated;
+revoke all on public.commander_reward_store_items, public.commander_reward_redemptions from public, anon, authenticated, service_role;
 grant select, insert, update on public.commander_reward_store_items, public.commander_reward_redemptions to service_role;
 
 -- ---------------------------------------------------------------- session bonus

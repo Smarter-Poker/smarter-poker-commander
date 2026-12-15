@@ -8,7 +8,7 @@
 import { readAllPages } from './pagedRead';
 import {
   ANOMALY_DEFAULTS, summarizeEconomics, seatDiscountCostByTier, compMultiplierCostByTier,
-  monthlyLiabilityRows, detectRewardAnomalies,
+  monthlyLiabilityRows, detectRewardAnomalies, summarizeTax1099Fmv, computePromoWindowRoi,
 } from './rewardsEconomics';
 
 export const ECONOMICS_ROW_LIMIT = 20000;
@@ -72,7 +72,7 @@ export async function gatherRewardsEconomics(sb, venueId, { start, endInclusive,
       .select('id, member_id, points_delta, floor_tier, source, created_by_name, created_at')
       .eq('venue_id', vid).gte('created_at', lookbackStart).lte('created_at', endInclusive)),
     paged(() => sb.from('commander_table_sessions')
-      .select('id, member_id, membership_tier, started_at, ended_at, status, table_number, total_charge')
+      .select('id, member_id, membership_tier, started_at, ended_at, status, table_number, total_charge, duration_minutes, applied_seat_discount_pct')
       .eq('venue_id', vid).not('member_id', 'is', null)
       .gte('started_at', new Date(startMs - DAY_MS).toISOString()).lte('started_at', endInclusive)),
     paged(() => sb.from('commander_reward_tier_events')
@@ -97,16 +97,19 @@ export async function gatherRewardsEconomics(sb, venueId, { start, endInclusive,
   };
   if (!full) return result;
 
-  const [redemptionsRes, compsRes, plansRes] = await Promise.all([
+  const [redemptionsRes, compsRes, plansRes, rulesRes] = await Promise.all([
     paged(() => sb.from('commander_reward_redemptions')
-      .select('id, member_id, cost_points, voided_at, created_at')
+      .select('id, member_id, cost_points, fair_market_value_usd, voided_at, created_at')
       .eq('venue_id', vid).gte('created_at', start).lte('created_at', endInclusive)),
     paged(() => sb.from('commander_member_comp_log')
-      .select('id, member_id, type, amount, created_at')
+      .select('id, member_id, type, amount, applied_comp_multiplier, created_at')
       .eq('venue_id', vid).gte('created_at', start).lte('created_at', endInclusive)),
     sb.from('commander_membership_plans')
       .select('id, name, tier, seat_fee_discount_pct, comp_multiplier')
       .eq('venue_id', vid).limit(200),
+    sb.from('commander_venue_reward_rules')
+      .select('promo_schedule')
+      .eq('venue_id', vid).maybeSingle(),
   ]);
   if (plansRes.error) throw plansRes.error;
   const redemptions = note('store redemptions', redemptionsRes);
@@ -117,11 +120,14 @@ export async function gatherRewardsEconomics(sb, venueId, { start, endInclusive,
   const members = await readMembersByIds(sb, vid, awardMemberIds);
 
   result.liability_rows = monthlyLiabilityRows({ adjustments: periodAdjustments, redemptions, comps, timeZone });
+  const periodSessions = sessions.filter((s) => Date.parse(s.started_at) >= startMs);
   result.perk_costs = {
-    seat_fee_discount: seatDiscountCostByTier(sessions.filter((s) => Date.parse(s.started_at) >= startMs), plans),
+    seat_fee_discount: seatDiscountCostByTier(periodSessions, plans),
     comp_multiplier: compMultiplierCostByTier(comps, members, plans),
   };
   result.points_redeemed_in_period = redemptions.filter((r) => !r.voided_at).reduce((s, r) => s + (Number(r.cost_points) || 0), 0);
+  result.tax_1099_fmv = summarizeTax1099Fmv(redemptions);
+  result.promo_window_roi = computePromoWindowRoi(periodSessions, rulesRes?.data?.promo_schedule || []);
   return result;
 }
 

@@ -1414,6 +1414,24 @@ async function closeDay(req, res, staff) {
       console.warn('[close-day] scheduled reports failed:', reportErr?.message || reportErr);
     }
 
+    // Phase 6: Auto-refund expired unhonored kiosk vouchers (>24h) and archive
+    // the previous season if a cadence boundary rolled over (best-effort, never blocks close).
+    let rewardsMaintenance = null;
+    try {
+      if (typeof supabase.rpc === 'function') {
+        const [vRes, aRes] = await Promise.all([
+          supabase.rpc('commander_refund_expired_kiosk_vouchers', { p_venue: Number(venueId), p_max_age_hours: 24 }),
+          supabase.rpc('commander_archive_previous_season', { p_venue: Number(venueId) }),
+        ]);
+        rewardsMaintenance = {
+          expired_vouchers_refunded: vRes?.data?.refunded_count || 0,
+          season_archived: aRes?.data?.archived || 0,
+        };
+      }
+    } catch (maintErr) {
+      console.warn('[close-day] rewards maintenance warning:', maintErr?.message || maintErr);
+    }
+
     return res.status(200).json({
       success: true,
       data: {
@@ -1423,6 +1441,7 @@ async function closeDay(req, res, staff) {
         room_open: resultingRoomOpen,
         historical_close: isHistoricalClose,
         scheduled_reports: scheduledReports,
+        ...(rewardsMaintenance ? { rewards_maintenance: rewardsMaintenance } : {}),
       },
     });
   } catch (error) {

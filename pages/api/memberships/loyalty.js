@@ -27,7 +27,7 @@ import { emitMemberEvent } from '../../../src/lib/commander/memberEvents';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DESK_ROLES = [...new Set([...CASHIER_ROLES, ...SUPERVISOR_ROLES])];
-const SETTINGS_COLUMNS = 'venue_id, revision, enabled, promo_schedule, game_multipliers, streak_days, streak_bonus, referral_bonus, birthday_bonus, store_enabled, points_per_hour, reset_cadence';
+const SETTINGS_COLUMNS = 'venue_id, revision, enabled, promo_schedule, game_multipliers, streak_days, streak_bonus, referral_bonus, birthday_bonus, anniversary_bonus, soft_landing_mode, carryover_pct, points_inactivity_expiry_months, store_enabled, points_per_hour, reset_cadence';
 
 let _supabase = null;
 function db() {
@@ -48,7 +48,7 @@ function refusal(res, error, fallback) {
 async function getVenue(res, venueId) {
   const [rulesRes, itemsRes] = await Promise.all([
     db().from('commander_venue_reward_rules').select(SETTINGS_COLUMNS).eq('venue_id', venueId).maybeSingle(),
-    db().from('commander_reward_store_items').select('id, name, description, cost_points, stock, is_active, sort_order')
+    db().from('commander_reward_store_items').select('id, name, description, cost_points, fair_market_value_usd, stock, is_active, sort_order')
       .eq('venue_id', venueId).order('sort_order', { ascending: true }).order('cost_points', { ascending: true }).limit(200),
   ]);
   if (rulesRes.error) throw rulesRes.error;
@@ -162,9 +162,25 @@ async function post(req, res, staff, venueId) {
     const red = data?.redemption;
     if (red?.id) await emitMemberEvent(db(), {
       venueId, type: 'reward.redeemed', memberId, subjectId: red.id, dedupeKey: `reward.redeemed:${red.id}`,
-      payload: { item_id: red.item_id, item_name: red.item_name, cost_points: red.cost_points, cadence_bucket: red.cadence_bucket },
+      payload: { item_id: red.item_id, item_name: red.item_name, cost_points: red.cost_points, fair_market_value_usd: Number(red.fair_market_value_usd || 0), cadence_bucket: red.cadence_bucket },
     });
-    return sendOk(res, data);
+    let fmvYtdUsd = 0;
+    try {
+      const yearStart = new Date(Date.UTC(new Date().getUTCFullYear(), 0, 1)).toISOString();
+      const fmvQ = db().from('commander_reward_redemptions')
+        .select('fair_market_value_usd')
+        .eq('venue_id', Number(venueId))
+        .eq('member_id', memberId)
+        .is('voided_at', null);
+      if (typeof fmvQ.gte === 'function') {
+        const { data: fmvRows, error: fmvErr } = await fmvQ.gte('created_at', yearStart);
+        if (fmvErr) console.warn('[memberships/loyalty] fmv ytd warning:', fmvErr.message || fmvErr);
+        else if (Array.isArray(fmvRows)) {
+          fmvYtdUsd = Math.round(fmvRows.reduce((s, r) => s + Number(r.fair_market_value_usd || 0), 0) * 100) / 100;
+        }
+      }
+    } catch { /* non-fatal */ }
+    return sendOk(res, { ...data, fmv_ytd_usd: fmvYtdUsd, tax_1099_warning: fmvYtdUsd >= 600 });
   }
 
   if (action === 'set_referrer') {

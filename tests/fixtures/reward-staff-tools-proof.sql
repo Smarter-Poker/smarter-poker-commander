@@ -1,4 +1,4 @@
--- Proof for 20261214044512_commander_reward_staff_tools.sql (scripts/ci/test-reward-staff-tools.sh).
+-- Proof for 20261214184912_commander_reward_staff_tools.sql (scripts/ci/test-reward-staff-tools.sh).
 -- Runs after reward-loyalty-proof.sql, on the members, sessions and bonuses it left at venue 1.
 \set ON_ERROR_STOP 1
 create or replace function pg_temp.check(ok boolean, what text) returns void language plpgsql as $$

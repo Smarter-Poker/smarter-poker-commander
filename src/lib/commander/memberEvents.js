@@ -2,7 +2,7 @@
  * First-party member event stream (2026-12-14, Phase 5).
  *
  * The API routes that sell, renew, hold, adjust and redeem write one row per
- * action into commander_member_events (migration 20261214051500): a venue
+ * action into commander_member_events (migration 20261214190538): a venue
  * scoped, append-only outbox that only service_role can read or write. Each
  * write also sends a Realtime broadcast on `commander-member-events-<venue>`
  * that carries the event type and its sequence number and nothing else, so a

@@ -32,7 +32,7 @@ loyalty mechanics change.
   values from before any change, under the same revision check as Save, and
   the restore is recorded as a new version.
 
-Database: `20261214044512_commander_reward_staff_tools.sql`, proved by
+Database: `20261214184912_commander_reward_staff_tools.sql`, proved by
 `scripts/ci/test-reward-staff-tools.sh` (`tests/fixtures/reward-staff-tools-proof.sql`).
 Routes: `pages/api/memberships/member-tiers.js`,
 `pages/api/memberships/reward-rule-history.js`. Tests:

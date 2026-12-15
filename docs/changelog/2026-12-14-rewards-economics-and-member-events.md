@@ -20,7 +20,7 @@ Phase 5 of Membership Plans & Earned Rewards, lane P5b.
 
 ## Migration
 
-`supabase/migrations/20261214051500_commander_rewards_economics_and_member_events.sql`. Proof: `scripts/ci/test-rewards-economics.sh` with `tests/fixtures/rewards-economics-proof.sql`, registered in CI.
+`supabase/migrations/20261214190538_commander_rewards_economics_and_member_events.sql`. Proof: `scripts/ci/test-rewards-economics.sh` with `tests/fixtures/rewards-economics-proof.sql`, registered in CI.
 
 ## Not covered
 

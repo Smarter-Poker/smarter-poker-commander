@@ -29,6 +29,8 @@ import { isEarnedRewardPlan } from './venueRewards';
 import { syncMemberTierMilestone } from './rewardTierEvents';
 import { checkRgSuppression } from './rgSuppression';
 import { sendMemberMessageSms } from './memberInviteSms';
+import { sendWebPushToPlayer } from './webPushSender';
+import { emitMemberEvent } from './memberEvents';
 
 import {
   RELAY_PURPOSE_MEMBER_MESSAGES, MEMBER_MESSAGE_KINDS, DEFAULT_MEMBER_MESSAGE_SETTINGS,
@@ -210,7 +212,7 @@ async function readPlanNames(sb, venueId) {
  * Run one room. `send` and `claim` are injectable for tests.
  * @returns {Promise<object>} a summary with counts, never member details.
  */
-export async function runRoomMemberMessages(sb, { venue, settingsRow, nowMs = Date.now(), dry = false, send = sendMemberMessageSms } = {}) {
+export async function runRoomMemberMessages(sb, { venue, settingsRow, nowMs = Date.now(), dry = false, send = sendMemberMessageSms, push = sendWebPushToPlayer } = {}) {
   const summary = { venue_id: venue.id, considered: 0, sent: 0, skipped: {}, skipped_room: null };
   const bump = (reason) => { summary.skipped[reason] = (summary.skipped[reason] || 0) + 1; };
   const settings = readMemberMessageSettings(settingsRow?.desk_customization);
@@ -236,7 +238,9 @@ export async function runRoomMemberMessages(sb, { venue, settingsRow, nowMs = Da
   for (const { member, played } of byId.values()) {
     if (summary.sent >= MAX_SENDS_PER_ROOM_RUN) { bump('room_cap'); continue; }
     summary.considered += 1;
-    if (!String(member.phone || '').replace(/\D/g, '')) { bump('no_phone'); continue; }
+    const hasPhone = Boolean(String(member.phone || '').replace(/\D/g, ''));
+    const hasUser = Boolean(member.user_id);
+    if (!hasPhone && !hasUser) { bump('no_phone'); continue; }
 
     let earned = null;
     let tierEvents = [];
@@ -288,7 +292,39 @@ export async function runRoomMemberMessages(sb, { venue, settingsRow, nowMs = Da
         hoursToNext: msg.hoursToNext, planName: planNames[member.membership_tier] || member.membership_tier,
         expiresAt: member.membership_expires, graceHours,
       });
-      const result = await send({ supabase: sb, venueId: venue.id, phone: member.phone, userId: member.user_id || null, body });
+      if (msg.kind === 'expiry_grace') {
+        try {
+          await emitMemberEvent(sb, {
+            venueId: venue.id,
+            type: 'membership.expired',
+            memberId: member.id,
+            subjectId: member.id,
+            dedupeKey: `membership.expired:${member.id}:${member.membership_expires || ''}`,
+            payload: { membership_tier: member.membership_tier || null, membership_expires: member.membership_expires || null },
+          });
+        } catch { /* non-fatal */ }
+      }
+      let result = null;
+      if (hasUser && typeof push === 'function') {
+        try {
+          const pushRes = await push(sb, {
+            playerId: member.user_id,
+            venueId: venue.id,
+            title: cleanName(venue.name) || 'Club Commander',
+            body: body.replace(/\s*Reply STOP To Opt Out\.?$/i, ''),
+            url: `https://commander.smarter.poker/commander/rewards/${venue.id}`,
+            tag: `member_msg:${msg.kind}`,
+          });
+          if (pushRes && Number(pushRes.sent || 0) > 0) {
+            result = { sent: true, channel: 'push' };
+          }
+        } catch { /* fall back to SMS cleanly */ }
+      }
+      if (!result) {
+        result = hasPhone
+          ? await send({ supabase: sb, venueId: venue.id, phone: member.phone, userId: member.user_id || null, body })
+          : { sent: false, reason: 'no_phone' };
+      }
       const status = result?.sent ? 'sent' : RETRYABLE.has(result?.reason) ? 'retry' : 'skipped';
       const { error: finErr } = await sb.from('commander_member_message_log')
         .update({ status, reason: result?.sent ? null : String(result?.reason || 'unknown').slice(0, 80), sent_at: result?.sent ? new Date(nowMs).toISOString() : null })

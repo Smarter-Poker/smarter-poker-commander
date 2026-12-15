@@ -73,8 +73,8 @@ loyalty=supabase/migrations/20261214040446_commander_reward_loyalty_mechanics.sq
 "${psql[@]}" -f "$loyalty" -f supabase/migrations/20261214043643_commander_reward_session_bonus_window_dates.sql -f tests/fixtures/reward-loyalty-proof.sql >/dev/null
 predicate=$(sed -n '1s/^-- @live-proof: //p' "$loyalty")
 [[ -n "$predicate" && "$("${psql[@]}" -c "select $predicate")" = t ]]
-# Phase 4 staff tools (20261214044512) on top of the loyalty mechanics.
-staff_tools=supabase/migrations/20261214044512_commander_reward_staff_tools.sql
+# Phase 4 staff tools (20261214184912) on top of the loyalty mechanics.
+staff_tools=supabase/migrations/20261214184912_commander_reward_staff_tools.sql
 "${psql[@]}" -f "$staff_tools" -f tests/fixtures/reward-staff-tools-proof.sql >/dev/null
 predicate=$(sed -n '1s/^-- @live-proof: //p' "$staff_tools")
 [[ -n "$predicate" && "$("${psql[@]}" -c "select $predicate")" = t ]]

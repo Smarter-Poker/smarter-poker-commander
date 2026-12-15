@@ -41,7 +41,7 @@ create index if not exists commander_host_alerts_open_by_day
   where acknowledged_at is null;
 
 alter table public.commander_host_alerts enable row level security;
-revoke all on public.commander_host_alerts from public, anon, authenticated;
+revoke all on public.commander_host_alerts from public, anon, authenticated, service_role;
 grant select, insert, update on public.commander_host_alerts to service_role;
 
 create or replace function public.commander_member_earned_tiers(p_venue bigint, p_members uuid[])

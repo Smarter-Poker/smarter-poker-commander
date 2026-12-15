@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Proves the rewards economics and member event stream migration
-# (20261214051500) against a scratch PostgreSQL: recurring revenue by plan with
+# (20261214190538) against a scratch PostgreSQL: recurring revenue by plan with
 # the grandfathered split, sales by kind, lapses, promo totals, comp balance,
 # points outstanding by tier, the append-only deduplicated outbox, and
 # privileges (service_role only).
@@ -65,7 +65,7 @@ fi
     return jsonb_build_object('enabled', true, 'points', pts, 'tier', 'Standard', 'tier_label', 'Standard', 'comp_multiplier', 1,
       'seat_fee_discount_pct', 0, 'cadence_bucket', '2026');
   end \$f\$;"
-migration=supabase/migrations/20261214051500_commander_rewards_economics_and_member_events.sql
+migration=supabase/migrations/20261214190538_commander_rewards_economics_and_member_events.sql
 "${psql[@]}" -f "$migration" >/dev/null
 "${psql[@]}" -f tests/fixtures/rewards-economics-proof.sql >/dev/null
 predicate=$(sed -n '1s/^-- @live-proof: //p' "$migration")

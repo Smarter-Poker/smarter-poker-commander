@@ -745,6 +745,25 @@ export default function MembershipPlansPage() {
         innerClassName="max-w-4xl mx-auto"
       >
         <div className="flex items-center gap-2">
+          {venueId && (
+            <SatinButton variant="secondary"
+              type="button"
+              onClick={async () => {
+                try {
+                  const { buildLobbyRewardsQrPosterHtml, printHtml } = await import('../../src/lib/commander/receiptTemplates');
+                  const html = buildLobbyRewardsQrPosterHtml({
+                    venueName: venueName || 'Poker Club',
+                    programName: 'Earned Venue Rewards',
+                    rewardsUrl: `https://commander.smarter.poker/commander/rewards/${venueId}`,
+                  });
+                  printHtml(html);
+                } catch { /* non-fatal */ }
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 hover:bg-[#1E3A5F] border border-[#445E77] text-[#F2F7FF] rounded-lg text-sm font-semibold transition-colors"
+            >
+              <Printer className="w-4 h-4" /> Print Lobby QR Sign
+            </SatinButton>
+          )}
           <SatinButton variant="secondary"
             type="button"
             onClick={() => openAutoRenewModal(plans[0] || null)}

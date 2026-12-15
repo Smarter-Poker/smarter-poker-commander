@@ -36,7 +36,7 @@ create index if not exists idx_commander_member_message_log_member_recent
   on public.commander_member_message_log (venue_id, member_id, claimed_at desc);
 
 alter table public.commander_member_message_log enable row level security;
-revoke all on table public.commander_member_message_log from public, anon, authenticated;
+revoke all on table public.commander_member_message_log from public, anon, authenticated, service_role;
 grant select, update on table public.commander_member_message_log to service_role;
 
 create or replace function public.commander_member_message_claim(

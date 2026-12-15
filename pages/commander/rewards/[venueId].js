@@ -17,8 +17,11 @@ import { getToken } from '../../../src/lib/commander/clientAuth';
 import { apiData, apiError } from '../../../src/lib/commander/apiShape';
 import { describeWindow } from '../../../src/lib/commander/loyaltyRules';
 import { rt, readPlayerRewardsLang, savePlayerRewardsLang } from '../../../src/lib/commander/playerRewardsI18n';
+import dynamic from 'next/dynamic';
 import RewardActivityList from '../../../src/components/commander/player/RewardActivityList';
 import PlayerLangToggle from '../../../src/components/commander/player/PlayerLangToggle';
+
+const MobileSelfRenewCard = dynamic(() => import('../../../src/components/commander/player/MobileSelfRenewCard'), { ssr: false });
 
 const CADENCES = new Set(['lifetime', 'annual', 'quarterly', 'monthly']);
 
@@ -335,6 +338,14 @@ export default function PublicVenueRewardsPage() {
                   items={memberResult.activity}
                   unavailable={memberResult.activity_unavailable || []}
                   lang={lang}
+                />
+              )}
+
+              {(memberResult || router.query?.checkout_session_id) && (
+                <MobileSelfRenewCard
+                  venueId={venueId}
+                  cardCode={cardCode.trim()}
+                  checkoutSessionId={typeof router.query?.checkout_session_id === 'string' ? router.query.checkout_session_id : ''}
                 />
               )}
             </SatinPanel>

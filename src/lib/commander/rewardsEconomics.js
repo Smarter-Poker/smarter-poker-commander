@@ -6,7 +6,7 @@
  *
  * The membership figures come from commander_membership_economics and the
  * points figures from commander_reward_points_outstanding (migration
- * 20261214051500). Seat-fee discount cost is estimated from what was
+ * 20261214190538). Seat-fee discount cost is estimated from what was
  * recorded: each table session keeps the membership tier it started on and
  * the discounted rate it was charged, so the discount given is the charge
  * times pct / (100 - pct). Comp multiplier cost is estimated from comps
@@ -65,18 +65,23 @@ export function seatDiscountCostByTier(sessions, plans) {
   const out = new Map();
   for (const s of Array.isArray(sessions) ? sessions : []) {
     const tier = String(s?.membership_tier || '').toLowerCase();
-    const pct = pctByTier.get(tier);
+    const hasExact = s?.applied_seat_discount_pct !== null && s?.applied_seat_discount_pct !== undefined && num(s.applied_seat_discount_pct) > 0;
+    const pct = hasExact ? num(s.applied_seat_discount_pct) : pctByTier.get(tier);
     if (!pct) continue;
-    const row = out.get(tier) || { tier, seat_fee_discount_pct: pct, sessions: 0, charged: 0, estimated_discount: 0, free_sessions: 0 };
+    const key = tier || 'tier_perk';
+    const row = out.get(key) || { tier: key, seat_fee_discount_pct: pct, sessions: 0, exact_sessions: 0, charged: 0, estimated_discount: 0, free_sessions: 0 };
     const charged = Math.max(0, num(s?.total_charge));
     row.sessions += 1;
+    if (hasExact) row.exact_sessions += 1;
     row.charged += charged;
     if (pct >= 100) row.free_sessions += 1;
     else row.estimated_discount += (charged * pct) / (100 - pct);
-    out.set(tier, row);
+    out.set(key, row);
   }
-  return [...out.values()].map((r) => ({ ...r, charged: round2(r.charged), estimated_discount: round2(r.estimated_discount) }))
-    .sort((a, b) => b.estimated_discount - a.estimated_discount);
+  return [...out.values()].map((r) => {
+    const base = { tier: r.tier, seat_fee_discount_pct: r.seat_fee_discount_pct, sessions: r.sessions, charged: round2(r.charged), estimated_discount: round2(r.estimated_discount), free_sessions: r.free_sessions };
+    return r.exact_sessions > 0 ? { ...base, exact_sessions: r.exact_sessions } : base;
+  }).sort((a, b) => b.estimated_discount - a.estimated_discount);
 }
 
 const COMP_AWARD_TYPES = new Set(['award', 'auto_hourly']);
@@ -95,17 +100,22 @@ export function compMultiplierCostByTier(compRows, membersById, plans) {
     if (!c || !(COMP_AWARD_TYPES.has(c.type) || !c.type)) continue;
     const member = membersById?.get?.(c.member_id) || membersById?.[c.member_id];
     const tier = String(member?.membership_tier || '').toLowerCase();
-    const m = multByTier.get(tier);
-    if (!m) continue;
+    const hasExact = c?.applied_comp_multiplier !== null && c?.applied_comp_multiplier !== undefined && num(c.applied_comp_multiplier) > 1;
+    const m = hasExact ? num(c.applied_comp_multiplier) : multByTier.get(tier);
+    if (!m || m <= 1) continue;
     const amount = Math.abs(num(c.amount));
-    const row = out.get(tier) || { tier, comp_multiplier: m, awards: 0, awarded: 0, estimated_extra: 0 };
+    const key = tier || 'tier_perk';
+    const row = out.get(key) || { tier: key, comp_multiplier: m, awards: 0, exact_awards: 0, awarded: 0, estimated_extra: 0 };
     row.awards += 1;
+    if (hasExact) row.exact_awards += 1;
     row.awarded += amount;
     row.estimated_extra += (amount * (m - 1)) / m;
-    out.set(tier, row);
+    out.set(key, row);
   }
-  return [...out.values()].map((r) => ({ ...r, awarded: round2(r.awarded), estimated_extra: round2(r.estimated_extra) }))
-    .sort((a, b) => b.estimated_extra - a.estimated_extra);
+  return [...out.values()].map((r) => {
+    const base = { tier: r.tier, comp_multiplier: r.comp_multiplier, awards: r.awards, awarded: round2(r.awarded), estimated_extra: round2(r.estimated_extra) };
+    return r.exact_awards > 0 ? { ...base, exact_awards: r.exact_awards } : base;
+  }).sort((a, b) => b.estimated_extra - a.estimated_extra);
 }
 
 /** Calendar month of an instant in the venue's zone: '2026-12'. */
@@ -283,7 +293,102 @@ export const ANOMALY_LABELS = Object.freeze({
   large_manual_grant: 'Large Manual Point Grant',
   repeated_status_match: 'Repeated Status Match',
   overlapping_sessions: 'Overlapping Play Sessions',
+  ghost_clock_session: 'Ghost Clock On Closed Or Empty Table',
 });
+
+/**
+ * Flag sessions accruing >30 minutes while their table was marked closed/inactive
+ * or had zero concurrent players recorded (ghost-clock anti-fraud).
+ */
+export function detectGhostClockAnomalies(sessions = [], closedTableNumbers = new Set()) {
+  const closedSet = closedTableNumbers instanceof Set ? closedTableNumbers : new Set(closedTableNumbers || []);
+  const out = [];
+  for (const s of Array.isArray(sessions) ? sessions : []) {
+    if (!s?.member_id || !s.started_at) continue;
+    const mins = num(s.duration_minutes);
+    const tableNum = s.table_number ?? null;
+    if (mins >= 30 && tableNum !== null && closedSet.has(Number(tableNum))) {
+      out.push({
+        kind: 'ghost_clock_session',
+        severity: mins >= 120 ? 'high' : 'medium',
+        member_id: s.member_id,
+        session_id: s.id || null,
+        table_number: Number(tableNum),
+        duration_minutes: Math.round(mins),
+        at: s.ended_at || s.started_at,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Aggregate calendar-year Rewards Store prize FMV per member for IRS 1099-MISC
+ * ($600 threshold) compliance. Voided redemptions are excluded.
+ */
+export function summarizeTax1099Fmv(redemptions = [], year = new Date().getUTCFullYear()) {
+  const byMember = new Map();
+  for (const r of Array.isArray(redemptions) ? redemptions : []) {
+    if (!r || r.voided_at || !r.member_id) continue;
+    const d = new Date(r.created_at || '');
+    if (!Number.isFinite(d.getTime()) || d.getUTCFullYear() !== year) continue;
+    const fmv = Math.max(0, num(r.fair_market_value_usd));
+    if (fmv <= 0) continue;
+    const row = byMember.get(r.member_id) || { member_id: r.member_id, redemptions: 0, total_fmv_usd: 0 };
+    row.redemptions += 1;
+    row.total_fmv_usd += fmv;
+    byMember.set(r.member_id, row);
+  }
+  const members = [...byMember.values()]
+    .map((m) => ({ ...m, total_fmv_usd: round2(m.total_fmv_usd), requires_1099: m.total_fmv_usd >= 600 }))
+    .sort((a, b) => b.total_fmv_usd - a.total_fmv_usd);
+  return {
+    year,
+    total_fmv_usd: round2(members.reduce((s, m) => s + m.total_fmv_usd, 0)),
+    members_over_600: members.filter((m) => m.requires_1099).length,
+    members,
+  };
+}
+
+/**
+ * Compare average session duration & unique players during scheduled promo
+ * multiplier windows vs baseline non-promo sessions (Incremental ROI).
+ */
+export function computePromoWindowRoi(sessions = [], promoSchedule = []) {
+  const hasSchedule = Array.isArray(promoSchedule) && promoSchedule.length > 0;
+  let promoMins = 0; let promoCount = 0; const promoPlayers = new Set();
+  let baseMins = 0; let baseCount = 0; const basePlayers = new Set();
+  for (const s of Array.isArray(sessions) ? sessions : []) {
+    if (!s?.started_at) continue;
+    const d = new Date(s.started_at);
+    if (!Number.isFinite(d.getTime())) continue;
+    const mins = Math.max(0, num(s.duration_minutes));
+    const isoDay = d.getUTCDay() === 0 ? 7 : d.getUTCDay();
+    const hhmm = `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+    const inPromo = hasSchedule && promoSchedule.some((w) => Array.isArray(w?.days) && w.days.includes(isoDay) && hhmm >= w.start && hhmm < w.end);
+    if (inPromo) {
+      promoCount += 1;
+      promoMins += mins;
+      if (s.member_id) promoPlayers.add(String(s.member_id));
+    } else {
+      baseCount += 1;
+      baseMins += mins;
+      if (s.member_id) basePlayers.add(String(s.member_id));
+    }
+  }
+  const promoAvgHours = promoCount > 0 ? round2((promoMins / promoCount) / 60) : 0;
+  const baseAvgHours = baseCount > 0 ? round2((baseMins / baseCount) / 60) : 0;
+  const liftPct = baseAvgHours > 0 ? round2(((promoAvgHours - baseAvgHours) / baseAvgHours) * 100) : 0;
+  return {
+    promo_sessions: promoCount,
+    promo_unique_players: promoPlayers.size,
+    promo_avg_hours: promoAvgHours,
+    baseline_sessions: baseCount,
+    baseline_unique_players: basePlayers.size,
+    baseline_avg_hours: baseAvgHours,
+    avg_session_lift_pct: liftPct,
+  };
+}
 
 /**
  * The "Memberships & Rewards" rows of the weekly owner email, as

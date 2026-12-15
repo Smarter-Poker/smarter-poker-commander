@@ -106,6 +106,19 @@ export function buildAccountingJournalLines(summary = {}, opts = {}) {
   const cashOutCents = toCents(src.total_cash_out ?? src.total_cash_outs ?? 0);
   const promoDropsCents = toCents(src.jackpot_drops ?? src.promotions?.jackpot_drops_total ?? 0);
   const promoPayoutsCents = toCents(src.promo_payouts ?? src.promotions?.total_promo_payouts ?? 0);
+  const deferredMembershipCents = toCents(src.deferred_membership_revenue ?? 0);
+  const rewardsStoreFmvCents = toCents(src.rewards_store_fmv ?? 0);
+
+  if (deferredMembershipCents > 0) {
+    const defAcct = accounts.deferredMembershipRevenue || { key: 'deferredMembershipRevenue', code: '2400', name: 'Deferred Membership Revenue' };
+    pushLine(lines, accounts.cashClearing, deferredMembershipCents, 0, `Deferred Membership & Gift Pass Receipts - ${dateKey}`);
+    pushLine(lines, defAcct, 0, deferredMembershipCents, `Deferred Membership Liability - ${dateKey}`);
+  }
+  if (rewardsStoreFmvCents > 0) {
+    const storeAcct = accounts.rewardsStoreExpense || { key: 'rewardsStoreExpense', code: '5120', name: 'Rewards Store Redemptions Expense' };
+    pushLine(lines, storeAcct, rewardsStoreFmvCents, 0, `Rewards Store Redemptions (FMV) - ${dateKey}`);
+    pushLine(lines, accounts.playerCompLiability, 0, rewardsStoreFmvCents, `Rewards Store Liability Offset - ${dateKey}`);
+  }
 
   // 1. House Revenue Recognition (Time Billing, Memberships, Tournament Fees)
   const netRevenueCents = timeCents + membershipCents + tournamentCents;

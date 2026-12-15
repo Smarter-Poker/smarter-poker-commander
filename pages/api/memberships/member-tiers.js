@@ -19,6 +19,7 @@ import { logAction } from '../../../src/lib/commander/audit';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { parseBulkBonus } from '../../../src/lib/commander/earnedTierTools';
 import { emitMemberEvents } from '../../../src/lib/commander/memberEvents';
+import { isStaffSelfDealing } from '../../../src/lib/commander/selfDealingGuard';
 
 const VENUE = /^[1-9]\d{0,15}$/;
 
@@ -60,6 +61,22 @@ async function bulkBonus(req, res, staff, venueId) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(actorId)) {
     return res.status(403).json({ success: false, error: 'Sign In As A Staff Member To Grant Points' });
   }
+  // Anti-fraud: block staff self-dealing in bulk bonus lists.
+  try {
+    const checkQ = db().from('commander_members')
+      .select('id, user_id, email, phone')
+      .eq('venue_id', Number(venueId));
+    if (typeof checkQ.in === 'function') {
+      const { data: targetRows, error: checkErr } = await checkQ.in('id', parsed.value.memberIds);
+      if (!checkErr && Array.isArray(targetRows) && targetRows.some((m) => isStaffSelfDealing(staff, m))) {
+        return res.status(403).json({
+          success: false,
+          code: 'SELF_DEALING_FORBIDDEN',
+          error: 'Remove Your Own Member Card Before Granting A Bulk Bonus',
+        });
+      }
+    }
+  } catch { /* non-fatal on unit mocks without .in() */ }
   const actorName = String(staff.display_name || staff.name || 'Manager').slice(0, 120);
   const { data, error } = await db().rpc('commander_reward_bulk_bonus', {
     p_venue: Number(venueId),

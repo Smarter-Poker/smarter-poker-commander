@@ -1,4 +1,4 @@
--- Proof for 20261214051500_commander_rewards_economics_and_member_events.sql
+-- Proof for 20261214190538_commander_rewards_economics_and_member_events.sql
 -- (scripts/ci/test-rewards-economics.sh). Venue 3 is this proof's own room.
 \set ON_ERROR_STOP 1
 

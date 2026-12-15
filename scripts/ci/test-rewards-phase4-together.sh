@@ -79,7 +79,7 @@ predicate=$(sed -n '1s/^-- @live-proof: //p' "$loyalty")
 phase4=(
   supabase/migrations/20261214133941_commander_floor_host_alerts_and_tier_badges.sql
   supabase/migrations/20261214134001_commander_reward_kiosk_vouchers.sql
-  supabase/migrations/20261214044512_commander_reward_staff_tools.sql
+  supabase/migrations/20261214184912_commander_reward_staff_tools.sql
 )
 for m in "${phase4[@]}"; do "${psql[@]}" -f "$m" >/dev/null; done
 "${psql[@]}" -f tests/fixtures/floor-host-alerts-proof.sql -f tests/fixtures/reward-kiosk-vouchers-proof.sql -f tests/fixtures/reward-staff-tools-proof.sql >/dev/null

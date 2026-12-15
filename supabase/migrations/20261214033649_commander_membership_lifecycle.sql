@@ -114,7 +114,7 @@ alter table public.commander_membership_promo_redemptions enable row level secur
 alter table public.commander_guest_pass_uses enable row level security;
 revoke all on public.commander_membership_holds, public.commander_membership_promo_codes,
   public.commander_membership_promo_redemptions, public.commander_guest_pass_uses
-  from public, anon, authenticated;
+  from public, anon, authenticated, service_role;
 grant select, insert, update on public.commander_membership_holds, public.commander_membership_promo_codes,
   public.commander_membership_promo_redemptions, public.commander_guest_pass_uses to service_role;
 

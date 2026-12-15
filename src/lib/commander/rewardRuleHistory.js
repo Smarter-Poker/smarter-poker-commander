@@ -3,7 +3,7 @@
  *
  * ruleChangeAuthor: the attribution columns every update of
  * commander_venue_reward_rules carries; the trigger from
- * 20261214044512_commander_reward_staff_tools.sql copies them into the version
+ * 20261214184912_commander_reward_staff_tools.sql copies them into the version
  * row and clears them on the live row.
  *
  * describeRuleChanges: plain words for the history drawer.
