@@ -321,6 +321,14 @@ for (const width of [320, 375, 393, 430, 768, 1024, 1440]) {
   test(`responsive dashboard at ${width}px keeps full titles, six artworks and Pulse first`, async ({ page, dashboard }, info) => {
     await page.setViewportSize({ width, height: width === 1440 ? 1100 : 900 });
     await dashboard.open();
+    const header = page.locator('[data-commander-header="landing"]');
+    await expect(header.getByRole('link', { name: 'Club Commander Dashboard' })).toBeVisible();
+    const headerOverlap = await header.evaluate(element => {
+      const brand = element.querySelector('a[href="/commander/dashboard"]')!.getBoundingClientRect();
+      const venue = element.querySelector('button[aria-label^="Change Club"]')!.getBoundingClientRect();
+      return brand.right > venue.left && brand.left < venue.right && brand.bottom > venue.top && brand.top < venue.bottom;
+    });
+    expect(headerOverlap, 'Commander brand and venue selector must not overlap').toBe(false);
     await expect(page.locator('[data-cobalt-page-header]')).toHaveCount(1);
     await expect(page.locator('[data-cobalt-page-header] h1')).toHaveText('Cobalt Verified Room');
     await expect(page.locator('[data-page-help]')).toHaveCount(1);

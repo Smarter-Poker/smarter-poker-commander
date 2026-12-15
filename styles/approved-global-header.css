@@ -333,5 +333,5 @@
 
 /* Independent Commander staff header offsets. Public output retains its existing sizing. */
 html:has([data-commander-header]) { --app-header-height: 64px; }
-@media(max-width:767px) { html:has([data-commander-header]) { --app-header-height: 58px; } html:has([data-commander-header="landing"]) { --app-header-height: 102px; } }
+@media(max-width:900px) { html:has([data-commander-header]) { --app-header-height: 58px; } html:has([data-commander-header="landing"]) { --app-header-height: 102px; } }
 @media(max-width:420px) { html:has([data-commander-header="landing"]) { --app-header-height: 125px; } }

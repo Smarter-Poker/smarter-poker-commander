@@ -15,5 +15,9 @@
 .extras > div { position: absolute; top: calc(100% + 8px); right: 0; width: max-content; padding: 7px; background: #061b2b; border: 1px solid #82b3d5; border-radius: 10px; box-shadow: 0 6px 20px #000a; }
 .extras a { display: flex; align-items: center; gap: 8px; color: #fff; padding: 9px; text-decoration: none; }
 .frame :is(a,button,summary):focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-@media(max-width:767px) { .frame { min-height: 58px; gap: 5px; flex-wrap: wrap; }.brand { font-size: clamp(16px,4vw,24px); }.hub { border: 0; padding: 0; }.hub span { font-size: 11px; }.hub svg { width: 20px; }.venue { order: 5; flex: 1; min-height: 34px; }.venue span { max-width: none; }.icon,.profile,.extras summary { flex-basis: 34px; width: 34px; height: 34px; } }
+@media(max-width:900px) { .frame { min-height: 58px; gap: 5px; flex-wrap: wrap; }.brand { font-size: clamp(16px,4vw,24px); }.hub { border: 0; padding: 0; }.hub span { font-size: 11px; }.hub svg { width: 20px; }.venue { order: 5; flex: 1; min-height: 34px; }.venue span { max-width: none; }.icon,.profile,.extras summary { flex-basis: 34px; width: 34px; height: 34px; } }
 @media(max-width:420px) { .header[data-commander-header="landing"] .brand { order: 4; flex-basis: 100%; text-align: center; }.frame .hub { flex: 1; }.venue { flex-basis: 100%; } }
+@media(min-width:421px) and (max-width:900px) {
+  .header[data-commander-header="landing"] .venue { flex-basis: 100%; }
+  .header[data-commander-header="landing"] .brand { min-width: max-content; }
+}
