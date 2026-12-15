@@ -352,7 +352,7 @@ describe('3. TabletQuickPairModal, table-tablets.js & PWA Chromeless Contracts',
     expect(pageSrc).toContain('const isTableScreenActive = Boolean(lockedTable || fullscreenTable);');
     expect(pageSrc).toContain('if (isTableScreenActive) {');
     expect(pageSrc).toContain('Assign This Tablet');
-    expect(pageSrc).toContain('Scan Pairing QR');
+    expect(pageSrc).toContain('Scan Table QR');
     expect(pageSrc).toContain('claimTableForThisDevice');
     expect(pageSrc).toContain('redeemQrPairingForThisDevice');
     expect(pageSrc).toContain('requestTabletFullscreen');

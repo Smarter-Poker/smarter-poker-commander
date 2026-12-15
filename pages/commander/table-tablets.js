@@ -3421,7 +3421,7 @@ const headers = { 'Content-Type': 'application/json' };
                                 data-testid="open-qr-scanner-btn"
                                 style={{ minHeight: 44 }}
                             >
-                                Scan Pairing QR
+                                Scan Table QR
                             </SatinButton>
                             <SatinButton variant={showAssignPanel ? 'secondary' : 'primary'} size="lg"
                                 pressed={!showAssignPanel} onClick={() => setShowAssignPanel(false)}>Live Tables</SatinButton>

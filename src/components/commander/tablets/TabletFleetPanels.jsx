@@ -1697,7 +1697,7 @@ export default function TabletFleetPanels({
               data-testid="fleet-scan-pairing-qr-btn"
               style={{ minHeight: 44 }}
             >
-              <ScanLine size={15} aria-hidden="true" /> Scan Pairing QR
+              <ScanLine size={15} aria-hidden="true" /> Scan Table QR
             </SatinButton>
           )}
           <SatinButton
