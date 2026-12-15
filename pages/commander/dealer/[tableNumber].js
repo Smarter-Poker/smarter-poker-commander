@@ -441,6 +441,28 @@ export default function DealerTablet() {
   const [unlockPin, setUnlockPin] = useState('');
   const [unlockPinError, setUnlockPinError] = useState('');
   const [unlockPinBusy, setUnlockPinBusy] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(true);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return undefined;
+    const syncFs = () => {
+      const active = Boolean(
+        document.fullscreenElement
+        || document.webkitFullscreenElement
+        || window.navigator?.standalone === true
+        || window.matchMedia?.('(display-mode: standalone)')?.matches
+        || window.matchMedia?.('(display-mode: fullscreen)')?.matches
+      );
+      setIsFullscreen(active);
+    };
+    syncFs();
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFs);
+      document.removeEventListener('webkitfullscreenchange', syncFs);
+    };
+  }, []);
   const [auditDrawerOpen, setAuditDrawerOpen] = useState(false);
   const [auditStaffSession, setAuditStaffSession] = useState(null);
   const [dealerHandoffBanner, setDealerHandoffBanner] = useState(null);
@@ -3919,6 +3941,23 @@ export default function DealerTablet() {
             </p>
           </div>
           <div className="flex items-center gap-2"><TabletFeedbackControls />
+            {!isPreview && !isFullscreen && (
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                data-testid="dealer-enter-fullscreen-btn"
+                onClick={() => {
+                  const root = document.documentElement;
+                  const fn = root?.requestFullscreen || root?.webkitRequestFullscreen;
+                  if (typeof fn === 'function') {
+                    Promise.resolve(fn.call(root)).catch(() => {});
+                  }
+                }}
+                style={{ minHeight: 36, fontSize: 11, fontWeight: 700 }}
+              >
+                Full Screen
+              </SatinButton>
+            )}
             {effectiveVenueId && <ActiveFreerollTicker venueId={effectiveVenueId} variant="dealer" />}
             {dealerFreerollCutoffAlert && (
               <div

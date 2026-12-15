@@ -62,6 +62,13 @@ import {
     requestTabletFullscreen,
 } from '../../src/lib/commander/tabletQuickPair';
 import {
+    IPAD_PWA_HINT_DISMISSED_KEY,
+    computeFleetHealthAlerts,
+    createTabletTabGuard,
+    shouldShowIpadPwaInstallHint,
+    triggerTabletScanFeedback,
+} from '../../src/lib/commander/tabletKioskGuards';
+import {
     acquireTabletCameraStream,
     computeAdaptiveScanDelayMs,
     formatCameraError,
@@ -478,6 +485,11 @@ export default function TableTabletsPage() {
     const lockedTable = tableLock?.table_number;
     const fullscreenTable = resolveTabletSelection(tables, tableLock || selectedTable, venueId);
     const [showPinModal, setShowPinModal] = useState(false);
+    const [duplicateTabActive, setDuplicateTabActive] = useState(false);
+    const [showIpadPwaHint, setShowIpadPwaHint] = useState(false);
+    const [resyncingFleet, setResyncingFleet] = useState(false);
+    const [idleScreenSaverActive, setIdleScreenSaverActive] = useState(false);
+    const tabGuardRef = useRef(null);
     const [pinValue, setPinValue] = useState('');
     const [pinError, setPinError] = useState('');
     const [pinLoading, setPinLoading] = useState(false);
@@ -789,19 +801,23 @@ export default function TableTabletsPage() {
                         return;
                     }
                     playSuccess();
+                    if (typeof triggerTabletScanFeedback === 'function') triggerTabletScanFeedback('success');
                     setTableLock(null);
                     setFullscreenTable(null);
                     setShowPinModal(false);
                     setPinValue('');
                     if (typeof onUnlockCleanup === 'function') onUnlockCleanup(apiData(json).staff);
                 } else {
+                    if (typeof triggerTabletScanFeedback === 'function') triggerTabletScanFeedback('error');
                     setPinError('Owner, Manager, Or Admin PIN Required');
                 }
             } else {
+                if (typeof triggerTabletScanFeedback === 'function') triggerTabletScanFeedback('error');
                 setPinError(apiError(json, 'Invalid PIN'));
             }
         } catch {
             if (attempt !== unlockRead.current) return;
+            if (typeof triggerTabletScanFeedback === 'function') triggerTabletScanFeedback('error');
             setPinError('Network Error - Try Again');
         }
         setPinLoading(false);
@@ -1604,7 +1620,18 @@ export default function TableTabletsPage() {
         try {
             channel = supabase
                 .channel(`commander-table-sync-${venueId}`)
-                .on('broadcast', { event: 'table_sync' }, () => {
+                .on('broadcast', { event: 'table_sync' }, (msg) => {
+                    const payload = msg?.payload || {};
+                    if (payload?.reason === 'fleet_resync') {
+                        const targetTbl = Number(payload?.table_number || 0);
+                        const myLockedNum = Number(tableLock?.table_number || 0);
+                        if (!targetTbl || !myLockedNum || targetTbl === myLockedNum) {
+                            fetchAll();
+                            fetchDisplayStatus();
+                            fetchDirectives();
+                        }
+                        return;
+                    }
                     fetchAll();
                 })
                 .subscribe();
@@ -1616,7 +1643,20 @@ export default function TableTabletsPage() {
                 try { supabase.removeChannel(channel); } catch { /* ignore cleanup error */ }
             }
         };
-    }, [venueId, fetchAll]);
+    }, [venueId, fetchAll, fetchDisplayStatus, fetchDirectives, tableLock]);
+
+    // Duplicate-tab guard + iPadOS Add-To-Home-Screen hint detection
+    useEffect(() => {
+        setShowIpadPwaHint(shouldShowIpadPwaInstallHint());
+        const guard = createTabletTabGuard({
+            onDuplicateChange: (isDup) => setDuplicateTabActive(Boolean(isDup)),
+        });
+        tabGuardRef.current = guard;
+        return () => {
+            guard.destroy();
+            tabGuardRef.current = null;
+        };
+    }, []);
 
     // Memoized modal callbacks so 1-second timer ticks never reset modal effects
     const closeReadinessModal = useCallback(() => setShowReadinessModal(false), []);
@@ -1746,6 +1786,136 @@ export default function TableTabletsPage() {
         claimTableForThisDevice(tableNumber);
     }, [claimTableForThisDevice]);
 
+    // Unlock with Manager Badge Scan (USB/Bluetooth QR wedge while Unlock modal is open)
+    const handleBadgeUnlock = useCallback(async (qrCode) => {
+        const cleanCode = String(qrCode || '').trim();
+        if (!cleanCode || !venueId) return;
+        const attempt = ++unlockRead.current;
+        setPinLoading(true);
+        setPinError('');
+        try {
+            const res = await commanderFetch('/api/commander/staff/verify-pin', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ qr_code: cleanCode, venue_id: venueId, purpose: 'unlock_tablet' }),
+            });
+            const json = await parseApiResponse(res);
+            if (attempt !== unlockRead.current) return;
+            if (json.success && apiData(json).valid === true && String(apiData(json).staff?.venue_id) === String(venueId)) {
+                const role = apiData(json).staff.role;
+                if (role === 'owner' || role === 'manager' || role === 'admin') {
+                    try {
+                        localStorage.removeItem('tablet_locked_table');
+                    } catch {
+                        triggerTabletScanFeedback('error');
+                        setPinError('Could Not Unlock Tablet');
+                        setPinLoading(false);
+                        return;
+                    }
+                    playSuccess();
+                    triggerTabletScanFeedback('success');
+                    setTableLock(null);
+                    setFullscreenTable(null);
+                    setShowPinModal(false);
+                    setPinValue('');
+                    if (typeof onUnlockCleanup === 'function') onUnlockCleanup(apiData(json).staff);
+                } else {
+                    triggerTabletScanFeedback('error');
+                    setPinError('Owner, Manager, Or Admin Badge Required');
+                }
+            } else {
+                triggerTabletScanFeedback('error');
+                setPinError(apiError(json, 'Invalid Manager Badge'));
+            }
+        } catch {
+            if (attempt !== unlockRead.current) return;
+            triggerTabletScanFeedback('error');
+            setPinError('Network Error - Try Again');
+        }
+        setPinLoading(false);
+    }, [venueId]);
+
+    // Manager 1-tap takeover of a dead/offline (>5 min) tablet position
+    const takeoverOfflineTable = useCallback(async (tableNumber) => {
+        const parsedNum = Number(tableNumber);
+        if (!venueId || !Number.isInteger(parsedNum) || parsedNum < 1) return false;
+        setClaimingTable(parsedNum);
+        try {
+            const res = await commanderFetch('/api/commander/dealer/device-token', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'takeover_offline',
+                    table_number: parsedNum,
+                    venue_id: venueId,
+                }),
+            });
+            const json = await parseApiResponse(res);
+            if (res.ok && json.success) {
+                const payload = apiData(json);
+                const mintedToken = String(payload?.token || payload?.device_token || '').trim();
+                if (mintedToken) {
+                    storeDeviceCredential(venueId, mintedToken, payload?.expires_at || null, parsedNum);
+                }
+                applyLocalTableLock(parsedNum, {
+                    pairing_id: payload?.pairing_id || null,
+                    device_id: payload?.device_id || null,
+                });
+                setQuickPairMode(null);
+                setShowAssignPanel(false);
+                playSuccess();
+                setToast({ type: 'success', text: `Took Over Offline Table ${parsedNum} And Locked This Device` });
+                fetchDisplayStatus();
+                return true;
+            }
+            setToast({
+                type: 'error',
+                text: apiError(json, `Could Not Take Over Table ${parsedNum}`),
+            });
+            fetchDisplayStatus();
+            return false;
+        } catch {
+            setToast({ type: 'error', text: 'Network Error Taking Over Offline Table' });
+            return false;
+        } finally {
+            setClaimingTable(null);
+        }
+    }, [venueId, applyLocalTableLock, fetchDisplayStatus]);
+
+    // Manager 1-tap remote fleet refresh across all paired tablets via Realtime
+    const handleResyncFleet = useCallback(async (tableNumber = null) => {
+        if (!venueId || resyncingFleet) return;
+        setResyncingFleet(true);
+        try {
+            const res = await commanderFetch('/api/commander/dealer/device-token', {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'resync_fleet',
+                    venue_id: venueId,
+                    ...(tableNumber ? { table_number: Number(tableNumber) } : {}),
+                }),
+            });
+            const json = await parseApiResponse(res);
+            if (res.ok && json.success) {
+                setToast({
+                    type: 'success',
+                    text: tableNumber
+                        ? `Re-Sync Sent To Table ${tableNumber} Tablet`
+                        : 'Re-Sync Sent To All Paired Tablets',
+                });
+                fetchAll();
+                fetchDisplayStatus();
+            } else {
+                setToast({ type: 'error', text: apiError(json, 'Could Not Re-Sync Tablets') });
+            }
+        } catch {
+            setToast({ type: 'error', text: 'Network Error Sending Fleet Re-Sync' });
+        } finally {
+            setResyncingFleet(false);
+        }
+    }, [venueId, resyncingFleet, fetchAll, fetchDisplayStatus]);
+
     // Release this device's pairing when a manager unlocks the tablet with their PIN.
     // Retries server DELETE before clearing local credential so a transient Wi-Fi blip
     // cannot orphan the table as Taken for 30 days.
@@ -1804,7 +1974,13 @@ export default function TableTabletsPage() {
         const stop = () => { if (tick != null) { clearInterval(tick); tick = null; } };
         const onVisibility = () => {
             if (typeof document !== 'undefined' && document.hidden) { stop(); }
-            else { setTickCounter(c => c + 1); start(); }
+            else {
+                setTickCounter(c => c + 1);
+                start();
+                // Silent state & device-status refresh when waking from iPad sleep
+                fetchAll();
+                fetchDisplayStatus();
+            }
         };
         if (typeof document === 'undefined' || !document.hidden) start();
         if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
@@ -2097,6 +2273,7 @@ export default function TableTabletsPage() {
             const data = await parseApiResponse(res);
             if (data.success) {
                 playScanTone('success');
+                triggerTabletScanFeedback('success');
                 setScanResult({
                     dealer_name: data.data?.dealer?.name || data.data?.dealer_name || 'Dealer',
                     table_number: data.data?.table_number || scanningTable,
@@ -2111,6 +2288,7 @@ export default function TableTabletsPage() {
                 setTimeout(() => closeDealerScan(), data.data?.push_string_warning ? 6000 : 4000);
             } else {
                 playScanTone('error');
+                triggerTabletScanFeedback('error');
                 setScanError(apiError(data, 'Failed To Assign Dealer'));
             }
         } catch (err) {
@@ -2122,6 +2300,7 @@ export default function TableTabletsPage() {
                     label: `Dealer Scan-In Table ${scanningTable}`,
                 });
                 playScanTone('success');
+                triggerTabletScanFeedback('success');
                 setScanResult({
                     dealer_name: 'Dealer Scan Queued',
                     table_number: scanningTable,
@@ -2130,6 +2309,7 @@ export default function TableTabletsPage() {
                 setTimeout(() => closeDealerScan(), 3500);
             } else {
                 playScanTone('error');
+                triggerTabletScanFeedback('error');
                 setScanError('Network Error');
             }
         } finally {
@@ -2888,6 +3068,57 @@ const headers = { 'Content-Type': 'application/json' };
         return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     }, [scanningTable]);
 
+    // USB / Bluetooth hardware wedge listener while Manager PIN Unlock modal is open
+    // Allows a manager/owner/admin to scan their staff badge or linked player card to unlock.
+    useEffect(() => {
+        if (!showPinModal || typeof window === 'undefined') return undefined;
+        const onHardwareScan = (event) => {
+            const parsed = event?.detail;
+            if (!parsed || (parsed.kind !== 'staff_badge' && parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id' && parsed.kind !== 'raw_scan')) return;
+            const code = String(parsed.code || parsed.raw || '').trim();
+            if (!code || pinLoading) return;
+            event.preventDefault();
+            handleBadgeUnlock(code);
+        };
+        window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+        return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    }, [showPinModal, pinLoading, handleBadgeUnlock]);
+
+    // Idle / closed-table screen saver: dims OLED/LCD if locked table has 0 seated
+    // players and no active game for 15+ minutes; tap anywhere to wake immediately.
+    useEffect(() => {
+        if (!lockedTable || !fullscreenTable || typeof window === 'undefined') {
+            setIdleScreenSaverActive(false);
+            return undefined;
+        }
+        const seatsOccupied = asArray(fullscreenTable.seats).filter((s) => s && (s.player_name || s.member_id || s.player_id)).length;
+        const liveGame = getTableGame(fullscreenTable);
+        const isClosedAndEmpty = seatsOccupied === 0 && (!liveGame || liveGame.status === 'closed');
+        if (!isClosedAndEmpty) {
+            setIdleScreenSaverActive(false);
+            return undefined;
+        }
+        const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
+        let timer = setTimeout(() => setIdleScreenSaverActive(true), IDLE_TIMEOUT_MS);
+        const resetIdle = () => {
+            setIdleScreenSaverActive(false);
+            clearTimeout(timer);
+            timer = setTimeout(() => setIdleScreenSaverActive(true), IDLE_TIMEOUT_MS);
+        };
+        window.addEventListener('pointerdown', resetIdle, { passive: true });
+        window.addEventListener('keydown', resetIdle);
+        return () => {
+            clearTimeout(timer);
+            window.removeEventListener('pointerdown', resetIdle);
+            window.removeEventListener('keydown', resetIdle);
+        };
+    }, [lockedTable, fullscreenTable]);
+
+    const fleetHealthAlerts = useMemo(
+        () => computeFleetHealthAlerts(displayStatus),
+        [displayStatus]
+    );
+
     // ── Renders a single table visualization (reused in grid and fullscreen) ──
     const renderTableVisual = (table, isFullscreen = false) => {
         const tNum = table.table_number || table.number;
@@ -3396,6 +3627,7 @@ const headers = { 'Content-Type': 'application/json' };
                     registryError={registryError}
                     claimingTable={claimingTable}
                     onClaimTable={claimTableForThisDevice}
+                    onTakeoverOfflineTable={canManageFleet ? takeoverOfflineTable : null}
                     onRedeemQrPairing={redeemQrPairingForThisDevice}
                     onRefreshStatus={refreshDisplayStatus}
                     onClose={closeQuickPairModal}
@@ -3528,8 +3760,20 @@ const headers = { 'Content-Type': 'application/json' };
     );
 
     if (isTableScreenActive) {
+        const lockedTableNum = Number(lockedTable?.table_number || fullscreenTable?.table_number || fullscreenTable?.number || 0);
         return (
-            <>
+            <div
+                data-kiosk-locked={lockedTable ? 'true' : 'false'}
+                style={{
+                    minHeight: '100dvh',
+                    width: '100%',
+                    userSelect: 'none',
+                    WebkitUserSelect: 'none',
+                    WebkitTouchCallout: 'none',
+                    overscrollBehavior: 'none',
+                    touchAction: 'manipulation',
+                }}
+            >
                 <SEOHead title="Commander - Table Tablets" description="Dealer tablet view for all tables." noindex={true} />
                 {lockedTable && !fullscreenTable && (
                     <div data-dark-surface="true" style={{ position: 'fixed', inset: 0, zIndex: 9998, display: 'grid', placeItems: 'center', background: '#061321', color: '#F2F7FF' }}>
@@ -3542,7 +3786,41 @@ const headers = { 'Content-Type': 'application/json' };
                     </div>
                 )}
                 {sharedOverlays}
-            </>
+                {idleScreenSaverActive && lockedTable && (
+                    <div
+                        role="button"
+                        tabIndex={0}
+                        data-testid="tablet-idle-screensaver"
+                        onClick={() => setIdleScreenSaverActive(false)}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setIdleScreenSaverActive(false);
+                            }
+                        }}
+                        style={{
+                            position: 'fixed',
+                            inset: 0,
+                            zIndex: 2147483000,
+                            background: 'rgba(2, 6, 12, 0.94)',
+                            color: '#BDD0E2',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 10,
+                            cursor: 'pointer',
+                        }}
+                    >
+                        <span style={{ fontSize: 32, fontWeight: 900, letterSpacing: 1.5, color: '#F2F7FF' }}>
+                            Table {lockedTableNum || ''}
+                        </span>
+                        <span style={{ fontSize: 14, fontWeight: 700, color: '#9FB3C8' }}>
+                            Table Closed · Tap Anywhere To Wake
+                        </span>
+                    </div>
+                )}
+            </div>
         );
     }
 
@@ -3630,6 +3908,16 @@ const headers = { 'Content-Type': 'application/json' };
                                     >
                                         {powerModeBusy === 'wake' ? 'Waking...' : 'Wake All'}
                                     </SatinButton>
+                                    <SatinButton
+                                        variant="secondary"
+                                        size="md"
+                                        disabled={resyncingFleet}
+                                        onClick={() => handleResyncFleet(null)}
+                                        data-testid="fleet-resync-nav-btn"
+                                        style={{ minHeight: 44 }}
+                                    >
+                                        {resyncingFleet ? 'Re-Syncing...' : 'Re-Sync Fleet'}
+                                    </SatinButton>
                                 </>
                             )}
                             <SatinButton
@@ -3648,6 +3936,123 @@ const headers = { 'Content-Type': 'application/json' };
                             )}
                         </nav>
                     </PageBar>
+
+                    {/* Duplicate-Tab Guard Banner */}
+                    {duplicateTabActive && (
+                        <div
+                            role="alert"
+                            data-testid="duplicate-tab-banner"
+                            style={{
+                                marginBottom: 12,
+                                padding: '10px 14px',
+                                borderRadius: 10,
+                                background: 'rgba(245, 158, 11, 0.16)',
+                                border: '1px solid rgba(245, 158, 11, 0.55)',
+                                color: '#FDE68A',
+                                fontSize: 13,
+                                fontWeight: 700,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 10,
+                                flexWrap: 'wrap',
+                            }}
+                        >
+                            <span>Another Table Tablet Tab Is Open On This Device - Close Extra Tabs To Avoid Camera Conflicts.</span>
+                            <SatinButton
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => tabGuardRef.current?.takeOverTab?.()}
+                                style={{ minHeight: 40 }}
+                            >
+                                Use This Tab
+                            </SatinButton>
+                        </div>
+                    )}
+
+                    {/* iPadOS Safari Add-To-Home-Screen Kiosk Hint */}
+                    {showIpadPwaHint && (
+                        <div
+                            role="status"
+                            data-testid="ipad-pwa-install-hint"
+                            style={{
+                                marginBottom: 12,
+                                padding: '10px 14px',
+                                borderRadius: 10,
+                                background: 'rgba(16, 84, 174, 0.18)',
+                                border: '1px solid rgba(16, 84, 174, 0.55)',
+                                color: '#F2F7FF',
+                                fontSize: 13,
+                                fontWeight: 700,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 10,
+                                flexWrap: 'wrap',
+                            }}
+                        >
+                            <span>For True Full-Screen Mode Without The Safari Address Bar, Tap Share Then Add To Home Screen.</span>
+                            <SatinButton
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => {
+                                    setShowIpadPwaHint(false);
+                                    try { sessionStorage.setItem(IPAD_PWA_HINT_DISMISSED_KEY, '1'); } catch { /* ignore */ }
+                                }}
+                                style={{ minHeight: 40 }}
+                            >
+                                Dismiss
+                            </SatinButton>
+                        </div>
+                    )}
+
+                    {/* Proactive Low-Battery & Offline Fleet Alert Strip */}
+                    {(fleetHealthAlerts.lowBattery.length > 0 || fleetHealthAlerts.offline.length > 0) && (
+                        <div
+                            role="status"
+                            data-testid="fleet-health-alert-strip"
+                            style={{
+                                marginBottom: 12,
+                                padding: '10px 14px',
+                                borderRadius: 10,
+                                background: 'rgba(239, 68, 68, 0.14)',
+                                border: '1px solid rgba(248, 113, 113, 0.5)',
+                                color: '#FECACA',
+                                fontSize: 12,
+                                fontWeight: 700,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 10,
+                                flexWrap: 'wrap',
+                            }}
+                        >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                                {fleetHealthAlerts.lowBattery.length > 0 && (
+                                    <span>
+                                        Low Battery: {fleetHealthAlerts.lowBattery.map((item) => `Table ${item.tableNumber} (${item.batteryPct}%)`).join(', ')}
+                                    </span>
+                                )}
+                                {fleetHealthAlerts.offline.length > 0 && (
+                                    <span>
+                                        Offline Tablets: {fleetHealthAlerts.offline.map((item) => `Table ${item.tableNumber}`).join(', ')}
+                                    </span>
+                                )}
+                            </div>
+                            {canManageFleet && (
+                                <SatinButton
+                                    variant="secondary"
+                                    size="sm"
+                                    disabled={resyncingFleet}
+                                    data-testid="fleet-resync-all-btn"
+                                    onClick={() => handleResyncFleet(null)}
+                                    style={{ minHeight: 40 }}
+                                >
+                                    {resyncingFleet ? 'Re-Syncing...' : 'Re-Sync All Tablets'}
+                                </SatinButton>
+                            )}
+                        </div>
+                    )}
                     {canUnpair && !lockedTable && showBackgrounds && (
                         <BackgroundPicker key={venueId} {...background} close={() => setShowBackgrounds(false)} />
                     )}

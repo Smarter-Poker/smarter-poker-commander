@@ -168,6 +168,10 @@ const PRINT_SHEET_CSS = `
     grid-template-columns: repeat(3, 1fr) !important;
     gap: 5mm !important;
   }
+  .fleet-qr-print-sheet.rail-layout .fleet-qr-print-grid {
+    grid-template-columns: repeat(4, 1fr) !important;
+    gap: 3mm !important;
+  }
   .fleet-qr-print-card {
     background: #FFFFFF !important;
     color: #000000 !important;
@@ -177,6 +181,11 @@ const PRINT_SHEET_CSS = `
     break-inside: avoid !important;
     page-break-inside: avoid !important;
     text-align: center !important;
+  }
+  .fleet-qr-print-sheet.rail-layout .fleet-qr-print-card {
+    border-style: dashed !important;
+    border-width: 1px !important;
+    padding: 2.5mm !important;
   }
   .fleet-qr-print-card * {
     color: #000000 !important;
@@ -207,6 +216,7 @@ export default function FleetPairingQrSheetModal({
   const [sheetItems, setSheetItems] = useState([]);
   const [expiresAtMs, setExpiresAtMs] = useState(null);
   const [nowMs, setNowMs] = useState(0);
+  const [printLayout, setPrintLayout] = useState('wall'); // 'wall' | 'rail'
 
   const wasOpenRef = useRef(false);
   useEffect(() => {
@@ -422,17 +432,39 @@ export default function FleetPairingQrSheetModal({
           </SatinButton>
 
           {sheetItems.length > 0 && (
-            <SatinButton
-              variant="secondary"
-              size="md"
-              disabled={isExpired}
-              onClick={handlePrintWallSheet}
-              data-testid="print-qr-wall-sheet-btn"
-              style={{ minHeight: 44 }}
-            >
-              <Printer size={15} aria-hidden="true" />
-              Print QR Wall Sheet
-            </SatinButton>
+            <>
+              <div role="group" aria-label="Print Layout Mode" style={{ display: 'inline-flex', gap: 6 }}>
+                <SatinButton
+                  variant={printLayout === 'wall' ? 'primary' : 'ghost'}
+                  size="sm"
+                  onClick={() => setPrintLayout('wall')}
+                  data-testid="qr-layout-wall-btn"
+                  style={{ minHeight: 44 }}
+                >
+                  Wall Sheet
+                </SatinButton>
+                <SatinButton
+                  variant={printLayout === 'rail' ? 'primary' : 'ghost'}
+                  size="sm"
+                  onClick={() => setPrintLayout('rail')}
+                  data-testid="qr-layout-rail-btn"
+                  style={{ minHeight: 44 }}
+                >
+                  Rail Labels (Compact)
+                </SatinButton>
+              </div>
+              <SatinButton
+                variant="secondary"
+                size="md"
+                disabled={isExpired}
+                onClick={handlePrintWallSheet}
+                data-testid="print-qr-wall-sheet-btn"
+                style={{ minHeight: 44 }}
+              >
+                <Printer size={15} aria-hidden="true" />
+                {printLayout === 'rail' ? 'Print Rail Labels' : 'Print QR Wall Sheet'}
+              </SatinButton>
+            </>
           )}
 
           {sheetItems.length > 0 && expiresAtMs && (
@@ -485,7 +517,11 @@ export default function FleetPairingQrSheetModal({
 
       {/* Printable All-Tables Wall Sheet Grid */}
       {sheetItems.length > 0 ? (
-        <div className="fleet-qr-print-sheet" style={{ background: '#061321', borderRadius: 12, border: '1px solid #2A4560', padding: 16 }}>
+        <div
+          className={`fleet-qr-print-sheet${printLayout === 'rail' ? ' rail-layout' : ''}`}
+          data-print-layout={printLayout}
+          style={{ background: '#061321', borderRadius: 12, border: '1px solid #2A4560', padding: 16 }}
+        >
           <div className="fleet-qr-print-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 14, paddingBottom: 10, borderBottom: '1px solid #2A4560' }}>
             <div>
               <div style={{ fontSize: 15, fontWeight: 900, color: '#F2F7FF', textTransform: 'uppercase', letterSpacing: 0.6 }}>
@@ -535,8 +571,8 @@ export default function FleetPairingQrSheetModal({
                     {item.table_name}
                   </div>
                 )}
-                <div style={{ padding: 6, borderRadius: 10, background: '#FFFFFF' }}>
-                  <WallSheetQrSvg target={item.qr_url} size={148} />
+                <div style={{ padding: printLayout === 'rail' ? 4 : 6, borderRadius: 10, background: '#FFFFFF' }}>
+                  <WallSheetQrSvg target={item.qr_url} size={printLayout === 'rail' ? 104 : 148} />
                 </div>
                 <div
                   data-testid={`pairing-qr-label-${item.table_number}`}
