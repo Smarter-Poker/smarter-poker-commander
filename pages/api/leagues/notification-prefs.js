@@ -8,7 +8,7 @@ import { guardUser } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { parseLeagueConfig, sanitizeScoringSystemInput } from '../../../src/lib/commander/leagueConfig';
+import { parseLeagueConfig } from '../../../src/lib/commander/leagueConfig';
 import { getExcludedPlayerIdsForVenue } from '../../../src/lib/commander/selfExclusionGuard';
 
 let _supabase = null;
@@ -65,7 +65,16 @@ export default async function handler(req, res) {
     const existingAll = cfg.notification_prefs && typeof cfg.notification_prefs === 'object' ? cfg.notification_prefs : {};
 
     if (req.method === 'GET') {
-      const mine = existingAll[user.id] ? { ...DEFAULT_PREFS, ...existingAll[user.id] } : { ...DEFAULT_PREFS };
+      const { data: row, error: pErr } = await sb
+        .from('commander_league_notification_prefs')
+        .select('reminders_enabled, cutline_alerts_enabled, dispute_updates_enabled, quiet_hours_start, quiet_hours_end, updated_at')
+        .eq('league_id', league.id)
+        .eq('user_id', user.id)
+        .maybeSingle();
+      if (pErr) throw pErr;
+      const mine = row
+        ? { ...DEFAULT_PREFS, ...row }
+        : (existingAll[user.id] ? { ...DEFAULT_PREFS, ...existingAll[user.id] } : { ...DEFAULT_PREFS });
       return res.status(200).json({ success: true, data: mine });
     }
 
@@ -97,15 +106,17 @@ export default async function handler(req, res) {
       updated_at: new Date().toISOString(),
     };
 
-    const rawSystem = typeof league.scoring_system === 'object' && league.scoring_system
-      ? league.scoring_system
-      : sanitizeScoringSystemInput(league.scoring_system);
-    const nextMap = { ...existingAll, [user.id]: nextPref };
-    const { error: uErr } = await sb
-      .from('commander_leagues')
-      .update({ scoring_system: sanitizeScoringSystemInput({ ...rawSystem, notification_prefs: nextMap }) })
-      .eq('id', league.id);
-    if (uErr) throw uErr;
+    const { error: upsErr } = await sb
+      .from('commander_league_notification_prefs')
+      .upsert(
+        {
+          league_id: league.id,
+          user_id: user.id,
+          ...nextPref,
+        },
+        { onConflict: 'league_id,user_id' }
+      );
+    if (upsErr) throw upsErr;
 
     return res.status(200).json({ success: true, data: nextPref });
   } catch (err) {
