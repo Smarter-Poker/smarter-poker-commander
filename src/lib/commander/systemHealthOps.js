@@ -26,6 +26,24 @@ export const MONITORED_CRON_JOBS = Object.freeze([
   STORAGE_PURGE_JOB_NAME,
 ]);
 
+// Keep the normal shared query. If hourly receipts fill the entire window,
+// look up the missing job independently before treating it as never configured.
+export async function readMonitoredCronLogs(client, limit) {
+  const recent = (names, count) => client
+    .from('cron_execution_log')
+    .select('id, job_name, status, started_at, completed_at, duration_ms, error')
+    .in('job_name', names)
+    .order('started_at', { ascending: false })
+    .limit(count);
+  const batch = await recent(MONITORED_CRON_JOBS, limit);
+  if (batch.error || !Array.isArray(batch.data) || batch.data.length < limit) return batch;
+  const missing = MONITORED_CRON_JOBS.filter(name => !batch.data.some(row => row.job_name === name));
+  if (!missing.length) return batch;
+  const older = await recent(missing, 1);
+  if (older.error) return older;
+  return { ...batch, data: batch.data.concat(older.data || []) };
+}
+
 export const PURGE_WARN_MINUTES = 90;
 export const PURGE_CRITICAL_MINUTES = 150;
 // Hub daily-digest invokes the storage relay once on its claimed morning run

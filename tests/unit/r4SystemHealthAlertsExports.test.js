@@ -333,6 +333,32 @@ describe('Item #12 — systemHealthOps pure evaluators', () => {
     expect(acct.status).toBe('degraded');
   });
 
+  it.each(['report', 'attention'])('keeps overdue daily receipts visible behind 210 hourly purges in %s', async (surface) => {
+    const now = Date.now();
+    const receipt = (job_name, age, id) => {
+      const timestamp = new Date(now - age).toISOString();
+      return { id, job_name, status: 'success', started_at: timestamp, completed_at: timestamp };
+    };
+    setupDb({
+      cron_execution_log: [
+        ...Array.from({ length: 210 }, (_, i) => receipt(PURGE_EXPORTS_JOB_NAME, i * HOUR + MIN, i + 1)),
+        receipt(STORAGE_PURGE_JOB_NAME, 211 * HOUR, 211),
+      ],
+    });
+    const handler = surface === 'report' ? systemHealthOpsHandler : floorAttentionHandler;
+    const res = await call(handler, { method: 'GET', query: { venue_id: '12' }, headers: await staffHeader(STAFF.manager) });
+    expect(res.statusCode).toBe(200);
+    if (surface === 'report') {
+      expect(res.body.data.cron_heartbeats.missed_heartbeats).toContainEqual(
+        expect.objectContaining({ job_name: STORAGE_PURGE_JOB_NAME, severity: 'critical' })
+      );
+    } else {
+      expect(res.body.system_alerts.rows).toContainEqual(
+        expect.objectContaining({ label: expect.stringContaining('Export Storage Purge Relay'), severity: 'critical' })
+      );
+    }
+  });
+
   it('GET /api/reports/system-health-ops enforces guardManager, denyCrossVenue, no-store, and fails closed on critical DB outage', async () => {
     const liveNow = Date.now();
     const liveAgo = (ms) => new Date(liveNow - ms).toISOString();
