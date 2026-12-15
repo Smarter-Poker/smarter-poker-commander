@@ -281,7 +281,7 @@ export default function FreerollsManagement() {
         ));
         if (!matchedQual?.id) {
           playScanTone('alert');
-          showToast('error', `${fullName} Is Not Qualified For ${targetFr.name}`);
+          showToast('error', `${fullName} Is Not On The Roster For ${targetFr.name}`);
           return;
         }
         const checkRes = await commanderFetch(`/api/commander/freerolls/${encodeURIComponent(targetFr.id)}/qualifications`, {
