@@ -1083,7 +1083,7 @@ export default function DealersPage() {
         </PageBar>
 
         {/* Tabs */}
-        <div className="max-w-4xl mx-auto px-4 flex gap-1 border-b border-[#445E77]">
+        <div className="max-w-4xl mx-auto px-4 flex flex-wrap items-center gap-1 border-b border-[#445E77]">
           <button
             type="button"
             onClick={() => setActiveTab('dealers')}
