@@ -40,6 +40,10 @@ const GroupComparisonPanel = dynamic(
   () => import('../../../src/components/commander/reports/GroupComparisonPanel'),
   { ssr: false }
 );
+const MembershipRewardsPanel = dynamic(
+  () => import('../../../src/components/commander/reports/MembershipRewardsPanel'),
+  { ssr: false }
+);
 const AnomalyRadarPanel = dynamic(
   () => import('../../../src/components/commander/reports/AnomalyRadarPanel'),
   { ssr: false }
@@ -484,6 +488,18 @@ export default function ReportsHubPage() {
           </div>
         )}
 
+        {/* Rewards Economics & Membership, with the Rewards Anomalies card (manager only) */}
+        {venueId && (
+          <div id="membership-rewards-panel" className="px-4 pt-2 pb-1">
+            <MembershipRewardsPanel
+              venueId={venueId}
+              range={dateRange}
+              customStart={customStart}
+              customEnd={customEnd}
+              rangeError={rangeError}
+            />
+          </div>
+        )}
         {drillDown && (
           <KpiDrillDownDialog
             open={Boolean(drillDown)}

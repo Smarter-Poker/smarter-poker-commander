@@ -21,6 +21,7 @@ import {
 } from '../../../src/lib/commander/memberPrivacy';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
 import { formatHoursMinutes } from '../../../src/lib/commander/cardTimeSlip';
+import { readMemberPlayRewards } from '../../../src/lib/commander/sisterClubs';
 import {
   formatBirthMonthYear,
   resolveProfileFullName,
@@ -307,10 +308,7 @@ async function handleGet(req, res, id, staff) {
   let earned_rewards = null;
   if (typeof getSupabase().rpc === 'function' && member.venue_id && member.id) {
     try {
-      const { data: rewardRow, error: rewardErr } = await getSupabase().rpc('commander_member_play_rewards', {
-        p_venue: Number(member.venue_id),
-        p_member: member.id,
-      });
+      const { data: rewardRow, error: rewardErr } = await readMemberPlayRewards(getSupabase(), Number(member.venue_id), member.id, { userId: member.user_id || null });
       if (!rewardErr && rewardRow) {
         const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
         if (earned && typeof earned === 'object' && earned.configured === true && earned.enabled === true) {
@@ -322,6 +320,7 @@ async function handleGet(req, res, id, staff) {
             tier_label: earned.tier_label || earned.tier || 'Standard',
             tier_color: earned.tier_color || '#1054AE',
             points: Number(earned.points || 0),
+            ...(earned.sister_floor ? { sister_floor: earned.sister_floor } : {}),
           };
         }
       }

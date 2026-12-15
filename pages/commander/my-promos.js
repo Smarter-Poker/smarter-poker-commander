@@ -832,18 +832,22 @@ export default function MyPromosPage() {
                             <span className="font-bold text-[#F2F7FF]">
                               {Number(pr.points || 0).toLocaleString()} Points
                             </span>
-                            <span className="text-[#BDD0E2]">
-                              {pr.next_tier_label
-                                ? `${Number(pr.points_to_next || 0).toLocaleString()} Points To ${pr.next_tier_label}`
-                                : 'Top Rewards Tier Reached'}
-                            </span>
+                            {!pr.encouragement_suppressed && (
+                              <span className="text-[#BDD0E2]">
+                                {pr.next_tier_label
+                                  ? `${Number(pr.points_to_next || 0).toLocaleString()} Points To ${pr.next_tier_label}`
+                                  : 'Top Rewards Tier Reached'}
+                              </span>
+                            )}
                           </div>
-                          <div className="h-2 rounded-full bg-[#040D18] overflow-hidden border border-[#2A4560]">
-                            <div
-                              className="h-full rounded-full"
-                              style={{ width: `${pct}%`, backgroundColor: pr.tier_color || '#1054AE' }}
-                            />
-                          </div>
+                          {!pr.encouragement_suppressed && (
+                            <div className="h-2 rounded-full bg-[#040D18] overflow-hidden border border-[#2A4560]">
+                              <div
+                                className="h-full rounded-full"
+                                style={{ width: `${pct}%`, backgroundColor: pr.tier_color || '#1054AE' }}
+                              />
+                            </div>
+                          )}
                           {pr.tier_perk && (
                             <p className="text-xs text-[#BDD0E2]">
                               Current Tier Perk: {pr.tier_perk}

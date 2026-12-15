@@ -23,6 +23,7 @@ import { isPreStart, refundTournamentMoney, findTournamentRefundRows } from '../
 import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../../src/lib/commander/dualCustody';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { resolveMemberTournamentDiscount } from '../../../../src/lib/commander/tournamentDiscount';
 import { denyUnlessRole, hasRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
@@ -416,6 +417,14 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
       ? 'alternate'
       : (tournament.status === 'running' ? 'active' : 'registered');
 
+    // Phase 6: Apply active paid-plan tournament house-fee discount (NEVER reduces buyin_amount / prize pool).
+    const feeDiscount = await resolveMemberTournamentDiscount(getSupabase(), {
+      venueId: tournament.venue_id,
+      playerId: effectivePlayerId,
+      memberId: req.body?.member_id || null,
+      buyinFee: tournament.buyin_fee,
+    });
+
     const { data: entry, error } = await getSupabase()
       .from('commander_tournament_entries')
       .insert({
@@ -428,6 +437,10 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
         seat_number: assignedSeat,
         status: initialStatus,
         current_chips: registerAsAlternate ? 0 : tournament.starting_chips,
+        ...(feeDiscount.applied_tournament_discount_pct > 0 ? {
+          applied_tournament_discount_pct: feeDiscount.applied_tournament_discount_pct,
+          applied_tournament_discount_amount: feeDiscount.applied_tournament_discount_amount,
+        } : {}),
         // 2026-12-14 (Phase 6): a player's own online sign-up is stamped so the
         // cage can tell it from every other unpaid-looking entry (a satellite
         // seat, a voucher) and convert ONLY this kind when it takes the buy-in.

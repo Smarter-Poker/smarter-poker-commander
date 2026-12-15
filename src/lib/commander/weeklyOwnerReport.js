@@ -6,6 +6,7 @@
  */
 import { addDaysToKey, startOfWeekKey, formatDateKey } from './businessDate';
 import { compareFigure, formatFigure } from './periodComparison';
+import { membershipDigestRows } from './rewardsEconomics';
 
 export const WEEKLY_EMAIL_ACTION = 'weekly_owner_email';
 export const OWNER_EMAIL_SETTING = 'owner_email_reports_enabled';
@@ -139,7 +140,7 @@ function versus(cur, prev, kind) {
  * Build the subject, HTML and text for one room's week.
  * @param {{venueName: string, week: {start: string, end: string}, current: object, prev: object}} input
  */
-export function buildWeeklyOwnerEmail({ venueName, week, current, prev, fingerprint }) {
+export function buildWeeklyOwnerEmail({ venueName, week, current, prev, fingerprint, memberships }) {
   const name = String(venueName || 'Your Poker Room').slice(0, 80);
   const range = `${formatDateKey(week.start, { month: 'short', day: 'numeric' })} - ${formatDateKey(week.end)}`;
   const rb = current.revenue_breakdown || {};
@@ -162,6 +163,9 @@ export function buildWeeklyOwnerEmail({ venueName, week, current, prev, fingerpr
     fig('Tournament Entries', current.tournament_entries, prev?.tournament_entries, 'count'),
   ];
   const audit = auditFingerprintRows(fingerprint);
+  // "Memberships & Rewards" (Phase 5, 2026-12-14): shown when the run read it
+  // (null = the read failed, so the section says Unavailable, never zero).
+  const memberRows = memberships === undefined ? null : membershipDigestRows(memberships);
   const subject = `${name}: Your Week (${range})`;
   const td = 'padding:10px 12px;border-bottom:1px solid #E5E7EB;font-size:15px;color:#1F2937';
   const th = 'padding:8px 12px;border-bottom:1px solid #E5E7EB;font-size:12px;color:#6B7280;text-align:right;font-weight:600';
@@ -183,6 +187,10 @@ export function buildWeeklyOwnerEmail({ venueName, week, current, prev, fingerpr
     ${head}
     ${detail.map((r) => line(r, false)).join('')}
   </table>
+  ${memberRows ? `<div style="padding:18px 24px 6px;font-size:13px;color:#6B7280;letter-spacing:.04em">MEMBERSHIPS &amp; REWARDS</div>
+  <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse">
+    ${memberRows.map(([k, v]) => `<tr><td style="${td}">${esc(k)}</td><td style="${td};text-align:right">${esc(v)}</td></tr>`).join('')}
+  </table>` : ''}
   ${audit ? `<div style="padding:18px 24px 6px;font-size:13px;color:#6B7280;letter-spacing:.04em">AUDIT CHAIN FINGERPRINT</div>
   <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse">
     ${audit.map(([k, v]) => `<tr><td style="${td}">${esc(k)}</td><td style="${td};text-align:right;${k === 'Fingerprint' && /^[0-9a-f]{64}$/.test(v) ? 'font-family:Menlo,Consolas,monospace;font-size:12px;word-break:break-all' : ''}">${esc(v)}</td></tr>`).join('')}
@@ -203,6 +211,7 @@ export function buildWeeklyOwnerEmail({ venueName, week, current, prev, fingerpr
     '',
     ...detail.map(([k, v, , , vs]) => `${k}: ${v} (${vs})`),
     '',
+    ...(memberRows ? ['Memberships & Rewards', ...memberRows.map(([k, v]) => `${k}: ${v}`), ''] : []),
     ...(audit ? ['Audit Chain Fingerprint', ...audit.map(([k, v]) => `${k}: ${v}`), AUDIT_FINGERPRINT_NOTE, ''] : []),
     'Full reports: https://commander.smarter.poker/commander/reports',
     'A manager can turn this report off in Settings, under Notifications.',
