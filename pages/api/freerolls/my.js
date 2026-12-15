@@ -24,7 +24,10 @@ import {
   evaluateQualification,
 } from '../../../src/lib/commander/freerollTemplates';
 import { sanitizeSafeLogoUrl } from '../../../src/lib/commander/freerollSecurity';
-import { verifySignedRsvpToken } from '../../../src/lib/commander/freerollDelivery';
+import {
+  verifySignedRsvpToken,
+  consumeSignedRsvpNonce,
+} from '../../../src/lib/commander/freerollDelivery';
 import { QUALIFICATION_COLUMNS } from '../../../src/lib/commander/rewardPointsRetirement';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -420,6 +423,9 @@ async function handlePostRsvpToken(req, res, supabase) {
   if (verified.venueId && Number(freeroll.venue_id) !== Number(verified.venueId)) {
     return sendError(res, 403, 'FORBIDDEN', 'RSVP Token Venue Mismatch');
   }
+  if (freeroll.status === 'completed' || freeroll.status === 'cancelled') {
+    return sendError(res, 409, 'FREEROLL_CLOSED', 'RSVP Is Closed For Completed Or Cancelled Freerolls');
+  }
 
   // Fail-closed self-exclusion check before updating RSVP status.
   const verdict = await checkPlayerSelfExclusion(supabase, {
@@ -433,11 +439,22 @@ async function handlePostRsvpToken(req, res, supabase) {
     return sendError(res, 403, 'SELF_EXCLUDED', 'Player Is Self-Excluded Or Banned From This Venue');
   }
 
-  const requestedStatus = req.body?.rsvp_status;
-  const targetStatus =
-    requestedStatus === 'confirmed' || requestedStatus === 'declined'
-      ? requestedStatus
-      : verified.status;
+  // Enforce single-use replay protection on the signed RSVP token nonce (fail-closed on DB error).
+  const nonceRes = await consumeSignedRsvpNonce(supabase, verified);
+  if (!nonceRes?.ok) {
+    if (nonceRes?.code === 'TOKEN_ALREADY_USED') {
+      return sendError(res, 409, 'TOKEN_ALREADY_USED', nonceRes.message || 'This One-Tap RSVP Link Was Already Used');
+    }
+    return sendError(
+      res,
+      503,
+      nonceRes?.code || 'NONCE_CHECK_UNAVAILABLE',
+      nonceRes?.message || 'RSVP Token Verification Temporarily Unavailable'
+    );
+  }
+
+  // Bind targetStatus strictly to the signed token's action (never allow req.body.rsvp_status to flip it).
+  const targetStatus = verified.status === 'declined' ? 'declined' : 'confirmed';
   const nowIso = new Date().toISOString();
 
   const { data: updated, error: updErr } = await supabase

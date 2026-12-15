@@ -24,6 +24,7 @@ const CONFIRM_TOKENS = new Set(['YES', 'Y', 'CONFIRM', 'CONFIRMED', 'IN', 'COUNT
 const DECLINE_TOKENS = new Set(['NO', 'N', 'DECLINE', 'DECLINED', 'OUT', 'DROP', 'CANCEL']);
 const DEFER_TOKENS = new Set(['DEFER', 'NEXT', 'POSTPONE', 'ROLLOVER', 'SKIP']);
 const STOP_TOKENS = new Set(['STOP', 'UNSUBSCRIBE', 'QUIT', 'END', 'OPT OUT', 'OPTOUT']);
+const START_TOKENS = new Set(['START', 'UNSTOP', 'SUBSCRIBE', 'RESUBSCRIBE', 'OPT IN', 'OPTIN']);
 
 function round1(n) {
   return Math.round((Number(n) || 0) * 10) / 10;
@@ -63,6 +64,9 @@ export function parseFreerollSmsReply(bodyText) {
 
   if (STOP_TOKENS.has(normalized) || STOP_TOKENS.has(firstToken)) {
     return { command: 'stop', raw };
+  }
+  if (START_TOKENS.has(normalized) || START_TOKENS.has(firstToken)) {
+    return { command: 'start', raw };
   }
   if (CONFIRM_TOKENS.has(normalized) || CONFIRM_TOKENS.has(firstToken)) {
     return { command: 'confirmed', raw };

@@ -77,14 +77,25 @@ export default async function handler(req, res) {
         ? settings.linked_tournament_id
         : null;
 
-    let taxQuery = supabase
-      .from('commander_tax_events')
-      .select('id, venue_id, player_id, tournament_id, event_type, event_date, gross_amount, net_amount, withholding_amount, withholding_required, tin_status, w2g_generated, created_at')
-      .eq('venue_id', freeroll.venue_id)
-      .order('created_at', { ascending: false })
-      .limit(200);
+    let taxQuery;
     if (linkedTournamentId) {
-      taxQuery = taxQuery.eq('tournament_id', linkedTournamentId);
+      taxQuery = supabase
+        .from('commander_tax_events')
+        .select('id, venue_id, player_id, tournament_id, event_type, event_date, gross_amount, net_amount, withholding_amount, withholding_required, tin_status, w2g_generated, notes, created_at')
+        .eq('venue_id', freeroll.venue_id)
+        .eq('tournament_id', linkedTournamentId)
+        .order('created_at', { ascending: false })
+        .limit(200);
+    } else {
+      taxQuery = supabase
+        .from('commander_tax_events')
+        .select('id, venue_id, player_id, tournament_id, event_type, event_date, gross_amount, net_amount, withholding_amount, withholding_required, tin_status, w2g_generated, notes, created_at')
+        .eq('venue_id', freeroll.venue_id)
+        .eq('event_type', 'promotion');
+      if (typeof taxQuery.is === 'function') {
+        taxQuery = taxQuery.is('tournament_id', null);
+      }
+      taxQuery = taxQuery.order('created_at', { ascending: false }).limit(200);
     }
 
     const [venueRes, snapRes, auditRes, disputeRes, taxRes] = await Promise.all([
@@ -132,7 +143,19 @@ export default async function handler(req, res) {
     const snapshot = snapRes.data || null;
     const auditLogs = auditRes.data || [];
     const disputes = disputeRes.data || [];
-    const taxEvents = taxRes.data || [];
+    const rawTaxEvents = taxRes.data || [];
+    const taxEvents = linkedTournamentId
+      ? rawTaxEvents
+      : rawTaxEvents.filter((t) => {
+          if (!t) return false;
+          if (String(t.event_type || '').toLowerCase() !== 'promotion') return false;
+          if (t.tournament_id) return false;
+          const notesLower = String(t.notes || '').toLowerCase();
+          const idMatch = freeroll.id && notesLower.includes(String(freeroll.id).toLowerCase());
+          const nameClean = String(freeroll.name || '').trim().toLowerCase();
+          const nameMatch = nameClean.length >= 3 && notesLower.includes(nameClean);
+          return Boolean(idMatch || nameMatch);
+        });
     const winners = Array.isArray(freeroll.completed_winners) ? freeroll.completed_winners : [];
     const chopAgreement = freeroll.chop_agreement || null;
     const reportableWinners = classifyIrsReportableWinners({ freeroll, winners });

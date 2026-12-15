@@ -119,10 +119,13 @@ export default async function handler(req, res) {
     }
 
     const supabase = getSupabase();
+    const allowedStatuses = freerollId
+      ? ['upcoming', 'qualifying', 'closed', 'running', 'completed']
+      : ['upcoming', 'qualifying', 'closed', 'running'];
     let query = supabase
       .from('commander_freerolls')
       .select(PUBLIC_FREEROLL_COLUMNS)
-      .in('status', ['upcoming', 'qualifying', 'closed', 'running'])
+      .in('status', allowedStatuses)
       .order('scheduled_date', { ascending: true, nullsFirst: false })
       .limit(50);
 
@@ -327,20 +330,70 @@ export default async function handler(req, res) {
         fr.winner_recap_payload && typeof fr.winner_recap_payload === 'object' && !Array.isArray(fr.winner_recap_payload)
           ? fr.winner_recap_payload
           : null;
-      const winnerRecapPayload = rawRecap
-        ? {
-            ...rawRecap,
-            ...(Array.isArray(rawRecap.winners)
-              ? {
-                  winners: rawRecap.winners.map((w) => ({
-                    ...w,
-                    display_name: displayPlayerName(w?.display_name || w?.player_name || 'Winner', false) || 'Winner',
-                    player_name: undefined,
-                  })),
-                }
-              : {}),
+      let winnerRecapPayload = null;
+      if (rawRecap) {
+        const rawChampName = String(rawRecap.champion_name || '').trim();
+        const maskedChampName = rawChampName
+          ? displayPlayerName(rawChampName, false) || 'Champion'
+          : 'Champion';
+
+        const sanitizeRecapText = (text) => {
+          if (typeof text !== 'string' || !text) return text || '';
+          let out = text;
+          if (rawChampName && rawChampName !== maskedChampName) {
+            out = out.split(rawChampName).join(maskedChampName);
           }
-        : null;
+          if (Array.isArray(rawRecap.winners_summary)) {
+            for (const w of rawRecap.winners_summary) {
+              const rawW = String(w?.player_name || '').trim();
+              if (rawW) {
+                const maskedW = displayPlayerName(rawW, false) || 'Winner';
+                if (rawW !== maskedW) out = out.split(rawW).join(maskedW);
+              }
+            }
+          }
+          if (Array.isArray(rawRecap.winners)) {
+            for (const w of rawRecap.winners) {
+              const rawW = String(w?.player_name || '').trim();
+              if (rawW) {
+                const maskedW = displayPlayerName(rawW, false) || 'Winner';
+                if (rawW !== maskedW) out = out.split(rawW).join(maskedW);
+              }
+            }
+          }
+          return out;
+        };
+
+        const sanitizedWinnersSummary = Array.isArray(rawRecap.winners_summary)
+          ? rawRecap.winners_summary.map((w) => {
+              const { player_name: rawName, ...rest } = w || {};
+              return {
+                ...rest,
+                display_name: displayPlayerName(w?.display_name || rawName || 'Winner', false) || 'Winner',
+              };
+            })
+          : undefined;
+
+        const sanitizedWinners = Array.isArray(rawRecap.winners)
+          ? rawRecap.winners.map((w) => {
+              const { player_name: rawName, ...rest } = w || {};
+              return {
+                ...rest,
+                display_name: displayPlayerName(w?.display_name || rawName || 'Winner', false) || 'Winner',
+              };
+            })
+          : undefined;
+
+        const { winners: _origWinners, winners_summary: _origSummary, ...restRecap } = rawRecap;
+        winnerRecapPayload = {
+          ...restRecap,
+          champion_name: maskedChampName,
+          headline: sanitizeRecapText(rawRecap.headline),
+          social_caption: sanitizeRecapText(rawRecap.social_caption),
+          ...(sanitizedWinnersSummary !== undefined ? { winners_summary: sanitizedWinnersSummary } : {}),
+          ...(sanitizedWinners !== undefined ? { winners: sanitizedWinners } : {}),
+        };
+      }
 
       const sponsorImpressions = Math.max(0, Number(fr.sponsor_impressions) || 0);
       const sponsorClicks = Math.max(0, Number(fr.sponsor_clicks) || 0);
@@ -367,13 +420,64 @@ export default async function handler(req, res) {
         dealer_addon_fee: Number(settings.bonus_chips?.dealer_addon_fee) || 0,
         dealer_addon_chips: Number(settings.bonus_chips?.dealer_addon_chips) || 0,
       };
+      const offPeakMult = Math.max(1, Number(settings.off_peak_multiplier) || 1);
+      const offPeakSchedule =
+        typeof settings.off_peak_schedule === 'string' ? settings.off_peak_schedule.trim() : '';
       const publicOffPeakBonus = {
-        enabled: Boolean(settings.off_peak_bonus?.enabled),
-        multiplier: Number(settings.off_peak_bonus?.multiplier) || 1,
-        days: Array.isArray(settings.off_peak_bonus?.days) ? settings.off_peak_bonus.days : [],
-        start_hour: Number(settings.off_peak_bonus?.start_hour) || 0,
-        end_hour: Number(settings.off_peak_bonus?.end_hour) || 0,
+        enabled: offPeakMult > 1,
+        multiplier: offPeakMult,
+        schedule: offPeakSchedule,
       };
+      const publicStakeMultipliers = settings.points_config?.stake_multipliers
+        ? {
+            low: Number(settings.points_config.stake_multipliers.low) || 1,
+            mid: Number(settings.points_config.stake_multipliers.mid) || 1.5,
+            high: Number(settings.points_config.stake_multipliers.high) || 2,
+          }
+        : { low: 1, mid: 1.5, high: 2 };
+      const rawTvDisplay = {
+        ...(fr.settings?.tv_display && typeof fr.settings.tv_display === 'object' && !Array.isArray(fr.settings.tv_display)
+          ? fr.settings.tv_display
+          : {}),
+        ...(settings.tv_display && typeof settings.tv_display === 'object' && !Array.isArray(settings.tv_display)
+          ? settings.tv_display
+          : {}),
+      };
+      const publicTvDisplay = Object.fromEntries(
+        Object.entries(rawTvDisplay).filter(
+          ([k, v]) =>
+            typeof v === 'boolean' ||
+            typeof v === 'number' ||
+            (typeof v === 'string' && !/email|sms|tel|contact|token|secret|key/i.test(k))
+        )
+      );
+      const publicPayoutConfig = settings.payout_config
+        ? {
+            preset: settings.payout_config.preset || 'top_15_flat',
+            chop_policy: settings.payout_config.chop_policy || 'icm_allowed',
+            custom_splits: Array.isArray(settings.payout_config.custom_splits)
+              ? settings.payout_config.custom_splits.map((n) => Number(n) || 0)
+              : [],
+          }
+        : null;
+      const publicTournamentConfig = settings.tournament_config
+        ? {
+            game_variant: settings.tournament_config.game_variant || 'nlhe',
+            format: settings.tournament_config.format || 'freezeout',
+            blind_level_minutes: Number(settings.tournament_config.blind_level_minutes) || 15,
+            starting_blinds: settings.tournament_config.starting_blinds || '100/200',
+            big_blind_ante: settings.tournament_config.big_blind_ante !== false,
+            rebuy_allowed: Boolean(settings.tournament_config.rebuy_allowed),
+            rebuy_cost: Number(settings.tournament_config.rebuy_cost) || 0,
+            rebuy_chips: Number(settings.tournament_config.rebuy_chips) || 0,
+            rebuy_until_level: Number(settings.tournament_config.rebuy_until_level) || 0,
+            max_rebuys: Number(settings.tournament_config.max_rebuys) || 0,
+            addon_allowed: Boolean(settings.tournament_config.addon_allowed),
+            addon_cost: Number(settings.tournament_config.addon_cost) || 0,
+            addon_chips: Number(settings.tournament_config.addon_chips) || 0,
+            bounty_amount: Number(settings.tournament_config.bounty_amount) || 0,
+          }
+        : null;
 
       return {
         id: fr.id,
@@ -416,6 +520,10 @@ export default async function handler(req, res) {
           stack_config: publicStackConfig,
           bonus_chips: publicBonusChips,
           off_peak_bonus: publicOffPeakBonus,
+          tv_display: publicTvDisplay,
+          payout_config: publicPayoutConfig,
+          tournament_config: publicTournamentConfig,
+          stake_multipliers: publicStakeMultipliers,
           sponsor: sponsor || { enabled: false, name: '', logo_url: '', tagline: '' },
         },
         top_qualifiers: qualifiers.slice(0, 25).map((q, idx) => ({

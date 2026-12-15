@@ -69,7 +69,21 @@ function broadcastFreerollLiveUpdate(freerollId, extra = {}) {
   }
 }
 
-function extractAssignedSeat(apiJson, fallbackRow) {
+export function parseFreerollQrPayload(raw) {
+  const text = String(raw || '').trim();
+  const match = text.match(/^FREEROLL:([^:]+)(?::([^:]+))?$/i);
+  if (!match) return null;
+  const freerollId = String(match[1] || '').trim();
+  const playerId = match[2] ? String(match[2]).trim() : null;
+  if (!freerollId) return null;
+  return {
+    freerollId,
+    playerId,
+    raw: text,
+  };
+}
+
+export function extractAssignedSeat(apiJson, fallbackRow) {
   const d = apiData(apiJson);
   const assign =
     (d?.seat_assignment && typeof d.seat_assignment === 'object' && d.seat_assignment) ||
@@ -101,7 +115,14 @@ function extractAssignedSeat(apiJson, fallbackRow) {
     tableNumber: tableNum ? Number(tableNum) || tableNum : null,
     seatNumber: seatNum ? Number(seatNum) || seatNum : null,
     cloudPrntQueued: Boolean(
-      d?.cloudprnt_queued || d?.slip_queued || apiJson?.cloudprnt_queued || assign?.cloudprnt_queued
+      d?.print_job_id ||
+        apiJson?.print_job_id ||
+        assign?.print_job_id ||
+        d?.cloudprnt_queued ||
+        d?.slip_queued ||
+        apiJson?.cloudprnt_queued ||
+        apiJson?.slip_queued ||
+        assign?.cloudprnt_queued
     ),
   };
 }
@@ -271,19 +292,48 @@ export default function FreerollPodiumScanner({
     async (scan) => {
       const scannedVal = String(scan?.value || '').trim();
       if (!scannedVal) return;
-      setQuery(scannedVal);
-      setSelectedId(null);
 
-      const direct = matchRowsByQuery(effectiveRows, scannedVal);
-      if (direct.length > 0) {
-        setSelectedId(direct[0].id);
-        setScanStatus(`Matched ${direct[0].player_name || 'Qualifier'} From Card Scan`);
-        return;
+      const qrPayload = parseFreerollQrPayload(scannedVal);
+      if (qrPayload) {
+        if (freeroll?.id && String(qrPayload.freerollId) !== String(freeroll.id)) {
+          setSelectedId(null);
+          setScanStatus('QR Pass Is For A Different Free Roll');
+          notify('error', 'QR Pass Is For A Different Free Roll');
+          return;
+        }
+        const playerToken = qrPayload.playerId || '';
+        setQuery(playerToken || scannedVal);
+        setSelectedId(null);
+        if (playerToken) {
+          const qrMatch = effectiveRows.find(
+            (r) =>
+              (r.player_id && String(r.player_id) === String(playerToken)) ||
+              (r.id && String(r.id) === String(playerToken))
+          );
+          if (qrMatch) {
+            setSelectedId(qrMatch.id);
+            setQuery(qrMatch.player_name || playerToken);
+            setScanStatus(`Matched ${qrMatch.player_name || 'Qualifier'} From Free Roll QR Pass`);
+            return;
+          }
+        }
+      } else {
+        setQuery(scannedVal);
+        setSelectedId(null);
+
+        const direct = matchRowsByQuery(effectiveRows, scannedVal);
+        if (direct.length > 0) {
+          setSelectedId(direct[0].id);
+          setScanStatus(`Matched ${direct[0].player_name || 'Qualifier'} From Card Scan`);
+          return;
+        }
       }
+
+      const lookupToken = qrPayload?.playerId || scannedVal;
 
       // Resolve club member card code via API when online so player_id / name maps to the freeroll roster
       try {
-        const res = await commanderFetch(`/api/commander/members/search?q=${encodeURIComponent(scannedVal)}&limit=5`);
+        const res = await commanderFetch(`/api/commander/members/search?q=${encodeURIComponent(lookupToken)}&limit=5`);
         const json = await readJson(res);
         if (!apiFailed(res, json)) {
           const d = apiData(json);
@@ -298,7 +348,7 @@ export default function FreerollPodiumScanner({
             );
             if (found) {
               setSelectedId(found.id);
-              setQuery(found.player_name || scannedVal);
+              setQuery(found.player_name || lookupToken);
               setScanStatus(`Matched ${found.player_name || 'Qualifier'} Via Member Card`);
               return;
             }
@@ -307,9 +357,9 @@ export default function FreerollPodiumScanner({
       } catch {
         /* Offline or lookup unavailable: retain raw scan query */
       }
-      setScanStatus(`No Qualifier Matched Scan "${scannedVal}"`);
+      setScanStatus(`No Qualifier Matched Scan "${lookupToken}"`);
     },
-    [effectiveRows]
+    [effectiveRows, freeroll?.id, notify]
   );
 
   useCardWedgeScanner({

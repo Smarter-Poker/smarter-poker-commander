@@ -106,6 +106,13 @@ import {
   formatTournamentCurrency,
   computeColorUpRaceOff,
 } from '../../../src/lib/commander/tournamentAnalytics';
+import {
+  buildFloorDispatchTicket,
+  evaluatePlayerPenaltyState,
+  computeMixedGameRotationState,
+  reconcileBreakChipCounts,
+  evaluateTagTeamRosterState,
+} from '../../../src/lib/commander/tournamentOperationsWave5';
 
 const GlobalFloorCallOverlay = dynamic(
   () => import('../../../src/components/commander/shared/GlobalFloorCallOverlay'),
@@ -354,6 +361,13 @@ export default function DealerTablet() {
   const [bagProofDealerBadge, setBagProofDealerBadge] = useState('');
   const [bagProofPlayerPin, setBagProofPlayerPin] = useState('');
   const [bagProofSubmitting, setBagProofSubmitting] = useState(false);
+
+  // Wave 5 Table Action Bar state
+  const [wave5DrawerOpen, setWave5DrawerOpen] = useState(false);
+  const [wave5ActionBusy, setWave5ActionBusy] = useState('');
+  const [wave5MixedHandNum, setWave5MixedHandNum] = useState(1);
+  const [wave5TagTeamIdx, setWave5TagTeamIdx] = useState(0);
+  const [wave5TagTeamSwaps, setWave5TagTeamSwaps] = useState([]);
 
   // Staff session token for write operations (x-staff-session header)
   // Preserve ONLY non-PII venue_id across revocation wipes so on-device PIN recovery works without ?venue=.
@@ -3259,6 +3273,164 @@ export default function DealerTablet() {
     }
   }, [tournamentMode?.tournament_id, tableNumber, isPreview, breakReadinessBusy, breakReadiness, createDealerFetch]);
 
+  const dealerWave5MixedCfg = tournamentMode?.settings?.mixed_game
+    || tournamentMode?.settings?.wave5?.mixed_game
+    || {};
+  const dealerWave5MixedState = computeMixedGameRotationState({
+    rotationKey: dealerWave5MixedCfg.rotation_key || dealerWave5MixedCfg.rotationKey || tournamentMode?.settings?.game_variant || 'horse',
+    customGames: Array.isArray(dealerWave5MixedCfg.custom_games || dealerWave5MixedCfg.games)
+      ? (dealerWave5MixedCfg.custom_games || dealerWave5MixedCfg.games)
+      : null,
+    mode: dealerWave5MixedCfg.mode || 'hands',
+    handsPerGame: Number(dealerWave5MixedCfg.hands_per_game ?? dealerWave5MixedCfg.handsPerGame ?? 8) || 8,
+    minutesPerGame: Number(dealerWave5MixedCfg.minutes_per_game ?? dealerWave5MixedCfg.minutesPerGame ?? 30) || 30,
+    currentHandNumber: wave5MixedHandNum,
+    elapsedMinutes: Number(dealerWave5MixedCfg.elapsed_minutes ?? dealerWave5MixedCfg.elapsedMinutes ?? 0) || 0,
+    dealerSelectedGame: dealerWave5MixedCfg.dealer_selected_game || dealerWave5MixedCfg.dealerSelectedGame || '',
+  });
+
+  const dealerWave5TagMembers = (() => {
+    const cfgMembers = asArray(
+      tournamentMode?.settings?.tag_team?.members
+      || tournamentMode?.settings?.wave5?.tag_team?.members
+    );
+    if (cfgMembers.length >= 2) return cfgMembers;
+    return [
+      { id: 'partner-a', name: 'Partner A' },
+      { id: 'partner-b', name: 'Partner B' },
+    ];
+  })();
+  const dealerWave5TagState = evaluateTagTeamRosterState({
+    teamId: `table-${tableNumber || 1}`,
+    members: dealerWave5TagMembers,
+    activeMemberId: dealerWave5TagMembers[wave5TagTeamIdx % dealerWave5TagMembers.length]?.id,
+    swapHistory: wave5TagTeamSwaps,
+    mandatoryMinSwaps: 1,
+  });
+
+  const handleDealerWave5FloorDispatch = useCallback(async (category, label) => {
+    const tid = tournamentMode?.tournament_id;
+    const parsedTableNum = parseInt(tableNumber, 10);
+    if (isPreview || !tid || !Number.isInteger(parsedTableNum) || parsedTableNum <= 0 || wave5ActionBusy) return;
+    const ticket = buildFloorDispatchTicket({
+      tableNumber: parsedTableNum,
+      category,
+      requestedBy: currentDealer?.name || `Table ${parsedTableNum} Dealer`,
+    });
+    setWave5ActionBusy(category);
+    try {
+      const scopedFetch = createDealerFetch();
+      const res = await scopedFetch(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'floor_dispatch_ticket',
+          table_number: parsedTableNum,
+          category: ticket.category,
+          ticket,
+        }),
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success !== false) {
+        broadcastChange('tournaments');
+        setToast({ type: 'success', text: `${label} Dispatched For Table ${parsedTableNum} (${ticket.id})` });
+      } else {
+        setToast({ type: 'error', text: apiMessage(json, `${label} Dispatch Failed.`) });
+      }
+    } catch {
+      setToast({ type: 'error', text: `Network Error Dispatching ${label}.` });
+    } finally {
+      setWave5ActionBusy('');
+    }
+  }, [tournamentMode?.tournament_id, tableNumber, isPreview, wave5ActionBusy, currentDealer?.name, createDealerFetch]);
+
+  const handleDealerWave5AdvanceMixedGame = useCallback(async () => {
+    const tid = tournamentMode?.tournament_id;
+    const parsedTableNum = parseInt(tableNumber, 10);
+    if (isPreview || !tid || !Number.isInteger(parsedTableNum) || parsedTableNum <= 0 || wave5ActionBusy) return;
+    const step = Number(dealerWave5MixedState.units_per_game || 8);
+    const nextHand = wave5MixedHandNum + step;
+    setWave5ActionBusy('advance_mixed_game');
+    try {
+      const scopedFetch = createDealerFetch();
+      const res = await scopedFetch(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'advance_mixed_game',
+          table_number: parsedTableNum,
+          current_hand_number: nextHand,
+          next_game: dealerWave5MixedState.next_game,
+        }),
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success !== false) {
+        setWave5MixedHandNum(nextHand);
+        broadcastChange('tournaments');
+        setToast({ type: 'success', text: `Mixed Game Advanced To ${dealerWave5MixedState.next_game}` });
+      } else {
+        setToast({ type: 'error', text: apiMessage(json, 'Advance Mixed Game Failed.') });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Advancing Mixed Game.' });
+    } finally {
+      setWave5ActionBusy('');
+    }
+  }, [tournamentMode?.tournament_id, tableNumber, isPreview, wave5ActionBusy, dealerWave5MixedState.units_per_game, dealerWave5MixedState.next_game, wave5MixedHandNum, createDealerFetch]);
+
+  const handleDealerWave5SubmitBreakChips = useCallback(async () => {
+    const tid = tournamentMode?.tournament_id;
+    const parsedTableNum = parseInt(tableNumber, 10);
+    if (isPreview || !tid || !Number.isInteger(parsedTableNum) || parsedTableNum <= 0 || wave5ActionBusy) return;
+    const submissions = seatedPlayers
+      .filter((p) => p && p.status !== 'eliminated')
+      .map((p) => ({
+        player_id: p.player_id || p.entry_id || p.id || null,
+        player_name: p.player_name || `Seat ${p.seat_number}`,
+        table_number: parsedTableNum,
+        seat_number: Number(p.seat_number) || 0,
+        chip_count: Number(p.current_chips ?? p.chips ?? 0) || 0,
+        dealer_verified: true,
+      }));
+    const reconciled = reconcileBreakChipCounts(submissions, {
+      totalChipsInPlay: Number(tournamentMode?.total_chips_in_play || 0),
+    });
+    setWave5ActionBusy('submit_break_chips');
+    try {
+      const scopedFetch = createDealerFetch();
+      const res = await scopedFetch(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'submit_break_chips',
+          table_number: parsedTableNum,
+          dealer_verified: true,
+          submissions,
+          summary: reconciled,
+        }),
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success !== false) {
+        broadcastChange('tournaments');
+        setToast({ type: 'success', text: `Dealer-Verified Break Chips Submitted (${reconciled.verified_count} Seats)` });
+      } else {
+        setToast({ type: 'error', text: apiMessage(json, 'Break Chip Count Submit Failed.') });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Submitting Break Chip Counts.' });
+    } finally {
+      setWave5ActionBusy('');
+    }
+  }, [tournamentMode?.tournament_id, tournamentMode?.total_chips_in_play, tableNumber, isPreview, wave5ActionBusy, seatedPlayers, createDealerFetch]);
+
+  const handleDealerWave5TagTeamSwap = useCallback(() => {
+    const nextIdx = (wave5TagTeamIdx + 1) % dealerWave5TagMembers.length;
+    const nextPartner = dealerWave5TagMembers[nextIdx];
+    setWave5TagTeamIdx(nextIdx);
+    setWave5TagTeamSwaps((prev) => [...prev, { to_member_id: nextPartner?.id, at: Date.now() }]);
+    setToast({ type: 'success', text: `Tag-Team Active Player Swapped To ${nextPartner?.name || 'Partner'}` });
+  }, [wave5TagTeamIdx, dealerWave5TagMembers]);
+
   const startDealerShotClock = useCallback((initialSecondsOverride = null) => {
     if (!effectiveDealerShotClockEnabled) return;
     const baseDur = dealerShotClockCfg.seconds || 30;
@@ -4122,6 +4294,103 @@ export default function DealerTablet() {
                   </div>
                 );
               })()}
+              {/* Wave 5 Compact Table Action Bar (fixed bottom-left collapsible pill so .tt-dealer-board height stays untouched) */}
+              <div
+                data-testid="dealer-wave5-action-bar"
+                style={{ position: 'fixed', bottom: 8, left: 10, zIndex: 45, maxWidth: 'calc(100vw - 20px)' }}
+                className="rounded-xl px-2 py-1.5 bg-[#0D192E] border border-[#445E77] flex items-center gap-1.5 flex-wrap shadow-lg"
+              >
+                <SatinButton
+                  variant={wave5DrawerOpen ? 'primary' : 'secondary'}
+                  size="sm"
+                  data-testid="dealer-w5-toggle-btn"
+                  onClick={() => setWave5DrawerOpen((v) => !v)}
+                  style={{ minHeight: 32 }}
+                  className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                >
+                  <Bell className="w-3.5 h-3.5" aria-hidden="true" /> {wave5DrawerOpen ? 'Hide Floor Tools' : 'Floor Tools'}
+                </SatinButton>
+                {wave5DrawerOpen && (
+                <>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={isPreview || Boolean(wave5ActionBusy)}
+                    data-testid="dealer-w5-call-floor-btn"
+                    onClick={() => handleDealerWave5FloorDispatch('floor_call', 'Floor Call')}
+                    style={{ minHeight: 36 }}
+                    className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                  >
+                    <Bell className="w-3.5 h-3.5" aria-hidden="true" /> Call Floor
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={isPreview || Boolean(wave5ActionBusy)}
+                    data-testid="dealer-w5-chip-fill-btn"
+                    onClick={() => handleDealerWave5FloorDispatch('chip_fill', 'Chip Fill')}
+                    style={{ minHeight: 36 }}
+                    className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                  >
+                    <Coins className="w-3.5 h-3.5" aria-hidden="true" /> Chip Fill
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={isPreview || Boolean(wave5ActionBusy)}
+                    data-testid="dealer-w5-color-up-runner-btn"
+                    onClick={() => handleDealerWave5FloorDispatch('color_up_runner', 'Color-Up Runner')}
+                    style={{ minHeight: 36 }}
+                    className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" /> Color-Up Runner
+                  </SatinButton>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span
+                    data-testid="dealer-w5-mixed-game-pill"
+                    className="px-2.5 py-1 rounded-full bg-[#0D192E] border border-[#1054AE] text-[11px] font-extrabold text-[#F2F7FF]"
+                  >
+                    {dealerWave5MixedState.active_game} · Next: {dealerWave5MixedState.next_game}
+                  </span>
+                  <SatinButton
+                    variant="primary"
+                    size="sm"
+                    disabled={isPreview || Boolean(wave5ActionBusy)}
+                    data-testid="dealer-w5-advance-mixed-btn"
+                    onClick={handleDealerWave5AdvanceMixedGame}
+                    style={{ minHeight: 36 }}
+                    className="px-2.5 py-1 text-[11px] font-extrabold"
+                  >
+                    Advance Game
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={isPreview || Boolean(wave5ActionBusy)}
+                    data-testid="dealer-w5-break-chips-btn"
+                    onClick={handleDealerWave5SubmitBreakChips}
+                    style={{ minHeight: 36 }}
+                    className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" /> Break Chip Count
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={isPreview}
+                    data-testid="dealer-w5-tag-team-swap-btn"
+                    onClick={handleDealerWave5TagTeamSwap}
+                    style={{ minHeight: 36 }}
+                    className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                  >
+                    <Users className="w-3.5 h-3.5" aria-hidden="true" /> Tag-Team: {dealerWave5TagState.active_player_name}
+                  </SatinButton>
+                </div>
+                </>
+                )}
+              </div>
             </div>
           );
         })()}
@@ -4301,6 +4570,18 @@ export default function DealerTablet() {
               const isPendingVerify = Boolean(tournamentMode && isTournamentSeatPending(player));
               const isIncomingMove = Boolean(tournamentMode && player?.incoming_move === true);
               const isAbsentBlinded = Boolean(tournamentMode && player?.absent_marked === true);
+              const rawSeatPenalty = tournamentMode ? (player?.penalty || player?.active_penalty || player?.metadata?.penalty || null) : null;
+              const seatPenaltyState = rawSeatPenalty
+                ? evaluatePlayerPenaltyState({
+                    penaltyType: rawSeatPenalty.penalty_type || rawSeatPenalty.type || '1_orbit',
+                    tableSeats: Number(table?.max_seats || 9),
+                    handsElapsed: Number(rawSeatPenalty.hands_elapsed || 0),
+                    startedAtMs: Number(rawSeatPenalty.started_at_ms || (rawSeatPenalty.started_at ? Date.parse(rawSeatPenalty.started_at) : 0)) || 0,
+                    priorPenaltyCount: Number(rawSeatPenalty.prior_penalty_count || 0),
+                    reason: rawSeatPenalty.reason || '',
+                  })
+                : null;
+              const isSeatPenalized = Boolean(seatPenaltyState?.is_active);
               const seatEntryId = player?.entry_id || player?.id || '';
               const isSyncingVerify = Boolean(seatEntryId && pendingSyncEntryIds.has(String(seatEntryId)));
               const incomingHold = isEmpty ? (incomingHoldsBySeat.get(pos.seat) || null) : null;
@@ -4364,6 +4645,14 @@ export default function DealerTablet() {
                     </SatinButton>
                   )}
                   {player && <span className="tt-dealer-name" title={player.player_name}>{player.player_name || 'Player'}</span>}
+                  {isSeatPenalized && (
+                    <span
+                      data-testid={`seat-penalty-badge-${pos.seat}`}
+                      className="mt-0.5 px-1.5 py-0.5 rounded-full bg-[#0D192E] border border-[#EF4444] text-[9px] font-extrabold uppercase tracking-wide text-[#FCA5A5] whitespace-nowrap"
+                    >
+                      {seatPenaltyState.sitting_out_banner}
+                    </span>
+                  )}
                   {incomingHold && (
                     <div className="flex flex-col items-center gap-1 mt-1 bg-[#0A1829]/95 border border-[#1054AE] rounded-lg px-2 py-1 z-10">
                       <span className="text-[9px] font-extrabold text-[#F2F7FF] uppercase whitespace-nowrap">
