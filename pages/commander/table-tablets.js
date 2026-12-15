@@ -3417,6 +3417,15 @@ const headers = { 'Content-Type': 'application/json' };
                         return (
                             <div
                                 className={seatClass(50, 'ca-seat--dealer')}
+                                role={isFullscreen ? 'button' : undefined}
+                                tabIndex={isFullscreen ? 0 : undefined}
+                                aria-label={isFullscreen ? 'Scan Dealer In' : undefined}
+                                onKeyDown={isFullscreen ? (e) => {
+                                    if (e.key !== 'Enter' && e.key !== ' ') return;
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    if (!e.repeat) e.currentTarget.click();
+                                } : undefined}
                                 onClick={isFullscreen ? (e) => { e.stopPropagation(); haptic(); openDealerScan(tNum); } : undefined}
                                 style={{
                                     position: 'absolute', top: dealerPos.top, left: dealerPos.left,
@@ -3840,6 +3849,8 @@ const headers = { 'Content-Type': 'application/json' };
                     broadcastChange={broadcastChange}
                     setToast={setToast}
                     trayBusy={trayBusy}
+                    highHandModal={highHandModal}
+                    hhBusy={hhBusy}
                     sendTrayFloorCall={sendTrayFloorCall}
                     sendTrayFoodRequest={sendTrayFoodRequest}
                     setHhPlayerName={setHhPlayerName}

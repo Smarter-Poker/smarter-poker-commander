@@ -11,6 +11,110 @@ import {
   setPreferredTabletCameraFacing,
 } from './scanFeedback';
 
+export const CAMERA_CALIBRATION_STORAGE_KEY = 'commander_camera_calibration_v1';
+
+function readCalibrationMap() {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(CAMERA_CALIBRATION_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeCalibrationMap(map) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(CAMERA_CALIBRATION_STORAGE_KEY, JSON.stringify(map || {}));
+  } catch { /* ignore storage quota */ }
+}
+
+/**
+ * Read saved per-device camera calibration (`deviceId` or `'default'`).
+ */
+export function getCameraCalibration(deviceId = 'default') {
+  const key = String(deviceId || 'default').trim() || 'default';
+  const map = readCalibrationMap();
+  const entry = map[key] || map.default || null;
+  if (!entry || typeof entry !== 'object') return null;
+  return {
+    deviceId: key,
+    facingMode: entry.facingMode === 'user' || entry.facingMode === 'environment' ? entry.facingMode : 'environment',
+    torchDefault: Boolean(entry.torchDefault),
+    zoom: Number.isFinite(Number(entry.zoom)) ? Math.min(5, Math.max(1, Number(entry.zoom))) : 1,
+    mirrored: Boolean(entry.mirrored),
+    calibratedAt: entry.calibratedAt || null,
+  };
+}
+
+/**
+ * Persist per-device camera lens, torch, zoom, and mirror calibration in localStorage.
+ */
+export function saveCameraCalibration(deviceId = 'default', patch = {}) {
+  const key = String(deviceId || 'default').trim() || 'default';
+  const map = readCalibrationMap();
+  const prev = map[key] || {};
+  const next = {
+    facingMode: patch.facingMode === 'user' || patch.facingMode === 'environment'
+      ? patch.facingMode
+      : (prev.facingMode || getPreferredTabletCameraFacing('environment')),
+    torchDefault: patch.torchDefault !== undefined ? Boolean(patch.torchDefault) : Boolean(prev.torchDefault),
+    zoom: patch.zoom !== undefined && Number.isFinite(Number(patch.zoom))
+      ? Math.min(5, Math.max(1, Number(patch.zoom)))
+      : (Number.isFinite(Number(prev.zoom)) ? Number(prev.zoom) : 1),
+    mirrored: patch.mirrored !== undefined ? Boolean(patch.mirrored) : Boolean(prev.mirrored),
+    calibratedAt: new Date().toISOString(),
+  };
+  map[key] = next;
+  if (key !== 'default') {
+    map.default = { ...next, deviceId: key };
+  }
+  writeCalibrationMap(map);
+  return { deviceId: key, ...next };
+}
+
+export function clearCameraCalibration(deviceId = '') {
+  if (typeof window === 'undefined') return;
+  if (!deviceId) {
+    try { window.localStorage.removeItem(CAMERA_CALIBRATION_STORAGE_KEY); } catch { /* ignore */ }
+    return;
+  }
+  const map = readCalibrationMap();
+  delete map[String(deviceId).trim()];
+  writeCalibrationMap(map);
+}
+
+/**
+ * Apply persisted zoom and torch defaults to a live camera track when supported.
+ */
+export async function applySavedCameraCalibration(streamOrTrack, deviceId = '') {
+  const track = resolveVideoTrack(streamOrTrack);
+  if (!track) return { applied: false };
+  const resolvedId = deviceId || track.getSettings?.()?.deviceId || 'default';
+  const cal = getCameraCalibration(resolvedId);
+  if (!cal) return { applied: false };
+  const result = { applied: true, deviceId: resolvedId, zoom: null, torch: null };
+  try {
+    const caps = typeof track.getCapabilities === 'function' ? track.getCapabilities() : null;
+    if (caps?.zoom && cal.zoom > 1 && typeof track.applyConstraints === 'function') {
+      const clampedZoom = Math.min(
+        Number(caps.zoom.max ?? cal.zoom),
+        Math.max(Number(caps.zoom.min ?? 1), cal.zoom),
+      );
+      await track.applyConstraints({ advanced: [{ zoom: clampedZoom }] });
+      result.zoom = clampedZoom;
+    }
+    if (caps?.torch && cal.torchDefault && typeof track.applyConstraints === 'function') {
+      await track.applyConstraints({ advanced: [{ torch: true }] });
+      result.torch = true;
+    }
+  } catch { /* non-fatal on OS that rejects advanced constraints */ }
+  return result;
+}
+
 export function getSavedCameraFacing(fallback = 'environment') {
   return getPreferredTabletCameraFacing(fallback);
 }
@@ -51,10 +155,14 @@ export async function acquireCameraStream({
     });
   }
   const track = stream?.getVideoTracks?.()?.[0];
-  if (track && typeof onTrackEnded === 'function') {
-    track.onended = () => {
-      try { onTrackEnded(stream); } catch { /* ignore */ }
-    };
+  if (track) {
+    const devId = track.getSettings?.()?.deviceId || 'default';
+    applySavedCameraCalibration(track, devId).catch(() => {});
+    if (typeof onTrackEnded === 'function') {
+      track.onended = () => {
+        try { onTrackEnded(stream); } catch { /* ignore */ }
+      };
+    }
   }
   return stream;
 }
@@ -151,6 +259,8 @@ export async function setCameraTorch(streamOrTrack, enabled) {
   const target = Boolean(enabled);
   try {
     await track.applyConstraints({ advanced: [{ torch: target }] });
+    const devId = track.getSettings?.()?.deviceId || 'default';
+    saveCameraCalibration(devId, { torchDefault: target });
     return { ok: true, torch: target };
   } catch {
     return { ok: false, torch: false };

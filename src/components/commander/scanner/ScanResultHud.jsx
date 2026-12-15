@@ -20,6 +20,7 @@ import { SatinButton } from '../shared/Satin';
 import {
   evaluateMemberScanAlerts,
   isScanSoundEnabled,
+  SCAN_FLASH_EVENT,
   SCAN_SOUND_CHANGE_EVENT,
   setScanSoundEnabled,
 } from '../../../lib/commander/scanFeedback';
@@ -33,6 +34,7 @@ function initialsFor(member, title) {
 
 export default function ScanResultHud({ hud, onDismiss, onAction, onSecondaryAction }) {
   const [soundOn, setSoundOn] = useState(() => isScanSoundEnabled());
+  const [flashCue, setFlashCue] = useState(null);
   useEffect(() => {
     const syncSound = () => setSoundOn(isScanSoundEnabled());
     window.addEventListener(SCAN_SOUND_CHANGE_EVENT, syncSound);
@@ -42,13 +44,51 @@ export default function ScanResultHud({ hud, onDismiss, onAction, onSecondaryAct
       window.removeEventListener('storage', syncSound);
     };
   }, []);
-  if (!hud) return null;
+  useEffect(() => {
+    let timer = null;
+    const onFlash = (ev) => {
+      if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+        return;
+      }
+      const tone = ev?.detail?.tone || 'success';
+      setFlashCue({ tone, id: ev?.detail?.at || Date.now() });
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => setFlashCue(null), 550);
+    };
+    window.addEventListener(SCAN_FLASH_EVENT, onFlash);
+    return () => {
+      window.removeEventListener(SCAN_FLASH_EVENT, onFlash);
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
+
+  const flashOverlay = flashCue ? (
+    <div
+      aria-hidden="true"
+      data-testid="commander-loud-room-flash"
+      data-flash-tone={flashCue.tone}
+      className="pointer-events-none fixed inset-0 z-[95] transition-opacity duration-300"
+      style={{
+        boxShadow: flashCue.tone === 'danger'
+          ? 'inset 0 0 0 8px rgba(239, 68, 68, 0.92), inset 0 0 48px rgba(239, 68, 68, 0.45)'
+          : flashCue.tone === 'warn'
+            ? 'inset 0 0 0 8px rgba(16, 84, 174, 0.92), inset 0 0 42px rgba(16, 84, 174, 0.45)'
+            : 'inset 0 0 0 8px rgba(242, 247, 255, 0.85), inset 0 0 38px rgba(16, 84, 174, 0.35)',
+      }}
+    />
+  ) : null;
+
+  if (!hud) return flashOverlay;
 
   const member = hud.member || null;
   const alerts = Array.isArray(hud.alerts)
     ? hud.alerts
     : (member ? evaluateMemberScanAlerts(member) : []);
-  const isError = hud.tone === 'error';
+  const isHardStop = Boolean(
+    hud.hardStop
+    || alerts.some((al) => ['BANNED', 'SELF_EXCLUDED', 'CARD_VELOCITY_LOCKED', 'STATION_VELOCITY_LOCKED'].includes(al?.code))
+  );
+  const isError = hud.tone === 'error' || isHardStop;
   const isDuplicate = hud.tone === 'duplicate';
   const photoUrl = member?.effective_photo_url || member?.photo_url || member?.avatar_url || null;
   const memberNumber = member?.member_number || member?.qr_code || '';
@@ -59,7 +99,74 @@ export default function ScanResultHud({ hud, onDismiss, onAction, onSecondaryAct
     setScanSoundEnabled(next);
   };
 
+  if (isHardStop) {
+    return (
+      <>
+        {flashOverlay}
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          data-testid="commander-compliance-hard-stop"
+          className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-lg rounded-2xl border-2 border-[#EF4444] bg-[#0A1829] p-6 text-[#F2F7FF] shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="w-12 h-12 rounded-xl bg-[#EF4444]/20 border border-[#EF4444] flex items-center justify-center shrink-0">
+                <ShieldAlert className="w-7 h-7 text-[#EF4444]" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-extrabold uppercase tracking-wider text-[#EF4444]">
+                  {hud.isSandbox ? 'Sandbox Training Hard-Stop' : 'Compliance Hard-Stop Interlock'}
+                </p>
+                <h2 className="text-lg font-extrabold text-[#F2F7FF] mt-0.5">
+                  {hud.title || 'Restricted Scan Blocked'}
+                </h2>
+                {hud.subtitle && (
+                  <p className="text-sm text-[#BDD0E2] mt-1">{hud.subtitle}</p>
+                )}
+                {memberNumber && (
+                  <p className="text-xs font-mono text-[#9FB3C8] mt-1">{memberNumber}</p>
+                )}
+              </div>
+            </div>
+            {alerts.length > 0 && (
+              <div className="flex flex-wrap gap-2 mt-4">
+                {alerts.map((al) => (
+                  <span
+                    key={al.code}
+                    data-scan-alert={al.code}
+                    className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-extrabold border border-[#EF4444] bg-[#EF4444]/20 text-[#F2F7FF]"
+                  >
+                    {al.label}
+                  </span>
+                ))}
+              </div>
+            )}
+            <p className="text-xs text-[#9FB3C8] mt-4">
+              {hud.isSandbox
+                ? 'Training Mode: No Live Security Alert Or Database Record Was Created.'
+                : 'Security Floor Call Has Been Logged. Do Not Seat, Issue Chips, Or Check In This Patron Without Supervisor Clearance.'}
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <SatinButton
+                type="button"
+                variant="primary"
+                size="md"
+                onClick={onDismiss}
+                data-testid="commander-hard-stop-acknowledge"
+              >
+                Acknowledge & Clear
+              </SatinButton>
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
+
   return (
+    <>
+    {flashOverlay}
     <div
       role="status"
       aria-live="polite"
@@ -206,5 +313,6 @@ export default function ScanResultHud({ hud, onDismiss, onAction, onSecondaryAct
         </div>
       </div>
     </div>
+    </>
   );
 }

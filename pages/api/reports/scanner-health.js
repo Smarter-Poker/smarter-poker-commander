@@ -1,0 +1,164 @@
+/**
+ * Venue-Wide Scanner & Station Health Dashboard API
+ * GET /api/commander/reports/scanner-health?hours=24
+ *
+ * Aggregates per-station scanner telemetry from `commander_activity_log`,
+ * registered display/kiosk terminals from `commander_displays`, and recent
+ * security blocks so managers see every station's scanner latency, slow-HID
+ * S740 battery warnings (>55ms/key), reject rates, and stale/offline terminals.
+ */
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = requireServiceRoleKey('reports/scanner-health');
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+const SLOW_HID_KEY_MS_THRESHOLD = 55;
+const STALE_STATION_MS = 4 * 60 * 60 * 1000;
+
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  try {
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', ['GET']);
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
+    if (!applyRateLimit(req, res, LIMITS.read)) return;
+
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
+
+    const requestedVenueId = req.query?.venue_id;
+    const venueId = staff?.venue_id ?? requestedVenueId;
+    if (!venueId) {
+      return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
+    }
+    if (requestedVenueId && denyCrossVenue(res, staff, { venue_id: requestedVenueId }, 'Venue')) return;
+
+    const rawHours = Number(req.query?.hours || 24);
+    const hours = Number.isFinite(rawHours) ? Math.min(168, Math.max(1, Math.round(rawHours))) : 24;
+    const nowMs = Date.now();
+    const sinceIso = new Date(nowMs - hours * 60 * 60 * 1000).toISOString();
+    const sb = getSupabase();
+
+    const [activityRes, displaysRes] = await Promise.all([
+      sb
+        .from('commander_activity_log')
+        .select('id, event_type, table_number, metadata, created_at')
+        .eq('venue_id', venueId)
+        .gte('created_at', sinceIso)
+        .order('created_at', { ascending: false })
+        .limit(1000),
+      sb
+        .from('commander_displays')
+        .select('id, name, display_type, status, last_heartbeat, table_number')
+        .eq('venue_id', venueId)
+        .limit(100),
+    ]);
+
+    if (activityRes.error) throw activityRes.error;
+    const rows = Array.isArray(activityRes.data) ? activityRes.data : [];
+    const displays = Array.isArray(displaysRes.data) ? displaysRes.data : [];
+
+    const stationMap = new Map();
+    const ensureStation = (id, label) => {
+      const key = String(id || 'front_desk').trim().toLowerCase();
+      if (!stationMap.has(key)) {
+        stationMap.set(key, {
+          station_id: key,
+          label: label || id || 'Front Desk',
+          total_scans: 0,
+          blocked_scans: 0,
+          latency_samples: [],
+          sources: new Set(),
+          last_scan_at: null,
+        });
+      }
+      return stationMap.get(key);
+    };
+
+    for (const r of rows) {
+      const meta = r?.metadata && typeof r.metadata === 'object' ? r.metadata : {};
+      const stId = meta.station_id || (r.table_number ? `table_${r.table_number}` : 'front_desk');
+      const stLabel = meta.station_label || (r.table_number ? `Table ${r.table_number}` : stId);
+      const entry = ensureStation(stId, stLabel);
+      entry.total_scans += 1;
+      if (/blocked|revoked|anomaly|velocity_lock/i.test(String(r.event_type || ''))) {
+        entry.blocked_scans += 1;
+      }
+      const avgMs = Number(meta.avgInterKeyMs ?? meta.avg_inter_key_ms);
+      if (Number.isFinite(avgMs) && avgMs > 0) {
+        entry.latency_samples.push(avgMs);
+      }
+      if (meta.source) entry.sources.add(String(meta.source));
+      if (!entry.last_scan_at || String(r.created_at) > entry.last_scan_at) {
+        entry.last_scan_at = r.created_at;
+      }
+    }
+
+    const stations = Array.from(stationMap.values()).map((st) => {
+      const avgLatencyMs = st.latency_samples.length > 0
+        ? Math.round(st.latency_samples.reduce((a, b) => a + b, 0) / st.latency_samples.length)
+        : null;
+      const rejectRatePct = st.total_scans > 0
+        ? Math.round((st.blocked_scans / st.total_scans) * 1000) / 10
+        : 0;
+      const lastMs = st.last_scan_at ? Date.parse(st.last_scan_at) : 0;
+      const isStale = !lastMs || nowMs - lastMs > STALE_STATION_MS;
+      const slowHidWarning = avgLatencyMs !== null && avgLatencyMs > SLOW_HID_KEY_MS_THRESHOLD;
+      const highRejectWarning = st.total_scans >= 5 && rejectRatePct >= 20;
+      const health = slowHidWarning || highRejectWarning
+        ? 'degraded'
+        : (isStale ? 'stale' : 'healthy');
+      const warnings = [];
+      if (slowHidWarning) warnings.push(`Slow HID (${avgLatencyMs}ms/key — Check S740 Battery / Bluetooth)`);
+      if (highRejectWarning) warnings.push(`High Block/Reject Rate (${rejectRatePct}%)`);
+      if (isStale) warnings.push('No Recent Scans (>4h)');
+
+      return {
+        station_id: st.station_id,
+        label: st.label,
+        total_scans: st.total_scans,
+        blocked_scans: st.blocked_scans,
+        reject_rate_pct: rejectRatePct,
+        avg_inter_key_ms: avgLatencyMs,
+        sources: Array.from(st.sources),
+        last_scan_at: st.last_scan_at,
+        health,
+        warnings,
+      };
+    }).sort((a, b) => b.total_scans - a.total_scans);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        venue_id: venueId,
+        window_hours: hours,
+        generated_at: new Date(nowMs).toISOString(),
+        totals: {
+          stations: stations.length,
+          healthy: stations.filter((s) => s.health === 'healthy').length,
+          degraded: stations.filter((s) => s.health === 'degraded').length,
+          stale: stations.filter((s) => s.health === 'stale').length,
+          total_scans: rows.length,
+          displays_registered: displays.length,
+        },
+        stations,
+        displays,
+      },
+    });
+  } catch (err) {
+    return reportApiError(err, req, res);
+  }
+}

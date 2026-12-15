@@ -3,6 +3,7 @@ import { SatinButton } from '../shared/Satin';
 import s from './TabletThemeChoices.module.css';
 import { tabletTableArt } from '../shared/ClubArenaTable';
 import SeatPortrait from './SeatPortrait';
+import { TabletActionIcon } from './TabletActionIcon';
 
 /** The same five venue designs in Settings and any contextual design picker. */
 export default function TabletThemeChoices({ value, onChange, disabled = false }) {
@@ -67,7 +68,11 @@ function TabletDesignPreview({ theme }) {
           <span className="ca-seat__text"><span className="tt-dealer-label">DEALER</span><span className="ca-seat__name">Dealer Name</span><span className="ca-seat__meta">Tap To Scan</span></span>
         </span></span>
       </span>
-      <span className="tt-preview-dock">{EXAMPLE_ACTIONS.map(([key,label]) => <span key={key} className="tt-preview-key" data-tablet-action={key}>{label}</span>)}</span>
+      <span className="tt-preview-dock">{EXAMPLE_ACTIONS.map(([key,label]) => (
+        <span key={key} className="tt-preview-key" data-tablet-action={key}>
+          <TabletActionIcon action={key} />{label}
+        </span>
+      ))}</span>
     </span>
   );
 }

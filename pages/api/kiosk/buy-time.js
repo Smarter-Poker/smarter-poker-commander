@@ -16,6 +16,8 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { recordFinancialRollbackFailure } from '../../../src/lib/commander/rollbackAudit';
+import { checkMemberScanEligibility } from '../../../src/lib/commander/memberQrLookup';
+import { emitBlockedScanSecurityAlert } from '../../../src/lib/commander/blockedScanAlert';
 
 const MIN_PURCHASE_MINUTES = 15;
 const MAX_PURCHASE_MINUTES = 720;
@@ -100,7 +102,7 @@ export default async function handler(req, res) {
       // Get current member
       const { data: member, error: fetchError } = await getSupabase()
         .from('commander_members')
-        .select('id, venue_id, time_balance_minutes, first_name, last_name, membership_status')
+        .select('id, venue_id, user_id, time_balance_minutes, first_name, last_name, membership_status, membership_active, notes')
         .eq('id', member_id)
         .maybeSingle();
 
@@ -112,11 +114,25 @@ export default async function handler(req, res) {
       // Fail-closed venue scoping: a kiosk may only sell time to members of its own venue.
       if (denyCrossVenue(res, _staff, member, 'Member')) return;
 
-      const memberStatus = String(member.membership_status || '').toLowerCase();
-      if (memberStatus === 'banned' || memberStatus === 'suspended') {
-        return res.status(403).json({
+      // Unified fail-closed compliance gate: banned, suspended, note-tag & DB self-exclusion
+      const elig = await checkMemberScanEligibility(getSupabase(), {
+        member,
+        venueId: member.venue_id,
+      });
+      if (!elig.ok) {
+        if (elig.code === 'MEMBER_BANNED' || elig.code === 'SELF_EXCLUDED') {
+          await emitBlockedScanSecurityAlert(getSupabase(), {
+            venueId: member.venue_id,
+            code: elig.code,
+            memberName: [member.first_name, member.last_name].filter(Boolean).join(' ').trim(),
+            memberId: member.id,
+            doorLabel: 'Kiosk Buy Time',
+          });
+        }
+        return res.status(elig.status).json({
           success: false,
-          error: memberStatus === 'banned' ? 'Member Is Banned From This Venue' : 'Member Account Is Suspended'
+          code: elig.code,
+          error: elig.error,
         });
       }
 

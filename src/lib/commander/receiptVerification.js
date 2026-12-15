@@ -25,6 +25,10 @@ export const SATELLITE_VOUCHER_VERSION = 'SAT1';
 export const SATELLITE_VOUCHER_SUBKEY_LABEL = 'satellite-voucher-v1';
 export const BOUNTY_ENVELOPE_VERSION = 'BOUNTY1';
 export const BOUNTY_ENVELOPE_SUBKEY_LABEL = 'bounty-envelope-v1';
+export const CUSTODY_TICKET_VERSION = 'CUST1';
+export const CUSTODY_TICKET_SUBKEY_LABEL = 'custody-ticket-v1';
+export const CUSTODY_TICKET_TYPES = Object.freeze(['table_fill', 'table_credit', 'chip_runner', 'drop_box']);
+export const DEFAULT_SIGNING_KID = 'k1';
 export const VERIFY_RECEIPT_PATH = '/commander/verify-receipt';
 export const DEFAULT_COMMANDER_PUBLIC_ORIGIN = 'https://commander.smarter.poker';
 
@@ -99,8 +103,140 @@ function normalizeAmountCents(amountCents, amountDollars) {
   return null;
 }
 
+function deriveRingSubkey(rawSecret, label) {
+  return crypto
+    .createHmac('sha256', String(rawSecret))
+    .update(`commander-subkey:${label}`, 'utf8')
+    .digest();
+}
+
+/**
+ * Resolve zero-downtime HMAC signing keyring for a given subkey label.
+ * Supports:
+ *  - `COMMANDER_RECEIPT_SIGNING_KEYS`: JSON object `{"k2":"secret2","k1":"secret1"}`
+ *    or CSV `k2:secret2,k1:secret1` (first entry is active unless `COMMANDER_RECEIPT_ACTIVE_KID` is set)
+ *  - `COMMANDER_STAFF_SESSION_SECRET_PREVIOUS`: retired verification-only fallback secret (`kid: 'prev'`)
+ *  - Primary `deriveSessionSubkey(label)` (`kid: 'k1'`) always included as default/fallback.
+ */
+export function getSigningKeyRing(label) {
+  const entries = [];
+  const seenKids = new Set();
+
+  const rawRing = String(process.env.COMMANDER_RECEIPT_SIGNING_KEYS || '').trim();
+  if (rawRing) {
+    let parsedEntries = [];
+    if (rawRing.startsWith('{')) {
+      try {
+        const obj = JSON.parse(rawRing);
+        if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+          parsedEntries = Object.entries(obj);
+        }
+      } catch { /* ignore malformed ring */ }
+    } else {
+      parsedEntries = rawRing.split(',').map((item) => {
+        const idx = item.indexOf(':');
+        if (idx <= 0) return null;
+        return [item.slice(0, idx).trim(), item.slice(idx + 1).trim()];
+      }).filter(Boolean);
+    }
+    for (const [rawKid, secret] of parsedEntries) {
+      const kid = String(rawKid || '').trim().slice(0, 24);
+      if (!kid || !secret || seenKids.has(kid)) continue;
+      seenKids.add(kid);
+      entries.push({ kid, key: deriveRingSubkey(secret, label), isPrimary: false });
+    }
+  }
+
+  let primaryKey = null;
+  try {
+    primaryKey = deriveSessionSubkey(label);
+  } catch {
+    if (entries.length === 0) throw new Error('Signing Key Unavailable');
+  }
+  if (primaryKey && !seenKids.has(DEFAULT_SIGNING_KID)) {
+    seenKids.add(DEFAULT_SIGNING_KID);
+    entries.push({ kid: DEFAULT_SIGNING_KID, key: primaryKey, isPrimary: entries.length === 0 });
+  }
+
+  const prevSecret = String(process.env.COMMANDER_STAFF_SESSION_SECRET_PREVIOUS || '').trim();
+  if (prevSecret && !seenKids.has('prev')) {
+    seenKids.add('prev');
+    entries.push({ kid: 'prev', key: deriveRingSubkey(prevSecret, label), isPrimary: false });
+  }
+
+  const activeKidOverride = String(process.env.COMMANDER_RECEIPT_ACTIVE_KID || '').trim();
+  const activeIdx = activeKidOverride
+    ? entries.findIndex((e) => e.kid === activeKidOverride)
+    : 0;
+  const resolvedActiveIdx = activeIdx >= 0 ? activeIdx : 0;
+
+  return entries.map((e, idx) => ({
+    kid: e.kid,
+    key: e.key,
+    active: idx === resolvedActiveIdx,
+  }));
+}
+
+function getActiveSigningEntry(label) {
+  const ring = getSigningKeyRing(label);
+  const active = ring.find((e) => e.active) || ring[0];
+  if (!active) throw new Error('Signing Key Unavailable');
+  return active;
+}
+
+function verifyHmacAcrossRing(label, signingInput, sigB64, preferredKid = null) {
+  let ring;
+  try {
+    ring = getSigningKeyRing(label);
+  } catch {
+    return { matched: false, reason: 'SIGNING_KEY_UNAVAILABLE' };
+  }
+  let givenBuf;
+  try {
+    givenBuf = Buffer.from(sigB64, 'base64url');
+  } catch {
+    return { matched: false, reason: 'INVALID_SIGNATURE' };
+  }
+  if (givenBuf.toString('base64url') !== sigB64) {
+    return { matched: false, reason: 'SIGNATURE_MISMATCH' };
+  }
+
+  // Try preferred kid first (if embedded in payload), then every remaining key in ring.
+  const ordered = preferredKid
+    ? [
+        ...ring.filter((e) => e.kid === preferredKid),
+        ...ring.filter((e) => e.kid !== preferredKid),
+      ]
+    : ring;
+
+  for (const entry of ordered) {
+    const expectedBuf = crypto
+      .createHmac('sha256', entry.key)
+      .update(signingInput, 'utf8')
+      .digest();
+    if (expectedBuf.length === givenBuf.length && crypto.timingSafeEqual(expectedBuf, givenBuf)) {
+      return {
+        matched: true,
+        kid: entry.kid,
+        rotatedKeyUsed: !entry.active,
+      };
+    }
+  }
+  return { matched: false, reason: 'SIGNATURE_MISMATCH' };
+}
+
+function extractPayloadKid(payloadB64) {
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    if (parsed && typeof parsed.kid === 'string' && parsed.kid.trim()) {
+      return parsed.kid.trim().slice(0, 24);
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
 function signingKey() {
-  return deriveSessionSubkey(RECEIPT_SUBKEY_LABEL);
+  return getActiveSigningEntry(RECEIPT_SUBKEY_LABEL).key;
 }
 
 /**
@@ -134,15 +270,17 @@ export function signReceiptVerificationToken({
     throw new Error('Valid Non-Negative Amount Cents Required');
   }
 
+  const activeEntry = getActiveSigningEntry(RECEIPT_SUBKEY_LABEL);
   const payload = {
     k: resolvedKind,
     id: resolvedId,
     v: resolvedVenue,
     a: resolvedAmountCents,
+    ...(activeEntry.kid !== DEFAULT_SIGNING_KID ? { kid: activeEntry.kid } : {}),
   };
   const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sigB64 = crypto
-    .createHmac('sha256', signingKey())
+    .createHmac('sha256', activeEntry.key)
     .update(`${RECEIPT_TOKEN_VERSION}.${payloadB64}`, 'utf8')
     .digest('base64url');
 
@@ -172,31 +310,14 @@ export function verifyReceiptVerificationToken(rawToken) {
     return { valid: false, reason: 'INVALID_TOKEN_FORMAT' };
   }
 
-  let key;
-  try {
-    key = signingKey();
-  } catch {
-    return { valid: false, reason: 'SIGNING_KEY_UNAVAILABLE' };
-  }
-
-  let expectedBuf;
-  let givenBuf;
-  try {
-    expectedBuf = crypto
-      .createHmac('sha256', key)
-      .update(`${version}.${payloadB64}`, 'utf8')
-      .digest();
-    givenBuf = Buffer.from(sigB64, 'base64url');
-  } catch {
-    return { valid: false, reason: 'INVALID_SIGNATURE' };
-  }
-
-  if (
-    expectedBuf.length !== givenBuf.length
-    || givenBuf.toString('base64url') !== sigB64
-    || !crypto.timingSafeEqual(expectedBuf, givenBuf)
-  ) {
-    return { valid: false, reason: 'SIGNATURE_MISMATCH' };
+  const sigCheck = verifyHmacAcrossRing(
+    RECEIPT_SUBKEY_LABEL,
+    `${version}.${payloadB64}`,
+    sigB64,
+    extractPayloadKid(payloadB64),
+  );
+  if (!sigCheck.matched) {
+    return { valid: false, reason: sigCheck.reason };
   }
 
   let parsed;
@@ -223,6 +344,9 @@ export function verifyReceiptVerificationToken(rawToken) {
 
   return {
     valid: true,
+    ...(sigCheck.rotatedKeyUsed || sigCheck.kid !== DEFAULT_SIGNING_KID
+      ? { kid: sigCheck.kid, rotatedKeyUsed: sigCheck.rotatedKeyUsed }
+      : {}),
     payload: { k, id, v, a },
   };
 }
@@ -308,11 +432,11 @@ export function createSignedReceiptVerification(params, origin = '') {
 }
 
 function satelliteSigningKey() {
-  return deriveSessionSubkey(SATELLITE_VOUCHER_SUBKEY_LABEL);
+  return getActiveSigningEntry(SATELLITE_VOUCHER_SUBKEY_LABEL).key;
 }
 
 function bountySigningKey() {
-  return deriveSessionSubkey(BOUNTY_ENVELOPE_SUBKEY_LABEL);
+  return getActiveSigningEntry(BOUNTY_ENVELOPE_SUBKEY_LABEL).key;
 }
 
 /**
@@ -359,6 +483,7 @@ export function signSatelliteVoucherToken({
     throw new Error('Valid Non-Negative Amount Cents Required');
   }
 
+  const activeEntry = getActiveSigningEntry(SATELLITE_VOUCHER_SUBKEY_LABEL);
   const payload = {
     id: resolvedId,
     c: resolvedCode,
@@ -366,10 +491,11 @@ export function signSatelliteVoucherToken({
     st: resolvedSource,
     ...(resolvedTarget ? { tt: resolvedTarget } : {}),
     a: resolvedAmountCents,
+    ...(activeEntry.kid !== DEFAULT_SIGNING_KID ? { kid: activeEntry.kid } : {}),
   };
   const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sigB64 = crypto
-    .createHmac('sha256', satelliteSigningKey())
+    .createHmac('sha256', activeEntry.key)
     .update(`${SATELLITE_VOUCHER_VERSION}.${payloadB64}`, 'utf8')
     .digest('base64url');
   return `${SATELLITE_VOUCHER_VERSION}.${payloadB64}.${sigB64}`;
@@ -395,29 +521,14 @@ export function verifySatelliteVoucherToken(rawToken) {
   if (version !== SATELLITE_VOUCHER_VERSION || !B64URL_RE.test(payloadB64) || !B64URL_RE.test(sigB64)) {
     return { valid: false, reason: 'INVALID_TOKEN_FORMAT' };
   }
-  let key;
-  try {
-    key = satelliteSigningKey();
-  } catch {
-    return { valid: false, reason: 'SIGNING_KEY_UNAVAILABLE' };
-  }
-  let expectedBuf;
-  let givenBuf;
-  try {
-    expectedBuf = crypto
-      .createHmac('sha256', key)
-      .update(`${version}.${payloadB64}`, 'utf8')
-      .digest();
-    givenBuf = Buffer.from(sigB64, 'base64url');
-  } catch {
-    return { valid: false, reason: 'INVALID_SIGNATURE' };
-  }
-  if (
-    expectedBuf.length !== givenBuf.length
-    || givenBuf.toString('base64url') !== sigB64
-    || !crypto.timingSafeEqual(expectedBuf, givenBuf)
-  ) {
-    return { valid: false, reason: 'SIGNATURE_MISMATCH' };
+  const sigCheck = verifyHmacAcrossRing(
+    SATELLITE_VOUCHER_SUBKEY_LABEL,
+    `${version}.${payloadB64}`,
+    sigB64,
+    extractPayloadKid(payloadB64),
+  );
+  if (!sigCheck.matched) {
+    return { valid: false, reason: sigCheck.reason };
   }
   let parsed;
   try {
@@ -447,6 +558,8 @@ export function verifySatelliteVoucherToken(rawToken) {
   }
   return {
     valid: true,
+    kid: sigCheck.kid,
+    rotatedKeyUsed: sigCheck.rotatedKeyUsed,
     payload: { id, c, v, st, ...(tt ? { tt } : {}), a },
   };
 }
@@ -486,15 +599,17 @@ export function signBountyEnvelopeToken({
     && Number(rawTier) >= 0
     ? Number(rawTier)
     : null;
+  const activeEntry = getActiveSigningEntry(BOUNTY_ENVELOPE_SUBKEY_LABEL);
   const payload = {
     c: resolvedCode,
     v: resolvedVenue,
     t: resolvedTournament,
     ...(resolvedTier !== null ? { ti: resolvedTier } : {}),
+    ...(activeEntry.kid !== DEFAULT_SIGNING_KID ? { kid: activeEntry.kid } : {}),
   };
   const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sigB64 = crypto
-    .createHmac('sha256', bountySigningKey())
+    .createHmac('sha256', activeEntry.key)
     .update(`${BOUNTY_ENVELOPE_VERSION}.${payloadB64}`, 'utf8')
     .digest('base64url');
   return `${BOUNTY_ENVELOPE_VERSION}.${payloadB64}.${sigB64}`;
@@ -520,29 +635,14 @@ export function verifyBountyEnvelopeToken(rawToken) {
   if (version !== BOUNTY_ENVELOPE_VERSION || !B64URL_RE.test(payloadB64) || !B64URL_RE.test(sigB64)) {
     return { valid: false, reason: 'INVALID_TOKEN_FORMAT' };
   }
-  let key;
-  try {
-    key = bountySigningKey();
-  } catch {
-    return { valid: false, reason: 'SIGNING_KEY_UNAVAILABLE' };
-  }
-  let expectedBuf;
-  let givenBuf;
-  try {
-    expectedBuf = crypto
-      .createHmac('sha256', key)
-      .update(`${version}.${payloadB64}`, 'utf8')
-      .digest();
-    givenBuf = Buffer.from(sigB64, 'base64url');
-  } catch {
-    return { valid: false, reason: 'INVALID_SIGNATURE' };
-  }
-  if (
-    expectedBuf.length !== givenBuf.length
-    || givenBuf.toString('base64url') !== sigB64
-    || !crypto.timingSafeEqual(expectedBuf, givenBuf)
-  ) {
-    return { valid: false, reason: 'SIGNATURE_MISMATCH' };
+  const sigCheck = verifyHmacAcrossRing(
+    BOUNTY_ENVELOPE_SUBKEY_LABEL,
+    `${version}.${payloadB64}`,
+    sigB64,
+    extractPayloadKid(payloadB64),
+  );
+  if (!sigCheck.matched) {
+    return { valid: false, reason: sigCheck.reason };
   }
   let parsed;
   try {
@@ -568,7 +668,136 @@ export function verifyBountyEnvelopeToken(rawToken) {
   }
   return {
     valid: true,
+    kid: sigCheck.kid,
+    rotatedKeyUsed: sigCheck.rotatedKeyUsed,
     payload: { c, v, t, ...(ti !== null ? { ti } : {}) },
+  };
+}
+
+/**
+ * Sign a tamper-evident 2-Scan Custody Ticket QR token: `CUST1.<payload_b64url>.<sig_b64url>`.
+ * Payload schema: `{ id, t, v, tb, a, kid? }` (fill/seal id, type, venueId, tableNumber, amountCents).
+ */
+export function signCustodyTicketToken({
+  id,
+  ticketId,
+  type,
+  t,
+  venueId,
+  v,
+  tableNumber,
+  tb,
+  amountCents,
+  a,
+  amount,
+} = {}) {
+  const resolvedId = String(id ?? ticketId ?? '').trim();
+  if (!resolvedId || resolvedId.length > MAX_ID_LENGTH) {
+    throw new Error('Valid Custody Ticket ID Required');
+  }
+  const resolvedType = String(t ?? type ?? '').trim().toLowerCase();
+  if (!CUSTODY_TICKET_TYPES.includes(resolvedType)) {
+    throw new Error('Valid Custody Ticket Type Required');
+  }
+  const resolvedVenue = normalizeVenueId(v ?? venueId);
+  if (resolvedVenue === null) {
+    throw new Error('Valid Venue ID Required');
+  }
+  const rawTable = Number(tb ?? tableNumber ?? 0);
+  const resolvedTable = Number.isInteger(rawTable) && rawTable >= 0 ? rawTable : 0;
+  const resolvedAmountCents = normalizeAmountCents(a ?? amountCents, amount ?? 0);
+  if (resolvedAmountCents === null) {
+    throw new Error('Valid Non-Negative Amount Cents Required');
+  }
+  const activeEntry = getActiveSigningEntry(CUSTODY_TICKET_SUBKEY_LABEL);
+  const payload = {
+    id: resolvedId,
+    t: resolvedType,
+    v: resolvedVenue,
+    tb: resolvedTable,
+    a: resolvedAmountCents,
+    ...(activeEntry.kid !== DEFAULT_SIGNING_KID ? { kid: activeEntry.kid } : {}),
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sigB64 = crypto
+    .createHmac('sha256', activeEntry.key)
+    .update(`${CUSTODY_TICKET_VERSION}.${payloadB64}`, 'utf8')
+    .digest('base64url');
+  return `${CUSTODY_TICKET_VERSION}.${payloadB64}.${sigB64}`;
+}
+
+/**
+ * Verify a signed `CUST1.<payload_b64url>.<sig_b64url>` Custody Ticket token.
+ * Fails closed and never throws.
+ */
+export function verifyCustodyTicketToken(rawToken) {
+  if (typeof rawToken !== 'string') {
+    return { valid: false, reason: 'MISSING_TOKEN' };
+  }
+  const token = rawToken.trim();
+  if (!token || token.length > MAX_TOKEN_LENGTH) {
+    return { valid: false, reason: 'INVALID_TOKEN_FORMAT' };
+  }
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    return { valid: false, reason: 'INVALID_TOKEN_FORMAT' };
+  }
+  const [version, payloadB64, sigB64] = parts;
+  if (version !== CUSTODY_TICKET_VERSION || !B64URL_RE.test(payloadB64) || !B64URL_RE.test(sigB64)) {
+    return { valid: false, reason: 'INVALID_TOKEN_FORMAT' };
+  }
+  const sigCheck = verifyHmacAcrossRing(
+    CUSTODY_TICKET_SUBKEY_LABEL,
+    `${version}.${payloadB64}`,
+    sigB64,
+    extractPayloadKid(payloadB64),
+  );
+  if (!sigCheck.matched) {
+    return { valid: false, reason: sigCheck.reason };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+  } catch {
+    return { valid: false, reason: 'INVALID_PAYLOAD' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { valid: false, reason: 'INVALID_PAYLOAD' };
+  }
+  const id = typeof parsed.id === 'string' && parsed.id.trim().length > 0 && parsed.id.trim().length <= MAX_ID_LENGTH
+    ? parsed.id.trim()
+    : null;
+  const t = CUSTODY_TICKET_TYPES.includes(parsed.t) ? parsed.t : null;
+  const v = normalizeVenueId(parsed.v);
+  const tb = Number.isInteger(parsed.tb) && parsed.tb >= 0 ? parsed.tb : null;
+  const a = Number.isInteger(parsed.a) && parsed.a >= 0 && Number.isSafeInteger(parsed.a) ? parsed.a : null;
+  if (!id || !t || v === null || tb === null || a === null) {
+    return { valid: false, reason: 'INVALID_PAYLOAD' };
+  }
+  return {
+    valid: true,
+    kid: sigCheck.kid,
+    rotatedKeyUsed: sigCheck.rotatedKeyUsed,
+    payload: { id, t, v, tb, a },
+  };
+}
+
+/**
+ * Sign a deterministic End-of-Shift Scan Reconciliation summary digest.
+ */
+export function signScanReconciliationDigest(canonicalPayloadString) {
+  const raw = String(canonicalPayloadString || '');
+  const sha256 = crypto.createHash('sha256').update(raw, 'utf8').digest('hex');
+  const activeEntry = getActiveSigningEntry('scan-reconciliation-v1');
+  const signature = crypto
+    .createHmac('sha256', activeEntry.key)
+    .update(`recon-v1:${sha256}`, 'utf8')
+    .digest('base64url');
+  return {
+    kid: activeEntry.kid,
+    sha256,
+    signature,
+    algorithm: 'HMAC-SHA256',
   };
 }
 
@@ -576,8 +805,10 @@ export default {
   RECEIPT_TOKEN_VERSION,
   RECEIPT_SUBKEY_LABEL,
   RECEIPT_KINDS,
+  DEFAULT_SIGNING_KID,
   VERIFY_RECEIPT_PATH,
   DEFAULT_COMMANDER_PUBLIC_ORIGIN,
+  getSigningKeyRing,
   normalizeReceiptKind,
   signReceiptVerificationToken,
   verifyReceiptVerificationToken,
@@ -593,4 +824,10 @@ export default {
   BOUNTY_ENVELOPE_SUBKEY_LABEL,
   signBountyEnvelopeToken,
   verifyBountyEnvelopeToken,
+  CUSTODY_TICKET_VERSION,
+  CUSTODY_TICKET_SUBKEY_LABEL,
+  CUSTODY_TICKET_TYPES,
+  signCustodyTicketToken,
+  verifyCustodyTicketToken,
+  signScanReconciliationDigest,
 };

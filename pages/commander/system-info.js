@@ -10,6 +10,10 @@ import SEOHead from '../../src/components/seo/SEOHead';
 
 const TestBatchReview = dynamic(() => import('../../src/components/commander/system/TestBatchReview'), { ssr: false });
 const DeviceActions = dynamic(() => import('../../src/components/commander/system/DeviceActions'), { ssr: false });
+const VenueScannerHealthDashboard = dynamic(
+  () => import('../../src/components/commander/settings/VenueScannerHealthDashboard'),
+  { ssr: false }
+);
 const SystemInfoDetails = dynamic(
   () => import('../../src/components/commander/system/SystemInfoDetails'),
   {
@@ -303,6 +307,7 @@ export default function SystemInfoPage() {
               />
             )}
             {/* Device and owner tools sit below the room's health, and still show when it cannot load. */}
+            {staff && <VenueScannerHealthDashboard venueId={staff.venue_id} />}
             {staff && <DeviceActions key={staff.venue_id} venueName={venueName} />}
             {staff?.role === 'owner' && <TestBatchReview key={'batch-' + staff.venue_id} staff={staff} />}
           </main>

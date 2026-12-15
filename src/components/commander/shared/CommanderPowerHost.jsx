@@ -53,7 +53,7 @@ const ScanResultHud = dynamic(
 );
 import {
   currentClubOfflineActions,
-
+  enqueueOfflineAction,
   flushOfflineQueue,
   OFFLINE_QUEUE_EVENT,
 } from '../../../lib/commander/offlineQueue';
@@ -95,6 +95,7 @@ import {
 import {
   isSandboxMode,
   toggleSandboxMode,
+  resolveSandboxScanFixture,
   SANDBOX_MODE_EVENT,
 } from '../../../lib/commander/sandboxMode';
 import { splitUrgentCalls } from '../../../lib/commander/floorCallAlert';
@@ -943,8 +944,10 @@ export default function CommanderPowerHost() {
                         : isPaymentReq
                           ? 'Payment Required'
                           : 'Compliance Block';
+          const isHardStopBlock = errCode === 'MEMBER_BANNED' || errCode === 'SELF_EXCLUDED';
           setScanHud({
             tone: 'error',
+            hardStop: isHardStopBlock,
             member: scannedMember || null,
             title: blockedTitle,
             subtitle: msg,
@@ -970,6 +973,17 @@ export default function CommanderPowerHost() {
               status: 403,
               avg_interkey_ms: parsed.stats?.avgInterKeyMs ?? null,
             },
+          });
+          return;
+        }
+        if (res.status === 423) {
+          playScanTone('error');
+          setScanHud({
+            tone: 'error',
+            hardStop: true,
+            title: 'Velocity Anomaly Auto-Lock',
+            subtitle: errMsg || 'Rapid Scan Burst Locked - Manager Badge Or PIN Override Required',
+            alerts: [{ code: json?.code || 'CARD_VELOCITY_LOCKED', severity: 'danger', label: 'Velocity Auto-Lock' }],
           });
           return;
         }
@@ -1008,20 +1022,35 @@ export default function CommanderPowerHost() {
       } catch {
         if (!active) return;
         // Offline / ISP-outage emergency fallback: inspect shift-scoped short-TTL snapshot
+        // and queue an idempotent member_checkin into IndexedDB for automatic replay on reconnect.
         const snap = await lookupOfflineMemberSnapshot(venueId, code);
         if (active && snap?.member) {
+          if (snap.member.id) {
+            try {
+              enqueueOfflineAction({
+                actionType: 'member_checkin',
+                url: '/api/commander/members/checkin',
+                method: 'POST',
+                body: {
+                  member_id: snap.member.id,
+                  venue_id: venueId,
+                  idempotency_key: `offline-checkin-${snap.member.id}-${Math.floor(Date.now() / 60000)}`,
+                },
+              });
+            } catch { /* non-fatal */ }
+          }
           const minsAgo = Math.max(0, Math.round((Date.now() - (snap.cached_at || Date.now())) / 60000));
           const ageLabel = minsAgo < 1 ? 'Just Now' : `${minsAgo}m Ago`;
           showMemberHud(
             snap.member,
-            `Offline Emergency Snapshot (Synced ${ageLabel}) - Verify Live Status When Online`,
+            `Offline Check-In Queued (Snapshot ${ageLabel}) - Auto-Syncs When Online`,
             {
               offlineSnapshot: true,
               cachedAt: snap.cached_at,
               extraAlerts: [{
                 code: 'OFFLINE_SNAPSHOT',
                 severity: 'warn',
-                label: 'Offline Snapshot',
+                label: 'Queued Offline',
               }],
             },
           );
@@ -1266,6 +1295,25 @@ export default function CommanderPowerHost() {
         });
       },
       onScan: (parsed) => {
+        // Staff Training / Sandbox Scan Mode: intercept scans locally with zero live API/DB writes
+        if (isSandboxMode()) {
+          const fixture = resolveSandboxScanFixture(parsed.code || parsed.raw);
+          playScanTone(fixture.tone || 'success');
+          const m = fixture.member;
+          const isBlocked = fixture.outcome === 'blocked';
+          setScanHud({
+            tone: isBlocked ? 'error' : 'success',
+            hardStop: isBlocked && ['MEMBER_BANNED', 'SELF_EXCLUDED', 'CARD_VELOCITY_LOCKED'].includes(fixture.blockCode),
+            isSandbox: true,
+            member: m,
+            title: `[Sandbox] ${m.first_name} ${m.last_name}`.trim(),
+            subtitle: fixture.label,
+            alerts: isBlocked
+              ? [{ code: fixture.blockCode, severity: 'danger', label: fixture.label }]
+              : evaluateMemberScanAlerts(m),
+          });
+          return;
+        }
         let handledByActivePage = false;
         try {
           const ev = new CustomEvent(HARDWARE_SCAN_EVENT, { detail: parsed, cancelable: true });
