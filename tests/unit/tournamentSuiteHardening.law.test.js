@@ -84,9 +84,10 @@ describe('Club Commander Tournament Suite — Permanent Forensic Hardening Law T
     expect(tabletPanels).toContain('fullscreen-w5-toggle');
     expect(dealerPage).toContain('dealer-w5-toggle-btn');
 
-    // Live wave5_telemetry hydration on tablets, stream overlay, and public hub
-    expect(tabletPanels).toContain('wave5_mixed_game');
-    expect(tabletPanels).toContain('tag_team_swap');
+    // Live wave5_telemetry hydration on tablets (lazy-loaded drawer), stream overlay, and public hub
+    const tabletDrawer = read('src/components/commander/tablets/TabletWave5Drawer.jsx');
+    expect(tabletDrawer).toContain('wave5_mixed_game');
+    expect(tabletDrawer).toContain('tag_team_swap');
     expect(dealerPage).toContain('wave5_telemetry');
     expect(streamOverlay).toContain('wave5_telemetry');
     expect(streamOverlay).toContain('/api/commander/tournaments/leaderboards');
