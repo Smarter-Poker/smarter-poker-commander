@@ -406,7 +406,7 @@ export default function LeagueBuilderForm({
           </div>
 
           {/* Core Modifiers & Bonuses */}
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
             <div>
               <label className={LABEL_CLS}>Attendance Pts</label>
               <input
@@ -424,6 +424,16 @@ export default function LeagueBuilderForm({
                 min="0"
                 value={cfg.per_knockout}
                 onChange={e => updateCfg({ per_knockout: Math.max(0, Number(e.target.value) || 0) })}
+                className={INPUT_CLS}
+              />
+            </div>
+            <div>
+              <label className={LABEL_CLS}>Leader Bounty Pts</label>
+              <input
+                type="number"
+                min="0"
+                value={cfg.leader_bounty_bonus ?? 0}
+                onChange={e => updateCfg({ leader_bounty_bonus: Math.max(0, Number(e.target.value) || 0) })}
                 className={INPUT_CLS}
               />
             </div>
@@ -1004,6 +1014,31 @@ export default function LeagueBuilderForm({
                   <strong className="text-white">{sampleChampStack.toLocaleString()} Chips</strong>.
                 </div>
               )}
+
+              <div className="p-3 rounded-lg bg-[#0A1628] border border-[#1E3A5F] space-y-2.5">
+                <label className="flex items-center gap-2 text-xs text-[#F2F7FF] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(cfg.semi_final_enabled)}
+                    onChange={e => updateCfg({ semi_final_enabled: e.target.checked })}
+                    className="w-4 h-4 rounded border-[#1E3A5F] bg-[#0D192E]"
+                  />
+                  Enable Playoff Semi-Final Stage (Multi-Stage Qualification)
+                </label>
+                {cfg.semi_final_enabled && (
+                  <div className="max-w-xs">
+                    <label className={LABEL_CLS}>Top N Advance To Semi-Final Flights</label>
+                    <input
+                      type="number"
+                      min="2"
+                      max="1000"
+                      value={cfg.semi_final_qualify_count ?? 36}
+                      onChange={e => updateCfg({ semi_final_qualify_count: Math.min(1000, Math.max(2, Number(e.target.value) || 36)) })}
+                      className={INPUT_CLS}
+                    />
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -1085,7 +1120,7 @@ export default function LeagueBuilderForm({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <label className="flex items-center gap-2 text-xs text-[#BDD0E2]">
               <input type="checkbox" checked={Boolean(cfg.dues_required_for_championship)} onChange={e => updateCfg({ dues_required_for_championship: e.target.checked })} />
               Paid Dues Required To Qualify For The Final
@@ -1098,12 +1133,20 @@ export default function LeagueBuilderForm({
               <input type="checkbox" checked={cfg.public_standings !== false} onChange={e => updateCfg({ public_standings: e.target.checked })} />
               Public Standings (Player Page And Website Embed)
             </label>
+            <label className="flex items-center gap-2 text-xs text-[#BDD0E2]">
+              <input type="checkbox" checked={Boolean(cfg.best_flight_per_day)} onChange={e => updateCfg({ best_flight_per_day: e.target.checked })} />
+              Best Flight Per Business Day (Double-Header Rule)
+            </label>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className={LABEL_CLS}>Cash-Game Points Per Hour Played (Hybrid League)</label>
               <input type="number" min="0" value={cfg.cash_points_per_hour ?? 0} onChange={e => updateCfg({ cash_points_per_hour: Math.max(0, Number(e.target.value) || 0) })} className={INPUT_CLS} />
+            </div>
+            <div>
+              <label className={LABEL_CLS}>Max Cash Hours Per Day (0 = Unlimited)</label>
+              <input type="number" min="0" max="24" step="0.5" value={cfg.max_cash_hours_per_day ?? 0} onChange={e => updateCfg({ max_cash_hours_per_day: Math.min(24, Math.max(0, Number(e.target.value) || 0)) })} className={INPUT_CLS} />
             </div>
             <div>
               <label className={LABEL_CLS}>Points Per Verified High Hand</label>
@@ -1112,7 +1155,7 @@ export default function LeagueBuilderForm({
           </div>
           <p className="text-[11px] text-[#8FA6BE]">Cash-Game And High-Hand Points Come From Checked-In Session Time And Verified High Hands In This Season, Counted Separately From Free Rolls.</p>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <label className="flex items-center gap-2 text-xs text-[#BDD0E2]">
               <input type="checkbox" checked={Boolean(cfg.dues_included_with_membership)} onChange={e => updateCfg({ dues_included_with_membership: e.target.checked })} />
               Season Dues Included With An Active Room Membership
@@ -1128,6 +1171,16 @@ export default function LeagueBuilderForm({
               <label className={LABEL_CLS}>Player Review Window Before Payouts (Hours)</label>
               <input type="number" min="0" max="336" value={cfg.dispute_window_hours ?? 48} onChange={e => updateCfg({ dispute_window_hours: Math.min(336, Math.max(0, Number(e.target.value) || 0)) })} className={INPUT_CLS} />
             </div>
+          </div>
+
+          <div>
+            <label className={LABEL_CLS}>Regional Parent Circuit League ID (Optional Feeder Rollup)</label>
+            <input
+              value={cfg.parent_league_id || ''}
+              onChange={e => updateCfg({ parent_league_id: e.target.value.trim() || null })}
+              placeholder="Parent Circuit League UUID (Leave Blank For Standalone)"
+              className={INPUT_CLS}
+            />
           </div>
 
           <div className="p-3 rounded-lg bg-[#0D192E] border border-[#1E3A5F] space-y-2">

@@ -20,6 +20,9 @@ import {
   getActiveRewardTierFields,
   isEarnedRewardPlan,
 } from '../../../src/lib/commander/venueRewards';
+import { getScoringLabel, parseLeagueConfig } from '../../../src/lib/commander/leagueConfig';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import { leagueMatchesVenue } from '../../../src/lib/commander/leagueEscrow';
 
 let _supabase = null;
 function getSupabase() {
@@ -146,6 +149,66 @@ export default async function handler(req, res) {
       };
     }
 
+    let publicLeagues = [];
+    try {
+      let lQuery = db
+        .from('commander_leagues')
+        .select('id, name, season, status, venue_id, venues, prize_pool, season_start, season_end, start_date, end_date, scoring_system, created_at')
+        .in('status', ['active', 'upcoming']);
+      if (typeof lQuery.or === 'function') {
+        lQuery = lQuery.or(`venue_id.eq.${venueId},venues.cs.[${venueId}]`);
+      } else {
+        lQuery = lQuery.eq('venue_id', venueId);
+      }
+      const { data: rawLeagues, error: leaguesErr } = await lQuery
+        .order('created_at', { ascending: false })
+        .limit(20);
+      if (leaguesErr) throw leaguesErr;
+
+      const eligibleLeagues = (rawLeagues || []).filter(
+        (l) =>
+          leagueMatchesVenue(l, venueId) &&
+          ['active', 'upcoming'].includes(String(l.status || '').toLowerCase()) &&
+          !parseLeagueConfig(l.scoring_system).practice
+      );
+
+      const countByLeague = new Map();
+      const leagueIds = eligibleLeagues.map((l) => l.id).filter(Boolean);
+      if (leagueIds.length > 0) {
+        try {
+          const { rows: standingRows } = await readAllPages(
+            () => db
+              .from('commander_league_standings')
+              .select('id, league_id')
+              .in('league_id', leagueIds),
+            { maxRows: 20000 }
+          );
+          for (const row of standingRows) {
+            if (!row?.league_id) continue;
+            const k = String(row.league_id);
+            countByLeague.set(k, (countByLeague.get(k) || 0) + 1);
+          }
+        } catch (cntErr) {
+          console.warn('[public/venue-offerings] league player count unavailable:', cntErr?.message || cntErr);
+        }
+      }
+
+      publicLeagues = eligibleLeagues.map((l) => ({
+        id: l.id,
+        name: l.name,
+        season: l.season || '',
+        status: String(l.status || 'active').toLowerCase(),
+        prize_pool: Number(l.prize_pool) || 0,
+        season_start: l.season_start || l.start_date || null,
+        season_end: l.season_end || l.end_date || null,
+        scoring_label: getScoringLabel(l.scoring_system),
+        player_count: countByLeague.get(String(l.id)) || 0,
+      }));
+    } catch (leagueErr) {
+      console.warn('[public/venue-offerings] leagues lookup skipped:', leagueErr?.message || leagueErr);
+      publicLeagues = [];
+    }
+
     const publicFreerolls = (freerollsRes.data || []).map((f) => ({
       id: f.id,
       name: f.name,
@@ -171,6 +234,7 @@ export default async function handler(req, res) {
         earned_rewards_published: Boolean(publicRewards),
         earned_rewards: publicRewards,
         public_freerolls: publicFreerolls,
+        leagues: publicLeagues,
       },
     });
   } catch (error) {

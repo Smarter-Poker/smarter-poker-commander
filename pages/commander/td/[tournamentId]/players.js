@@ -50,6 +50,10 @@ import {
 } from '../../../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
+const TdLeagueContextStrip = dynamic(
+  () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
+  { ssr: false }
+);
 const Wave4TdOperationsPanels = dynamic(
   () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
   { ssr: false }
@@ -1301,6 +1305,17 @@ export default function TDPlayers() {
         {loadError && (
           <div className="px-4">
             <LoadError message={loadError} onRetry={() => fetchFloor()} />
+          </div>
+        )}
+
+        {floor?.tournament && (
+          <div className="px-4 pt-3">
+            <TdLeagueContextStrip
+              tournament={floor.tournament}
+              mode="players"
+              fieldSize={floor?.stats?.total_entries ?? allPlayers.length}
+              playersRemaining={liveSeatedCount}
+            />
           </div>
         )}
 

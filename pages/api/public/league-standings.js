@@ -14,6 +14,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { loadLeagueBoard } from '../../../src/lib/commander/leagueBoard';
+import { rulesOnly } from '../../../src/lib/commander/leagueConfig';
 import { PUBLIC_LEAGUE_STATUSES } from '../leagues/active';
 
 let _supabase = null;
@@ -56,10 +57,12 @@ export default async function handler(req, res) {
       data: {
         league: {
           id: board.league.id,
+          venue_id: board.league.venue_id ?? null,
           name: board.league.name,
           season: board.league.season || '',
           status: board.league.status,
           scoring_label: board.summary.scoring_label,
+          scoring_rules: rulesOnly(board.league.scoring_system),
           championship_name: board.config.championship_enabled ? board.config.championship_name : null,
           sponsor: board.config.sponsor,
         },
@@ -68,6 +71,7 @@ export default async function handler(req, res) {
           planned_events: board.summary.planned_events,
           total_players: board.summary.total_players,
           cut_line_rank: board.summary.cut_line_rank,
+          cut_line_points: board.summary.cut_line_points ?? null,
           prize_pool: board.summary.prize_pool,
         },
         standings: board.standings.slice(0, limit).map(s => ({

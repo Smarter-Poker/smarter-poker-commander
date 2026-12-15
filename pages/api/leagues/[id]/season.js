@@ -33,6 +33,10 @@ import {
   sanitizeScoringSystemInput,
   resolvePlayerAlias,
   rulesWithSeasonState,
+  calculateEventPoints,
+  buildLeagueRulesSummary,
+  buildLeagueRulesSummaryEs,
+  computeLockedRulesDigest,
   EVENT_MULTIPLIERS,
 } from '../../../../src/lib/commander/leagueConfig';
 import {
@@ -46,7 +50,7 @@ import {
   readMemberKeys,
   seasonTournamentIds,
 } from '../../../../src/lib/commander/leagueStandings';
-import { loadLeagueBoard, attendanceInsights } from '../../../../src/lib/commander/leagueBoard';
+import { loadLeagueBoard, attendanceInsights, loadRegionalCircuitStandings } from '../../../../src/lib/commander/leagueBoard';
 import {
   loadLeagueForStaff,
   requireRole,
@@ -62,10 +66,15 @@ import {
 } from '../../../../src/lib/commander/leagueOps';
 import { recordPromoPayout } from '../../../../src/lib/commander/cageTags';
 import { isReportable } from '../../../../src/lib/commander/w2gRules';
-import { businessDateKey } from '../../../../src/lib/commander/businessDate';
+import { businessDateKey, zonedTimeToDate, formatDateKey } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { snakeSeatOrder } from '../../../../src/lib/commander/leagueSeeding';
-import { collusionSignals, nextAlternate, disputesFromAudit, finalizationState, payoutPlan } from '../../../../src/lib/commander/leagueIntegrity';
+import { removedFromBoard, collusionSignals, nextAlternate, disputesFromAudit, finalizationState, payoutPlan } from '../../../../src/lib/commander/leagueIntegrity';
+import { getExcludedPlayerIdsForVenue } from '../../../../src/lib/commander/selfExclusionGuard';
+import { weeklyOccurrences, skipDateSet } from '../../../../src/lib/commander/weeklySchedule';
+import { publishVenueSocialEvent } from '../../../../src/lib/commander/socialAutoPost';
+import { sendLeagueNightReminders } from '../../../../src/lib/commander/leagueAlerts';
+import { duesReceiptPayload } from '../../../../src/lib/commander/seasonUi';
 import { entryIdentity } from '../../../../src/lib/commander/playerIdentity';
 import { templateRules } from '../templates';
 import { normalizeCashTxPaymentMethod } from '../../../../src/lib/commander/paymentMethods';
@@ -166,11 +175,38 @@ async function handleView(req, res, league, staff) {
   if (view === 'insights') {
     const { rows } = await readAllPages(
       () => sb.from('commander_league_event_results')
-        .select('id, tournament_id, player_key, player_name, event_date')
+        .select('id, tournament_id, player_key, player_id, member_id, player_name, event_date')
         .eq('league_id', league.id),
       { maxRows: 100000 }
     );
-    return res.status(200).json({ success: true, data: attendanceInsights(rows, { aliases: cfg.player_aliases }) });
+    const venues = [...new Set([league.venue_id, ...(Array.isArray(league.venues) ? league.venues : [])].map(Number).filter(v => Number.isFinite(v) && v > 0))];
+    const excludedIds = new Set();
+    let exclusionFailed = false;
+    for (const v of venues) {
+      try {
+        const ids = await getExcludedPlayerIdsForVenue(sb, v);
+        for (const id of ids || []) excludedIds.add(String(id));
+      } catch {
+        exclusionFailed = true;
+      }
+    }
+    if (exclusionFailed) {
+      const base = attendanceInsights(rows, { aliases: cfg.player_aliases });
+      return res.status(200).json({ success: true, data: { ...base, at_risk_regulars: [], exclusion_check_failed: true } });
+    }
+    const enriched = rows.map(r => ({
+      ...r,
+      player_key: resolvePlayerAlias(r.player_key, cfg.player_aliases),
+      player_id: r.player_id || (String(r.player_key || '').startsWith('p:') ? String(r.player_key).slice(2) : null),
+      member_id: r.member_id || (String(r.player_key || '').startsWith('m:') ? String(r.player_key).slice(2) : null),
+    }));
+    const removed = removedFromBoard(enriched, { excludedIds: [...excludedIds], movedOut: cfg.moved_out || {} });
+    const excludedKeys = new Set(removed.keys());
+    for (const id of excludedIds) {
+      excludedKeys.add(resolvePlayerAlias(`p:${id}`, cfg.player_aliases));
+      excludedKeys.add(resolvePlayerAlias(`m:${id}`, cfg.player_aliases));
+    }
+    return res.status(200).json({ success: true, data: attendanceInsights(rows, { aliases: cfg.player_aliases, excludedKeys }) });
   }
 
   if (view === 'breakdown') {
@@ -241,6 +277,30 @@ async function handleView(req, res, league, staff) {
 
   if (view === 'integrity') {
     return res.status(200).json({ success: true, data: await integrityView(sb, league) });
+  }
+
+  if (view === 'regional') {
+    return res.status(200).json({ success: true, data: await loadRegionalCircuitStandings(sb, league.id) });
+  }
+
+  if (view === 'rulebook') {
+    return res.status(200).json({
+      success: true,
+      data: {
+        league_id: league.id,
+        name: league.name,
+        season: league.season || '',
+        rules_locked: Boolean(cfg.rules_locked),
+        rules_digest: computeLockedRulesDigest(league),
+        summary_en: buildLeagueRulesSummary(league),
+        summary_es: buildLeagueRulesSummaryEs(league),
+        funding_source: cfg.funding_source,
+        withholding_pct: cfg.withholding_pct,
+        withholding_flat: cfg.withholding_flat,
+        season_dues: cfg.season_dues,
+        dispute_window_hours: cfg.dispute_window_hours,
+      },
+    });
   }
 
   return sendError(res, 400, 'VALIDATION_ERROR', 'Unknown View');
@@ -336,6 +396,10 @@ async function handleAction(req, res, league, staff) {
     start_next_season: actNextSeason,
     collect_dues_bulk: actCollectDuesBulk,
     recap_shared: actRecapShared,
+    generate_schedule: actGenerateSchedule,
+    log_offline_event: actLogOfflineEvent,
+    publish_social_recap: actPublishSocialRecap,
+    send_reminders: actSendReminders,
   };
   const fn = handlers[action];
   if (!fn) return sendError(res, 400, 'VALIDATION_ERROR', 'Unknown League Action');
@@ -353,6 +417,7 @@ async function handleAction(req, res, league, staff) {
 export const STANDINGS_CHANGING_ACTIONS = Object.freeze([
   'adjust', 'void_adjustment', 'import_standings', 'merge_players', 'undo_merge',
   'event_override', 'enroll', 'unenroll', 'cancel_week', 'restore_week', 'move_player',
+  'log_offline_event',
 ]);
 
 async function standingsArePublished(league) {
@@ -951,18 +1016,31 @@ async function collectDuesFor(league, staff, body) {
   }, { onConflict: 'league_id,player_key' });
   if (upErr) throw upErr;
   await writeLeagueAudit(sb, league, staff, 'dues_collected', `Season dues $${amount.toFixed(2)} collected from ${p.player_name || p.player_key} (${method})`, { player_key: p.player_key, amount, payment_method: method, cash_transaction_id: cageTx?.id || null, recovered });
+  const receipt = {
+    transaction_id: cageTx?.id || null,
+    at: cageTx?.created_at || new Date().toISOString(),
+    league: league.name,
+    season: league.season || '',
+    player_name: p.player_name || 'League Member',
+    amount,
+    payment_method: method,
+    staff: staffName(staff),
+  };
+  const printJobId = await queueLeaguePrintJob(sb, {
+    venue_id: venueId,
+    job_type: 'custom',
+    status: 'queued',
+    source: 'league_dues',
+    title: 'League Dues Receipt',
+    receipt_count: 1,
+    created_by: staffUuid(staff),
+    payload: {
+      receipts: [{ receipt_kind: 'cashier_receipt', ...duesReceiptPayload(receipt, staff?.venue_name) }],
+    },
+  });
   return {
     ok: true,
-    receipt: {
-        transaction_id: cageTx?.id || null,
-        at: cageTx?.created_at || new Date().toISOString(),
-        league: league.name,
-        season: league.season || '',
-        player_name: p.player_name || 'League Member',
-        amount,
-      payment_method: method,
-      staff: staffName(staff),
-    },
+    receipt: { ...receipt, print_job_id: printJobId },
   };
 }
 
@@ -1079,7 +1157,30 @@ async function actPayPlace(req, res, league, staff, body) {
   await writeLeagueAudit(sb, league, staff, 'season_payout', `Paid place ${place}: $${row.amount.toLocaleString()} to ${row.player_name}${taxEventId ? ' (tax event recorded)' : ''}`, {
     place, player_key: row.player_key, player_name: row.player_name, amount: row.amount, cash_transaction_id: cashTxId, tax_event_id: taxEventId, recovered: Boolean(ledger.duplicate),
   });
-  return res.status(200).json({ success: true, data: { place, amount: row.amount, player_name: row.player_name, cash_transaction_id: cashTxId, tax_event_id: taxEventId } });
+  const printJobId = await queueLeaguePrintJob(sb, {
+    venue_id: venueId,
+    job_type: 'payout',
+    status: 'queued',
+    source: 'league_payout',
+    title: 'League Season Prize Payout',
+    receipt_count: 1,
+    created_by: staffUuid(staff),
+    payload: {
+      receipts: [{
+        actionType: 'payout',
+        venueName: staff?.venue_name || 'Club Commander',
+        title: 'League Season Prize Payout',
+        playerName: row.player_name,
+        amount: row.amount,
+        tournamentName: `${league.name}${league.season ? ` (${league.season})` : ''}`,
+        place,
+        referenceId: cashTxId || `league:${league.id}:place:${place}`,
+        staffName: staffName(staff),
+        timestamp: new Date().toISOString(),
+      }],
+    },
+  });
+  return res.status(200).json({ success: true, data: { place, amount: row.amount, player_name: row.player_name, cash_transaction_id: cashTxId, tax_event_id: taxEventId, print_job_id: printJobId } });
 }
 
 
@@ -1497,4 +1598,329 @@ export function carryoverTotals(rows) {
     t.knockouts += Number(a.knockouts_delta) || 0;
   }
   return t;
+}
+
+/**
+ * Non-blocking Print Station thermal job queueing (`commander_print_jobs`).
+ * Never fails the owning cage/league operation if a venue lacks a print station.
+ */
+async function queueLeaguePrintJob(sb, row) {
+  try {
+    if (!sb || typeof sb.from !== 'function' || !row?.venue_id) return null;
+    const { data: createdJob, error: printErr } = await sb
+      .from('commander_print_jobs')
+      .insert(row)
+      .select('id')
+      .maybeSingle();
+    if (printErr) {
+      console.warn('[leagues/season] print station queue warning:', printErr.message || printErr);
+      return null;
+    }
+    return createdJob?.id || null;
+  } catch (err) {
+    console.warn('[leagues/season] print station queue skipped:', err?.message || err);
+    return null;
+  }
+}
+
+/**
+ * Direct server-side recurring schedule generator (weekly / biweekly / monthly)
+ * pre-linked to this league via `settings.league_ids`. Works with or without a
+ * pre-saved tournament template.
+ */
+async function actGenerateSchedule(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_SUPERVISOR_ROLES, 'Generating Season Schedule')) return;
+  const sb = getSupabase();
+  const cfg = parseLeagueConfig(league.scoring_system);
+  const venueId = leagueHomeVenue(league, staff);
+  if (!venueId) return sendError(res, 400, 'VALIDATION_ERROR', 'Venue Required');
+
+  const startDate = String(body.start_date || league.season_start || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
+    return sendError(res, 400, 'VALIDATION_ERROR', 'Enter A Valid First Event Date (YYYY-MM-DD)');
+  }
+  const startTime = String(body.start_time || '19:00');
+  const tmMatch = startTime.match(/^(\d{1,2}):(\d{2})$/);
+  if (!tmMatch) return sendError(res, 400, 'VALIDATION_ERROR', 'Enter A Valid Start Time (HH:MM)');
+  const hour = Math.min(23, Math.max(0, Number(tmMatch[1])));
+  const minute = Math.min(59, Math.max(0, Number(tmMatch[2])));
+
+  const count = intOr(body.count ?? cfg.planned_events ?? 12, 12, 1, 52);
+  const cadence = ['weekly', 'biweekly', 'monthly'].includes(String(body.cadence || ''))
+    ? String(body.cadence)
+    : (['weekly', 'biweekly', 'monthly'].includes(cfg.cadence) ? cfg.cadence : 'weekly');
+
+  const buyinAmount = Math.max(0, moneyOr(body.buyin_amount, 0));
+  const buyinFee = Math.max(0, moneyOr(body.buyin_fee, 0));
+  const startingChips = intOr(body.starting_chips, 15000, 100, 10000000);
+  const tournamentType = ['freezeout', 'rebuy', 'bounty'].includes(String(body.tournament_type || ''))
+    ? String(body.tournament_type)
+    : 'freezeout';
+  const eventPrefix = cleanText(body.event_prefix, 90) || `${league.name} Event`;
+
+  const { timeZone } = await fetchVenueBusinessContext(sb, venueId);
+  const tz = timeZone || 'America/Chicago';
+  const firstStart = zonedTimeToDate(startDate, tz, hour, minute);
+  if (!firstStart) return sendError(res, 400, 'VALIDATION_ERROR', 'Invalid Start Date Or Time');
+
+  const skipRaw = Array.isArray(body.skip_dates) ? body.skip_dates.join(',') : String(body.skip_dates || '');
+  const skipSet = skipDateSet(skipRaw);
+  const skipDates = [...skipSet];
+
+  const plannedStarts = [];
+  if (cadence === 'monthly') {
+    const [baseY, baseM, baseD] = startDate.split('-').map(Number);
+    for (let i = 0; i < count * 2 && plannedStarts.length < count; i += 1) {
+      const totalMonths = (baseM - 1) + i;
+      const y = baseY + Math.floor(totalMonths / 12);
+      const m = (totalMonths % 12) + 1;
+      const maxDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      const d = Math.min(baseD, maxDay);
+      const isoDay = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      if (skipSet.has(isoDay)) continue;
+      const dt = zonedTimeToDate(isoDay, tz, hour, minute);
+      if (dt) plannedStarts.push(dt);
+    }
+  } else {
+    const stepWeeks = cadence === 'biweekly' ? 2 : 1;
+    const occs = weeklyOccurrences({ start: firstStart, timeZone: tz, weeks: Math.min(104, count * stepWeeks + skipDates.length * stepWeeks), skipDates });
+    for (let idx = 0; idx < occs.length && plannedStarts.length < count; idx += stepWeeks) {
+      if (!occs[idx].skipped) plannedStarts.push(occs[idx].start);
+    }
+  }
+
+  if (!plannedStarts.length) {
+    return sendError(res, 400, 'VALIDATION_ERROR', 'All Requested Dates Were On The Skip List');
+  }
+
+  const rows = plannedStarts.map((dt, idx) => ({
+    venue_id: venueId,
+    name: `${eventPrefix} #${idx + 1}`,
+    tournament_type: tournamentType,
+    variant: cfg.game_variant || 'NLH',
+    buyin_amount: buyinAmount,
+    buyin_fee: buyinFee,
+    starting_chips: startingChips,
+    scheduled_start: dt.toISOString(),
+    status: 'scheduled',
+    created_by: staffUuid(staff),
+    settings: {
+      league_ids: [String(league.id)],
+      league_event_number: idx + 1,
+    },
+  }));
+
+  const { data: created, error: insErr } = await sb
+    .from('commander_tournaments')
+    .insert(rows)
+    .select('id, name, scheduled_start');
+  if (insErr) throw insErr;
+
+  const createdList = created || [];
+  const firstLabel = formatDateKey(plannedStarts[0], tz);
+  await writeLeagueAudit(
+    sb,
+    league,
+    staff,
+    'schedule_generated',
+    `Generated ${createdList.length} ${cadence} events starting ${firstLabel}`,
+    { cadence, count: createdList.length, tournament_ids: createdList.map(r => r.id) }
+  );
+  return res.status(201).json({
+    success: true,
+    data: { created: createdList.length, tournaments: createdList },
+  });
+}
+
+/**
+ * Quick Bar-Night Finish Sheet: scores an ordered finish sheet (when a bar or
+ * charity night ran without the full tournament clock) using the league's exact
+ * scoring formula and writes audited `offline_event` rows.
+ */
+async function actLogOfflineEvent(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_SUPERVISOR_ROLES, 'Logging An Offline Event')) return;
+  const label = cleanText(body.event_label, 120);
+  if (label.length < 2) return sendError(res, 400, 'VALIDATION_ERROR', 'Enter An Event Label (E.g. Week 4 Bar Night)');
+  const eventDate = /^\d{4}-\d{2}-\d{2}$/.test(String(body.event_date || '')) ? String(body.event_date) : '';
+  const finishes = Array.isArray(body.finishes) ? body.finishes.slice(0, 500) : [];
+  if (!finishes.length) return sendError(res, 400, 'VALIDATION_ERROR', 'Enter At Least One Finishing Player');
+
+  const mult = Number(body.multiplier ?? 1);
+  if (!EVENT_MULTIPLIERS.includes(mult)) {
+    return sendError(res, 400, 'VALIDATION_ERROR', `Multiplier Must Be One Of ${EVENT_MULTIPLIERS.join(', ')}`);
+  }
+  const buyin = Math.max(0, moneyOr(body.buyin_amount, 0));
+  const cfg = parseLeagueConfig(league.scoring_system);
+  const venueId = leagueHomeVenue(league, staff);
+  const fieldSize = Math.max(2, intOr(body.field_size, finishes.length, 2, 2000));
+
+  const rowsToInsert = [];
+  const seenKeys = new Set();
+  finishes.forEach((item, idx) => {
+    const raw = typeof item === 'string' ? { player_name: item, finish_position: idx + 1 } : (item || {});
+    const p = playerFromBody(raw);
+    if (!p) return;
+    const resolvedKey = resolvePlayerAlias(p.player_key, cfg.player_aliases);
+    if (seenKeys.has(resolvedKey)) return;
+    seenKeys.add(resolvedKey);
+
+    const pos = intOr(raw.finish_position ?? (idx + 1), idx + 1, 1, 2000);
+    const kos = intOr(raw.knockouts, 0, 0, 500);
+    const leaderKos = intOr(raw.leader_knockouts, 0, 0, 10);
+    const earnings = Math.max(0, moneyOr(raw.earnings, 0));
+    const cashed = Boolean(raw.cashed || earnings > 0);
+    const earlyBird = Boolean(raw.early_bird);
+
+    const pts = calculateEventPoints(
+      {
+        finish_position: pos,
+        knockouts: kos,
+        leader_knockouts: leaderKos,
+        cashed,
+        earnings,
+        early_bird: earlyBird,
+        entries: 1,
+      },
+      cfg,
+      { fieldSize, buyin, multiplier: mult }
+    );
+
+    rowsToInsert.push({
+      league_id: league.id,
+      venue_id: venueId,
+      player_key: resolvedKey,
+      player_id: resolvedKey.startsWith('p:') ? resolvedKey.slice(2) : p.player_id,
+      member_id: resolvedKey.startsWith('m:') ? resolvedKey.slice(2) : p.member_id,
+      player_name: p.player_name || resolvedKey,
+      adjustment_type: 'offline_event',
+      points_delta: pts,
+      events_delta: 1,
+      wins_delta: pos === 1 ? 1 : 0,
+      cashes_delta: cashed ? 1 : 0,
+      earnings_delta: earnings,
+      knockouts_delta: kos,
+      reason: `[Offline Event${eventDate ? ` ${eventDate}` : ''}] ${label}: #${pos}${kos ? `, ${kos} KO` : ''}${mult !== 1 ? `, ${mult}x` : ''}`.slice(0, 300),
+      staff_id: staffUuid(staff),
+      staff_name: staffName(staff),
+    });
+  });
+
+  if (!rowsToInsert.length) {
+    return sendError(res, 400, 'VALIDATION_ERROR', 'No Valid Player Finishes Found');
+  }
+
+  const sb = getSupabase();
+  for (let i = 0; i < rowsToInsert.length; i += 500) {
+    const { error } = await sb.from('commander_league_adjustments').insert(rowsToInsert.slice(i, i + 500));
+    if (error) throw error;
+  }
+
+  const totalPoints = rowsToInsert.reduce((sum, r) => sum + (Number(r.points_delta) || 0), 0);
+  await writeLeagueAudit(
+    sb,
+    league,
+    staff,
+    'offline_event_logged',
+    `Offline event logged (${label}): ${rowsToInsert.length} players, ${totalPoints} total pts`,
+    { event_label: label, event_date: eventDate || null, players: rowsToInsert.length, total_points: totalPoints, multiplier: mult }
+  );
+  return rebuildAndReply(res, league, { logged: rowsToInsert.length, total_points: totalPoints });
+}
+
+/**
+ * 1-click publish of current Top-5 standings recap to the venue's linked
+ * Smarter.Poker social feed (with redacted public names and RG check).
+ */
+async function actPublishSocialRecap(req, res, league, staff) {
+  if (!requireRole(res, staff, LEAGUE_SUPERVISOR_ROLES, 'Publishing League Social Recap')) return;
+  const cfg = parseLeagueConfig(league.scoring_system);
+  if (cfg.practice) return sendError(res, 409, 'PRACTICE_LEAGUE', 'A Practice League Cannot Publish To The Public Feed');
+  const sb = getSupabase();
+  const board = await loadLeagueBoard(sb, league, { sync: false });
+  if (board.summary.exclusion_check_failed) {
+    return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', 'Self-Exclusion Check Is Unavailable. Try Again Shortly');
+  }
+  if (!board.standings.length) {
+    return sendError(res, 409, 'NO_STANDINGS', 'No Standings Available To Publish Yet');
+  }
+  const venueId = leagueHomeVenue(league, staff);
+  const result = await publishVenueSocialEvent(sb, {
+    venueId,
+    eventType: 'league_recap',
+    data: {
+      league_id: league.id,
+      league_name: league.name,
+      season: league.season || '',
+      week: board.summary.total_events,
+      events_held: board.summary.total_events,
+      planned_events: board.summary.planned_events,
+      prize_pool: board.summary.prize_pool,
+      cut_line_rank: board.summary.cut_line_rank,
+      leaders: board.standings.slice(0, 5),
+      standings: board.standings.slice(0, 5),
+      sponsor_name: cfg.sponsor?.name || '',
+    },
+  });
+  if (result.published) {
+    await writeLeagueAudit(
+      sb,
+      league,
+      staff,
+      'social_recap_published',
+      `Published standings recap to venue social page${result.deduplicated ? ' (already posted for this week)' : ''}`,
+      { post_id: result.post_id || null, page_slug: result.page_slug || null, deduplicated: Boolean(result.deduplicated) }
+    );
+  }
+  return res.status(200).json({ success: true, data: result });
+}
+
+/**
+ * Send League-Night reminders to eligible active league players with app
+ * accounts for the next scheduled tournament (RG self-exclusion fail-closed).
+ */
+async function actSendReminders(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_SUPERVISOR_ROLES, 'Sending League Reminders')) return;
+  const cfg = parseLeagueConfig(league.scoring_system);
+  if (cfg.practice) return sendError(res, 409, 'PRACTICE_LEAGUE', 'A Practice League Sends No Player Reminders');
+  const sb = getSupabase();
+  const venueId = leagueHomeVenue(league, staff);
+  let target = null;
+  if (body.tournament_id && UUID_RE.test(String(body.tournament_id))) {
+    const { data, error } = await sb
+      .from('commander_tournaments')
+      .select('id, name, scheduled_start, status, settings, venue_id')
+      .eq('id', String(body.tournament_id))
+      .eq('venue_id', venueId)
+      .maybeSingle();
+    if (error) throw error;
+    target = data;
+  } else {
+    const { data: upcomingList, error } = await sb
+      .from('commander_tournaments')
+      .select('id, name, scheduled_start, status, settings, venue_id')
+      .eq('venue_id', venueId)
+      .in('status', ['scheduled', 'registration'])
+      .gte('scheduled_start', new Date().toISOString())
+      .order('scheduled_start', { ascending: true })
+      .limit(50);
+    if (error) throw error;
+    const rows = upcomingList || [];
+    target = rows.find(t => Array.isArray(t.settings?.league_ids) && t.settings.league_ids.map(String).includes(String(league.id))) || rows[0] || null;
+  }
+  if (!target) {
+    return sendError(res, 404, 'NO_UPCOMING_EVENT', 'Schedule An Upcoming Tournament Before Sending League-Night Reminders');
+  }
+  const out = await sendLeagueNightReminders(sb, league, target);
+  await writeLeagueAudit(
+    sb,
+    league,
+    staff,
+    'reminders_sent',
+    `Sent ${out.sent} league-night reminder${out.sent === 1 ? '' : 's'} for ${target.name}`,
+    { tournament_id: target.id, sent: out.sent }
+  );
+  return res.status(200).json({
+    success: true,
+    data: { sent: out.sent, tournament_id: target.id, tournament_name: target.name },
+  });
 }

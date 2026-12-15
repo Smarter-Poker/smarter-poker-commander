@@ -20,6 +20,11 @@ import { lookupPublicMemberPass, readPassTokenParam } from '../../../src/lib/com
 import { getWalletCapabilities } from '../../../src/lib/commander/nativeWalletPass';
 import { mintMobilePassToken } from '../../../src/lib/commander/mobilePassToken';
 import { resolveEffectiveCardTheme } from '@smarter-poker/commander-shared/components/commander/members/MemberCard';
+import { memberKey, profileKey, nameKey } from '../../../src/lib/commander/playerIdentity';
+import { parseLeagueConfig, resolvePlayerAlias } from '../../../src/lib/commander/leagueConfig';
+import { loadLeagueBoard, readHallOfFame, titleCounts } from '../../../src/lib/commander/leagueBoard';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import { leagueMatchesVenue } from '../../../src/lib/commander/leagueEscrow';
 
 let _supabase = null;
 function getSupabase() {
@@ -64,6 +69,81 @@ export default async function handler(req, res) {
     // Native wallet buttons are offered only for a live pass AND only for a
     // provider whose signing credentials are configured (fail closed).
     const walletCaps = passIsValid && staticQrPayload ? getWalletCapabilities() : { appleConfigured: false, googleConfigured: false };
+
+    // Enrich active member pass with strictly non-PII league standing & champion titles (zero dollar earnings).
+    let leagueStandings = [];
+    let championTitles = 0;
+    if (passIsValid && member?.venue_id) {
+      try {
+        const sb = getSupabase();
+        const vid = Number(member.venue_id);
+        const candidateKeys = new Set();
+        if (member.id) candidateKeys.add(memberKey(member.id));
+        if (member.user_id) candidateKeys.add(profileKey(member.user_id));
+        const nk = nameKey(fullName || '');
+        if (nk) candidateKeys.add(nk);
+
+        if (candidateKeys.size > 0 && Number.isFinite(vid)) {
+          try {
+            const titlesMap = titleCounts(await readHallOfFame(sb, [vid]));
+            for (const k of candidateKeys) {
+              championTitles = Math.max(championTitles, titlesMap.get(k) || 0);
+            }
+          } catch (hofErr) {
+            console.warn('[public/member-pass] hall of fame read warning:', hofErr?.message || hofErr);
+          }
+
+          let lq = sb
+            .from('commander_leagues')
+            .select('id, name, season, status, venue_id, venues, scoring_system')
+            .eq('status', 'active');
+          if (typeof lq.or === 'function') {
+            lq = lq.or(`venue_id.eq.${vid},venues.cs.[${vid}]`);
+          } else {
+            lq = lq.eq('venue_id', vid);
+          }
+          const { data: activeLeagues, error: lgErr } = await lq.limit(20);
+          if (lgErr) throw lgErr;
+
+          for (const lg of activeLeagues || []) {
+            if (!leagueMatchesVenue(lg, vid)) continue;
+            const cfg = parseLeagueConfig(lg.scoring_system);
+            if (cfg.practice) continue;
+            const resolvedKeys = new Set([...candidateKeys].map((k) => resolvePlayerAlias(k, cfg.player_aliases)));
+            const { rows: stRows } = await readAllPages(
+              () => sb
+                .from('commander_league_standings')
+                .select('id, player_key, points, events_played')
+                .eq('league_id', lg.id),
+              { maxRows: 20000 }
+            );
+            const activeRows = stRows.filter(
+              (r) => (Number(r.events_played) || 0) > 0 || (Number(r.points) || 0) !== 0
+            );
+            if (!activeRows.some((r) => resolvedKeys.has(r.player_key))) continue;
+
+            const board = await loadLeagueBoard(sb, lg.id, { sync: false, limit: 5000, includeIntegrity: false });
+            const me = board?.standings?.find((r) => resolvedKeys.has(r.player_key));
+            if (!me) continue;
+
+            leagueStandings.push({
+              league_id: lg.id,
+              league_name: lg.name,
+              season: lg.season || '',
+              rank: Number(me.rank) || 1,
+              total_players: Number(board.summary?.total_players) || activeRows.length,
+              points: Number(me.points) || 0,
+              qualified: Boolean(me.qualified),
+              clinched: Boolean(me.clinched),
+              titles: championTitles,
+            });
+          }
+        }
+      } catch (lgLookupErr) {
+        console.warn('[public/member-pass] league standing lookup warning:', lgLookupErr?.message || lgLookupErr);
+        leagueStandings = [];
+      }
+    }
 
     // Phase 6: Enrich digital pass with earned tier, spendable points, expiry, and rewards URL.
     let earnedRewards = null;
@@ -114,6 +194,9 @@ export default async function handler(req, res) {
           apple: Boolean(walletCaps.appleConfigured),
           google: Boolean(walletCaps.googleConfigured),
         },
+        champion_titles: championTitles,
+        league_standing: leagueStandings[0] || null,
+        league_standings: leagueStandings,
         message: isReplaced
           ? 'This Digital Pass Was Replaced. Please Request Your New Pass At The Club Desk.'
           : resolvedStatus === 'payment_required'

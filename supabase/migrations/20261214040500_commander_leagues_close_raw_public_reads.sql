@@ -46,7 +46,7 @@ BEGIN
    WHERE table_schema = 'public'
      AND table_name IN ('commander_league_standings', 'commander_leagues')
      AND grantee IN ('anon', 'authenticated') AND privilege_type = 'SELECT';
-  IF n <> 0 THEN RAISE EXCEPTION 'public SELECT grant still present on league tables (%)', n; END IF;
+  IF n <> 0 THEN RAISE EXCEPTION 'public SELECT grant still present on commander_leagues (%)', n; END IF;
   SELECT count(*) INTO n FROM pg_policies
    WHERE schemaname = 'public' AND tablename IN ('commander_league_standings', 'commander_leagues')
      AND policyname IN ('standings_public', 'leagues_public');

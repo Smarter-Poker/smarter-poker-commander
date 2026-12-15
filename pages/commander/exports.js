@@ -184,6 +184,7 @@ export default function ExportsHub() {
   const [downloadingTournamentKey, setDownloadingTournamentKey] = useState(null);
   const [exportingAccounting, setExportingAccounting] = useState(null);
   const [downloadingSnapshot, setDownloadingSnapshot] = useState(false);
+  const [downloadingLeagueAudit, setDownloadingLeagueAudit] = useState(null);
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('Poker Room');
   const [staffRole, setStaffRole] = useState('');
@@ -609,6 +610,43 @@ export default function ExportsHub() {
     }
   };
 
+  const handleDownloadLeagueAudit = async (fmt = 'csv') => {
+    if (!venueId || downloadingLeagueAudit) return;
+    const safeFmt = fmt === 'json' ? 'json' : 'csv';
+    setDownloadingLeagueAudit(safeFmt);
+    try {
+      const res = await commanderFetch(
+        `/api/commander/exports/league-audit?venue_id=${encodeURIComponent(venueId)}&format=${safeFmt}`
+      );
+      if (!res.ok) {
+        const errJson = await readJson(res);
+        setMessage({
+          type: 'error',
+          text: extractErrorMsg(errJson, `Export Failed (${res.status})`),
+        });
+        return;
+      }
+      const dateSlug = businessToday || businessDateKey(new Date());
+      if (safeFmt === 'csv') {
+        const csvText = await res.text();
+        triggerTextDownload(`league_escrow_audit_${venueId}_${dateSlug}.csv`, csvText, 'text/csv;charset=utf-8;');
+        setMessage({ type: 'success', text: 'League Audit CSV Downloaded' });
+      } else {
+        const jsonPayload = await readJson(res);
+        triggerTextDownload(
+          `league_escrow_audit_${venueId}_${dateSlug}.json`,
+          JSON.stringify(apiData(jsonPayload), null, 2),
+          'application/json;charset=utf-8;'
+        );
+        setMessage({ type: 'success', text: 'League Audit JSON Downloaded' });
+      }
+    } catch {
+      setMessage({ type: 'error', text: 'Network Error Downloading League Audit Package' });
+    } finally {
+      setDownloadingLeagueAudit(null);
+    }
+  };
+
   const handleDownloadRoomSnapshot = async () => {
     if (!venueId || downloadingSnapshot) return;
     setDownloadingSnapshot(true);
@@ -1009,6 +1047,41 @@ export default function ExportsHub() {
                     {downloadingSnapshot ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                   </span>
                 </button>
+              </div>
+              <div className={styles.rows} data-testid="league-audit-export-card">
+                <div className={styles.row}>
+                  <ExportArt art="tournaments" small />
+                  <div className="min-w-0">
+                    <p className={styles.rowName}>League Season &amp; Escrow Audit Package</p>
+                    <p className={styles.rowMeta}>
+                      Standings, Withholdings, Paid Dues &amp; Restricted Escrow Reconciliation
+                    </p>
+                  </div>
+                  <div className={styles.rowActions}>
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
+                      onClick={() => handleDownloadLeagueAudit('csv')}
+                      disabled={Boolean(downloadingLeagueAudit)}
+                      aria-label="Download League Season & Escrow Audit CSV"
+                      className="min-h-[44px] px-4 text-sm font-semibold flex items-center gap-1.5"
+                    >
+                      {downloadingLeagueAudit === 'csv' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                      CSV
+                    </SatinButton>
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => handleDownloadLeagueAudit('json')}
+                      disabled={Boolean(downloadingLeagueAudit)}
+                      aria-label="Download League Season & Escrow Audit JSON"
+                      className="min-h-[44px] px-4 text-sm font-semibold flex items-center gap-1.5"
+                    >
+                      {downloadingLeagueAudit === 'json' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                      JSON
+                    </SatinButton>
+                  </div>
+                </div>
               </div>
               <h3 className={styles.fieldLabel}>Post Straight To Your Books</h3>
               <AccountingConnections venueId={venueId} onMessage={setMessage} />
