@@ -203,6 +203,7 @@ export const SATIN_DIALOG_IDS = {
   'tournament-payout-payment': 'src/components/commander/tournaments/PayoutPaySheet.jsx',
   'cashier-seat-and-tournament': 'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx',
   'tablet-seat-scan-modal': 'src/components/commander/tablets/TabletSeatScanModal.jsx',
+  'dealer-test-scan-modal': 'pages/commander/dealers.js',
   'tv-distance-simulator': 'src/components/commander/displays/TvDistanceSimulatorModal.jsx',
   'tv-wall-templates': 'src/components/commander/displays/TvWallTemplatesModal.jsx',
   'tv-commissioning-wizard': 'src/components/commander/displays/TvCommissioningWizard.jsx',

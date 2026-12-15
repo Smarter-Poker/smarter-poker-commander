@@ -31,7 +31,10 @@ import { tabletBackground, tabletRoomStyle } from '../../../src/lib/commander/ta
 import { tabletTheme } from '../../../src/lib/commander/tabletTheme';
 import { tabletControlFeedback } from '../../../src/lib/commander/tabletFeedback';
 import { cashClockUrgent } from '../../../src/lib/commander/cashClockUrgent';
-import SeatPortrait from '../../../src/components/commander/tablets/SeatPortrait';
+const SeatPortrait = dynamic(
+    () => import('../../../src/components/commander/tablets/SeatPortrait'),
+    { ssr: false }
+);
 import TabletFeltIdentity from '../../../src/components/commander/tablets/TabletFeltIdentity';
 import useTabletPlayerPress from '../../../src/hooks/useTabletPlayerPress';
 import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
@@ -124,6 +127,10 @@ const TabletWave3Overlays = dynamic(
 );
 const TabletSeatScanModal = dynamic(
     () => import('../../../src/components/commander/tablets/TabletSeatScanModal'),
+    { ssr: false }
+);
+const PendingSyncBanner = dynamic(
+    () => import('../../../src/components/commander/shared/PendingSyncBanner'),
     { ssr: false }
 );
 const TabletBatchVerifyModal = dynamic(
@@ -2842,6 +2849,20 @@ export default function TabletDisplay() {
                         >
                             Tap To Replay
                         </SatinButton>
+                    </div>
+                )}
+
+                {offlineScanCount > 0 && venueId && (
+                    <div className="fixed bottom-3 left-3 right-3 z-40 max-w-md mx-auto">
+                        <PendingSyncBanner
+                            venueId={venueId}
+                            fetchImpl={buildGuardedFetch()}
+                            onSynced={() => {
+                                setOfflineScanCount(readPendingOfflineScanCount(venueId));
+                                fetchData();
+                            }}
+                            onNotify={(n) => setToastMsg(n)}
+                        />
                     </div>
                 )}
 

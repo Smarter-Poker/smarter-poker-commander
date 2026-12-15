@@ -50,6 +50,10 @@ import {
   computeLiveSeatAvailabilityMeter,
   detectTournamentIntegrityAnomalies,
 } from '../../../../src/lib/commander/tournamentOperationsWave6';
+import {
+  evaluateEarlyBirdAndBubbleProtection,
+  evaluateAlternatesQueue,
+} from '../../../../src/lib/commander/tournamentOperationsWave8';
 import { applyTournamentSettingsPatch } from '../../../../src/lib/commander/tournamentSettingsPatch';
 
 
@@ -207,6 +211,19 @@ async function handleFindMySeat(req, res, tournamentId, staff) {
     alternatesWaiting,
     avgBustsPerHour: Number(tSettings.wave6_avg_busts_per_hour) || 12,
   });
+  const wave8StateGet = (tSettings.wave8_state && typeof tSettings.wave8_state === 'object' && !Array.isArray(tSettings.wave8_state))
+    ? tSettings.wave8_state
+    : {};
+  const wave8AlternatesGet = Array.isArray(wave8StateGet.alternates) && wave8StateGet.alternates.length > 0
+    ? wave8StateGet.alternates
+    : (seatedRows || [])
+        .filter((e) => e.status === 'alternate')
+        .map((e) => ({ id: e.id, player_name: e.player_name || 'Alternate', status: 'waiting' }));
+  const wave8AlternatesQueueGet = evaluateAlternatesQueue(wave8AlternatesGet, {
+    now_ms: Date.now(),
+    callout_window_seconds: Number(wave8StateGet.callout_window_seconds) || 300,
+    open_seats: Math.max(0, totalSeatsConfigured - seats.length),
+  });
 
   const query = String(req.query.find_my_seat ?? req.query.q ?? req.query.query ?? '').trim();
   const matches = findPlayerSeatAssignment(seats, query);
@@ -218,6 +235,7 @@ async function handleFindMySeat(req, res, tournamentId, staff) {
       matches,
       count: matches.length,
       wave6_seat_availability: wave6SeatAvailability,
+      wave8_alternates_queue: wave8AlternatesQueueGet,
     },
   });
 }
@@ -1668,6 +1686,46 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
 
     const registeredWord = priorEntry ? 'Re-Entered' : 'Registered';
 
+    // Wave 8: Early-Bird & Bubble Protection + Alternates Queue evaluation
+    const regSettings = (tournament.settings && typeof tournament.settings === 'object') ? tournament.settings : {};
+    const regWave8State = (regSettings.wave8_state && typeof regSettings.wave8_state === 'object' && !Array.isArray(regSettings.wave8_state))
+      ? regSettings.wave8_state
+      : {};
+    const regPlayLevel = displayPlayLevelNumber(tournament.blind_structure, tournament.current_level) || 1;
+    const wave8EarlyBird = evaluateEarlyBirdAndBubbleProtection(
+      {
+        id: entry?.id || '',
+        player_name: pName || entry?.player_name || 'Player',
+        registered_level: body?.registered_level ?? regPlayLevel,
+        finish_position: entry?.finish_position ?? 0,
+      },
+      {
+        id: tournament.id,
+        buyin_amount: tournament.buyin_amount,
+        buyin_fee: tournament.buyin_fee,
+        paid_places: tournament.paying_places,
+        early_bird_cutoff_level: regSettings.early_bird_cutoff_level ?? regSettings.early_bird?.cutoff_level ?? 1,
+        early_bird_bonus_chips: regSettings.early_bird_bonus_chips ?? regSettings.early_bird?.bonus_chips ?? 2000,
+      },
+      {
+        registered_level: body?.registered_level ?? regPlayLevel,
+        bubble_protection_enabled: regSettings.bubble_protection_enabled !== false,
+      }
+    );
+    const wave8AlternatesList = Array.isArray(regWave8State.alternates) ? [...regWave8State.alternates] : [];
+    if (registerAsAlternate && entry && !wave8AlternatesList.some((a) => a && String(a.id) === String(entry.id))) {
+      wave8AlternatesList.push({
+        id: String(entry.id),
+        player_name: pName || entry.player_name || 'Alternate',
+        status: 'waiting',
+      });
+    }
+    const wave8AlternatesQueue = evaluateAlternatesQueue(wave8AlternatesList, {
+      now_ms: Date.now(),
+      callout_window_seconds: Number(regWave8State.callout_window_seconds) || 300,
+      open_seats: Math.max(0, Number(regSettings.wave5_open_seats) || 0),
+    });
+
     broadcastTableSync({
       venueId: tournament.venue_id,
       tournamentId,
@@ -1694,6 +1752,8 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         ...(crossVenueSettlement ? { cross_venue_settlement: crossVenueSettlement } : {}),
         ...(preRegVerification ? { pre_reg_verification: preRegVerification } : {}),
         ...(tagTeamRosterState ? { tag_team_roster: tagTeamRosterState } : {}),
+        wave8_early_bird: wave8EarlyBird,
+        wave8_alternates_queue: wave8AlternatesQueue,
         message: registerAsAlternate
           ? 'Field Is Full. Player Added To The Alternates List.'
           : seatAssignment

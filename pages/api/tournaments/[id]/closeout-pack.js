@@ -48,6 +48,12 @@ import {
   detectTournamentIntegrityAnomalies,
   summarizePlayerSatisfactionPulse,
 } from '../../../../src/lib/commander/tournamentOperationsWave6';
+import {
+  buildHendonMobResultsExport,
+  computeForm5754StakingSplit,
+  computeTournamentStaffTokePool,
+  formatTournamentCurrencyAndFx,
+} from '../../../../src/lib/commander/tournamentOperationsWave8';
 
 let _supabase = null;
 function getSupabase() {
@@ -549,6 +555,62 @@ export default async function handler(req, res) {
       ],
     });
 
+    // Wave 8: Hendon Mob Export, IRS Form 5754 Splits, Staff Toke Pool & FX Summary
+    const wave8State = (tSettings.wave8_state && typeof tSettings.wave8_state === 'object' && !Array.isArray(tSettings.wave8_state))
+      ? tSettings.wave8_state
+      : {};
+    const wave8Currency = String(wave8State.currency_fx?.source_currency || tSettings.currency || 'USD').toUpperCase();
+    const wave8TargetCurrency = String(wave8State.currency_fx?.target_currency || wave8Currency).toUpperCase();
+    const wave8HendonMob = buildHendonMobResultsExport(
+      {
+        name: tournament.name || 'Tournament',
+        scheduled_start: eventDate || tournament.scheduled_start || tournament.created_at,
+        buyin_amount: buyinAmount,
+        buyin_fee: buyinFee,
+        total_entries: totalEntries,
+        currency: wave8Currency,
+        venue_name: tournament.poker_venues?.name || 'Poker Room',
+      },
+      liveEntries.map((e) => ({
+        finish_position: Number(e.finish_position) || 0,
+        player_name: nameOf(e),
+        city: e?.profiles?.city || '',
+        state: e?.profiles?.state || '',
+        country: e?.profiles?.country || 'US',
+        payout_amount: money(e.payout_amount),
+        bounty_payout: money(e.bounty_winnings),
+        deal_made: Boolean(e?.metadata?.deal_made || tournament.final_payouts),
+      })),
+      { currency: wave8Currency, venue_name: tournament.poker_venues?.name || 'Poker Room' }
+    );
+    const wave8Form5754Splits = liveEntries
+      .filter((e) => Number(e.payout_amount) > 0)
+      .sort((a, b) => (Number(a.finish_position) || 9999) - (Number(b.finish_position) || 9999))
+      .map((e) => {
+        const grossPayout = money(e.payout_amount);
+        const buyinBasis = money(entryTotalInvested(tournament, e));
+        const recipients = Array.isArray(e?.metadata?.tax_split_recipients) && e.metadata.tax_split_recipients.length > 0
+          ? e.metadata.tax_split_recipients
+          : [{ name: nameOf(e), pct: 100, tin_provided: e?.metadata?.tin_provided !== false, role: 'player' }];
+        return {
+          entry_id: e.id,
+          player_name: nameOf(e),
+          finish_position: Number(e.finish_position) || null,
+          ...computeForm5754StakingSplit(grossPayout, buyinBasis, recipients),
+        };
+      });
+    const wave8StaffTokePool = computeTournamentStaffTokePool(
+      dealerBonusTokePool,
+      Array.isArray(wave8State.staff_toke_logs) ? wave8State.staff_toke_logs : [],
+      { dealer_pool_pct: Number(wave8State.dealer_pool_pct ?? 0.75) }
+    );
+    const wave8FxSummary = formatTournamentCurrencyAndFx(
+      netPrizePool,
+      wave8Currency,
+      wave8TargetCurrency,
+      { fx_rate: Number(wave8State.currency_fx?.fx_rate) || 0 }
+    );
+
     return res.status(200).json({
       success: true,
       data: {
@@ -568,6 +630,10 @@ export default async function handler(req, res) {
         wave6_bsf_forfeitures: wave6BsfForfeitures,
         wave6_integrity_anomalies: wave6IntegrityAnomalies,
         wave6_satisfaction_pulse: wave6SatisfactionPulse,
+        wave8_hendon_mob: wave8HendonMob,
+        wave8_form_5754_splits: wave8Form5754Splits,
+        wave8_staff_toke_pool: wave8StaffTokePool,
+        wave8_fx_summary: wave8FxSummary,
         financial_summary: {
           total_entries: totalEntries,
           rebuys: totalRebuys,

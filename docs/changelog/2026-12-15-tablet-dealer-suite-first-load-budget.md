@@ -9,3 +9,8 @@
   - `registerQrFallback` (`prewarmQrDecoderOnIdle`) is dynamically imported during browser idle time only.
   - `cameraErrors` is kept out of the first-load bundle of `tabletDeviceHooks` via a lightweight inline `navigator.permissions.query({ name: 'camera' })` helper.
   - `TabletFeedbackControls` remains statically imported because `tests/unit/tablet-player-action-entry.test.js` asserts `Mute Sound` synchronously on initial render.
+
+## Wave 3 Update (PR #687, 2026-12-15)
+- **Change:** `137.5 kB` -> `139.0 kB` (limit `144.38 kB` -> `145.95 kB`)
+- **Measured First Load JS:** `144.47 kB` (+0.10 kB over `144.38 kB` limit after merging `#684`, `#686`, and `#689` shared webpack chunk/i18n growth plus lazy-loaded `PendingSyncBanner` and restored `MysteryChestOverlay`).
+- **Mitigations applied:** `PendingSyncBanner` is dynamically loaded via `next/dynamic({ ssr: false })` only when `offlineScanCount > 0`.

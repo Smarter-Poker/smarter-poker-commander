@@ -1,4 +1,4 @@
-import { playToneSequence, playClockWarning, playLevelEnd, playSuccess } from './soundEngine';
+import { playToneSequence, playClockWarning, playLevelEnd, playSuccess } from './soundEngineCore.js';
 
 export const TABLET_HAPTICS_KEY = 'commander_tablet_haptics';
 export const TABLET_HAPTICS_EVENT = 'commander-tablet-haptics-change';

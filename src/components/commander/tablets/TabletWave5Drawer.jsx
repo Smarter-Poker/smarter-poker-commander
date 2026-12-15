@@ -507,6 +507,7 @@ export default function TabletWave5Drawer({
   const [wave5TagTeamIdx, setWave5TagTeamIdx] = useState(0);
   const [wave5TagSwaps, setWave5TagSwaps] = useState([]);
   const [chipRaceOpen, setChipRaceOpen] = useState(false);
+  const [tdaServedDelta, setTdaServedDelta] = useState({});
 
   const [bagProofEntryId, setBagProofEntryId] = useState('');
   const [bagProofSeal, setBagProofSeal] = useState('');
@@ -535,6 +536,49 @@ export default function TabletWave5Drawer({
     ),
     [tournamentData.wave5_telemetry, tournamentData.clock?.wave5_telemetry, tournamentSettings.wave5_telemetry]
   );
+
+  const wave8Telemetry = useMemo(
+    () => (
+      tournamentData.wave8_telemetry
+      || tournamentData.clock?.wave8_telemetry
+      || tournamentSettings.wave8_telemetry
+      || {}
+    ),
+    [tournamentData.wave8_telemetry, tournamentData.clock?.wave8_telemetry, tournamentSettings.wave8_telemetry]
+  );
+
+  const wave8TdaPenalties = useMemo(() => {
+    const tNum = Number(fullscreenTableNum || n) || 0;
+    const rawList = asArray(wave8Telemetry?.tda_rulings?.active_penalties);
+    return rawList
+      .filter((pen) => {
+        if (!pen || typeof pen !== 'object') return false;
+        if (pen.active === false) return false;
+        const penTable = Number(pen.table_number);
+        if (Number.isInteger(penTable) && penTable > 0 && tNum > 0 && penTable !== tNum) {
+          return false;
+        }
+        return true;
+      })
+      .map((pen, idx) => {
+        const id = String(pen.id || `tda-pen-${idx + 1}`);
+        const total = Math.max(0, Number(pen.total_missed_hands ?? pen.missed_hands_total ?? 0) || 0);
+        const baseServed = Math.max(0, Number(pen.served_missed_hands ?? pen.missed_hands_served ?? 0) || 0);
+        const localDelta = Math.max(0, Number(tdaServedDelta[id] || 0));
+        const served = total > 0 ? Math.min(total, baseServed + localDelta) : baseServed + localDelta;
+        const remaining = total > 0
+          ? Math.max(0, total - served)
+          : Math.max(0, (Number(pen.remaining_missed_hands ?? 0) || 0) - localDelta);
+        return {
+          ...pen,
+          id,
+          total_missed_hands: total,
+          served_missed_hands: served,
+          remaining_missed_hands: remaining,
+        };
+      })
+      .filter((pen) => pen.penalty_type === 'disqualification' || pen.remaining_missed_hands > 0);
+  }, [wave8Telemetry?.tda_rulings?.active_penalties, fullscreenTableNum, n, tdaServedDelta]);
 
   const wave5TagTeamRoster = useMemo(
     () => resolveWave5TagTeamRoster(wave5Telemetry, tournamentSettings, fullscreenTableNum),
@@ -797,6 +841,55 @@ export default function TabletWave5Drawer({
     }
   }, [tid, n, wave5Busy, haptic, fullscreenSeats, tournamentData.total_chips_in_play, commanderFetchFn, parseApiResponse, broadcastChange, setToast]);
 
+  const handleWave8ServeTdaPenaltyHand = useCallback(async (penalty) => {
+    const tNum = Number(n);
+    if (!tid || !Number.isInteger(tNum) || tNum <= 0 || !penalty || wave5Busy) return;
+    haptic?.();
+    const busyKey = `tda_penalty_${penalty.id}`;
+    const nextServed = (Number(penalty.served_missed_hands) || 0) + 1;
+    setWave5Busy(busyKey);
+    try {
+      const fetchFn = commanderFetchFn || commanderFetch;
+      const r = await fetchFn(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'record_tda_penalty',
+          operation: 'serve_hand',
+          hands_served: 1,
+          table_number: tNum,
+          penalty_id: penalty.id,
+          player_id: penalty.player_id || undefined,
+          player_name: penalty.player_name,
+          seat_number: penalty.seat_number || undefined,
+          penalty_type: penalty.penalty_type || '1_orbit',
+          ruling_code: penalty.ruling_code || 'TDA-71',
+          reason: penalty.reason || 'Floor Ruling',
+          missed_hands_total: Number(penalty.total_missed_hands) || 0,
+          missed_hands_served: nextServed,
+        }),
+      });
+      const j = parseApiResponse ? await parseApiResponse(r) : await r.json().catch(() => null);
+      if (r.ok && j?.success !== false) {
+        setTdaServedDelta((prev) => ({ ...prev, [penalty.id]: (Number(prev[penalty.id]) || 0) + 1 }));
+        broadcastChange?.('tournaments');
+        const nextRemaining = Math.max(0, (Number(penalty.remaining_missed_hands) || 1) - 1);
+        setToast?.({
+          type: 'success',
+          text: nextRemaining > 0
+            ? `${penalty.player_name}: ${nextRemaining} Missed Hand${nextRemaining === 1 ? '' : 's'} Remaining`
+            : `${penalty.player_name}: TDA Penalty Orbit Completed`,
+        });
+      } else {
+        setToast?.({ type: 'error', text: apiError(j, 'Could Not Update TDA Penalty Countdown') });
+      }
+    } catch {
+      setToast?.({ type: 'error', text: 'Network Error Updating TDA Penalty Countdown' });
+    } finally {
+      setWave5Busy('');
+    }
+  }, [tid, n, wave5Busy, haptic, commanderFetchFn, parseApiResponse, broadcastChange, setToast]);
+
   const handleWave5TagTeamSwap = useCallback(async () => {
     const tNum = Number(n);
     if (!tid || !Number.isInteger(tNum) || tNum <= 0 || wave5Busy) return;
@@ -1028,6 +1121,46 @@ export default function TabletWave5Drawer({
               S{p.seatNumber}: {p.banner}
             </span>
           ))}
+          {wave8TdaPenalties.length > 0 && (
+            <div
+              data-testid="fullscreen-w8-tda-orbit-countdown"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                flexWrap: 'wrap',
+                padding: '4px 8px',
+                borderRadius: 10,
+                background: '#0D192E',
+                border: '1px solid #EF4444',
+              }}
+            >
+              <span style={{ fontSize: 10, fontWeight: 800, textTransform: 'uppercase', color: '#FCA5A5' }}>
+                TDA Penalty Orbit:
+              </span>
+              {wave8TdaPenalties.map((pen) => (
+                <span
+                  key={pen.id}
+                  data-testid={`fullscreen-w8-tda-penalty-${pen.id}`}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 800, color: '#F2F7FF' }}
+                >
+                  <span>
+                    {pen.seat_number ? `S${pen.seat_number} ` : ''}{pen.player_name} ({pen.remaining_missed_hands} Left)
+                  </span>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={Boolean(wave5Busy) || pen.remaining_missed_hands <= 0}
+                    data-testid={`fullscreen-w8-tda-serve-${pen.id}`}
+                    onClick={() => handleWave8ServeTdaPenaltyHand(pen)}
+                    style={{ minHeight: 28, padding: '2px 8px', fontSize: 10, fontWeight: 800 }}
+                  >
+                    -1 Hand Served
+                  </SatinButton>
+                </span>
+              ))}
+            </div>
+          )}
         </>
       )}
 

@@ -7,7 +7,7 @@ test.use({ serviceWorkers: 'block', video: 'off' });
 
 type Dev = Record<string, unknown>;
 
-async function fixtures(context: BrowserContext, baseURL: string | undefined, opts: { role?: string; tvs?: boolean; failSend?: boolean } = {}) {
+async function fixtures(context: BrowserContext, baseURL: string | undefined, opts: { role?: string; tvs?: boolean; failSend?: boolean; failDelete?: boolean } = {}) {
   const origin = new URL(baseURL!).origin;
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw new Error('Synthetic fixtures require a local server.');
   const now = Date.now();
@@ -29,7 +29,7 @@ async function fixtures(context: BrowserContext, baseURL: string | undefined, op
     if (url.origin !== origin) return route.abort();
     if (!url.pathname.startsWith('/api/')) return route.continue();
     const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
-    const body = req.method() === 'GET' ? null : req.postDataJSON();
+    const body = req.method() === 'GET' || req.method() === 'DELETE' ? null : req.postDataJSON();
     if (req.method() !== 'GET') writes.push({ method: req.method(), path, body });
     let data: unknown = {};
     if (path === '/displays') data = { displays: devices };
@@ -44,7 +44,15 @@ async function fixtures(context: BrowserContext, baseURL: string | undefined, op
     const m = path.match(/^\/displays\/([^/]+)\/config$/);
     if (m) {
       if (opts.failSend && req.method() === 'PATCH') return route.fulfill({ status: 403, json: { success: false, error: { message: 'Changing A Display Is Not Allowed For Your Role' } } });
-      const dev = devices.find(d => d.device_id === decodeURIComponent(m[1]));
+      if (opts.failDelete && req.method() === 'DELETE') return route.fulfill({ status: 403, json: { success: false, error: { message: 'Changing A Display Is Not Available For Your Role' } } });
+      const targetId = decodeURIComponent(m[1]);
+      const devIdx = devices.findIndex(d => d.device_id === targetId);
+      const dev = devIdx >= 0 ? devices[devIdx] : undefined;
+      if (req.method() === 'DELETE') {
+        if (!dev) return route.fulfill({ status: 404, json: { success: false, error: { code: 'NOT_FOUND', message: 'Display Not Found' } } });
+        devices.splice(devIdx, 1);
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { message: 'Display Removed', device_id: targetId } }) });
+      }
       if (dev && req.method() === 'PATCH') {
         const b = body as Record<string, unknown>;
         if (b.tv_schedule !== undefined) dev.config = { ...(dev.config as object), tv_schedule: b.tv_schedule };
@@ -140,4 +148,44 @@ test('the schedule editor saves time ranges and dimming into the TV config', asy
     dim_when_closed: true,
     closed: { start: '04:00', end: '10:00' },
   } });
+});
+
+test('Remove TV button on paired TV card confirms, sends DELETE, and removes the TV immediately', async ({ page, context, baseURL }) => {
+  const { writes } = await fixtures(context, baseURL);
+  await page.goto('/commander/displays#display-devices');
+  const removeBtn = page.getByTestId('remove-device-btn-tv-bar');
+  await expect(removeBtn).toBeVisible({ timeout: 60000 });
+  await expect(removeBtn).toContainText('Remove TV');
+
+  // Cancel keeps the TV intact with zero DELETE requests
+  await removeBtn.click();
+  const dialog = page.getByRole('dialog', { name: 'Remove TV Device' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.locator('#tv-card-tv-bar')).toBeVisible();
+  expect(writes.filter(w => w.method === 'DELETE')).toHaveLength(0);
+
+  // Confirm sends DELETE and removes the card and wall tile immediately
+  await removeBtn.click();
+  const confirmDialog = page.getByRole('dialog', { name: 'Remove TV Device' });
+  await expect(confirmDialog).toBeVisible();
+  await confirmDialog.getByRole('button', { name: 'Remove TV', exact: true }).click();
+  await expect(page.getByText('Bar TV Removed')).toBeVisible();
+  await expect(page.locator('#tv-card-tv-bar')).toHaveCount(0);
+  await expect(page.locator('#tv-card-tv-rail')).toBeVisible();
+  expect(writes.filter(w => w.method === 'DELETE')).toEqual([{ method: 'DELETE', path: '/displays/tv-bar/config', body: null }]);
+});
+
+test('Remove TV shows server errors honestly and keeps the TV when DELETE is refused', async ({ page, context, baseURL }) => {
+  await fixtures(context, baseURL, { failDelete: true });
+  await page.goto('/commander/displays#display-devices');
+  const tileRemoveBtn = page.getByTestId('tv-wall-remove-btn-tv-rail');
+  await expect(tileRemoveBtn).toBeVisible({ timeout: 60000 });
+  await expect(tileRemoveBtn).toContainText('Remove TV');
+  await tileRemoveBtn.click();
+  const confirmDialog = page.getByRole('dialog', { name: 'Remove TV Device' });
+  await expect(confirmDialog).toBeVisible();
+  await confirmDialog.getByRole('button', { name: 'Remove TV', exact: true }).click();
+  await expect(page.getByText('Changing A Display Is Not Available For Your Role')).toBeVisible();
+  await expect(page.locator('#tv-card-tv-rail')).toBeVisible();
 });
