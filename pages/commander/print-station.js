@@ -101,6 +101,7 @@ import {
 } from '../../src/lib/commander/tournamentAnalytics';
 import { generateQrSvg } from '../../src/lib/commander/qrSvg';
 import { routeThermalPrintJobWithFailover } from '../../src/lib/commander/tournamentOperationsWave6';
+import { evaluatePrinterFleetHealth } from '../../src/lib/commander/tournamentOperationsWave8';
 
 const PrintStationPosControls = dynamic(
   () => import('../../src/components/commander/print/PrintStationPosControls'),
@@ -797,6 +798,30 @@ export default function PrintStation() {
       { key: 'floor', label: 'Floor', route: routeThermalPrintJobWithFailover({ jobType: 'bag_and_tag', printers: livePrinters }) },
     ];
   }, [thermalConnected, printerInfo, discoveredLanPrinters, systemPrinters, selectedSystemPrinter, selectedLabelPrinter, station?.name]);
+
+  const wave8PrinterFleet = useMemo(() => {
+    const rolePrinters = wave6RoleRoutes.map(({ key, label, route }) => {
+      const resolvedName = route?.printer_name || `${label} Printer`;
+      const isBrowserFallback = /browser|unassigned|none/i.test(resolvedName) && !thermalConnected && !selectedSystemPrinter;
+      const isPaperOut = key === 'floor' && Boolean(brotherRollStatus?.paper_out);
+      const isCoverOpen = key === 'floor' && Boolean(brotherRollStatus?.cover_open);
+      return {
+        id: `role-${key}`,
+        name: resolvedName,
+        role: key,
+        status: isBrowserFallback ? 'offline' : 'online',
+        paper_out: isPaperOut,
+        cover_open: isCoverOpen,
+      };
+    });
+    const queuedForFleet = asArray(queued).map((job, idx) => ({
+      job_id: job?.id || `q-${idx + 1}`,
+      role: job?.job_type === 'payout' ? 'cage' : (job?.job_type === 'table_break' || job?.job_type === 'chip_race' ? 'floor' : 'registration'),
+    }));
+    return evaluatePrinterFleetHealth(rolePrinters, queuedForFleet);
+  }, [wave6RoleRoutes, thermalConnected, selectedSystemPrinter, brotherRollStatus, queued]);
+
+  const [replayingFleetQueue, setReplayingFleetQueue] = useState(false);
 
   // Quick-Print Table Captain Suite modals
   const [quickModal, setQuickModal] = useState(null); // 'cash_seat' | 'member_card' | 'w2g' | 'tournament_seat_addon' | 'bag_and_tag' | 'bounty_reentry_voucher' | 'payout_w2g_slip' | 'satellite_voucher' | 'vault_bag_manifest'
@@ -2878,6 +2903,108 @@ export default function PrintStation() {
                     )}
                   </span>
                 ))}
+              </div>
+              {/* Wave 8: Printer Fleet Hardware Telemetry & Replay Queue Strip */}
+              <div
+                className="mb-3 rounded-xl p-3 space-y-2"
+                style={{
+                  background: '#0D192E',
+                  border: `1px solid ${wave8PrinterFleet.faulted_printers > 0 ? '#EF4444' : '#445E77'}`,
+                }}
+                data-testid="wave8-printer-fleet-telemetry"
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
+                      Printer Fleet Hardware Telemetry &amp; Replay Queue
+                    </span>
+                    <span
+                      className="px-2 py-0.5 rounded text-[10px] font-bold uppercase"
+                      style={{
+                        background: wave8PrinterFleet.fleet_status === 'healthy' ? '#1054AE' : '#EF4444',
+                        color: '#F2F7FF',
+                      }}
+                    >
+                      {wave8PrinterFleet.fleet_status} · {wave8PrinterFleet.healthy_printers}/{wave8PrinterFleet.total_printers} Online
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <SatinButton
+                      size="sm"
+                      variant="secondary"
+                      onClick={handlePrintTestSlip}
+                      data-testid="wave8-fleet-test-ticket-btn"
+                    >
+                      <TestTube2 className="w-3.5 h-3.5" /> Test Ticket
+                    </SatinButton>
+                    <SatinButton
+                      size="sm"
+                      variant="primary"
+                      disabled={replayingFleetQueue || wave8PrinterFleet.replayable_jobs_now === 0}
+                      onClick={async () => {
+                        if (replayingFleetQueue) return;
+                        const targets = asArray(queued).slice(0, 10);
+                        if (targets.length === 0) {
+                          setToast({ type: 'info', text: 'No Queued Print Jobs To Replay.' });
+                          return;
+                        }
+                        setReplayingFleetQueue(true);
+                        try {
+                          for (const job of targets) {
+                            await printJob(job, { silent: false, isReprint: true });
+                          }
+                          setToast({
+                            type: 'success',
+                            text: `Replayed ${targets.length} Queued Print Job${targets.length === 1 ? '' : 's'}.`,
+                          });
+                        } finally {
+                          setReplayingFleetQueue(false);
+                        }
+                      }}
+                      data-testid="wave8-fleet-replay-queue-btn"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${replayingFleetQueue ? 'animate-spin' : ''}`} />
+                      {replayingFleetQueue
+                        ? 'Replaying...'
+                        : `Replay Queue (${wave8PrinterFleet.replayable_jobs_now}/${wave8PrinterFleet.queued_jobs_total})`}
+                    </SatinButton>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {wave8PrinterFleet.printers.map((p) => {
+                    const roleLabel = p.role === 'cage' ? 'Cage' : p.role === 'floor' ? 'Floor' : 'Registration';
+                    const statusLabel = p.status === 'paper_out'
+                      ? 'Paper Out'
+                      : p.status === 'cover_open'
+                        ? 'Cover Open'
+                        : p.status === 'online'
+                          ? 'Online'
+                          : 'Offline';
+                    return (
+                      <span
+                        key={p.id}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold"
+                        style={{
+                          background: '#0A1829',
+                          border: `1px solid ${p.healthy ? '#445E77' : '#EF4444'}`,
+                          color: '#F2F7FF',
+                        }}
+                      >
+                        <span className="text-[#BDD0E2]">{roleLabel}:</span>
+                        <span>{p.name}</span>
+                        <span
+                          className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase"
+                          style={{
+                            background: p.healthy ? '#1054AE' : '#EF4444',
+                            color: '#F2F7FF',
+                          }}
+                        >
+                          {statusLabel}
+                        </span>
+                      </span>
+                    );
+                  })}
+                </div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                 <SatinButton variant="primary"

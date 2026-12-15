@@ -88,6 +88,23 @@ import {
   computeTournamentCompAccrual,
   buildFloorWalkQuickQueue,
 } from '../../../../src/lib/commander/tournamentOperationsWave7';
+import {
+  TOURNAMENT_WEBHOOK_EVENTS,
+  WAVE8_FX_CURRENCIES,
+  buildTournamentWebhookEvent,
+  computeGuaranteeOverlayVelocity,
+  evaluateAlternatesQueue,
+  buildRoomFloorplanTableState,
+  generateCryptographicTableRedraw,
+  computeMysteryBountyPodiumState,
+  evaluateTdaPenaltyAndRuling,
+  buildLiveMediaUpdateEntry,
+  formatTournamentCurrencyAndFx,
+  evaluateSatelliteSeatBridge,
+  evaluateLastLongerSidePromo,
+  computeOfflineClockContinuity,
+  evaluateTournamentPreflightReadiness,
+} from '../../../../src/lib/commander/tournamentOperationsWave8';
 import { summarizeMysteryBountyPool } from '../../../../src/lib/commander/mysteryBounty';
 import { sanitizePauseReason } from '../../../../src/lib/commander/announcementVoices';
 import {
@@ -1583,6 +1600,185 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       comp_accruals_count: Array.isArray(settings.wave7_comp_accruals) ? settings.wave7_comp_accruals.length : 0,
     };
 
+    // Wave 8 live telemetry bundle (read safely from tournament.settings.wave8_state)
+    const wave8State = (settings.wave8_state && typeof settings.wave8_state === 'object' && !Array.isArray(settings.wave8_state))
+      ? settings.wave8_state
+      : {};
+    const wave8BuyinToPool = Math.max(1, (Number(tournament.buyin_amount) || 0) - (Number(bountyPortionPerEntry(tournament)) || 0));
+    const wave8LateRegTotalMins = Math.max(
+      1,
+      Number(wave8State.late_reg_total_minutes)
+        || ((Number(tournament.late_registration_levels) || 6) * (Number(currentBlind?.duration ?? currentBlind?.duration_minutes) || 20))
+    );
+    const wave8LateRegElapsedMins = Math.max(
+      1,
+      Math.min(wave8LateRegTotalMins, Number(elapsedPlayMinutes) || 1)
+    );
+    const wave8OverlayVelocity = computeGuaranteeOverlayVelocity({
+      guaranteed_pool: Number(tournament.guaranteed_pool) || 0,
+      buyin_to_pool: wave8BuyinToPool,
+      buyin_amount: Number(tournament.buyin_amount) || 0,
+      current_entries: Math.max(0, Number(tournament.current_entries) || loadedEntries.length || 0),
+      late_reg_elapsed_minutes: wave8LateRegElapsedMins,
+      late_reg_total_minutes: wave8LateRegTotalMins,
+      historical_late_surge_multiplier: Number(wave8State.historical_late_surge_multiplier) || 1.15,
+    });
+    const wave8HwTablets = Array.isArray(wave5HwCfg?.tablets) ? wave5HwCfg.tablets : [];
+    const wave8HwPrinters = Array.isArray(wave5HwCfg?.printers) ? wave5HwCfg.printers : [];
+    const wave8HwWallTvs = Array.isArray(wave5HwCfg?.wall_tvs) ? wave5HwCfg.wall_tvs : [];
+    const wave8PreflightReadiness = evaluateTournamentPreflightReadiness({
+      blind_structure: blindStructure,
+      tablets_online: wave8HwTablets.filter((t) => t && String(t.status || 'online').toLowerCase() === 'online').length,
+      tables_assigned: Number(allocatedTablesNow) || Number(tournament.tables_remaining) || 0,
+      printers_healthy: wave8HwPrinters.filter((p) => p && String(p.status || 'online').toLowerCase() === 'online' && !p.paper_out && !p.cover_open).length,
+      wall_tv_paired: wave8HwWallTvs.some((tv) => tv && String(tv.status || 'online').toLowerCase() === 'online'),
+      buyin_amount: Number(tournament.buyin_amount) || 0,
+      starting_chips: Number(tournament.starting_chips) || 0,
+    });
+    const wave8RawAlternates = Array.isArray(wave8State.alternates) ? wave8State.alternates : [];
+    const wave8RawAlternatesQueue = evaluateAlternatesQueue(wave8RawAlternates, {
+      now_ms: serverNowMs,
+      callout_window_seconds: Number(wave8State.callout_window_seconds) || 300,
+      open_seats: Math.max(0, Number(settings.wave5_open_seats) || 0),
+    });
+    const wave8AlternatesQueue = fullNamesResolved
+      ? wave8RawAlternatesQueue
+      : {
+          ...wave8RawAlternatesQueue,
+          next_to_call: (wave8RawAlternatesQueue.next_to_call || []).map((a) => ({
+            ...a,
+            player_name: publicAlias(a.player_name),
+            phone: '',
+          })),
+          items: (wave8RawAlternatesQueue.items || []).map((a) => ({
+            ...a,
+            player_name: publicAlias(a.player_name),
+            phone: '',
+          })),
+        };
+    const wave8TableCounts = new Map();
+    for (const e of loadedEntries) {
+      const tn = Number(e?.table_number);
+      if (Number.isInteger(tn) && tn > 0 && LIVE_ENTRY_STATUSES.includes(e.status)) {
+        wave8TableCounts.set(tn, (wave8TableCounts.get(tn) || 0) + 1);
+      }
+    }
+    const wave8FloorplanInput = Array.isArray(wave8State.floorplan_tables) && wave8State.floorplan_tables.length > 0
+      ? wave8State.floorplan_tables
+      : Array.from(wave8TableCounts.entries())
+          .sort((a, b) => a[0] - b[0])
+          .map(([table_number, seated_count]) => ({
+            table_number,
+            seated_count,
+            zone: (settings.table_zones && settings.table_zones[String(table_number)]) || 'Main',
+          }));
+    const wave8Floorplan = buildRoomFloorplanTableState(wave8FloorplanInput, {
+      next_to_break_table: Number(wave8State.next_to_break_table) || 0,
+      table_max: tableMaxSeats,
+    });
+    const wave8MysteryRaw = (wave8State.mystery_bounty_podium && typeof wave8State.mystery_bounty_podium === 'object' && !Array.isArray(wave8State.mystery_bounty_podium))
+      ? wave8State.mystery_bounty_podium
+      : computeMysteryBountyPodiumState(
+          Array.isArray(wave8State.mystery_bounty_envelopes) ? wave8State.mystery_bounty_envelopes : [],
+          wave8State.last_mystery_reveal || null
+        );
+    const wave8MysteryPodium = fullNamesResolved
+      ? wave8MysteryRaw
+      : {
+          ...wave8MysteryRaw,
+          active_reveal: wave8MysteryRaw?.active_reveal
+            ? { ...wave8MysteryRaw.active_reveal, player_name: publicAlias(wave8MysteryRaw.active_reveal.player_name) }
+            : null,
+        };
+    const wave8RawTda = evaluateTdaPenaltyAndRuling(
+      Array.isArray(wave8State.tda_penalties) ? wave8State.tda_penalties : [],
+      { table_players: tableMaxSeats }
+    );
+    const wave8TdaRulings = fullNamesResolved
+      ? wave8RawTda
+      : {
+          ...wave8RawTda,
+          active_penalties: (wave8RawTda.active_penalties || []).map((p) => ({
+            ...p,
+            player_name: publicAlias(p.player_name),
+          })),
+          repeat_offenders: (wave8RawTda.repeat_offenders || []).map((n) => publicAlias(n)),
+          rulings: (wave8RawTda.rulings || []).map((p) => ({
+            ...p,
+            player_name: publicAlias(p.player_name),
+          })),
+        };
+    const wave8MediaAll = Array.isArray(wave8State.media_updates) ? wave8State.media_updates : [];
+    const wave8MediaUpdates = (fullNamesResolved
+      ? wave8MediaAll
+      : wave8MediaAll.filter((m) => m && m.public_visible !== false)
+    ).slice(0, 50);
+    const wave8LastLongerRaw = (wave8State.last_longer && typeof wave8State.last_longer === 'object' && !Array.isArray(wave8State.last_longer) && wave8State.last_longer.status)
+      ? wave8State.last_longer
+      : evaluateLastLongerSidePromo(wave8State.last_longer_promo || {}, loadedEntries);
+    const wave8LastLonger = fullNamesResolved
+      ? wave8LastLongerRaw
+      : {
+          ...wave8LastLongerRaw,
+          winner: wave8LastLongerRaw?.winner
+            ? { ...wave8LastLongerRaw.winner, player_name: publicAlias(wave8LastLongerRaw.winner.player_name) }
+            : null,
+          surviving_players: (wave8LastLongerRaw?.surviving_players || []).map((p) => ({
+            ...p,
+            player_name: publicAlias(p.player_name),
+          })),
+        };
+    const wave8CurrencyCode = String(wave8State.currency_fx?.source_currency || settings.currency || 'USD').toUpperCase();
+    const wave8TargetCurrencyCode = String(wave8State.currency_fx?.target_currency || wave8CurrencyCode).toUpperCase();
+    const wave8CurrencyFx = formatTournamentCurrencyAndFx(
+      Number(tournament.actual_prizepool) || Number(tournament.guaranteed_pool) || Number(tournament.buyin_amount) || 0,
+      wave8CurrencyCode,
+      wave8TargetCurrencyCode,
+      { fx_rate: Number(wave8State.currency_fx?.fx_rate) || 0 }
+    );
+    const wave8OfflineClockSnapshot = computeOfflineClockContinuity(
+      {
+        captured_at_ms: Number(wave8State.offline_clock_snapshot?.captured_at_ms) || serverNowMs,
+        server_offset_ms: Number(wave8State.offline_clock_snapshot?.server_offset_ms) || 0,
+        status: clockState?.isRunning ? 'running' : 'paused',
+        current_level: displayLevelNumber(blindStructure, currentLevel) || 1,
+        time_remaining_seconds: remainingSeconds,
+        blind_structure: blindStructure.map((b) => ({
+          duration_minutes: Number(b?.duration ?? b?.duration_minutes) || 20,
+        })),
+      },
+      serverNowMs
+    );
+    const wave8RawRedraw = (wave8State.last_redraw && typeof wave8State.last_redraw === 'object' && !Array.isArray(wave8State.last_redraw))
+      ? wave8State.last_redraw
+      : null;
+    const wave8LastRedraw = !wave8RawRedraw
+      ? null
+      : fullNamesResolved
+        ? wave8RawRedraw
+        : {
+            ...wave8RawRedraw,
+            assignments: Array.isArray(wave8RawRedraw.assignments)
+              ? wave8RawRedraw.assignments.map((a) => ({
+                  ...a,
+                  player_name: publicAlias(a.player_name),
+                }))
+              : [],
+          };
+    const wave8Telemetry = {
+      overlay_velocity: wave8OverlayVelocity,
+      preflight_readiness: wave8PreflightReadiness,
+      alternates_queue: wave8AlternatesQueue,
+      floorplan: wave8Floorplan,
+      mystery_bounty_podium: wave8MysteryPodium,
+      tda_rulings: wave8TdaRulings,
+      media_updates: wave8MediaUpdates,
+      last_longer: wave8LastLonger,
+      currency_fx: wave8CurrencyFx,
+      offline_clock_snapshot: wave8OfflineClockSnapshot,
+      last_redraw: wave8LastRedraw,
+    };
+
     return res.status(200).json({
       success: true,
       data: {
@@ -1743,6 +1939,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         wave5_telemetry: wave5Telemetry,
         wave6_telemetry: wave6Telemetry,
         wave7_telemetry: wave7Telemetry,
+        wave8_telemetry: wave8Telemetry,
         // Present only when requested via ?include=
         chips: publicChips,
         payouts: publicPayouts
@@ -3160,6 +3357,502 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         data: {
           comp_accrual: accrualRecord,
           comp_accruals_count: nextAccruals.length,
+        },
+      });
+    }
+
+    // Wave 8 staff/director-gated actions persisted atomically in tournament.settings.wave8_state
+    if (action === 'redraw_tables') {
+      const nowIso = new Date().toISOString();
+      const players = Array.isArray(req.body?.players) ? req.body.players : [];
+      const tables = Array.isArray(req.body?.tables) ? req.body.tables : [];
+      const redraw = generateCryptographicTableRedraw(players, tables, {
+        table_max: req.body?.table_max ?? settings.table_max ?? 9,
+        seed: req.body?.seed || `redraw-${tournamentId}-${Date.now()}`,
+      });
+      const redrawRecord = {
+        ...redraw,
+        published_at: nowIso,
+        published_by: staff?.id || null,
+      };
+      const patched = await applyTournamentSettingsPatch(getSupabase(), {
+        tournamentId,
+        venueId: tournament.venue_id,
+        computePatch: (fresh) => {
+          const prevW8 = (fresh.wave8_state && typeof fresh.wave8_state === 'object' && !Array.isArray(fresh.wave8_state))
+            ? fresh.wave8_state
+            : {};
+          return {
+            wave8_state: {
+              ...prevW8,
+              last_redraw: redrawRecord,
+            },
+          };
+        },
+      });
+      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Persist Table Redraw' } });
+
+      broadcastTableSync({
+        venueId: tournament.venue_id,
+        tournamentId,
+        tableNumber: null,
+        reason: 'wave8_redraw_tables',
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          last_redraw: redrawRecord,
+        },
+      });
+    }
+
+    if (action === 'mystery_bounty_reveal') {
+      const nowIso = new Date().toISOString();
+      const existingW8 = (settings.wave8_state && typeof settings.wave8_state === 'object' && !Array.isArray(settings.wave8_state))
+        ? settings.wave8_state
+        : {};
+      const envelopes = Array.isArray(req.body?.envelopes)
+        ? req.body.envelopes
+        : (Array.isArray(existingW8.mystery_bounty_envelopes) ? existingW8.mystery_bounty_envelopes : []);
+      const revealInput = req.body?.reveal && typeof req.body.reveal === 'object'
+        ? { ...req.body.reveal, revealed_at: req.body.reveal.revealed_at || nowIso }
+        : {
+            player_name: req.body?.player_name || 'Winner',
+            amount: req.body?.amount,
+            revealed_at: nowIso,
+          };
+      const podium = computeMysteryBountyPodiumState(envelopes, revealInput);
+      const patched = await applyTournamentSettingsPatch(getSupabase(), {
+        tournamentId,
+        venueId: tournament.venue_id,
+        computePatch: (fresh) => {
+          const prevW8 = (fresh.wave8_state && typeof fresh.wave8_state === 'object' && !Array.isArray(fresh.wave8_state))
+            ? fresh.wave8_state
+            : {};
+          return {
+            wave8_state: {
+              ...prevW8,
+              mystery_bounty_envelopes: envelopes,
+              last_mystery_reveal: revealInput,
+              mystery_bounty_podium: podium,
+            },
+          };
+        },
+      });
+      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Persist Mystery Bounty Reveal' } });
+
+      broadcastTableSync({
+        venueId: tournament.venue_id,
+        tournamentId,
+        tableNumber: null,
+        reason: 'wave8_mystery_bounty_reveal',
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          mystery_bounty_podium: podium,
+        },
+      });
+    }
+
+    if (action === 'record_tda_penalty') {
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const tablePlayers = Number(req.body?.table_players ?? settings.table_max) || 9;
+      let evaluated = null;
+      let nextPenalties = [];
+      const patched = await applyTournamentSettingsPatch(getSupabase(), {
+        tournamentId,
+        venueId: tournament.venue_id,
+        computePatch: (fresh) => {
+          const prevW8 = (fresh.wave8_state && typeof fresh.wave8_state === 'object' && !Array.isArray(fresh.wave8_state))
+            ? fresh.wave8_state
+            : {};
+          const prevList = Array.isArray(prevW8.tda_penalties) ? [...prevW8.tda_penalties] : [];
+          const op = String(req.body?.operation || req.body?.mode || 'append').toLowerCase();
+          const targetPenaltyId = req.body?.penalty_id ? String(req.body.penalty_id) : '';
+          if ((op === 'decrement' || op === 'serve_hand') && targetPenaltyId) {
+            const delta = Math.max(1, Math.round(Number(req.body?.hands_served ?? 1) || 1));
+            nextPenalties = prevList.map((p) => {
+              if (!p || String(p.id) !== targetPenaltyId) return p;
+              return {
+                ...p,
+                missed_hands_served: Math.max(0, Number(p.missed_hands_served ?? p.served_missed_hands ?? 0) + delta),
+                updated_at: nowIso,
+              };
+            });
+          } else {
+            const entry = {
+              id: String(req.body?.id || req.body?.penalty_id || `pen_${nowMs}_${Math.random().toString(36).slice(2, 7)}`).slice(0, 64),
+              player_id: req.body?.player_id ? String(req.body.player_id) : '',
+              entry_id: req.body?.entry_id ? String(req.body.entry_id) : '',
+              player_name: String(req.body?.player_name || 'Player').trim().slice(0, 120),
+              table_number: Number(req.body?.table_number) || 0,
+              seat_number: Number(req.body?.seat_number) || 0,
+              penalty_type: String(req.body?.penalty_type || 'warning').toLowerCase(),
+              orbits: Number(req.body?.orbits) || 0,
+              missed_hands_total: Number(req.body?.missed_hands_total) || 0,
+              missed_hands_served: Number(req.body?.missed_hands_served) || 0,
+              ruling_code: String(req.body?.ruling_code || 'TDA-71').trim().slice(0, 32),
+              reason: String(req.body?.reason || 'Floor Ruling').trim().slice(0, 300),
+              recorded_at: nowIso,
+              recorded_by: staff?.id || null,
+            };
+            nextPenalties = [...prevList.filter((p) => p && String(p.id) !== entry.id), entry].slice(-200);
+          }
+          evaluated = evaluateTdaPenaltyAndRuling(nextPenalties, { table_players: tablePlayers });
+          return {
+            wave8_state: {
+              ...prevW8,
+              tda_penalties: nextPenalties,
+            },
+          };
+        },
+      });
+      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Persist TDA Penalty Ruling' } });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          tda_rulings: evaluated,
+        },
+      });
+    }
+
+    if (action === 'publish_media_update') {
+      const nowIso = new Date().toISOString();
+      const mediaEntry = buildLiveMediaUpdateEntry(req.body?.update || req.body || {}, {
+        reporter_name: req.body?.reporter_name || staff?.display_name || staff?.name || 'Media Desk',
+        now_iso: nowIso,
+      });
+      let nextMedia = [];
+      const patched = await applyTournamentSettingsPatch(getSupabase(), {
+        tournamentId,
+        venueId: tournament.venue_id,
+        computePatch: (fresh) => {
+          const prevW8 = (fresh.wave8_state && typeof fresh.wave8_state === 'object' && !Array.isArray(fresh.wave8_state))
+            ? fresh.wave8_state
+            : {};
+          const prevMedia = Array.isArray(prevW8.media_updates) ? prevW8.media_updates : [];
+          nextMedia = [mediaEntry, ...prevMedia.filter((m) => m && String(m.id) !== String(mediaEntry.id))].slice(0, 50);
+          return {
+            wave8_state: {
+              ...prevW8,
+              media_updates: nextMedia,
+            },
+          };
+        },
+      });
+      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Publish Media Update' } });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          media_update: mediaEntry,
+          media_updates: nextMedia,
+        },
+      });
+    }
+
+    if (action === 'enroll_satellite_winner') {
+      const nowIso = new Date().toISOString();
+      const winners = Array.isArray(req.body?.winners)
+        ? req.body.winners
+        : (req.body?.winner ? [req.body.winner] : []);
+      const existingTargetEntries = Array.isArray(req.body?.existing_target_entries) ? req.body.existing_target_entries : [];
+      const bridgeResult = evaluateSatelliteSeatBridge(winners, existingTargetEntries, {
+        target_tournament_id: req.body?.target_tournament_id || '',
+        seat_value: req.body?.seat_value ?? tournament.buyin_amount ?? 1100,
+        multi_seat_policy: req.body?.multi_seat_policy || 'tournament_credit',
+      });
+      const logEntry = {
+        ...bridgeResult,
+        recorded_at: nowIso,
+        recorded_by: staff?.id || null,
+      };
+      let nextBridgeLog = [];
+      const patched = await applyTournamentSettingsPatch(getSupabase(), {
+        tournamentId,
+        venueId: tournament.venue_id,
+        computePatch: (fresh) => {
+          const prevW8 = (fresh.wave8_state && typeof fresh.wave8_state === 'object' && !Array.isArray(fresh.wave8_state))
+            ? fresh.wave8_state
+            : {};
+          const prevLog = Array.isArray(prevW8.satellite_bridge_log) ? prevW8.satellite_bridge_log : [];
+          nextBridgeLog = [logEntry, ...prevLog].slice(0, 100);
+          return {
+            wave8_state: {
+              ...prevW8,
+              satellite_bridge_log: nextBridgeLog,
+            },
+          };
+        },
+      });
+      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Persist Satellite Bridge Enrollment' } });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          satellite_bridge: logEntry,
+          satellite_bridge_log: nextBridgeLog,
+        },
+      });
+    }
+
+    if (action === 'update_last_longer') {
+      const nowIso = new Date().toISOString();
+      const promoInput = req.body?.promo && typeof req.body.promo === 'object' ? req.body.promo : (req.body || {});
+      const entriesInput = Array.isArray(req.body?.entries) ? req.body.entries : [];
+      const evaluated = evaluateLastLongerSidePromo(promoInput, entriesInput);
+      const lastLongerRecord = {
+        ...evaluated,
+        updated_at: nowIso,
+        updated_by: staff?.id || null,
+      };
+      const patched = await applyTournamentSettingsPatch(getSupabase(), {
+        tournamentId,
+        venueId: tournament.venue_id,
+        computePatch: (fresh) => {
+          const prevW8 = (fresh.wave8_state && typeof fresh.wave8_state === 'object' && !Array.isArray(fresh.wave8_state))
+            ? fresh.wave8_state
+            : {};
+          return {
+            wave8_state: {
+              ...prevW8,
+              last_longer_promo: promoInput,
+              last_longer: lastLongerRecord,
+            },
+          };
+        },
+      });
+      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Persist Last Longer State' } });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          last_longer: lastLongerRecord,
+        },
+      });
+    }
+
+    if (action === 'reconcile_outage_clock') {
+      const nowMs = Number(req.body?.now_ms) || Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const structure = parseBlindStructure(tournament.blind_structure);
+      const snapshotInput = {
+        ...(req.body?.snapshot && typeof req.body.snapshot === 'object' ? req.body.snapshot : {}),
+        captured_at_ms: Number(req.body?.snapshot?.captured_at_ms ?? req.body?.captured_at_ms) || nowMs,
+        server_offset_ms: Number(req.body?.snapshot?.server_offset_ms ?? req.body?.server_offset_ms) || 0,
+        status: req.body?.snapshot?.status ?? req.body?.status ?? (clockState?.isRunning ? 'running' : 'paused'),
+        current_level: req.body?.snapshot?.current_level ?? req.body?.current_level ?? (Number(tournament.current_level) + 1),
+        time_remaining_seconds: req.body?.snapshot?.time_remaining_seconds ?? req.body?.time_remaining_seconds ?? 0,
+        blind_structure: Array.isArray(req.body?.snapshot?.blind_structure)
+          ? req.body.snapshot.blind_structure
+          : structure.map((b) => ({ duration_minutes: Number(b?.duration ?? b?.duration_minutes) || 20 })),
+      };
+      const reconciled = computeOfflineClockContinuity(snapshotInput, nowMs);
+      const reconcileRecord = {
+        ...reconciled,
+        captured_at_ms: snapshotInput.captured_at_ms,
+        server_offset_ms: snapshotInput.server_offset_ms,
+        reconciled_at: nowIso,
+        reconciled_by: staff?.id || null,
+      };
+      let nextLog = [];
+      const patched = await applyTournamentSettingsPatch(getSupabase(), {
+        tournamentId,
+        venueId: tournament.venue_id,
+        computePatch: (fresh) => {
+          const prevW8 = (fresh.wave8_state && typeof fresh.wave8_state === 'object' && !Array.isArray(fresh.wave8_state))
+            ? fresh.wave8_state
+            : {};
+          const prevLog = Array.isArray(prevW8.outage_reconcile_log) ? prevW8.outage_reconcile_log : [];
+          nextLog = [reconcileRecord, ...prevLog].slice(0, 50);
+          return {
+            wave8_state: {
+              ...prevW8,
+              offline_clock_snapshot: reconcileRecord,
+              outage_reconcile_log: nextLog,
+            },
+          };
+        },
+      });
+      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Persist Outage Clock Reconciliation' } });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          offline_clock_snapshot: reconcileRecord,
+          outage_reconcile_log: nextLog,
+        },
+      });
+    }
+
+    if (action === 'alternates_queue_action') {
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const subAction = String(req.body?.queue_action || req.body?.operation || 'add').toLowerCase();
+      const calloutWindowSeconds = Number(req.body?.callout_window_seconds) || 300;
+      const openSeats = Math.max(0, Number(req.body?.open_seats ?? settings.wave5_open_seats ?? 0) || 0);
+      let evaluatedQueue = null;
+      const patched = await applyTournamentSettingsPatch(getSupabase(), {
+        tournamentId,
+        venueId: tournament.venue_id,
+        computePatch: (fresh) => {
+          const prevW8 = (fresh.wave8_state && typeof fresh.wave8_state === 'object' && !Array.isArray(fresh.wave8_state))
+            ? fresh.wave8_state
+            : {};
+          let list = Array.isArray(prevW8.alternates) ? [...prevW8.alternates] : [];
+          const altId = req.body?.alternate_id ? String(req.body.alternate_id) : '';
+          if (subAction === 'add') {
+            const newAlt = {
+              id: String(req.body?.id || altId || `alt_${nowMs}_${Math.random().toString(36).slice(2, 6)}`).slice(0, 64),
+              player_name: String(req.body?.player_name || 'Alternate').trim().slice(0, 120),
+              phone: String(req.body?.phone || '').trim().slice(0, 32),
+              status: 'waiting',
+              added_at: nowIso,
+            };
+            list = [...list.filter((a) => a && String(a.id) !== newAlt.id), newAlt].slice(-250);
+          } else if (subAction === 'call' && altId) {
+            list = list.map((a) => (a && String(a.id) === altId ? { ...a, status: 'called', called_at: nowIso } : a));
+          } else if (subAction === 'seat' && altId) {
+            list = list.map((a) => (a && String(a.id) === altId ? { ...a, status: 'seated', seated_at: nowIso } : a));
+          } else if (subAction === 'expire' && altId) {
+            list = list.map((a) => (a && String(a.id) === altId ? { ...a, status: 'expired_no_show', expired_at: nowIso } : a));
+          }
+          evaluatedQueue = evaluateAlternatesQueue(list, {
+            now_ms: nowMs,
+            callout_window_seconds: calloutWindowSeconds,
+            open_seats: openSeats,
+          });
+          return {
+            wave8_state: {
+              ...prevW8,
+              callout_window_seconds: calloutWindowSeconds,
+              alternates: list,
+            },
+          };
+        },
+      });
+      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Update Alternates Queue' } });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          alternates_queue: evaluatedQueue,
+        },
+      });
+    }
+
+    if (action === 'emit_webhook') {
+      const nowIso = new Date().toISOString();
+      const rawEvent = String(req.body?.event_type || req.body?.event || 'level_changed');
+      const eventType = TOURNAMENT_WEBHOOK_EVENTS.includes(rawEvent) ? rawEvent : 'level_changed';
+      const webhookPayload = buildTournamentWebhookEvent(
+        eventType,
+        { id: tournament.id, name: tournament.name, venue_id: tournament.venue_id },
+        req.body?.payload && typeof req.body.payload === 'object' ? req.body.payload : {},
+        {
+          timestamp: nowIso,
+          signing_secret: process.env.COMMANDER_WEBHOOK_SECRET || 'commander-webhook-v1',
+        }
+      );
+      const logRecord = {
+        event: webhookPayload.event,
+        timestamp: webhookPayload.timestamp,
+        signature: webhookPayload.signature,
+        headers: webhookPayload.headers,
+        body: webhookPayload.body,
+        emitted_by: staff?.id || null,
+      };
+      let nextWebhookLog = [];
+      const patched = await applyTournamentSettingsPatch(getSupabase(), {
+        tournamentId,
+        venueId: tournament.venue_id,
+        computePatch: (fresh) => {
+          const prevW8 = (fresh.wave8_state && typeof fresh.wave8_state === 'object' && !Array.isArray(fresh.wave8_state))
+            ? fresh.wave8_state
+            : {};
+          const prevLog = Array.isArray(prevW8.webhook_log) ? prevW8.webhook_log : [];
+          nextWebhookLog = [logRecord, ...prevLog].slice(0, 100);
+          return {
+            wave8_state: {
+              ...prevW8,
+              webhook_log: nextWebhookLog,
+            },
+          };
+        },
+      });
+      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Record Tournament Webhook Event' } });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          webhook_event: webhookPayload,
+          webhook_log_count: nextWebhookLog.length,
+        },
+      });
+    }
+
+    if (action === 'save_fx_currency') {
+      const nowIso = new Date().toISOString();
+      const rawFrom = String(req.body?.currency || req.body?.from_currency || settings.currency || 'USD').toUpperCase();
+      const fromCurrency = WAVE8_FX_CURRENCIES[rawFrom] ? rawFrom : 'USD';
+      const rawTo = String(req.body?.target_currency || req.body?.to_currency || fromCurrency).toUpperCase();
+      const toCurrency = WAVE8_FX_CURRENCIES[rawTo] ? rawTo : fromCurrency;
+      const sampleAmount = Number(req.body?.amount ?? tournament.buyin_amount ?? 0) || 0;
+      const fxFormatted = formatTournamentCurrencyAndFx(sampleAmount, fromCurrency, toCurrency, {
+        fx_rate: Number(req.body?.fx_rate) || 0,
+      });
+      const fxRecord = {
+        ...fxFormatted,
+        updated_at: nowIso,
+        updated_by: staff?.id || null,
+      };
+      const patched = await applyTournamentSettingsPatch(getSupabase(), {
+        tournamentId,
+        venueId: tournament.venue_id,
+        computePatch: (fresh) => {
+          const prevW8 = (fresh.wave8_state && typeof fresh.wave8_state === 'object' && !Array.isArray(fresh.wave8_state))
+            ? fresh.wave8_state
+            : {};
+          return {
+            currency: fromCurrency,
+            wave8_state: {
+              ...prevW8,
+              currency_fx: fxRecord,
+            },
+          };
+        },
+      });
+      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Save FX Currency Settings' } });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          currency_fx: fxRecord,
         },
       });
     }
