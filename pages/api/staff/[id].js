@@ -429,6 +429,32 @@ async function handlePatch(req, res, id) {
               .eq('member_type', 'employee');
             if (reactMemErr) console.warn('[staff] reactivate employee member warning:', reactMemErr.message || reactMemErr);
           }
+        } else if (updates.role !== undefined && !isDealerEligibleRole(staff.role)) {
+          // Role demoted to a non-dealer role (e.g., cashier/security): deactivate linked dealer roster row
+          const { error: demoteEmpErr } = await sb
+            .from('commander_dealers')
+            .update({ is_active: false })
+            .eq('venue_id', target.venue_id)
+            .eq('employee_id', id);
+          if (demoteEmpErr) console.warn('[staff] demote dealer by employee_id warning:', demoteEmpErr.message || demoteEmpErr);
+          const demoteUid = staff.user_id || staff.linked_user_id;
+          if (demoteUid) {
+            const { error: demoteUserErr } = await sb
+              .from('commander_dealers')
+              .update({ is_active: false })
+              .eq('venue_id', target.venue_id)
+              .eq('user_id', demoteUid);
+            if (demoteUserErr) console.warn('[staff] demote dealer by user_id warning:', demoteUserErr.message || demoteUserErr);
+          }
+          if (staffName) {
+            const { error: demoteNameErr } = await sb
+              .from('commander_dealers')
+              .update({ is_active: false })
+              .eq('venue_id', target.venue_id)
+              .is('employee_id', null)
+              .ilike('name', escapeIlikeExact(staffName));
+            if (demoteNameErr) console.warn('[staff] demote dealer by name warning:', demoteNameErr.message || demoteNameErr);
+          }
         }
       } catch (syncErr) {
         console.warn('[staff] dealer/member sync warning (non-critical):', syncErr?.message || syncErr);

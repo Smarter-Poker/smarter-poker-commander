@@ -295,3 +295,120 @@ describe('5. UI & wiring contracts across all 3 tablet surfaces and Dealers page
     expect(dealersPage).toContain('Sync To Dealer Roster');
   });
 });
+
+describe('6. Forensic hardening regressions (schema safety, readiness warn, telemetry, Spanish)', () => {
+  it('dealerRosterSync never inserts non-existent phone/email columns and links employee_id + linked_user_id', async () => {
+    const inserted = [];
+    const updated = [];
+    const sb = {
+      from() {
+        const c = {
+          select() { return c; },
+          eq() { return c; },
+          limit() {
+            return Promise.resolve({
+              data: [{ id: 'dlr-old', employee_id: null, user_id: null, name: 'Old Dealer', is_active: false }],
+              error: null,
+            });
+          },
+          insert(p) {
+            inserted.push(p);
+            return { select() { return { maybeSingle: () => Promise.resolve({ data: { id: 'dlr-new' }, error: null }) }; } };
+          },
+          update(p) {
+            updated.push(p);
+            const u = { eq() { return u; }, then(res) { return Promise.resolve({ error: null }).then(res); } };
+            return u;
+          },
+        };
+        return c;
+      },
+    };
+
+    const created = await ensureStaffDealerRosterEntry(sb, {
+      id: 'st-new',
+      venue_id: 42,
+      linked_user_id: 'uid-linked',
+      display_name: 'Fresh Dealer',
+      role: 'dealer',
+      is_active: true,
+      phone: '555-1234',
+      email: 'fresh@example.com',
+    });
+    expect(created).toEqual({ synced: true, action: 'created', dealer_id: 'dlr-new' });
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0].employee_id).toBe('st-new');
+    expect(inserted[0].user_id).toBe('uid-linked');
+    expect(inserted[0].skill_level).toBe(3);
+    expect(inserted[0].certified_games).toEqual(['nlh']);
+    expect('phone' in inserted[0]).toBe(false);
+    expect('email' in inserted[0]).toBe(false);
+
+    // Reactivate existing inactive dealer and backfill employee_id
+    const reactivated = await ensureStaffDealerRosterEntry(sb, {
+      id: 'st-old',
+      venue_id: 42,
+      user_id: 'uid-old',
+      display_name: 'Old Dealer',
+      role: 'dualrate',
+      is_active: true,
+    });
+    expect(reactivated).toEqual({ synced: true, action: 'updated', dealer_id: 'dlr-old' });
+    expect(updated[0]).toMatchObject({ is_active: true, employee_id: 'st-old', user_id: 'uid-old' });
+  });
+
+  it('computeOverallStatus returns warn when tablets.camera_denied > 0 and tc_config propagates unavailable', async () => {
+    const { computeOverallStatus, evaluateTabletFleet } = await import('../../pages/api/floor/readiness-check.js');
+    expect(computeOverallStatus({
+      dbLatencyMs: 25,
+      webpushConfigured: true,
+      staffHasPush: true,
+      roomOpen: true,
+      tablets: { total_paired: 2, online: 2, offline: 0, low_battery: 0, camera_denied: 1 },
+    })).toBe('warn');
+
+    const now = Date.now();
+    const fleet = evaluateTabletFleet({
+      venueId: 42,
+      displayRows: [],
+      settingsRow: {
+        desk_customization: {
+          tc_config: {
+            paired_devices: [
+              {
+                device_id: `tablet-42-t3-v1-${now}-abcd1234`,
+                pairing_id: 'abcd1234',
+                table_number: 3,
+                last_heartbeat: new Date(now - 5000).toISOString(),
+                camera_permission: 'unavailable',
+              },
+            ],
+          },
+        },
+      },
+      now,
+    });
+    expect(fleet.camera_denied).toBe(1);
+    expect(fleet.details[0].camera_permission).toBe('unavailable');
+    expect(fleet.details[0].camera_denied).toBe(true);
+  });
+
+  it('tabletTelemetry detects unavailable camera and skips unknown in headers so it never clobbers real states', async () => {
+    const { collectTabletTelemetry, buildTelemetryHeaders } = await import('../../src/lib/commander/tabletTelemetry.js');
+    const tel = await collectTabletTelemetry({ navigatorObj: { onLine: true, mediaDevices: null } });
+    expect(tel.camera_permission).toBe('unavailable');
+    expect(buildTelemetryHeaders({ camera_permission: 'unknown' })).not.toHaveProperty('x-tablet-camera-permission');
+    expect(buildTelemetryHeaders({ camera_permission: 'unavailable' })['x-tablet-camera-permission']).toBe('unavailable');
+  });
+
+  it('staff-es.json has accurate Spanish translations for dealer camera, torch, down number, and sync banner', () => {
+    const dict = JSON.parse(readRepo('src/lib/commander/i18n/staff-es.json'));
+    expect(dict['Torch']).toBe('Linterna');
+    expect(dict['Light On']).toBe('Linterna Encendida');
+    expect(dict['Down #{{1}}']).toBe('Turno #{{1}}');
+    expect(dict['Wrong Table? Undo Push']).toBe('¿Mesa Incorrecta? Deshacer Cambio');
+    expect(dict['Synced 1 Dealer To Active Roster']).toBe('Se Sincronizó 1 Crupier A La Lista Activa');
+    expect(dict['Synced {{1}} Dealers To Active Roster']).toBe('Se Sincronizaron {{1}} Crupieres A La Lista Activa');
+    expect(dict['Push String Warning']).toBe('Aviso De Rotación');
+  });
+});

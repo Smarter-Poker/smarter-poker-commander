@@ -15,16 +15,22 @@ export function isDealerRosterRole(role) {
 
 /**
  * Pure matching check: returns the matching dealer row for a staff row if one exists.
+ * Matches by employee_id, dealer id, user_id / linked_user_id, or normalized exact name.
  */
 export function matchStaffToDealerRow(staffRow, dealerRows = []) {
   if (!staffRow || !Array.isArray(dealerRows) || dealerRows.length === 0) return null;
   const staffId = staffRow.id ? String(staffRow.id) : null;
-  const userId = staffRow.user_id ? String(staffRow.user_id) : null;
+  const userIds = new Set(
+    [staffRow.user_id, staffRow.linked_user_id]
+      .filter(Boolean)
+      .map((v) => String(v))
+  );
   const displayName = String(staffRow.display_name || staffRow.name || '').trim().toLowerCase();
 
   return (
+    (staffId ? dealerRows.find((d) => d.employee_id && String(d.employee_id) === staffId) : null) ||
     (staffId ? dealerRows.find((d) => String(d.id) === staffId) : null) ||
-    (userId ? dealerRows.find((d) => d.user_id && String(d.user_id) === userId) : null) ||
+    (userIds.size > 0 ? dealerRows.find((d) => d.user_id && userIds.has(String(d.user_id))) : null) ||
     (displayName
       ? dealerRows.find((d) => String(d.name || '').trim().toLowerCase() === displayName)
       : null) ||
@@ -48,7 +54,7 @@ export function findUnsyncedDealerStaff(staffRows = [], dealerRows = []) {
         display_name: s.display_name || s.name || 'Dealer',
         role: s.role,
         qr_code: s.qr_code || null,
-        user_id: s.user_id || null,
+        user_id: s.user_id || s.linked_user_id || null,
       });
     }
   }
@@ -73,12 +79,14 @@ export async function ensureStaffDealerRosterEntry(supabase, staffRow) {
     return { synced: false, action: 'missing_name' };
   }
 
+  const resolvedUserId = staffRow.user_id || staffRow.linked_user_id || null;
+
   try {
     const { data: existingRows, error: listErr } = await supabase
       .from('commander_dealers')
-      .select('id, user_id, name, is_active')
+      .select('id, employee_id, user_id, name, is_active')
       .eq('venue_id', venueId)
-      .limit(300);
+      .limit(500);
     if (listErr) {
       console.warn('[dealerRosterSync] lookup warning:', listErr.message || listErr);
       return { synced: false, action: 'error', error: listErr.message || String(listErr) };
@@ -90,7 +98,8 @@ export async function ensureStaffDealerRosterEntry(supabase, staffRow) {
     if (matched) {
       const needsUpdate =
         Boolean(matched.is_active !== false) !== desiredActive ||
-        (staffRow.user_id && !matched.user_id) ||
+        (staffRow.id && !matched.employee_id) ||
+        (resolvedUserId && !matched.user_id) ||
         (displayName && String(matched.name || '').trim() !== displayName);
       if (!needsUpdate) {
         return { synced: true, action: 'unchanged', dealer_id: matched.id };
@@ -98,7 +107,8 @@ export async function ensureStaffDealerRosterEntry(supabase, staffRow) {
       const patch = {
         is_active: desiredActive,
         name: displayName,
-        ...(staffRow.user_id && !matched.user_id ? { user_id: staffRow.user_id } : {}),
+        ...(staffRow.id && !matched.employee_id ? { employee_id: staffRow.id } : {}),
+        ...(resolvedUserId && !matched.user_id ? { user_id: resolvedUserId } : {}),
       };
       const { error: updErr } = await supabase
         .from('commander_dealers')
@@ -116,14 +126,16 @@ export async function ensureStaffDealerRosterEntry(supabase, staffRow) {
       return { synced: false, action: 'inactive_skip' };
     }
 
+    // Only insert real commander_dealers schema columns (no phone/email — PGRST204)
     const insertPayload = {
       venue_id: venueId,
       name: displayName,
       is_active: true,
       current_status: 'available',
-      ...(staffRow.user_id ? { user_id: staffRow.user_id } : {}),
-      ...(staffRow.phone ? { phone: staffRow.phone } : {}),
-      ...(staffRow.email ? { email: staffRow.email } : {}),
+      skill_level: 3,
+      certified_games: ['nlh'],
+      ...(staffRow.id ? { employee_id: staffRow.id } : {}),
+      ...(resolvedUserId ? { user_id: resolvedUserId } : {}),
     };
     const { data: inserted, error: insErr } = await supabase
       .from('commander_dealers')
