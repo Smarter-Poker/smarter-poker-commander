@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
-import { Clock } from 'lucide-react';
+import { TabletActionIcon } from './TabletActionIcon';
 import { SatinButton, SatinDialog } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { membershipPlanStatus } from '../../../lib/commander/memberDefaults';
@@ -58,7 +58,11 @@ export function CallClock({ players, tableNumber }) {
   }
 
   return <>
-    <SatinButton data-tablet-action="call-clock" variant="primary" size="md" style={{ minHeight: 44 }} onClick={() => setOpen(true)}><Clock size={20} aria-hidden="true" /><span>Call Clock</span></SatinButton>
+    <SatinButton data-tablet-action="call-clock" variant="primary" size="md" style={{ minHeight: 44 }} onClick={() => setOpen(true)}>
+      <TabletActionIcon action="call-clock" state={decision ? clock.phase : open ? 'active' : 'idle'}
+        seconds={clock.remaining} duration={decision ? clock.totalSeconds : duration} />
+      <span>Call Clock</span>
+    </SatinButton>
     {open && createPortal(
       <SatinDialog id="tablet-decision" label="Call Clock" onDismiss={decision ? undefined : close}
         className={decision ? 'tt-counting tt-premium-clock' : 'tt-premium-clock'} sheetClassName="tt-decision" onClickCapture={tabletControlFeedback}>
@@ -141,18 +145,21 @@ export function StackButton({ tournamentId, tableNumber, players, fetchFn, onSav
   const seated = players.filter(p => p.entry_id && p.seat_number && (!p.tournament_id || p.tournament_id === tournamentId));
   if (!tournamentId || !seated.length) return null;
   return <>
-    <SatinButton data-tablet-action="update-stacks" variant="secondary" size="md" style={{ minHeight: 44 }} onClick={() => setOpen(true)}>Update Stacks</SatinButton>
+    <SatinButton data-tablet-action="update-stacks" variant="secondary" size="md" style={{ minHeight: 44 }} onClick={() => setOpen(true)}>
+      <TabletActionIcon action="update-stacks" state={open ? 'active' : 'idle'} /> Update Stacks
+    </SatinButton>
     {open && createPortal(<ChipCount open onClose={() => setOpen(false)} tournamentId={tournamentId}
       tableNumber={tableNumber} players={seated} averageStack={stats?.average_stack}
       totalChipsInPlay={stats?.total_chips_in_play} fetchFn={fetchFn} onSaved={onSaved} />, document.body)}
   </>;
 }
 
-export function TournamentClockButton({ tournamentId }) {
+export function TournamentClockButton({ tournamentId, paused, running, seconds }) {
   const [viewing, setViewing] = useState(null);
   if (!UUID_RE.test(tournamentId)) return null;
   return <>
     <SatinButton data-tablet-action="tournament-clock" size="md" variant="secondary" style={{ minHeight: 44 }} onClick={() => setViewing(tournamentId)}>
+      <TabletActionIcon action="tournament-clock" state={paused ? 'paused' : running ? 'running' : viewing === tournamentId ? 'active' : 'idle'} seconds={seconds} />
       Tournament Clock
     </SatinButton>
     {viewing === tournamentId && createPortal(
@@ -360,7 +367,7 @@ export function DealerTournamentStatusBanner({ tournamentId, tableNumber, fetchF
   );
 }
 
-export function TabletDealerActions({ tournamentId, tableNumber, players, ...rest }) {
+export function TabletDealerActions({ tournamentId, tableNumber, players, clock, levelRemaining, ...rest }) {
   return <>
     {UUID_RE.test(String(tournamentId || '')) && (
       <DealerTournamentStatusBanner
@@ -371,7 +378,7 @@ export function TabletDealerActions({ tournamentId, tableNumber, players, ...res
     )}
     <CallClock players={players} tableNumber={tableNumber} />
     {tournamentId && <>
-      <TournamentClockButton tournamentId={tournamentId} />
+      <TournamentClockButton tournamentId={tournamentId} paused={clock?.isPaused} running={clock?.isRunning} seconds={levelRemaining} />
       <StackButton tournamentId={tournamentId} tableNumber={tableNumber} players={players} {...rest} />
     </>}
   </>;

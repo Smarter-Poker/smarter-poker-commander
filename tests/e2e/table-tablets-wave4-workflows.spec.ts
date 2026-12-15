@@ -1484,7 +1484,33 @@ for (const { mode, theme } of referenceThemeCases) {
     expect(await occupancy.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await expect(fullscreen.getByRole('img', { name: 'Smarter.Poker', exact: true })).toBeVisible();
     await expect(fullscreen.locator('[data-tablet-theme-art]').first()).toHaveCSS('background-image', /tablet-reference-atlas/);
-    await expect(fullscreen.locator('[data-seat="1"]')).toHaveCSS('background-image', /tablet-reference-atlas/);
+    // Seat and key rims must be continuous at the actual hardware size.
+    // A cropped frame may look intact at one size and lose its edge at another.
+    const artErrors = await fullscreen.evaluate(root => {
+      const failures: string[] = [];
+      const dealer = root.querySelector('.ca-seat--dealer .ca-seat__card')!;
+      const card = dealer.getBoundingClientRect();
+      const face = getComputedStyle(dealer).backgroundImage;
+      if (!/dealer-(cobalt|arctic|club|arena)/.test(face)) failures.push('Missing dealer contour');
+      for (const seat of root.querySelectorAll('[data-seat]')) {
+        const number = seat.getAttribute('data-seat');
+        const r = seat.getBoundingClientRect();
+        if (Math.min(r.right, card.right) > Math.max(r.left, card.left)
+          && Math.min(r.bottom, card.bottom) > Math.max(r.top, card.top)) failures.push('Dealer covers ' + number);
+        for (const layer of ['::before', '::after']) {
+          const paint = getComputedStyle(seat, layer);
+          if (!paint.backgroundImage.includes('gradient') || paint.pointerEvents !== 'none') failures.push('Broken rim ' + number);
+        }
+      }
+      for (const key of root.querySelectorAll<HTMLElement>('.tt-tray button[data-tablet-action]')) {
+        const icon = key.querySelector<SVGSVGElement>('svg.tt-action-icon');
+        if (!icon || icon.dataset.icon !== key.dataset.tabletAction || icon.getBoundingClientRect().width < 32
+          || !getComputedStyle(key, '::before').backgroundImage.includes('gradient')
+          || key.scrollHeight > key.clientHeight + 1) failures.push('Broken action key ' + key.dataset.tabletAction);
+      }
+      return failures;
+    });
+    expect(artErrors).toEqual([]);
     const lockedScreenshot = testInfo.outputPath(`${mode}-${theme || 'cobalt-edge'}-locked-reference.png`);
     await page.screenshot({ path: lockedScreenshot, animations: 'disabled' });
     await testInfo.attach('locked-reference', { path: lockedScreenshot, contentType: 'image/png' });
