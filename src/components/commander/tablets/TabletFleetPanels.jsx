@@ -745,6 +745,7 @@ function extractGlobalTimeBankBonus(settings) {
 export function FullscreenTableChrome({
   theme,
   venueName,
+  headerGameName,
   fullscreenTable,
   lockedTable,
   isTournamentTable,
@@ -1046,8 +1047,8 @@ export function FullscreenTableChrome({
   return (
     <div data-dark-surface="true" onClickCapture={tabletControlFeedback} className="tt-fullscreen tt-premium" data-tablet-theme={tabletTheme(theme)} style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#1a1f22', display: 'flex', flexDirection: 'column', animation: 'fullscreenIn 0.2s ease-out', overscrollBehavior: 'none', touchAction: 'manipulation', overflow: 'hidden', height: '100vh', width: '100vw' }}>
       <header className="tt-header">
-        <div className="tt-header-identity"><strong>Table {String(n).padStart(2, '0')}</strong><span className="tt-header-venue">{venueName}</span></div>
-        <span className="tt-header-game">{isTournamentTable(fullscreenTable) ? ((fullscreenTable._tournamentData || fullscreenTable.tournament)?.name || tabletTournamentTitle(fullscreenTable._tournamentData || fullscreenTable.tournament)) : fullscreenTable.stakes || 'Cash Game'}<small>{isTournamentTable(fullscreenTable) ? 'Tournament' : 'Cash Game'}</small></span>
+        <div className="tt-header-identity"><strong>Table {String(n).padStart(2, '0')}</strong>{tabletTheme(theme) !== 'arctic-steel' && <span className="tt-header-venue">{venueName}</span>}</div>
+        <span className="tt-header-game">{tabletTheme(theme) === 'arctic-steel' && <span className="tt-header-venue">{venueName}</span>}{isTournamentTable(fullscreenTable) ? ((fullscreenTable._tournamentData || fullscreenTable.tournament)?.name || tabletTournamentTitle(fullscreenTable._tournamentData || fullscreenTable.tournament)) : fullscreenTable.stakes || 'Cash Game'}<small>{[headerGameName, isTournamentTable(fullscreenTable) ? 'Tournament' : 'Cash Game'].filter(Boolean).join(' · ')}</small></span>
         <div className="tt-header-status"><span className="tt-occupancy">{fullscreenSeats.length} / {fullscreenTable.max_seats || 9} Seated</span><TabletFeedbackControls /></div>
       </header>
       {isNextToBreak && (
@@ -1155,9 +1156,9 @@ export function FullscreenTableChrome({
       )}
 
       {lockedTable && (
-        <div style={{ position: 'absolute', top: 12, right: 12, zIndex: 10 }}>
+        <div className="tt-kiosk-unlock" style={{ position: 'absolute', top: 12, right: 12, zIndex: 10 }}>
           <SatinButton
-            variant="ghost"
+            variant="secondary"
             size="md"
             onClick={() => { haptic(); setShowPinModal(true); setPinValue(''); setPinError(''); }}
             title="Unlock - Requires Manager PIN"

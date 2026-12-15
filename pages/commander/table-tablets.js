@@ -3300,6 +3300,10 @@ const headers = { 'Content-Type': 'application/json' };
                     roomStyle={background.current && background.current !== 'black-diamond' ? tabletRoomStyle(background.current) : undefined}
                     theme={background.theme}
                     venueName={venueName}
+                    headerGameName={(() => {
+                        const type = fullscreenTable._tournamentData?.game_type || fullscreenTable.tournament?.game_type || getTableGame(fullscreenTable)?.game_type || fullscreenTable.game_type;
+                        return typeof type === 'string' && type.trim() ? getFullGameName(type) : '';
+                    })()}
                     fullscreenTable={fullscreenTable}
                     lockedTable={lockedTable}
                     isTournamentTable={isTournamentTable}
