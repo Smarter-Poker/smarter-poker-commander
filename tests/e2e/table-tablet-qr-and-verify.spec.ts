@@ -911,6 +911,27 @@ test('Each pending seat keeps its own avatar and Verify control on a short table
       };
       return seat.contains(center(avatar)) && verify.contains(center(verify));
     })), route).toBe(true);
+    if (route === 'dealer/4') {
+      const boxes = await seats.evaluateAll(els => els.map(seat => {
+        const verify = seat.querySelector('button[aria-label^="Verify "]')!;
+        const r = seat.getBoundingClientRect();
+        const v = verify.getBoundingClientRect();
+        return { seat: seat.getAttribute('data-seat'), left: r.left, right: r.right, top: r.top, bottom: r.bottom,
+          verify: { left: v.left, top: v.top, right: v.right, bottom: v.bottom, width: v.width, height: v.height } };
+      }));
+      for (const box of boxes) {
+        expect(box.verify.width, 'Verify touch width ' + box.seat).toBeGreaterThanOrEqual(44);
+        expect(box.verify.height, 'Verify touch height ' + box.seat).toBeGreaterThanOrEqual(44);
+        expect(box.verify.top, 'Verify clears top ' + box.seat).toBeGreaterThanOrEqual(0);
+        expect(box.verify.bottom, 'Verify clears bottom ' + box.seat).toBeLessThanOrEqual(480);
+        for (const other of boxes) {
+          if (box.seat === other.seat) continue;
+          expect(Math.min(box.right, other.right) - Math.max(box.left, other.left) > 1 &&
+            Math.min(box.bottom, other.bottom) - Math.max(box.top, other.top) > 1,
+            'Dealer seats overlap: ' + box.seat + ' and ' + other.seat).toBe(false);
+        }
+      }
+    }
   }
 });
 
@@ -961,7 +982,7 @@ test('Full-screen and paired tables can switch clocks and save a break stack aga
     if (route === 'table-tablets') await page.getByText(/Table 4/i).first().click();
     await page.getByRole('button', {name: 'Tournament Clock', exact: true}).click();
     const clock = page.locator('iframe[title="Tournament Clock"]');
-    await expect(clock).toHaveAttribute('src', '/commander/tournaments/' + TOURNAMENT_ID + '/clock-display?view=dealer');
+    await expect(clock).toHaveAttribute('src', '/commander/tournaments/' + TOURNAMENT_ID + '/clock-display?view=dealer&muted=1');
     await expect(clock.contentFrame().locator('body')).toContainText(/Evening Deepstack/i, { timeout: 15000 });
     const back = page.getByRole('button', {name: 'Back To Table'});
     const button = await back.boundingBox();

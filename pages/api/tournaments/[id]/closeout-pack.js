@@ -26,11 +26,17 @@ import {
   collectedPrizePool,
   collectedBountyPool,
   effectivePrizePool,
+  bountyPortionPerEntry,
 } from './payout';
+import { hasBounties } from '../../../../src/lib/commander/tournamentBounty';
 import { entryTotalInvested } from '../../../../src/lib/commander/taxEvents';
 import {
   simulateTournamentRun,
   buildAccountingGlJournalCsv,
+  computePostEventStructureAutoTune,
+  reconcilePhysicalBountyTokens,
+  computeMultiDayEscrowLedger,
+  buildTaxComplianceFormsSummary,
 } from '../../../../src/lib/commander/tournamentAnalytics';
 
 let _supabase = null;
@@ -316,6 +322,138 @@ export default async function handler(req, res) {
       }))
       .sort((a, b) => b.chip_count - a.chip_count);
 
+    // Wave 4.9: Post-Event Structure Debrief & Auto-Tune Recommendations
+    const ftPlayersWithBb = finalTableMediaPacket.players.filter((p) => Number(p.big_blinds) > 0);
+    const finalTableAvgBb = ftPlayersWithBb.length > 0
+      ? Math.round((ftPlayersWithBb.reduce((s, p) => s + Number(p.big_blinds), 0) / ftPlayersWithBb.length) * 10) / 10
+      : 25;
+    const structureDebrief = computePostEventStructureAutoTune({
+      plannedMinutes: projectedMinutes > 0 ? projectedMinutes : 360,
+      actualMinutes: actualMinutes !== null ? actualMinutes : (projectedMinutes > 0 ? projectedMinutes : 360),
+      finalTableAvgBb,
+      targetFtAvgBb: Number(tournament.settings?.ft_target_avg_bb) || 25,
+      blindStructure,
+    });
+
+    // Wave 4.8: Physical Bounty Token / Lammer Custody Reconciliation
+    const bountyUnit = money(bountyPortionPerEntry(tournament));
+    const isBountyEvent = Boolean(hasBounties(tournament) && bountyUnit > 0);
+    const rebuyCarriesBounty = isBountyEvent && Math.min(bountyUnit, rebuyAmount) > 0;
+    const issuedBountyTokens = isBountyEvent ? totalEntries + (rebuyCarriesBounty ? totalRebuys : 0) : 0;
+    const totalBountiesCollected = liveEntries.reduce((s, e) => s + Math.max(0, Number(e.bounties_collected) || 0), 0);
+    const activeSurvivingHolders = isBountyEvent
+      ? liveEntries.filter((e) => !['eliminated', 'cashed'].includes(String(e.status || '').toLowerCase())).length
+      : 0;
+    const explicitCageRedeemed = tournament.settings?.bounty_tokens_redeemed_at_cage;
+    const redeemedAtCage = explicitCageRedeemed !== undefined && explicitCageRedeemed !== null
+      ? Math.max(0, Number(explicitCageRedeemed) || 0)
+      : (isBountyEvent ? totalBountiesCollected : 0);
+    const heldByPlayers = Math.max(0, Number(tournament.settings?.bounty_tokens_player_held ?? 0) || 0);
+    const bountyTokenAudit = reconcilePhysicalBountyTokens({
+      totalPaidBountyEntries: issuedBountyTokens,
+      redeemedTokensAtCage: redeemedAtCage,
+      activeSurvivingPlayers: activeSurvivingHolders,
+      unredeemedPlayerHeldTokens: heldByPlayers,
+      bountyPerToken: bountyUnit,
+    });
+
+    // Wave 4.5: Multi-Day Prize Pool Escrow Sub-Ledger
+    const paidStatuses = new Set(['paid', 'settled', 'complete', 'completed']);
+    const totalPhysicallyPaid = money(
+      liveEntries
+        .filter((e) => e?.paid_at || paidStatuses.has(String(e?.payout_status || '').toLowerCase()))
+        .reduce((s, e) => s + (Number(e.payout_amount) || 0), 0)
+    );
+    let escrowFlights = [
+      {
+        id: tournament.id,
+        flight_label: tournament.flight_label || tournament.name || 'Flight',
+        entries: totalEntries,
+        buyin_amount: buyinAmount,
+        buyin_fee: buyinFee,
+        prize_pool_collected: collectedPool,
+        payouts_paid: Number(tournament.current_day) >= 2 ? 0 : totalPhysicallyPaid,
+      },
+    ];
+    if (tournament.schedule_group_id || tournament.parent_tournament_id || tournament.is_multi_day) {
+      try {
+        let sibQuery = sb
+          .from('commander_tournaments')
+          .select('id, name, flight_label, current_entries, buyin_amount, buyin_fee, current_day, settings, status')
+          .eq('venue_id', tournament.venue_id)
+          .neq('status', 'cancelled');
+        if (tournament.schedule_group_id) {
+          sibQuery = sibQuery.eq('schedule_group_id', tournament.schedule_group_id);
+        } else {
+          const rootId = tournament.parent_tournament_id || tournament.id;
+          sibQuery = sibQuery.or(`id.eq.${rootId},parent_tournament_id.eq.${rootId}`);
+        }
+        const { data: sibRows, error: sibErr } = await sibQuery.limit(50);
+        if (sibErr) {
+          console.warn('[closeout-pack] sibling flights escrow lookup warning:', sibErr.message || sibErr);
+        } else if (Array.isArray(sibRows) && sibRows.length > 0) {
+          escrowFlights = sibRows.map((f) => {
+            if (String(f.id) === String(tournament.id)) {
+              return {
+                id: tournament.id,
+                flight_label: tournament.flight_label || tournament.name || 'Flight',
+                entries: totalEntries,
+                buyin_amount: buyinAmount,
+                buyin_fee: buyinFee,
+                prize_pool_collected: collectedPool,
+                payouts_paid: Number(tournament.current_day) >= 2 ? 0 : totalPhysicallyPaid,
+              };
+            }
+            return {
+              id: f.id,
+              flight_label: f.flight_label || f.name || 'Flight',
+              entries: Math.max(0, Number(f.current_entries) || 0),
+              buyin_amount: Math.max(0, Number(f.buyin_amount) || 0),
+              buyin_fee: Math.max(0, Number(f.buyin_fee) || 0),
+              payouts_paid: Math.max(0, Number(f.settings?.day1_payouts_paid) || 0),
+            };
+          });
+        }
+      } catch (escrowErr) {
+        console.warn('[closeout-pack] sibling flights escrow lookup skipped:', escrowErr?.message || escrowErr);
+      }
+    }
+    const multiDayEscrow = computeMultiDayEscrowLedger({
+      flights: escrowFlights,
+      day2PayoutsPaid: Number(tournament.current_day) >= 2 ? totalPhysicallyPaid : 0,
+      seriesGuarantee: guarantee,
+    });
+
+    // Wave 4.6: IRS W-2G / Foreign 1042-S / Form 5754 Multi-Recipient Tax Forms Register
+    const domesticCountries = new Set(['', 'US', 'USA', 'UNITED STATES']);
+    const taxFormsRegister = liveEntries
+      .filter((e) => Number(e.payout_amount) > 0)
+      .sort((a, b) => (Number(a.finish_position) || 9999) - (Number(b.finish_position) || 9999))
+      .map((e) => {
+        const grossPayout = money(e.payout_amount);
+        const buyinCost = money(entryTotalInvested(tournament, e));
+        const profileCountry = String(e?.profiles?.country || '').trim().toUpperCase();
+        const isForeign = e?.metadata?.is_foreign_player !== undefined
+          ? Boolean(e.metadata.is_foreign_player)
+          : !domesticCountries.has(profileCountry);
+        const summary = e?.metadata?.tax_forms_summary || buildTaxComplianceFormsSummary({
+          playerName: nameOf(e),
+          tinProvided: e?.metadata?.tin_provided !== false,
+          isForeignPlayer: isForeign,
+          foreignTreatyExempt: Boolean(e?.metadata?.foreign_treaty_exempt),
+          grossPayout,
+          buyinCost,
+          splitRecipients: Array.isArray(e?.metadata?.tax_split_recipients) ? e.metadata.tax_split_recipients : [],
+        });
+        return {
+          entry_id: e.id,
+          player_id: e.player_id || null,
+          player_name: nameOf(e),
+          finish_position: Number(e.finish_position) || null,
+          ...summary,
+        };
+      });
+
     return res.status(200).json({
       success: true,
       data: {
@@ -324,6 +462,10 @@ export default async function handler(req, res) {
         accounting_gl: accountingGl,
         final_table_media_packet: finalTableMediaPacket,
         vault_bag_manifest: vaultBagManifest,
+        structure_debrief: structureDebrief,
+        bounty_token_audit: bountyTokenAudit,
+        multi_day_escrow: multiDayEscrow,
+        tax_forms_register: taxFormsRegister,
         financial_summary: {
           total_entries: totalEntries,
           rebuys: totalRebuys,

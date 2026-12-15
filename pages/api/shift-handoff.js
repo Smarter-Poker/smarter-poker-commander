@@ -135,6 +135,8 @@ export function normalizeHandoff(row) {
       pending_floor_calls_snapshot: [],
       tv_fleet_snapshot: null,
       card_time_adjustments_snapshot: null,
+      paused_tournaments_snapshot: [],
+      upcoming_freerolls: [],
     };
   }
   if (raw && typeof raw === 'object') {
@@ -147,6 +149,8 @@ export function normalizeHandoff(row) {
       pending_floor_calls_snapshot: Array.isArray(raw.pending_floor_calls) ? raw.pending_floor_calls : [],
       tv_fleet_snapshot: raw.tv_fleet && typeof raw.tv_fleet === 'object' ? raw.tv_fleet : null,
       card_time_adjustments_snapshot: raw.card_time_adjustments && typeof raw.card_time_adjustments === 'object' ? raw.card_time_adjustments : null,
+      paused_tournaments_snapshot: Array.isArray(raw.paused_tournaments) ? raw.paused_tournaments : [],
+      upcoming_freerolls: Array.isArray(raw.upcoming_freerolls) ? raw.upcoming_freerolls : [],
     };
   }
   return {
@@ -158,7 +162,148 @@ export function normalizeHandoff(row) {
     pending_floor_calls_snapshot: [],
     tv_fleet_snapshot: null,
     card_time_adjustments_snapshot: null,
+    paused_tournaments_snapshot: [],
+    upcoming_freerolls: [],
   };
+}
+
+/**
+ * Fail-safe readiness snapshot of freerolls scheduled within [-2h, +12h] or currently 'running'
+ * so incoming floor supervisors immediately see roster readiness, RSVPs, audit flags, and disputes.
+ */
+export async function fetchUpcomingFreerollsHandoffSnapshot(supabase, venueId, nowMs = Date.now()) {
+  if (!supabase || typeof supabase.from !== 'function' || !venueId) return [];
+  const baseNowMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const minWindowMs = baseNowMs - 2 * 3600 * 1000;
+  const maxWindowMs = baseNowMs + 12 * 3600 * 1000;
+
+  try {
+    const safeRows = async (buildQuery) => {
+      try {
+        const q = buildQuery();
+        if (!q || typeof q.then !== 'function') return [];
+        const res = await q.then((r) => r, () => ({ data: [], error: null }));
+        if (res?.error || !Array.isArray(res?.data)) return [];
+        return res.data;
+      } catch {
+        return [];
+      }
+    };
+
+    const rawFreerolls = await safeRows(() => {
+      let q = supabase
+        .from('commander_freerolls')
+        .select('id, venue_id, name, scheduled_date, status, prize_pool, progressive_pool_accrued');
+      if (typeof q?.eq === 'function') q = q.eq('venue_id', venueId);
+      if (typeof q?.limit === 'function') q = q.limit(100);
+      return q;
+    });
+
+    const matching = rawFreerolls
+      .filter((fr) => {
+        if (!fr || !fr.id) return false;
+        if (fr.venue_id !== undefined && String(fr.venue_id) !== String(venueId)) return false;
+        const status = String(fr.status || '').toLowerCase();
+        if (status === 'cancelled' || status === 'completed') return false;
+        if (status === 'running') return true;
+        if (!fr.scheduled_date) return false;
+        const schedMs = Date.parse(String(fr.scheduled_date));
+        return Number.isFinite(schedMs) && schedMs >= minWindowMs && schedMs <= maxWindowMs;
+      })
+      .sort((a, b) => {
+        const aRun = String(a.status || '').toLowerCase() === 'running' ? 0 : 1;
+        const bRun = String(b.status || '').toLowerCase() === 'running' ? 0 : 1;
+        if (aRun !== bRun) return aRun - bRun;
+        const ta = a.scheduled_date ? Date.parse(String(a.scheduled_date)) : Number.MAX_SAFE_INTEGER;
+        const tb = b.scheduled_date ? Date.parse(String(b.scheduled_date)) : Number.MAX_SAFE_INTEGER;
+        return ta - tb;
+      });
+
+    if (matching.length === 0) return [];
+    const frIds = matching.map((fr) => fr.id);
+
+    const [qualRows, disputeRows] = await Promise.all([
+      safeRows(() => {
+        let q = supabase
+          .from('commander_freeroll_qualifications')
+          .select('freeroll_id, is_qualified, is_alternate, rsvp_status, audit_flag, integrity_score, integrity_flags');
+        if (typeof q?.in === 'function') q = q.in('freeroll_id', frIds);
+        if (typeof q?.limit === 'function') q = q.limit(1000);
+        return q;
+      }),
+      safeRows(() => {
+        let q = supabase
+          .from('commander_freeroll_hour_disputes')
+          .select('freeroll_id, venue_id, status');
+        if (typeof q?.eq === 'function') q = q.eq('venue_id', venueId).eq('status', 'pending');
+        if (typeof q?.in === 'function') q = q.in('freeroll_id', frIds);
+        if (typeof q?.limit === 'function') q = q.limit(1000);
+        return q;
+      }),
+    ]);
+
+    const frIdSet = new Set(frIds.map((id) => String(id)));
+    const qualsByFr = new Map();
+    for (const q of qualRows) {
+      if (!q || !frIdSet.has(String(q.freeroll_id))) continue;
+      const key = String(q.freeroll_id);
+      const arr = qualsByFr.get(key) || [];
+      arr.push(q);
+      qualsByFr.set(key, arr);
+    }
+
+    const disputesByFr = new Map();
+    for (const d of disputeRows) {
+      if (!d || !frIdSet.has(String(d.freeroll_id))) continue;
+      if (d.venue_id !== undefined && String(d.venue_id) !== String(venueId)) continue;
+      if (d.status !== undefined && String(d.status).toLowerCase() !== 'pending') continue;
+      const key = String(d.freeroll_id);
+      disputesByFr.set(key, (disputesByFr.get(key) || 0) + 1);
+    }
+
+    return matching.map((fr) => {
+      const key = String(fr.id);
+      const rows = qualsByFr.get(key) || [];
+      let qualifiedCount = 0;
+      let confirmedRsvpCount = 0;
+      let alternateCount = 0;
+      let flaggedAuditCount = 0;
+
+      for (const r of rows) {
+        if (r.is_alternate) {
+          alternateCount += 1;
+        } else if (r.is_qualified) {
+          qualifiedCount += 1;
+          if (r.rsvp_status === 'confirmed') confirmedRsvpCount += 1;
+        }
+        const hasFlag =
+          Boolean(r.audit_flag) ||
+          (Array.isArray(r.integrity_flags) && r.integrity_flags.length > 0) ||
+          (r.integrity_score !== undefined && r.integrity_score !== null && Number(r.integrity_score) < 80);
+        if (hasFlag) flaggedAuditCount += 1;
+      }
+
+      const prizePool = roundMoney(
+        Math.max(0, (Number(fr.prize_pool) || 0) + (Number(fr.progressive_pool_accrued) || 0))
+      );
+
+      return {
+        id: fr.id,
+        name: fr.name || 'Club Free Roll',
+        scheduled_date: fr.scheduled_date || null,
+        status: fr.status || 'qualifying',
+        prize_pool: prizePool,
+        qualified_count: qualifiedCount,
+        confirmed_rsvp_count: confirmedRsvpCount,
+        alternate_count: alternateCount,
+        flagged_audit_count: flaggedAuditCount,
+        pending_disputes_count: disputesByFr.get(key) || 0,
+      };
+    });
+  } catch (err) {
+    console.warn('[shift-handoff] upcoming freerolls snapshot warning:', err?.message || err);
+    return [];
+  }
 }
 
 async function fetchLiveFloorSnapshot(supabase, venueId, { timeZone, rolloverHour }) {
@@ -253,12 +398,58 @@ async function fetchLiveFloorSnapshot(supabase, venueId, { timeZone, rolloverHou
     console.warn('[shift-handoff] tv fleet summary warning:', dispCatchErr?.message || dispCatchErr);
   }
 
-  const cardTimeAdjustments = await readBusinessDayCardTimeSummary(
-    supabase,
-    venueId,
-    range,
-    settings.data || null,
-  );
+  const [cardTimeAdjustments, upcomingFreerolls] = await Promise.all([
+    readBusinessDayCardTimeSummary(
+      supabase,
+      venueId,
+      range,
+      settings.data || null,
+    ),
+    fetchUpcomingFreerollsHandoffSnapshot(supabase, venueId, Date.now()),
+  ]);
+
+  // Active paused tournaments summary (non-fatal if tournament read is unavailable)
+  let pausedTournaments = [];
+  try {
+    const { data: tourneyRows, error: tourneyErr } = await supabase
+      .from('commander_tournaments')
+      .select('id, name, status, current_level, settings')
+      .eq('venue_id', venueId)
+      .in('status', ['paused', 'running', 'final_table'])
+      .limit(50);
+    if (tourneyErr) {
+      console.warn('[shift-handoff] paused tournaments read warning:', tourneyErr.message || tourneyErr);
+    } else if (Array.isArray(tourneyRows)) {
+      const nowMs = Date.now();
+      pausedTournaments = tourneyRows
+        .filter((t) => {
+          const cs = t?.settings?.clock_state && typeof t.settings.clock_state === 'object' ? t.settings.clock_state : {};
+          return t?.status === 'paused' || (cs.isRunning === false && Boolean(cs.pausedAt || cs.pause_started_at || cs.final_hands?.active));
+        })
+        .map((t) => {
+          const cs = t?.settings?.clock_state && typeof t.settings.clock_state === 'object' ? t.settings.clock_state : {};
+          const pausedIso = cs.pause_started_at || cs.pausedAt || null;
+          const pausedMs = pausedIso ? Date.parse(pausedIso) : NaN;
+          const pausedMinutes = Number.isFinite(pausedMs) ? Math.max(0, Math.floor((nowMs - pausedMs) / 60000)) : 0;
+          const handForHand = Boolean(cs.hand_for_hand || t.status === 'hand_for_hand' || cs.pre_break_status === 'hand_for_hand');
+          const finalHands = cs.final_hands && cs.final_hands.active ? cs.final_hands : null;
+          return {
+            id: t.id,
+            name: t.name || 'Tournament',
+            status: t.status || 'paused',
+            on_break: Boolean(cs.on_break),
+            hand_for_hand: handForHand,
+            final_hands: finalHands,
+            pause_reason: cs.pause_reason || (cs.on_break ? 'On Break' : null),
+            paused_at: pausedIso,
+            paused_minutes: pausedMinutes,
+            estimated_resume_at: cs.estimated_resume_at || null,
+          };
+        });
+    }
+  } catch (tCatchErr) {
+    console.warn('[shift-handoff] paused tournaments summary warning:', tCatchErr?.message || tCatchErr);
+  }
 
   return {
     tables_count: tables.length,
@@ -269,6 +460,8 @@ async function fetchLiveFloorSnapshot(supabase, venueId, { timeZone, rolloverHou
     cage_summary: cageSummary,
     card_time_adjustments: cardTimeAdjustments,
     tv_fleet: tvFleet,
+    paused_tournaments: pausedTournaments,
+    upcoming_freerolls: upcomingFreerolls,
     active_promotions: activePromos.map((p) => ({
       id: p.id,
       name: p.name,
@@ -408,8 +601,10 @@ async function createHandoff(req, res, staff) {
       active_promotions: live.active_promotions,
       open_incidents: live.open_incidents,
       pending_floor_calls: live.pending_floor_calls,
+      upcoming_freerolls: live.upcoming_freerolls || [],
       ...(live.card_time_adjustments ? { card_time_adjustments: live.card_time_adjustments } : {}),
       ...(live.tv_fleet ? { tv_fleet: live.tv_fleet } : {}),
+      ...(Array.isArray(live.paused_tournaments) ? { paused_tournaments: live.paused_tournaments } : {}),
     };
 
     let incomingStaffRow = null;

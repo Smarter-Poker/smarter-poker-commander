@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import {
-  X, Plus, Trash2, Check, Sliders, Trophy, Layers, DollarSign, Shield, Calculator, Sparkles, AlertTriangle, Upload, Loader2,
+  X, Plus, Trash2, Check, Sliders, Trophy, Layers, DollarSign, Shield, Calculator, Sparkles, AlertTriangle, Upload, Loader2, BookmarkPlus,
 } from 'lucide-react';
 import { SatinButton } from './shared/Satin';
 import { commanderFetch } from '../../lib/commander/commanderFetch';
@@ -61,8 +61,13 @@ export default function FreerollEditorModal({
   submitting,
   onSave,
   onClose,
+  onSaveClubPreset = null,
+  clubPresets = [],
+  onApplyClubPreset = null,
 }) {
   const [section, setSection] = useState('overview');
+  const [savingPreset, setSavingPreset] = useState(false);
+  const [presetFeedback, setPresetFeedback] = useState('');
   const settings = useMemo(() => normalizeFreerollSettings(form.settings), [form.settings]);
   const [sisterVenuesInput, setSisterVenuesInput] = useState(() =>
     Array.isArray(settings.sister_venues?.venue_ids) ? settings.sister_venues.venue_ids.join(', ') : ''
@@ -324,6 +329,72 @@ export default function FreerollEditorModal({
     reader.readAsDataURL(file);
   };
 
+  const handleSaveAsClubPreset = async () => {
+    if (savingPreset) return;
+    const presetName = (form.name || '').trim() || 'Custom Club Free Roll Preset';
+    setSavingPreset(true);
+    setPresetFeedback('');
+    try {
+      if (typeof onSaveClubPreset === 'function') {
+        const ok = await onSaveClubPreset({ ...form, name: presetName });
+        if (ok !== false) {
+          setPresetFeedback(`Saved "${presetName}" As Club Preset`);
+        }
+        return;
+      }
+      const cleanSettings = normalizeFreerollSettings({ ...(form.settings || {}), linked_tournament_id: null });
+      const res = await commanderFetch('/api/commander/freerolls/club-templates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: presetName,
+          template_name: presetName,
+          badge: 'CLUB PRESET',
+          tagline: form.description || 'Saved Club Free Roll Preset',
+          description: form.description || '',
+          qualification_type: form.qualification_type || 'cash_hours',
+          qualification_period: form.qualification_period || 'weekly',
+          qualification_threshold: Number(form.qualification_threshold) || 0,
+          prize_pool: Number(form.prize_pool) || 0,
+          max_qualifiers: form.max_qualifiers ? parseInt(form.max_qualifiers, 10) : null,
+          settings: cleanSettings,
+          defaults: {
+            name: presetName,
+            description: form.description || '',
+            qualification_type: form.qualification_type || 'cash_hours',
+            qualification_threshold: Number(form.qualification_threshold) || 0,
+            qualification_period: form.qualification_period || 'weekly',
+            qualification_game_types: Array.isArray(form.qualification_game_types)
+              ? form.qualification_game_types
+              : ['nlhe'],
+            qualification_min_stakes: form.qualification_min_stakes || '',
+            qualification_rules_text: form.qualification_rules_text || '',
+            prize_pool: Number(form.prize_pool) || 0,
+            prize_description: form.prize_description || '',
+            max_qualifiers: form.max_qualifiers ? parseInt(form.max_qualifiers, 10) : null,
+            is_public: Boolean(form.is_public),
+            status: 'qualifying',
+            settings: cleanSettings,
+          },
+        }),
+      });
+      const json = await readJson(res);
+      if (!apiFailed(res, json)) {
+        setPresetFeedback(`Saved "${presetName}" As Club Preset`);
+      } else {
+        setPresetFeedback(
+          (typeof json?.error === 'string' && json.error) ||
+            json?.error?.message ||
+            'Could Not Save Club Preset'
+        );
+      }
+    } catch {
+      setPresetFeedback('Network Error Saving Club Preset');
+    } finally {
+      setSavingPreset(false);
+    }
+  };
+
   const selectedQualMeta =
     FREEROLL_QUALIFICATION_TYPES.find((t) => t.value === form.qualification_type) || FREEROLL_QUALIFICATION_TYPES[0];
   const usesPoints = ['tournament_points', 'hybrid'].includes(form.qualification_type);
@@ -349,6 +420,29 @@ export default function FreerollEditorModal({
           <X className="w-4 h-4" />
         </button>
       </div>
+
+      {/* Saved Club Presets Quick Picker */}
+      {Array.isArray(clubPresets) && clubPresets.length > 0 && typeof onApplyClubPreset === 'function' && (
+        <div
+          data-testid="editor-club-presets-picker"
+          className="p-2.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] flex flex-wrap items-center gap-2"
+        >
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#9FB3C8]">
+            Load Club Preset:
+          </span>
+          {clubPresets.slice(0, 6).map((tpl) => (
+            <SatinButton
+              key={tpl.id || tpl.name}
+              variant="secondary"
+              size="sm"
+              onClick={() => onApplyClubPreset(tpl)}
+              className="px-2.5 py-1 rounded-lg text-xs font-semibold"
+            >
+              {tpl.name || tpl.template_name || 'Club Preset'}
+            </SatinButton>
+          ))}
+        </div>
+      )}
 
       {/* Section Tabs */}
       <div className="flex flex-wrap gap-1.5 border-b border-[#1E3A5F] pb-3" role="tablist" aria-label="Freeroll Configuration Sections">
@@ -640,6 +734,65 @@ export default function FreerollEditorModal({
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          {/* CASH-HOUR MATH & ANTI-STALLING CONTROLS */}
+          <div
+            data-testid="anti-stalling-controls"
+            className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-3"
+          >
+            <div>
+              <h3 className="text-xs font-bold text-white uppercase tracking-wide">
+                Cash-Hour Math & Anti-Stalling Controls
+              </h3>
+              <p className="text-[11px] text-[#9FB3C8]">
+                Enforce Fair Active-Play Credit With Meal-Break Grace Limits, Excess Pause Deductions, And Table Tablet Cross-Checks.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+              <div>
+                <label className="block text-[11px] text-[#9FB3C8] mb-1">
+                  Meal Break Grace (Minutes)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max="180"
+                  aria-label="Meal Break Grace Minutes"
+                  value={settings.anti_stalling?.meal_break_grace_minutes ?? 30}
+                  onChange={(e) =>
+                    updateSettings({
+                      anti_stalling: {
+                        meal_break_grace_minutes: Math.max(0, Number(e.target.value) || 0),
+                      },
+                    })
+                  }
+                  className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs"
+                />
+              </div>
+              <label className="flex items-center gap-2 text-xs text-[#F2F7FF] cursor-pointer pt-2">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.anti_stalling?.deduct_excess_pause)}
+                  onChange={(e) =>
+                    updateSettings({ anti_stalling: { deduct_excess_pause: e.target.checked } })
+                  }
+                />
+                Deduct Excess Pause Time
+              </label>
+              <label className="flex items-center gap-2 text-xs text-[#F2F7FF] cursor-pointer pt-2">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.anti_stalling?.ghost_clock_tablet_crosscheck)}
+                  onChange={(e) =>
+                    updateSettings({
+                      anti_stalling: { ghost_clock_tablet_crosscheck: e.target.checked },
+                    })
+                  }
+                />
+                Ghost-Clock Tablet Cross-Check
+              </label>
             </div>
           </div>
 
@@ -1034,6 +1187,151 @@ export default function FreerollEditorModal({
                   placeholder="Bonus Chips"
                   className="w-full px-2 py-1 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs"
                 />
+              )}
+            </div>
+          </div>
+
+          {/* Phase 5: Bring-A-Friend Referral & Ironman Streak Bonus Chips */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div
+              data-testid="referral-bonus-config"
+              className="p-3.5 rounded-xl bg-[#0D192E] border border-[#445E77] space-y-2.5"
+            >
+              <label className="flex items-center gap-2 text-xs font-bold text-[#FFFFFF] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.referral_bonus?.enabled)}
+                  onChange={(e) =>
+                    updateSettings({ referral_bonus: { enabled: e.target.checked } })
+                  }
+                />
+                Bring-A-Friend Referral Bonus Chips
+              </label>
+              <p className="text-[11px] text-[#BDD0E2]">
+                Award Extra Starting Chips When A Referred Friend Logs Qualifying Cash Hours.
+              </p>
+              {settings.referral_bonus?.enabled && (
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[11px] text-[#BDD0E2] mb-1">Min Referee Hrs</label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="0.5"
+                      aria-label="Min Referee Hours"
+                      value={settings.referral_bonus?.min_referee_hours ?? 4}
+                      onChange={(e) =>
+                        updateSettings({
+                          referral_bonus: { min_referee_hours: Math.max(0, Number(e.target.value) || 0) },
+                        })
+                      }
+                      className="w-full px-2 py-1 bg-[#132240] border border-[#445E77] rounded text-[#FFFFFF] text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-[#BDD0E2] mb-1">Chips / Referral</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="500"
+                      aria-label="Bonus Chips Per Referral"
+                      value={settings.referral_bonus?.bonus_chips_per_referral ?? 2500}
+                      onChange={(e) =>
+                        updateSettings({
+                          referral_bonus: { bonus_chips_per_referral: Math.max(0, Number(e.target.value) || 0) },
+                        })
+                      }
+                      className="w-full px-2 py-1 bg-[#132240] border border-[#445E77] rounded text-[#FFFFFF] text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-[#BDD0E2] mb-1">Max Bonus Cap</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="500"
+                      aria-label="Max Referral Bonus Chips"
+                      value={settings.referral_bonus?.max_bonus_chips ?? 10000}
+                      onChange={(e) =>
+                        updateSettings({
+                          referral_bonus: { max_bonus_chips: Math.max(0, Number(e.target.value) || 0) },
+                        })
+                      }
+                      className="w-full px-2 py-1 bg-[#132240] border border-[#445E77] rounded text-[#FFFFFF] text-xs"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div
+              data-testid="ironman-streak-config"
+              className="p-3.5 rounded-xl bg-[#0D192E] border border-[#445E77] space-y-2.5"
+            >
+              <label className="flex items-center gap-2 text-xs font-bold text-[#FFFFFF] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.ironman_streak?.enabled)}
+                  onChange={(e) =>
+                    updateSettings({ ironman_streak: { enabled: e.target.checked } })
+                  }
+                />
+                Ironman Consecutive-Week Streak Bonus
+              </label>
+              <p className="text-[11px] text-[#BDD0E2]">
+                Reward Consecutive-Week Qualifiers With Stackable Ironman Loyalty Bonus Chips.
+              </p>
+              {settings.ironman_streak?.enabled && (
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[11px] text-[#BDD0E2] mb-1">Min Weeks</label>
+                    <input
+                      type="number"
+                      min="2"
+                      max="52"
+                      aria-label="Min Consecutive Weeks"
+                      value={settings.ironman_streak?.min_consecutive_weeks ?? 3}
+                      onChange={(e) =>
+                        updateSettings({
+                          ironman_streak: { min_consecutive_weeks: Math.max(2, Number(e.target.value) || 3) },
+                        })
+                      }
+                      className="w-full px-2 py-1 bg-[#132240] border border-[#445E77] rounded text-[#FFFFFF] text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-[#BDD0E2] mb-1">Chips / Streak</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="500"
+                      aria-label="Bonus Chips Per Streak"
+                      value={settings.ironman_streak?.bonus_chips_per_streak ?? 1500}
+                      onChange={(e) =>
+                        updateSettings({
+                          ironman_streak: { bonus_chips_per_streak: Math.max(0, Number(e.target.value) || 0) },
+                        })
+                      }
+                      className="w-full px-2 py-1 bg-[#132240] border border-[#445E77] rounded text-[#FFFFFF] text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-[#BDD0E2] mb-1">Max Bonus Cap</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="500"
+                      aria-label="Max Streak Bonus Chips"
+                      value={settings.ironman_streak?.max_bonus_chips ?? 6000}
+                      onChange={(e) =>
+                        updateSettings({
+                          ironman_streak: { max_bonus_chips: Math.max(0, Number(e.target.value) || 0) },
+                        })
+                      }
+                      className="w-full px-2 py-1 bg-[#132240] border border-[#445E77] rounded text-[#FFFFFF] text-xs"
+                    />
+                  </div>
+                </div>
               )}
             </div>
           </div>
@@ -1605,6 +1903,126 @@ export default function FreerollEditorModal({
             </div>
           </div>
 
+          {/* Podium Hardware & Auto-Seating Controls */}
+          <div
+            data-testid="podium-hardware-controls"
+            className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-2.5"
+          >
+            <div>
+              <h3 className="text-xs font-bold text-white uppercase tracking-wide">
+                Podium Hardware & Express Auto-Seating Controls
+              </h3>
+              <p className="text-[11px] text-[#9FB3C8]">
+                Assign Balanced Table Seats Automatically On Card Scan And Queue Silent Star CloudPRNT Thermal Vouchers.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+              <label className="flex items-center gap-2 text-xs text-[#F2F7FF] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.podium?.auto_seat_on_checkin)}
+                  onChange={(e) =>
+                    updateSettings({ podium: { auto_seat_on_checkin: e.target.checked } })
+                  }
+                />
+                Auto-Seat Qualifier On Check-In
+              </label>
+              <label className="flex items-center gap-2 text-xs text-[#F2F7FF] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.podium?.silent_cloudprnt)}
+                  onChange={(e) =>
+                    updateSettings({ podium: { silent_cloudprnt: e.target.checked } })
+                  }
+                />
+                Silent Star CloudPRNT Slip
+              </label>
+              <div>
+                <label className="block text-[11px] text-[#9FB3C8] mb-1">
+                  Podium Max Seats Per Table
+                </label>
+                <input
+                  type="number"
+                  min="6"
+                  max="10"
+                  aria-label="Podium Max Seats Per Table"
+                  value={settings.podium?.max_seats_per_table ?? 9}
+                  onChange={(e) =>
+                    updateSettings({
+                      podium: {
+                        max_seats_per_table: Math.max(6, Math.min(10, Number(e.target.value) || 9)),
+                      },
+                    })
+                  }
+                  className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Phase 5: Alternate Call-Up Countdown Controls */}
+          <div
+            data-testid="alternate-callup-config"
+            className="p-3.5 rounded-xl bg-[#0D192E] border border-[#445E77] space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold text-[#FFFFFF] uppercase tracking-wide">
+                  Alternate Call-Up Countdown
+                </h3>
+                <p className="text-[11px] text-[#BDD0E2]">
+                  Page Next Alternate With Live Claim Timer And Automatic SMS Or Push Seat Alerts.
+                </p>
+              </div>
+              <label className="flex items-center gap-2 text-xs font-semibold text-[#F2F7FF] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.alternate_callup?.enabled)}
+                  onChange={(e) =>
+                    updateSettings({ alternate_callup: { enabled: e.target.checked } })
+                  }
+                />
+                Enable Call-Up Countdown
+              </label>
+            </div>
+            {settings.alternate_callup?.enabled && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                <div>
+                  <label className="block text-[11px] text-[#BDD0E2] mb-1">
+                    Claim Countdown (Minutes)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="30"
+                    aria-label="Alternate Claim Countdown Minutes"
+                    value={settings.alternate_callup?.claim_countdown_minutes ?? 5}
+                    onChange={(e) =>
+                      updateSettings({
+                        alternate_callup: {
+                          claim_countdown_minutes: Math.max(1, Math.min(30, Number(e.target.value) || 5)),
+                        },
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 bg-[#132240] border border-[#445E77] rounded text-[#FFFFFF] text-xs"
+                  />
+                </div>
+                <label className="flex items-center gap-2 text-xs text-[#F2F7FF] cursor-pointer pt-3">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.alternate_callup?.auto_page_sms_push)}
+                    onChange={(e) =>
+                      updateSettings({
+                        alternate_callup: { auto_page_sms_push: e.target.checked },
+                      })
+                    }
+                  />
+                  Auto-Page Alternate Via SMS &amp; Push
+                </label>
+              </div>
+            )}
+          </div>
+
           <div>
             <label className="block text-xs font-semibold text-[#A9BDD1] mb-1">Official House & Qualification Rules</label>
             <textarea
@@ -2061,7 +2479,10 @@ export default function FreerollEditorModal({
           </div>
 
           {/* Distribution, Recurring & RSVP */}
-          <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-3">
+          <div
+            data-testid="recurring-series-controls"
+            className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-3"
+          >
             <h3 className="text-xs font-bold text-white uppercase tracking-wide">Distribution, Recurring & RSVP</h3>
             <div className="flex flex-wrap gap-4">
               <label className="flex items-center gap-2 text-xs font-semibold text-[#F2F7FF] cursor-pointer">
@@ -2075,10 +2496,21 @@ export default function FreerollEditorModal({
               <label className="flex items-center gap-2 text-xs font-semibold text-[#F2F7FF] cursor-pointer">
                 <input
                   type="checkbox"
+                  data-testid="recurring-auto-rollover-checkbox"
                   checked={Boolean(settings.recurring.auto_rollover)}
                   onChange={(e) => updateSettings({ recurring: { auto_rollover: e.target.checked } })}
                 />
                 Recurring Auto-Rollover Series
+              </label>
+              <label className="flex items-center gap-2 text-xs font-semibold text-[#F2F7FF] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.recurring?.carry_progressive_pool)}
+                  onChange={(e) =>
+                    updateSettings({ recurring: { carry_progressive_pool: e.target.checked } })
+                  }
+                />
+                Carry Progressive Pool On Rollover
               </label>
               <label className="flex items-center gap-2 text-xs font-semibold text-[#F2F7FF] cursor-pointer">
                 <input
@@ -2142,6 +2574,285 @@ export default function FreerollEditorModal({
             </div>
           </div>
 
+          {/* Multi-Channel Messaging & Room TV Wallboard Controls */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div
+              data-testid="messaging-controls"
+              className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-2.5"
+            >
+              <div>
+                <h3 className="text-xs font-bold text-white uppercase tracking-wide">
+                  Multi-Channel Messaging Controls
+                </h3>
+                <p className="text-[11px] text-[#9FB3C8]">
+                  Configure SMS, Email, And Dual 1-Tap Confirm Or Decline RSVP Links For Outreach Blasts.
+                </p>
+              </div>
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-xs text-[#F2F7FF] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.messaging?.sms_enabled)}
+                    onChange={(e) => updateSettings({ messaging: { sms_enabled: e.target.checked } })}
+                  />
+                  SMS Alerts Enabled
+                </label>
+                <label className="flex items-center gap-2 text-xs text-[#F2F7FF] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.messaging?.email_enabled)}
+                    onChange={(e) => updateSettings({ messaging: { email_enabled: e.target.checked } })}
+                  />
+                  Email Alerts Enabled
+                </label>
+                <label className="flex items-center gap-2 text-xs text-[#F2F7FF] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.messaging?.dual_rsvp_links)}
+                    onChange={(e) => updateSettings({ messaging: { dual_rsvp_links: e.target.checked } })}
+                  />
+                  Dual 1-Tap Confirm & Decline RSVP Links
+                </label>
+              </div>
+            </div>
+
+            <div
+              data-testid="tv-wallboard-controls"
+              className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-2.5"
+            >
+              <div>
+                <h3 className="text-xs font-bold text-white uppercase tracking-wide">
+                  Room TV Wallboard Controls
+                </h3>
+                <p className="text-[11px] text-[#9FB3C8]">
+                  Configure 40-Foot Auto-Pagination Cadence, Rows Per Screen, And OLED Pixel-Shift Burn-In Guard.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-3">
+                <label className="flex items-center gap-2 text-xs text-[#F2F7FF] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.tv_display?.auto_paginate)}
+                    onChange={(e) => updateSettings({ tv_display: { auto_paginate: e.target.checked } })}
+                  />
+                  40-Foot Auto-Paginate
+                </label>
+                <label className="flex items-center gap-2 text-xs text-[#F2F7FF] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.tv_display?.pixel_shift_burn_in_guard)}
+                    onChange={(e) =>
+                      updateSettings({ tv_display: { pixel_shift_burn_in_guard: e.target.checked } })
+                    }
+                  />
+                  OLED Burn-In Guard
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] text-[#9FB3C8] mb-1">Seconds Per Page</label>
+                  <input
+                    type="number"
+                    min="5"
+                    max="120"
+                    aria-label="TV Seconds Per Page"
+                    value={settings.tv_display?.page_seconds ?? 15}
+                    onChange={(e) =>
+                      updateSettings({
+                        tv_display: {
+                          page_seconds: Math.max(5, Math.min(120, Number(e.target.value) || 15)),
+                        },
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[#9FB3C8] mb-1">Rows Per Page</label>
+                  <input
+                    type="number"
+                    min="4"
+                    max="25"
+                    aria-label="TV Rows Per Page"
+                    value={settings.tv_display?.rows_per_page ?? 12}
+                    onChange={(e) =>
+                      updateSettings({
+                        tv_display: {
+                          rows_per_page: Math.max(4, Math.min(25, Number(e.target.value) || 12)),
+                        },
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs"
+                  />
+                </div>
+              </div>
+              <div className="pt-2 border-t border-[#445E77]/60 space-y-2">
+                <div className="flex flex-wrap gap-3">
+                  <label className="flex items-center gap-2 text-xs text-[#F2F7FF] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings.tv_display?.bilingual_enabled)}
+                      onChange={(e) =>
+                        updateSettings({ tv_display: { bilingual_enabled: e.target.checked } })
+                      }
+                    />
+                    TV Bilingual EN / ES Toggle
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-[#F2F7FF] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings.tv_display?.cutoff_alerts_enabled)}
+                      onChange={(e) =>
+                        updateSettings({ tv_display: { cutoff_alerts_enabled: e.target.checked } })
+                      }
+                    />
+                    Cutoff Countdown Alerts
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-[#F2F7FF] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings.tv_display?.cutoff_chime_enabled)}
+                      onChange={(e) =>
+                        updateSettings({ tv_display: { cutoff_chime_enabled: e.target.checked } })
+                      }
+                    />
+                    Cutoff Audio Chime
+                  </label>
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[#BDD0E2] mb-1">Default TV Language</label>
+                  <select
+                    aria-label="Default TV Language"
+                    value={settings.tv_display?.default_language || 'en'}
+                    onChange={(e) =>
+                      updateSettings({ tv_display: { default_language: e.target.value } })
+                    }
+                    className="w-full px-2.5 py-1.5 bg-[#132240] border border-[#445E77] rounded text-[#FFFFFF] text-xs"
+                  >
+                    <option value="en">English (EN)</option>
+                    <option value="es">Espanol (ES)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Phase 5: Feeder / Step-Up Ladder & Embed Widget Theme */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div
+              data-testid="feeder-ladder-config"
+              className="p-3.5 rounded-xl bg-[#0D192E] border border-[#445E77] space-y-2.5"
+            >
+              <label className="flex items-center gap-2 text-xs font-bold text-[#FFFFFF] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.feeder_ladder?.enabled)}
+                  onChange={(e) =>
+                    updateSettings({ feeder_ladder: { enabled: e.target.checked } })
+                  }
+                />
+                Feeder / Step-Up Ladder
+              </label>
+              <p className="text-[11px] text-[#BDD0E2]">
+                Auto-Advance Top Finishers Into A Championship Free Roll With Optional Step-Up Chips.
+              </p>
+              {settings.feeder_ladder?.enabled && (
+                <div className="space-y-2">
+                  <div>
+                    <label className="block text-[11px] text-[#BDD0E2] mb-1">Target Free Roll ID</label>
+                    <input
+                      type="text"
+                      aria-label="Feeder Target Free Roll ID"
+                      value={settings.feeder_ladder?.target_freeroll_id || ''}
+                      onChange={(e) =>
+                        updateSettings({
+                          feeder_ladder: { target_freeroll_id: e.target.value.trim() || null },
+                        })
+                      }
+                      placeholder="Championship Free Roll UUID"
+                      className="w-full px-2.5 py-1.5 bg-[#132240] border border-[#445E77] rounded text-[#FFFFFF] text-xs placeholder-[#BDD0E2]"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] text-[#BDD0E2] mb-1">Top N Advance</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="100"
+                        aria-label="Top N Advance"
+                        value={settings.feeder_ladder?.top_n_advance ?? 9}
+                        onChange={(e) =>
+                          updateSettings({
+                            feeder_ladder: { top_n_advance: Math.max(1, Number(e.target.value) || 9) },
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 bg-[#132240] border border-[#445E77] rounded text-[#FFFFFF] text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[#BDD0E2] mb-1">Advance Bonus Chips</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="500"
+                        aria-label="Advance Bonus Chips"
+                        value={settings.feeder_ladder?.advance_bonus_chips ?? 0}
+                        onChange={(e) =>
+                          updateSettings({
+                            feeder_ladder: { advance_bonus_chips: Math.max(0, Number(e.target.value) || 0) },
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 bg-[#132240] border border-[#445E77] rounded text-[#FFFFFF] text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div
+              data-testid="embed-theme-config"
+              className="p-3.5 rounded-xl bg-[#0D192E] border border-[#445E77] space-y-2.5"
+            >
+              <div>
+                <h3 className="text-xs font-bold text-[#FFFFFF] uppercase tracking-wide">
+                  Embed Widget Theme &amp; Sponsor Analytics
+                </h3>
+                <p className="text-[11px] text-[#BDD0E2]">
+                  Set Default Theme For Public Standings Embeds And Enable Sponsor Impression Tracking.
+                </p>
+              </div>
+              <div>
+                <label className="block text-[11px] text-[#BDD0E2] mb-1">Default Embed Theme</label>
+                <select
+                  aria-label="Default Embed Theme"
+                  value={settings.embed_theme?.default_theme || 'cobalt'}
+                  onChange={(e) =>
+                    updateSettings({ embed_theme: { default_theme: e.target.value } })
+                  }
+                  className="w-full px-2.5 py-1.5 bg-[#132240] border border-[#445E77] rounded text-[#FFFFFF] text-xs"
+                >
+                  <option value="cobalt">Cobalt Navy (Default)</option>
+                  <option value="dark">Dark Slate</option>
+                  <option value="light">Light Mode</option>
+                </select>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-[#F2F7FF] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.embed_theme?.allow_sponsor_tracking)}
+                  onChange={(e) =>
+                    updateSettings({
+                      embed_theme: { allow_sponsor_tracking: e.target.checked },
+                    })
+                  }
+                />
+                Allow Sponsor Impression &amp; Click Tracking
+              </label>
+            </div>
+          </div>
+
           {/* Scheduled Automation Toggles */}
           <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-2.5" data-testid="scheduled-automation-config">
             <div>
@@ -2173,10 +2884,31 @@ export default function FreerollEditorModal({
 
       {/* Save / Cancel Footer */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#1E3A5F]">
-        <span className="text-xs text-[#9FB3C8]">
-          {form.template_id ? `Based On Template: ${form.template_id}` : 'Custom Configuration'}
-        </span>
-        <div className="flex items-center gap-2">
+        <div className="space-y-0.5">
+          <span className="text-xs text-[#9FB3C8] block">
+            {form.template_id ? `Based On Template: ${form.template_id}` : 'Custom Configuration'}
+          </span>
+          {presetFeedback && (
+            <span data-testid="club-preset-status" className="text-[11px] font-semibold text-[#F2F7FF] block">
+              {presetFeedback}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <SatinButton
+            variant="secondary"
+            disabled={savingPreset || submitting}
+            onClick={handleSaveAsClubPreset}
+            data-testid="save-club-preset-btn"
+            className="px-3.5 py-2 text-xs font-semibold rounded-lg flex items-center gap-1.5"
+          >
+            {savingPreset ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <BookmarkPlus className="w-3.5 h-3.5" />
+            )}
+            {savingPreset ? 'Saving Preset...' : 'Save As Club Preset'}
+          </SatinButton>
           <SatinButton variant="secondary" onClick={onClose} className="px-4 py-2 text-xs font-semibold rounded-lg">
             Cancel
           </SatinButton>

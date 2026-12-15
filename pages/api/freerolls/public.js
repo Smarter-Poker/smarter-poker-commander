@@ -42,6 +42,10 @@ const PUBLIC_FREEROLL_COLUMNS = [
   'status',
   'is_public',
   'settings',
+  'sponsor_impressions',
+  'sponsor_clicks',
+  'alternate_call_state',
+  'winner_recap_payload',
 ].join(',');
 
 const PUBLIC_QUAL_COLUMNS = [
@@ -164,6 +168,38 @@ export default async function handler(req, res) {
     const nowMs = Date.now();
     const recentWindowMs = 15 * 60 * 1000;
 
+    // Fetch live rebuy/add-on totals from linked tournament entries when configured (fail-safe).
+    const linkedTournamentIds = Array.from(
+      new Set(
+        list
+          .map((fr) => normalizeFreerollSettings(fr.settings)?.linked_tournament_id)
+          .filter((tid) => typeof tid === 'string' && UUID_RE.test(tid))
+      )
+    );
+    const liveRebuyAddonByTournament = new Map();
+    if (linkedTournamentIds.length > 0) {
+      try {
+        const { data: entryRows, error: entryErr } = await supabase
+          .from('commander_tournament_entries')
+          .select('tournament_id, total_invested, rebuy_count, addon_taken')
+          .in('tournament_id', linkedTournamentIds)
+          .limit(1000);
+        if (entryErr) {
+          console.warn('[freerolls/public] linked tournament entries lookup failed:', entryErr.message);
+        } else {
+          for (const row of entryRows || []) {
+            const invested = Math.max(0, Number(row.total_invested) || 0);
+            if (invested > 0 && row.tournament_id) {
+              const prev = liveRebuyAddonByTournament.get(row.tournament_id) || 0;
+              liveRebuyAddonByTournament.set(row.tournament_id, Math.round((prev + invested) * 100) / 100);
+            }
+          }
+        }
+      } catch (linkedErr) {
+        console.warn('[freerolls/public] linked tournament entries exception:', linkedErr?.message || linkedErr);
+      }
+    }
+
     const publicItems = list.map((fr) => {
       const settings = normalizeFreerollSettings(fr.settings);
       const rows = qualsByFreeroll.get(fr.id) || [];
@@ -260,6 +296,54 @@ export default async function handler(req, res) {
       const progressivePoolAccrued = Math.max(0, Number(fr.progressive_pool_accrued) || 0);
       const effectivePrizePool =
         Math.round((Math.max(0, Number(fr.prize_pool) || 0) + progressivePoolAccrued) * 100) / 100;
+      const linkedTournamentId =
+        typeof settings.linked_tournament_id === 'string' && UUID_RE.test(settings.linked_tournament_id)
+          ? settings.linked_tournament_id
+          : null;
+      const liveAddonRebuyTotal = linkedTournamentId
+        ? Math.round(Math.max(0, Number(liveRebuyAddonByTournament.get(linkedTournamentId)) || 0) * 100) / 100
+        : 0;
+      const livePrizePool = Math.round((effectivePrizePool + liveAddonRebuyTotal) * 100) / 100;
+
+      const rawAltCall =
+        fr.alternate_call_state && typeof fr.alternate_call_state === 'object' && !Array.isArray(fr.alternate_call_state)
+          ? fr.alternate_call_state
+          : null;
+      let alternateCallState = null;
+      if (rawAltCall) {
+        const expMs = rawAltCall.expires_at ? new Date(rawAltCall.expires_at).getTime() : NaN;
+        const isNotExpired = Number.isFinite(expMs) ? expMs > nowMs : true;
+        const isActive = rawAltCall.active !== undefined ? Boolean(rawAltCall.active) && isNotExpired : isNotExpired;
+        alternateCallState = {
+          display_name:
+            displayPlayerName(rawAltCall.player_name || rawAltCall.display_name || 'Alternate', false) || 'Alternate',
+          called_at: rawAltCall.called_at || null,
+          expires_at: rawAltCall.expires_at || null,
+          active: isActive,
+        };
+      }
+
+      const rawRecap =
+        fr.winner_recap_payload && typeof fr.winner_recap_payload === 'object' && !Array.isArray(fr.winner_recap_payload)
+          ? fr.winner_recap_payload
+          : null;
+      const winnerRecapPayload = rawRecap
+        ? {
+            ...rawRecap,
+            ...(Array.isArray(rawRecap.winners)
+              ? {
+                  winners: rawRecap.winners.map((w) => ({
+                    ...w,
+                    display_name: displayPlayerName(w?.display_name || w?.player_name || 'Winner', false) || 'Winner',
+                    player_name: undefined,
+                  })),
+                }
+              : {}),
+          }
+        : null;
+
+      const sponsorImpressions = Math.max(0, Number(fr.sponsor_impressions) || 0);
+      const sponsorClicks = Math.max(0, Number(fr.sponsor_clicks) || 0);
 
       const sponsor = settings.sponsor?.enabled
         ? {
@@ -308,6 +392,12 @@ export default async function handler(req, res) {
         prize_pool: fr.prize_pool,
         progressive_pool_accrued: progressivePoolAccrued,
         effective_prize_pool: effectivePrizePool,
+        live_addon_rebuy_total: liveAddonRebuyTotal,
+        live_prize_pool: livePrizePool,
+        alternate_call_state: alternateCallState,
+        winner_recap_payload: winnerRecapPayload,
+        sponsor_impressions: sponsorImpressions,
+        sponsor_clicks: sponsorClicks,
         prize_description: fr.prize_description,
         max_qualifiers: fr.max_qualifiers,
         status: fr.status,

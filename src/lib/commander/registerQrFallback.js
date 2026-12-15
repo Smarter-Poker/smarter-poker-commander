@@ -9,6 +9,21 @@
 import { registerQrFallback, createZxingQrDecoder } from '@smarter-poker/commander-shared/lib/commander/qrDecode.js';
 
 export const ZXING_WASM_URL = '/zxing/zxing_reader.wasm';
+export const COMMANDER_PROD_ORIGIN = 'https://commander.smarter.poker';
+
+/**
+ * Resolve the ZXing WASM asset URL for both direct commander.smarter.poker
+ * visits and proxied smarter.poker/commander/* visits (World Hub does not
+ * rewrite /zxing/*, so relative /zxing/zxing_reader.wasm 404s on smarter.poker).
+ */
+export function resolveZxingWasmUrl(loc = typeof window !== 'undefined' ? window.location : null) {
+  const host = String(loc?.hostname || '').trim().toLowerCase();
+  if (!host) return ZXING_WASM_URL;
+  if (host === 'smarter.poker' || host === 'www.smarter.poker') {
+    return `${COMMANDER_PROD_ORIGIN}${ZXING_WASM_URL}`;
+  }
+  return ZXING_WASM_URL;
+}
 
 let registered = false;
 
@@ -21,7 +36,7 @@ export function installQrDecoderFallback() {
     createZxingQrDecoder(async () => {
       const mod = await import('zxing-wasm/reader');
       if (typeof mod.prepareZXingModule === 'function') {
-        mod.prepareZXingModule({ overrides: { locateFile: () => ZXING_WASM_URL } });
+        mod.prepareZXingModule({ overrides: { locateFile: () => resolveZxingWasmUrl() } });
       }
       return mod;
     })

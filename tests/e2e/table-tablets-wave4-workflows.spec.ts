@@ -1420,7 +1420,42 @@ for (const { mode, theme } of referenceThemeCases) {
     await expect(fullscreen.locator('[data-seat]')).toHaveCount(9);
     await expect(fullscreen.getByRole('button', { name: 'Open Camera', exact: true })).toHaveCount(0);
     await expect(fullscreen.getByRole('button', { name: 'Update Stacks', exact: true })).toHaveCount(0);
-    if (mode === 'tournament') await expect(fullscreen.locator('.tt-tray button')).toHaveCount(6);
+    if (mode === 'tournament') {
+      await expect(fullscreen.locator('.tt-tray button')).toHaveCount(6);
+      for (const name of ['Call Floor', 'Chip Runner', 'Food / Drink', 'High Hand', 'Tournament Clock', 'Call Clock']) {
+        await expect(fullscreen.locator('.tt-tray').getByRole('button', { name, exact: true })).toBeVisible();
+      }
+      const tools = fullscreen.getByRole('button', { name: 'Tournament Tools', exact: true });
+      await expect(tools).toBeVisible();
+      await tools.click();
+      await expect(fullscreen.getByTestId('fullscreen-tag-moment-toggle')).toBeVisible();
+      await expect(fullscreen.getByRole('button', { name: /^(Mute Sound|Turn Sound On)$/ })).toBeVisible();
+      await expect(fullscreen.getByTestId('fullscreen-bag-photo-btn')).toBeVisible();
+      if (!theme) {
+        await fullscreen.getByTestId('fullscreen-tag-moment-toggle').click();
+        await expect(fullscreen.getByTestId('fullscreen-feature-moment-strip')).toBeVisible();
+        await tools.click();
+        await fullscreen.getByTestId('fullscreen-tag-moment-toggle').click();
+        await expect(fullscreen.getByTestId('fullscreen-feature-moment-strip')).toHaveCount(0);
+        await tools.click();
+        await fullscreen.getByTestId('fullscreen-bag-photo-btn').click();
+        await expect(fullscreen.getByRole('button', {name: 'Close Bag Photo Proof'})).toBeVisible();
+        await fullscreen.getByRole('button', {name: 'Close Bag Photo Proof'}).click();
+      } else {
+        await fullscreen.getByRole('button', { name: 'Close Tournament Tools', exact: true }).click();
+      }
+      await expect(fullscreen.locator('.tt-tray button')).toHaveCount(6);
+    } else {
+      await expect(fullscreen.getByRole('button', { name: 'Tournament Tools', exact: true })).toHaveCount(0);
+      await fullscreen.getByRole('button', { name: 'Table Tools', exact: true }).click();
+      await expect(fullscreen.getByRole('button', { name: /^(Mute Sound|Turn Sound On)$/ })).toBeVisible();
+      await expect(fullscreen.getByTestId('fullscreen-tag-moment-toggle')).toHaveCount(0);
+      await expect(fullscreen.getByTestId('fullscreen-bag-photo-btn')).toHaveCount(0);
+      await fullscreen.getByRole('button', { name: 'Close Table Tools', exact: true }).click();
+    }
+    const occupancy = fullscreen.locator('.tt-occupancy');
+    await expect(occupancy).toHaveText('7 / 9 Seated');
+    expect(await occupancy.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await expect(fullscreen.getByRole('img', { name: 'Smarter.Poker', exact: true })).toBeVisible();
     await expect(fullscreen.locator('[data-tablet-theme-art]').first()).toHaveCSS('background-image', /tablet-reference-atlas/);
     await expect(fullscreen.locator('[data-seat="1"]')).toHaveCSS('background-image', /tablet-reference-atlas/);
