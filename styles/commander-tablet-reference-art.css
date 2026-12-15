@@ -473,3 +473,76 @@
    the upper seats and dealer. Keep that group within the center of the felt. */
 .tt-premium .tt-felt-area .ca-seat-center .tt-felt-identity {gap:.2cqw}
 .tt-premium .tt-felt-area .ca-seat-center .tt-felt-event ~ div {margin-top:0!important;line-height:1.06}
+/* A design swatch is a scaled model within its own container. Compact
+   live-table rules for phone users must not resize the sample cards. */
+.tt-premium.tt-design-preview .tt-preview-board {
+ line-height:1.1;font-family:Arial,sans-serif;letter-spacing:normal;
+}
+.tt-premium.tt-design-preview .tt-preview-board :is(.ca-seat,.ca-seat__card) {
+ max-width:none!important;align-items:center!important;
+}
+.tt-premium.tt-design-preview .tt-preview-board .ca-seat-center {
+ transform:translate(-50%,-50%)!important;
+}
+.tt-premium.tt-design-preview .tt-preview-board .ca-seat__text {
+ font-size:1.45cqw;line-height:1.1;min-width:0;
+}
+.tt-premium.tt-design-preview .tt-preview-board :is(.ca-seat,.ca-seat--dealer) .ca-seat__name {
+ font-size:1.45cqw!important;line-height:1.1!important;
+}
+.tt-premium.tt-design-preview .tt-preview-board :is(.ca-seat,.ca-seat--dealer) .ca-seat__meta {
+ display:block!important;font-size:1.12cqw!important;line-height:1.1!important;
+}
+.tt-premium.tt-design-preview .tt-preview-board .tt-seat-number {padding:0;border-width:.1cqw}
+.tt-premium.tt-design-preview .tt-preview-board .ca-seat__card {gap:.6cqw!important}
+.tt-premium.tt-design-preview .tt-preview-dock .tt-preview-key[data-tablet-action]::before {
+ width:4.9cqw;height:4.9cqw;
+}
+.tt-premium.tt-design-preview .tt-preview-board {
+ background:radial-gradient(ellipse,#171D268C,#080A0FDB),var(--tt-art-ground-tile);
+}
+.tt-premium.tt-design-preview .tt-preview-board .ca-seat {border-radius:1.3cqw!important}
+.tt-premium.tt-design-preview .tt-preview-header {
+ display:grid;grid-template-columns:17% 16% 34% 19% 14%;text-align:center;
+}
+.tt-premium.tt-design-preview:is([data-tablet-theme="midnight-reserve"],[data-tablet-theme="emerald-club"],[data-tablet-theme="arena-command"]) .tt-preview-header {
+ grid-template-columns:25% 16% 29% 16% 14%;
+}
+.tt-premium.tt-design-preview[data-tablet-theme="arctic-steel"] .tt-preview-header {grid-template-columns:15% 15% 39% 16% 15%}
+
+/* The paired page marks seats awaiting arrival verification as groups.
+   Allocate space for a real touch target even when every player arrives
+   together. The usual layout returns once the last arrival is confirmed. */
+.tt-premium .tt-felt-area > div > div:has(.tt-landscape [data-seat="9"]):not(:has([data-seat="10"])):has([data-seat][role="group"]) {
+ width:min(100cqw,1480px,200cqh)!important;
+}
+.tt-premium .tt-felt-area .tt-landscape:has([data-seat="9"]):not(:has([data-seat="10"])):has([data-seat][role="group"]) {
+ aspect-ratio:2 / 1!important;
+}
+.tt-premium .tt-felt-area .ca-seat-box:has([data-seat="9"]):not(:has([data-seat="10"])):has([data-seat][role="group"]) {
+ & .tt-felt-wordmark {width:calc(var(--tt-brand-w) * .55);height:calc(var(--tt-brand-h) * .55)}
+ & .tt-felt-identity {gap:0}
+ & .tt-felt-identity > div {line-height:1!important}
+ & > [data-seat] {width:18.8%!important}
+ & > :is([data-seat="1"],[data-seat="4"]) {left:30%!important}
+ & > :is([data-seat="9"],[data-seat="6"]) {left:70%!important}
+ & > :is([data-seat="2"],[data-seat="3"]) {left:10%!important}
+ & > :is([data-seat="7"],[data-seat="8"]) {left:90%!important}
+ & > :is([data-seat="2"],[data-seat="8"]) {top:70%!important}
+ & > :is([data-seat="3"],[data-seat="7"]) {top:30%!important}
+ & > :is([data-seat="4"],[data-seat="5"],[data-seat="6"]) {top:17.4%!important}
+ & > :is([data-seat="1"],[data-seat="9"]) {top:82.6%!important}
+ & > .ca-seat--dealer {width:19.5%!important}
+ & > [data-seat][role="group"] {
+   display:flex!important;align-items:center!important;justify-content:center!important;
+   flex-direction:column!important;padding:3px!important;gap:0!important;
+ }
+ & > [data-seat][role="group"] :is(.ca-seat__avatar,.tt-portrait) {
+   width:4.2cqw!important;height:4.2cqw!important;position:relative!important;
+   inset:auto!important;transform:none!important;margin:0!important;
+ }
+ & > [data-seat][role="group"] .ca-seat__name {white-space:nowrap!important;text-align:center!important}
+ & > [data-seat][role="group"] .ca-seat__text > div:has(button) {flex-wrap:nowrap!important;gap:1px!important;margin-top:0!important}
+ & > [data-seat][role="group"] button {min-height:44px!important;min-width:44px!important;padding:2px!important}
+ & > [data-seat][role="group"] :has(> button) > span {white-space:normal!important;line-height:1.1!important;text-align:center}
+}

@@ -2170,7 +2170,7 @@ export function FullscreenTableChrome({
             <iframe
               src={'/commander/tournaments/' + lockedTournamentId + '/clock-display?view=dealer&muted=1'}
               style={{ flex: 1, minHeight: 0, width: '100%', border: 'none', display: 'block' }}
-              allow="autoplay; fullscreen"
+              allow="autoplay; fullscreen 'none'"
               title="Tournament Clock"
             />
           </div>

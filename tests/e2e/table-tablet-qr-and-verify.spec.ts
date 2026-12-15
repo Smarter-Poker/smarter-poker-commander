@@ -898,10 +898,8 @@ test('Each pending seat keeps its own avatar and Verify control on a short table
     id: 'pending-' + i, entry_id: 'pending-' + i,
   }));
   await page.setViewportSize({ width: 800, height: 480 });
-  const cases = [
-    { route: 'tablet/4', theme: 'cobalt-edge' },
-    ...['cobalt-edge', 'midnight-reserve', 'arena-command', 'emerald-club', 'arctic-steel'].map(theme => ({ route: 'dealer/4', theme })),
-  ];
+  const themes = ['cobalt-edge', 'midnight-reserve', 'arena-command', 'emerald-club', 'arctic-steel'];
+  const cases = ['tablet/4', 'dealer/4'].flatMap(route => themes.map(theme => ({ route, theme })));
   for (const { route, theme } of cases) {
     state.tabletOps = { table_theme: theme };
     await page.goto('/commander/' + route);
@@ -918,25 +916,23 @@ test('Each pending seat keeps its own avatar and Verify control on a short table
       };
       return seat.contains(center(avatar)) && verify.contains(center(verify));
     })), route + ' ' + theme).toBe(true);
-    if (route === 'dealer/4') {
-      const boxes = await seats.evaluateAll(els => els.map(seat => {
-        const verify = seat.querySelector('button[aria-label^="Verify "]')!;
-        const r = seat.getBoundingClientRect();
-        const v = verify.getBoundingClientRect();
-        return { seat: seat.getAttribute('data-seat'), left: r.left, right: r.right, top: r.top, bottom: r.bottom,
-          verify: { left: v.left, top: v.top, right: v.right, bottom: v.bottom, width: v.width, height: v.height } };
-      }));
-      for (const box of boxes) {
-        expect(box.verify.width, 'Verify touch width ' + box.seat).toBeGreaterThanOrEqual(44);
-        expect(box.verify.height, 'Verify touch height ' + box.seat).toBeGreaterThanOrEqual(44);
-        expect(box.verify.top, 'Verify clears top ' + box.seat).toBeGreaterThanOrEqual(0);
-        expect(box.verify.bottom, 'Verify clears bottom ' + box.seat).toBeLessThanOrEqual(480);
-        for (const other of boxes) {
-          if (box.seat === other.seat) continue;
-          expect(Math.min(box.right, other.right) - Math.max(box.left, other.left) > 1 &&
-            Math.min(box.bottom, other.bottom) - Math.max(box.top, other.top) > 1,
-            'Dealer seats overlap (' + theme + '): ' + box.seat + ' and ' + other.seat).toBe(false);
-        }
+    const boxes = await seats.evaluateAll(els => els.map(seat => {
+      const verify = seat.querySelector('button[aria-label^="Verify "]')!;
+      const r = seat.getBoundingClientRect();
+      const v = verify.getBoundingClientRect();
+      return { seat: seat.getAttribute('data-seat'), left: r.left, right: r.right, top: r.top, bottom: r.bottom,
+        verify: { left: v.left, top: v.top, right: v.right, bottom: v.bottom, width: v.width, height: v.height } };
+    }));
+    for (const box of boxes) {
+      expect(box.verify.width, 'Verify touch width ' + box.seat).toBeGreaterThanOrEqual(44);
+      expect(box.verify.height, 'Verify touch height ' + box.seat).toBeGreaterThanOrEqual(44);
+      expect(box.verify.top, 'Verify clears top ' + box.seat).toBeGreaterThanOrEqual(0);
+      expect(box.verify.bottom, 'Verify clears bottom ' + box.seat).toBeLessThanOrEqual(480);
+      for (const other of boxes) {
+        if (box.seat === other.seat) continue;
+        expect(Math.min(box.right, other.right) - Math.max(box.left, other.left) > 1 &&
+          Math.min(box.bottom, other.bottom) - Math.max(box.top, other.top) > 1,
+          route + ' seats overlap (' + theme + '): ' + box.seat + ' and ' + other.seat).toBe(false);
       }
     }
   }
@@ -991,11 +987,21 @@ test('Full-screen and paired tables can switch clocks and save a break stack aga
     const clock = page.locator('iframe[title="Tournament Clock"]');
     await expect(clock).toHaveAttribute('src', '/commander/tournaments/' + TOURNAMENT_ID + '/clock-display?view=dealer&muted=1');
     await expect(clock.contentFrame().locator('body')).toContainText(/Evening Deepstack/i, { timeout: 15000 });
+    // A nested clock must never take native fullscreen away from the
+    // tablet. That would hide the only way back to the live seats.
+    await expect(clock).toHaveAttribute('allow', /fullscreen 'none'/);
+    expect(await clock.evaluate(frame => frame === document.fullscreenElement)).toBe(false);
     const back = page.getByRole('button', {name: 'Back To Table'});
     const button = await back.boundingBox();
     expect(button!.y + button!.height).toBeLessThanOrEqual((await clock.boundingBox())!.y + 1);
     await back.click();
     if (route === 'dealer/4') continue;
+    // Chromium disallows window resizing while the native kiosk is fullscreen.
+    // Leave only the browser mode and keep the app's active table intact.
+    await page.evaluate(async () => {
+      if (document.fullscreenElement) await document.exitFullscreen();
+    });
+    await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
     await page.setViewportSize({width: 1024, height: 768});
     await page.getByRole('button', {name: 'Update Stacks'}).click();
     const sheet = page.getByRole('dialog', {name: /Break Chip Count/});
@@ -1027,7 +1033,12 @@ test('club tablet design defaults to Cobalt Edge and saves scoped theme and back
   const designs = page.getByRole('group', {name:'Table Tablet Design'});
   await expect(designs.getByRole('button')).toHaveCount(5);
   for (const name of ['Cobalt Edge', 'Midnight Reserve', 'Arena Command', 'Emerald Club', 'Arctic Steel']) {
-    await expect(designs.getByRole('button', {name, exact:true})).toBeVisible();
+    const option = designs.getByRole('button', {name, exact:true});
+    await expect(option).toBeVisible();
+    await expect(option.locator('.tt-preview-board [data-seat]')).toHaveCount(9);
+    await expect(option.locator('.tt-preview-key')).toHaveCount(6);
+    await expect(option.locator('.ca-seat--dealer .ca-seat__meta')).toBeVisible();
+    await expect(option.locator('[data-seat] .ca-seat__meta:visible')).toHaveCount(9);
   }
   await expect(designs.getByRole('button', {name:'Cobalt Edge', exact:true})).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.tt-swatches button')).toHaveCount(10);
@@ -1060,6 +1071,7 @@ test('club tablet design defaults to Cobalt Edge and saves scoped theme and back
   await designs.getByRole('button', {name:'Arctic Steel', exact:true}).click();
   const saveTheme = page.getByRole('button', {name:'Save Theme', exact:true});
   await expect(saveTheme).toBeEnabled();
+  expect(writes).toHaveLength(1); // browsing designs must not change venue preferences
   // Scanner feedback keeps its own row and must not capture this control's click.
   const scannerStatus = page.getByTestId('commander-scanner-armed-pill');
   await expect(scannerStatus).toContainText('S740 Ready');

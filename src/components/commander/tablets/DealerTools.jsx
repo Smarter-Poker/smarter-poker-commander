@@ -158,7 +158,7 @@ export function TournamentClockButton({ tournamentId }) {
     {viewing === tournamentId && createPortal(
       <SatinDialog id="tablet-clock" label="Tournament Clock" className="tt-clock-view" onDismiss={() => setViewing(null)}>
         <SatinButton size="lg" onClick={() => setViewing(null)}>Back To Table</SatinButton>
-        <iframe title="Tournament Clock" src={'/commander/tournaments/' + viewing + '/clock-display?view=dealer' + '&muted=1'} allow="autoplay; fullscreen" />
+        <iframe title="Tournament Clock" src={'/commander/tournaments/' + viewing + '/clock-display?view=dealer' + '&muted=1'} allow="autoplay; fullscreen 'none'" />
       </SatinDialog>, document.body)}
   </>;
 }
