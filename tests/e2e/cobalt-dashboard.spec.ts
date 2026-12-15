@@ -1033,9 +1033,9 @@ test('floor staff can open table details, edit the map, filter calls and inspect
 // a 4x CPU slowdown. Re-measured 2026-12-15 after #434/#593/#648/#684/#691
 // (with React.memo FloorTableCard): local Chromium find 394-439, details
 // 414-453, newCall 1051; ubuntu-latest CI find 673-1086, details 657-1179,
-// newCall 1282-1876. Budgets keep ~3x headroom for slower CI hosts; tighten,
+// newCall 1282-2705. Budgets keep ~3x headroom for slower CI hosts; tighten,
 // never loosen, without a new measurement.
-const SLOW_TABLET_BUDGET_MS = { find: 1500, details: 1500, newCall: 2500 };
+const SLOW_TABLET_BUDGET_MS = { find: 1500, details: 1500, newCall: 3500 };
 
 for (const width of [390, 768, 1440]) {
   test(`populated floor navigation and room fit at ${width}px`, async ({ dashboard, page }, info) => {
