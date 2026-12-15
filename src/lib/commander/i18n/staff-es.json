@@ -17738,5 +17738,7 @@
   "Current Dealer": "Crupier Actual",
   "Error: {{1}}": "Fallo: {{1}}",
   "Current Dealer Just Scanned In. Confirm Replacement": "El Crupier Actual Acaba De Escanear. Confirma El Reemplazo",
-  "This Dealer Badge Was Revoked Or Reissued. Use The Current Printed Badge": "Esta Credencial De Crupier Fue Revocada O Reemitida. Usa La Credencial Impresa Actual"
+  "This Dealer Badge Was Revoked Or Reissued. Use The Current Printed Badge": "Esta Credencial De Crupier Fue Revocada O Reemitida. Usa La Credencial Impresa Actual",
+  "Calendar Feed": "Calendario De Torneos",
+  "QR Code & Poster Kit": "Código QR Y Pósteres"
 }

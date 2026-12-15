@@ -9,7 +9,7 @@ import { useState, useEffect, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { QrCode, Download, Maximize2, Copy, CheckCircle2, Printer, Users, Monitor, UserCheck, Code2, ExternalLink, Armchair, Wrench } from 'lucide-react';
+import { QrCode, Download, Maximize2, Copy, CheckCircle2, Printer, Users, Monitor, UserCheck, Code2, ExternalLink, Armchair, Wrench, Globe, Calendar } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -88,6 +88,24 @@ const QR_MODES = [
       return `https://commander.smarter.poker/commander/player/${t}?${vPart}seat=${s}`;
     },
     fileSuffix: 'seat-plaque-qr',
+  },
+  {
+    id: 'pnm_listing',
+    label: 'Poker Near Me',
+    headline: 'Scan For Room Profile',
+    subtitle: 'View Hours, Reviews, Live Games And Tournaments On Poker Near Me',
+    icon: Globe,
+    buildUrl: (vid) => `https://smarter.poker/hub/venues/${encodeURIComponent(String(vid || ''))}?ref=qr_${encodeURIComponent(String(vid || ''))}`,
+    fileSuffix: 'poker-near-me-qr',
+  },
+  {
+    id: 'calendar_feed',
+    label: 'Calendar Feed',
+    headline: 'Subscribe To Schedule',
+    subtitle: 'Sync Live Daily Tournaments Directly To Apple, Google Or Outlook Calendar',
+    icon: Calendar,
+    buildUrl: (vid) => `https://smarter.poker/api/poker/calendar-feed?venue_id=${encodeURIComponent(String(vid || ''))}`,
+    fileSuffix: 'calendar-feed-qr',
   },
   {
     id: 'calibration_sheet',

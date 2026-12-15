@@ -110,6 +110,9 @@ export default function RegisterPage() {
   const router = useRouter();
 
   const queryTier = typeof router.query.tier === 'string' ? router.query.tier : null;
+  const queryVenueId = typeof router.query.venue_id === 'string' && /^\d+$/.test(router.query.venue_id.trim())
+    ? Number.parseInt(router.query.venue_id.trim(), 10)
+    : null;
   const queryReturn = useMemo(
     () => sanitizeReturnPath(router.query.return),
     [router.query.return]
@@ -117,6 +120,7 @@ export default function RegisterPage() {
   const queryExisting = router.query.existing === '1' || router.query.existing === 'true';
   const lockedTier = queryTier && TIERS[queryTier] ? queryTier : null;
   const isHomeGameFlow = lockedTier === 'home_game';
+  const [linkedVenueId, setLinkedVenueId] = useState(null);
 
   const [step, setStep] = useState(1);
   const formCardRef = useRef(null);
@@ -161,6 +165,36 @@ export default function RegisterPage() {
     gamesOffered: [],
     defaultTheme: 'dark',
   });
+
+  // Pre-fill existing Poker Near Me listing when arriving via ?venue_id=<id>
+  useEffect(() => {
+    if (!router.isReady || !queryVenueId) return;
+    let cancelled = false;
+    setLinkedVenueId(queryVenueId);
+    (async () => {
+      try {
+        const res = await fetch(`https://smarter.poker/api/poker/venues?id=${encodeURIComponent(String(queryVenueId))}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const json = await res.json();
+        const found = json?.venue || (Array.isArray(json?.data) ? json.data[0] : json?.data);
+        if (!cancelled && found && found.id) {
+          setClubInfo((prev) => ({
+            ...prev,
+            name: prev.name || found.name || '',
+            address: prev.address || found.address || '',
+            city: prev.city || found.city || '',
+            state: prev.state || found.state || '',
+            zip: prev.zip || found.zip_code || found.zip || '',
+            phone: prev.phone || found.phone || '',
+            website: prev.website || found.website || '',
+          }));
+        }
+      } catch {
+        /* non-fatal: operator can still enter details manually while linkedVenueId is preserved */
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [router.isReady, queryVenueId]);
 
   // Sync sign-up appearance choice with any active theme preference on mount
   // (including Auto mode resolved via data-sd-theme) and stay synced when
@@ -627,6 +661,7 @@ export default function RegisterPage() {
           ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
         },
         body: JSON.stringify({
+          venue_id: linkedVenueId || queryVenueId || null,
           clubInfo: {
             ...clubInfo,
             email: ownerEmail,
