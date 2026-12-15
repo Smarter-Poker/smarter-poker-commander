@@ -1275,10 +1275,10 @@ export function FullscreenTableChrome({
               >
                 <Bell size={13} aria-hidden="true" /> {wave5BarOpen ? 'Hide Floor Tools' : 'Floor Tools'}
               </SatinButton>
-              {(wave5BarOpen || bagProofOpen) && (
+              {wave5BarOpen && (
                 <TabletWave5Drawer
                   showBar={wave5BarOpen}
-                  bagProofOpen={bagProofOpen}
+                  bagProofOpen={false}
                   onCloseBagProof={() => setBagProofOpen(false)}
                   onOpenBagProof={() => setBagProofOpen(true)}
                   fullscreenTable={fullscreenTable}
@@ -1297,6 +1297,25 @@ export function FullscreenTableChrome({
             </div>
           </>}
         </section>
+      )}
+      {isTournamentTable(fullscreenTable) && fullscreenTable.tournament_id && bagProofOpen && (
+        <TabletWave5Drawer
+          showBar={false}
+          bagProofOpen={bagProofOpen}
+          onCloseBagProof={() => setBagProofOpen(false)}
+          onOpenBagProof={() => setBagProofOpen(true)}
+          fullscreenTable={fullscreenTable}
+          fullscreenTableNum={fullscreenTableNum}
+          fullscreenSeats={fullscreenSeats}
+          tournamentData={tournamentData}
+          tournamentSettings={tournamentSettings}
+          haptic={haptic}
+          commanderFetchFn={commanderFetchFn}
+          parseApiResponse={parseApiResponse}
+          broadcastChange={broadcastChange}
+          setToast={setToast}
+          onStacksSaved={onStacksSaved}
+        />
       )}
       {isNextToBreak && (
         <div
