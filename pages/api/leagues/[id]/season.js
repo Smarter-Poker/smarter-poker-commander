@@ -2043,8 +2043,9 @@ async function actLaunchTocFinale(req, res, league, staff, body) {
       },
     })
     .select('id, name, scheduled_start')
-    .single();
+    .maybeSingle();
   if (tErr) throw tErr;
+  if (!tournament) throw new Error('Failed To Create TOC Finale Tournament');
 
   const entryRows = qualifiers.map((q) => ({
     tournament_id: tournament.id,
@@ -2145,8 +2146,9 @@ async function actRolloverSeason(req, res, league, staff, body) {
       status: 'active',
     })
     .select('id, name, season, season_start, season_end')
-    .single();
+    .maybeSingle();
   if (cErr) throw cErr;
+  if (!created) throw new Error('Failed To Create Next Season League');
 
   let carriedMembers = 0;
   if (body.carry_roster !== false) {
@@ -2290,12 +2292,13 @@ async function actReviewRosterRequest(req, res, league, staff, body) {
   if (decision === 'approved' && updatedReq.team_name && updatedReq.target_player_name) {
     const pKey = nameKey(updatedReq.target_player_name);
     if (updatedReq.request_type === 'remove_player') {
-      await sb.from('commander_league_memberships')
+      const { error: rmErr } = await sb.from('commander_league_memberships')
         .update({ team_name: null, updated_at: new Date().toISOString() })
         .eq('league_id', league.id)
         .eq('player_key', pKey);
+      if (rmErr) throw rmErr;
     } else {
-      await sb.from('commander_league_memberships').upsert({
+      const { error: upsErr } = await sb.from('commander_league_memberships').upsert({
         league_id: league.id,
         venue_id: leagueHomeVenue(league, staff),
         player_key: pKey,
@@ -2304,6 +2307,7 @@ async function actReviewRosterRequest(req, res, league, staff, body) {
         enrolled: true,
         updated_at: new Date().toISOString(),
       }, { onConflict: 'league_id,player_key' });
+      if (upsErr) throw upsErr;
     }
   }
 

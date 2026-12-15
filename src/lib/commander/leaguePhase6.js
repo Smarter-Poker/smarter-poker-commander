@@ -128,7 +128,7 @@ export function buildLeagueIntegrityAudit({ standings = [], eventRows = [], adju
           id: `dup:${pairId}`,
           type: 'duplicate_player',
           severity: 'warn',
-          summary: `Possible duplicate player: "${source.player_name}" (${source.player_key}) and "${target.player_name}" (${target.player_key})`,
+          summary: `Possible Duplicate Player: "${source.player_name}" (${source.player_key}) And "${target.player_name}" (${target.player_key})`,
           source_key: source.player_key,
           target_key: target.player_key,
         });
@@ -145,7 +145,7 @@ export function buildLeagueIntegrityAudit({ standings = [], eventRows = [], adju
         id: `adj:${adj.id || adj.player_key}`,
         type: 'unnoted_large_adjustment',
         severity: 'warn',
-        summary: `Large manual adjustment (${adj.points_delta > 0 ? '+' : ''}${adj.points_delta} pts for ${adj.player_name || adj.player_key}) has no explanation note`,
+        summary: `Large Manual Adjustment (${adj.points_delta > 0 ? '+' : ''}${adj.points_delta} Pts For ${adj.player_name || adj.player_key}) Has No Explanation Note`,
       });
     }
   }
@@ -163,7 +163,7 @@ export function buildLeagueIntegrityAudit({ standings = [], eventRows = [], adju
           id,
           type: 'duplicate_same_day_event',
           severity: 'info',
-          summary: `${row.player_name || row.player_key} has identical ${row.points} pt scores on ${row.event_date} across multiple events`,
+          summary: `${row.player_name || row.player_key} Has Identical ${row.points} Pt Scores On ${row.event_date} Across Multiple Events`,
         });
       }
     } else {
@@ -299,7 +299,7 @@ export function parseLeagueCsvImport(csvText, existingStandings = []) {
     const cashes = cols[4] !== undefined && cols[4] !== '' ? Number(cols[4]) : 0;
 
     if (!player_name || !Number.isFinite(points)) {
-      errors.push(`Line ${i + 1}: expected "player_name,points[,events,wins,cashes]"`);
+      errors.push(`Line ${i + 1}: Expected "player_name,points[,events,wins,cashes]"`);
       continue;
     }
     const norm = normalizeLooseName(player_name);

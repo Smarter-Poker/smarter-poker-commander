@@ -423,14 +423,16 @@ export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, force
   // Rank the WHOLE board first: the cut line, player counts and the prize
   // ladder are season facts and must not shrink when a caller asks for fewer
   // rows (the public widget asks for 100 of a 300-player league).
-  const allRankedRaw = rankBoard(live, cfg, {
+  const allRanked = rankBoard(live, cfg, {
     eventsHeld: tournamentIds.length,
     maxPerEvent: maxPointsPerEvent(cfg, { fieldSize: maxField, buyin: maxBuyin }),
     memberships,
   });
-  const cutN = cutLineCount(cfg, allRankedRaw.length);
+  const cutN = cutLineCount(cfg, allRanked.length);
   const streakMap = computeStreaksByPlayer(eventRows, cfg.player_aliases);
-  const allRanked = allRankedRaw.map((row) => decorateRowWithDivisionAndBadges(row, row.rank, cutN, cfg, streakMap));
+  for (const row of allRanked) {
+    Object.assign(row, decorateRowWithDivisionAndBadges(row, row.rank, cutN, cfg, streakMap));
+  }
   const ranked = allRanked.slice(0, Math.max(1, Math.min(Number(limit) || 500, 5000)));
 
   const venueIds = [league.venue_id, ...(Array.isArray(league.venues) ? league.venues : [])];

@@ -77,7 +77,7 @@ export default async function handler(req, res) {
           results.skipped_quiet_hours += 1;
         } else {
           const horizonIso = new Date(now.getTime() + auto.auto_reminders_hours * 3600 * 1000).toISOString();
-          const { data: upcoming } = await sb
+          const { data: upcoming, error: upErr } = await sb
             .from('commander_tournaments')
             .select('id, name, scheduled_start, status, settings, venue_id')
             .eq('venue_id', league.venue_id)
@@ -86,6 +86,10 @@ export default async function handler(req, res) {
             .lte('scheduled_start', horizonIso)
             .order('scheduled_start', { ascending: true })
             .limit(5);
+          if (upErr) {
+            console.warn('[cron/league-automation] upcoming tournament read warning:', upErr.message || upErr);
+            continue;
+          }
           const target = (upcoming || []).find(
             (t) => Array.isArray(t.settings?.league_ids) && t.settings.league_ids.map(String).includes(String(league.id))
           );

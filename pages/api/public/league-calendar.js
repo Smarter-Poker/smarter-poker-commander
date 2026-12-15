@@ -49,7 +49,8 @@ export default async function handler(req, res) {
 
     let venueName = 'Smarter.Poker Venue';
     if (league.venue_id) {
-      const { data: venue } = await sb.from('poker_venues').select('name').eq('id', league.venue_id).maybeSingle();
+      const { data: venue, error: vErr } = await sb.from('poker_venues').select('name').eq('id', league.venue_id).maybeSingle();
+      if (vErr) console.warn('[public/league-calendar] venue lookup warning:', vErr.message || vErr);
       if (venue?.name) venueName = venue.name;
     }
 

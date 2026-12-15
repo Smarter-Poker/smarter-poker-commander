@@ -1146,7 +1146,7 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>${escapeHtml(league.name)} — Printable League Promo Kit</title>
+<title>${escapeHtml(league.name)} - Printable League Promo Kit</title>
 <style>
   body { margin: 0; padding: 32px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0D192E; color: #F2F7FF; }
   .sheet { max-width: 760px; margin: 0 auto; background: #0A1829; border: 2px solid #1054AE; border-radius: 16px; padding: 28px; }
@@ -1190,12 +1190,12 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
     </div>
     <div class="box">
       <h2>Official Posted Rulebook</h2>
-      <p>${escapeHtml(league.description || 'Official venue poker league standings and championship qualification rules apply.')}</p>
+      <p>${escapeHtml(league.description || 'Official Venue Poker League Standings And Championship Qualification Rules Apply.')}</p>
       <p><strong>Scoring:</strong> ${escapeHtml(board?.summary?.scoring_label || cfg.formula_type || 'Points')} · <strong>Planned Events:</strong> ${escapeHtml(cfg.planned_events || 12)}</p>
       <p><strong>Cryptographic Verification Digest:</strong> <span class="digest">${escapeHtml(rulesDigest)}</span></p>
     </div>
     <div class="actions">
-      <button class="btn" onclick="window.print()">Print Promo Kit</button>
+      <button class="btn" id="cmd-print-promo-kit-btn" type="button">Print Promo Kit</button>
     </div>
   </div>
 </body>
@@ -1208,6 +1208,8 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
     win.document.open();
     win.document.write(html);
     win.document.close();
+    const printBtn = win.document.getElementById('cmd-print-promo-kit-btn');
+    if (printBtn) printBtn.addEventListener('click', () => win.print());
   };
 
   return (
