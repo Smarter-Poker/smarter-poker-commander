@@ -12,7 +12,7 @@ let sharedCtx = null;
 let lastKnownMuted = false;
 let unsavedMuted = null;
 
-function getAudioContext() {
+export function getAudioContext() {
   if (typeof window === 'undefined') return null;
   const Ctor = window.AudioContext || window.webkitAudioContext;
   if (!Ctor) return null;
@@ -20,7 +20,7 @@ function getAudioContext() {
     if (!sharedCtx || sharedCtx.state === 'closed') {
       sharedCtx = new Ctor();
     }
-    if (sharedCtx.state === 'suspended' && typeof sharedCtx.resume === 'function') {
+    if ((sharedCtx.state === 'suspended' || sharedCtx.state === 'interrupted') && typeof sharedCtx.resume === 'function') {
       sharedCtx.resume().catch(() => {});
     }
     return sharedCtx;

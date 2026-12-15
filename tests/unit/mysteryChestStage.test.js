@@ -59,4 +59,16 @@ describe('Mystery chest stage', () => {
     expect(chest(1).textContent).not.toMatch(/\$|Potential/);
     expect(chest(3).getAttribute('aria-label')).toBe('Chest 3, Won $200');
   });
+
+  it.each([
+    [0, [700, 1840, 2320]],
+    [1, [1840, 700, 2320]],
+    [2, [1840, 2320, 700]],
+  ])('opens choice %i on the first downbeat, then the other two from left to right', (selected, starts) => {
+    render(view({ selected, prizes: [250, 5000, 1000] }));
+    for (const n of [1, 2, 3]) {
+      expect(chest(n).style.getPropertyValue('--open')).toBe(starts[n - 1] + 'ms');
+      expect(chest(n).dataset.outcome).toBe(n === selected + 1 ? 'won' : 'other');
+    }
+  });
 });
