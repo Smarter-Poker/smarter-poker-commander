@@ -552,23 +552,38 @@ async function resolveStaffForPunch(req, res, venue_id, qr_code, pin_code, authS
       });
       return null;
     }
-    // TC-P0-6: strictly scope account-level staff lookup to this venue_id
-    // (supports employees who scan their player card with a different club number)
-    let linkedStaffRow = null;
+    const memberList = [matchedMember];
+    // TC-P0-6: strictly scope member_id lookup to this venue_id
+    const { data: linkedStaff, error: linkedStaffErr } = await sb
+      .from('commander_staff')
+      .select('id, display_name, role, venue_id, is_active')
+      .eq('member_id', memberList[0].id)
+      .eq('venue_id', venue_id)
+      .eq('is_active', true)
+      .limit(1);
+
+    if (linkedStaffErr) {
+      console.error('[time-clock] Linked staff lookup error:', linkedStaffErr.message || linkedStaffErr);
+      res.status(500).json({ success: false, error: 'Database Error' });
+      return null;
+    }
+
+    if (linkedStaff?.[0]) return linkedStaff[0];
+
+    // Dual player/employee fallback: match active staff at this venue by shared
+    // user_id, sibling member row, email, or normalized phone.
     try {
       const linked = await resolveActiveStaffForMember(sb, {
         venueId: venue_id,
         member: matchedMember,
         select: 'id, display_name, role, venue_id, is_active, user_id, member_id, email, phone',
       });
-      linkedStaffRow = linked.staff;
-    } catch (linkedStaffErr) {
-      console.error('[time-clock] Linked staff lookup error:', linkedStaffErr?.message || linkedStaffErr);
+      if (linked.staff) return linked.staff;
+    } catch (fallbackErr) {
+      console.error('[time-clock] Account-level staff lookup error:', fallbackErr?.message || fallbackErr);
       res.status(500).json({ success: false, error: 'Database Error' });
       return null;
     }
-
-    if (linkedStaffRow) return linkedStaffRow;
     res.status(404).json({ success: false, error: 'No Active Staff Member Found For This QR Code' });
     return null;
   }
