@@ -39,6 +39,12 @@ import {
 } from '../../../../src/lib/commander/receiptTemplates';
 import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
 import { buildAccountingGlJournalCsv } from '../../../../src/lib/commander/tournamentOperationsWave3';
+import { computePostEventStructureAutoTune } from '../../../../src/lib/commander/tournamentAnalytics';
+
+const Wave4TdOperationsPanels = dynamic(
+    () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
+    { ssr: false }
+);
 
 const TdLeagueContextStrip = dynamic(
     () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
@@ -1158,6 +1164,19 @@ export default function TDResults() {
                                 </div>
                             ))}
                         </div>
+                    </div>
+
+                    {/* Wave 4: Post-Event Structure Auto-Tuner Debrief */}
+                    <div className="no-print">
+                        <Wave4TdOperationsPanels
+                            mode="results"
+                            tournamentId={tournamentId}
+                            tournament={tournament}
+                            entries={liveEntries}
+                            autoTuneEngine={computePostEventStructureAutoTune}
+                            autoTuneAction="auto_tune_template"
+                            onToast={setToast}
+                        />
                     </div>
 
                     {/* Post-Tournament Closeout Checklist */}

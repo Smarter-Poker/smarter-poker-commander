@@ -48,11 +48,21 @@ import { apiData, asArray, apiError, apiFailed, readJson } from '../../../../src
 import { CASH_TX_PAYMENT_METHOD_OPTIONS, DEFAULT_PAYMENT_METHOD } from '../../../../src/lib/commander/paymentMethods';
 
 import { ticketNumber, registrationAttempt } from '../../../../src/lib/commander/tournamentTicket';
-import { estimateAlternateWaitMinutes, formatTournamentCurrency } from '../../../../src/lib/commander/tournamentAnalytics';
+import {
+    estimateAlternateWaitMinutes,
+    formatTournamentCurrency,
+    evaluateFreerollQualification,
+    reconcileSplitTenderSettlement,
+    verifyCrossVenueSatelliteVoucher,
+} from '../../../../src/lib/commander/tournamentAnalytics';
 import { computeLiveLateRegMetrics } from '../../../../src/lib/commander/tournamentOperationsWave3';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
 const TdLeagueContextStrip = dynamic(
     () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
+    { ssr: false }
+);
+const Wave4TdOperationsPanels = dynamic(
+    () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
     { ssr: false }
 );
 
@@ -140,6 +150,7 @@ export default function TDRegisterPlayer() {
     const [includeDealerBonus, setIncludeDealerBonus] = useState(false);
     const [includeEarlyBirdBonus, setIncludeEarlyBirdBonus] = useState(false);
     const [copiedReceiptLink, setCopiedReceiptLink] = useState(false);
+    const [wave4Checkout, setWave4Checkout] = useState(null);
     const debouncedSearchQuery = useDebounce(searchQuery, 300);
 
     // ── Cash waitlist conversion ──
@@ -808,6 +819,27 @@ export default function TDRegisterPlayer() {
     const registerPlayer = async () => {
         if (!club.current()) return setMessage({ type: 'error', text: CLUB_CHANGED });
         if (!selectedPlayer) { setMessage({ type: 'error', text: 'Select A Player First' }); return; }
+        if (wave4Checkout?.qualification && wave4Checkout.qualification.qualified === false && tournament?.settings?.freeroll_qualification?.strict_qualification_only) {
+            setMessage({
+                type: 'error',
+                text: wave4Checkout.qualification.reason || 'Player Does Not Meet Freeroll Cash-Hours Qualification.',
+            });
+            return;
+        }
+        if (wave4Checkout?.splitEnabled && !wave4Checkout.splitBalanced) {
+            setMessage({
+                type: 'error',
+                text: 'Split-Tender Breakdown Must Equal The Exact Buy-In Total Before Registering.',
+            });
+            return;
+        }
+        if (wave4Checkout?.voucherCode && !wave4Checkout.voucherValid) {
+            setMessage({
+                type: 'error',
+                text: 'Cross-Venue Satellite Voucher Code Failed Signature Verification.',
+            });
+            return;
+        }
         if (registrationLock.current) return;
         registrationLock.current = true;
         setRegistering(true);
@@ -833,7 +865,13 @@ export default function TDRegisterPlayer() {
                     // original entry belongs to this player and is eliminated,
                     // then creates a NEW entry and leaves the busted one (and
                     // its finish position and payout) untouched.
-                    ...(reentryOf ? { is_reentry: true, reentry_of: reentryOf } : {})
+                    ...(reentryOf ? { is_reentry: true, reentry_of: reentryOf } : {}),
+                    ...(wave4Checkout?.splitEnabled && Array.isArray(wave4Checkout.splitTenders)
+                        ? { split_tenders: wave4Checkout.splitTenders }
+                        : {}),
+                    ...(wave4Checkout?.voucherCode
+                        ? { voucher_code: wave4Checkout.voucherCode }
+                        : {}),
                 })
             });
             const json = await readJson(res);
@@ -1796,6 +1834,20 @@ export default function TDRegisterPlayer() {
                             {autoPrintTicket ? 'On' : 'Off'}
                         </span>
                     </SatinButton>
+                </div>
+
+                {/* Wave 4: Freeroll Cash-Hours Qualification, Split-Tender Buy-In & Cross-Venue Satellite Voucher */}
+                <div style={{ marginTop: 12, marginBottom: 12 }}>
+                    <Wave4TdOperationsPanels
+                        mode="register"
+                        tournament={tournament}
+                        selectedPlayer={selectedPlayer}
+                        venueId={venueId || tournament?.venue_id}
+                        qualificationEngine={evaluateFreerollQualification}
+                        splitEngine={reconcileSplitTenderSettlement}
+                        voucherVerifier={verifyCrossVenueSatelliteVoucher}
+                        onChangeWave4Checkout={setWave4Checkout}
+                    />
                 </div>
 
                 <p className="normal-case">{club.name}</p>
