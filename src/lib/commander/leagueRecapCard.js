@@ -37,6 +37,7 @@ export function recapCardContent({ league, board }) {
     top: standings.slice(0, 10).map(s => ({ rank: s.rank, name: s.player_name || 'Player', points: Number(s.points) || 0, delta: s.rank_delta, clinched: Boolean(s.clinched) })),
     movers: movers.map(s => ({ name: s.player_name || 'Player', delta: s.rank_delta })),
     sponsor: parseLeagueConfig(league?.scoring_system).sponsor?.name || null,
+    sponsor_logo_url: parseLeagueConfig(league?.scoring_system).sponsor?.logo_url || null,
     footer: board?.summary?.events_remaining > 0 ? `${board.summary.events_remaining} Events Left · Cut Line Top ${board.summary.cut_line_rank || '-'}` : 'Final Standings',
   };
 }
@@ -106,6 +107,19 @@ export async function drawLeagueRecapCard({ league, board }) {
     ctx.fillStyle = '#BDD0E2';
     ctx.font = '28px Inter, Arial, sans-serif';
     ctx.fillText(fit(ctx, `Presented By ${c.sponsor}`, W - 160), 80, H - 75);
+  }
+  if (c.sponsor_logo_url && typeof Image !== 'undefined') {
+    try {
+      const logoImg = await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        const timer = setTimeout(() => reject(new Error('timeout')), 2500);
+        img.onload = () => { clearTimeout(timer); resolve(img); };
+        img.onerror = (e) => { clearTimeout(timer); reject(e); };
+        img.src = c.sponsor_logo_url;
+      });
+      ctx.drawImage(logoImg, W - 220, 76, 130, 64);
+    } catch { /* non-blocking if CORS or offline */ }
   }
   ctx.fillStyle = '#F2F7FF';
   ctx.font = 'bold 30px Inter, Arial, sans-serif';

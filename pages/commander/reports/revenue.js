@@ -30,6 +30,7 @@ import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportE
 import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
 import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
 import ReportEmptyState from '../../../src/components/commander/reports/ReportEmptyState';
+import RestrictedLeagueEscrowCard from '../../../src/components/commander/reports/RestrictedLeagueEscrowCard';
 import { GroupScopeToggle } from '../../../src/components/commander/reports/GroupScopeToggle';
 
 const KpiDrillDownDialog = dynamic(
@@ -222,6 +223,8 @@ export default function RevenueReport() {
   const paymentSplit = asObject(data?.payment_split);
   const dailyChart = asArray(data?.daily_chart);
   const tournamentsList = asArray(tn.tournaments);
+  const leagueEscrow = asObject(data?.league_escrow);
+  const liveLeagueEscrow = asObject(leagueEscrow.cumulative || leagueEscrow);
 
   const maxDaily = dailyChart.reduce((m, d) => {
     const total = asNumber(d.total_revenue, asNumber(d.time_revenue) + asNumber(d.membership_revenue) + asNumber(d.tournament_fees));
@@ -309,6 +312,7 @@ export default function RevenueReport() {
             ['Net Comps', fmt(totals.comps_net)],
             ['Net After Comps', fmt(totals.net_after_comps)],
             ['Tournament Prize Pools (Pass-Through)', fmt(totals.tournament_prize_pools)],
+            ['Restricted League Escrow Liability (Non-House Funds)', fmt(liveLeagueEscrow.restricted_escrow_balance)],
           ],
         },
         {
@@ -545,6 +549,9 @@ export default function RevenueReport() {
                 />
               ))}
             </div>
+
+            {/* Segregated Non-House Custodial League Escrow Liability */}
+            <RestrictedLeagueEscrowCard escrow={data?.league_escrow} periodLabel={rangeLabel} />
 
             {/* Payment Method Split */}
             {Object.keys(paymentSplit).length > 0 && (

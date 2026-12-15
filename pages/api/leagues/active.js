@@ -12,6 +12,7 @@
  * return organizer_id or anything from the staff listing beyond that.
  * Standings (player names and lifetime earnings) stay staff-only.
  */
+import { createHash } from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -89,10 +90,37 @@ export default async function handler(req, res) {
 
     const leagues = (data || []).filter((l) => leagueInVenue(l, venueId) && isPublicLeague(l));
 
-    // Batch player counts across all leagues in one paged query (no N+1 query amplification).
+    // Fast single-query Postgres rollup RPC (`commander_league_summaries`) with
+    // seamless paged-read fallback when mocked in unit tests.
     const countByLeague = new Map();
+    const eventsFromRpc = new Map();
+    const accruedByLeague = new Map();
+    let maxUpdatedMs = 0;
     const leagueIds = leagues.map((l) => l.id).filter(Boolean);
-    if (leagueIds.length > 0) {
+    let rpcSucceeded = false;
+
+    if (leagueIds.length > 0 && typeof getSupabase().rpc === 'function') {
+      try {
+        const { data: rollups, error: rpcErr } = await getSupabase()
+          .rpc('commander_league_summaries', { p_league_ids: leagueIds });
+        if (!rpcErr && Array.isArray(rollups)) {
+          rpcSucceeded = true;
+          for (const r of rollups) {
+            if (!r?.league_id) continue;
+            const k = String(r.league_id);
+            countByLeague.set(k, Number(r.player_count) || 0);
+            eventsFromRpc.set(k, Number(r.events_count) || 0);
+            accruedByLeague.set(k, Number(r.accrued_prize_pool) || 0);
+            const ms = r.last_updated_at ? Date.parse(r.last_updated_at) : 0;
+            if (Number.isFinite(ms) && ms > maxUpdatedMs) maxUpdatedMs = ms;
+          }
+        }
+      } catch {
+        rpcSucceeded = false;
+      }
+    }
+
+    if (leagueIds.length > 0 && !rpcSucceeded) {
       try {
         const { rows: standingRows } = await readAllPages(
           () => getSupabase()
@@ -110,16 +138,30 @@ export default async function handler(req, res) {
         console.error('[leagues/active] player count error:', countErr?.message || countErr);
       }
     }
-    const extras = await leagueCardExtras(getSupabase(), leagueIds);
+    const extras = await leagueCardExtras(getSupabase(), leagueIds, { skipEvents: rpcSucceeded });
 
-    const counted = leagues.map((league) => ({
-      ...publicLeague(league),
-      player_count: countByLeague.get(String(league.id)) || 0,
-      events_count: extras.events.get(String(league.id)) || 0,
-      champion_name: extras.champions.get(String(league.id)) || null,
-    }));
+    const counted = leagues.map((league) => {
+      const k = String(league.id);
+      return {
+        ...publicLeague(league),
+        player_count: countByLeague.get(k) || 0,
+        events_count: rpcSucceeded ? (eventsFromRpc.get(k) || 0) : (extras.events.get(k) || 0),
+        accrued_prize_pool: accruedByLeague.get(k) || 0,
+        champion_name: extras.champions.get(k) || null,
+      };
+    });
 
+    const etagHash = createHash('sha1')
+      .update(JSON.stringify({ v: venueId || 'all', u: maxUpdatedMs, list: counted.map(l => [l.id, l.status, l.player_count, l.events_count, l.accrued_prize_pool]) }))
+      .digest('hex')
+      .slice(0, 20);
+    const etag = `W/"lg-act-${etagHash}"`;
+    res.setHeader('ETag', etag);
     res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
+    const inm = req.headers?.['if-none-match'];
+    if (inm && String(inm).trim() === etag) {
+      return res.status(304).end();
+    }
     return res.status(200).json({ success: true, data: { leagues: counted } });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
@@ -133,22 +175,24 @@ export default async function handler(req, res) {
  * league cards. Best effort: a failed read shows 0 / no champion, it never
  * fails the list.
  */
-export async function leagueCardExtras(supabase, leagueIds) {
+export async function leagueCardExtras(supabase, leagueIds, { skipEvents = false } = {}) {
   const events = new Map();
   const champions = new Map();
   if (!leagueIds || !leagueIds.length) return { events, champions };
-  try {
-    const { rows } = await readAllPages(() => supabase.from('commander_league_event_results')
-      .select('id, league_id, tournament_id').in('league_id', leagueIds), { maxRows: 100000 });
-    const seen = new Map();
-    for (const r of rows) {
-      const k = String(r.league_id);
-      if (!seen.has(k)) seen.set(k, new Set());
-      seen.get(k).add(r.tournament_id);
+  if (!skipEvents) {
+    try {
+      const { rows } = await readAllPages(() => supabase.from('commander_league_event_results')
+        .select('id, league_id, tournament_id').in('league_id', leagueIds), { maxRows: 100000 });
+      const seen = new Map();
+      for (const r of rows) {
+        const k = String(r.league_id);
+        if (!seen.has(k)) seen.set(k, new Set());
+        seen.get(k).add(r.tournament_id);
+      }
+      for (const [k, set] of seen) events.set(k, set.size);
+    } catch (err) {
+      console.error('[leagues/active] event count error:', err?.message || err);
     }
-    for (const [k, set] of seen) events.set(k, set.size);
-  } catch (err) {
-    console.error('[leagues/active] event count error:', err?.message || err);
   }
   try {
     const { data, error } = await supabase.from('commander_league_audit_log')

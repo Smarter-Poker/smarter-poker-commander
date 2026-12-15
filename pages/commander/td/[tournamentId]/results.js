@@ -52,6 +52,11 @@ const Wave5TdOperationsPanels = dynamic(
     { ssr: false }
 );
 
+const TdLeagueContextStrip = dynamic(
+    () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
+    { ssr: false }
+);
+
 const NAV_ITEMS = [
     { key: 'control', label: 'Control', path: '' },
     { key: 'tables', label: 'Tables', path: '/tables' },
@@ -963,6 +968,17 @@ export default function TDResults() {
                 </PageBar>
 
                 <div className="max-w-2xl mx-auto px-4 py-4 space-y-4">
+
+                    {tournament && (
+                        <TdLeagueContextStrip
+                            tournament={tournament}
+                            mode="results"
+                            fieldSize={liveEntries.length}
+                            payingPlaces={asArray(payoutData?.calculated_payouts).length || 3}
+                            playersRemaining={playersRemaining}
+                            standings={standings}
+                        />
+                    )}
 
                     {/* Champion */}
                     <div className="bg-gradient-to-br from-[#0A1829] to-[#132A42] border border-[#5A7590] rounded-xl p-5 text-center">

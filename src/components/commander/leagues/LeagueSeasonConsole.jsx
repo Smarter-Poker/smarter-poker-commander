@@ -24,7 +24,7 @@ import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin
 import { SatinInput, SatinSelect, SatinTextarea } from '../shared/SatinForms';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, apiFailed, readJson } from '../../../lib/commander/apiShape';
-import { parseLeagueConfig, EVENT_MULTIPLIERS } from '../../../lib/commander/leagueConfig';
+import { parseLeagueConfig, EVENT_MULTIPLIERS, computeLockedRulesDigest } from '../../../lib/commander/leagueConfig';
 import { zonedTimeToDate } from '../../../lib/commander/businessDate';
 import { weeklyOccurrences, skipDateSet } from '../../../lib/commander/weeklySchedule';
 import { formatMoney, duesReceiptPayload, championshipEventsUrl } from '../../../lib/commander/seasonUi';
@@ -216,6 +216,7 @@ function StandingsTab({ board, revision, cfg, act, busy, view, isManager, onReca
                   <span className="ml-2 inline-flex gap-1 flex-wrap align-middle">
                     {s.clinched && <Badge tone="green">Clinched</Badge>}
                     {!s.clinched && s.qualified && <Badge>Qualified</Badge>}
+                    {!s.qualified && s.semi_final_qualified && <Badge tone="grey">Semi-Final</Badge>}
                     {s.dues_paid === true && <Badge tone="grey">Paid</Badge>}
                     {cfg.season_dues > 0 && s.dues_paid === false && <Badge tone="amber">Dues Unpaid</Badge>}
                     {s.team_name && <Badge tone="grey">{s.team_name}</Badge>}
@@ -345,6 +346,7 @@ function EventsTab({ league, cfg, act, busy, view, staff, timeZone, showToast })
   return (
     <div className="space-y-4">
       <ScheduleGenerator league={league} cfg={cfg} staff={staff} timeZone={timeZone} act={act} busy={busy} showToast={showToast} onDone={load} />
+      <OfflineFinishSheetPanel act={act} busy={busy} onDone={load} />
       {cfg.rules_locked && (
         <label className="block text-[11px] text-[#F2F7FF]">Rules Are Locked. Manager PIN To Change Event Scoring
           <SatinInput type="password" inputMode="numeric" value={pin} onChange={e => setPin(e.target.value)} className="max-w-[160px]" />
@@ -387,6 +389,8 @@ function ScheduleGenerator({ league, cfg, staff, timeZone, act, busy, showToast,
   const [date, setDate] = useState(String(league.season_start || '').slice(0, 10));
   const [time, setTime] = useState('19:00');
   const [weeks, setWeeks] = useState(String(cfg.planned_events || 12));
+  const [cadence, setCadence] = useState(['weekly', 'biweekly', 'monthly'].includes(cfg.cadence) ? cfg.cadence : 'weekly');
+  const [directBuyin, setDirectBuyin] = useState('60');
   const [skip, setSkip] = useState('');
   const [working, setWorking] = useState(false);
   useEffect(() => {
@@ -398,7 +402,20 @@ function ScheduleGenerator({ league, cfg, staff, timeZone, act, busy, showToast,
 
   const generate = async () => {
     const total = Math.round(Number(weeks));
-    if (!tpl || !date || !time || !(total >= 1 && total <= 52)) { showToast?.('error', 'Choose A Template, Start Date, Time And 1 To 52 Weeks'); return; }
+    if (!date || !time || !(total >= 1 && total <= 52)) { showToast?.('error', 'Choose A Start Date, Time And 1 To 52 Events'); return; }
+    if (!tpl) {
+      const r = await act({
+        action: 'generate_schedule',
+        start_date: date,
+        start_time: time,
+        count: total,
+        cadence,
+        buyin_amount: Math.max(0, Number(directBuyin) || 0),
+        skip_dates: skip,
+      }, { success: 'Recurring League Schedule Created On The Calendar', reload: false });
+      if (r.ok) onDone?.();
+      return;
+    }
     const [h, m] = time.split(':').map(Number);
     const tz = timeZone || 'America/Chicago';
     const first = zonedTimeToDate(date, tz, h, m);
@@ -464,12 +481,28 @@ function ScheduleGenerator({ league, cfg, staff, timeZone, act, busy, showToast,
 
   return (
     <SatinPanel depth="inset" className="p-3 space-y-2">
-      <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Generate Season Schedule</p>
-      <div className="grid sm:grid-cols-5 gap-2 items-end">
-        <label className="text-[11px] text-[#9FB3C8] sm:col-span-2">Tournament Template
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Generate Season Schedule</p>
+        <SatinButton
+          size="sm"
+          disabled={busy || working}
+          onClick={() => act({ action: 'send_reminders' }, { success: 'League-Night Reminders Sent To Eligible Players', reload: false })}
+        >
+          Send League-Night Reminders
+        </SatinButton>
+      </div>
+      <div className="grid sm:grid-cols-6 gap-2 items-end">
+        <label className="text-[11px] text-[#9FB3C8] sm:col-span-2">Tournament Template (Optional)
           <SatinSelect value={tplId} onChange={e => setTplId(e.target.value)}>
-            <option value="">Choose A Saved Template</option>
+            <option value="">Direct Quick Schedule (${directBuyin})</option>
             {templates.map(t => <option key={t.id} value={t.id}>{t.name} (${Number(t.buyin_amount) || 0})</option>)}
+          </SatinSelect>
+        </label>
+        <label className="text-[11px] text-[#9FB3C8]">Cadence
+          <SatinSelect value={cadence} onChange={e => setCadence(e.target.value)} disabled={Boolean(tpl)}>
+            <option value="weekly">Weekly</option>
+            <option value="biweekly">Biweekly</option>
+            <option value="monthly">Monthly</option>
           </SatinSelect>
         </label>
         <label className="text-[11px] text-[#9FB3C8]">First Event Date
@@ -478,16 +511,93 @@ function ScheduleGenerator({ league, cfg, staff, timeZone, act, busy, showToast,
         <label className="text-[11px] text-[#9FB3C8]">Start Time
           <SatinInput type="time" value={time} onChange={e => setTime(e.target.value)} />
         </label>
-        <label className="text-[11px] text-[#9FB3C8]">Weeks
+        <label className="text-[11px] text-[#9FB3C8]">Events
           <SatinInput type="number" min="1" max="52" value={weeks} onChange={e => setWeeks(e.target.value)} />
         </label>
       </div>
-      <label className="block text-[11px] text-[#9FB3C8]">Skip Dates (Holidays, YYYY-MM-DD, Comma Separated)
-        <SatinInput value={skip} onChange={e => setSkip(e.target.value)} placeholder="2026-12-24, 2026-12-31" />
-      </label>
+      <div className="grid sm:grid-cols-[140px_1fr] gap-2 items-end">
+        <label className="text-[11px] text-[#9FB3C8]">Buy-In $ (No Template)
+          <SatinInput type="number" min="0" value={directBuyin} onChange={e => setDirectBuyin(e.target.value)} disabled={Boolean(tpl)} />
+        </label>
+        <label className="block text-[11px] text-[#9FB3C8]">Skip Dates (Holidays, YYYY-MM-DD, Comma Separated)
+          <SatinInput value={skip} onChange={e => setSkip(e.target.value)} placeholder="2026-12-24, 2026-12-31" />
+        </label>
+      </div>
       <div className="flex justify-between items-center gap-2 flex-wrap">
-        <p className="text-[11px] text-[#9FB3C8]">Every Event Is Pre-Linked To This League On The Tournament Calendar.{templates.length === 0 ? ' Save A Tournament Template First.' : ''}</p>
-        <SatinButton variant="primary" disabled={busy || working || !tplId} onClick={generate}>{working ? 'Creating Events...' : 'Generate Schedule'}</SatinButton>
+        <p className="text-[11px] text-[#9FB3C8]">Every Event Is Pre-Linked To This League On The Tournament Calendar.</p>
+        <SatinButton variant="primary" disabled={busy || working || !date} onClick={generate}>{working ? 'Creating Events...' : 'Generate Schedule'}</SatinButton>
+      </div>
+    </SatinPanel>
+  );
+}
+
+function OfflineFinishSheetPanel({ act, busy, onDone }) {
+  const [label, setLabel] = useState('');
+  const [eventDate, setEventDate] = useState('');
+  const [mult, setMult] = useState('1');
+  const [sheet, setSheet] = useState('');
+
+  const parsedFinishes = useMemo(() => {
+    return sheet
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean)
+      .map((line, idx) => {
+        const parts = line.split(',').map(s => s.trim());
+        return {
+          player_name: parts[0],
+          finish_position: idx + 1,
+          knockouts: Math.max(0, Number(parts[1]) || 0),
+        };
+      })
+      .filter(r => r.player_name);
+  }, [sheet]);
+
+  return (
+    <SatinPanel depth="inset" className="p-3 space-y-2">
+      <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Quick Bar-Night Finish Sheet (Offline Event)</p>
+      <p className="text-[11px] text-[#9FB3C8]">Ran A Bar Or Charity Night Without The Tournament Clock? List Finishing Order (One Player Per Line, Optional Comma + Knockouts) To Score Automatically Under This League&apos;s Formula.</p>
+      <div className="grid sm:grid-cols-[1fr_160px_120px] gap-2 items-end">
+        <label className="text-[11px] text-[#9FB3C8]">Event Label
+          <SatinInput value={label} onChange={e => setLabel(e.target.value)} placeholder="Week 4 Bar Night" />
+        </label>
+        <label className="text-[11px] text-[#9FB3C8]">Event Date
+          <SatinInput type="date" value={eventDate} onChange={e => setEventDate(e.target.value)} />
+        </label>
+        <label className="text-[11px] text-[#9FB3C8]">Multiplier
+          <SatinSelect value={mult} onChange={e => setMult(e.target.value)}>
+            {EVENT_MULTIPLIERS.map(m => <option key={m} value={String(m)}>{m}x</option>)}
+          </SatinSelect>
+        </label>
+      </div>
+      <SatinTextarea
+        rows={3}
+        value={sheet}
+        onChange={e => setSheet(e.target.value)}
+        placeholder={'Mike Smith, 3\nSarah Lee, 1\nAlex Chen, 0'}
+      />
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <span className="text-[11px] text-[#9FB3C8]">{parsedFinishes.length ? `${parsedFinishes.length} Finishers Ready To Score` : '1st Place On Line 1, 2nd Place On Line 2, Etc.'}</span>
+        <SatinButton
+          variant="primary"
+          disabled={busy || label.trim().length < 2 || parsedFinishes.length === 0}
+          onClick={async () => {
+            const r = await act({
+              action: 'log_offline_event',
+              event_label: label.trim(),
+              event_date: eventDate || undefined,
+              multiplier: Number(mult) || 1,
+              finishes: parsedFinishes,
+            }, { success: 'Offline Event Scored And Added To Standings' });
+            if (r.ok) {
+              setLabel('');
+              setSheet('');
+              onDone?.();
+            }
+          }}
+        >
+          Score Offline Event
+        </SatinButton>
       </div>
     </SatinPanel>
   );
@@ -752,11 +862,14 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
   const [pin, setPin] = useState('');
   const [revenue, setRevenue] = useState(null);
   const [checklist, setChecklist] = useState(null);
+  const [regional, setRegional] = useState(null);
   const [next, setNext] = useState({ name: league.name, season: '', start: '', end: '', carry: true });
   const [winbackSent, setWinbackSent] = useState(() => new Set());
+  const rulesDigest = useMemo(() => computeLockedRulesDigest(league), [league]);
   useEffect(() => {
     view('revenue').then(setRevenue).catch(() => setRevenue(null));
     view('checklist').then(setChecklist).catch(() => setChecklist(null));
+    view('regional').then(setRegional).catch(() => setRegional(null));
   }, [view, revision]);
   const loadPayouts = useCallback(() => { view('payouts').then(setPayouts).catch(() => setPayouts(null)); }, [view]);
   useEffect(() => {
@@ -817,6 +930,18 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
         <SatinPanel depth="inset" className="p-3 space-y-1">
           <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Team Leaderboard</p>
           {board.team_standings.map(t => <p key={t.team_name} className="text-sm text-[#F2F7FF] flex justify-between"><span>#{t.rank} {t.team_name} · {t.members} Players</span><span className="font-bold">{t.points} Pts</span></p>)}
+        </SatinPanel>
+      )}
+
+      {regional && asArray(regional.feeder_leagues).length > 0 && (
+        <SatinPanel depth="inset" className="p-3 space-y-1">
+          <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Regional Circuit Rollup ({regional.feeder_leagues.length} Feeder Leagues)</p>
+          {asArray(regional.standings).slice(0, 10).map(r => (
+            <p key={r.player_key} className="text-sm text-[#F2F7FF] flex justify-between">
+              <span>#{r.rank} {r.player_name} · {r.events_played} Events · {r.feeder_count} Rooms</span>
+              <span className="font-bold">{r.points} Pts</span>
+            </p>
+          ))}
         </SatinPanel>
       )}
 
@@ -903,6 +1028,19 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
                 showToast?.('error', 'Could Not Draw The Recap Card');
               }
             }}><span className="inline-flex items-center gap-1"><ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />Weekly Recap Card</span></SatinButton>
+            <SatinButton
+              size="sm"
+              disabled={busy || Boolean(cfg.practice)}
+              onClick={async () => {
+                const r = await act({ action: 'publish_social_recap' }, { reload: false });
+                if (r.ok) {
+                  if (r.data?.published) showToast?.('success', r.data?.deduplicated ? 'Standings Recap Already Posted For This Week' : 'Standings Recap Posted To Venue Social Page');
+                  else showToast?.('error', 'Link A Venue Social Page First To Auto-Post Standings');
+                }
+              }}
+            >
+              Post To Venue Social Page
+            </SatinButton>
           </div>
           <label className="block text-[11px] text-[#9FB3C8]"><span className="inline-flex items-center gap-1"><Code className="w-3 h-3" aria-hidden="true" />Website Embed Code{cfg.public_standings ? '' : ' (Turn On Public Standings In Edit League)'}</span>
             <SatinTextarea readOnly rows={3} value={embedCode} onFocus={e => e.target.select()} />
@@ -912,7 +1050,7 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
 
         <SatinPanel depth="inset" className="p-3 space-y-2">
           <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Rules Lock And Hall Of Fame</p>
-          <p className="text-[11px] text-[#9FB3C8]">{cfg.rules_locked ? 'Scoring Rules Are Locked. Floor Staff Cannot Change The Formula Without A Manager PIN.' : 'Lock The Scoring Rules So A Live Race Cannot Be Changed By Accident.'}</p>
+          <p className="text-[11px] text-[#9FB3C8]">{cfg.rules_locked ? `Scoring Rules Are Locked (Verification Digest: ${rulesDigest}). Floor Staff Cannot Change The Formula Without A Manager PIN.` : 'Lock The Scoring Rules So A Live Race Cannot Be Changed By Accident.'}</p>
           {cfg.rules_locked && !isManager && (
             <SatinInput type="password" inputMode="numeric" placeholder="Manager PIN" value={pin} onChange={e => setPin(e.target.value)} className="max-w-[160px]" />
           )}

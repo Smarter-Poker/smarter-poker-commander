@@ -63,6 +63,10 @@ import {
 } from '../../../../src/lib/commander/tournamentAnalytics';
 import { computeLiveLateRegMetrics } from '../../../../src/lib/commander/tournamentOperationsWave3';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
+const TdLeagueContextStrip = dynamic(
+    () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
+    { ssr: false }
+);
 const Wave4TdOperationsPanels = dynamic(
     () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
     { ssr: false }
@@ -1264,6 +1268,15 @@ export default function TDRegisterPlayer() {
 
 
                 <PrinterHealthBanner className="mb-3" />
+
+                {tournament && (
+                    <TdLeagueContextStrip
+                        tournament={tournament}
+                        mode="register"
+                        fieldSize={floorStats?.total_entries ?? entries.length}
+                        className="mb-3"
+                    />
+                )}
 
                 {loadError && (
                     <LoadError message={loadError} onRetry={() => fetchTournament()} />

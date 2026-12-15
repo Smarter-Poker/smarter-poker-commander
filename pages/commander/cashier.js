@@ -22,7 +22,7 @@ import {
   QrCode, Loader2, CheckCircle2, AlertTriangle,
   Users, Printer,
   ListOrdered, ArrowDownLeft, Layers, History, X,
-  ShieldAlert, Coins, Nfc, Vault, Armchair,
+  ShieldAlert, Coins, Nfc, Vault, Armchair, Trophy,
 } from 'lucide-react';
 import { HARDWARE_SCAN_EVENT, isHardwareWedgeBurstActive } from '../../src/lib/commander/hardwareWedgeState';
 import { busEmit } from '../../src/engine/EventBus';
@@ -131,6 +131,10 @@ const CageVaultMarkersDrawer = dynamic(
   () => import('../../src/components/commander/cashier/CageVaultMarkersDrawer'),
   { ssr: false }
 );
+const CageLeagueEscrowPanel = dynamic(
+  () => import('../../src/components/commander/cashier/CageLeagueEscrowPanel'),
+  { ssr: false }
+);
 const PrinterHealthBanner = dynamic(
   () => import('../../src/components/commander/print/PrinterHealthBanner'),
   { ssr: false }
@@ -222,6 +226,7 @@ export default function Cashier() {
   const [showComplianceDrawer, setShowComplianceDrawer] = useState(false);
   const [showChipFillsDrawer, setShowChipFillsDrawer] = useState(false);
   const [showVaultMarkersDrawer, setShowVaultMarkersDrawer] = useState(false);
+  const [showLeagueEscrowPanel, setShowLeagueEscrowPanel] = useState(false);
   const [nfcListening, setNfcListening] = useState(false);
   const [thermalConnected, setThermalConnected] = useState(false);
   const stopNfcRef = useRef(null);
@@ -2061,12 +2066,20 @@ export default function Cashier() {
                   { label: 'Vault & Markers', Icon: Vault, onClick: () => setShowVaultMarkersDrawer(true), pressed: showVaultMarkersDrawer },
                   { label: 'Cage Tools & Title 31', Icon: ShieldAlert, onClick: () => setShowComplianceDrawer(true), pressed: showComplianceDrawer, badge: title31AlertCount },
                   { label: 'Print New Card', Icon: Printer, onClick: () => openPrintCardFor(selectedPlayer) },
+                  { label: 'League Escrow & Dues', Icon: Trophy, onClick: () => setShowLeagueEscrowPanel((prev) => !prev), pressed: showLeagueEscrowPanel },
                 ].map(({ label, Icon, onClick, pressed, badge }) => (
                   <SatinButton key={label} variant="secondary" className={cashierStyles.secondaryAction} onClick={onClick} pressed={pressed}>
                     <Icon size={20} aria-hidden="true" /><span>{label}</span>{badge > 0 && <span className={cashierStyles.alertCount}>{badge}</span>}
                   </SatinButton>
                 ))}
               </div>
+              {/* === LEAGUE ESCROW & DUES QUICK-VIEW PANEL (Lazy-Loaded) === */}
+              {showLeagueEscrowPanel && (
+                <CageLeagueEscrowPanel
+                  venueId={venueId}
+                  onClose={() => setShowLeagueEscrowPanel(false)}
+                />
+              )}
             {/* === TRANSACTION LOG (Lazy-Loaded) === */}
             {showLog && (
               <CashierSecondaryModals

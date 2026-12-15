@@ -189,7 +189,7 @@ export default async function handler(req, res) {
 
     let { data: member, error: memberErr } = await supabase
       .from('commander_members')
-      .select('id, venue_id, member_number, first_name, last_name, email, phone, address, date_of_birth, id_type, id_number, id_state, id_expiry, id_front_storage_path, id_back_storage_path, id_images_captured_at, waiver_signed_at, waiver_version, waiver_signer_name, waiver_signature_storage_path, id_exception_reason, id_exception_approved_by, id_exception_approved_at, photo_url, qr_code, previous_qr_codes, notes, membership_status, membership_active')
+      .select('id, venue_id, user_id, member_number, first_name, last_name, email, phone, address, date_of_birth, id_type, id_number, id_state, id_expiry, id_front_storage_path, id_back_storage_path, id_images_captured_at, waiver_signed_at, waiver_version, waiver_signer_name, waiver_signature_storage_path, id_exception_reason, id_exception_approved_by, id_exception_approved_at, photo_url, qr_code, previous_qr_codes, notes, membership_status, membership_active')
       .eq('id', memberId)
       .maybeSingle();
 
@@ -413,6 +413,25 @@ export default async function handler(req, res) {
         }
       }
       purgedInviteCount = inviteRows.length;
+    }
+
+    // Anonymize PII across all 5 commander_league_* tables for this venue's leagues
+    // while preserving numeric points, event counts, and financial escrow integrity.
+    const memberFullName = [member.first_name, member.last_name].map(s => String(s || '').trim()).filter(Boolean).join(' ');
+    if (typeof supabase.rpc === 'function') {
+      try {
+        const { error: lgRpcErr } = await supabase.rpc('commander_anonymize_league_member', {
+          p_venue_id: venueId,
+          p_member_id: String(member.id),
+          p_user_id: member.user_id ? String(member.user_id) : null,
+          p_full_name: memberFullName || null,
+        });
+        if (lgRpcErr) {
+          console.warn('[compliance/lawful-erasure] league anonymize RPC warning:', lgRpcErr.message || lgRpcErr);
+        }
+      } catch (lgCatch) {
+        console.warn('[compliance/lawful-erasure] league anonymize RPC fallback:', lgCatch?.message || lgCatch);
+      }
     }
 
     // Phase 6 GDPR/CCPA secondary-table redaction & suppression BEFORE member
