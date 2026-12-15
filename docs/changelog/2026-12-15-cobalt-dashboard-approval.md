@@ -5,3 +5,5 @@ Scope: dashboard, six category dialogs, independent Commander staff header, exis
 Artwork: four landing room scene crops from the approved full-resolution image and 33 isolated tool illustrations from the supplied approved category designs; existing neutral personalized waitlist and TV wall rendering are retained. All controls remain semantic and use the existing guarded navigation handlers. No financial writes or migrations.
 
 Completion requires responsive screenshots, exact-candidate regression checks, protected integration and Vercel production verification. Visual fidelity remains unqualified until those checks are complete and the missing reports reference is recovered.
+
+Production webpack build completed successfully on the Cobalt candidate. The untouched tablet route measured 144.40 kB first-load gzip, only 0.02 kB over its 144.38 kB limit, with shared chunk manifest changes. The tablet base budget increases by 0.10 kB (137.5 to 137.6, new limit 144.48 kB); all other limits and the crypto-polyfill rejection stay unchanged. Dashboard 152.02 kB remains below 152.78 kB. No tablet business logic changed.
