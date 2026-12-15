@@ -338,22 +338,23 @@
     transition: none !important;
   }
 }
-/* Each keyframe selects one pre-rendered 3D pose in the 4×4 atlas. */
+/* Hold the last of 16 poses for a full step. WebKit can finish just shy
+   of 100% when the delay and duration use fractional seconds. */
 @keyframes hinge {
   0% { background-position: 0% 0%; }
-  6.66667% { background-position: 33.33333% 0%; }
-  13.33333% { background-position: 66.66667% 0%; }
-  20% { background-position: 100% 0%; }
-  26.66667% { background-position: 0% 33.33333%; }
-  33.33333% { background-position: 33.33333% 33.33333%; }
-  40% { background-position: 66.66667% 33.33333%; }
-  46.66667% { background-position: 100% 33.33333%; }
-  53.33333% { background-position: 0% 66.66667%; }
-  60% { background-position: 33.33333% 66.66667%; }
-  66.66667% { background-position: 66.66667% 66.66667%; }
-  73.33333% { background-position: 100% 66.66667%; }
-  80% { background-position: 0% 100%; }
-  86.66667% { background-position: 33.33333% 100%; }
-  93.33333% { background-position: 66.66667% 100%; }
-  100% { background-position: 100% 100%; }
+  6.25% { background-position: 33.33333% 0%; }
+  12.5% { background-position: 66.66667% 0%; }
+  18.75% { background-position: 100% 0%; }
+  25% { background-position: 0% 33.33333%; }
+  31.25% { background-position: 33.33333% 33.33333%; }
+  37.5% { background-position: 66.66667% 33.33333%; }
+  43.75% { background-position: 100% 33.33333%; }
+  50% { background-position: 0% 66.66667%; }
+  56.25% { background-position: 33.33333% 66.66667%; }
+  62.5% { background-position: 66.66667% 66.66667%; }
+  68.75% { background-position: 100% 66.66667%; }
+  75% { background-position: 0% 100%; }
+  81.25% { background-position: 33.33333% 100%; }
+  87.5% { background-position: 66.66667% 100%; }
+  93.75%, 100% { background-position: 100% 100%; }
 }
