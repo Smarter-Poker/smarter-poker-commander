@@ -186,6 +186,7 @@ function ClassicStreamOverlay() {
   const [resolvedVenueId, setResolvedVenueId] = useState('');
   const [overlayData, setOverlayData] = useState(null);
   const [cashOverlay, setCashOverlay] = useState(null);
+  const [livePotsStandings, setLivePotsStandings] = useState([]);
   const [remainingSeconds, setRemainingSeconds] = useState(null);
   const [bufferingSecondsLeft, setBufferingSecondsLeft] = useState(0);
   const [loadError, setLoadError] = useState('');
@@ -361,19 +362,39 @@ function ClassicStreamOverlay() {
       const payoutsInfo = asObject(cData.payouts);
       const chipsInfo = asObject(cData.chips);
       const chipPlayers = asArray(chipsInfo.players);
+      const wave5Telemetry = asObject(cData.wave5_telemetry || settingsObj.wave5_telemetry);
       const wave5Obj = asObject(cData.wave5 || settingsObj.wave5 || settingsObj.wave5_state);
+      const telBreakObj = wave5Telemetry.break_chip_counts && !Array.isArray(wave5Telemetry.break_chip_counts)
+        ? asObject(wave5Telemetry.break_chip_counts)
+        : null;
+      const settingsBreakObj = settingsObj.wave5_break_chips && !Array.isArray(settingsObj.wave5_break_chips)
+        ? asObject(settingsObj.wave5_break_chips)
+        : null;
       const rawBreakSubmissions = asArray(
-        cData.break_chip_counts
+        telBreakObj?.submissions
+        || telBreakObj?.entries
+        || (Array.isArray(wave5Telemetry.break_chip_counts) ? wave5Telemetry.break_chip_counts : null)
+        || settingsBreakObj?.submissions
+        || settingsBreakObj?.entries
+        || (Array.isArray(settingsObj.wave5_break_chips) ? settingsObj.wave5_break_chips : null)
+        || cData.break_chip_counts
         || wave5Obj.break_chip_counts
         || settingsObj.break_chip_counts
       );
-      const breakChipSummary = reconcileBreakChipCounts(rawBreakSubmissions, {
+      const computedBreakSummary = reconcileBreakChipCounts(rawBreakSubmissions, {
         totalChipsInPlay: asNumber(mergedTournament.total_chips_in_play, 0),
       });
+      const breakChipSummary = telBreakObj && typeof telBreakObj.verified_count === 'number'
+        ? { ...computedBreakSummary, ...telBreakObj }
+        : (settingsBreakObj?.summary && typeof settingsBreakObj.summary.verified_count === 'number'
+          ? { ...computedBreakSummary, ...settingsBreakObj.summary }
+          : computedBreakSummary);
       const verifiedBreakNames = new Set(
-        rawBreakSubmissions
-          .filter((s) => Boolean(s?.dealer_verified))
-          .map((s) => String(s?.player_id || s?.player_name || '').trim().toLowerCase())
+        [
+          ...rawBreakSubmissions.filter((s) => Boolean(s?.dealer_verified)),
+          ...asArray(telBreakObj?.verified_players),
+        ]
+          .map((s) => (typeof s === 'string' ? s : String(s?.player_id || s?.player_name || '')).trim().toLowerCase())
           .filter(Boolean)
       );
       const leaderRaw = chipPlayers.length > 0 ? chipPlayers[0] : null;
@@ -395,19 +416,37 @@ function ClassicStreamOverlay() {
           dealerVerified: isDealerVerified,
         };
       });
-      const rawMixedCfg = asObject(cData.mixed_game || wave5Obj.mixed_game || settingsObj.mixed_game);
+      const rawMixedCfg = asObject(
+        wave5Telemetry.mixed_game_rotation
+        || settingsObj.wave5_mixed_game
+        || cData.mixed_game
+        || wave5Obj.mixed_game
+        || settingsObj.mixed_game
+      );
       const mixedGameState = computeMixedGameRotationState({
         rotationKey: rawMixedCfg.rotation_key || rawMixedCfg.rotationKey || mergedTournament.game_variant || 'horse',
         customGames: Array.isArray(rawMixedCfg.custom_games || rawMixedCfg.games) ? (rawMixedCfg.custom_games || rawMixedCfg.games) : null,
         mode: rawMixedCfg.mode || 'hands',
-        handsPerGame: asNumber(rawMixedCfg.hands_per_game ?? rawMixedCfg.handsPerGame, 8) || 8,
+        handsPerGame: asNumber(rawMixedCfg.hands_per_game ?? rawMixedCfg.handsPerGame ?? rawMixedCfg.units_per_game, 8) || 8,
         minutesPerGame: asNumber(rawMixedCfg.minutes_per_game ?? rawMixedCfg.minutesPerGame, 30) || 30,
         currentHandNumber: asNumber(rawMixedCfg.current_hand_number ?? rawMixedCfg.currentHandNumber, 1) || 1,
         elapsedMinutes: asNumber(rawMixedCfg.elapsed_minutes ?? rawMixedCfg.elapsedMinutes, 0),
         dealerSelectedGame: rawMixedCfg.dealer_selected_game || rawMixedCfg.dealerSelectedGame || '',
       });
-      const rawPotsCfg = asObject(cData.pots_leaderboard || wave5Obj.pots_leaderboard || settingsObj.pots_leaderboard);
-      const rawPotsStandings = asArray(rawPotsCfg.standings || cData.pots_standings || settingsObj.pots_standings);
+      const rawPotsCfg = asObject(
+        wave5Telemetry.pots_leaderboard
+        || cData.pots_leaderboard
+        || wave5Obj.pots_leaderboard
+        || settingsObj.pots_leaderboard
+      );
+      const rawPotsStandings = asArray(
+        cData.wave5_pots_standings
+        || wave5Telemetry.wave5_pots_standings
+        || rawPotsCfg.standings
+        || cData.pots_standings
+        || settingsObj.wave5_pots_standings
+        || settingsObj.pots_standings
+      );
       const rawPotsResults = asArray(rawPotsCfg.event_results || rawPotsCfg.results);
       const computedPots = rawPotsStandings.length > 0
         ? {
@@ -566,10 +605,58 @@ function ClassicStreamOverlay() {
     return () => controller.abort();
   }, [router.isReady, isCashTableMode, resolvedTournamentId, fetchOverlayState, fetchCashTableState]);
 
+  // Best-effort non-blocking fetch of venue Player-Of-The-Series standings for ?widget=pots-leaderboard
+  const fetchVenuePotsLeaderboard = useCallback(async (signal) => {
+    const vid = resolvedVenueId || queryVenueId;
+    if (!vid) return;
+    if (widgetMode !== 'pots-leaderboard') return;
+    const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
+    try {
+      const res = await commanderFetch(
+        `/api/commander/tournaments/leaderboards?venue_id=${encodeURIComponent(vid)}`,
+        fetchOpts
+      );
+      const json = await res.json().catch(() => null);
+      if (signal?.aborted || !res.ok || !json) return;
+      const d = apiData(json);
+      const rawRows = asArray(
+        d.wave5_pots_standings
+        || json.wave5_pots_standings
+        || d.standings
+        || d.leaderboard
+        || asArray(d.leaderboards)[0]?.wave5_pots_standings
+        || asArray(d.leaderboards)[0]?.standings
+      );
+      if (rawRows.length > 0) {
+        setLivePotsStandings(
+          rawRows.slice(0, 10).map((row, idx) => ({
+            rank: asNumber(row?.rank, idx + 1),
+            alias: formatPublicPlayerAlias(row?.player_name || row?.name || `Player ${idx + 1}`),
+            points: asNumber(row?.points ?? row?.total_points, 0),
+            wins: asNumber(row?.wins, 0),
+            cashes: asNumber(row?.cashes, 0),
+          }))
+        );
+      }
+    } catch { /* non-blocking best-effort */ }
+  }, [resolvedVenueId, queryVenueId, widgetMode]);
+
+  useEffect(() => {
+    if (!router.isReady || widgetMode !== 'pots-leaderboard') return undefined;
+    const vid = resolvedVenueId || queryVenueId;
+    if (!vid) return undefined;
+    const controller = new AbortController();
+    fetchVenuePotsLeaderboard(controller.signal);
+    return () => controller.abort();
+  }, [router.isReady, widgetMode, resolvedVenueId, queryVenueId, fetchVenuePotsLeaderboard]);
+
   // Supabase broadcast sync + adaptive polling fallback (automatically cleaned up on unmount)
   useCommanderSync(resolvedVenueId || '', () => {
     if (isCashTableMode) fetchCashTableState();
-    else fetchOverlayState();
+    else {
+      fetchOverlayState();
+      if (widgetMode === 'pots-leaderboard') fetchVenuePotsLeaderboard();
+    }
   }, {
     entities: isCashTableMode ? ['tables', 'games', 'streaming', 'dealers'] : ['tournaments'],
     poll: { fastMs: POLL_FAST_MS, slowMs: POLL_SLOW_MS },
@@ -752,7 +839,16 @@ function ClassicStreamOverlay() {
     const payoutPlaces = asArray(overlayData?.payoutPlaces);
     const mv = overlayData?.mysteryVault || null;
     const mg = overlayData?.mixedGameState || computeMixedGameRotationState();
-    const potsBoard = overlayData?.potsLeaderboard || { formula: 'wsop_weighted', total_players: 0, standings: [] };
+    const overlayPots = overlayData?.potsLeaderboard || { formula: 'wsop_weighted', total_players: 0, standings: [] };
+    const potsBoard = asArray(overlayPots.standings).length > 0
+      ? overlayPots
+      : (livePotsStandings.length > 0
+        ? {
+            formula: overlayPots.formula || 'wsop_weighted',
+            total_players: livePotsStandings.length,
+            standings: livePotsStandings,
+          }
+        : overlayPots);
     const breakChipSummary = overlayData?.breakChipSummary || null;
     const huOne = topStacks[0] || { alias: 'Player 1', chips: 0 };
     const huTwo = topStacks[1] || { alias: 'Player 2', chips: 0 };
@@ -960,7 +1056,7 @@ function ClassicStreamOverlay() {
                         key={`${tier.index}-${tier.amount}`}
                         className={`px-2 py-1 rounded text-[11px] font-bold border tabular-nums ${
                           tier.remaining > 0
-                            ? 'bg-[#132240] border-[#1054AE] text-[#F2F7FF]'
+                            ? 'bg-[#0D192E] border-[#1054AE] text-[#F2F7FF]'
                             : 'bg-[#0A1829] border-[#1E3A5F] text-[#9FB3C8] line-through opacity-60'
                         }`}
                       >

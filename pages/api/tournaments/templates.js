@@ -431,6 +431,7 @@ async function createTemplate(req, res, staff) {
                 success: true,
                 data: {
                     auto_tune: autoTune,
+                    persisted: Boolean(existingTpl && req.body?.preview_only !== true),
                     ...(updatedTemplate ? { template: updatedTemplate } : {}),
                 },
             });

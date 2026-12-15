@@ -71,6 +71,7 @@ import {
   buildLateRegLastCallCampaign,
   evaluateTournamentHardwareReadiness,
   reconcileBreakChipCounts,
+  evaluateTagTeamRosterState,
 } from '../../../../src/lib/commander/tournamentOperationsWave5';
 import { summarizeMysteryBountyPool } from '../../../../src/lib/commander/mysteryBounty';
 import { sanitizePauseReason } from '../../../../src/lib/commander/announcementVoices';
@@ -727,8 +728,8 @@ export default async function handler(req, res) {
         return handleTagFeatureMoment(req, res, tournamentId, caller);
       }
 
-      // Wave 5: Floor dispatch ticket, mixed-game advance, and break chip verification are open to paired table tablets AND staff
-      if (['floor_dispatch_ticket', 'advance_mixed_game', 'submit_break_chips'].includes(req.body?.action)) {
+      // Wave 5: Floor dispatch ticket, mixed-game advance, break chip verification, and tag-team swaps are open to paired table tablets AND staff
+      if (['floor_dispatch_ticket', 'advance_mixed_game', 'submit_break_chips', 'tag_team_swap'].includes(req.body?.action)) {
         const caller = await resolveTableTabletCaller(req, res, getSupabase(), {
           allowDevice: true,
           guardStaffImpl: guardWriteStaff,
@@ -1310,11 +1311,9 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
 
     let vipLateRegNudges = [];
     if (isLateRegStillOpen) {
-      const minutesToLateRegClose = Number(
-        lateRegMetrics?.minutesUntilClose
-        ?? lateRegMetrics?.minutes_until_close
-        ?? Math.max(1, Math.round(remainingSeconds / 60))
-      );
+      const minutesToLateRegClose = lateRegMetrics?.secondsUntilLateRegClose != null
+        ? Math.round(Number(lateRegMetrics.secondsUntilLateRegClose) / 60)
+        : Math.max(1, Math.round(remainingSeconds / 60));
       const isAuthorizedFloor = fullNamesResolved ?? await clockCallerSeesFullNames(req, getSupabase(), tournament.venue_id);
       let regularCashPlayers = [];
       let registeredPlayerIds = [];
@@ -1390,7 +1389,9 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       ? settings.wave5_hardware
       : {};
     const wave5LateRegMins = isLateRegStillOpen
-      ? Number(lateRegMetrics?.minutesUntilClose ?? lateRegMetrics?.minutes_until_close ?? Math.max(0, Math.round(remainingSeconds / 60)))
+      ? (lateRegMetrics?.secondsUntilLateRegClose != null
+          ? Math.round(Number(lateRegMetrics.secondsUntilLateRegClose) / 60)
+          : Math.max(0, Math.round(remainingSeconds / 60)))
       : 0;
     const wave5PenaltiesRaw = Array.isArray(settings.wave5_penalties) ? settings.wave5_penalties : [];
     const wave5ActivePenalties = wave5PenaltiesRaw
@@ -1470,6 +1471,25 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         }
       ),
       active_penalties: wave5ActivePenalties,
+      tag_team_rosters: (Array.isArray(settings.wave5_tag_team) ? settings.wave5_tag_team : [])
+        .filter((team) => team && typeof team === 'object')
+        .map((team) => {
+          const evaluated = evaluateTagTeamRosterState({
+            teamId: team.team_id || team.id || '',
+            members: Array.isArray(team.members) ? team.members : [],
+            activeMemberId: team.active_member_id || null,
+            swapHistory: Array.isArray(team.swap_history) ? team.swap_history : [],
+            mandatoryMinSwaps: Number(team.mandatory_min_swaps ?? 1),
+          });
+          return {
+            ...evaluated,
+            team_name: team.team_name || null,
+            table_number: team.table_number ?? null,
+            members: Array.isArray(team.members) ? team.members : [],
+            swap_history: Array.isArray(team.swap_history) ? team.swap_history : [],
+            updated_at: team.updated_at || null,
+          };
+        }),
     };
 
     return res.status(200).json({
@@ -1808,17 +1828,31 @@ async function handleWave5TabletOrStaffAction(req, res, tournamentId, caller) {
     const nowMs = Date.now();
 
     if (action === 'floor_dispatch_ticket') {
-      const requestedBy = req.body?.requested_by
-        || (caller.access === 'staff' ? (caller.staff?.name || caller.staff?.display_name || 'Floor Staff') : `Table ${tableNumber} Tablet`);
-      const ticket = buildFloorDispatchTicket({
-        tableNumber,
-        category: req.body?.category || 'floor_call',
+      const clientTicket = (req.body?.ticket && typeof req.body.ticket === 'object' && !Array.isArray(req.body.ticket))
+        ? req.body.ticket
+        : null;
+      const ticketTableNum = (clientTicket?.table_number != null && Number.isInteger(Number(clientTicket.table_number)) && Number(clientTicket.table_number) > 0)
+        ? Number(clientTicket.table_number)
+        : tableNumber;
+      if (caller.access === 'device' && clientTicket?.table_number != null && denyWrongDeviceTable(res, caller, ticketTableNum)) {
+        return;
+      }
+      const requestedBy = clientTicket?.requested_by
+        || req.body?.requested_by
+        || (caller.access === 'staff' ? (caller.staff?.name || caller.staff?.display_name || 'Floor Staff') : `Table ${ticketTableNum} Tablet`);
+      const builtTicket = buildFloorDispatchTicket({
+        tableNumber: ticketTableNum,
+        category: clientTicket?.category || req.body?.category || 'floor_call',
         requestedBy,
-        notes: req.body?.notes || '',
-        rulingCode: req.body?.ruling_code || '',
-        rulingSummary: req.body?.ruling_summary || '',
-        nowMs,
+        notes: clientTicket?.notes ?? req.body?.notes ?? '',
+        rulingCode: clientTicket?.ruling_code ?? req.body?.ruling_code ?? '',
+        rulingSummary: clientTicket?.ruling_summary ?? req.body?.ruling_summary ?? '',
+        nowMs: Number(clientTicket?.created_at_ms) || nowMs,
       });
+      const clientTicketId = typeof clientTicket?.id === 'string' && clientTicket.id.trim()
+        ? clientTicket.id.trim().slice(0, 64)
+        : null;
+      const ticket = clientTicketId ? { ...builtTicket, id: clientTicketId } : builtTicket;
 
       let nextTickets = [];
       const patched = await applyTournamentSettingsPatch(getSupabase(), {
@@ -1826,7 +1860,7 @@ async function handleWave5TabletOrStaffAction(req, res, tournamentId, caller) {
         venueId: tournament.venue_id,
         computePatch: (fresh) => {
           const prev = Array.isArray(fresh.wave5_floor_dispatch) ? fresh.wave5_floor_dispatch : [];
-          nextTickets = [...prev, ticket].slice(-200);
+          nextTickets = [...prev.filter((t) => !t || String(t.id) !== String(ticket.id)), ticket].slice(-200);
           return { wave5_floor_dispatch: nextTickets };
         },
       });
@@ -1914,16 +1948,49 @@ async function handleWave5TabletOrStaffAction(req, res, tournamentId, caller) {
     }
 
     if (action === 'submit_break_chips') {
-      const chipCount = Math.max(0, Number(req.body?.chip_count) || 0);
-      const submission = {
-        player_id: req.body?.player_id || null,
-        player_name: String(req.body?.player_name || 'Player').trim().slice(0, 120),
-        table_number: tableNumber,
-        chip_count: chipCount,
-        dealer_verified: true,
-        verified_by: caller.access === 'staff' ? (caller.staff?.id || 'staff') : `tablet:${tableNumber}`,
-        submitted_at: new Date(nowMs).toISOString(),
-      };
+      const verifier = caller.access === 'staff' ? (caller.staff?.id || 'staff') : `tablet:${tableNumber}`;
+      const submittedAt = new Date(nowMs).toISOString();
+      const rawBatch = Array.isArray(req.body?.submissions) ? req.body.submissions : null;
+      let incomingSubmissions = [];
+
+      if (rawBatch) {
+        for (const item of rawBatch.slice(0, 200)) {
+          if (!item || typeof item !== 'object') continue;
+          const itemTableRaw = item.table_number;
+          const hasItemTable = itemTableRaw !== undefined && itemTableRaw !== null && itemTableRaw !== '';
+          if (caller.access === 'device' && hasItemTable && denyWrongDeviceTable(res, caller, itemTableRaw)) {
+            return;
+          }
+          const itemTable = (hasItemTable && Number.isInteger(Number(itemTableRaw)) && Number(itemTableRaw) > 0)
+            ? Number(itemTableRaw)
+            : tableNumber;
+          incomingSubmissions.push({
+            player_id: item.player_id || null,
+            player_name: String(item.player_name || 'Player').trim().slice(0, 120),
+            table_number: itemTable,
+            chip_count: Math.max(0, Number(item.chip_count) || 0),
+            dealer_verified: true,
+            verified_by: verifier,
+            submitted_at: submittedAt,
+          });
+        }
+        if (incomingSubmissions.length === 0) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'submissions Must Contain At Least One Valid Chip Count Entry' },
+          });
+        }
+      } else {
+        incomingSubmissions = [{
+          player_id: req.body?.player_id || null,
+          player_name: String(req.body?.player_name || 'Player').trim().slice(0, 120),
+          table_number: tableNumber,
+          chip_count: Math.max(0, Number(req.body?.chip_count) || 0),
+          dealer_verified: true,
+          verified_by: verifier,
+          submitted_at: submittedAt,
+        }];
+      }
 
       let nextBreakChips = [];
       const patched = await applyTournamentSettingsPatch(getSupabase(), {
@@ -1932,8 +1999,14 @@ async function handleWave5TabletOrStaffAction(req, res, tournamentId, caller) {
         computePatch: (fresh) => {
           const prev = Array.isArray(fresh.wave5_break_chips) ? fresh.wave5_break_chips : [];
           const keyOf = (s) => (s?.player_id ? `id:${s.player_id}` : `name:${String(s?.player_name || '').toLowerCase()}|t:${Number(s?.table_number) || 0}`);
-          const subKey = keyOf(submission);
-          nextBreakChips = [...prev.filter((p) => keyOf(p) !== subKey), submission].slice(-500);
+          const byKey = new Map();
+          for (const p of prev) {
+            if (p && typeof p === 'object') byKey.set(keyOf(p), p);
+          }
+          for (const sub of incomingSubmissions) {
+            byKey.set(keyOf(sub), sub);
+          }
+          nextBreakChips = Array.from(byKey.values()).slice(-500);
           return { wave5_break_chips: nextBreakChips };
         },
       });
@@ -1944,17 +2017,129 @@ async function handleWave5TabletOrStaffAction(req, res, tournamentId, caller) {
       broadcastTableSync({
         venueId: tournament.venue_id,
         tournamentId,
-        tableNumber: submission.table_number,
+        tableNumber: incomingSubmissions[0]?.table_number ?? tableNumber,
         reason: 'wave5_break_chips_verified',
       });
 
       return res.status(200).json({
         success: true,
         data: {
-          submission,
+          submission: incomingSubmissions[0] || null,
+          submissions: incomingSubmissions,
           break_chip_counts: reconcileBreakChipCounts(nextBreakChips, {
             totalChipsInPlay: Number(tournament.total_chips_in_play) || 0,
           }),
+        },
+      });
+    }
+
+    if (action === 'tag_team_swap') {
+      const teamId = String(req.body?.team_id || req.body?.entry_id || req.body?.team_name || '').trim().slice(0, 80);
+      if (!teamId) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'team_id Is Required For tag_team_swap' },
+        });
+      }
+      const rawMembers = Array.isArray(req.body?.members)
+        ? req.body.members
+            .filter((m) => m && typeof m === 'object' && (m.id || m.player_id || m.name || m.player_name))
+            .slice(0, 8)
+            .map((m, idx) => ({
+              id: String(m.id || m.player_id || `member_${idx + 1}`).trim().slice(0, 80),
+              name: String(m.name || m.player_name || `Teammate ${idx + 1}`).trim().slice(0, 120),
+            }))
+        : null;
+      const requestedActiveId = req.body?.active_member_id ?? req.body?.next_member_id ?? req.body?.to_member_id ?? null;
+      const actor = caller.access === 'staff' ? (caller.staff?.id || 'staff') : `tablet:${tableNumber}`;
+      const swapNotes = String(req.body?.notes || req.body?.reason || '').trim().slice(0, 200);
+      const nowIso = new Date(nowMs).toISOString();
+
+      let updatedTeam = null;
+      let evaluatedState = null;
+      let nextTagTeams = [];
+
+      const patched = await applyTournamentSettingsPatch(getSupabase(), {
+        tournamentId,
+        venueId: tournament.venue_id,
+        computePatch: (fresh) => {
+          const prevList = Array.isArray(fresh.wave5_tag_team) ? fresh.wave5_tag_team : [];
+          const existing = prevList.find((t) => t && String(t.team_id) === teamId) || null;
+          const members = (rawMembers && rawMembers.length > 0)
+            ? rawMembers
+            : (Array.isArray(existing?.members) ? existing.members : []);
+          const prevActiveId = existing?.active_member_id ?? members[0]?.id ?? null;
+          let nextActiveId = requestedActiveId != null && String(requestedActiveId).trim()
+            ? String(requestedActiveId).trim()
+            : prevActiveId;
+          if ((requestedActiveId == null || !String(requestedActiveId).trim()) && members.length >= 2) {
+            const curIdx = members.findIndex((m) => String(m.id) === String(prevActiveId));
+            nextActiveId = members[(curIdx + 1) % members.length]?.id || members[0].id;
+          }
+          const prevHistory = Array.isArray(existing?.swap_history) ? existing.swap_history : [];
+          const didSwap = Boolean(nextActiveId && (
+            (prevActiveId && String(nextActiveId) !== String(prevActiveId))
+            || req.body?.record_swap === true
+            || (existing && prevActiveId == null)
+          ));
+          const swapHistory = didSwap
+            ? [
+                ...prevHistory,
+                {
+                  swapped_at: nowIso,
+                  from_member_id: prevActiveId || null,
+                  to_member_id: nextActiveId,
+                  table_number: tableNumber,
+                  recorded_by: actor,
+                  ...(swapNotes ? { notes: swapNotes } : {}),
+                },
+              ].slice(-100)
+            : prevHistory;
+          const mandatoryMinSwaps = req.body?.mandatory_min_swaps !== undefined
+            ? Math.max(0, Number(req.body.mandatory_min_swaps) || 0)
+            : Math.max(0, Number(existing?.mandatory_min_swaps ?? 1) || 0);
+          evaluatedState = evaluateTagTeamRosterState({
+            teamId,
+            members,
+            activeMemberId: nextActiveId,
+            swapHistory,
+            mandatoryMinSwaps,
+          });
+          updatedTeam = {
+            team_id: teamId,
+            team_name: String(req.body?.team_name || existing?.team_name || teamId).trim().slice(0, 120),
+            table_number: tableNumber,
+            members,
+            active_member_id: evaluatedState.active_member_id,
+            swap_history: swapHistory,
+            mandatory_min_swaps: mandatoryMinSwaps,
+            updated_at: nowIso,
+            updated_by: actor,
+          };
+          nextTagTeams = [
+            ...prevList.filter((t) => !t || String(t.team_id) !== teamId),
+            updatedTeam,
+          ].slice(-200);
+          return { wave5_tag_team: nextTagTeams };
+        },
+      });
+      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Save Tag-Team Swap' } });
+
+      broadcastTableSync({
+        venueId: tournament.venue_id,
+        tournamentId,
+        tableNumber,
+        reason: 'wave5_tag_team_swap',
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          team: updatedTeam,
+          roster_state: evaluatedState,
+          tag_team_rosters: nextTagTeams,
         },
       });
     }
@@ -2410,35 +2595,252 @@ export async function handleClockAction(req, res, tournamentId, staff) {
       });
     }
 
+    if (action === 'wave5_settings_patch') {
+      const WAVE5_ALLOWED_KEYS = new Set([
+        'wave5_hardware',
+        'wave5_alternate_holds',
+        'wave5_zones',
+        'wave5_seating_conflicts',
+        'wave5_cage_shift',
+        'wave5_chip_inventory',
+        'wave5_overlay_forecast',
+        'wave5_owner_pnl',
+      ]);
+      const rawPatchObj = (req.body?.patch && typeof req.body.patch === 'object' && !Array.isArray(req.body.patch))
+        ? req.body.patch
+        : null;
+      const sanitizedPatch = {};
+      if (rawPatchObj) {
+        for (const [k, v] of Object.entries(rawPatchObj)) {
+          if (!WAVE5_ALLOWED_KEYS.has(k)) {
+            return res.status(400).json({
+              success: false,
+              error: { code: 'VALIDATION_ERROR', message: `Setting Key "${k}" Is Not Permitted In wave5_settings_patch` },
+            });
+          }
+          sanitizedPatch[k] = v;
+        }
+      } else {
+        for (const k of WAVE5_ALLOWED_KEYS) {
+          if (req.body?.[k] !== undefined) sanitizedPatch[k] = req.body[k];
+        }
+      }
+      const patchedKeys = Object.keys(sanitizedPatch);
+      if (patchedKeys.length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'At Least One Allowlisted Wave 5 Setting Key Is Required' },
+        });
+      }
+
+      const patched = await applyTournamentSettingsPatch(getSupabase(), {
+        tournamentId,
+        venueId: tournament.venue_id,
+        patch: sanitizedPatch,
+      });
+      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Persist Wave 5 Settings Patch' } });
+
+      broadcastTableSync({
+        venueId: tournament.venue_id,
+        tournamentId,
+        tableNumber: null,
+        reason: 'wave5_settings_patched',
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          patched_keys: patchedKeys,
+          settings: sanitizedPatch,
+        },
+      });
+    }
+
     if (action === 'replay_offline_queue') {
       const queue = Array.isArray(req.body?.queue) ? req.body.queue : [];
       const reconciliation = reconcileOfflineMutationQueue(queue);
-      const nowIso = new Date().toISOString();
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const actorId = staff?.id || 'staff';
+      const defaultTableSeats = Number(tournament.settings?.table_max) || 9;
+
+      let executedCount = 0;
+      let executedActions = [];
 
       const patched = await applyTournamentSettingsPatch(getSupabase(), {
         tournamentId,
         venueId: tournament.venue_id,
         computePatch: (fresh) => {
-          const prev = Array.isArray(fresh.wave5_offline_replays) ? fresh.wave5_offline_replays : [];
+          const patch = {};
+          let floorDispatch = Array.isArray(fresh.wave5_floor_dispatch) ? [...fresh.wave5_floor_dispatch] : [];
+          let mixedGame = (fresh.wave5_mixed_game && typeof fresh.wave5_mixed_game === 'object') ? { ...fresh.wave5_mixed_game } : {};
+          let breakChips = Array.isArray(fresh.wave5_break_chips) ? [...fresh.wave5_break_chips] : [];
+          let penalties = Array.isArray(fresh.wave5_penalties) ? [...fresh.wave5_penalties] : [];
+
+          let touchedDispatch = false;
+          let touchedMixed = false;
+          let touchedBreakChips = false;
+          let touchedPenalties = false;
+          executedCount = 0;
+          executedActions = [];
+
+          for (const item of reconciliation.replay_batch) {
+            if (!item || typeof item !== 'object') continue;
+            const payload = (item.payload && typeof item.payload === 'object' && !Array.isArray(item.payload))
+              ? item.payload
+              : item;
+            const queuedAction = String(item.action || payload.action || '').trim();
+
+            if (queuedAction === 'floor_dispatch_ticket') {
+              const clientTicket = (payload.ticket && typeof payload.ticket === 'object' && !Array.isArray(payload.ticket))
+                ? payload.ticket
+                : null;
+              const tblNum = Math.max(1, Number(clientTicket?.table_number ?? payload.table_number ?? 1) || 1);
+              const built = buildFloorDispatchTicket({
+                tableNumber: tblNum,
+                category: clientTicket?.category || payload.category || 'floor_call',
+                requestedBy: clientTicket?.requested_by || payload.requested_by || `Offline Replay (${actorId})`,
+                notes: clientTicket?.notes ?? payload.notes ?? '',
+                rulingCode: clientTicket?.ruling_code ?? payload.ruling_code ?? '',
+                rulingSummary: clientTicket?.ruling_summary ?? payload.ruling_summary ?? '',
+                nowMs: Number(clientTicket?.created_at_ms ?? item.client_ts) || nowMs,
+              });
+              const clientId = typeof clientTicket?.id === 'string' && clientTicket.id.trim()
+                ? clientTicket.id.trim().slice(0, 64)
+                : null;
+              const ticket = clientId ? { ...built, id: clientId } : built;
+              floorDispatch = [...floorDispatch.filter((t) => !t || String(t.id) !== String(ticket.id)), ticket].slice(-200);
+              touchedDispatch = true;
+              executedCount += 1;
+              executedActions.push('floor_dispatch_ticket');
+            } else if (queuedAction === 'advance_mixed_game') {
+              const prevHand = Math.max(1, Number(mixedGame.current_hand_number) || 1);
+              const inc = payload.increment_hands !== undefined ? Number(payload.increment_hands) : 1;
+              const nextHand = payload.current_hand_number !== undefined
+                ? Math.max(1, Number(payload.current_hand_number) || 1)
+                : Math.max(1, prevHand + (Number.isFinite(inc) ? inc : 1));
+              mixedGame = {
+                ...mixedGame,
+                rotation_key: payload.rotation_key ?? mixedGame.rotation_key ?? fresh.game_variant ?? tournament.variant ?? 'horse',
+                ...(Array.isArray(payload.custom_games) ? { custom_games: payload.custom_games } : {}),
+                mode: payload.mode ?? mixedGame.mode ?? 'hands',
+                hands_per_game: Number(payload.hands_per_game ?? mixedGame.hands_per_game ?? 8) || 8,
+                minutes_per_game: Number(payload.minutes_per_game ?? mixedGame.minutes_per_game ?? 30) || 30,
+                current_hand_number: nextHand,
+                dealer_selected_game: payload.dealer_selected_game !== undefined
+                  ? String(payload.dealer_selected_game || '')
+                  : (mixedGame.dealer_selected_game || ''),
+                updated_at: nowIso,
+              };
+              touchedMixed = true;
+              executedCount += 1;
+              executedActions.push('advance_mixed_game');
+            } else if (queuedAction === 'submit_break_chips') {
+              const keyOf = (s) => (s?.player_id ? `id:${s.player_id}` : `name:${String(s?.player_name || '').toLowerCase()}|t:${Number(s?.table_number) || 0}`);
+              const byKey = new Map();
+              for (const p of breakChips) {
+                if (p && typeof p === 'object') byKey.set(keyOf(p), p);
+              }
+              const subList = Array.isArray(payload.submissions)
+                ? payload.submissions.filter((s) => s && typeof s === 'object').slice(0, 200)
+                : [payload];
+              for (const s of subList) {
+                const entry = {
+                  player_id: s.player_id || null,
+                  player_name: String(s.player_name || 'Player').trim().slice(0, 120),
+                  table_number: Math.max(1, Number(s.table_number ?? payload.table_number ?? 1) || 1),
+                  chip_count: Math.max(0, Number(s.chip_count) || 0),
+                  dealer_verified: true,
+                  verified_by: `replay:${actorId}`,
+                  submitted_at: nowIso,
+                };
+                byKey.set(keyOf(entry), entry);
+              }
+              breakChips = Array.from(byKey.values()).slice(-500);
+              touchedBreakChips = true;
+              executedCount += 1;
+              executedActions.push('submit_break_chips');
+            } else if (queuedAction === 'record_player_penalty') {
+              const playerId = payload.player_id ? String(payload.player_id) : null;
+              const playerName = String(payload.player_name || 'Player').trim().slice(0, 120);
+              const priorCount = penalties.filter((p) => (
+                (playerId && p?.player_id && String(p.player_id) === playerId)
+                || (!playerId && p?.player_name && String(p.player_name).toLowerCase() === playerName.toLowerCase())
+              )).length;
+              const tableSeats = Number(payload.table_seats) || defaultTableSeats;
+              const handsElapsed = Math.max(0, Number(payload.hands_elapsed) || 0);
+              const startedAtMs = Number(payload.started_at_ms ?? item.client_ts) || nowMs;
+              const evaluated = evaluatePlayerPenaltyState({
+                penaltyType: String(payload.penalty_type || '1_orbit').trim(),
+                tableSeats,
+                handsElapsed,
+                startedAtMs,
+                nowMs,
+                priorPenaltyCount: payload.prior_penalty_count !== undefined ? Number(payload.prior_penalty_count) : priorCount,
+                reason: String(payload.reason || '').trim().slice(0, 200),
+              });
+              const pen = {
+                id: payload.penalty_id || `pen_${startedAtMs}_${Math.random().toString(36).slice(2, 7)}`,
+                player_id: playerId,
+                player_name: playerName,
+                table_number: payload.table_number != null ? Number(payload.table_number) : null,
+                seat_number: payload.seat_number != null ? Number(payload.seat_number) : null,
+                table_seats: tableSeats,
+                hands_elapsed: handsElapsed,
+                started_at_ms: startedAtMs,
+                recorded_by: actorId,
+                ...evaluated,
+              };
+              penalties = [...penalties.filter((p) => !p || p.id !== pen.id), pen].slice(-200);
+              touchedPenalties = true;
+              executedCount += 1;
+              executedActions.push('record_player_penalty');
+            }
+          }
+
+          if (touchedDispatch) patch.wave5_floor_dispatch = floorDispatch;
+          if (touchedMixed) patch.wave5_mixed_game = mixedGame;
+          if (touchedBreakChips) patch.wave5_break_chips = breakChips;
+          if (touchedPenalties) patch.wave5_penalties = penalties;
+
+          const prevReplays = Array.isArray(fresh.wave5_offline_replays) ? fresh.wave5_offline_replays : [];
           const auditEntry = {
             replayed_at: nowIso,
             replayed_by: staff?.id || null,
             submitted_count: queue.length,
             accepted_count: reconciliation.replay_batch.length,
+            executed_count: executedCount,
+            executed_actions: executedActions,
             deduplicated_count: reconciliation.deduplicated_count,
             conflict_count: reconciliation.conflict_count,
           };
-          return { wave5_offline_replays: [...prev, auditEntry].slice(-50) };
+          patch.wave5_offline_replays = [...prevReplays, auditEntry].slice(-50);
+          return patch;
         },
       });
       if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
       if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
       if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Persist Offline Replay Audit' } });
 
+      if (executedCount > 0) {
+        broadcastTableSync({
+          venueId: tournament.venue_id,
+          tournamentId,
+          tableNumber: null,
+          reason: 'wave5_offline_queue_replayed',
+        });
+      }
+
       return res.status(200).json({
         success: true,
         data: {
-          offline_replay: reconciliation,
+          offline_replay: {
+            ...reconciliation,
+            executed_count: executedCount,
+            executed_actions: executedActions,
+          },
         },
       });
     }

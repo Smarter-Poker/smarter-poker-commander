@@ -41,6 +41,11 @@ import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { runInBatches } from '../../../../src/lib/commander/batchAsync';
 import { auditChipsInPlay } from '../../../../src/lib/commander/tournamentAnalytics';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
+import {
+  resolveTableTabletCaller,
+  denyWrongDeviceTable,
+  broadcastTableSync,
+} from '../../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -197,6 +202,230 @@ function buildChipAudit(tournament, allEntries = [], countedStacks = []) {
   });
 }
 
+async function handleBagPhotoProof(req, res, tournamentId) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const caller = await resolveTableTabletCaller(req, res, getSupabase(), {
+    allowDevice: true,
+    guardStaffImpl: guardStaff,
+  });
+  if (!caller.ok) return;
+
+  if (!tournamentId) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Tournament ID Required' },
+    });
+  }
+
+  const { data: tournament, error: tErr } = await getSupabase()
+    .from('commander_tournaments')
+    .select('id, venue_id, name, status, current_day')
+    .eq('id', tournamentId)
+    .maybeSingle();
+
+  if (tErr) {
+    console.error('[bag-and-tag] bag_photo_proof tournament read failed', {
+      tournamentId, code: tErr.code, message: tErr.message,
+    });
+    return res.status(500).json({
+      success: false,
+      error: { code: 'DB_ERROR', message: 'Failed To Read The Tournament' },
+    });
+  }
+  if (!tournament) {
+    return res.status(404).json({
+      success: false,
+      error: { code: 'NOT_FOUND', message: 'Tournament Not Found' },
+    });
+  }
+
+  const venueScopeActor = caller.access === 'staff' ? caller.staff : { venue_id: caller.venueId };
+  if (denyCrossVenue(res, venueScopeActor, tournament)) return;
+
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const proofObj = (body.bag_photo_proof && typeof body.bag_photo_proof === 'object' && !Array.isArray(body.bag_photo_proof))
+    ? body.bag_photo_proof
+    : {};
+
+  const rawTableNum = body.table_number ?? proofObj.table_number;
+  if (caller.access === 'device' && rawTableNum !== undefined && rawTableNum !== null && rawTableNum !== '') {
+    if (denyWrongDeviceTable(res, caller, rawTableNum)) return;
+  }
+
+  const entryId = typeof body.entry_id === 'string' && body.entry_id.trim() ? body.entry_id.trim() : null;
+  const playerId = typeof body.player_id === 'string' && body.player_id.trim() ? body.player_id.trim() : null;
+  if (!entryId && !playerId) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'entry_id Or player_id Is Required For bag_photo_proof' },
+    });
+  }
+
+  let entryQuery = getSupabase()
+    .from('commander_tournament_entries')
+    .select('id, tournament_id, player_id, player_name, status, table_number, seat_number, current_chips, metadata')
+    .eq('tournament_id', tournamentId);
+  if (entryId) {
+    entryQuery = entryQuery.eq('id', entryId);
+  } else {
+    entryQuery = entryQuery.eq('player_id', playerId).neq('status', 'cancelled').limit(1);
+  }
+
+  const { data: entryRows, error: eErr } = await entryQuery.limit(1);
+  if (eErr) {
+    console.error('[bag-and-tag] bag_photo_proof entry read failed', {
+      tournamentId, entryId, playerId, code: eErr.code, message: eErr.message,
+    });
+    return res.status(500).json({
+      success: false,
+      error: { code: 'DB_ERROR', message: 'Failed To Read Tournament Entry' },
+    });
+  }
+  const entry = Array.isArray(entryRows) ? entryRows[0] : entryRows;
+  if (!entry) {
+    return res.status(404).json({
+      success: false,
+      error: { code: 'NOT_FOUND', message: 'Tournament Entry Not Found' },
+    });
+  }
+
+  const entryTable = entry.table_number ?? entry.metadata?.bagged_from?.table ?? (rawTableNum != null && rawTableNum !== '' ? Number(rawTableNum) : null);
+  if (caller.access === 'device' && denyWrongDeviceTable(res, caller, entryTable)) {
+    return;
+  }
+
+  const rawSeal = body.bag_seal_number ?? proofObj.bag_seal_number ?? body.seal_number ?? proofObj.seal_number;
+  const bagSealNumber = rawSeal !== undefined && rawSeal !== null && String(rawSeal).trim()
+    ? String(rawSeal).trim().slice(0, 80)
+    : null;
+  const rawVerifiedChips = body.verified_chips ?? proofObj.verified_chips ?? body.chip_count ?? proofObj.chip_count;
+  const hasExplicitChips = rawVerifiedChips !== undefined && rawVerifiedChips !== null && rawVerifiedChips !== '';
+  const parsedChips = hasExplicitChips ? Number(rawVerifiedChips) : Number(entry.current_chips || 0);
+  if (hasExplicitChips && (!Number.isFinite(parsedChips) || parsedChips < 0)) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'verified_chips Must Be A Non-Negative Number' },
+    });
+  }
+  const verifiedChips = Math.max(0, Math.round(Number.isFinite(parsedChips) ? parsedChips : 0));
+
+  const rawPhotoRef = body.photo_proof_ref ?? proofObj.photo_proof_ref ?? body.bag_photo_ref ?? proofObj.bag_photo_ref;
+  const photoProofRef = rawPhotoRef !== undefined && rawPhotoRef !== null && String(rawPhotoRef).trim()
+    ? String(rawPhotoRef).trim().slice(0, 500)
+    : null;
+
+  const rawDealerBadge = body.dealer_badge ?? proofObj.dealer_badge ?? body.dealer_verified_by ?? proofObj.dealer_verified_by;
+  const dealerBadge = rawDealerBadge !== undefined && rawDealerBadge !== null && String(rawDealerBadge).trim()
+    ? String(rawDealerBadge).trim().slice(0, 80)
+    : null;
+
+  const playerPinConfirm = Boolean(
+    body.player_pin_confirm ?? proofObj.player_pin_confirm ?? body.player_confirmed ?? proofObj.player_confirmed
+  );
+  const explicitDualPin = body.dual_pin_verified ?? proofObj.dual_pin_verified;
+  const dualPinVerified = explicitDualPin !== undefined
+    ? Boolean(explicitDualPin)
+    : Boolean(dealerBadge && playerPinConfirm);
+
+  const capturedAt = new Date().toISOString();
+  const prevMeta = (entry.metadata && typeof entry.metadata === 'object' && !Array.isArray(entry.metadata))
+    ? entry.metadata
+    : {};
+  const prevProof = (prevMeta.bag_photo_proof && typeof prevMeta.bag_photo_proof === 'object' && !Array.isArray(prevMeta.bag_photo_proof))
+    ? prevMeta.bag_photo_proof
+    : {};
+
+  const bagPhotoProof = {
+    ...prevProof,
+    bag_seal_number: bagSealNumber ?? prevProof.bag_seal_number ?? null,
+    verified_chips: verifiedChips,
+    photo_proof_ref: photoProofRef ?? prevProof.photo_proof_ref ?? prevProof.bag_photo_ref ?? null,
+    bag_photo_ref: photoProofRef ?? prevProof.bag_photo_ref ?? prevProof.photo_proof_ref ?? null,
+    dealer_badge: dealerBadge ?? prevProof.dealer_badge ?? prevProof.dealer_verified_by ?? null,
+    dealer_verified_by: dealerBadge ?? prevProof.dealer_verified_by ?? prevProof.dealer_badge ?? null,
+    player_pin_confirm: playerPinConfirm,
+    player_confirmed: playerPinConfirm,
+    dual_pin_verified: dualPinVerified,
+    captured_at: capturedAt,
+    verified_by: caller.access === 'staff' ? (caller.staff?.id || 'staff') : `tablet:${caller.tableNumber}`,
+  };
+
+  const nextMetadata = {
+    ...prevMeta,
+    bag_seal_number: bagPhotoProof.bag_seal_number,
+    verified_chips: verifiedChips,
+    photo_proof_ref: bagPhotoProof.photo_proof_ref,
+    dealer_badge: bagPhotoProof.dealer_badge,
+    player_pin_confirm: playerPinConfirm,
+    dual_pin_verified: dualPinVerified,
+    bag_verified: Boolean(dualPinVerified || bagPhotoProof.dealer_badge),
+    bag_photo_proof: bagPhotoProof,
+  };
+
+  const updatePayload = {
+    metadata: nextMetadata,
+    ...(hasExplicitChips ? { current_chips: verifiedChips } : {}),
+  };
+
+  const { data: updatedEntry, error: updErr } = await getSupabase()
+    .from('commander_tournament_entries')
+    .update(updatePayload)
+    .eq('id', entry.id)
+    .eq('tournament_id', tournamentId)
+    .select('id, player_id, player_name, current_chips, status, metadata')
+    .maybeSingle();
+
+  if (updErr) {
+    console.error('[bag-and-tag] bag_photo_proof update failed', {
+      tournamentId, entryId: entry.id, code: updErr.code, message: updErr.message,
+    });
+    return res.status(500).json({
+      success: false,
+      error: { code: 'DB_ERROR', message: 'Failed To Persist Bag Photo Proof' },
+    });
+  }
+
+  broadcastTableSync({
+    venueId: tournament.venue_id,
+    tournamentId,
+    tableNumber: entryTable != null ? Number(entryTable) : null,
+    reason: 'bag_photo_proof_recorded',
+  });
+
+  await logAction({ action: 'bag_photo_proof', category: 'tournament' }, {
+    venueId: tournament.venue_id,
+    staffId: caller.access === 'staff' ? (caller.staff?.id || null) : null,
+    targetId: entry.id,
+    targetType: 'commander_tournament_entries',
+    targetName: entry.player_name || 'Player',
+    metadata: {
+      tournament_id: tournamentId,
+      bag_seal_number: bagPhotoProof.bag_seal_number,
+      verified_chips: verifiedChips,
+      dual_pin_verified: dualPinVerified,
+      caller_access: caller.access,
+    },
+    req,
+  });
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      entry_id: entry.id,
+      player_id: entry.player_id || null,
+      player_name: entry.player_name || null,
+      bag_seal_number: bagPhotoProof.bag_seal_number,
+      verified_chips: verifiedChips,
+      photo_proof_ref: bagPhotoProof.photo_proof_ref,
+      dealer_badge: bagPhotoProof.dealer_badge,
+      player_pin_confirm: playerPinConfirm,
+      dual_pin_verified: dualPinVerified,
+      bag_photo_proof: bagPhotoProof,
+      entry: updatedEntry || null,
+    },
+  });
+}
+
 export default async function handler(req, res) {
   try {
     if (req.method !== 'GET' && req.method !== 'POST') {
@@ -207,6 +436,10 @@ export default async function handler(req, res) {
       });
     }
     if (!applyRateLimit(req, res, req.method === 'GET' ? LIMITS.read : LIMITS.write)) return;
+
+    if (req.method === 'POST' && req.body?.action === 'bag_photo_proof') {
+      return handleBagPhotoProof(req, res, req.query?.id);
+    }
 
     const staff = await guardStaff(req, res);
     if (!staff) return;

@@ -627,12 +627,19 @@ export function TdPayoutsWave4Section({
 
   // IRS W-2G / 1042-S / Form 5754 Modal State
   const [taxModalOpen, setTaxModalOpen] = useState(false);
-  const [taxGross, setTaxGross] = useState('10000');
-  const [taxBuyin, setTaxBuyin] = useState(String(Number(tournament?.buyin_amount || 0) + Number(tournament?.buyin_fee || 0)));
+  const [taxGross, setTaxGross] = useState('0');
+  const [taxBuyin, setTaxBuyin] = useState(() => String(Number(tournament?.buyin_amount || 0) + Number(tournament?.buyin_fee || 0)));
   const [recipients, setRecipients] = useState([
-    { recipient_name: 'Primary Winner', share_pct: '60', tin_provided: true, is_foreign: false, treaty_exempt: false },
-    { recipient_name: 'Staking Partner', share_pct: '40', tin_provided: true, is_foreign: false, treaty_exempt: false },
+    { recipient_name: 'Primary Winner', share_pct: '100', tin_provided: true, is_foreign: false, treaty_exempt: false },
   ]);
+
+  // Sync buy-in basis when tournament loads asynchronously
+  useEffect(() => {
+    const computed = Number(tournament?.buyin_amount || 0) + Number(tournament?.buyin_fee || 0);
+    if (computed > 0) {
+      setTaxBuyin(String(computed));
+    }
+  }, [tournament?.buyin_amount, tournament?.buyin_fee]);
 
   const unpaidQueue = useMemo(
     () => asArray(cageRows).filter((r) => !r.paid && Number(r.amount) > 0),
@@ -687,6 +694,12 @@ export function TdPayoutsWave4Section({
       setTaxBuyin(String(Math.round(Number(row.invested) || 0)));
       setRecipients([
         { recipient_name: row.player_name || 'Primary Winner', share_pct: '100', tin_provided: true, is_foreign: false, treaty_exempt: false },
+      ]);
+    } else {
+      setTaxGross('0');
+      setTaxBuyin(String(Number(tournament?.buyin_amount || 0) + Number(tournament?.buyin_fee || 0)));
+      setRecipients([
+        { recipient_name: 'Primary Winner', share_pct: '100', tin_provided: true, is_foreign: false, treaty_exempt: false },
       ]);
     }
     setTaxModalOpen(true);
@@ -863,6 +876,7 @@ export function TdPayoutsWave4Section({
               <select
                 value={t.type}
                 onChange={(e) => setTenders((prev) => prev.map((row, i) => (i === idx ? { ...row, type: e.target.value } : row)))}
+                aria-label={`Payout Tender Method ${idx + 1}`}
                 className="col-span-4 px-2.5 py-2 rounded-lg bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
               >
                 {TENDER_OPTIONS.map((opt) => (
@@ -876,6 +890,7 @@ export function TdPayoutsWave4Section({
                 value={t.amount}
                 onChange={(e) => setTenders((prev) => prev.map((row, i) => (i === idx ? { ...row, amount: e.target.value } : row)))}
                 placeholder="Amount ($)"
+                aria-label={`Payout Tender Amount ${idx + 1}`}
                 className="col-span-4 px-2.5 py-2 rounded-lg bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
               />
               <input
@@ -883,6 +898,7 @@ export function TdPayoutsWave4Section({
                 value={t.reference}
                 onChange={(e) => setTenders((prev) => prev.map((row, i) => (i === idx ? { ...row, reference: e.target.value } : row)))}
                 placeholder="Check / Wire Ref"
+                aria-label={`Payout Tender Reference ${idx + 1}`}
                 className="col-span-3 px-2.5 py-2 rounded-lg bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
               />
               <SatinButton
@@ -1000,6 +1016,7 @@ export function TdPayoutsWave4Section({
                   value={rec.recipient_name}
                   onChange={(e) => setRecipients((prev) => prev.map((r, i) => (i === idx ? { ...r, recipient_name: e.target.value } : r)))}
                   placeholder="Recipient Legal Name"
+                  aria-label={`Form 5754 Recipient ${idx + 1} Name`}
                   className="sm:col-span-2 px-2.5 py-1.5 rounded bg-[#0A1829] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
                 />
                 <input
@@ -1009,6 +1026,7 @@ export function TdPayoutsWave4Section({
                   value={rec.share_pct}
                   onChange={(e) => setRecipients((prev) => prev.map((r, i) => (i === idx ? { ...r, share_pct: e.target.value } : r)))}
                   placeholder="Share %"
+                  aria-label={`Form 5754 Recipient ${idx + 1} Share Percentage`}
                   className="px-2.5 py-1.5 rounded bg-[#0A1829] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
                 />
                 <SatinButton
@@ -1388,9 +1406,13 @@ export function TdResultsStructureAutoTunerPanel({
         return;
       }
       setAppliedOnce(true);
+      const d = apiData(json);
+      const persisted = Boolean(d?.persisted ?? d?.template);
       onToast?.({
         type: 'success',
-        text: apiData(json).message || 'Auto-Tuned Blind Structure Saved To Venue Templates.',
+        text: d.message || (persisted
+          ? 'Auto-Tuned Blind Structure Saved To Venue Templates.'
+          : 'Preview Computed (No Linked Venue Template).'),
       });
     } catch {
       onToast?.({ type: 'error', text: 'Could Not Apply Auto-Tune To Venue Template.' });
@@ -1484,6 +1506,7 @@ export function TdRegisterWave4Panel({
   tournament = {},
   selectedPlayer = null,
   venueId = null,
+  dealerBonusCost = 0,
   onChangeWave4Checkout,
 }) {
   const [cashHoursInput, setCashHoursInput] = useState('');
@@ -1500,6 +1523,7 @@ export function TdRegisterWave4Panel({
 
   const baseBuyin = Math.max(0, Number(tournament?.buyin_amount) || 0);
   const baseFee = Math.max(0, Number(tournament?.buyin_fee) || 0);
+  const effectiveDealerBonus = Math.max(0, Number(dealerBonusCost) || 0);
 
   const playerCashMinutes = cashHoursInput !== ''
     ? Math.max(0, (Number(cashHoursInput) || 0) * 60)
@@ -1519,7 +1543,7 @@ export function TdRegisterWave4Panel({
     [playerCashMinutes, playerLeaguePoints, baseBuyin, rules]
   );
 
-  const totalDue = Math.max(0, qualification.effectiveBuyin + baseFee);
+  const totalDue = Math.max(0, qualification.effectiveBuyin + baseFee + effectiveDealerBonus);
 
   const splitResult = useMemo(
     () => reconcileSplitTenderSettlement({
@@ -1535,13 +1559,14 @@ export function TdRegisterWave4Panel({
     if (raw.startsWith('{')) {
       try {
         const obj = JSON.parse(raw);
-        return verifyCrossVenueSatelliteVoucher(obj, venueId || tournament?.venue_id);
+        const verified = verifyCrossVenueSatelliteVoucher(obj, venueId || tournament?.venue_id);
+        return { ...verified, voucher: obj };
       } catch {
         return { valid: false, reason: 'Invalid Voucher JSON Payload.' };
       }
     }
     const parts = raw.split('-');
-    if (parts[0] === 'XVSAT' && parts.length >= 4) {
+    if (parts[0] === 'XVSAT' && parts.length >= 4 && /^[A-Z0-9]{6,}$/i.test(parts[parts.length - 1])) {
       const targetV = parts[2];
       const curV = String(venueId || tournament?.venue_id || '');
       if (targetV && curV && targetV !== '0' && targetV !== curV) {
@@ -1549,7 +1574,7 @@ export function TdRegisterWave4Panel({
       }
       return { valid: true, voucher_code: raw, source_venue_id: parts[1], target_venue_id: targetV };
     }
-    return { valid: true, voucher_code: raw };
+    return { valid: false, reason: 'Enter A Valid XVSAT Voucher Code Or Signed Voucher JSON.' };
   }, [voucherCode, venueId, tournament?.venue_id]);
 
   useEffect(() => {
@@ -1558,7 +1583,8 @@ export function TdRegisterWave4Panel({
       splitEnabled,
       splitBalanced: !splitEnabled || splitResult.balanced,
       splitTenders: splitEnabled ? splitResult.tenders : null,
-      voucherCode: voucherCode.trim() || null,
+      voucherCode: voucherParsed?.valid ? (voucherParsed.voucher_code || voucherCode.trim()) : (voucherCode.trim() || null),
+      crossVenueVoucher: voucherParsed?.valid && voucherParsed.voucher ? voucherParsed.voucher : null,
       voucherValid: !voucherCode.trim() || Boolean(voucherParsed?.valid),
     });
   }, [qualification, splitEnabled, splitResult, voucherCode, voucherParsed, onChangeWave4Checkout]);
@@ -1659,6 +1685,7 @@ export function TdRegisterWave4Panel({
                 <select
                   value={t.type}
                   onChange={(e) => setTenders((prev) => prev.map((r, i) => (i === idx ? { ...r, type: e.target.value } : r)))}
+                  aria-label={`Buy-In Tender Method ${idx + 1}`}
                   className="col-span-6 px-2.5 py-1.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
                 >
                   {TENDER_OPTIONS.map((opt) => (
@@ -1672,6 +1699,7 @@ export function TdRegisterWave4Panel({
                   value={t.amount}
                   onChange={(e) => setTenders((prev) => prev.map((r, i) => (i === idx ? { ...r, amount: e.target.value } : r)))}
                   placeholder="Amount ($)"
+                  aria-label={`Buy-In Tender Amount ${idx + 1}`}
                   className="col-span-5 px-2.5 py-1.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
                 />
                 <SatinButton
@@ -1762,17 +1790,10 @@ export function TdPlayersBustCashBridgeDialog({
     if (serverOffer && typeof serverOffer === 'object' && serverOffer.player_name) {
       return serverOffer;
     }
-    const fallbackCash = cashGames.length > 0
-      ? cashGames
-      : [
-          { id: 'nlh-1-3', game_type: 'NLH', stakes: '$1/$3', open_seats: 1, waitlist_count: 0 },
-          { id: 'nlh-2-5', game_type: 'NLH', stakes: '$2/$5', open_seats: 0, waitlist_count: 2 },
-          { id: 'plo-2-2', game_type: 'PLO', stakes: '$2/$2', open_seats: 0, waitlist_count: 1 },
-        ];
     return buildBustToCashConversionOffer({
       tournament,
       bustedEntry: bustedPlayer || {},
-      cashGames: fallbackCash,
+      cashGames,
       canReenter: Boolean(tournament?.allows_rebuys || tournament?.tournament_type !== 'freezeout'),
       lateRegOpen,
       payoutAmount: Number(bustedPlayer?.payout_amount) || 0,
@@ -1897,7 +1918,11 @@ export function TdPlayersBustCashBridgeDialog({
         <div className="text-xs font-bold uppercase tracking-wider text-[#A9BDD1]">
           1-Tap Add To Live Cash Game Waitlist
         </div>
-        {asArray(offer.recommended_cash_games).map((g, idx) => {
+        {asArray(offer.recommended_cash_games).length === 0 ? (
+          <p className="text-xs text-[#A9BDD1] p-2.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F]">
+            No Live Cash Games Currently Running
+          </p>
+        ) : asArray(offer.recommended_cash_games).map((g, idx) => {
           const key = `${g.game_type}-${g.stakes}`;
           return (
             <div key={`${key}-${idx}`} className="p-2.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F] flex items-center justify-between gap-2">
