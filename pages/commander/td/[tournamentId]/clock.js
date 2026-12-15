@@ -22,6 +22,7 @@ import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import { apiData, asArray, readJson } from '../../../../src/lib/commander/apiShape';
+import { isHardwareWedgeBurstActive } from '../../../../src/lib/commander/hardwareWedgeState';
 import { playLevelEnd, playClockWarning, playTone } from '../../../../src/lib/commander/soundEngine';
 import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
 import {
@@ -1019,7 +1020,7 @@ export default function TDClock() {
   // Space = Play/Pause, ArrowRight = +1 Min, ArrowLeft = -1 Min, N = Next Level, P = Prev Level, B = Break
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.repeat || showMessage || showEndConfirm || actionLoading) return;
+      if (e.repeat || showMessage || showEndConfirm || actionLoading || isHardwareWedgeBurstActive()) return;
       const tag = (e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || tag === 'button' || tag === 'a' || e.target?.isContentEditable) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;

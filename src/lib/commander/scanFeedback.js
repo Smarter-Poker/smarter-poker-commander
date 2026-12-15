@@ -60,6 +60,21 @@ export const SCAN_TELEMETRY_EVENT_TYPES = Object.freeze([
   'runner_qr_deliver',
   'card_pickup_verify',
   'promo_voucher_claim',
+  'satellite_voucher_qr_redeem',
+  'satellite_voucher_qr_lookup',
+  'bounty_envelope_qr_reveal',
+  'td_pko_qr_knockout',
+  'world_hub_profile_qr_link',
+  'floor_qr_spotlight',
+  'open_game_qr_lineup',
+  'dealer_rotation_qr_scan',
+  'freeroll_qr_checkin',
+  'league_qr_scan',
+  'bbj_table_share_qr_scan',
+  'print_station_qr_reprint',
+  'print_station_followme_release',
+  'report_qr_filter',
+  'card_sharing_anomaly',
 ]);
 
 let sharedAudioCtx = null;
@@ -315,6 +330,14 @@ export function evaluateMemberScanAlerts(member, now = new Date()) {
     alerts.push({ code: 'VIP', severity: 'info', label: `${tier.toUpperCase()} Member` });
   }
 
+  if (member.anomaly_warning && typeof member.anomaly_warning === 'object' && member.anomaly_warning.code) {
+    alerts.push({
+      code: String(member.anomaly_warning.code),
+      severity: member.anomaly_warning.severity === 'danger' ? 'danger' : 'warn',
+      label: String(member.anomaly_warning.label || 'Dual-Station Scan Alert'),
+    });
+  }
+
   return alerts;
 }
 
@@ -353,6 +376,46 @@ export function consumePendingAamvaMember(staff) {
   const pending = pendingId;
   clearPendingId();
   return pending && pending.owner === scanOwner(staff) && pending.expiresAt > Date.now() ? pending.fields : null;
+}
+
+let pendingWorldHubProfile = null;
+let worldHubExpiryTimer = null;
+function clearPendingWorldHubProfile() {
+  clearTimeout(worldHubExpiryTimer);
+  worldHubExpiryTimer = null;
+  pendingWorldHubProfile = null;
+}
+
+export function stashPendingWorldHubProfile(profile, staff) {
+  clearPendingWorldHubProfile();
+  const owner = scanOwner(staff);
+  if (typeof window === 'undefined' || !profile || typeof profile !== 'object' || !profile.id || !owner) {
+    return false;
+  }
+  const clean = {
+    id: String(profile.id),
+    username: typeof profile.username === 'string' ? profile.username : '',
+    display_name: typeof profile.display_name === 'string' ? profile.display_name : '',
+    full_name: typeof profile.full_name === 'string' ? profile.full_name : '',
+    display_full_name: typeof profile.display_full_name === 'string' ? profile.display_full_name : '',
+    avatar_url: typeof profile.avatar_url === 'string' ? profile.avatar_url : '',
+    birth_month_year: typeof profile.birth_month_year === 'string' ? profile.birth_month_year : '',
+  };
+  pendingWorldHubProfile = {
+    owner,
+    profile: clean,
+    expiresAt: Date.now() + PENDING_AAMVA_TTL_MS,
+  };
+  worldHubExpiryTimer = setTimeout(clearPendingWorldHubProfile, PENDING_AAMVA_TTL_MS);
+  return true;
+}
+
+export function consumePendingWorldHubProfile(staff) {
+  const pending = pendingWorldHubProfile;
+  clearPendingWorldHubProfile();
+  return pending && pending.owner === scanOwner(staff) && pending.expiresAt > Date.now()
+    ? pending.profile
+    : null;
 }
 
 /**
@@ -415,5 +478,7 @@ export default {
   evaluateMemberScanAlerts,
   stashPendingAamvaMember,
   consumePendingAamvaMember,
+  stashPendingWorldHubProfile,
+  consumePendingWorldHubProfile,
   recordScanTelemetry,
 };

@@ -18,7 +18,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
-import { Lock, Trophy, Users, UtensilsCrossed, Printer, Bell, QrCode, Wifi, WifiOff } from 'lucide-react';
+import { Lock, Trophy, Users, UtensilsCrossed, Printer, Bell, QrCode, Wifi, WifiOff, Maximize2 } from 'lucide-react';
 import { getVenueId, getStaffSession, getToken } from '../../../src/lib/commander/clientAuth';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow from '../../../src/hooks/useClientNow';
@@ -437,6 +437,28 @@ export default function TabletDisplay() {
     const [printingSlip, setPrintingSlip] = useState(false);
     const [verifyingEntryId, setVerifyingEntryId] = useState('');
     const verifyingEntriesRef = useRef(new Set());
+    const [isFullscreen, setIsFullscreen] = useState(true);
+
+    useEffect(() => {
+        if (typeof document === 'undefined' || typeof window === 'undefined') return undefined;
+        const syncFs = () => {
+            const active = Boolean(
+                document.fullscreenElement
+                || document.webkitFullscreenElement
+                || window.navigator?.standalone === true
+                || window.matchMedia?.('(display-mode: standalone)')?.matches
+                || window.matchMedia?.('(display-mode: fullscreen)')?.matches
+            );
+            setIsFullscreen(active);
+        };
+        syncFs();
+        document.addEventListener('fullscreenchange', syncFs);
+        document.addEventListener('webkitfullscreenchange', syncFs);
+        return () => {
+            document.removeEventListener('fullscreenchange', syncFs);
+            document.removeEventListener('webkitfullscreenchange', syncFs);
+        };
+    }, []);
 
     const [fallbackVenueId] = useState(() => getVenueId());
     const lastKnownVenueIdRef = useRef('');
@@ -2187,6 +2209,20 @@ export default function TabletDisplay() {
                     >
                         <Lock size={14} /> Dealer
                     </SatinButton>
+                    {!preview && !isFullscreen && (
+                        <SatinButton variant="secondary"
+                            type="button"
+                            onClick={() => {
+                                const el = document.documentElement;
+                                if (el?.requestFullscreen) el.requestFullscreen({ navigationUI: 'hide' }).catch(() => el.requestFullscreen().catch(() => {}));
+                                else if (el?.webkitRequestFullscreen) el.webkitRequestFullscreen();
+                            }}
+                            aria-label="Enter Full Screen"
+                            style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #1054AE', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                        >
+                            <Maximize2 size={14} /> Full Screen
+                        </SatinButton>
+                    )}
                     {!preview && data?.access === 'public' && (
                         <SatinButton variant="primary"
                             type="button"

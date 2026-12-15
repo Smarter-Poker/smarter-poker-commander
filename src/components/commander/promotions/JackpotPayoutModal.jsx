@@ -4,9 +4,12 @@
  * Includes felt photo proof upload and displays any configured Backup Pool
  * Auto-Seed transfer that will run on payout.
  */
+import dynamic from 'next/dynamic';
 import { RefreshCw, X } from 'lucide-react';
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 import FeltPhotoPickerField from './FeltPhotoPickerField';
+
+const BbjTableShareScanner = dynamic(() => import('./BbjTableShareScanner'), { ssr: false });
 
 export default function JackpotPayoutModal({
   payoutJackpot,
@@ -49,6 +52,19 @@ export default function JackpotPayoutModal({
           <X className="w-5 h-5" aria-hidden="true" />
         </SatinButton>
       </div>
+
+      <BbjTableShareScanner
+        tableNumber={payoutForm.table_number}
+        onApplyRoster={({ loserName, winnerName, tableSeats, tableNumber }) => {
+          setPayoutForm((f) => ({
+            ...f,
+            ...(loserName ? { loser_name: loserName } : {}),
+            ...(winnerName ? { winner_name: winnerName } : {}),
+            ...(tableSeats ? { table_seats: tableSeats } : {}),
+            ...(tableNumber && !f.table_number ? { table_number: String(tableNumber) } : {}),
+          }));
+        }}
+      />
 
       <div className="grid grid-cols-2 gap-3">
         <div>
