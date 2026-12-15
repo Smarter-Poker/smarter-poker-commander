@@ -54,6 +54,10 @@ import { isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readTournamentRows } from '../../../../src/lib/commander/readTournamentRows';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
+import {
+  computeMultiDayEscrowLedger,
+  reconcilePhysicalBountyTokens,
+} from '../../../../src/lib/commander/tournamentAnalytics';
 
 let _supabase = null;
 function getSupabase() {
@@ -546,6 +550,102 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
     Math.abs(cashOutVariance) <= VARIANCE_EPSILON &&
     !discrepancies.some(item => item.code === 'CASH_OUT_ENTRY_AMBIGUOUS');
 
+  // ── Wave 4: Physical Bounty Token / Lammer Custody Reconciliation ────────
+  const bountyPerToken = money(bountyPortionPerEntry(tournament));
+  const isBountyEvent = Boolean(hasBounties(tournament) && bountyPerToken > 0);
+  const rebuyCarriesBounty = isBountyEvent && Math.min(bountyPerToken, rebuyAmount) > 0;
+  const totalPaidBountyEntries = isBountyEvent
+    ? totalEntries + (rebuyCarriesBounty ? totalRebuys : 0)
+    : 0;
+  const totalBountiesCollected = live.reduce((s, e) => s + Math.max(0, Number(e.bounties_collected) || 0), 0);
+  const activeSurvivingBountyHolders = isBountyEvent
+    ? live.filter((e) => {
+        const st = String(e.status || '').toLowerCase();
+        return !['eliminated', 'cashed'].includes(st);
+      }).length
+    : 0;
+  const explicitCageRedeemed = tournament.settings?.bounty_tokens_redeemed_at_cage;
+  const redeemedTokensAtCage = explicitCageRedeemed !== undefined && explicitCageRedeemed !== null
+    ? Math.max(0, Number(explicitCageRedeemed) || 0)
+    : (isBountyEvent ? totalBountiesCollected : 0);
+  const unredeemedPlayerHeldTokens = Math.max(
+    0,
+    Number(tournament.settings?.bounty_tokens_player_held ?? 0) || 0
+  );
+  const bountyTokenAudit = reconcilePhysicalBountyTokens({
+    totalPaidBountyEntries,
+    redeemedTokensAtCage,
+    activeSurvivingPlayers: activeSurvivingBountyHolders,
+    unredeemedPlayerHeldTokens,
+    bountyPerToken,
+  });
+
+  // ── Wave 4: Multi-Day Prize Pool Escrow Sub-Ledger Across Sibling Flights ─
+  let flightRowsForEscrow = [
+    {
+      id: tournament.id,
+      flight_label: tournament.flight_label || tournament.name || 'Flight',
+      entries: totalEntries,
+      buyin_amount: buyinAmount,
+      buyin_fee: buyinFee,
+      prize_pool_collected: collectedPool,
+      payouts_paid: Number(tournament.current_day) >= 2 ? 0 : actualOut.total,
+    },
+  ];
+  if (tournament.schedule_group_id || tournament.parent_tournament_id || tournament.is_multi_day) {
+    try {
+      let sibQuery = getSupabase()
+        .from('commander_tournaments')
+        .select('id, name, flight_label, current_entries, buyin_amount, buyin_fee, current_day, guaranteed_pool, settings, status')
+        .eq('venue_id', tournament.venue_id)
+        .neq('status', 'cancelled');
+      if (tournament.schedule_group_id) {
+        sibQuery = sibQuery.eq('schedule_group_id', tournament.schedule_group_id);
+      } else {
+        const rootId = tournament.parent_tournament_id || tournament.id;
+        sibQuery = sibQuery.or(`id.eq.${rootId},parent_tournament_id.eq.${rootId}`);
+      }
+      const { data: sibTournaments, error: sibErr } = await sibQuery.limit(50);
+      if (sibErr) {
+        console.warn('[reconciliation] sibling flights lookup warning:', sibErr.message || sibErr);
+      } else if (Array.isArray(sibTournaments) && sibTournaments.length > 0) {
+        flightRowsForEscrow = sibTournaments.map((f) => {
+          if (String(f.id) === String(tournament.id)) {
+            return {
+              id: tournament.id,
+              flight_label: tournament.flight_label || tournament.name || 'Flight',
+              entries: totalEntries,
+              buyin_amount: buyinAmount,
+              buyin_fee: buyinFee,
+              prize_pool_collected: collectedPool,
+              payouts_paid: Number(tournament.current_day) >= 2 ? 0 : actualOut.total,
+            };
+          }
+          return {
+            id: f.id,
+            flight_label: f.flight_label || f.name || 'Flight',
+            entries: Math.max(0, Number(f.current_entries) || 0),
+            buyin_amount: Math.max(0, Number(f.buyin_amount) || 0),
+            buyin_fee: Math.max(0, Number(f.buyin_fee) || 0),
+            payouts_paid: Math.max(0, Number(f.settings?.day1_payouts_paid) || 0),
+          };
+        });
+      }
+    } catch (sibCatchErr) {
+      console.warn('[reconciliation] sibling flights escrow lookup skipped:', sibCatchErr?.message || sibCatchErr);
+    }
+  }
+  const multiDayEscrow = computeMultiDayEscrowLedger({
+    flights: flightRowsForEscrow,
+    day2PayoutsPaid: Number(tournament.current_day) >= 2 ? actualOut.total : 0,
+    seriesGuarantee: Number(tournament.guaranteed_pool) || 0,
+  });
+
+  // ── Wave 4: Inter-Venue Satellite Voucher Settlements ────────────────────
+  const interVenueVoucherSettlements = Array.isArray(tournament.settings?.redeemed_cross_venue_vouchers)
+    ? tournament.settings.redeemed_cross_venue_vouchers
+    : [];
+
   return {
     data: {
       tournament: {
@@ -625,6 +725,9 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
       w2g_flagged_payouts: w2gFlaggedPayouts,
       dealer_bonus_count: dealerBonusCount,
       dealer_bonus_toke_pool: dealerBonusTokePool,
+      multi_day_escrow: multiDayEscrow,
+      bounty_token_audit: bountyTokenAudit,
+      inter_venue_voucher_settlements: interVenueVoucherSettlements,
       transactions: transactions.map(t => ({
         id: t.id,
         type: t.type,

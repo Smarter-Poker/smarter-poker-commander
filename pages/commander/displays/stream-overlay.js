@@ -32,6 +32,9 @@ import {
   formatPublicPlayerAlias,
   formatCashFeatureTableSummary,
 } from '../../../src/components/commander/streaming/streamOverlayUtils';
+import {
+  summarizeMysteryBountyVault,
+} from '../../../src/lib/commander/tournamentAnalytics';
 
 export { formatPublicPlayerAlias, formatCashFeatureTableSummary };
 
@@ -162,7 +165,12 @@ function ClassicStreamOverlay() {
   const queryTableNumber = parsedTableNum && parsedTableNum >= 1 && parsedTableNum <= 500 ? parsedTableNum : null;
   const bgMode = firstQueryValue(router.query.bg).toLowerCase() === 'chroma' ? 'chroma' : 'transparent';
   const positionMode = firstQueryValue(router.query.position).toLowerCase() === 'top' ? 'top' : 'bottom';
-  const isCashTableMode = Boolean(!queryTournamentId && queryTableNumber && queryVenueId);
+  const rawWidget = firstQueryValue(router.query.widget).toLowerCase().replace(/_/g, '-');
+  const normalizedWidget = rawWidget === 'heads-up' ? 'headsup' : rawWidget;
+  const widgetMode = ['blinds', 'top10', 'payouts', 'mystery-vault', 'headsup'].includes(normalizedWidget)
+    ? normalizedWidget
+    : '';
+  const isCashTableMode = Boolean(!widgetMode && !queryTournamentId && queryTableNumber && queryVenueId);
 
   const [resolvedTournamentId, setResolvedTournamentId] = useState('');
   const [resolvedVenueId, setResolvedVenueId] = useState('');
@@ -328,6 +336,46 @@ function ClassicStreamOverlay() {
       const chipsInfo = asObject(cData.chips);
       const chipPlayers = asArray(chipsInfo.players);
       const leaderRaw = chipPlayers.length > 0 ? chipPlayers[0] : null;
+      const topStacks = chipPlayers.slice(0, 10).map((p, idx) => ({
+        rank: idx + 1,
+        alias: formatPublicPlayerAlias(p?.player_name || p?.name || `Player ${idx + 1}`),
+        chips: asNumber(p?.chips ?? p?.current_chips, 0),
+        seat: p?.seat_number ?? null,
+      }));
+      const rawPlaces = asArray(payoutsInfo.places).length > 0
+        ? asArray(payoutsInfo.places)
+        : asArray(mergedTournament.payout_structure);
+      const resolvedPool = asNumber(payoutsInfo.prize_pool ?? mergedTournament.actual_prizepool, 0);
+      const payoutPlaces = rawPlaces.slice(0, 10).map((pl, idx) => {
+        const pos = asNumber(pl?.position ?? pl?.place, idx + 1);
+        const explicitAmt = asNumber(pl?.amount, 0);
+        const pct = asNumber(pl?.pct ?? pl?.percentage, 0);
+        const amt = explicitAmt > 0 ? explicitAmt : (pct > 0 && resolvedPool > 0 ? Math.round((resolvedPool * pct) / 100) : 0);
+        return { position: pos, amount: amt, pct };
+      });
+      const rawMysteryTiers = asArray(
+        settingsObj.mystery_bounty?.tiers?.length
+          ? settingsObj.mystery_bounty.tiers
+          : settingsObj.mystery_bounty_envelopes
+      );
+      const curDispLevel = asNumber(cData.currentBlind?.level, asNumber(mergedTournament.current_level, 0) + 1);
+      const paidCnt = rawPlaces.length || asNumber(mergedTournament.paying_places, 0);
+      const remPlayers = asNumber(mergedTournament.players_remaining, 0);
+      const mysteryVault = summarizeMysteryBountyVault(
+        rawMysteryTiers.map((tier) => ({
+          ...tier,
+          count: tier?.count ?? tier?.total_count ?? tier?.total ?? 0,
+          drawn: tier?.drawn ?? tier?.drawn_count ?? tier?.claimed ?? 0,
+        })),
+        asArray(settingsObj.mystery_bounty?.drawn_history || settingsObj.mystery_bounty?.pulls),
+        {
+          activationMode: settingsObj.mystery_bounty?.activation_mode || 'itm',
+          activationLevel: asNumber(settingsObj.mystery_bounty?.activation_level, 0),
+          currentLevel: curDispLevel,
+          isItm: Boolean(paidCnt > 0 && remPlayers > 0 && remPlayers <= paidCnt),
+          currentDay: asNumber(mergedTournament.current_day, 1) || 1,
+        }
+      );
 
       if (mergedTournament.venue_id) {
         setResolvedVenueId(String(mergedTournament.venue_id));
@@ -373,6 +421,9 @@ function ClassicStreamOverlay() {
               chips: asNumber(leaderRaw.chips, 0),
             }
           : null,
+        topStacks,
+        payoutPlaces,
+        mysteryVault,
       });
       setLoadError('');
     } catch (err) {
@@ -488,6 +539,257 @@ function ClassicStreamOverlay() {
     }
     ${!isChroma ? 'body.cmd-sd::before { display: none !important; }' : ''}
   `;
+
+  if (widgetMode) {
+    const topStacks = asArray(overlayData?.topStacks);
+    const payoutPlaces = asArray(overlayData?.payoutPlaces);
+    const mv = overlayData?.mysteryVault || null;
+    const huOne = topStacks[0] || { alias: 'Player 1', chips: 0 };
+    const huTwo = topStacks[1] || { alias: 'Player 2', chips: 0 };
+    const huTotal = Math.max(1, huOne.chips + huTwo.chips);
+    const huOnePct = huOne.chips + huTwo.chips > 0 ? Math.round((huOne.chips / huTotal) * 100) : 50;
+    const huTwoPct = 100 - huOnePct;
+
+    return (
+      <>
+        <SEOHead
+          title={`Commander - Stream Widget (${widgetMode})`}
+          description="Zero-Config Transparent OBS And vMix Tournament Broadcast Widget."
+          noindex={true}
+        />
+        <InlineStyle css={globalCss} />
+        <div
+          data-stream-widget={widgetMode}
+          className="relative w-screen h-screen overflow-hidden select-none font-sans p-6"
+          style={{ background: isChroma ? '#0000FF' : 'transparent' }}
+        >
+          {widgetMode === 'blinds' && (
+            <section
+              aria-label="Broadcast Blinds And Clock Widget"
+              className={`fixed left-6 right-6 z-20 ${isTopBar ? 'top-6' : 'bottom-6'}`}
+            >
+              <div className="rounded-xl border border-[#1054AE] bg-[#040D18]/94 shadow-2xl backdrop-blur-md overflow-hidden">
+                <div className="h-1 w-full bg-gradient-to-r from-[#0C55C0] via-[#1054AE] to-[#1054AE]" />
+                <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-4">
+                  <div className="min-w-[200px] flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2 py-0.5 rounded bg-[#0C55C0] text-[11px] font-extrabold uppercase tracking-wider text-[#FFFFFF]">
+                        {levelDisplay}
+                      </span>
+                      {handForHand && (
+                        <span className="px-2.5 py-0.5 rounded bg-[#EF4444] text-[11px] font-extrabold uppercase tracking-wider text-[#FFFFFF]">
+                          Hand-For-Hand
+                        </span>
+                      )}
+                      <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-[10px] font-bold uppercase text-[#F2F7FF]">
+                        {statusLabel}
+                      </span>
+                    </div>
+                    <h1 className="text-lg font-extrabold text-[#FFFFFF] truncate mt-1">
+                      {tournament.name || (loadError || 'Tournament Broadcast')}
+                    </h1>
+                  </div>
+                  <div className="px-4 py-1.5 rounded-lg bg-[#0A1829] border border-[#1054AE] flex items-center gap-2.5 shrink-0">
+                    <Clock className="w-5 h-5 text-[#F2F7FF]" />
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8] leading-none">
+                        {onBreak ? 'Break Timer' : 'Level Clock'}
+                      </p>
+                      <p className="text-2xl font-black text-[#FFFFFF] tabular-nums leading-tight mt-0.5">
+                        {formatOverlayClock(remainingSeconds)}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="px-3.5 py-1.5 rounded-lg bg-[#0A1829] border border-[#445E77] shrink-0">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8] leading-none">
+                      Blinds &amp; Ante
+                    </p>
+                    <p className="text-base font-extrabold text-[#F2F7FF] tabular-nums mt-1 leading-tight">
+                      {blindsLine}
+                    </p>
+                  </div>
+                  <div className="px-3.5 py-1.5 rounded-lg bg-[#0A1829] border border-[#445E77] shrink-0">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8] leading-none">
+                      Players / Avg
+                    </p>
+                    <p className="text-sm font-extrabold text-[#F2F7FF] tabular-nums mt-1 leading-tight">
+                      {playersRemaining}/{totalEntries} · {avgDisplay.bbLabel}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {widgetMode === 'top10' && (
+            <aside
+              aria-label="Broadcast Top 10 Chip Counts Widget"
+              className="fixed top-6 right-6 z-20 w-[340px] rounded-xl border border-[#1054AE] bg-[#040D18]/94 shadow-2xl backdrop-blur-md overflow-hidden"
+            >
+              <div className="px-4 py-2.5 bg-gradient-to-r from-[#0C55C0] via-[#1054AE] to-[#0A1829] flex items-center justify-between">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-[#FFFFFF] flex items-center gap-1.5">
+                  <Crown className="w-4 h-4 text-[#F2F7FF]" />
+                  Top 10 Chip Counts
+                </span>
+                <span className="text-[11px] font-bold text-[#F2F7FF]">{levelDisplay}</span>
+              </div>
+              <div className="divide-y divide-[#1E3A5F]">
+                {topStacks.length === 0 ? (
+                  <p className="p-4 text-xs font-semibold text-[#A9BDD1] text-center">
+                    {loadError || 'Waiting For Chip Leaderboard...'}
+                  </p>
+                ) : topStacks.map((row) => (
+                  <div key={row.rank} className="px-3.5 py-2 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-extrabold shrink-0 ${
+                        row.rank === 1 ? 'bg-[#0C55C0] text-[#FFFFFF]' : 'bg-[#132240] text-[#A9BDD1]'
+                      }`}>
+                        {row.rank}
+                      </span>
+                      <span className="text-xs font-bold text-[#F2F7FF] truncate">{row.alias}</span>
+                    </div>
+                    <div className="text-right shrink-0 tabular-nums">
+                      <span className="text-xs font-extrabold text-[#FFFFFF] block">{formatChips(row.chips)}</span>
+                      {bigBlindVal > 0 && row.chips > 0 && (
+                        <span className="text-[10px] font-semibold text-[#9FB3C8] block">
+                          {(row.chips / bigBlindVal).toFixed(1)} BB
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </aside>
+          )}
+
+          {widgetMode === 'payouts' && (
+            <aside
+              aria-label="Broadcast Payout Ladder Widget"
+              className="fixed top-6 right-6 z-20 w-[330px] rounded-xl border border-[#1054AE] bg-[#040D18]/94 shadow-2xl backdrop-blur-md overflow-hidden"
+            >
+              <div className="px-4 py-2.5 bg-gradient-to-r from-[#0C55C0] via-[#1054AE] to-[#0A1829] flex items-center justify-between">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-[#FFFFFF] flex items-center gap-1.5">
+                  <Trophy className="w-4 h-4 text-[#F2F7FF]" />
+                  Official Payouts
+                </span>
+                <span className="text-xs font-extrabold text-[#FFFFFF] tabular-nums">
+                  {formatCurrency(overlayData?.prizePool || 0)}
+                </span>
+              </div>
+              <div className="divide-y divide-[#1E3A5F]">
+                {payoutPlaces.length === 0 ? (
+                  <p className="p-4 text-xs font-semibold text-[#A9BDD1] text-center">
+                    {loadError || 'Payout Structure Pending'}
+                  </p>
+                ) : payoutPlaces.map((pl) => (
+                  <div key={pl.position} className="px-3.5 py-2 flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-[#A9BDD1]">Place #{pl.position}</span>
+                    <span className="text-xs font-extrabold text-[#F2F7FF] tabular-nums">
+                      {formatCurrency(pl.amount)}
+                      {pl.pct > 0 ? ` (${pl.pct}%)` : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </aside>
+          )}
+
+          {widgetMode === 'mystery-vault' && (
+            <aside
+              aria-label="Broadcast Mystery Bounty Vault Widget"
+              className="fixed top-6 right-6 z-20 w-[350px] rounded-xl border border-[#1054AE] bg-[#040D18]/94 shadow-2xl backdrop-blur-md overflow-hidden"
+            >
+              <div className="px-4 py-2.5 bg-gradient-to-r from-[#0C55C0] via-[#1054AE] to-[#0A1829] flex items-center justify-between">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-[#FFFFFF]">
+                  Mystery Bounty Vault
+                </span>
+                <span className="px-2 py-0.5 rounded bg-[#0D192E] text-[10px] font-bold text-[#F2F7FF]">
+                  {mv?.activationLabel || 'Standby'}
+                </span>
+              </div>
+              <div className="p-3.5 space-y-3">
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-lg bg-[#0D192E] border border-[#1E3A5F] p-2">
+                    <p className="text-[9px] font-bold uppercase text-[#9FB3C8]">Top Left</p>
+                    <p className="text-sm font-black text-[#FFFFFF] tabular-nums">
+                      {formatCurrency(mv?.topRemainingBounty || 0)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-[#0D192E] border border-[#1E3A5F] p-2">
+                    <p className="text-[9px] font-bold uppercase text-[#9FB3C8]">Pull EV</p>
+                    <p className="text-sm font-black text-[#F2F7FF] tabular-nums">
+                      {formatCurrency(mv?.livePullEv || 0)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-[#0D192E] border border-[#1E3A5F] p-2">
+                    <p className="text-[9px] font-bold uppercase text-[#9FB3C8]">Envelopes</p>
+                    <p className="text-sm font-black text-[#F2F7FF] tabular-nums">
+                      {mv ? `${mv.totalRemainingEnvelopes}/${mv.totalEnvelopes}` : '--'}
+                    </p>
+                  </div>
+                </div>
+                {asArray(mv?.tiers).length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {mv.tiers.map((tier) => (
+                      <span
+                        key={`${tier.index}-${tier.amount}`}
+                        className={`px-2 py-1 rounded text-[11px] font-bold border tabular-nums ${
+                          tier.remaining > 0
+                            ? 'bg-[#132240] border-[#1054AE] text-[#F2F7FF]'
+                            : 'bg-[#0A1829] border-[#1E3A5F] text-[#9FB3C8] line-through opacity-60'
+                        }`}
+                      >
+                        {formatCurrency(tier.amount)}: {tier.remaining}/{tier.total}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </aside>
+          )}
+
+          {widgetMode === 'headsup' && (
+            <section
+              aria-label="Broadcast Heads-Up Comparison Widget"
+              className={`fixed left-6 right-6 z-20 ${isTopBar ? 'top-6' : 'bottom-6'}`}
+            >
+              <div className="max-w-4xl mx-auto rounded-xl border border-[#1054AE] bg-[#040D18]/94 shadow-2xl backdrop-blur-md overflow-hidden p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#9FB3C8]">Heads-Up Contender</p>
+                    <p className="text-lg font-black text-[#FFFFFF]">{huOne.alias}</p>
+                    <p className="text-sm font-extrabold text-[#F2F7FF] tabular-nums">
+                      {formatChips(huOne.chips)}{bigBlindVal > 0 ? ` (${(huOne.chips / bigBlindVal).toFixed(1)} BB)` : ''} · {huOnePct}%
+                    </p>
+                  </div>
+                  <div className="text-center px-3">
+                    <span className="px-2.5 py-1 rounded-full bg-[#0C55C0] text-[11px] font-extrabold uppercase tracking-wider text-[#FFFFFF]">
+                      Heads-Up · {levelDisplay}
+                    </span>
+                    <p className="text-xs font-bold text-[#A9BDD1] mt-1 tabular-nums">{blindsLine}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#9FB3C8]">Heads-Up Contender</p>
+                    <p className="text-lg font-black text-[#FFFFFF]">{huTwo.alias}</p>
+                    <p className="text-sm font-extrabold text-[#F2F7FF] tabular-nums">
+                      {huTwoPct}% · {formatChips(huTwo.chips)}{bigBlindVal > 0 ? ` (${(huTwo.chips / bigBlindVal).toFixed(1)} BB)` : ''}
+                    </p>
+                  </div>
+                </div>
+                <div className="w-full h-3 rounded-full bg-[#1E3A5F] overflow-hidden flex">
+                  <div className="h-full bg-[#0C55C0]" style={{ width: `${huOnePct}%` }} />
+                  <div className="h-full bg-[#445E77]" style={{ width: `${huTwoPct}%` }} />
+                </div>
+              </div>
+            </section>
+          )}
+        </div>
+        {deviceId && (resolvedVenueId || queryVenueId) && (
+          <TvEmergencyOverlay venueId={resolvedVenueId || queryVenueId} deviceConfig={deviceConfig} />
+        )}
+      </>
+    );
+  }
 
   return (
     <>

@@ -79,6 +79,93 @@ function normalizeChipCounts(raw) {
   return {};
 }
 
+function normalizeBagMatchName(name) {
+  return String(name || '').trim().toLowerCase();
+}
+
+/**
+ * Best-effort bridge: when Day 1 chip bags are saved on a tournament that is
+ * linked to one or more `commander_freerolls` in the same venue, mirror each
+ * bagged player's stack onto `commander_freeroll_qualifications.bagged_chips`.
+ * Never throws so tournament bag-and-tag cannot be disrupted.
+ */
+async function syncLinkedFreerollBagsBestEffort(supabase, { venueId, tournamentId, toBag = [], bagged = [], baggedAt }) {
+  try {
+    if (!supabase || !venueId || !tournamentId || !Array.isArray(bagged) || bagged.length === 0) {
+      return 0;
+    }
+    const { data: freerolls, error: frErr } = await supabase
+      .from('commander_freerolls')
+      .select('id, venue_id, settings')
+      .eq('venue_id', venueId)
+      .limit(50);
+    if (frErr || !Array.isArray(freerolls) || freerolls.length === 0) return 0;
+
+    const linkedFreerolls = freerolls.filter(
+      (fr) => String(fr?.settings?.linked_tournament_id || '') === String(tournamentId)
+    );
+    if (linkedFreerolls.length === 0) return 0;
+
+    const entryById = new Map();
+    for (const e of Array.isArray(toBag) ? toBag : []) {
+      if (e?.id) entryById.set(String(e.id), e);
+    }
+
+    const bagRecords = bagged.map((b) => {
+      const fullEntry = entryById.get(String(b.entry_id)) || {};
+      return {
+        entry_id: String(b.entry_id || ''),
+        qualification_id: fullEntry?.metadata?.qualification_id
+          ? String(fullEntry.metadata.qualification_id)
+          : null,
+        player_id: fullEntry?.player_id ? String(fullEntry.player_id) : null,
+        player_name_key: normalizeBagMatchName(b.player_name || fullEntry?.player_name),
+        chips: Math.max(0, Math.round(Number(b.chips) || 0)),
+      };
+    });
+
+    let syncedTotal = 0;
+    for (const fr of linkedFreerolls) {
+      const { data: quals, error: qErr } = await supabase
+        .from('commander_freeroll_qualifications')
+        .select('id, player_id, player_name, seeded_entry_id')
+        .eq('freeroll_id', fr.id)
+        .limit(1000);
+      if (qErr || !Array.isArray(quals) || quals.length === 0) continue;
+
+      for (const q of quals) {
+        const qId = String(q.id);
+        const qSeeded = q.seeded_entry_id ? String(q.seeded_entry_id) : null;
+        const qPlayerId = q.player_id ? String(q.player_id) : null;
+        const qNameKey = normalizeBagMatchName(q.player_name);
+
+        const match =
+          (qSeeded && bagRecords.find((r) => r.entry_id === qSeeded)) ||
+          bagRecords.find((r) => r.qualification_id && r.qualification_id === qId) ||
+          (qPlayerId && bagRecords.find((r) => r.player_id && r.player_id === qPlayerId)) ||
+          (!qPlayerId && qNameKey && bagRecords.find((r) => !r.player_id && r.player_name_key === qNameKey)) ||
+          null;
+
+        if (!match) continue;
+        const { error: updErr } = await supabase
+          .from('commander_freeroll_qualifications')
+          .update({
+            bagged_chips: match.chips,
+            updated_at: baggedAt || new Date().toISOString(),
+          })
+          .eq('id', q.id)
+          .eq('freeroll_id', fr.id);
+        if (!updErr) syncedTotal += 1;
+      }
+    }
+
+    return syncedTotal;
+  } catch (err) {
+    console.warn('[bag-and-tag] freeroll bag sync skipped:', err?.message || err);
+    return 0;
+  }
+}
+
 function buildChipAudit(tournament, allEntries = [], countedStacks = []) {
   const nonCancelled = (Array.isArray(allEntries) ? allEntries : []).filter(
     (e) => e && e.status !== 'cancelled' && e.status !== 'alternate'
@@ -279,9 +366,39 @@ export default async function handler(req, res) {
     const chipCounts = normalizeChipCounts(tournament.day_end_chip_counts);
     const bagged = [];
     const errors = [];
+    const {
+      bag_photo_ref: topBagPhotoRef,
+      dealer_verified_by: topDealerVerifiedBy,
+      player_confirmed: topPlayerConfirmed,
+      bag_proofs: perEntryBagProofs,
+    } = req.body || {};
 
     const bagOutcomes = await runInBatches(toBag, 10, async (e) => {
       const chips = Number(e.current_chips) || 0;
+      const entryProofOverride = (perEntryBagProofs && typeof perEntryBagProofs === 'object' && perEntryBagProofs[e.id])
+        ? perEntryBagProofs[e.id]
+        : null;
+      const resolvedPhotoRef = entryProofOverride?.bag_photo_ref !== undefined
+        ? entryProofOverride.bag_photo_ref
+        : topBagPhotoRef;
+      const resolvedDealerVerifier = entryProofOverride?.dealer_verified_by !== undefined
+        ? entryProofOverride.dealer_verified_by
+        : topDealerVerifiedBy;
+      const resolvedPlayerConfirmed = entryProofOverride?.player_confirmed !== undefined
+        ? entryProofOverride.player_confirmed
+        : topPlayerConfirmed;
+      const hasBagPhotoProof = resolvedPhotoRef !== undefined
+        || resolvedDealerVerifier !== undefined
+        || resolvedPlayerConfirmed !== undefined;
+      const bagPhotoProof = hasBagPhotoProof
+        ? {
+            bag_photo_ref: resolvedPhotoRef ? String(resolvedPhotoRef).trim() : null,
+            dealer_verified_by: resolvedDealerVerifier ? String(resolvedDealerVerifier).trim() : null,
+            player_confirmed: Boolean(resolvedPlayerConfirmed),
+            captured_at: baggedAt,
+          }
+        : null;
+
       const { error: uErr } = await getSupabase()
         .from('commander_tournament_entries')
         .update({
@@ -296,7 +413,8 @@ export default async function handler(req, res) {
             bagged_at: baggedAt,
             bagged_day: currentDay,
             bagged_chips: chips,
-            bagged_from: { table: e.table_number, seat: e.seat_number }
+            bagged_from: { table: e.table_number, seat: e.seat_number },
+            ...(bagPhotoProof ? { bag_photo_proof: bagPhotoProof } : {}),
           }
         })
         .eq('id', e.id)
@@ -331,14 +449,16 @@ export default async function handler(req, res) {
           day: currentDay,
           table_number: e.table_number ?? null,
           seat_number: e.seat_number ?? null,
-          bagged_at: baggedAt
+          bagged_at: baggedAt,
+          ...(bagPhotoProof ? { bag_photo_proof: bagPhotoProof } : {}),
         },
         baggedEntry: {
           entry_id: e.id,
           player_name: e.player_name,
           table_number: e.table_number,
           seat_number: e.seat_number,
-          chips
+          chips,
+          ...(bagPhotoProof ? { bag_photo_proof: bagPhotoProof } : {}),
         }
       };
     });
@@ -396,6 +516,15 @@ export default async function handler(req, res) {
         }
       });
     }
+
+    // Best-effort bridge: sync Day 1 bagged stacks back onto any linked freeroll qualifications
+    await syncLinkedFreerollBagsBestEffort(getSupabase(), {
+      venueId: tournament.venue_id,
+      tournamentId,
+      toBag,
+      bagged,
+      baggedAt,
+    });
 
     // ── Release the tables back to the room ──
     // Only when the whole field is down. If the TD bagged a subset (a single
