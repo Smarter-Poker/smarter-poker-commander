@@ -27,8 +27,8 @@ CREATE TABLE public.commander_mystery_chest_draws (
 );
 CREATE INDEX commander_mystery_round_order ON public.commander_mystery_chest_draws(tournament_id,created_at,id);
 ALTER TABLE public.commander_mystery_chest_draws ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.commander_mystery_chest_draws FROM PUBLIC, anon, authenticated;
-GRANT SELECT,INSERT,UPDATE,DELETE ON public.commander_mystery_chest_draws TO service_role;
+REVOKE ALL ON public.commander_mystery_chest_draws FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT,INSERT,UPDATE ON public.commander_mystery_chest_draws TO service_role;
 
 -- Accept both the wizard (count/drawn) and TD vault (total_count/drawn_count)
 -- inventory. There is only one spendable pool even if both keys exist.

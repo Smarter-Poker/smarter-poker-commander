@@ -19,9 +19,11 @@ psql=("$pg/psql" -XAtq -v ON_ERROR_STOP=1 -U postgres "${connection[@]}")
 "${psql[@]}" -f tests/fixtures/mystery-chests.sql
 "${psql[@]}" -f supabase/migrations/20261207205000_commander_claim_finish_position_skips_reentered.sql
 "${psql[@]}" -f supabase/migrations/20261215162800_commander_mystery_chests.sql
+"${psql[@]}" -f supabase/migrations/20261215164300_commander_mystery_chest_access.sql
 "${psql[@]}" <<'SQL'
 DO $$ BEGIN
   IF has_function_privilege('anon','public.commander_mystery_chests(uuid,text,uuid,integer,integer,text)','execute')
+     OR has_table_privilege('service_role','public.commander_mystery_chest_draws','delete,truncate,references,trigger')
      OR has_table_privilege('authenticated','public.commander_mystery_chest_draws','select') THEN RAISE EXCEPTION 'Public prize access'; END IF;
 END $$;
 SET ROLE service_role;
