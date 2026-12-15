@@ -90,6 +90,10 @@ import {
   buildPrintableTaxForms5754Html,
   buildPrintableWristbandSlipHtml,
   buildPrintableExpressPayoutPassHtml,
+  buildPrintableFinalTableDealReceiptHtml,
+  buildPrintableFastTrackPreRegTicketHtml,
+  buildPrintableAnnualWinLossHtml,
+  buildPrintableWinnerPressResultsHtml,
 } from '../../src/lib/commander/printStructureSheet';
 import {
   buildTaxComplianceFormsSummary,
@@ -147,10 +151,31 @@ function wrapThermalDoc(title, body) {
   return `<!DOCTYPE html><html><head><meta charset="utf-8" /><title>${escapeHtml(title)}</title><style>${THERMAL_80MM_CSS}</style></head><body>${body}</body></html>`;
 }
 
+function safeFormatDate(val, opts = undefined, fallback = '') {
+  if (val === null || val === undefined || val === '') return fallback;
+  const d = val instanceof Date ? val : new Date(val);
+  if (!Number.isFinite(d.getTime())) return fallback;
+  return opts ? d.toLocaleDateString('en-US', opts) : d.toLocaleDateString('en-US');
+}
+
+function safeFormatTime(val, opts = { hour: 'numeric', minute: '2-digit' }, fallback = '') {
+  if (val === null || val === undefined || val === '') return fallback;
+  const d = val instanceof Date ? val : new Date(val);
+  if (!Number.isFinite(d.getTime())) return fallback;
+  return opts ? d.toLocaleTimeString('en-US', opts) : d.toLocaleTimeString('en-US');
+}
+
+function safeFormatDateTime(val) {
+  const raw = val ? (val instanceof Date ? val : new Date(val)) : new Date();
+  const resolved = Number.isFinite(raw.getTime()) ? raw : new Date();
+  return `${safeFormatDate(resolved)} ${safeFormatTime(resolved, { hour: 'numeric', minute: '2-digit' })}`.trim();
+}
+
 export function buildTestReceiptHtml(options = {}) {
   const venueName = options.venueName || 'Club Commander Poker Room';
   const stationName = options.stationName || 'Primary Print Station';
-  const stamp = options.timestamp ? new Date(options.timestamp) : new Date();
+  const rawStamp = options.timestamp ? new Date(options.timestamp) : new Date();
+  const stamp = Number.isFinite(rawStamp.getTime()) ? rawStamp : new Date();
   const body = `<div class="slip">
     ${receiptLogoHtml(options.venueLogoUrl || options.venue_logo_url)}
     <div class="venue">${escapeHtml(venueName)}</div>
@@ -158,8 +183,8 @@ export function buildTestReceiptHtml(options = {}) {
     <div class="row"><span>Station:</span><span class="b">${escapeHtml(stationName)}</span></div>
     <div class="row"><span>Tables:</span><span class="b">${escapeHtml(options.tablesLabel || 'All Tables')}</span></div>
     <div class="row"><span>Paper Width:</span><span class="b">80mm (72mm Print Area)</span></div>
-    <div class="row"><span>Date:</span><span class="b">${escapeHtml(stamp.toLocaleDateString('en-US'))}</span></div>
-    <div class="row"><span>Time:</span><span class="b">${escapeHtml(stamp.toLocaleTimeString('en-US'))}</span></div>
+    <div class="row"><span>Date:</span><span class="b">${escapeHtml(safeFormatDate(stamp))}</span></div>
+    <div class="row"><span>Time:</span><span class="b">${escapeHtml(safeFormatTime(stamp, undefined))}</span></div>
     <div class="solid"></div>
     <div class="c b" style="font-size:15px;margin:2mm 0;">ALIGNMENT &amp; POPUP OK</div>
     <div class="c" style="font-family:monospace;font-size:11px;">|&lt;--- 72mm Thermal Alignment ---&gt;|</div>
@@ -194,7 +219,7 @@ export function buildCashSeatReceiptHtml(data = {}) {
     ${fromTable ? `<div class="row"><span>Moved From:</span><span class="b">${escapeHtml(fromTable)}</span></div>` : ''}
     ${buyin > 0 ? `<div class="row"><span>Buy-In / Chips:</span><span class="b">$${escapeHtml(buyin.toLocaleString())}</span></div>` : ''}
     <div class="divider"></div>
-    <div class="row"><span>Issued:</span><span>${escapeHtml(stamp.toLocaleDateString('en-US'))} ${escapeHtml(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</span></div>
+    <div class="row"><span>Issued:</span><span>${escapeHtml(safeFormatDateTime(stamp))}</span></div>
     <div class="foot b">${escapeHtml(copyLabel)}</div>
   </div>`).join('\n');
 
@@ -236,7 +261,7 @@ export function buildMemberCardReceiptHtml(data = {}) {
     <div class="divider"></div>
     <div class="foot">Valid At ${escapeHtml(venueName)} Only</div>
     <div class="foot">Scan At Desk, Cashier, Tables &amp; Tournaments</div>
-    <div class="foot">Issued ${escapeHtml(stamp.toLocaleDateString('en-US'))} · CLUB COMMANDER</div>
+    <div class="foot">Issued ${escapeHtml(safeFormatDate(stamp, undefined, safeFormatDate(new Date())))} · CLUB COMMANDER</div>
   </div>`;
 
   return wrapThermalDoc('Member Club Card', body);
@@ -294,7 +319,7 @@ export function buildW2GReceiptHtml(data = {}) {
     <div class="sig-line"></div>
     <div class="sig-lbl">Cage / Manager Signature</div>
     <div class="sig-line"></div>
-    <div class="foot">Printed ${escapeHtml(stamp.toLocaleDateString('en-US'))} ${escapeHtml(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</div>
+    <div class="foot">Printed ${escapeHtml(safeFormatDateTime(stamp))}</div>
     ${data.employee_name ? `<div class="foot">Employee: ${escapeHtml(data.employee_name)}</div>` : ''}
     <div class="foot">Payment Summary Only - Use Tax Compliance For Official Filing</div>
     <div class="foot b">${copyLabel}</div>
@@ -341,7 +366,7 @@ export function buildTournamentSeatAddOnReceiptHtml(data = {}) {
     <div class="row" style="font-size:14px;"><span class="b">Total Paid:</span><span class="b">$${escapeHtml(totalPaid.toLocaleString())}</span></div>
     ${totalChips > 0 ? `<div class="row"><span class="b">Total Starting Stack:</span><span class="b">${escapeHtml(totalChips.toLocaleString())} Chips</span></div>` : ''}
     <div class="divider"></div>
-    <div class="row"><span>Issued:</span><span>${escapeHtml(stamp.toLocaleDateString('en-US'))} ${escapeHtml(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</span></div>
+    <div class="row"><span>Issued:</span><span>${escapeHtml(safeFormatDateTime(stamp))}</span></div>
     <div class="foot b">${escapeHtml(copyLabel)}</div>
   </div>`).join('\n');
 
@@ -380,7 +405,7 @@ export function buildBagAndTagLabelHtml(data = {}) {
     <div class="sig-line"></div>
     <div class="sig-lbl">Dealer / Floor Verification Signature</div>
     <div class="sig-line"></div>
-    <div class="foot">Bagged ${escapeHtml(stamp.toLocaleDateString('en-US'))} ${escapeHtml(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</div>
+    <div class="foot">Bagged ${escapeHtml(safeFormatDateTime(stamp))}</div>
     <div class="foot">Seal Inside Chip Bag · Valid Photo ID Required For Day 2</div>
   </div>`;
 
@@ -414,7 +439,7 @@ export function buildBountyReentryVoucherHtml(data = {}) {
     <div class="solid"></div>
     <div class="sig-lbl">Floor / Cashier Authorization</div>
     <div class="sig-line"></div>
-    <div class="foot">Issued ${escapeHtml(stamp.toLocaleDateString('en-US'))} ${escapeHtml(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</div>
+    <div class="foot">Issued ${escapeHtml(safeFormatDateTime(stamp))}</div>
     <div class="foot">Redeem At Tournament Cage Or Draw Stage</div>
   </div>`;
 
@@ -453,7 +478,7 @@ export function buildPayoutComplianceSlipHtml(data = {}) {
     <div class="sig-line"></div>
     <div class="sig-lbl">Cage / Tournament Director Signature</div>
     <div class="sig-line"></div>
-    <div class="foot">Issued ${escapeHtml(stamp.toLocaleDateString('en-US'))} ${escapeHtml(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</div>
+    <div class="foot">Issued ${escapeHtml(safeFormatDateTime(stamp))}</div>
   </div>`;
 
   return wrapThermalDoc('Tournament Payout & W-2G Compliance Slip', body);
@@ -608,6 +633,47 @@ function buildHtmlForAnyJob(job) {
       { venueName: r.venue_name || 'Club Commander', directorName: r.director_name || '' }
     );
   }
+  if (firstKind === 'final_table_deal_receipt') {
+    const r = receipts[0] || {};
+    return buildPrintableFinalTableDealReceiptHtml(
+      { id: r.tournament_id, name: r.tournament_name || 'Tournament' },
+      r.deal_comparison || r,
+      { venueName: r.venue_name || 'Club Commander', directorName: r.director_name || '', dealMethod: r.deal_method || 'icm' }
+    );
+  }
+  if (firstKind === 'fast_track_prereg') {
+    const r = receipts[0] || {};
+    return buildPrintableFastTrackPreRegTicketHtml(
+      { id: r.tournament_id, name: r.tournament_name || 'Tournament', flight_label: r.flight_label },
+      r,
+      { venueName: r.venue_name || 'Club Commander' }
+    );
+  }
+  if (firstKind === 'annual_win_loss') {
+    const r = receipts[0] || {};
+    return buildPrintableAnnualWinLossHtml(
+      r.statement || r,
+      asArray(r.entries),
+      { venueName: r.venue_name || 'Club Commander' }
+    );
+  }
+  if (firstKind === 'winner_press_results') {
+    const r = receipts[0] || {};
+    return buildPrintableWinnerPressResultsHtml(
+      {
+        id: r.tournament_id,
+        name: r.tournament_name || 'Main Event',
+        total_entries: r.total_entries,
+        prize_pool: r.prize_pool,
+      },
+      asArray(r.payouts),
+      {
+        venueName: r.venue_name || 'Club Commander',
+        durationMinutes: Number(r.duration_minutes || 0),
+        featureMoments: asArray(r.feature_moments),
+      }
+    );
+  }
   if (firstKind === 'test_slip') return buildTestReceiptHtml(receipts[0]);
   if (firstKind === 'cashier_receipt') {
     const copies = job.source === 'reprint' ? receipts.map((receipt) => ({ ...receipt, isReprint: true })) : receipts;
@@ -682,9 +748,15 @@ export default function PrintStation() {
   const [tax5754Form, setTax5754Form] = useState({ tournament_name: 'Championship Main Event', director_name: '', gross_payout: '18000', buyin_cost: '1000', recipients_text: '' });
   const [structurePrintLang, setStructurePrintLang] = useState('en');
   const [structurePrintForm, setStructurePrintForm] = useState({ tournament_name: 'Evening Deepstack Championship', buyin_amount: '300', buyin_fee: '50', starting_chips: '25000', late_registration_levels: '8', expected_entries: '60' });
+  const [ftDealForm, setFtDealForm] = useState({ tournament_name: 'Championship Main Event', director_name: '', deal_method: 'icm', left_to_play_pct: '10', remaining_payouts: '25000, 15000, 10000', players_text: '' });
+  const [preRegTicketForm, setPreRegTicketForm] = useState({ tournament_name: 'Championship Main Event', flight_label: 'Day 1A', player_name: '', buyin_amount: '500', waiver_accepted: true, waiver_version: 'TDA-2026-V1' });
+  const [winLossForm, setWinLossForm] = useState({ player_name: '', tax_year: String(new Date().getFullYear()), entries_text: '' });
+  const [winnerPressForm, setWinnerPressForm] = useState({ tournament_name: 'Championship Main Event', total_entries: '148', prize_pool: '74000', duration_minutes: '485', payouts_text: '' });
   const [membersList, setMembersList] = useState([]);
   const [memberSearch, setMemberSearch] = useState('');
   const [taxEvents, setTaxEvents] = useState([]);
+  const [stationTournaments, setStationTournaments] = useState([]);
+  const [selectedStationTournamentId, setSelectedStationTournamentId] = useState('');
   const [quickLoading, setQuickLoading] = useState(false);
 
   const attemptedRef = useRef(new Set());
@@ -709,6 +781,45 @@ export default function PrintStation() {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
+
+  // Load live/scheduled venue tournaments for Bilingual Structure & Fast-Track Pre-Reg modals
+  useEffect(() => {
+    if (!venueId) return undefined;
+    if (quickModal !== 'bilingual_structure' && quickModal !== 'fast_track_prereg') return undefined;
+    const ctrl = new AbortController();
+    commanderFetch(`/api/commander/tournaments?venue_id=${encodeURIComponent(venueId)}`, { signal: ctrl.signal })
+      .then((r) => r.json().catch(() => null))
+      .then((json) => {
+        if (ctrl.signal.aborted || !json) return;
+        const payload = apiData(json);
+        const list = asArray(payload.tournaments?.length ? payload.tournaments : payload);
+        setStationTournaments(list);
+        if (list.length > 0) {
+          const preferred = list.find((t) => ['running', 'registering', 'registration', 'break', 'paused', 'final_table'].includes(String(t?.status || '').toLowerCase()))
+            || list.find((t) => Array.isArray(t?.blind_structure) && t.blind_structure.length > 0)
+            || list[0];
+          if (preferred?.id && !selectedStationTournamentId) {
+            setSelectedStationTournamentId(String(preferred.id));
+            setStructurePrintForm((prev) => ({
+              ...prev,
+              tournament_name: preferred.name || prev.tournament_name,
+              buyin_amount: preferred.buyin_amount != null ? String(preferred.buyin_amount) : prev.buyin_amount,
+              buyin_fee: preferred.buyin_fee != null ? String(preferred.buyin_fee) : prev.buyin_fee,
+              starting_chips: preferred.starting_chips != null ? String(preferred.starting_chips) : prev.starting_chips,
+              late_registration_levels: preferred.late_registration_levels != null ? String(preferred.late_registration_levels) : prev.late_registration_levels,
+            }));
+            setPreRegTicketForm((prev) => ({
+              ...prev,
+              tournament_name: preferred.name || prev.tournament_name,
+              flight_label: preferred.flight_label || preferred.settings?.flight_label || prev.flight_label,
+              buyin_amount: preferred.buyin_amount != null ? String(preferred.buyin_amount) : prev.buyin_amount,
+            }));
+          }
+        }
+      })
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [venueId, quickModal]);
 
   // Mount: venue + preferences + station config + silent printer auto-reconnect
   useEffect(() => {
@@ -785,6 +896,9 @@ export default function PrintStation() {
       const nextAuto = savedAuto !== 'off';
       autoPrintRef.current = nextAuto;
       setAutoPrint(nextAuto);
+      const savedFollowMe = localStorage.getItem('commander_print_station_follow_me_v1') === '1';
+      followMeHoldRef.current = savedFollowMe;
+      setFollowMeHold(savedFollowMe);
       const savedChime = localStorage.getItem(CHIME_KEY);
       if (savedChime === 'off') setChimeOn(false);
     } catch { /* ignore */ }
@@ -1218,7 +1332,11 @@ export default function PrintStation() {
       );
       for (const job of ordered) {
         if (!mountedRef.current || popupBlockedRef.current || !autoPrintRef.current) break;
-        if (followMeHoldRef.current && ['payout', 'w2g', 'tax', 'jackpot'].includes(String(job?.job_type || '').toLowerCase())) {
+        const jobTypeLower = String(job?.job_type || '').toLowerCase();
+        const receipts = Array.isArray(job?.payload?.receipts) ? job.payload.receipts : [];
+        const isSensitive = ['payout', 'w2g', 'tax', 'jackpot'].includes(jobTypeLower)
+          || receipts.some((r) => ['w2g', 'payout_w2g_slip', 'tax_forms_5754', 'express_payout_pass', 'payout'].includes(String(r?.receipt_kind || '').toLowerCase()));
+        if (followMeHoldRef.current && isSensitive) {
           continue;
         }
         if (attemptedRef.current.has(job.id)) continue;
@@ -1230,7 +1348,7 @@ export default function PrintStation() {
       }
       autoBusyRef.current = false;
     })();
-  }, [autoPrint, popupBlocked, queued, printJob]);
+  }, [autoPrint, followMeHold, popupBlocked, queued, printJob]);
 
   const toggleAutoPrint = () => {
     const next = !autoPrint;
@@ -1572,8 +1690,8 @@ export default function PrintStation() {
           { label: 'Station', value: station.name || 'Primary Print Station' },
           { label: 'Printer', value: printerInfo?.name || 'Star TSP100III / Thermal' },
           { label: 'Tables', value: station.tables.length > 0 ? `Tables ${formatTableList(station.tables)}` : 'All Tables' },
-          { label: 'Date', value: stamp.toLocaleDateString('en-US') },
-          { label: 'Time', value: stamp.toLocaleTimeString('en-US') },
+          { label: 'Date', value: safeFormatDate(stamp) },
+          { label: 'Time', value: safeFormatTime(stamp, undefined) },
           'Direct Thermal Print Check OK',
         ],
         total: '$0.00',
@@ -1973,16 +2091,12 @@ export default function PrintStation() {
         { venueName: shared.venue_name, directorName: tax5754Form.director_name || '' }
       );
     } else if (slipKind === 'bilingual_structure') {
-      playerName = structurePrintLang === 'es' ? 'Espanol (ES)' : 'English (EN)';
-      title = `${translatePublicTournamentLabel('Official Structure Sheet', structurePrintLang)} (${structurePrintLang.toUpperCase()})`;
-      html = buildPrintableStructureSheetHtml(
-        {
-          name: structurePrintForm.tournament_name || 'Tournament Structure',
-          buyin_amount: Number(structurePrintForm.buyin_amount || 0),
-          buyin_fee: Number(structurePrintForm.buyin_fee || 0),
-          starting_chips: Number(structurePrintForm.starting_chips || 25000),
-          late_registration_levels: Number(structurePrintForm.late_registration_levels || 8),
-          blind_structure: [
+      const selectedTournament = stationTournaments.find((t) => String(t?.id) === String(selectedStationTournamentId))
+        || stationTournaments.find((t) => Array.isArray(t?.blind_structure) && t.blind_structure.length > 0)
+        || null;
+      const liveBlindStructure = Array.isArray(selectedTournament?.blind_structure) && selectedTournament.blind_structure.length > 0
+        ? selectedTournament.blind_structure
+        : [
             { level: 1, small_blind: 100, big_blind: 200, ante: 200, duration: 20 },
             { level: 2, small_blind: 200, big_blind: 400, ante: 400, duration: 20 },
             { level: 3, small_blind: 300, big_blind: 600, ante: 600, duration: 20 },
@@ -1992,12 +2106,149 @@ export default function PrintStation() {
             { level: 6, small_blind: 600, big_blind: 1200, ante: 1200, duration: 20 },
             { level: 7, small_blind: 800, big_blind: 1600, ante: 1600, duration: 20 },
             { level: 8, small_blind: 1000, big_blind: 2000, ante: 2000, duration: 20 },
-          ],
+          ];
+      playerName = structurePrintLang === 'es' ? 'Espanol (ES)' : 'English (EN)';
+      title = `${translatePublicTournamentLabel('Official Structure Sheet', structurePrintLang)} (${structurePrintLang.toUpperCase()})`;
+      html = buildPrintableStructureSheetHtml(
+        {
+          ...(selectedTournament || {}),
+          id: selectedTournament?.id || undefined,
+          name: structurePrintForm.tournament_name || selectedTournament?.name || 'Tournament Structure',
+          buyin_amount: Number(structurePrintForm.buyin_amount || selectedTournament?.buyin_amount || 0),
+          buyin_fee: Number(structurePrintForm.buyin_fee || selectedTournament?.buyin_fee || 0),
+          starting_chips: Number(structurePrintForm.starting_chips || selectedTournament?.starting_chips || 25000),
+          late_registration_levels: Number(structurePrintForm.late_registration_levels || selectedTournament?.late_registration_levels || 8),
+          blind_structure: liveBlindStructure,
         },
         {
           venueName: shared.venue_name,
-          expectedEntries: Number(structurePrintForm.expected_entries || 60),
+          expectedEntries: Number(structurePrintForm.expected_entries || selectedTournament?.current_entries || 60),
           lang: structurePrintLang,
+        }
+      );
+    } else if (slipKind === 'final_table_deal_receipt') {
+      const players = String(ftDealForm.players_text || '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .map((line, idx) => {
+          const parts = line.split(',').map((s) => s.trim());
+          return {
+            player_id: `ft-${idx + 1}`,
+            player_name: parts[0] || `Player ${idx + 1}`,
+            chips: Number(parts[1] || 0) || 0,
+          };
+        })
+        .filter((p) => p.chips > 0);
+      const remainingPayouts = String(ftDealForm.remaining_payouts || '')
+        .split(',')
+        .map((s) => Number(s.trim()))
+        .filter((n) => Number.isFinite(n) && n > 0);
+      if (players.length < 2 || remainingPayouts.length === 0) {
+        setToast({ type: 'error', text: 'Enter At Least Two Players With Chips And Remaining Payouts.' });
+        return;
+      }
+      playerName = `${players.length} Finalists`;
+      title = 'Final-Table Deal Agreement Receipt';
+      role = 'cage';
+      html = buildPrintableFinalTableDealReceiptHtml(
+        { name: ftDealForm.tournament_name || 'Tournament' },
+        {
+          players,
+          remainingPayouts,
+          leftToPlayPct: Number(ftDealForm.left_to_play_pct || 10),
+        },
+        {
+          venueName: shared.venue_name,
+          directorName: ftDealForm.director_name || '',
+          dealMethod: ftDealForm.deal_method || 'icm',
+        }
+      );
+    } else if (slipKind === 'fast_track_prereg') {
+      if (!preRegTicketForm.player_name.trim()) {
+        setToast({ type: 'error', text: 'Player Name Is Required.' });
+        return;
+      }
+      const selectedTournament = stationTournaments.find((t) => String(t?.id) === String(selectedStationTournamentId))
+        || stationTournaments[0]
+        || null;
+      const resolvedTournamentId = selectedTournament?.id ? String(selectedTournament.id) : 'prereg-station';
+      playerName = preRegTicketForm.player_name.trim();
+      title = 'Fast-Track Pre-Reg Check-In Ticket (80mm + QR)';
+      html = buildPrintableFastTrackPreRegTicketHtml(
+        {
+          id: selectedTournament?.id || undefined,
+          name: preRegTicketForm.tournament_name || selectedTournament?.name || 'Tournament',
+          flight_label: preRegTicketForm.flight_label,
+        },
+        {
+          venue_id: venueId || 'venue',
+          tournament_id: resolvedTournamentId,
+          player_name: playerName,
+          flight_label: preRegTicketForm.flight_label || 'Flight A',
+          buyin_amount: Number(preRegTicketForm.buyin_amount || 0),
+          waiver_accepted: Boolean(preRegTicketForm.waiver_accepted),
+          waiver_version: preRegTicketForm.waiver_version || 'TDA-2026-V1',
+        },
+        { venueName: shared.venue_name }
+      );
+    } else if (slipKind === 'annual_win_loss') {
+      if (!winLossForm.player_name.trim()) {
+        setToast({ type: 'error', text: 'Player Name Is Required.' });
+        return;
+      }
+      const parsedEntries = String(winLossForm.entries_text || '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .map((line) => {
+          const parts = line.split(',').map((s) => s.trim());
+          return {
+            tournament_name: parts[0] || 'Tournament',
+            buyin_amount: Number(parts[1] || 0) || 0,
+            rebuy_amount: Number(parts[2] || 0) || 0,
+            addon_amount: Number(parts[3] || 0) || 0,
+            payout_amount: Number(parts[4] || 0) || 0,
+            bounty_payout: Number(parts[5] || 0) || 0,
+          };
+        });
+      playerName = winLossForm.player_name.trim();
+      title = `Annual Player Win/Loss Statement (${winLossForm.tax_year || new Date().getFullYear()})`;
+      role = 'cage';
+      html = buildPrintableAnnualWinLossHtml(
+        { playerName, taxYear: Number(winLossForm.tax_year) || new Date().getFullYear() },
+        parsedEntries,
+        { venueName: shared.venue_name }
+      );
+    } else if (slipKind === 'winner_press_results') {
+      const parsedPayouts = String(winnerPressForm.payouts_text || '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .map((line, idx) => {
+          const parts = line.split(',').map((s) => s.trim());
+          return {
+            finish_position: Number(parts[0] || (idx + 1)) || (idx + 1),
+            player_name: parts[1] || `Player ${idx + 1}`,
+            payout_amount: Number(parts[2] || 0) || 0,
+          };
+        });
+      if (parsedPayouts.length === 0) {
+        setToast({ type: 'error', text: 'Enter At Least One Official Finisher Line.' });
+        return;
+      }
+      playerName = parsedPayouts[0]?.player_name || 'Champion';
+      title = 'Official Winner Press & Results Sheet';
+      html = buildPrintableWinnerPressResultsHtml(
+        {
+          name: winnerPressForm.tournament_name || 'Main Event',
+          total_entries: Number(winnerPressForm.total_entries || parsedPayouts.length),
+          prize_pool: Number(winnerPressForm.prize_pool || 0),
+        },
+        parsedPayouts,
+        {
+          venueName: shared.venue_name,
+          durationMinutes: Number(winnerPressForm.duration_minutes || 0),
         }
       );
     } else {
@@ -2476,6 +2727,34 @@ export default function PrintStation() {
                     className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
                   >
                     <FileText className="w-4 h-4 shrink-0" /> Structure Sheet (EN / ES)
+                  </SatinButton>
+                  <SatinButton variant="secondary"
+                    data-testid="quick-print-ft-deal-receipt-btn"
+                    onClick={() => setQuickModal('final_table_deal_receipt')}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <FileText className="w-4 h-4 shrink-0" /> Final-Table Deal Receipt
+                  </SatinButton>
+                  <SatinButton variant="secondary"
+                    data-testid="quick-print-fast-track-prereg-btn"
+                    onClick={() => setQuickModal('fast_track_prereg')}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <CreditCard className="w-4 h-4 shrink-0" /> Fast-Track Pre-Reg Ticket
+                  </SatinButton>
+                  <SatinButton variant="secondary"
+                    data-testid="quick-print-annual-win-loss-btn"
+                    onClick={() => setQuickModal('annual_win_loss')}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <FileText className="w-4 h-4 shrink-0" /> Annual Win/Loss Statement
+                  </SatinButton>
+                  <SatinButton variant="secondary"
+                    data-testid="quick-print-winner-press-results-btn"
+                    onClick={() => setQuickModal('winner_press_results')}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <FileText className="w-4 h-4 shrink-0" /> Winner Press &amp; Results
                   </SatinButton>
                 </div>
               </div>
@@ -3101,7 +3380,7 @@ export default function PrintStation() {
 
         <SatinDialog
           id="print-station-tournament-slip"
-          open={['tournament_seat_addon', 'bag_and_tag', 'bounty_reentry_voucher', 'payout_w2g_slip', 'satellite_voucher', 'vault_bag_manifest', 'wristband_slip', 'express_payout_pass', 'tax_forms_5754', 'bilingual_structure'].includes(quickModal)}
+          open={['tournament_seat_addon', 'bag_and_tag', 'bounty_reentry_voucher', 'payout_w2g_slip', 'satellite_voucher', 'vault_bag_manifest', 'wristband_slip', 'express_payout_pass', 'tax_forms_5754', 'bilingual_structure', 'final_table_deal_receipt', 'fast_track_prereg', 'annual_win_loss', 'winner_press_results'].includes(quickModal)}
           onDismiss={() => setQuickModal(null)}
           onClose={() => setQuickModal(null)}
           className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto"
@@ -3874,6 +4153,37 @@ export default function PrintStation() {
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2.5">
+                  {stationTournaments.length > 0 && (
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Live / Scheduled Tournament</label>
+                      <select
+                        value={selectedStationTournamentId}
+                        onChange={(e) => {
+                          const nextId = e.target.value;
+                          setSelectedStationTournamentId(nextId);
+                          const match = stationTournaments.find((t) => String(t?.id) === nextId);
+                          if (match) {
+                            setStructurePrintForm((f) => ({
+                              ...f,
+                              tournament_name: match.name || f.tournament_name,
+                              buyin_amount: match.buyin_amount != null ? String(match.buyin_amount) : f.buyin_amount,
+                              buyin_fee: match.buyin_fee != null ? String(match.buyin_fee) : f.buyin_fee,
+                              starting_chips: match.starting_chips != null ? String(match.starting_chips) : f.starting_chips,
+                              late_registration_levels: match.late_registration_levels != null ? String(match.late_registration_levels) : f.late_registration_levels,
+                            }));
+                          }
+                        }}
+                        className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white"
+                      >
+                        <option value="">Custom Structure</option>
+                        {stationTournaments.map((t) => (
+                          <option key={t.id} value={String(t.id)}>
+                            {t.name || 'Tournament'}{Array.isArray(t.blind_structure) && t.blind_structure.length > 0 ? ` (${t.blind_structure.length} Levels)` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                   <div>
                     <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Tournament Name</label>
                     <input type="text" value={structurePrintForm.tournament_name} onChange={(e) => setStructurePrintForm((f) => ({ ...f, tournament_name: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
@@ -3916,6 +4226,206 @@ export default function PrintStation() {
                 Print {translatePublicTournamentLabel('Official Structure Sheet', structurePrintLang)} ({structurePrintLang.toUpperCase()})
               </SatinButton>
             </form>
+        )}
+
+        {quickModal === 'final_table_deal_receipt' && (
+          <form onSubmit={(e) => handlePrintTournamentThermalSlip('final_table_deal_receipt', e)} className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-white">Final-Table Deal Agreement Receipt</h2>
+              <SatinButton variant="ghost" size="sm" type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="p-1.5 text-[#A9BDD1]">
+                <X className="w-5 h-5" />
+              </SatinButton>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Tournament Name</label>
+                <input type="text" value={ftDealForm.tournament_name} onChange={(e) => setFtDealForm((f) => ({ ...f, tournament_name: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Director Name</label>
+                <input type="text" value={ftDealForm.director_name} onChange={(e) => setFtDealForm((f) => ({ ...f, director_name: e.target.value }))} placeholder="Tournament Director" className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Deal Method</label>
+                <select value={ftDealForm.deal_method} onChange={(e) => setFtDealForm((f) => ({ ...f, deal_method: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white">
+                  <option value="icm">ICM (Malmuth-Harville)</option>
+                  <option value="chip_chop">Chip Chop</option>
+                  <option value="hybrid">Hybrid (ICM + Chip Chop)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Left To Play (%)</label>
+                <input type="number" min="0" max="50" value={ftDealForm.left_to_play_pct} onChange={(e) => setFtDealForm((f) => ({ ...f, left_to_play_pct: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Remaining Payouts (Comma-Separated Dollars)</label>
+              <input type="text" value={ftDealForm.remaining_payouts} onChange={(e) => setFtDealForm((f) => ({ ...f, remaining_payouts: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Finalists (One Per Line: Player Name, Chips)</label>
+              <textarea rows={4} value={ftDealForm.players_text} onChange={(e) => setFtDealForm((f) => ({ ...f, players_text: e.target.value }))} className="w-full rounded-xl bg-[#0D192E] border border-[#445E77] p-3 text-sm text-white font-mono" />
+            </div>
+            <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
+              Print Final-Table Deal Agreement Receipt
+            </SatinButton>
+          </form>
+        )}
+
+        {quickModal === 'fast_track_prereg' && (
+          <form onSubmit={(e) => handlePrintTournamentThermalSlip('fast_track_prereg', e)} className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-white">Fast-Track Pre-Reg Check-In Ticket (80mm + QR)</h2>
+              <SatinButton variant="ghost" size="sm" type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="p-1.5 text-[#A9BDD1]">
+                <X className="w-5 h-5" />
+              </SatinButton>
+            </div>
+            {stationTournaments.length > 0 && (
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Live / Scheduled Tournament</label>
+                <select
+                  value={selectedStationTournamentId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setSelectedStationTournamentId(nextId);
+                    const match = stationTournaments.find((t) => String(t?.id) === nextId);
+                    if (match) {
+                      setPreRegTicketForm((f) => ({
+                        ...f,
+                        tournament_name: match.name || f.tournament_name,
+                        flight_label: match.flight_label || match.settings?.flight_label || f.flight_label,
+                        buyin_amount: match.buyin_amount != null ? String(match.buyin_amount) : f.buyin_amount,
+                      }));
+                    }
+                  }}
+                  className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white"
+                >
+                  {stationTournaments.map((t) => (
+                    <option key={t.id} value={String(t.id)}>
+                      {t.name || 'Tournament'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Player Name</label>
+                <input type="text" required value={preRegTicketForm.player_name} onChange={(e) => setPreRegTicketForm((f) => ({ ...f, player_name: e.target.value }))} placeholder="Player Full Name" className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Tournament Name</label>
+                <input type="text" value={preRegTicketForm.tournament_name} onChange={(e) => setPreRegTicketForm((f) => ({ ...f, tournament_name: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Flight Label</label>
+                <input type="text" value={preRegTicketForm.flight_label} onChange={(e) => setPreRegTicketForm((f) => ({ ...f, flight_label: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Buy-In ($)</label>
+                <input type="number" min="0" value={preRegTicketForm.buyin_amount} onChange={(e) => setPreRegTicketForm((f) => ({ ...f, buyin_amount: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+            </div>
+            <label className="flex items-center gap-2 text-xs font-bold text-[#F2F7FF]">
+              <input type="checkbox" checked={Boolean(preRegTicketForm.waiver_accepted)} onChange={(e) => setPreRegTicketForm((f) => ({ ...f, waiver_accepted: e.target.checked }))} />
+              Digital Media Waiver Signed ({preRegTicketForm.waiver_version})
+            </label>
+            <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
+              Print Fast-Track Pre-Reg Check-In Ticket
+            </SatinButton>
+          </form>
+        )}
+
+        {quickModal === 'annual_win_loss' && (
+          <form onSubmit={(e) => handlePrintTournamentThermalSlip('annual_win_loss', e)} className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-white">Annual Player Win/Loss Statement</h2>
+              <SatinButton variant="ghost" size="sm" type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="p-1.5 text-[#A9BDD1]">
+                <X className="w-5 h-5" />
+              </SatinButton>
+            </div>
+            {stationTournaments.length > 0 && (
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Live / Scheduled Tournament</label>
+                <select
+                  value={selectedStationTournamentId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setSelectedStationTournamentId(nextId);
+                    const match = stationTournaments.find((t) => String(t?.id) === nextId);
+                    if (match) {
+                      setPreRegTicketForm((f) => ({
+                        ...f,
+                        tournament_name: match.name || f.tournament_name,
+                        flight_label: match.flight_label || match.settings?.flight_label || f.flight_label,
+                        buyin_amount: match.buyin_amount != null ? String(match.buyin_amount) : f.buyin_amount,
+                      }));
+                    }
+                  }}
+                  className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white"
+                >
+                  {stationTournaments.map((t) => (
+                    <option key={t.id} value={String(t.id)}>
+                      {t.name || 'Tournament'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Player Name</label>
+                <input type="text" required value={winLossForm.player_name} onChange={(e) => setWinLossForm((f) => ({ ...f, player_name: e.target.value }))} placeholder="Player Full Name" className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Tax Year</label>
+                <input type="number" min="2020" max="2035" value={winLossForm.tax_year} onChange={(e) => setWinLossForm((f) => ({ ...f, tax_year: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Event Rows (Event Name, Buy-In, Rebuy, Add-On, Payout, Bounties)</label>
+              <textarea rows={4} value={winLossForm.entries_text} onChange={(e) => setWinLossForm((f) => ({ ...f, entries_text: e.target.value }))} className="w-full rounded-xl bg-[#0D192E] border border-[#445E77] p-3 text-sm text-white font-mono" />
+            </div>
+            <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
+              Print Annual Player Win/Loss Statement
+            </SatinButton>
+          </form>
+        )}
+
+        {quickModal === 'winner_press_results' && (
+          <form onSubmit={(e) => handlePrintTournamentThermalSlip('winner_press_results', e)} className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-white">Official Winner Press &amp; Results Sheet</h2>
+              <SatinButton variant="ghost" size="sm" type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="p-1.5 text-[#A9BDD1]">
+                <X className="w-5 h-5" />
+              </SatinButton>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Tournament Name</label>
+                <input type="text" value={winnerPressForm.tournament_name} onChange={(e) => setWinnerPressForm((f) => ({ ...f, tournament_name: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Total Entries</label>
+                <input type="number" min="1" value={winnerPressForm.total_entries} onChange={(e) => setWinnerPressForm((f) => ({ ...f, total_entries: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Prize Pool ($)</label>
+                <input type="number" min="0" value={winnerPressForm.prize_pool} onChange={(e) => setWinnerPressForm((f) => ({ ...f, prize_pool: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Duration (Minutes)</label>
+                <input type="number" min="0" value={winnerPressForm.duration_minutes} onChange={(e) => setWinnerPressForm((f) => ({ ...f, duration_minutes: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Official Results (One Per Line: Place, Player Name, Payout)</label>
+              <textarea rows={4} value={winnerPressForm.payouts_text} onChange={(e) => setWinnerPressForm((f) => ({ ...f, payouts_text: e.target.value }))} className="w-full rounded-xl bg-[#0D192E] border border-[#445E77] p-3 text-sm text-white font-mono" />
+            </div>
+            <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
+              Print Official Winner Press &amp; Results Sheet
+            </SatinButton>
+          </form>
         )}
         </SatinDialog>
 

@@ -156,6 +156,7 @@ export default function FloorMap() {
 
   const [tables, setTables] = useState([]);
   const [waitlists, setWaitlists] = useState({});
+  const [waitlistEntries, setWaitlistEntries] = useState([]);
   const [sessionsMap, setSessionsMap] = useState({}); // table_number -> sessions[]
   const [dealerMap, setDealerMap] = useState({}); // table_number -> dealer_name
   const [dealersList, setDealersList] = useState([]);
@@ -184,7 +185,7 @@ export default function FloorMap() {
     const onFirstScan = (event) => {
       if (event?.defaultPrevented) return;
       const d = event?.detail;
-      if (!d || (d.kind !== 'member_card' && d.kind !== 'staff_badge')) return;
+      if (!d || (d.kind !== 'member_card' && d.kind !== 'barcode_id' && d.kind !== 'staff_badge')) return;
       event.preventDefault();
       setPendingFloorScan(d);
       setFloorQrArmed(true);
@@ -436,6 +437,7 @@ export default function FloorMap() {
           grouped[g] = (grouped[g] || 0) + 1;
         });
         setWaitlists(grouped);
+        setWaitlistEntries(arr);
       }
 
       // Active dealers map
@@ -1418,7 +1420,8 @@ export default function FloorMap() {
               venueId={venueId}
               tables={tables}
               sessions={sessionsMap}
-              waitlist={waitlists}
+              waitlist={waitlistEntries}
+              disabled={Boolean(waitlistBridge)}
               selectedTableId={selectedTableId}
               initialScan={pendingFloorScan}
               onInitialScanConsumed={() => setPendingFloorScan(null)}

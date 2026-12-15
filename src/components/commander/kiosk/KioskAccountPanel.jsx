@@ -5,7 +5,9 @@ import { apiError, readJson } from '../../../lib/commander/apiShape';
 import { classifySeatTimeState } from '../../../lib/commander/timeAlertEngine';
 import { KioskIcon } from './KioskChrome';
 import { SatinButton } from '../shared/Satin';
+import MemberLeagueBadges from '../leagues/MemberLeagueBadges';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
+import { rt } from '../../../lib/commander/playerRewardsI18n';
 
 const TABS = ['Overview', 'Visit History', 'Transactions', 'Personal Info'];
 const tabArt = { Overview: 'account-title', 'Visit History': 'history-companion', Transactions: 'transactions-companion', 'Personal Info': 'personal-companion' };
@@ -21,7 +23,7 @@ const money = value => value == null || String(value).trim() === '' || !Number.i
   ? null : Number(value).toLocaleString(undefined, { style: 'currency', currency: 'USD' });
 const day = value => value ? new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '–';
 const time = value => value ? new Date(value).toLocaleTimeString(undefined, { timeStyle: 'short' }) : '–';
-export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab, setTab, onFinish, onRescan }) {
+export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab, setTab, onFinish, onRescan, onOpenRewards, lang = 'en' }) {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
@@ -114,7 +116,16 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab
     {!member && !busy && <SatinButton variant="primary" className="w-full py-4" onClick={onRescan}>Scan Again</SatinButton>}
     {member && <>
       {tab === 'Overview' && <div className="kiosk-identity"><p>{member.first_name} {member.last_name} · {member.member_number}</p>
-      <p>{member.membership_active ? 'Membership Active' : member.membership_payment_required ? 'Membership Payment Required' : `Membership ${titleCase(String(member.membership_status || 'inactive').replace(/_/g, ' '))}`}{member.membership_expires ? ` · Expires ${date(member.membership_expires)}` : ''}</p></div>}
+      <p>{member.membership_active ? 'Membership Active' : member.membership_payment_required ? 'Membership Payment Required' : `Membership ${titleCase(String(member.membership_status || 'inactive').replace(/_/g, ' '))}`}{member.membership_expires ? ` · Expires ${date(member.membership_expires)}` : ''}</p>
+      {Boolean(staffHeader) && (
+        <MemberLeagueBadges
+          memberId={member.id || undefined}
+          userId={member.user_id || undefined}
+          name={`${member.first_name || ''} ${member.last_name || ''}`.trim() || undefined}
+          className="mt-2"
+        />
+      )}
+      </div>}
       {tab === 'Overview' && <div className="kiosk-stats">{overviewStats.map(([statKey, label, value]) => <div key={statKey} data-stat={statKey} className="kiosk-readout"><span>{label}</span><strong>{value}</strong></div>)}</div>}
       {tab === 'Overview' && <div className="kiosk-tabs" role="tablist" aria-label="Account Sections">{TABS.map(label => <button key={label} type="button" role="tab" aria-selected={tab === label} aria-pressed={tab === label} id={`kiosk-tab-${label.replace(/ /g, '-')}`} aria-controls="kiosk-account-section" onClick={() => { setTab(label); setNotice(''); }}>{label}</button>)}</div>}
       <section role="tabpanel" id="kiosk-account-section" aria-label={tab}>
@@ -126,6 +137,11 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab
               {data.rewards.tier_perk && <p>{data.rewards.tier_perk}</p>}
               {data.rewards.next_tier_label && Number(data.rewards.points_to_next) > 0 && (
                 <p>{number(data.rewards.points_to_next)} Points To {data.rewards.next_tier_label}</p>
+              )}
+              {onOpenRewards && (
+                <SatinButton variant="secondary" size="lg" data-testid="kiosk-account-open-rewards" onClick={onOpenRewards}>
+                  {rt(lang, 'openRewards')}
+                </SatinButton>
               )}
             </div>
           )}

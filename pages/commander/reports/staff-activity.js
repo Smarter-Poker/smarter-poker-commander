@@ -11,7 +11,7 @@
  *     day or shift. Opened directly with ?tab=floor (Reports hub card).
  */
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
@@ -152,6 +152,9 @@ export default function StaffActivity() {
   const [auditPage, setAuditPage] = useState(1);
   const [auditHasMore, setAuditHasMore] = useState(false);
   const [auditFilters, setAuditFilters] = useState({ category: '', search: '', dateFrom: '', dateTo: '' });
+  const auditFiltersRef = useRef(auditFilters);
+  auditFiltersRef.current = auditFilters;
+  const fetchAuditLogsRef = useRef(null);
 
   // Scan Member QR or STAFF- Badge -> Instant In-Place Staff Activity / Audit Filter
   useEffect(() => {
@@ -165,12 +168,26 @@ export default function StaffActivity() {
       if (!code) return;
       if (isStaffBadgeScan(parsed)) {
         event.preventDefault();
+        let searchTerm = code;
+        try {
+          const vRes = await commanderFetch('/api/commander/staff/verify-pin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ venue_id: vid, qr_code: code, purpose: 'override' }),
+          });
+          const vJson = await readJson(vRes);
+          const resolvedName = apiData(vJson)?.staff?.display_name || apiData(vJson)?.staff?.name;
+          if (vRes.ok && vJson?.success && resolvedName) searchTerm = resolvedName;
+        } catch { /* fallback to badge code */ }
         playScanTone('success');
-        setAuditFilters((prev) => ({ ...prev, search: code }));
+        const nextFilters = { ...auditFiltersRef.current, search: searchTerm };
+        setActiveTab('audit');
+        setAuditFilters(nextFilters);
+        fetchAuditLogsRef.current?.(nextFilters, 1, false);
         recordScanTelemetry({
           venueId: vid,
           eventType: 'report_qr_filter',
-          message: `Staff Activity Badge Filter: ${code}`,
+          message: `Staff Activity Badge Filter: ${searchTerm}`,
         });
         return;
       }
@@ -191,7 +208,10 @@ export default function StaffActivity() {
         const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
         if (fullName) {
           playScanTone('success');
-          setAuditFilters((prev) => ({ ...prev, search: fullName }));
+          const nextFilters = { ...auditFiltersRef.current, search: fullName };
+          setActiveTab('audit');
+          setAuditFilters(nextFilters);
+          fetchAuditLogsRef.current?.(nextFilters, 1, false);
           recordScanTelemetry({
             venueId: vid,
             eventType: 'report_qr_filter',
@@ -399,6 +419,7 @@ export default function StaffActivity() {
       fetchAuditLogs(auditFilters, 1, false);
     }
   }, [activeTab, venueId, auditLoaded, auditFilters, fetchAuditLogs]);
+  fetchAuditLogsRef.current = fetchAuditLogs;
 
   useEffect(() => {
     if (activeTab !== 'shifts' || !venueId) return;

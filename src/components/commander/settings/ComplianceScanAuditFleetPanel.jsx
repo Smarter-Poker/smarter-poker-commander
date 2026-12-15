@@ -40,8 +40,8 @@ export default function ComplianceScanAuditFleetPanel({ venueId }) {
     try {
       const [actRes, callRes, devRes] = await Promise.all([
         commanderFetch(`/api/commander/activity?venue_id=${encodeURIComponent(venueId)}&limit=100`).catch(() => null),
-        commanderFetch(`/api/commander/floor-calls?venue_id=${encodeURIComponent(venueId)}&reason=security&limit=50`).catch(() => null),
-        commanderFetch(`/api/commander/devices?venue_id=${encodeURIComponent(venueId)}`).catch(() => null),
+        commanderFetch(`/api/commander/floor-calls?venue_id=${encodeURIComponent(venueId)}&reason=security&status=pending,acknowledged,en_route,resolved&limit=50`).catch(() => null),
+        commanderFetch(`/api/commander/displays?venue_id=${encodeURIComponent(venueId)}`).catch(() => null),
       ]);
       const [actJson, callJson, devJson] = await Promise.all([
         actRes && actRes.ok ? readJson(actRes) : Promise.resolve(null),
@@ -60,9 +60,11 @@ export default function ComplianceScanAuditFleetPanel({ venueId }) {
         : asArray(callJson?.data);
       setSecurityAlerts(calls.filter((c) => String(c?.description || '').includes('BLOCKED_SCAN')));
 
-      const devs = asArray(apiData(devJson).devices).length > 0
-        ? asArray(apiData(devJson).devices)
-        : asArray(devJson?.data);
+      const devs = asArray(apiData(devJson).displays).length > 0
+        ? asArray(apiData(devJson).displays)
+        : asArray(apiData(devJson).devices).length > 0
+          ? asArray(apiData(devJson).devices)
+          : asArray(devJson?.data);
       setDevices(devs);
     } finally {
       setLoading(false);
@@ -76,7 +78,7 @@ export default function ComplianceScanAuditFleetPanel({ venueId }) {
   const fleetSummary = useMemo(() => {
     const now = Date.now();
     return devices.map((d) => {
-      const lastSeen = d?.last_seen_at || d?.last_heartbeat_at || d?.updated_at || null;
+      const lastSeen = d?.last_seen_at || d?.last_heartbeat || d?.last_heartbeat_at || d?.updated_at || null;
       const online = Boolean(
         d?.is_online === true ||
         (lastSeen && now - new Date(lastSeen).getTime() <= ONLINE_WINDOW_MS)
@@ -122,14 +124,20 @@ export default function ComplianceScanAuditFleetPanel({ venueId }) {
   };
 
   const handlePrintAudit = () => {
-    const htmlRows = [
-      ...securityAlerts.map((a) => `<tr><td>${formatTs(a.created_at)}</td><td>SECURITY</td><td>${a.description || ''}</td><td>${a.called_by || ''}</td></tr>`),
-      ...scanRows.slice(0, 60).map((r) => `<tr><td>${formatTs(r.created_at)}</td><td>${r.event_type || ''}</td><td>${r.message || ''}</td><td>${r.detail || ''}</td></tr>`),
-    ].join('');
+    const tableRows = [
+      ...securityAlerts.map((a) => [formatTs(a.created_at), 'SECURITY', a.description || '', a.called_by || '']),
+      ...scanRows.slice(0, 60).map((r) => [formatTs(r.created_at), r.event_type || '', r.message || '', r.detail || '']),
+    ];
     openPrintReport({
       title: 'Compliance & Security Scan Audit',
       subtitle: `${scanRows.length} Recent Scans · ${securityAlerts.length} Security Alerts`,
-      bodyHtml: `<table><thead><tr><th>Time</th><th>Type</th><th>Event</th><th>Station / Detail</th></tr></thead><tbody>${htmlRows || '<tr><td colspan="4">No Scan Audit Entries Recorded</td></tr>'}</tbody></table>`,
+      sections: [
+        {
+          title: 'Compliance & Security Scan Audit',
+          headers: ['Time', 'Type', 'Event', 'Station / Detail'],
+          rows: tableRows.length > 0 ? tableRows : [['-', '-', 'No Scan Audit Entries Recorded', '-']],
+        },
+      ],
     });
   };
 

@@ -44,6 +44,10 @@ const Wave4TdOperationsPanels = dynamic(
     () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
     { ssr: false }
 );
+const Wave5TdOperationsPanels = dynamic(
+    () => import('../../../../src/components/commander/td/Wave5TdOperationsPanels'),
+    { ssr: false }
+);
 
 const REPORT_ARRAYS = ['corrections', 'entries', 'cashiers', 'activities', 'discrepancies', 'unpaid_itm', 'standings', 'w2g_candidates', 'bounty_leaderboard', 'pause_history'];
 const REPORT_OBJECTS = ['summary', 'tournament', 'counts', 'variance', 'expected_in', 'actual_in', 'expected_out', 'actual_out', 'derivation'];
@@ -697,8 +701,15 @@ td.num, th.num { text-align: right; }
                         mode="reports"
                         reportData={reportData}
                         radarEntries={radarEntries}
-                        escrowEngine={computeMultiDayEscrowLedger}
-                        bountyTokenEngine={reconcilePhysicalBountyTokens}
+                    />
+
+                    {/* Wave 5: Dual-Custody Cage Handoff, Owner Event Net P&L & Cash-Floor Surge Forecaster */}
+                    <Wave5TdOperationsPanels
+                        mode="reports"
+                        tournamentId={tournamentId}
+                        reportData={reportData}
+                        radarEntries={radarEntries}
+                        onToast={setToast}
                     />
 
                     {/* Tabs */}

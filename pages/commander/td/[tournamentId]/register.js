@@ -63,6 +63,10 @@ import {
 } from '../../../../src/lib/commander/tournamentAnalytics';
 import { computeLiveLateRegMetrics } from '../../../../src/lib/commander/tournamentOperationsWave3';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
+const TdLeagueContextStrip = dynamic(
+    () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
+    { ssr: false }
+);
 const Wave4TdOperationsPanels = dynamic(
     () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
     { ssr: false }
@@ -623,10 +627,12 @@ export default function TDRegisterPlayer() {
         }
         if (trimmed === lastAutoSearchQrRef.current) return undefined;
         const parsed = classifyHardwareScan(trimmed);
-        if ((parsed.kind !== 'member_card' && parsed.kind !== 'satellite_voucher') || !parsed.code) return undefined;
+        const isPreRegToken = /^pc1\./i.test(trimmed);
+        if (!isPreRegToken && ((parsed.kind !== 'member_card' && parsed.kind !== 'satellite_voucher') || !parsed.code)) return undefined;
+        const scanTarget = isPreRegToken ? trimmed : parsed.code;
         const t = setTimeout(() => {
             lastAutoSearchQrRef.current = trimmed;
-            scanMemberByQr(parsed.code).then((outcome) => {
+            scanMemberByQr(scanTarget).then((outcome) => {
                 if (!outcome.matched && !outcome.terminal) {
                     setMessage({ type: 'error', text: 'Member Card Not Found At This Club.' });
                 }
@@ -649,8 +655,10 @@ export default function TDRegisterPlayer() {
                 scanMemberByQr(vTok);
                 return;
             }
-            if (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id') return;
-            const code = parsed.code || parsed.raw;
+            const rawCode = String(parsed.code || parsed.raw || '').trim();
+            const isPreRegToken = /^pc1\./i.test(rawCode);
+            if (!isPreRegToken && parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id') return;
+            const code = rawCode;
             if (!code || /^STAFF-/i.test(code)) return;
             event.preventDefault();
             scanMemberByQr(code).then((outcome) => {
@@ -935,6 +943,9 @@ export default function TDRegisterPlayer() {
                         : {}),
                     ...(wave4Checkout?.voucherCode
                         ? { voucher_code: wave4Checkout.voucherCode }
+                        : {}),
+                    ...(wave4Checkout?.crossVenueVoucher
+                        ? { cross_venue_voucher: wave4Checkout.crossVenueVoucher }
                         : {}),
                 })
             });
@@ -1261,6 +1272,15 @@ export default function TDRegisterPlayer() {
 
 
                 <PrinterHealthBanner className="mb-3" />
+
+                {tournament && (
+                    <TdLeagueContextStrip
+                        tournament={tournament}
+                        mode="register"
+                        fieldSize={floorStats?.total_entries ?? entries.length}
+                        className="mb-3"
+                    />
+                )}
 
                 {loadError && (
                     <LoadError message={loadError} onRetry={() => fetchTournament()} />
@@ -1898,9 +1918,7 @@ export default function TDRegisterPlayer() {
                         tournament={tournament}
                         selectedPlayer={selectedPlayer}
                         venueId={venueId || tournament?.venue_id}
-                        qualificationEngine={evaluateFreerollQualification}
-                        splitEngine={reconcileSplitTenderSettlement}
-                        voucherVerifier={verifyCrossVenueSatelliteVoucher}
+                        dealerBonusCost={tournament?.settings?.dealer_bonus?.enabled && includeDealerBonus ? Number(tournament.settings.dealer_bonus.cost || 0) : 0}
                         onChangeWave4Checkout={setWave4Checkout}
                     />
                 </div>

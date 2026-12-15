@@ -1,0 +1,142 @@
+/**
+ * Dealer Roster Synchronization Helper
+ *
+ * Keeps `commander_dealers` in sync with `commander_staff` rows whose role is
+ * `dealer` or `dualrate`, so newly hired or promoted dealers can scan in on
+ * table tablets immediately without hitting 422 DEALER_RECORD_NOT_FOUND, while
+ * keeping tablet scan endpoints strictly fail-closed.
+ */
+
+export const DEALER_ROSTER_ROLES = new Set(['dealer', 'dualrate']);
+
+export function isDealerRosterRole(role) {
+  return DEALER_ROSTER_ROLES.has(String(role || '').trim().toLowerCase());
+}
+
+/**
+ * Pure matching check: returns the matching dealer row for a staff row if one exists.
+ */
+export function matchStaffToDealerRow(staffRow, dealerRows = []) {
+  if (!staffRow || !Array.isArray(dealerRows) || dealerRows.length === 0) return null;
+  const staffId = staffRow.id ? String(staffRow.id) : null;
+  const userId = staffRow.user_id ? String(staffRow.user_id) : null;
+  const displayName = String(staffRow.display_name || staffRow.name || '').trim().toLowerCase();
+
+  return (
+    (staffId ? dealerRows.find((d) => String(d.id) === staffId) : null) ||
+    (userId ? dealerRows.find((d) => d.user_id && String(d.user_id) === userId) : null) ||
+    (displayName
+      ? dealerRows.find((d) => String(d.name || '').trim().toLowerCase() === displayName)
+      : null) ||
+    null
+  );
+}
+
+/**
+ * Pure audit helper: returns active dealer/dualrate staff rows that have no
+ * matching active row in `commander_dealers`.
+ */
+export function findUnsyncedDealerStaff(staffRows = [], dealerRows = []) {
+  const activeDealers = (Array.isArray(dealerRows) ? dealerRows : []).filter((d) => d?.is_active !== false);
+  const missing = [];
+  for (const s of Array.isArray(staffRows) ? staffRows : []) {
+    if (!s || s.is_active === false) continue;
+    if (!isDealerRosterRole(s.role)) continue;
+    if (!matchStaffToDealerRow(s, activeDealers)) {
+      missing.push({
+        id: s.id,
+        display_name: s.display_name || s.name || 'Dealer',
+        role: s.role,
+        qr_code: s.qr_code || null,
+        user_id: s.user_id || null,
+      });
+    }
+  }
+  return missing;
+}
+
+/**
+ * Idempotently synchronize one `commander_staff` row into `commander_dealers`.
+ * Non-fatal: returns `{ synced, action, dealer_id, error }` and never throws.
+ */
+export async function ensureStaffDealerRosterEntry(supabase, staffRow) {
+  if (!supabase || !staffRow || !staffRow.venue_id) {
+    return { synced: false, action: 'skipped' };
+  }
+  if (!isDealerRosterRole(staffRow.role)) {
+    return { synced: false, action: 'non_dealer_role' };
+  }
+
+  const venueId = staffRow.venue_id;
+  const displayName = String(staffRow.display_name || staffRow.name || '').trim();
+  if (!displayName) {
+    return { synced: false, action: 'missing_name' };
+  }
+
+  try {
+    const { data: existingRows, error: listErr } = await supabase
+      .from('commander_dealers')
+      .select('id, user_id, name, is_active')
+      .eq('venue_id', venueId)
+      .limit(300);
+    if (listErr) {
+      console.warn('[dealerRosterSync] lookup warning:', listErr.message || listErr);
+      return { synced: false, action: 'error', error: listErr.message || String(listErr) };
+    }
+
+    const matched = matchStaffToDealerRow(staffRow, existingRows || []);
+    const desiredActive = staffRow.is_active !== false;
+
+    if (matched) {
+      const needsUpdate =
+        Boolean(matched.is_active !== false) !== desiredActive ||
+        (staffRow.user_id && !matched.user_id) ||
+        (displayName && String(matched.name || '').trim() !== displayName);
+      if (!needsUpdate) {
+        return { synced: true, action: 'unchanged', dealer_id: matched.id };
+      }
+      const patch = {
+        is_active: desiredActive,
+        name: displayName,
+        ...(staffRow.user_id && !matched.user_id ? { user_id: staffRow.user_id } : {}),
+      };
+      const { error: updErr } = await supabase
+        .from('commander_dealers')
+        .update(patch)
+        .eq('id', matched.id)
+        .eq('venue_id', venueId);
+      if (updErr) {
+        console.warn('[dealerRosterSync] update warning:', updErr.message || updErr);
+        return { synced: false, action: 'error', error: updErr.message || String(updErr) };
+      }
+      return { synced: true, action: 'updated', dealer_id: matched.id };
+    }
+
+    if (!desiredActive) {
+      return { synced: false, action: 'inactive_skip' };
+    }
+
+    const insertPayload = {
+      venue_id: venueId,
+      name: displayName,
+      is_active: true,
+      current_status: 'available',
+      ...(staffRow.user_id ? { user_id: staffRow.user_id } : {}),
+      ...(staffRow.phone ? { phone: staffRow.phone } : {}),
+      ...(staffRow.email ? { email: staffRow.email } : {}),
+    };
+    const { data: inserted, error: insErr } = await supabase
+      .from('commander_dealers')
+      .insert(insertPayload)
+      .select('id')
+      .maybeSingle();
+    if (insErr) {
+      console.warn('[dealerRosterSync] insert warning:', insErr.message || insErr);
+      return { synced: false, action: 'error', error: insErr.message || String(insErr) };
+    }
+    return { synced: true, action: 'created', dealer_id: inserted?.id || null };
+  } catch (err) {
+    console.warn('[dealerRosterSync] exception:', err?.message || err);
+    return { synced: false, action: 'error', error: err?.message || 'Unknown Error' };
+  }
+}

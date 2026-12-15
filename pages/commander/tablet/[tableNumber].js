@@ -20,6 +20,10 @@ import { useRouter } from 'next/router';
 import Head from 'next/head';
 import { Lock, Trophy, Users, UtensilsCrossed, Printer, Bell, QrCode, Wifi, WifiOff, Maximize2 } from 'lucide-react';
 import { getVenueId, getStaffSession, getToken } from '../../../src/lib/commander/clientAuth';
+const EarnedTierBadge = dynamic(
+    () => import('../../../src/components/commander/shared/EarnedTierBadge'),
+    { ssr: false }
+);
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow from '../../../src/hooks/useClientNow';
 import { tabletBackground, tabletRoomStyle } from '../../../src/lib/commander/tabletBackground';
@@ -330,7 +334,12 @@ export default function TabletDisplay() {
         import('../../../src/engine/EventBus')
             .then((m) => m.busEmit?.sessionStart?.('commander-tablet-tableNumber'))
             .catch(() => {});
-        const warm = () => { loadTabletWriteHelpers().catch(() => {}); };
+        const warm = () => {
+            loadTabletWriteHelpers().catch(() => {});
+            import('../../../src/lib/commander/registerQrFallback')
+                .then((m) => m.prewarmQrDecoderOnIdle?.())
+                .catch(() => {});
+        };
         if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
             window.requestIdleCallback(warm, { timeout: 2500 });
         } else if (typeof window !== 'undefined') {
@@ -390,10 +399,11 @@ export default function TabletDisplay() {
     const [conciergeOpen, setConciergeOpen] = useState(false);
     const [conciergeCount, setConciergeCount] = useState(0);
 
-    // Camera QR / Wedge / NFC / Rapid-Seat "Sit Player" Modal
+    // Camera QR / Wedge / NFC / Rapid-Seat "Sit Player" & Dealer Push-In Modal
     const [seatScanOpen, setSeatScanOpen] = useState(false);
     const [seatScanTarget, setSeatScanTarget] = useState(null);
     const [seatScanInitialCode, setSeatScanInitialCode] = useState('');
+    const [seatScanIntent, setSeatScanIntent] = useState('auto');
 
     // Wave 4: Batch Verify Roster, Audit Drawer, Hold Actions, Dealer Handoff, Language, Sync, Telemetry & Remote Revoke
     const [batchVerifyOpen, setBatchVerifyOpen] = useState(false);
@@ -521,10 +531,10 @@ export default function TabletDisplay() {
         });
     }, [venue, fallbackVenueId, tableNumber]);
 
-    // Wave 3: Shared tablet battery telemetry, ping alert, revocation guard, wake lock & online strip
-    const { batteryPct, isCharging } = useTabletBatteryTelemetry();
-    const batteryRef = useRef({ batteryPct: null, isCharging: null });
-    batteryRef.current = { batteryPct, isCharging };
+    // Wave 3: Shared tablet battery & camera permission telemetry, ping alert, revocation guard, wake lock & online strip
+    const { batteryPct, isCharging, cameraPermission = 'unknown' } = useTabletBatteryTelemetry();
+    const batteryRef = useRef({ batteryPct: null, isCharging: null, cameraPermission: 'unknown' });
+    batteryRef.current = { batteryPct, isCharging, cameraPermission };
 
     const {
         revokedState,
@@ -2344,12 +2354,21 @@ export default function TabletDisplay() {
                                     </TabletFeltIdentity>
                                 </div>
 
-                                {/* Dealer badge */}
-                                <div className={seatClass(50, 'ca-seat--dealer')} style={{
-                                    position: 'absolute', top: dealerPos.top, left: dealerPos.left,
-                                    transform: 'translate(-50%, -50%)', textAlign: 'center', width: sp(100, 40), zIndex: 3,
-                                    display: 'flex', flexDirection: 'column', alignItems: 'center'
-                                }}>
+                                {/* Dealer badge (tap to scan in incoming dealer with handoff summary) */}
+                                <div
+                                    role={preview ? undefined : 'button'}
+                                    tabIndex={preview ? undefined : 0}
+                                    aria-label={preview ? undefined : 'Scan Dealer In'}
+                                    onClick={preview ? undefined : () => { setSeatScanTarget(null); setSeatScanInitialCode(''); setSeatScanIntent('dealer'); setSeatScanOpen(true); }}
+                                    onKeyDown={preview ? undefined : (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSeatScanTarget(null); setSeatScanInitialCode(''); setSeatScanIntent('dealer'); setSeatScanOpen(true); } }}
+                                    className={seatClass(50, 'ca-seat--dealer')}
+                                    style={{
+                                        position: 'absolute', top: dealerPos.top, left: dealerPos.left,
+                                        transform: 'translate(-50%, -50%)', textAlign: 'center', width: sp(100, 40), zIndex: 3,
+                                        display: 'flex', flexDirection: 'column', alignItems: 'center',
+                                        cursor: preview ? 'default' : 'pointer',
+                                    }}
+                                >
                                     <div className="ca-seat__avatar" style={clubArenaDealerPuckStyle(sp(64, 22))}>
                                         <SeatPortrait player={{ avatar_url: dealer?.photo_url }} />
                                     </div>
@@ -2508,6 +2527,11 @@ export default function TabletDisplay() {
                                                 }}>
                                                     {isOccupied ? fullName : incomingHold ? (incomingHold.player_name || 'Incoming Player') : copy.open}
                                                 </div>
+                                                {isOccupied && seat.player?.earned_tier && (
+                                                    <div style={{ display: 'flex', justifyContent: 'center', marginTop: 2 }}>
+                                                        <EarnedTierBadge badge={seat.player.earned_tier} fontSize={sp(10, 7)} maxWidth={sp(120, 40)} />
+                                                    </div>
+                                                )}
                                                 {incomingHold && (
                                                     <div style={{ display: 'flex', flexDirection: 'column', gap: 3, marginTop: 2 }}>
                                                         <span style={{
@@ -2782,6 +2806,7 @@ export default function TabletDisplay() {
                         tableNumber={tableNum}
                         venueId={venueId}
                         mode={isTournamentTable ? 'tournament' : 'cash'}
+                        scanIntent={seatScanIntent}
                         tournamentName={tournamentName}
                         initialSeat={seatScanTarget}
                         initialCode={seatScanInitialCode}
@@ -2806,6 +2831,7 @@ export default function TabletDisplay() {
                             setSeatScanOpen(false);
                             setSeatScanTarget(null);
                             setSeatScanInitialCode('');
+                            setSeatScanIntent('auto');
                             setOfflineScanCount(readPendingOfflineScanCount(venueId));
                         }}
                     />

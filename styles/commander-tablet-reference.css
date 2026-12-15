@@ -143,9 +143,6 @@
   background:linear-gradient(#1054AE,#0341b8);border:1px solid #BDD0E2;color:white;
   clip-path:polygon(19% 0,100% 0,78% 100%,0 100%);border-radius:0;
 }
-.tt-premium:is([data-tablet-theme="emerald-club"],[data-tablet-theme="arctic-steel"]) :is(.ca-seat-box,.tt-dealer-board,.tt-preview-board) > [data-seat] {
-  border:.22cqw solid var(--tt-frame)!important; box-shadow:inset 0 .18cqw 0 #fff8,inset 0 -.25cqw .3cqw #000a,0 .5cqw .7cqw #000a!important;
-}
 .tt-premium [data-seat]:focus-visible {outline:3px solid #F2F7FF!important;outline-offset:3px}
 .tt-premium .ca-seat--dealer .ca-seat__card,.tt-premium .tt-dealer-person {
   background:var(--tt-panel)!important;border:.24cqw solid var(--tt-warm)!important;

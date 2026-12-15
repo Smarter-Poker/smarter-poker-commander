@@ -25,6 +25,10 @@ const PlayerFreerollProgressPanel = dynamic(
   () => import('../../src/components/commander/player/PlayerFreerollProgressPanel'),
   { ssr: false }
 );
+const MemberLeagueBadges = dynamic(
+  () => import('../../src/components/commander/leagues/MemberLeagueBadges'),
+  { ssr: false }
+);
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Search, Phone, ChevronRight, Loader2, CheckCircle2,
@@ -36,6 +40,7 @@ import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCo
 import useWakeLock from '../../src/hooks/useWakeLock';
 import { KioskAction, KioskIcon } from '../../src/components/commander/kiosk/KioskChrome';
 const KioskAccountPanel = dynamic(() => import('../../src/components/commander/kiosk/KioskAccountPanel'), { ssr: false });
+const KioskRewardsPanel = dynamic(() => import('../../src/components/commander/kiosk/KioskRewardsPanel'), { ssr: false });
 const GlobalFloorCallOverlay = dynamic(() => import('../../src/components/commander/shared/GlobalFloorCallOverlay'), { ssr: false });
 import useClubBranding from '../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../src/engine/EventBus';
@@ -268,7 +273,7 @@ export default function MembershipKiosk() {
   const { clubName, logoUrl } = useClubBranding();
 
   // Modes: home | checkin_pick | checkin_scan | checkin_name | checkin_phone
-  // | scan_join | join_name | join_game | account_scan | account | signup | comps | success
+  // | scan_join | join_name | join_game | account_scan | account | signup | comps | rewards | success
   const [mode, setMode] = useState('home');
   const [submitting, setSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
@@ -318,6 +323,7 @@ export default function MembershipKiosk() {
   const [accountTab, setAccountTab] = useState('Overview');
   const retryCamera = useRef(null);
   const [compScannedCode, setCompScannedCode] = useState(null);
+  const [rewardsScannedCode, setRewardsScannedCode] = useState(null);
   const operation = useRef(0);
   const catalogRequest = useRef(0);
   const signupRequests = useRef(new Map());
@@ -972,6 +978,9 @@ export default function MembershipKiosk() {
       setSuccessMeta({
         receiptTitle: 'Member Check-In Receipt',
         playerName: titleCase(member.first_name || fullName || 'Player'),
+        fullName: fullName || '',
+        memberId: member.id || null,
+        userId: member.user_id || null,
         playerId: member.user_id || member.id || null,
         gamesLabel: checkedGames.join(', '),
         milestonesAwarded: asArray(checkinResult.data?.milestones_awarded),
@@ -1086,6 +1095,9 @@ export default function MembershipKiosk() {
         setSuccessMeta({
           receiptTitle: 'Member Check-In Receipt',
           playerName: titleCase(displayName),
+          fullName: displayName || '',
+          memberId: matchedMember?.id || null,
+          userId: matchedMember?.user_id || wlMatches[0]?.player_id || null,
           playerId: matchedMember?.user_id || matchedMember?.id || wlMatches[0]?.player_id || null,
           gamesLabel: wlCheckedGames.join(', '),
           milestonesAwarded: asArray(checkinPayload?.milestones_awarded),
@@ -1199,6 +1211,9 @@ export default function MembershipKiosk() {
         setSuccessMeta({
           receiptTitle: 'Member Check-In Receipt',
           playerName: titleCase(displayName),
+          fullName: displayName || '',
+          memberId: matchedMember?.id || null,
+          userId: matchedMember?.user_id || wlMatches[0]?.player_id || null,
           playerId: matchedMember?.user_id || matchedMember?.id || wlMatches[0]?.player_id || null,
           gamesLabel: wlCheckedGames.join(', '),
           milestonesAwarded: asArray(phoneCheckinPayload?.milestones_awarded),
@@ -1339,6 +1354,14 @@ export default function MembershipKiosk() {
     }
   };
 
+  // Kiosk rewards view (Phase 4): from Redeem Points, or from Check Balances
+  // with the card already scanned there so the player does not scan twice.
+  const openRewardsView = (cardCode) => {
+    stopCamera();
+    setRewardsScannedCode(cardCode ? { code: cardCode, nonce: Date.now() } : null);
+    setMode('rewards');
+  };
+
   const handleAccountCard = (code) => {
     stopCamera();
     setAccountTab('Overview');
@@ -1352,6 +1375,7 @@ export default function MembershipKiosk() {
     setScanQR(code);
     if (mode === 'account_scan' || mode === 'account') handleAccountCard(code);
     else if (mode === 'comps') { stopCamera(); setCompScannedCode({ code, nonce: Date.now() }); }
+    else if (mode === 'rewards') { stopCamera(); setRewardsScannedCode({ code, nonce: Date.now() }); }
     else if (mode === 'scan_join' || mode === 'join_name') { stopCamera(); handleScanJoinWaitlist(code); }
     else if (['checkin_scan', 'checkin_pick', 'home'].includes(mode)) {
       stopCamera(); setMode('checkin_scan'); handleScanCheckIn(code);
@@ -1558,7 +1582,7 @@ export default function MembershipKiosk() {
               setScanError('');
               if (mode === 'checkin_scan') setMode('checkin_name');
               else if (mode === 'scan_join') setMode('join_name');
-              else requestAnimationFrame(() => document.getElementById(mode === 'comps' ? 'reward-member' : 'account-card')?.focus());
+              else requestAnimationFrame(() => document.getElementById(mode === 'comps' ? 'reward-member' : mode === 'rewards' ? 'kiosk-rewards-card' : 'account-card')?.focus());
             }}>Enter Player Details</SatinButton>
           </div>
         </section>}
@@ -1632,6 +1656,29 @@ export default function MembershipKiosk() {
               venueName={displayVenueName}
               venueLogoUrl={logoUrl}
               scannedCode={compScannedCode}
+              onOpenRewards={() => openRewardsView(null)}
+              lang={lang}
+              onBack={reset}
+              onStartCamera={startCameraScan}
+              cameraActive={cameraActive}
+              cameraError={scanError}
+              videoRef={videoRef}
+              onStopCamera={stopCamera}
+            />
+          </div>
+        )}
+
+        {/* ===== KIOSK REWARDS: ladder, points activity, rewards store vouchers ===== */}
+        {mode === 'rewards' && (
+          <div className="kiosk-flow">
+            <KioskRewardsPanel
+              venueId={venueId}
+              staffHeader={staffHeader}
+              venueName={displayVenueName}
+              venueLogoUrl={logoUrl}
+              lang={lang}
+              onLangChange={handleLangChange}
+              scannedCode={rewardsScannedCode}
               onBack={reset}
               onStartCamera={startCameraScan}
               cameraActive={cameraActive}
@@ -1648,10 +1695,10 @@ export default function MembershipKiosk() {
             <KioskSelfSignup venueId={venueId} staffHeader={staffHeader} venueName={displayVenueName} onClose={reset} />
           </section>
         )}
-        {mode === 'account' && <section className="kiosk-flow kiosk-account"><KioskAccountPanel venueId={venueId} staffHeader={staffHeader} cardToken={accountCard} tab={accountTab} setTab={setAccountTab} onFinish={reset} onRescan={() => { setAccountCard(''); setMode('account_scan'); }} /></section>}
+        {mode === 'account' && <section className="kiosk-flow kiosk-account"><KioskAccountPanel venueId={venueId} staffHeader={staffHeader} cardToken={accountCard} tab={accountTab} setTab={setAccountTab} onOpenRewards={() => openRewardsView(accountCard)} lang={lang} onFinish={reset} onRescan={() => { setAccountCard(''); setMode('account_scan'); }} /></section>}
 
         {/* ===== INTERACTIVE MODES ===== */}
-        {!['home', 'signup', 'comps', 'account'].includes(mode) && (
+        {!['home', 'signup', 'comps', 'rewards', 'account'].includes(mode) && (
           <section className="kiosk-flow">
 
             {/* ===== CHECK-IN: 3-Option Picker ===== */}
@@ -1698,6 +1745,16 @@ export default function MembershipKiosk() {
               </details>
                 {checkInComplete && <div className="kiosk-checkin-result kiosk-readout">
                   <h2 className="kiosk-result-name">{successMsg}</h2>
+                  {Boolean(staffHeader) && (successMeta?.memberId || successMeta?.userId || successMeta?.fullName || successMeta?.playerName) && (
+                    <div className="my-2.5 flex justify-center" data-testid="kiosk-checkin-league-badges">
+                      <MemberLeagueBadges
+                        memberId={successMeta?.memberId || undefined}
+                        userId={successMeta?.userId || undefined}
+                        name={successMeta?.fullName || successMeta?.playerName || undefined}
+                        className="justify-center"
+                      />
+                    </div>
+                  )}
                   {(successMeta?.winbackRedeemed?.banner || asArray(successMeta?.milestonesAwarded).length > 0) && (
                     <div
                       role="status"

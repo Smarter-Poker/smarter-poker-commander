@@ -414,10 +414,16 @@ export default async function handler(req, res) {
       satellite_tickets: nextTickets,
     };
 
-    const { error: updateErr } = await supabase
+    let casUpdate = supabase
       .from('commander_tournaments')
       .update({ settings: nextSettings })
-      .eq('id', tournamentId);
+      .eq('id', tournamentId)
+      .eq('venue_id', tournament.venue_id);
+    casUpdate = tournament.settings == null
+      ? casUpdate.is('settings', null)
+      : casUpdate.eq('settings', JSON.stringify(tournament.settings));
+
+    const { data: casUpdatedRow, error: updateErr } = await casUpdate.select('id').maybeSingle();
 
     if (updateErr) {
       console.error('[satellite-tickets] tournament settings update failed', {
@@ -428,6 +434,15 @@ export default async function handler(req, res) {
       return res.status(500).json({
         success: false,
         error: { code: 'DB_ERROR', message: 'Failed To Save Satellite Voucher' },
+      });
+    }
+    if (!casUpdatedRow) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'SATELLITE_CONCURRENT_MODIFICATION',
+          message: 'Satellite Voucher List Changed Concurrently. Please Retry Issuance',
+        },
       });
     }
 

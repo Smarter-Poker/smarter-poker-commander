@@ -218,9 +218,13 @@ test('3. /commander/td/t-1/players toggles 2-Scan PKO Mode and reveals BOUNTY- e
                 bounty_amount: 50,
                 mystery_bounty_enabled: true,
               },
+              stats: { active_players: 1, total_entries: 1, eliminated_players: 0, alternate_count: 0 },
+              eliminated: [],
+              entries_page: { offset: 0, limit: 200, returned: 1, total: 1, has_more: false },
               entries: [
                 {
                   id: 'ent-1',
+                  entry_id: 'ent-1',
                   member_id: 'mem-pko-1',
                   player_name: 'Devon Brooks',
                   status: 'active',
@@ -229,7 +233,21 @@ test('3. /commander/td/t-1/players toggles 2-Scan PKO Mode and reveals BOUNTY- e
                   current_chips: 45000,
                 },
               ],
-              tables: [],
+              tables: [
+                {
+                  table_number: 2,
+                  players: [
+                    {
+                      entry_id: 'ent-1',
+                      member_id: 'mem-pko-1',
+                      player_name: 'Devon Brooks',
+                      status: 'active',
+                      seat_number: 4,
+                      current_chips: 45000,
+                    },
+                  ],
+                },
+              ],
             },
           },
         });
@@ -261,9 +279,16 @@ test('3. /commander/td/t-1/players toggles 2-Scan PKO Mode and reveals BOUNTY- e
   await pkoToggle.click();
   await expect(pkoToggle).toContainText('Active');
 
+  // Guard: scanning BOUNTY- before selecting a winner must refuse (never burn envelope for $0)
   await sendHardwareBurst(page, 'BOUNTY-MAIN-01');
+  await expect(page.getByTestId('td-players-qr-banner')).toContainText(/Select Or Scan The Winning Player First/i, { timeout: 10000 });
+  expect(bountyPosts.length).toBe(0);
+
+  // Select Devon Brooks as the winning player, then scan BOUNTY-MAIN-02
+  await page.getByText('Devon Brooks').first().click();
+  await sendHardwareBurst(page, 'BOUNTY-MAIN-02');
   await expect.poll(() => bountyPosts.length, { timeout: 10000 }).toBe(1);
-  expect(String(bountyPosts[0].envelope_token || bountyPosts[0].envelope_code || '')).toBe('BOUNTY-MAIN-01');
+  expect(String(bountyPosts[0].envelope_token || bountyPosts[0].envelope_code || '')).toBe('BOUNTY-MAIN-02');
 });
 
 test('4. /commander/print-station Follow-Me Hold holds sensitive jobs until STAFF- badge scan releases them', async ({ page, context, baseURL }) => {

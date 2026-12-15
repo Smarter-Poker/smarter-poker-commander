@@ -274,9 +274,17 @@ export default async function handler(req, res) {
           resolvedEnvelopeCode = verified.payload.c;
           if (verified.payload.ti !== undefined && verified.payload.ti !== null) {
             const normTiers = normalizeEnvelopeTiers(currentConfig.tiers || []);
-            if (normTiers[verified.payload.ti]?.id) {
-              signedTierId = normTiers[verified.payload.ti].id;
+            if (!normTiers[verified.payload.ti]?.id) {
+              timer.flush();
+              return res.status(400).json({
+                success: false,
+                error: {
+                  code: 'INVALID_BOUNTY_TIER',
+                  message: 'Signed Bounty Envelope References An Invalid Prize Tier',
+                },
+              });
             }
+            signedTierId = normTiers[verified.payload.ti].id;
           }
         } else {
           resolvedEnvelopeCode = extractedEnvelope.toUpperCase();
@@ -301,9 +309,20 @@ export default async function handler(req, res) {
           error: { code: 'VALIDATION_ERROR', message: 'Winner Name Is Required For Mystery Bounty Draw' },
         });
       }
-      const explicitTierId = typeof body.tier_id === 'string' && body.tier_id.trim()
+      const requestedTierId = typeof body.tier_id === 'string' && body.tier_id.trim()
         ? body.tier_id.trim()
-        : signedTierId;
+        : null;
+      if (signedTierId && requestedTierId && requestedTierId !== signedTierId) {
+        timer.flush();
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'BOUNTY_TIER_MISMATCH',
+            message: 'Requested Tier Does Not Match Cryptographically Signed Bounty Envelope',
+          },
+        });
+      }
+      const explicitTierId = signedTierId || requestedTierId;
       const result = drawMysteryBountyEnvelope(currentConfig, {
         winnerName,
         winnerEntryId: body.winner_entry_id || null,
@@ -325,8 +344,10 @@ export default async function handler(req, res) {
       nextConfig = resolvedEnvelopeCode && Array.isArray(result.config?.draws)
         ? {
             ...result.config,
-            draws: result.config.draws.map((d, i, arr) => (
-              i === arr.length - 1 ? { ...d, envelope_code: resolvedEnvelopeCode } : d
+            draws: result.config.draws.map((d, i) => (
+              (result.draw?.id ? d?.id === result.draw.id : i === 0)
+                ? { ...d, envelope_code: resolvedEnvelopeCode }
+                : d
             )),
           }
         : result.config;

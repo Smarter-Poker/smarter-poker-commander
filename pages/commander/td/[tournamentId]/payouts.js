@@ -16,8 +16,16 @@ const MysteryBountyDrawer = dynamic(
     () => import('../../../../src/components/commander/td/MysteryBountyDrawer'),
     { ssr: false }
 );
+const TdLeagueContextStrip = dynamic(
+    () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
+    { ssr: false }
+);
 const Wave4TdOperationsPanels = dynamic(
     () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
+    { ssr: false }
+);
+const Wave5TdOperationsPanels = dynamic(
+    () => import('../../../../src/components/commander/td/Wave5TdOperationsPanels'),
     { ssr: false }
 );
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
@@ -645,6 +653,18 @@ export default function TDPayouts() {
                 </PageBar>
 
                 <div className="max-w-2xl mx-auto px-4 py-4 space-y-4">
+                    {tournamentInfo && (
+                        <TdLeagueContextStrip
+                            tournament={tournamentInfo}
+                            mode="payouts"
+                            fieldSize={calcData?.total_entries || entries.length}
+                            payingPlaces={asArray(calcData?.calculated_payouts).length || 3}
+                            playersRemaining={
+                                entries.filter((e) => ['seated', 'active', 'bagged'].includes(e?.status) && !e?.finish_position).length
+                            }
+                        />
+                    )}
+
                     {/* Prize Pool Summary */}
                     <div className="grid grid-cols-3 gap-3">
                         <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3 text-center">
@@ -992,11 +1012,19 @@ export default function TDPayouts() {
                         tournamentId={tournamentId}
                         tournament={tournamentInfo}
                         cageRows={cageRows}
-                        splitEngine={reconcileSplitTenderSettlement}
-                        taxEngine={buildTaxComplianceFormsSummary}
-                        expressEngine={buildBustToCashConversionOffer}
                         onFocusEntry={(eid) => setScannedPayoutEntryId({ id: String(eid), nonce: Date.now() })}
                         onRefresh={async () => { await fetchPayouts(); broadcastChange('tournaments'); }}
+                        onToast={setToast}
+                    />
+
+                    {/* Wave 5: Final-Table Deal / Chop Negotiation Suite & Form 5754 Action-Swap Registry */}
+                    <Wave5TdOperationsPanels
+                        mode="payouts"
+                        tournamentId={tournamentId}
+                        tournament={tournamentInfo}
+                        entries={entries}
+                        remainingPayouts={calcData?.payouts || []}
+                        wave5DealData={calcData}
                         onToast={setToast}
                     />
 

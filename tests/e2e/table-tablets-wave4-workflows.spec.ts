@@ -1388,6 +1388,19 @@ for (const { mode, theme } of referenceThemeCases) {
       expect(button.height, `${button.name} touch height`).toBeGreaterThanOrEqual(44);
       expect(button.bottom).toBeLessThanOrEqual(832);
     }
+    // Supplemental tools, including live floor dispatch, must not cover
+    // the six service keys or make the manager controls unreachable.
+    const coveredControls = await fullscreen.locator('.tt-tray button, .tt-header button').evaluateAll(buttons =>
+      buttons.filter(button => {
+        const rect = button.getBoundingClientRect();
+        return !button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      }).map(button => button.getAttribute('aria-label') || button.textContent));
+    expect(coveredControls).toEqual([]);
+    if (mode === 'tournament') {
+      const chipLabels = fullscreen.locator('[data-seat] .ca-seat__meta').filter({ hasText: /Chips$/ });
+      await expect(chipLabels).toHaveCount(7);
+      expect(await chipLabels.evaluateAll(labels => labels.every(el => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
+    }
     const screenshotPath = testInfo.outputPath(`${mode}-${theme || "cobalt-edge"}-fullscreen.png`);
     await page.screenshot({ path: screenshotPath, animations: 'disabled' });
     await testInfo.attach(`${mode}-${theme || "cobalt-edge"}-fullscreen`, { path: screenshotPath, contentType: 'image/png' });
@@ -1437,6 +1450,13 @@ for (const { mode, theme } of referenceThemeCases) {
       await expect(fullscreen.getByTestId('fullscreen-tag-moment-toggle')).toBeVisible();
       await expect(fullscreen.getByRole('button', { name: /^(Mute Sound|Turn Sound On)$/ })).toBeVisible();
       await expect(fullscreen.getByTestId('fullscreen-bag-photo-btn')).toBeVisible();
+      const floorTools = fullscreen.getByTestId('fullscreen-w5-toggle');
+      await expect(floorTools).toHaveAttribute('aria-expanded', 'false');
+      await floorTools.click();
+      await expect(fullscreen.getByTestId('fullscreen-w5-chip-fill')).toBeVisible();
+      await expect(fullscreen.getByTestId('fullscreen-w5-color-up-runner')).toBeVisible();
+      await floorTools.click();
+      await expect(fullscreen.getByTestId('fullscreen-w5-chip-fill')).toHaveCount(0);
       if (!theme) {
         await fullscreen.getByTestId('fullscreen-tag-moment-toggle').click();
         await expect(fullscreen.getByTestId('fullscreen-feature-moment-strip')).toBeVisible();

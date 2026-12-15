@@ -68,6 +68,10 @@ const Wave4TdOperationsPanels = dynamic(
   () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
   { ssr: false }
 );
+const Wave5TdOperationsPanels = dynamic(
+  () => import('../../../../src/components/commander/td/Wave5TdOperationsPanels'),
+  { ssr: false }
+);
 
 const TdWave2OperationsDrawer = dynamic(
   () => import('../../../../src/components/commander/td/TdWave2OperationsDrawer'),
@@ -593,6 +597,7 @@ export default function TDClock() {
           finalHands: cData.clock?.finalHands || null,
           customPaClips: asArray(cData.customPaClips),
           wave4_telemetry: cData.wave4_telemetry || null,
+          wave5_telemetry: cData.wave5_telemetry || null,
           lastClockUndo: cData.lastClockUndo || cData.clock?.lastClockUndo || cData.last_clock_undo || null,
           clockAuditLog: asArray(cData.clockAuditLog || cData.clock_audit_log),
           colorUpDetails: cData.colorUpDetails || cData.color_up_details || cData.clock?.colorUpDetails || null,
@@ -1088,15 +1093,15 @@ export default function TDClock() {
         if (notStartedNow) return;
         e.preventDefault();
         clockAction('adjust_time', { delta_seconds: -60 });
-      } else if (e.key === 'n' || e.key === 'N') {
+      } else if (!e.shiftKey && e.key === 'n') {
         if (notStartedNow) return;
         e.preventDefault();
         clockAction('next_level');
-      } else if (e.key === 'p' || e.key === 'P') {
+      } else if (!e.shiftKey && e.key === 'p') {
         if (notStartedNow) return;
         e.preventDefault();
         clockAction('prev_level');
-      } else if (e.key === 'b' || e.key === 'B') {
+      } else if (!e.shiftKey && e.key === 'b') {
         e.preventDefault();
         if (!notStartedNow) {
           const onManualBreak = !!floor?.alerts?.on_break;
@@ -2131,12 +2136,26 @@ export default function TDClock() {
               isOnline={isOnline}
               elapsedMinutes={elapsedMinutes}
               lateRegRemainingMinutes={lateRegRemainingMinutes}
-              paceForecaster={computeLivePaceDriftAndOverflow}
-              vipEvaluator={evaluateBubbleProtectionAndVipAlerts}
               onSendVipNudge={(nudges) => sendSchedulePush(
                 'late_reg_closing',
                 `VIP Late-Reg Alert: ${Array.isArray(nudges) ? nudges.length : 1} Seated Cash Regular(s) Invited Before Cutoff.`
               )}
+              onToast={setToast}
+            />
+
+            {/* Wave 5: TD Command Bar (Floor Dispatch, TDA Penalties, Mixed-Game Rotation, Hotkeys, Voice & Hardware) */}
+            <Wave5TdOperationsPanels
+              mode="clock"
+              tournamentId={tournamentId}
+              tournament={tournament}
+              floor={floor}
+              wave5Telemetry={clockMeta?.wave5_telemetry || null}
+              isOnline={isOnline}
+              onToggleClock={() => clockAction(isRunning ? 'pause' : 'resume')}
+              onOpenBust={() => router.push(`/commander/td/${tournamentId}/players`)}
+              onOpenMoveSeat={() => router.push(`/commander/td/${tournamentId}/tables`)}
+              onToggleHandForHand={() => toggleH4H()}
+              onOpenAnnouncement={() => setShowMessage(true)}
               onToast={setToast}
             />
 

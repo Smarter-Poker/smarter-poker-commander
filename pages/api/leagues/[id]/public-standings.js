@@ -13,6 +13,7 @@
  * signed-in player.
  */
 // Auth: optional USER (getUser) - signed-in players see their own row in full; see header.
+import { createHash } from 'crypto';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { getUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -160,7 +161,20 @@ export default async function handler(req, res) {
       sponsor: board.config.sponsor,
     }, { anonymous });
 
-    return res.status(200).json({ success: true, data: { standings, ...rest } });
+    const payloadData = { standings, ...rest };
+    const viewerScope = viewerId ? `u:${hashKey(viewerId)}` : 'anon';
+    const etagDigest = createHash('sha1')
+      .update(`${viewerScope}|${JSON.stringify(payloadData)}`)
+      .digest('hex')
+      .slice(0, 20);
+    const etag = `W/"lg-pub-${etagDigest}"`;
+    res.setHeader('ETag', etag);
+    res.setHeader('Vary', 'Authorization, Cookie');
+    if ( req.headers?.['if-none-match'] && String(req.headers['if-none-match']).trim() === etag ) {
+      return res.status(304).end();
+    }
+
+    return res.status(200).json({ success: true, data: payloadData });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.error('[leagues/public-standings]', err?.message || err);

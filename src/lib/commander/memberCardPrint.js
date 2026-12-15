@@ -353,7 +353,10 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
   const safeTier = escapeHtml(tierLabel);
   const safeDisplayId = escapeHtml(displayId);
   const clubMarkup = clubLines.map((word) => `<div class="club-word">${escapeHtml(word)}</div>`).join('');
-  const qrBlock = buildInlineQrBlock(qrPayload, { quietZone: isDark ? 2 : 1 });
+  const isStaffBadge = Boolean(options.badgeLabel || /^STAFF-/i.test(qrPayload));
+  const qrBlock = buildInlineQrBlock(qrPayload, {
+    quietZone: isStaffBadge ? 4 : (isDark ? 2 : 1),
+  });
 
   const includePhoto = format === 'cr80'
     && (options.includePhoto !== undefined ? options.includePhoto !== false : getCardCr80PhotoPref());
@@ -366,7 +369,9 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
 
   const bg = isDark ? '#000' : '#fff';
   const fg = isDark ? '#fff' : '#000';
-  const qrPaddingCss = isDark ? 'padding: 0.8mm; border-radius: 1.5mm;' : '';
+  const qrPaddingCss = isStaffBadge
+    ? 'padding: 1.2mm; border-radius: 1.5mm;'
+    : (isDark ? 'padding: 0.8mm; border-radius: 1.5mm;' : '');
   const colorAdjustCss = isDark ? '-webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;' : '';
   const darkStrokeCss = isDark && density === 'bold'
     ? '-webkit-text-stroke: 0.35px #fff;'

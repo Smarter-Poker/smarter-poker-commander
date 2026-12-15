@@ -16,7 +16,7 @@ import {
   Users, UserPlus, ScanLine, Search, Filter, ChevronDown, User,
   Clock, Loader2, DollarSign, Upload, Download,
   ExternalLink, ArrowUpDown, ShieldAlert, Check, AlertCircle, X, Usb, ArrowUp, ArrowDown, QrCode,
-  Printer, Copy, Activity, CreditCard, ShieldCheck,
+  Printer, Copy, Activity, CreditCard, ShieldCheck, Award,
 } from 'lucide-react';
 import { parseAamva, looksLikeAamva } from '@smarter-poker/commander-shared/lib/idscan/aamva.mjs';
 import { decodePdf417FromCandidates } from '@smarter-poker/commander-shared/lib/idscan/pdf417.mjs';
@@ -42,6 +42,7 @@ import {
 } from '@smarter-poker/commander-shared/lib/idscan/ephemeralIdImage.mjs';
 const AddMemberModal = dynamic(() => import('../../src/components/commander/members/AddMemberModal'), { ssr: false });
 import ScanMemberModal from '../../src/components/commander/members/ScanMemberModal';
+const BulkBonusDialog = dynamic(() => import('../../src/components/commander/members/BulkBonusDialog'), { ssr: false });
 // Register the lazy WASM QR decoder before the Scan button can open its camera.
 import '../../src/lib/commander/registerQrFallback';
 import useDebounce from '../../src/hooks/useDebounce';
@@ -69,6 +70,7 @@ import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { apiData, apiError, asArray, readJson } from '../../src/lib/commander/apiShape';
 import { collectMemberExport, readMemberPage } from '../../src/lib/commander/memberDirectory';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
+import { earnedTierCells, earnedTierFilterOptions, indexMemberTiers } from '../../src/lib/commander/earnedTierTools';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
@@ -201,6 +203,8 @@ export default function MembersPage() {
   const [linkedFilter, setLinkedFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('');
   const [tierFilter, setTierFilter] = useState('');
+  const [earnedTierFilter, setEarnedTierFilter] = useState('');
+  const [showBulkBonus, setShowBulkBonus] = useState(false);
   const [sortBy, setSortBy] = useState('created_at');
   const [sortDir, setSortDir] = useState('desc');
   const [showFilters, setShowFilters] = useState(false);
@@ -225,6 +229,7 @@ export default function MembersPage() {
     linkedFilter !== 'all',
     Boolean(statusFilter),
     Boolean(tierFilter),
+    Boolean(earnedTierFilter),
     testData !== 'all',
   ].filter(Boolean).length;
 
@@ -260,6 +265,9 @@ export default function MembersPage() {
   const flatbedScannerRef = useRef(null);
   const flatbedDecodingRef = useRef(false);
   const showAddModalRef = useRef(false);
+  showAddModalRef.current = showAddModal;
+  const showScanModalRef = useRef(false);
+  showScanModalRef.current = showScanModal;
   const idLookupBusyRef = useRef(false);
 
   useEffect(() => { showAddModalRef.current = showAddModal; }, [showAddModal]);
@@ -294,6 +302,7 @@ export default function MembersPage() {
           setLinkedFilter(view.linkedFilter || 'all');
           setStatusFilter(view.statusFilter);
           setTierFilter(view.tierFilter);
+          setEarnedTierFilter(view.earnedTierFilter || '');
           setTestData(view.testData);
           setSortBy(view.sortBy);
           setSortDir(view.sortDir);
@@ -315,13 +324,13 @@ export default function MembersPage() {
     const remember = () => {
       previousDirectoryView = {
         key: entryKey.current, staffId: staff.id || staff.user_id, venueId: staff.venue_id,
-        searchInput, quickFilter, complianceFilter, linkedFilter, statusFilter, tierFilter, testData,
+        searchInput, quickFilter, complianceFilter, linkedFilter, statusFilter, tierFilter, earnedTierFilter, testData,
         sortBy, sortDir, showFilters, page, scrollY: window.scrollY,
       };
     };
     router.events.on('routeChangeStart', remember);
     return () => router.events.off('routeChangeStart', remember);
-  }, [router.events, staff, searchInput, quickFilter, complianceFilter, linkedFilter, statusFilter, tierFilter, testData, sortBy, sortDir, showFilters, page]);
+  }, [router.events, staff, searchInput, quickFilter, complianceFilter, linkedFilter, statusFilter, tierFilter, earnedTierFilter, testData, sortBy, sortDir, showFilters, page]);
 
   const buildMembersParams = useCallback((override = {}) => {
     const params = new URLSearchParams({
@@ -357,10 +366,11 @@ export default function MembersPage() {
     if (statusFilter) params.set('status', statusFilter);
     if (params.get('status') === 'active') params.set('current_plan', 'true');
     if (tierFilter) params.set('tier', tierFilter);
+    if (earnedTierFilter) params.set('earned_tier', earnedTierFilter);
     if (linkedFilter === 'linked' || linkedFilter === 'unlinked') params.set('linked', linkedFilter);
 
     return params;
-  }, [venueId, page, sortBy, sortDir, search, testData, quickFilter, complianceFilter, canViewIdDocuments, linkedFilter, statusFilter, tierFilter]);
+  }, [venueId, page, sortBy, sortDir, search, testData, quickFilter, complianceFilter, canViewIdDocuments, linkedFilter, statusFilter, tierFilter, earnedTierFilter]);
 
   const membersKey = venueId && staff
     ? [`/api/commander/members?${buildMembersParams().toString()}`, staff.id || staff.user_id, staff.role]
@@ -378,6 +388,39 @@ export default function MembersPage() {
   );
   const members = memberPage?.members;
   const total = memberPage?.total;
+
+  // Earned rewards program (labels for the Earned Tier filter and CSV columns).
+  const { data: rewardsProgram } = useSWR(
+    venueId && staff ? [`/api/commander/memberships/rewards?venue_id=${encodeURIComponent(venueId)}`, staff.id || staff.user_id] : null,
+    async ([url]) => {
+      const res = await commanderFetch(url);
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) return null;
+      const data = apiData(json);
+      return data?.configured ? data.rules : null;
+    },
+    { revalidateOnFocus: false, shouldRetryOnError: false, dedupingInterval: 60000 }
+  );
+  const earnedTierOptions = earnedTierFilterOptions(rewardsProgram);
+
+  const collectFilteredMembers = useCallback(() => collectMemberExport(async (exportPage, limit) => {
+    // Use the visible search term even if the 300ms display debounce is pending.
+    const params = buildMembersParams({ page: exportPage, limit, search: searchInput });
+    const res = await commanderFetch(`/api/commander/members?${params}`);
+    const json = await readJson(res);
+    if (!res.ok || json?.success === false) throw new Error(extractErrText(json, 'Could Not Load Members'));
+    return readMemberPage(json);
+  }), [buildMembersParams, searchInput]);
+
+  const directoryFilterSummary = useCallback(() => ({
+    quick_filter: quickFilter,
+    compliance_filter: complianceFilter || 'none',
+    linked: linkedFilter,
+    status: statusFilter || 'all',
+    tier: tierFilter || 'all',
+    earned_tier: earnedTierFilter || 'all',
+    has_search: Boolean(searchInput.trim()),
+  }), [quickFilter, complianceFilter, linkedFilter, statusFilter, tierFilter, earnedTierFilter, searchInput]);
 
   useEffect(() => {
     if (restoreScroll.current === null || !members?.length || loading) return;
@@ -816,6 +859,37 @@ export default function MembersPage() {
       const payload = apiData(json);
       const scanned = payload.member;
       const milestonesAwarded = asArray(payload.milestones_awarded);
+      // Mirror check-in welcome & digital pass QR to any paired counter Desk Display (best-effort, zero first-load impact)
+      if (scanned?.id && typeof window !== 'undefined') {
+        commanderFetch(`/api/commander/desk-display/pair?venue_id=${encodeURIComponent(venueId)}`)
+          .then((pr) => (pr.ok ? readJson(pr) : null))
+          .then(async (pJson) => {
+            const pair = apiData(pJson)?.device || apiData(pJson);
+            if (!pair?.channel_key) return;
+            const [{ createDeskDisplayChannel, makeDeskSessionNonce }, supaMod] = await Promise.all([
+              import('../../src/lib/commander/deskDisplayMirror'),
+              import('../../src/lib/supabase').catch(() => ({})),
+            ]);
+            const ch = createDeskDisplayChannel({
+              venueId,
+              channelKey: pair.channel_key,
+              supabase: supaMod?.supabase || null,
+            });
+            ch.sendSnapshot({
+              mode: 'checkin',
+              session_nonce: makeDeskSessionNonce(),
+              venue_name: venueName || staff?.venue_name || '',
+              first_name: scanned.first_name || '',
+              last_name: scanned.last_name || '',
+              member_number: scanned.member_number || '',
+              membership_tier: scanned.membership_tier || '',
+              membership_status: scanned.membership_status || 'active',
+              digital_pass_url: payload.digital_pass_url || scanned.digital_pass_url || '',
+            });
+            setTimeout(() => { try { ch.close(); } catch { /* ignore */ } }, 1500);
+          })
+          .catch(() => {});
+      }
       const winbackRedeemed = payload.winback_redeemed || null;
       if (scanned) {
         const scannedName = `${scanned.first_name || ''} ${scanned.last_name || ''}`.trim() || 'Member';
@@ -977,6 +1051,7 @@ export default function MembersPage() {
     if (!venueId) return undefined;
     const onHardwareScan = async (event) => {
       if (event?.defaultPrevented) return;
+      if (showAddModalRef.current || showScanModalRef.current) return;
       const parsed = event?.detail;
       if (!parsed) return;
       if (isDriverLicenseScan(parsed) && parsed.raw) {
@@ -1014,6 +1089,9 @@ export default function MembersPage() {
             setPendingWorldHubProfile(match);
             setShowAddModal(true);
             setToast({ type: 'success', text: `Linked Smarter.Poker Profile: ${match.display_full_name || match.full_name || match.display_name || match.username}` });
+          } else {
+            playScanTone('error');
+            setToast({ type: 'error', text: 'Member Enrollment Is Not Available For Your Role' });
           }
         } catch {
           playScanTone('error');
@@ -1021,7 +1099,7 @@ export default function MembersPage() {
         }
         return;
       }
-      if (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id') return;
+      if (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id' && parsed.kind !== 'staff_badge') return;
       const code = parsed.code || parsed.raw;
       if (!code) return;
       event.preventDefault();
@@ -1075,7 +1153,7 @@ export default function MembersPage() {
     }
     if (!venueId || wedgeScanning || trimmed === lastAutoScannedRef.current) return undefined;
     const parsed = classifyHardwareScan(trimmed);
-    if (parsed.kind !== 'member_card' || !parsed.code) return undefined;
+    if ((parsed.kind !== 'member_card' && parsed.kind !== 'staff_badge') || !parsed.code) return undefined;
     const t = setTimeout(() => {
       if (lastAutoScannedRef.current === trimmed) return;
       lastAutoScannedRef.current = trimmed;
@@ -1495,14 +1573,7 @@ export default function MembersPage() {
     if (!venueId || exporting || !canManageMembers) return;
     setExporting(true);
     try {
-      const list = await collectMemberExport(async (exportPage, limit) => {
-        // Use the visible search term even if the 300ms display debounce is pending.
-        const params = buildMembersParams({ page: exportPage, limit, search: searchInput });
-        const res = await commanderFetch(`/api/commander/members?${params}`);
-        const json = await readJson(res);
-        if (!res.ok || json?.success === false) throw new Error(extractErrText(json, 'Export Failed'));
-        return readMemberPage(json);
-      });
+      const list = await collectFilteredMembers();
       if (list.length === 0) {
         setToast({ type: 'error', text: 'No Members To Export' });
         return;
@@ -1516,14 +1587,7 @@ export default function MembersPage() {
           venue_id: venueId,
           row_count: list.length,
           format: 'csv',
-          filters: {
-            quick_filter: quickFilter,
-            compliance_filter: complianceFilter || 'none',
-            linked: linkedFilter,
-            status: statusFilter || 'all',
-            tier: tierFilter || 'all',
-            has_search: Boolean(searchInput.trim()),
-          },
+          filters: directoryFilterSummary(),
         }),
       });
       const auditJson = await readJson(auditRes);
@@ -1535,10 +1599,20 @@ export default function MembersPage() {
         return;
       }
 
+      // Earned tier and points: one venue-wide read, never one request per member.
+      let tierIndex = null;
+      if (rewardsProgram) {
+        const tiersRes = await commanderFetch(`/api/commander/memberships/member-tiers?venue_id=${encodeURIComponent(venueId)}`);
+        const tiersJson = await readJson(tiersRes);
+        if (!tiersRes.ok || tiersJson?.success === false) throw new Error(extractErrText(tiersJson, 'Could Not Load Earned Tiers For Export'));
+        tierIndex = indexMemberTiers(apiData(tiersJson)?.members);
+      }
+
       const headers = [
         'Member Number', 'First Name', 'Last Name', 'Phone', 'Email',
         'Tier', 'Account Status', 'Membership Expires', 'Time Balance (Minutes)',
         'Comp Balance', 'Total Visits', 'DOB', 'Notes',
+        ...(rewardsProgram ? ['Earned Tier', 'Reward Points'] : []),
       ];
       const lines = [headers.map(escapeCsvCell).join(',')];
       for (const m of list) {
@@ -1556,6 +1630,7 @@ export default function MembersPage() {
           m.total_visits ?? 0,
           m.date_of_birth || '',
           m.notes || '',
+          ...(rewardsProgram ? earnedTierCells(tierIndex, rewardsProgram, m.id) : []),
         ].map(escapeCsvCell).join(','));
       }
 
@@ -1644,6 +1719,17 @@ export default function MembersPage() {
                       className="gap-1.5 px-3 py-2 text-sm font-medium"
                     >
                       {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Export CSV
+                    </SatinButton>
+                  )}
+                  {canManageMembers && rewardsProgram && (
+                    <SatinButton
+                      variant="secondary"
+                      data-testid="members-bulk-bonus-btn"
+                      onClick={() => setShowBulkBonus(true)}
+                      disabled={!total}
+                      className="gap-1.5 px-3 py-2 text-sm font-medium"
+                    >
+                      <Award className="w-4 h-4" /> Grant Bonus Points
                     </SatinButton>
                   )}
                   <SatinButton
@@ -1950,6 +2036,19 @@ export default function MembersPage() {
                       <option value="vip">Legacy VIP Access</option>
                     </select>
                   </label>
+                  {earnedTierOptions.length > 0 && (
+                    <label>Earned Tier
+                      <select
+                        aria-label="Filter By Earned Tier"
+                        data-testid="members-earned-tier-filter"
+                        value={earnedTierFilter}
+                        onChange={(e) => { setEarnedTierFilter(e.target.value); setPage(1); }}
+                      >
+                        <option value="">All Earned Tiers</option>
+                        {earnedTierOptions.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                      </select>
+                    </label>
+                  )}
                   <label className="cmd-member-mobile-sort">Sort Order
                     <select aria-label="Sort Order" value={`${sortBy}:${sortDir}`} onChange={event => {
                       const [field, direction] = event.target.value.split(':');
@@ -1981,7 +2080,7 @@ export default function MembersPage() {
                   {filterCount > 0 && (
                     <SatinButton
                       variant="ghost"
-                      onClick={() => { setStatusFilter(''); setTierFilter(''); setQuickFilter('all'); setComplianceFilter(''); setLinkedFilter('all'); setTestData('all'); setPage(1); }}
+                      onClick={() => { setStatusFilter(''); setTierFilter(''); setEarnedTierFilter(''); setQuickFilter('all'); setComplianceFilter(''); setLinkedFilter('all'); setTestData('all'); setPage(1); }}
                       className="px-3 py-2 text-sm font-medium"
                     >
                       Clear Filters
@@ -2384,6 +2483,23 @@ export default function MembersPage() {
             </div>
           </div>
         </SatinDialog>
+        {showBulkBonus && (
+          <BulkBonusDialog
+            venueId={venueId}
+            memberCount={Number(total || 0)}
+            collectMemberIds={async () => (await collectFilteredMembers()).map((m) => m.id)}
+            filters={directoryFilterSummary()}
+            onClose={() => setShowBulkBonus(false)}
+            onGranted={(result) => {
+              setShowBulkBonus(false);
+              setToast({
+                type: 'success',
+                text: `Granted ${Number(result.points || 0).toLocaleString()} Points To ${Number(result.granted || 0).toLocaleString()} Members${result.skipped ? ` (${result.skipped} Restricted Skipped)` : ''}`,
+              });
+              broadcastChange('members');
+            }}
+          />
+        )}
         <ScanMemberModal
           isOpen={showScanModal}
           onClose={() => setShowScanModal(false)}

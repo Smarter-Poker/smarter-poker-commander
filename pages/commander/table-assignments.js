@@ -153,7 +153,7 @@ export default function TableAssignments() {
           broadcastChange('dealers');
           broadcastChange('tables');
           setSuccess(`Dealer ${dName} Scanned Into Table ${tNum}`);
-          assignmentRefresh.current?.();
+          assignmentRefresh.current?.refresh?.();
         } catch {
           playScanTone('error');
           setErrorInfo({ code: null, message: 'Network Error Scanning Dealer Badge', tournamentId: null });
@@ -177,7 +177,7 @@ export default function TableAssignments() {
             playScanTone('success');
             broadcastChange('tables');
             setSuccess(`Seated ${d.player_name || 'Player'} At Table ${tNum} Seat ${d.seat_number || ''}`.trim());
-            assignmentRefresh.current?.();
+            assignmentRefresh.current?.refresh?.();
             return;
           }
         }

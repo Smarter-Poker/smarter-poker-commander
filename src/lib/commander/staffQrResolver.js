@@ -1,27 +1,27 @@
 /**
  * Unified Staff & Dealer QR Resolution Helper
  *
- * Root cause addressed (2026-12-14):
- *   Staff members and dealers are frequently ALSO registered players at the same
- *   club with a separate player club number (`commander_members.member_number`,
- *   `member_type = 'player'`, `CMD-<venueId>-...` or rotating `CMDV2.` pass).
- *   When an employee scans their player card at a table tablet or time clock,
- *   `commander_staff.member_id` is often NULL or linked to a separate
- *   auto-created employee member row with a different club number.
- *
- * This module resolves ANY scanned QR / club number strictly within `venueId`:
- *   1. Direct `commander_staff.qr_code` match (exact + case-insensitive).
- *   2. Authoritative `lookupVenueMemberByScan` (CMD-, rotating CMDV2., member_number,
- *      with cross-club CARD_OTHER_VENUE and CARD_REVOKED / CARD_REPLACED guards).
- *   3. Account-level staff validation in `commander_staff` (strictly scoped to
- *      `venue_id` and `is_active = true`):
+ * Hardened (2026-12-15):
+ *   1. Direct `commander_staff.qr_code` match (exact + case-insensitive) with
+ *      linked member ban/suspension check when `staff.member_id` is present.
+ *   2. Authoritative `lookupVenueMemberByScan` (CMD-, rotating CMDV2.,
+ *      member_number, with cross-club CARD_OTHER_VENUE and CARD_REVOKED /
+ *      CARD_REPLACED guards).
+ *   3. Account-level active staff validation in `commander_staff` (strictly
+ *      scoped to `venue_id` and `is_active = true`):
  *        a. `commander_staff.member_id === member.id`
  *        b. `commander_staff.user_id === member.user_id`
- *        c. Sibling `commander_members` row at the same venue sharing `member.user_id`
+ *        c. `commander_staff.linked_user_id === member.user_id`
+ *        d. Sibling `commander_members` row at the same venue sharing `member.user_id`
  *           linked via `commander_staff.member_id`
- *        d. Verified email match (`commander_staff.email` ilike `member.email`)
- *        e. Unique normalized phone match (10+ digits) against active venue staff
- *   4. Never matches staff by display name alone for authorization.
+ *        e. Unique normalized email match (`commander_staff.email` ilike `member.email`)
+ *        f. Unique normalized phone match (10+ digits) among active venue staff
+ *   4. Fail-closed deactivated-staff guard: even when `allowLegacyEmployeeMember`
+ *      is enabled, if an INACTIVE `commander_staff` row exists at `venueId` for
+ *      that QR, member_id, user_id, linked_user_id, or email, refuse with 403
+ *      `STAFF_INACTIVE` so fired/deactivated employees can never scan in via a
+ *      stale `member_type = 'employee'` row.
+ *   5. Never matches staff by display name alone for authorization.
  */
 import {
   parseScanPayload,
@@ -31,7 +31,7 @@ import {
 } from './memberQrLookup';
 
 export const DEFAULT_STAFF_SELECT =
-  'id, user_id, member_id, display_name, role, venue_id, is_active, email, phone, qr_code';
+  'id, user_id, linked_user_id, member_id, display_name, role, venue_id, is_active, email, phone, qr_code, photo_url';
 
 export const DEALER_ELIGIBLE_ROLES = ['dealer', 'dualrate', 'floor', 'manager', 'owner', 'admin'];
 
@@ -73,7 +73,7 @@ export async function resolveActiveStaffForMember(
     if (data?.[0]) return { staff: data[0], matchSource: 'member_id' };
   }
 
-  // B. Shared Smarter.Poker account user_id link
+  // B. Shared Smarter.Poker account user_id or linked_user_id
   if (member.user_id) {
     const { data, error } = await supabase
       .from('commander_staff')
@@ -84,6 +84,16 @@ export async function resolveActiveStaffForMember(
       .limit(1);
     if (error) throw error;
     if (data?.[0]) return { staff: data[0], matchSource: 'user_id' };
+
+    const { data: linkedUserRows, error: linkedUserErr } = await supabase
+      .from('commander_staff')
+      .select(select)
+      .eq('linked_user_id', member.user_id)
+      .eq('venue_id', venueId)
+      .eq('is_active', true)
+      .limit(1);
+    if (linkedUserErr) throw linkedUserErr;
+    if (linkedUserRows?.[0]) return { staff: linkedUserRows[0], matchSource: 'linked_user_id' };
 
     // C. Sibling member row at this venue with the same user_id (e.g. player club
     // number vs auto-created employee club number linked via commander_staff.member_id)
@@ -110,7 +120,7 @@ export async function resolveActiveStaffForMember(
     }
   }
 
-  // D. Normalized email match at this venue
+  // D. Unique normalized email match at this venue
   const cleanEmail = typeof member.email === 'string' ? member.email.trim() : '';
   if (cleanEmail && cleanEmail.includes('@') && cleanEmail.length <= 254) {
     const { data, error } = await supabase
@@ -129,13 +139,14 @@ export async function resolveActiveStaffForMember(
   // E. Unique normalized phone match (10+ digits) among active venue staff
   const targetPhone = normalizePhoneDigits(member.phone);
   if (targetPhone.length >= 10) {
-    const { data, error } = await supabase
+    let q = supabase
       .from('commander_staff')
       .select(select)
       .eq('venue_id', venueId)
       .eq('is_active', true)
-      .not('phone', 'is', null)
-      .limit(200);
+      .not('phone', 'is', null);
+    if (typeof q.order === 'function') q = q.order('id', { ascending: true });
+    const { data, error } = await q.limit(500);
     if (error) throw error;
     const phoneMatches = (data || []).filter(
       (s) => s && normalizePhoneDigits(s.phone) === targetPhone
@@ -149,13 +160,84 @@ export async function resolveActiveStaffForMember(
 }
 
 /**
+ * Check if an INACTIVE commander_staff record exists at `venueId` for this
+ * scanned QR code or member account. Prevents terminated/deactivated staff
+ * from bypassing `is_active = false` via a stale `member_type = 'employee'` row.
+ */
+async function hasInactiveStaffRecord(supabase, { venueId, lookupCode, member }) {
+  if (!supabase || venueId === null || venueId === undefined || venueId === '') return false;
+
+  if (lookupCode && !lookupCode.includes('*')) {
+    const { data, error } = await supabase
+      .from('commander_staff')
+      .select('id, is_active')
+      .ilike('qr_code', escapeIlikeExact(lookupCode))
+      .eq('venue_id', venueId)
+      .eq('is_active', false)
+      .limit(1);
+    if (error) throw error;
+    if (data?.[0]) return true;
+  }
+
+  if (member?.id) {
+    const { data, error } = await supabase
+      .from('commander_staff')
+      .select('id, is_active')
+      .eq('member_id', member.id)
+      .eq('venue_id', venueId)
+      .eq('is_active', false)
+      .limit(1);
+    if (error) throw error;
+    if (data?.[0]) return true;
+  }
+
+  if (member?.user_id) {
+    const { data: byUser, error: byUserErr } = await supabase
+      .from('commander_staff')
+      .select('id, is_active')
+      .eq('user_id', member.user_id)
+      .eq('venue_id', venueId)
+      .eq('is_active', false)
+      .limit(1);
+    if (byUserErr) throw byUserErr;
+    if (byUser?.[0]) return true;
+
+    const { data: byLinked, error: byLinkedErr } = await supabase
+      .from('commander_staff')
+      .select('id, is_active')
+      .eq('linked_user_id', member.user_id)
+      .eq('venue_id', venueId)
+      .eq('is_active', false)
+      .limit(1);
+    if (byLinkedErr) throw byLinkedErr;
+    if (byLinked?.[0]) return true;
+  }
+
+  const cleanEmail = typeof member?.email === 'string' ? member.email.trim() : '';
+  if (cleanEmail && cleanEmail.includes('@') && cleanEmail.length <= 254) {
+    const { data, error } = await supabase
+      .from('commander_staff')
+      .select('id, is_active')
+      .ilike('email', escapeIlikeExact(cleanEmail))
+      .eq('venue_id', venueId)
+      .eq('is_active', false)
+      .limit(1);
+    if (error) throw error;
+    if (data?.[0]) return true;
+  }
+
+  return false;
+}
+
+/**
  * Resolve a scanned QR code or club number to an active `commander_staff`
  * record at `venueId`, supporting:
  *   - Official `STAFF-<venueId>-...` badges
  *   - Employee's player member card (`CMD-<venueId>-...`, rotating `CMDV2.`,
  *     or player `member_number`) when their account belongs to an active
  *     `commander_staff` member at this venue
- *   - Optional legacy `member_type = 'employee' | 'admin'` fallback
+ *   - Optional legacy `member_type = 'employee' | 'admin'` fallback (strictly
+ *     refused if an inactive `commander_staff` record exists for that account)
  */
 export async function resolveStaffByQrScan(
   supabase,
@@ -164,6 +246,7 @@ export async function resolveStaffByQrScan(
     rawInput,
     select = DEFAULT_STAFF_SELECT,
     allowLegacyEmployeeMember = false,
+    notStaffError = 'This Card Belongs To A Player, Not An Employee. Only Employees Can Scan In As Dealer.',
   } = {}
 ) {
   const lookupCode = parseScanPayload(rawInput);
@@ -189,20 +272,45 @@ export async function resolveStaffByQrScan(
       .eq('is_active', true)
       .limit(1);
     if (exactErr) throw exactErr;
-    if (exactList?.[0]) {
-      return { ok: true, staff: exactList[0], member: null, matchSource: 'staff_qr_exact', lookupCode };
+
+    let directStaff = exactList?.[0] || null;
+    let directSource = directStaff ? 'staff_qr_exact' : null;
+
+    if (!directStaff) {
+      const { data: ciList, error: ciErr } = await supabase
+        .from('commander_staff')
+        .select(select)
+        .ilike('qr_code', escapeIlikeExact(lookupCode))
+        .eq('venue_id', venueId)
+        .eq('is_active', true)
+        .limit(1);
+      if (ciErr) throw ciErr;
+      directStaff = ciList?.[0] || null;
+      if (directStaff) directSource = 'staff_qr_ilike';
     }
 
-    const { data: ciList, error: ciErr } = await supabase
-      .from('commander_staff')
-      .select(select)
-      .ilike('qr_code', escapeIlikeExact(lookupCode))
-      .eq('venue_id', venueId)
-      .eq('is_active', true)
-      .limit(1);
-    if (ciErr) throw ciErr;
-    if (ciList?.[0]) {
-      return { ok: true, staff: ciList[0], member: null, matchSource: 'staff_qr_ilike', lookupCode };
+    if (directStaff) {
+      // Fail-closed: if the staff record links to a banned/suspended member row, refuse.
+      if (directStaff.member_id) {
+        const { data: linkedMemberRow, error: linkedMemberErr } = await supabase
+          .from('commander_members')
+          .select('id, membership_status')
+          .eq('id', directStaff.member_id)
+          .eq('venue_id', venueId)
+          .maybeSingle();
+        if (linkedMemberErr) throw linkedMemberErr;
+        const lmStatus = String(linkedMemberRow?.membership_status || '').toLowerCase();
+        if (lmStatus === 'banned' || lmStatus === 'suspended') {
+          return {
+            ok: false,
+            status: 403,
+            code: lmStatus === 'banned' ? 'MEMBER_BANNED' : 'MEMBER_SUSPENDED',
+            error: 'Employee Account Is Suspended Or Banned',
+            lookupCode,
+          };
+        }
+      }
+      return { ok: true, staff: directStaff, member: null, matchSource: directSource, lookupCode };
     }
   }
 
@@ -214,6 +322,16 @@ export async function resolveStaffByQrScan(
   });
 
   if (!memberLookup.ok) {
+    // If a deactivated STAFF- badge was scanned, surface STAFF_INACTIVE instead of generic 404
+    if (memberLookup.status === 404 && (await hasInactiveStaffRecord(supabase, { venueId, lookupCode, member: null }))) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'STAFF_INACTIVE',
+        error: 'This Employee Account Has Been Deactivated.',
+        lookupCode,
+      };
+    }
     return {
       ok: false,
       status: memberLookup.status,
@@ -248,8 +366,19 @@ export async function resolveStaffByQrScan(
     };
   }
 
-  // 4. Optional legacy employee-only member row (member_type = 'employee' | 'admin')
+  // 4. Optional legacy employee-only member row (member_type = 'employee' | 'admin').
+  // Strictly refused if an INACTIVE commander_staff row exists for this account.
   if (allowLegacyEmployeeMember && (member.member_type === 'employee' || member.member_type === 'admin')) {
+    if (await hasInactiveStaffRecord(supabase, { venueId, lookupCode, member })) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'STAFF_INACTIVE',
+        error: 'This Employee Account Has Been Deactivated.',
+        member,
+        lookupCode,
+      };
+    }
     return {
       ok: true,
       staff: null,
@@ -263,7 +392,7 @@ export async function resolveStaffByQrScan(
     ok: false,
     status: 403,
     code: 'NOT_STAFF_MEMBER',
-    error: 'This Card Belongs To A Player, Not An Employee. Only Employees Can Scan In As Dealer.',
+    error: notStaffError,
     member,
     lookupCode,
   };
@@ -271,7 +400,7 @@ export async function resolveStaffByQrScan(
 
 /**
  * Match a resolved staff/member identity against active `commander_dealers` rows.
- * Checks id, user_id, employee_id, exact normalized name, and first+last parts.
+ * Checks id, user_id, linked_user_id, employee_id, exact normalized name, and first+last parts.
  */
 export function matchActiveDealerRow(dealerList, { staff = null, member = null } = {}) {
   const list = Array.isArray(dealerList) ? dealerList : [];
@@ -282,7 +411,7 @@ export function matchActiveDealerRow(dealerList, { staff = null, member = null }
     if (byId) return byId;
   }
 
-  const userIds = [staff?.user_id, member?.user_id].filter(Boolean).map(String);
+  const userIds = [staff?.user_id, staff?.linked_user_id, member?.user_id].filter(Boolean).map(String);
   if (userIds.length > 0) {
     const byUser = list.find((d) => d.user_id && userIds.includes(String(d.user_id)));
     if (byUser) return byUser;

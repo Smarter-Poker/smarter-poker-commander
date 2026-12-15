@@ -93,3 +93,42 @@ export async function acquireTabletCameraStream(preferredFacing = 'user') {
   }
   throw lastError;
 }
+
+export const ADAPTIVE_SCAN_FAST_MS = 180;
+export const ADAPTIVE_SCAN_IDLE_MS = 380;
+export const ADAPTIVE_SCAN_IDLE_AFTER_MS = 8_000;
+
+/**
+ * Adaptive QR frame-decode interval for battery/thermal health on mounted iPads:
+ *  - Returns null when the tab is hidden (caller should pause decoding)
+ *  - Fast 180ms polling during the first 8s for instant scans
+ *  - Steps down to 380ms idle polling thereafter
+ */
+export function computeAdaptiveScanDelayMs(elapsedMs = 0, { hidden = false } = {}) {
+  if (hidden) return null;
+  const elapsed = Number(elapsedMs);
+  if (!Number.isFinite(elapsed) || elapsed < ADAPTIVE_SCAN_IDLE_AFTER_MS) {
+    return ADAPTIVE_SCAN_FAST_MS;
+  }
+  return ADAPTIVE_SCAN_IDLE_MS;
+}
+
+/**
+ * Best-effort, non-prompting camera permission probe for tablet heartbeat telemetry.
+ * Returns one of: 'granted' | 'prompt' | 'denied' | 'unavailable' | 'unknown'.
+ */
+export async function probeCameraPermissionState() {
+  if (typeof navigator === 'undefined') return 'unknown';
+  if (!navigator.mediaDevices?.getUserMedia) return 'unavailable';
+  try {
+    if (typeof navigator.permissions?.query === 'function') {
+      const status = await navigator.permissions.query({ name: 'camera' });
+      if (status?.state === 'granted' || status?.state === 'prompt' || status?.state === 'denied') {
+        return status.state;
+      }
+    }
+  } catch {
+    // Safari may reject permissions.query({ name: 'camera' }) — stay 'unknown'
+  }
+  return 'unknown';
+}

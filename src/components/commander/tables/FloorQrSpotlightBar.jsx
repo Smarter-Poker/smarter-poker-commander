@@ -54,6 +54,12 @@ export default function FloorQrSpotlightBar({
   const [spotlight, setSpotlight] = useState(null); // { kind: 'member'|'dealer', member, code, statusMsg, errorMsg }
   const [busy, setBusy] = useState(false);
   const mountedRef = useRef(true);
+  const onSelectTableRef = useRef(onSelectTable);
+  onSelectTableRef.current = onSelectTable;
+  const onToastRef = useRef(onToast);
+  onToastRef.current = onToast;
+  const onInitialScanConsumedRef = useRef(onInitialScanConsumed);
+  onInitialScanConsumedRef.current = onInitialScanConsumed;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -243,11 +249,11 @@ export default function FloorQrSpotlightBar({
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     if (initialScan) {
-      onInitialScanConsumed?.();
+      onInitialScanConsumedRef.current?.();
       onHardwareScan({ detail: initialScan, defaultPrevented: false, preventDefault() {} });
     }
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-  }, [venueId, disabled, selectedTable, flatSessions, tables, onSelectTable, onToast, initialScan, onInitialScanConsumed]);
+  }, [venueId, disabled, selectedTable, flatSessions, tables, initialScan]);
 
   if (!spotlight && !busy) return null;
 

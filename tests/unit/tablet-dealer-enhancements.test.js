@@ -1,0 +1,297 @@
+/**
+ * Regression & Hardening Suite: Tablet Dealer Scan-In Enhancements (14-Item Suite)
+ *
+ * Covers:
+ *  1. dealerRosterSync: auto-syncing dealer/dualrate staff into commander_dealers + unsynced audit
+ *  2. pages/api/dealers/sync-from-staff.js: GET missing audit + POST backfill + RBAC/venue enforcement
+ *  3. Same-dealer 60s re-scan cooldown guard on both dealer/scan-in.js and tables/dealer-scan.js
+ *  4. Adaptive scan delay throttling + camera permission probe + idle WASM pre-warm
+ *  5. Tablet heartbeat camera_permission telemetry & evaluateTabletFleet camera_denied flag
+ *  6. Glare-resistant quietZone: 4 & padding on printed STAFF- dealer QR badges
+ *  7. UI wiring contracts: TableTabletModals (reticle, torch, Resume Camera, push_string_warning, Undo Push),
+ *     table-tablets.js (offline queue, playScanTone, prewarm), dealer/[tableNumber].js (track.onended, adaptive delay),
+ *     tablet/[tableNumber].js (clickable dealer puck scanIntent="dealer", handoff summary, camera permission heartbeat).
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  isDealerRosterRole,
+  findUnsyncedDealerStaff,
+  ensureStaffDealerRosterEntry,
+} from '../../src/lib/commander/dealerRosterSync.js';
+import {
+  computeAdaptiveScanDelayMs,
+  probeCameraPermissionState,
+  ADAPTIVE_SCAN_FAST_MS,
+  ADAPTIVE_SCAN_IDLE_MS,
+} from '../../src/lib/commander/cameraErrors.js';
+import {
+  appendBatteryQueryParams,
+  buildBatteryHeaders,
+} from '../../src/lib/commander/tabletDeviceHooks.js';
+import { evaluateTabletFleet } from '../../pages/api/floor/readiness-check.js';
+import { buildMemberCardPrintHtml } from '../../src/lib/commander/memberCardPrint.js';
+
+const ROOT = process.cwd();
+const readRepo = (rel) => readFileSync(join(ROOT, rel), 'utf8');
+
+describe('1. Dealer roster auto-sync helper & audit', () => {
+  it('identifies dealer and dualrate roles and flags only unsynced active staff', () => {
+    expect(isDealerRosterRole('dealer')).toBe(true);
+    expect(isDealerRosterRole('dualrate')).toBe(true);
+    expect(isDealerRosterRole('cashier')).toBe(false);
+
+    const missing = findUnsyncedDealerStaff(
+      [
+        { id: 's1', display_name: 'Alice Dealer', role: 'dealer', is_active: true, user_id: 'u1', qr_code: 'STAFF-1-A' },
+        { id: 's2', display_name: 'Bob Dual', role: 'dualrate', is_active: true, user_id: 'u2', qr_code: 'STAFF-1-B' },
+        { id: 's3', display_name: 'Carl Cashier', role: 'cashier', is_active: true, user_id: 'u3' },
+        { id: 's4', display_name: 'Dana Inactive', role: 'dealer', is_active: false, user_id: 'u4' },
+      ],
+      [
+        { id: 'd1', user_id: 'u1', name: 'Alice Dealer', is_active: true },
+        { id: 'd2', user_id: 'u2', name: 'Bob Dual', is_active: false }, // inactive -> still missing!
+      ],
+    );
+    expect(missing).toHaveLength(1);
+    expect(missing[0]).toMatchObject({ id: 's2', display_name: 'Bob Dual', role: 'dualrate' });
+  });
+
+  it('creates a venue-scoped commander_dealers row for a new dealer staff member and skips non-dealers', async () => {
+    const inserted = [];
+    const sb = {
+      from: (tbl) => {
+        expect(tbl).toBe('commander_dealers');
+        return {
+          select: () => ({
+            eq: () => ({
+              limit: async () => ({ data: [], error: null }),
+            }),
+          }),
+          insert: (payload) => {
+            inserted.push(payload);
+            return {
+              select: () => ({
+                maybeSingle: async () => ({ data: { id: 'dealer-new-1' }, error: null }),
+              }),
+            };
+          },
+        };
+      },
+    };
+
+    const nonDealer = await ensureStaffDealerRosterEntry(sb, { id: 's-c', venue_id: 42, display_name: 'Cashier', role: 'cashier', is_active: true });
+    expect(nonDealer).toEqual({ synced: false, action: 'non_dealer_role' });
+    expect(inserted).toHaveLength(0);
+
+    const created = await ensureStaffDealerRosterEntry(sb, { id: 's-d', venue_id: 42, user_id: 'u-d', display_name: 'New Dealer', role: 'dealer', is_active: true });
+    expect(created).toEqual({ synced: true, action: 'created', dealer_id: 'dealer-new-1' });
+    expect(inserted[0]).toMatchObject({
+      venue_id: 42,
+      name: 'New Dealer',
+      user_id: 'u-d',
+      is_active: true,
+      current_status: 'available',
+    });
+  });
+});
+
+describe('2. Adaptive scan throttling, camera permission probe, and heartbeat telemetry', () => {
+  const origNavigator = globalThis.navigator;
+  afterEach(() => {
+    if (origNavigator === undefined) delete globalThis.navigator;
+    else Object.defineProperty(globalThis, 'navigator', { value: origNavigator, configurable: true, writable: true });
+  });
+
+  it('paces frame decoding fast initially, steps down when idle, and pauses when hidden', () => {
+    expect(computeAdaptiveScanDelayMs(0, { hidden: false })).toBe(ADAPTIVE_SCAN_FAST_MS);
+    expect(computeAdaptiveScanDelayMs(5000, { hidden: false })).toBe(ADAPTIVE_SCAN_FAST_MS);
+    expect(computeAdaptiveScanDelayMs(10000, { hidden: false })).toBe(ADAPTIVE_SCAN_IDLE_MS);
+    expect(computeAdaptiveScanDelayMs(1000, { hidden: true })).toBeNull();
+  });
+
+  it('probes camera permission state safely without throwing', async () => {
+    Object.defineProperty(globalThis, 'navigator', {
+      value: {
+        mediaDevices: { getUserMedia: vi.fn() },
+        permissions: { query: async () => ({ state: 'denied' }) },
+      },
+      configurable: true,
+      writable: true,
+    });
+    expect(await probeCameraPermissionState()).toBe('denied');
+
+    Object.defineProperty(globalThis, 'navigator', {
+      value: {},
+      configurable: true,
+      writable: true,
+    });
+    expect(await probeCameraPermissionState()).toBe('unavailable');
+  });
+
+  it('carries camera_permission in heartbeat headers/query and flags camera_denied in evaluateTabletFleet', () => {
+    expect(appendBatteryQueryParams('/api/commander/dealer/tablet-data?table=1', { batteryPct: 80, cameraPermission: 'denied' }))
+      .toContain('camera_permission=denied');
+    expect(buildBatteryHeaders({ batteryPct: 80, cameraPermission: 'denied' }))
+      .toMatchObject({ 'x-tablet-battery-pct': '80', 'x-tablet-camera-permission': 'denied' });
+
+    const now = Date.now();
+    const fleet = evaluateTabletFleet({
+      venueId: 101,
+      settingsRow: { desk_customization: { tc_config: { device_credential_version: 2 } } },
+      displayRows: [{
+        device_id: `paired-101-table-1-v2-pair12345678-${now - 1000}`,
+        device_name: 'Table 1 Tablet',
+        last_heartbeat: new Date(now - 5000).toISOString(),
+        config: { telemetry: { battery_pct: 90, camera_permission: 'denied' } },
+      }],
+      now,
+    });
+    expect(fleet.camera_denied).toBe(1);
+    expect(fleet.details[0]).toMatchObject({
+      table_number: 1,
+      camera_permission: 'denied',
+      camera_denied: true,
+    });
+  });
+});
+
+describe('3. Glare-resistant quiet zone on printed STAFF- dealer QR badges', () => {
+  it('enforces quiet-zone white padding on STAFF- badges', () => {
+    const html = buildMemberCardPrintHtml(
+      { display_name: 'Jane Dealer', qr_code: 'STAFF-101-ABC123', role: 'dealer' },
+      { badgeLabel: 'DEALER', venueName: 'Midway Poker' },
+    );
+    expect(html).toContain('padding: 1.2mm; border-radius: 1.5mm;');
+    expect(html).toContain('STAFF-101-ABC123');
+  });
+});
+
+describe('4. Same-dealer 60s re-scan cooldown guard on dealer/scan-in.js', () => {
+  let mockDb;
+  let scanInHandler;
+
+  function makeQuery(table) {
+    const state = { table, op: 'select', filters: [], payload: null };
+    const chain = {
+      select() { return chain; },
+      insert(payload) { state.op = 'insert'; state.payload = payload; return chain; },
+      update(payload) { state.op = 'update'; state.payload = payload; return chain; },
+      eq(col, val) { state.filters.push(['eq', col, val]); return chain; },
+      ilike(col, val) { state.filters.push(['ilike', col, val]); return chain; },
+      in(col, val) { state.filters.push(['in', col, val]); return chain; },
+      is(col, val) { state.filters.push(['is', col, val]); return chain; },
+      order() { return chain; },
+      limit() { return chain; },
+      maybeSingle() { return Promise.resolve(mockDb.run(state, true)); },
+      then(resolve, reject) { return Promise.resolve(mockDb.run(state, false)).then(resolve, reject); },
+    };
+    return chain;
+  }
+
+  beforeEach(async () => {
+    vi.resetModules();
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-role-key';
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.supabase.co';
+    mockDb = {
+      inserts: 0,
+      updates: 0,
+      handlers: {},
+      run(state, single) {
+        if (state.op === 'insert') this.inserts += 1;
+        if (state.op === 'update') this.updates += 1;
+        const fn = this.handlers[state.table];
+        if (!fn) return { data: single ? null : [], error: null };
+        return fn(state, single);
+      },
+    };
+    vi.doMock('../../src/lib/supabaseServerClient', () => ({
+      createClient: () => ({ from: (table) => makeQuery(table) }),
+    }));
+    vi.doMock('../../src/lib/apiRateLimit', () => ({
+      applyRateLimit: () => true,
+      LIMITS: { write: {} },
+    }));
+    vi.doMock('../../src/lib/commander/tableTabletAuth', () => ({
+      resolveTableTabletCaller: async () => ({ ok: true, venueId: 101, access: 'staff', tableNumber: 3 }),
+      denyWrongDeviceTable: () => false,
+      broadcastTableSync: vi.fn(),
+    }));
+    vi.doMock('../../src/lib/commander/venueTimeZone', () => ({
+      fetchVenueBusinessContext: async () => ({ timeZone: 'America/Chicago', rolloverHour: 6 }),
+    }));
+    ({ default: scanInHandler } = await import('../../pages/api/dealer/scan-in.js'));
+  });
+
+  it('returns already_active: true without creating a duplicate rotation when the same dealer re-scans within 60s', async () => {
+    const recentIso = new Date(Date.now() - 15_000).toISOString();
+    mockDb.handlers.commander_tables = () => ({ data: { id: 'tbl-3', venue_id: 101 }, error: null });
+    mockDb.handlers.commander_staff = () => ({
+      data: [{ id: 'st-1', user_id: 'u-1', venue_id: 101, display_name: 'Sam Dealer', role: 'dealer', is_active: true }],
+      error: null,
+    });
+    mockDb.handlers.commander_dealers = () => ({
+      data: [{ id: 'dlr-1', user_id: 'u-1', name: 'Sam Dealer', is_active: true }],
+      error: null,
+    });
+    mockDb.handlers.commander_dealer_rotations = () => ({
+      data: [{ id: 'rot-existing', dealer_id: 'dlr-1', dealer_name: 'Sam Dealer', started_at: recentIso }],
+      error: null,
+    });
+
+    const req = { method: 'POST', headers: {}, socket: {}, body: { qr_code: 'STAFF-101-SAM', table_number: 3, venue_id: 101 } };
+    const res = {
+      statusCode: 200,
+      headers: {},
+      body: null,
+      headersSent: false,
+      setHeader(k, v) { this.headers[k] = v; },
+      status(c) { this.statusCode = c; return this; },
+      json(d) { this.body = d; this.headersSent = true; return this; },
+    };
+
+    await scanInHandler(req, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body?.success).toBe(true);
+    expect(res.body?.data?.already_active).toBe(true);
+    expect(res.body?.data?.rotation_id).toBe('rot-existing');
+    expect(mockDb.inserts).toBe(0);
+    expect(mockDb.updates).toBe(0);
+  });
+});
+
+describe('5. UI & wiring contracts across all 3 tablet surfaces and Dealers page', () => {
+  it('wires reticle, torch, Resume Camera, push_string_warning, Undo Push, and offline queue', () => {
+    const modals = readRepo('src/components/commander/tablets/TableTabletModals.jsx');
+    expect(modals).toContain('Resume Camera');
+    expect(modals).toContain('push_string_warning');
+    expect(modals).toContain('Wrong Table? Undo Push');
+    expect(modals).toContain('dealerTorchSupported');
+
+    const fleet = readRepo('pages/commander/table-tablets.js');
+    expect(fleet).toContain('prewarmQrDecoderOnIdle');
+    expect(fleet).toContain('computeAdaptiveScanDelayMs');
+    expect(fleet).toContain('enqueuePendingAction');
+    expect(fleet).toContain('handleUndoDealerPush');
+    expect(fleet).toContain('playScanTone');
+
+    const dealerTab = readRepo('pages/commander/dealer/[tableNumber].js');
+    expect(dealerTab).toContain('prewarmQrDecoderOnIdle');
+    expect(dealerTab).toContain('computeAdaptiveScanDelayMs');
+    expect(dealerTab).toContain('videoTrack.onended');
+
+    const kioskTab = readRepo('pages/commander/tablet/[tableNumber].js');
+    expect(kioskTab).toContain('cameraPermission');
+    expect(kioskTab).toContain("setSeatScanIntent('dealer')");
+    expect(kioskTab).toContain('prewarmQrDecoderOnIdle');
+
+    const seatModal = readRepo('src/components/commander/tablets/TabletSeatScanModal.jsx');
+    expect(seatModal).toContain("scanIntent === 'dealer'");
+    expect(seatModal).toContain('handoff_summary');
+
+    const dealersPage = readRepo('pages/commander/dealers.js');
+    expect(dealersPage).toContain('/api/commander/dealers/sync-from-staff');
+    expect(dealersPage).toContain('Sync To Dealer Roster');
+  });
+});

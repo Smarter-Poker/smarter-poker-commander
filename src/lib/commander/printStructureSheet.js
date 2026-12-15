@@ -15,6 +15,12 @@ import {
   buildTaxComplianceFormsSummary,
   summarizeFestivalSeries,
 } from './tournamentAnalytics';
+import {
+  buildFinalTableDealComparison,
+  buildPreRegistrationFastTrackToken,
+  buildAnnualPlayerWinLossStatement,
+  buildWinnerPressAndSocialPack,
+} from './tournamentOperationsWave5';
 import { generateQrSvg } from './qrSvg';
 import { getGameVariantLabel } from '../../components/commander/tournaments/tournamentTemplates';
 
@@ -23,7 +29,29 @@ function esc(v) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeFormatDate(val, opts = undefined, fallback = '') {
+  if (val === null || val === undefined || val === '') return fallback;
+  const d = val instanceof Date ? val : new Date(val);
+  if (!Number.isFinite(d.getTime())) return fallback;
+  return opts ? d.toLocaleDateString('en-US', opts) : d.toLocaleDateString('en-US');
+}
+
+function safeFormatTime(val, opts = { hour: 'numeric', minute: '2-digit' }, fallback = '') {
+  if (val === null || val === undefined || val === '') return fallback;
+  const d = val instanceof Date ? val : new Date(val);
+  if (!Number.isFinite(d.getTime())) return fallback;
+  return opts ? d.toLocaleTimeString('en-US', opts) : d.toLocaleTimeString('en-US');
+}
+
+function safeFormatDateTime(val, fallbackVal = null) {
+  const d = val ? (val instanceof Date ? val : new Date(val)) : new Date();
+  const resolved = Number.isFinite(d.getTime()) ? d : (fallbackVal instanceof Date ? fallbackVal : new Date());
+  if (!Number.isFinite(resolved.getTime())) return '';
+  return `${safeFormatDate(resolved)} ${safeFormatTime(resolved, { hour: 'numeric', minute: '2-digit' })}`.trim();
 }
 
 function safeOrigin(optionsOrigin) {
@@ -258,10 +286,8 @@ export function buildPrintableSeriesScheduleHtml(
   const rowsHtml = list.length === 0
     ? '<tr><td colspan="7" style="text-align:center;padding:16px;color:#445E77;">No Events Scheduled Yet</td></tr>'
     : list.map((ev, idx) => {
-        const dt = ev?.scheduled_start ? new Date(ev.scheduled_start) : null;
-        const validDt = dt && Number.isFinite(dt.getTime());
-        const dateStr = ev?.date_label || (validDt ? dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : 'TBD');
-        const timeStr = ev?.time_label || (validDt ? dt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : 'TBD');
+        const dateStr = ev?.date_label || safeFormatDate(ev?.scheduled_start, { weekday: 'short', month: 'short', day: 'numeric' }, 'TBD');
+        const timeStr = ev?.time_label || safeFormatTime(ev?.scheduled_start, { hour: 'numeric', minute: '2-digit' }, 'TBD');
         const evCurrency = ev?.currency || ev?.settings?.currency || currency;
         const buyin = Number(ev?.buyin_amount) || 0;
         const fee = Number(ev?.buyin_fee) || 0;
@@ -386,7 +412,7 @@ export function buildPrintableDealSheetHtml(
   <div class="header">
     <div>
       <h1>Official Tournament Deal Sign-Off Sheet</h1>
-      <div class="sub">${esc(venueName)} &middot; ${esc(tournament?.name || 'Tournament')} &middot; ${esc(modeLabel)} &middot; ${esc(stamp.toLocaleDateString('en-US'))} ${esc(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</div>
+      <div class="sub">${esc(venueName)} &middot; ${esc(tournament?.name || 'Tournament')} &middot; ${esc(modeLabel)} &middot; ${esc(safeFormatDateTime(stamp))}</div>
       <div class="no-print print-hint">Press Cmd/Ctrl + P To Print Official Deal Agreement</div>
     </div>
     ${renderQrBlock(qrUrl, 'Scan For Official Tournament Record', 72)}
@@ -518,7 +544,7 @@ export function buildPrintableVaultBagManifestHtml(
   <div class="header">
     <div>
       <h1>End-Of-Day Master Vault Bag Manifest</h1>
-      <div class="sub">${esc(venueName)} &middot; ${esc(t.name || 'Tournament')} &middot; ${esc(resolvedFlight)} &middot; ${esc(stamp.toLocaleDateString('en-US'))} ${esc(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</div>
+      <div class="sub">${esc(venueName)} &middot; ${esc(t.name || 'Tournament')} &middot; ${esc(resolvedFlight)} &middot; ${esc(safeFormatDateTime(stamp))}</div>
       <div class="no-print print-hint">Press Cmd/Ctrl + P To Print Master Vault Custody Manifest</div>
     </div>
     ${renderQrBlock(qrUrl, 'Scan For Official Day 2 Seat Draw', 72)}
@@ -623,7 +649,7 @@ export function buildPrintableFinalTableMediaSheetHtml(
   <div class="header">
     <div>
       <h1>Final Table Media &amp; Commentator Bio Sheet</h1>
-      <div class="sub">${esc(venueName)} &middot; ${esc(t.name || 'Tournament')} &middot; ${esc(getGameVariantLabel(gv))} &middot; ${esc(stamp.toLocaleDateString('en-US'))}</div>
+      <div class="sub">${esc(venueName)} &middot; ${esc(t.name || 'Tournament')} &middot; ${esc(getGameVariantLabel(gv))} &middot; ${esc(safeFormatDate(stamp))}</div>
       <div class="no-print print-hint">Press Cmd/Ctrl + P To Print Booth &amp; Media Reference Sheet</div>
     </div>
     ${renderQrBlock(qrUrl, 'Scan For Live Final Table Updates', 72)}
@@ -676,11 +702,11 @@ export function buildPrintableSatelliteVoucherHtml(
   const seatValue = Math.max(0, Number(v.seat_value ?? v.target_seat_cost ?? v.amount ?? 0) || 0);
   const oddChipCash = Math.max(0, Number(v.odd_chip_cash ?? v.cash_remainder ?? 0) || 0);
   const voucherCode = v.voucher_code || v.code || v.id || `SAT-${String(Date.now()).slice(-6)}`;
-  const expiresLabel = v.expires_at
-    ? new Date(v.expires_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-    : (v.expiration_label || 'End Of Series');
+  const expiresLabel = safeFormatDate(v.expires_at, { month: 'short', day: 'numeric', year: 'numeric' })
+    || v.expiration_label
+    || 'End Of Series';
   const finishPlace = v.finish_position ? `#${v.finish_position}` : '';
-  const stamp = v.issued_at ? new Date(v.issued_at) : new Date();
+  const issuedDisplay = safeFormatDateTime(v.issued_at);
   const baseOrigin = safeOrigin(origin);
   const qrPayload = v.qr_payload || `${baseOrigin}/commander/tournaments/${encodeURIComponent(String(t.id || 'satellite'))}/public?voucher=${encodeURIComponent(String(voucherCode))}`;
   let qrSvg = '';
@@ -736,7 +762,7 @@ export function buildPrintableSatelliteVoucherHtml(
     ${oddChipCash > 0 ? `<div class="row"><span>Odd-Chip Cash Remainder:</span><strong>${esc(formatTournamentCurrency(oddChipCash, currency))}</strong></div>` : ''}
     <div class="row"><span>Voucher Code:</span><strong>${esc(voucherCode)}</strong></div>
     <div class="row"><span>Valid Through:</span><strong>${esc(expiresLabel)}</strong></div>
-    <div class="row"><span>Issued:</span><span>${esc(stamp.toLocaleDateString('en-US'))} ${esc(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</span></div>
+    <div class="row"><span>Issued:</span><span>${esc(issuedDisplay)}</span></div>
     ${qrSvg ? `<div class="qr-wrap">${qrSvg}</div>` : ''}
     <div class="code">${esc(voucherCode)}</div>
     <div class="divider"></div>
@@ -774,7 +800,7 @@ export function buildWinnerSocialCardSvg(
   const prizePool = Math.max(0, Number(t.actual_prizepool ?? t.prize_pool ?? t.guaranteed_pool ?? 0) || 0);
   const gv = t.game_variant || t.variant || t.settings?.game_variant || 'nlh';
   const variantLabel = getGameVariantLabel(gv);
-  const resolvedDate = dateLabel || new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+  const resolvedDate = dateLabel || safeFormatDate(new Date(), { month: 'long', day: 'numeric', year: 'numeric' });
   const payoutText = payout > 0 ? formatTournamentCurrency(payout, currency) : 'Champion';
   const prizePoolText = prizePool > 0 ? formatTournamentCurrency(prizePool, currency) : '--';
   const entriesText = entriesCount > 0 ? `${entriesCount.toLocaleString()} Entries` : 'Official Event';
@@ -784,7 +810,7 @@ export function buildWinnerSocialCardSvg(
     <linearGradient id="cmdBg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#0A1829" />
       <stop offset="55%" stop-color="#0D192E" />
-      <stop offset="100%" stop-color="#132240" />
+      <stop offset="100%" stop-color="#0D192E" />
     </linearGradient>
     <linearGradient id="cmdAccent" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0%" stop-color="#1054AE" />
@@ -891,7 +917,7 @@ export function buildPrintableTaxForms5754Html(
   <div class="header">
     <div>
       <h1>IRS W-2G / 1042-S / Form 5754 Multi-Recipient Tax Summary</h1>
-      <div class="sub">${esc(venueName)} &middot; ${esc(t.name || 'Tournament')} &middot; ${esc(stamp.toLocaleDateString('en-US'))} ${esc(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</div>
+      <div class="sub">${esc(venueName)} &middot; ${esc(t.name || 'Tournament')} &middot; ${esc(safeFormatDateTime(stamp))}</div>
       <div class="no-print print-hint">Press Cmd/Ctrl + P To Print Cage Tax Attribution Packet</div>
     </div>
     ${renderQrBlock(qrUrl, 'Scan For Official Event Audit', 72)}
@@ -963,12 +989,9 @@ export function buildPrintablePocketFestivalGuideHtml(
   const rowsHtml = list.length === 0
     ? '<tr><td colspan="6" style="text-align:center;padding:12px;color:#445E77;">No Festival Events Scheduled</td></tr>'
     : list.map((ev, idx) => {
-        const dt = ev?.scheduled_start ? new Date(ev.scheduled_start) : null;
-        const validDt = dt && Number.isFinite(dt.getTime());
-        const whenStr = ev?.date_label
-          || (validDt
-            ? `${dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} ${dt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`
-            : 'TBD');
+        const datePart = safeFormatDate(ev?.scheduled_start, { month: 'short', day: 'numeric' });
+        const timePart = safeFormatTime(ev?.scheduled_start, { hour: 'numeric', minute: '2-digit' });
+        const whenStr = ev?.date_label || (datePart && timePart ? `${datePart} ${timePart}` : (datePart || 'TBD'));
         const evCurrency = ev?.currency || ev?.settings?.currency || currency;
         const buyin = Number(ev?.buyin_amount) || 0;
         const fee = Number(ev?.buyin_fee) || 0;
@@ -1053,7 +1076,7 @@ export function buildPrintableWristbandSlipHtml(
   const flightLabel = e.flight_label || t.flight_label || t.settings?.flight_label || '';
   const startingChips = Math.max(0, Number(e.starting_chips ?? e.current_chips ?? t.starting_chips ?? 0) || 0);
   const entryCode = e.wristband_code || e.qr_code || e.entry_code || e.id || `WB-${String(Date.now()).slice(-6)}`;
-  const stamp = e.issued_at ? new Date(e.issued_at) : new Date();
+  const issuedDisplay = safeFormatDateTime(e.issued_at);
   const baseOrigin = safeOrigin(origin);
   const qrPayload = e.qr_payload
     || `${baseOrigin}/commander/tournaments/${encodeURIComponent(String(t.id || 'event'))}/public?entry=${encodeURIComponent(String(entryCode))}`;
@@ -1105,7 +1128,7 @@ export function buildPrintableWristbandSlipHtml(
       <div class="seat-box"><div class="seat-lbl">Seat</div><div class="seat-val">${esc(seatNum)}</div></div>
     </div>
     ${startingChips > 0 ? `<div class="row"><span>Starting Stack:</span><strong>${startingChips.toLocaleString()} Chips</strong></div>` : ''}
-    <div class="row"><span>Issued:</span><span>${esc(stamp.toLocaleDateString('en-US'))} ${esc(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</span></div>
+    <div class="row"><span>Issued:</span><span>${esc(issuedDisplay)}</span></div>
     ${qrSvg ? `<div class="qr-wrap">${qrSvg}</div>` : ''}
     <div class="code">${esc(entryCode)}</div>
     <div class="foot">Dealer Scan Verified &middot; Keep Wristband Visible At Table</div>
@@ -1139,7 +1162,7 @@ export function buildPrintableExpressPayoutPassHtml(
     : Math.max(0, grossPayout - buyinBasis);
   const w2gRequired = p.w2g_required !== undefined ? Boolean(p.w2g_required) : netWinnings > 5000;
   const passCode = p.pass_code || p.code || `PAY-${String(Date.now()).slice(-6)}`;
-  const stamp = p.issued_at ? new Date(p.issued_at) : new Date();
+  const issuedDisplay = safeFormatDateTime(p.issued_at);
   const baseOrigin = safeOrigin(origin);
   const qrPayload = p.qr_payload
     || `${baseOrigin}/commander/tournaments/${encodeURIComponent(String(t.id || 'event'))}/public?payout_pass=${encodeURIComponent(String(passCode))}`;
@@ -1194,7 +1217,7 @@ export function buildPrintableExpressPayoutPassHtml(
     </div>
     <div class="row"><span>Finish Position:</span><strong>${esc(finishPlace)}</strong></div>
     <div class="row"><span>Net Winnings:</span><strong>${esc(formatTournamentCurrency(netWinnings, currency))}</strong></div>
-    <div class="row"><span>Issued:</span><span>${esc(stamp.toLocaleDateString('en-US'))} ${esc(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</span></div>
+    <div class="row"><span>Issued:</span><span>${esc(issuedDisplay)}</span></div>
     ${w2gRequired
       ? '<div class="w2g-box">IRS Form W-2G Required &middot; Present Photo ID &amp; SSN/TIN</div>'
       : '<div class="w2g-box">Express Cage Lane Eligible &middot; Present Photo ID</div>'}
@@ -1213,4 +1236,412 @@ export function buildPrintableExpressPayoutPassHtml(
 export function printExpressPayoutPass(tournament, pass = {}, options = {}) {
   const html = buildPrintableExpressPayoutPassHtml(tournament, pass, options);
   return openPrintPopup(html, 460, 820);
+}
+
+/**
+ * Wave 5 (1/4): Final-Table Deal Agreement Receipt (Per-Player Payout + Signature/PIN + 10% Left To Play)
+ */
+export function buildPrintableFinalTableDealReceiptHtml(
+  tournament = {},
+  dealInput = {},
+  { venueName = 'Club Commander', directorName = '', dealMethod = 'icm', origin = null } = {}
+) {
+  const t = tournament && typeof tournament === 'object' ? tournament : {};
+  const raw = dealInput && typeof dealInput === 'object' ? dealInput : {};
+  const currency = t.currency || t.settings?.currency || 'USD';
+  const computed = Array.isArray(raw.rows)
+    ? raw
+    : buildFinalTableDealComparison({
+        players: Array.isArray(raw.players) ? raw.players : [],
+        remainingPayouts: Array.isArray(raw.remainingPayouts) ? raw.remainingPayouts : [],
+        leftToPlayPct: raw.leftToPlayPct ?? raw.left_to_play_pct ?? 10,
+        saverAmountEach: raw.saverAmountEach ?? raw.saver_amount_each ?? 0,
+        saverCount: raw.saverCount ?? raw.saver_count ?? 0,
+      });
+
+  const methodKey = String(dealMethod || raw.deal_method || 'icm').toLowerCase();
+  const methodLabel = methodKey === 'chip_chop'
+    ? 'Chip Chop'
+    : methodKey === 'hybrid'
+      ? 'Hybrid (ICM + Chip Chop)'
+      : 'ICM (Malmuth-Harville)';
+  const rows = Array.isArray(computed.rows) ? computed.rows : [];
+  const totalPool = Number(computed.total_remaining_pool || 0);
+  const leftPct = Number(computed.left_to_play_pct ?? 10);
+  const leftAmount = Number(computed.left_to_play_amount || 0);
+  const saversTotal = Number(computed.savers_total || 0);
+  const distributable = Number(computed.distributable_pool || 0);
+  const stamp = new Date();
+
+  const rowsHtml = rows.length === 0
+    ? '<tr><td colspan="7" style="text-align:center;padding:16px;color:#445E77;">No Players In Final-Table Deal</td></tr>'
+    : rows.map((r, idx) => {
+        const agreedAmt = methodKey === 'chip_chop'
+          ? Number(r.chip_chop_payout || 0)
+          : methodKey === 'hybrid'
+            ? Number(r.hybrid_payout || 0)
+            : Number(r.icm_payout ?? r.agreed_payout ?? 0);
+        return `<tr>
+          <td><strong>#${idx + 1}</strong></td>
+          <td><strong>${esc(r.player_name || `Player ${idx + 1}`)}</strong></td>
+          <td class="num">${Number(r.chips || 0).toLocaleString()}</td>
+          <td class="num">${Number(r.chip_pct || 0).toFixed(1)}%</td>
+          <td class="num"><strong>${esc(formatTournamentCurrency(agreedAmt, currency))}</strong></td>
+          <td><span class="sig-inline" style="min-width:110px;"></span></td>
+          <td><span class="sig-inline" style="min-width:58px;"></span></td>
+        </tr>`;
+      }).join('');
+
+  const baseOrigin = safeOrigin(origin);
+  const qrUrl = t.id
+    ? `${baseOrigin}/commander/tournaments/${encodeURIComponent(String(t.id))}/public`
+    : `${baseOrigin}/commander/tournaments`;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Final-Table Deal Agreement Receipt - ${esc(t.name || 'Tournament')}</title>
+<style>${SHARED_PRINT_CSS}</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>Final-Table Deal Agreement Receipt</h1>
+      <div class="sub">${esc(venueName)} &middot; ${esc(t.name || 'Tournament')} &middot; ${esc(methodLabel)} &middot; ${esc(safeFormatDateTime(stamp))}</div>
+      <div class="no-print print-hint">Press Cmd/Ctrl + P To Print Final-Table Deal Agreement Receipt</div>
+    </div>
+    ${renderQrBlock(qrUrl, 'Scan For Official Deal Record', 72)}
+  </div>
+  <div class="grid">
+    <div class="box"><label>Remaining Pool</label><strong>${esc(formatTournamentCurrency(totalPool, currency))}</strong></div>
+    <div class="box"><label>${esc(leftPct)}% Left To Play</label><strong>${esc(formatTournamentCurrency(leftAmount, currency))}</strong></div>
+    <div class="box"><label>Distributable Now</label><strong>${esc(formatTournamentCurrency(distributable, currency))}</strong></div>
+    <div class="box"><label>Savers / Status</label><strong>${saversTotal > 0 ? esc(formatTournamentCurrency(saversTotal, currency)) : (computed.penny_exact_verified ? 'Penny-Exact' : 'Verified')}</strong></div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Player Name</th>
+        <th class="num">Chip Stack</th>
+        <th class="num">Chip %</th>
+        <th class="num">Agreed Payout</th>
+        <th>Player Signature</th>
+        <th>4-Digit PIN</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+  <div class="rules">
+    <div><strong>Left-To-Play &amp; Binding Terms:</strong> All signatories irrevocably agree to the itemized payouts above. ${leftAmount > 0 ? `<strong>${esc(formatTournamentCurrency(leftAmount, currency))} (${esc(leftPct)}%)</strong> plus the championship trophy remains in play for the eventual 1st place winner.` : 'Remaining Prize Pool Is Distributed In Full Per The Table Above.'}</div>
+  </div>
+  <div class="sig-grid">
+    <div>
+      <div class="sig-block"></div>
+      <div class="sig-label">Tournament Director Signature${directorName ? ` (${esc(directorName)})` : ''}</div>
+    </div>
+    <div>
+      <div class="sig-block"></div>
+      <div class="sig-label">Cage Witness Signature &amp; PIN / Badge #</div>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+export function printFinalTableDealReceipt(tournament, dealInput = {}, options = {}) {
+  const html = buildPrintableFinalTableDealReceiptHtml(tournament, dealInput, options);
+  return openPrintPopup(html, 920, 1060);
+}
+
+/**
+ * Wave 5 (2/4): 80mm Thermal Fast-Track Pre-Reg Check-In Ticket + QR Code
+ */
+export function buildPrintableFastTrackPreRegTicketHtml(
+  tournament = {},
+  preReg = {},
+  { venueName = 'Club Commander', origin = null } = {}
+) {
+  const t = tournament && typeof tournament === 'object' ? tournament : {};
+  const p = preReg && typeof preReg === 'object' ? preReg : {};
+  const currency = p.currency || t.currency || t.settings?.currency || 'USD';
+  const tokenObj = p.token_code
+    ? p
+    : buildPreRegistrationFastTrackToken({
+        venueId: p.venue_id || t.venue_id || 'venue',
+        tournamentId: p.tournament_id || t.id || 'event',
+        playerName: p.player_name || p.name || 'Registered Player',
+        flightLabel: p.flight_label || t.flight_label || 'Flight A',
+        waiverAccepted: Boolean(p.waiver_accepted),
+        waiverVersion: p.waiver_version || 'TDA-2026-V1',
+        buyinAmount: Number(p.buyin_amount ?? t.buyin_amount ?? 0),
+      });
+
+  const playerName = tokenObj.player_name || 'Registered Player';
+  const flightLabel = tokenObj.flight_label || 'Flight A';
+  const buyinAmount = Number(tokenObj.buyin_amount ?? t.buyin_amount ?? 0);
+  const tokenCode = tokenObj.token_code || 'PREREG-0000-0000';
+  const waiverAccepted = Boolean(tokenObj.waiver_accepted);
+  const waiverVersion = tokenObj.waiver_version || 'TDA-2026-V1';
+  const issuedDisplay = safeFormatDateTime(p.issued_at);
+  const baseOrigin = safeOrigin(origin);
+  const qrPayload = p.qr_payload
+    || `${baseOrigin}/commander/tournaments/${encodeURIComponent(String(tokenObj.tournament_id || t.id || 'event'))}/public?prereg=${encodeURIComponent(String(tokenCode))}`;
+
+  let qrSvg = '';
+  try {
+    qrSvg = generateQrSvg(qrPayload, {
+      size: 132,
+      quietZone: 3,
+      fg: '#0A1829',
+      bg: '#FFFFFF',
+      title: 'Fast-Track Pre-Reg Check-In QR',
+    });
+  } catch {
+    qrSvg = '';
+  }
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Fast-Track Pre-Reg Check-In Ticket - ${esc(playerName)}</title>
+<style>
+  @page { margin: 0; size: 80mm auto; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Inter', Arial, sans-serif; background: #FFFFFF; color: #0A1829; font-size: 12px; -webkit-print-color-adjust: exact; }
+  .slip { width: 74mm; margin: 0 auto; padding: 5mm 4mm 7mm; }
+  .venue { text-align: center; font-size: 15px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.06em; }
+  .banner { text-align: center; font-size: 12px; font-weight: 900; text-transform: uppercase; margin: 2mm 0; padding: 1.5mm 0; border-top: 2px solid #0A1829; border-bottom: 2px solid #0A1829; }
+  .player { text-align: center; font-size: 18px; font-weight: 900; text-transform: uppercase; margin: 2mm 0; word-break: break-word; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; margin: 1.4mm 0; gap: 2mm; }
+  .status-box { border: 2px solid #0A1829; padding: 2mm; text-align: center; font-size: 10px; font-weight: 900; text-transform: uppercase; margin: 2.5mm 0; background: #F2F7FF; }
+  .qr-wrap { text-align: center; margin: 2.5mm 0; }
+  .qr-wrap svg { width: 34mm; height: 34mm; display: inline-block; }
+  .code { text-align: center; font-family: monospace; font-size: 13px; font-weight: 900; letter-spacing: 0.08em; }
+  .divider { border-top: 1px dashed #445E77; margin: 2.5mm 0; }
+  .foot { text-align: center; font-size: 10px; color: #445E77; margin-top: 2mm; line-height: 1.35; }
+</style>
+</head>
+<body>
+  <div class="slip">
+    <div class="venue">${esc(venueName)}</div>
+    <div class="banner">Fast-Track Pre-Reg Check-In Ticket</div>
+    <div style="text-align:center;font-weight:700;font-size:11px;">${esc(t.name || 'Tournament')} &middot; ${esc(flightLabel)}</div>
+    <div class="player">${esc(playerName)}</div>
+    <div class="row"><span>Buy-In:</span><strong>${esc(formatTournamentCurrency(buyinAmount, currency))}</strong></div>
+    <div class="row"><span>Media Waiver:</span><strong>${waiverAccepted ? `Signed (${esc(waiverVersion)})` : 'Signature Required'}</strong></div>
+    <div class="row"><span>Issued:</span><span>${esc(issuedDisplay)}</span></div>
+    <div class="status-box">${waiverAccepted ? '5-Second Cage Fast-Track Ready' : 'Complete Digital Waiver At Cage'}</div>
+    ${qrSvg ? `<div class="qr-wrap">${qrSvg}</div>` : ''}
+    <div class="code">${esc(tokenCode)}</div>
+    <div class="divider"></div>
+    <div class="foot">Scan QR At Tournament Cage Express Lane With Photo ID To Receive Seat Card.</div>
+  </div>
+</body>
+</html>`;
+}
+
+export function printFastTrackPreRegTicket(tournament, preReg = {}, options = {}) {
+  const html = buildPrintableFastTrackPreRegTicketHtml(tournament, preReg, options);
+  return openPrintPopup(html, 460, 780);
+}
+
+/**
+ * Wave 5 (3/4): Annual Player Win/Loss Statement (Tax-Year Summary Table)
+ */
+export function buildPrintableAnnualWinLossHtml(
+  statementInput = {},
+  entries = [],
+  { venueName = 'Club Commander', currency = 'USD', origin = null } = {}
+) {
+  const raw = statementInput && typeof statementInput === 'object' ? statementInput : {};
+  const list = Array.isArray(entries) && entries.length > 0
+    ? entries
+    : (Array.isArray(raw.entries) ? raw.entries : []);
+  const computed = typeof raw.total_events === 'number' && typeof raw.net_profit_loss === 'number'
+    ? raw
+    : buildAnnualPlayerWinLossStatement({
+        playerName: raw.playerName || raw.player_name || 'Player',
+        taxYear: raw.taxYear || raw.tax_year || new Date().getFullYear(),
+        entries: list,
+      });
+
+  const playerName = computed.player_name || 'Player';
+  const taxYear = computed.tax_year || new Date().getFullYear();
+  const totalIn = Number(computed.total_buyins || 0) + Number(computed.total_rebuys || 0) + Number(computed.total_addons || 0);
+  const totalOut = Number(computed.total_cashes || 0) + Number(computed.total_bounties_won || 0);
+  const net = Number(computed.net_profit_loss || 0);
+  const stamp = new Date();
+
+  const rowsHtml = list.length === 0
+    ? '<tr><td colspan="5" style="text-align:center;padding:16px;color:#445E77;">Summary Statement Only &middot; No Individual Event Lines Attached</td></tr>'
+    : list.map((e) => {
+        const buyIn = (Number(e.buyin_amount) || 0) + (Number(e.rebuy_amount) || 0) + (Number(e.addon_amount) || 0);
+        const payOut = (Number(e.payout_amount) || 0) + (Number(e.bounty_payout) || 0);
+        const rowNet = payOut - buyIn;
+        return `<tr>
+          <td>${esc(e.event_date || '-')}</td>
+          <td><strong>${esc(e.tournament_name || 'Tournament')}</strong></td>
+          <td class="num">${esc(formatTournamentCurrency(buyIn, currency))}</td>
+          <td class="num">${esc(formatTournamentCurrency(payOut, currency))}</td>
+          <td class="num"><strong>${rowNet < 0 ? '-' : ''}${esc(formatTournamentCurrency(Math.abs(rowNet), currency))}</strong></td>
+        </tr>`;
+      }).join('');
+
+  const baseOrigin = safeOrigin(origin);
+  const qrUrl = `${baseOrigin}/commander/tournaments`;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Annual Player Win/Loss Statement (${esc(taxYear)}) - ${esc(playerName)}</title>
+<style>${SHARED_PRINT_CSS}</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>Annual Player Tournament Win/Loss Statement</h1>
+      <div class="sub">${esc(venueName)} &middot; Player: ${esc(playerName)} &middot; Tax Year ${esc(taxYear)} &middot; Generated ${esc(safeFormatDate(stamp))}</div>
+      <div class="no-print print-hint">Press Cmd/Ctrl + P To Print Or Save Tax-Year Win/Loss PDF</div>
+    </div>
+    ${renderQrBlock(qrUrl, 'Official Room Record', 70)}
+  </div>
+  <div class="grid">
+    <div class="box"><label>Total Events</label><strong>${Number(computed.total_events || 0).toLocaleString()}</strong></div>
+    <div class="box"><label>Total Buy-Ins / Rebuys</label><strong>${esc(formatTournamentCurrency(totalIn, currency))}</strong></div>
+    <div class="box"><label>Total Cashes &amp; Bounties</label><strong>${esc(formatTournamentCurrency(totalOut, currency))}</strong></div>
+    <div class="box"><label>Net Profit / Loss</label><strong>${net < 0 ? '-' : ''}${esc(formatTournamentCurrency(Math.abs(net), currency))}</strong></div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Category</th>
+        <th class="num">Tax Year ${esc(taxYear)} Total</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td>Tournament Buy-Ins</td><td class="num">${esc(formatTournamentCurrency(computed.total_buyins || 0, currency))}</td></tr>
+      <tr><td>Rebuys &amp; Re-Entries</td><td class="num">${esc(formatTournamentCurrency(computed.total_rebuys || 0, currency))}</td></tr>
+      <tr><td>Add-Ons</td><td class="num">${esc(formatTournamentCurrency(computed.total_addons || 0, currency))}</td></tr>
+      <tr><td>Tournament Cashes</td><td class="num">${esc(formatTournamentCurrency(computed.total_cashes || 0, currency))}</td></tr>
+      <tr><td>Bounties Won</td><td class="num">${esc(formatTournamentCurrency(computed.total_bounties_won || 0, currency))}</td></tr>
+      <tr><td><strong>W-2G Qualifying Events (&ge; $5,000 Net)</strong></td><td class="num"><strong>${Number(computed.w2g_qualifying_count || 0)}</strong></td></tr>
+    </tbody>
+  </table>
+  <table style="margin-top:14px;">
+    <thead>
+      <tr>
+        <th>Date</th>
+        <th>Tournament Event</th>
+        <th class="num">Total Buy-In</th>
+        <th class="num">Total Payout</th>
+        <th class="num">Net Profit / Loss</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+  <div class="rules">
+    <div><strong>Tax Record Notice:</strong> This annual tournament win/loss statement summarizes tracked room activity for ${esc(taxYear)} and is provided for player recordkeeping. Consult a qualified tax advisor and official IRS Form W-2G filings when preparing tax returns.</div>
+  </div>
+</body>
+</html>`;
+}
+
+export function printAnnualWinLossStatement(statementInput = {}, entries = [], options = {}) {
+  const html = buildPrintableAnnualWinLossHtml(statementInput, entries, options);
+  return openPrintPopup(html, 920, 1060);
+}
+
+/**
+ * Wave 5 (4/4): Official Winner Press & Results Sheet
+ */
+export function buildPrintableWinnerPressResultsHtml(
+  tournament = {},
+  payouts = [],
+  { venueName = 'Club Commander', durationMinutes = 0, featureMoments = [], origin = null } = {}
+) {
+  const t = tournament && typeof tournament === 'object' ? tournament : {};
+  const currency = t.currency || t.settings?.currency || 'USD';
+  const totalEntries = Number(t.total_entries ?? t.current_entries ?? payouts.length ?? 0);
+  const prizePool = Number(t.prize_pool ?? t.actual_prizepool ?? t.guaranteed_pool ?? 0);
+  const pack = buildWinnerPressAndSocialPack({
+    tournamentName: t.name || 'Main Event',
+    venueName,
+    totalEntries,
+    prizePool,
+    durationMinutes: Number(durationMinutes || t.duration_minutes || 0),
+    payouts: Array.isArray(payouts) ? payouts : [],
+    featureMoments: Array.isArray(featureMoments) ? featureMoments : [],
+  });
+  const stamp = new Date();
+  const baseOrigin = safeOrigin(origin);
+  const qrUrl = t.id
+    ? `${baseOrigin}/commander/tournaments/${encodeURIComponent(String(t.id))}/public`
+    : `${baseOrigin}/commander/tournaments`;
+
+  const resultsRows = pack.final_table_results.length === 0
+    ? '<tr><td colspan="4" style="text-align:center;padding:16px;color:#445E77;">No Official Results Recorded</td></tr>'
+    : pack.final_table_results.map((r, idx) => `<tr>
+        <td><strong>#${esc(r.finish_position || (idx + 1))}</strong></td>
+        <td><strong>${esc(r.player_name || `Player ${idx + 1}`)}</strong></td>
+        <td class="num"><strong>${esc(formatTournamentCurrency(r.payout_amount || 0, currency))}</strong></td>
+        <td class="num">${Number(r.bounty_payout || 0) > 0 ? esc(formatTournamentCurrency(r.bounty_payout, currency)) : '-'}</td>
+      </tr>`).join('');
+
+  const highlightsHtml = pack.featured_highlights.length > 0
+    ? `<div class="rules"><div><strong>Featured Tournament Highlights:</strong></div>${pack.featured_highlights.map((h) => `<div>&bull; ${esc(typeof h === 'string' ? h : (h?.summary || h?.label || ''))}</div>`).join('')}</div>`
+    : '';
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Official Winner Press &amp; Results - ${esc(t.name || 'Tournament')}</title>
+<style>${SHARED_PRINT_CSS}</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>${esc(pack.headline)}</h1>
+      <div class="sub">${esc(venueName)} &middot; Official Press Release &amp; Final Table Results &middot; ${esc(safeFormatDate(stamp))}</div>
+      <div class="no-print print-hint">Press Cmd/Ctrl + P To Print Or Save Official Winner Press Pack</div>
+    </div>
+    ${renderQrBlock(qrUrl, 'Official Results Page', 72)}
+  </div>
+  <div class="grid">
+    <div class="box"><label>Champion</label><strong>${esc(pack.metrics_card_json.champion)}</strong></div>
+    <div class="box"><label>1st Place Prize</label><strong>${esc(formatTournamentCurrency(pack.metrics_card_json.first_place_prize, currency))}</strong></div>
+    <div class="box"><label>Total Entries</label><strong>${Number(pack.metrics_card_json.total_entries || 0).toLocaleString()}</strong></div>
+    <div class="box"><label>Prize Pool / Time</label><strong>${esc(formatTournamentCurrency(pack.metrics_card_json.prize_pool, currency))} &middot; ${esc(pack.metrics_card_json.duration)}</strong></div>
+  </div>
+  <div class="rules">
+    <div><strong>Official Press Release:</strong></div>
+    <div style="margin-top:4px;">${esc(pack.press_release_text)}</div>
+  </div>
+  <div class="rules">
+    <div><strong>Social Media Caption:</strong></div>
+    <div style="margin-top:4px;font-family:monospace;">${esc(pack.social_caption)}</div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Place</th>
+        <th>Player Name</th>
+        <th class="num">Official Payout</th>
+        <th class="num">Bounties</th>
+      </tr>
+    </thead>
+    <tbody>${resultsRows}</tbody>
+  </table>
+  ${highlightsHtml}
+</body>
+</html>`;
+}
+
+export function printWinnerPressResultsSheet(tournament, payouts = [], options = {}) {
+  const html = buildPrintableWinnerPressResultsHtml(tournament, payouts, options);
+  return openPrintPopup(html, 940, 1080);
 }

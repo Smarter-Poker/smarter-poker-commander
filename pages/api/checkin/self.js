@@ -36,7 +36,9 @@ import {
   lookupVenueMemberByScan,
   checkMemberScanEligibility,
 } from '../../../src/lib/commander/memberQrLookup';
-import { syncMemberTierMilestone } from '../../../src/lib/commander/rewardTierEvents';
+import { readMemberPlayRewards } from '../../../src/lib/commander/sisterClubs';
+import { syncTierAndAlert } from '../../../src/lib/commander/hostAlerts';
+import { checkRgSuppression, stripRewardsEncouragement } from '../../../src/lib/commander/rgSuppression';
 
 let _supabase = null;
 function getSupabase() {
@@ -525,17 +527,15 @@ export default async function handler(req, res) {
         }
       } catch { /* non-fatal if signing secret unavailable in isolated test */ }
       try {
-        const { data: rewardRow, error: rewardErr } = await getSupabase().rpc('commander_member_play_rewards', {
-          p_venue: member.venue_id,
-          p_member: member.id,
-        });
+        // commander_member_play_rewards with the sister-club minimum applied (sisterClubs.js).
+        const { data: rewardRow, error: rewardErr } = await readMemberPlayRewards(getSupabase(), member.venue_id, member.id);
         if (rewardErr) {
           console.warn('[api/checkin/self] play rewards lookup failed:', rewardErr.message || rewardErr);
         } else {
           const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
           if (earned && typeof earned === 'object') {
             const recentTierUp = !isRestricted
-              ? await syncMemberTierMilestone(getSupabase(), {
+              ? await syncTierAndAlert(getSupabase(), {
                   venueId: member.venue_id,
                   memberId: member.id,
                   earned,
@@ -560,6 +560,10 @@ export default async function handler(req, res) {
               promo_multiplier_label: earned.promo_multiplier_label || '',
               ...(recentTierUp ? { recent_tier_up: recentTierUp } : {}),
             };
+            // Responsible Gaming (Phase 5): no next-tier nudge, promo banner or
+            // tier-up celebration for a member who may not be encouraged. Fails closed.
+            const rg = await checkRgSuppression(getSupabase(), { venueId: member.venue_id, memberId: member.id, member });
+            if (rg.suppressed) data.play_rewards = stripRewardsEncouragement(data.play_rewards);
           }
         }
       } catch { /* non-fatal: check-in works without rewards summary */ }

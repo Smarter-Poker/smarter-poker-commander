@@ -21,6 +21,10 @@ import {
   applyJurisdictionCompliancePreset,
   JURISDICTION_COMPLIANCE_PRESETS,
 } from '../../../src/lib/commander/tournamentAnalytics';
+import {
+  validateMasterTourTemplateOverride,
+  auditPhysicalChipInventory,
+} from '../../../src/lib/commander/tournamentOperationsWave5';
 import { TOURNAMENT_TEMPLATES } from '../../../src/components/commander/tournaments/tournamentTemplates';
 
 let _supabase = null;
@@ -284,6 +288,73 @@ async function createTemplate(req, res, staff) {
             return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Staff Authentication Required' } });
         }
 
+        // Wave 5: Multi-Venue / Tour Master Template Override Governance
+        if (req.body?.action === 'validate_master_tour_override') {
+            const resolvedVenueId = req.body.venue_id || staff.venue_id;
+            if (!resolvedVenueId) {
+                return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Venue ID Required' } });
+            }
+            if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Templates')) return;
+
+            let masterTemplate = (req.body.master_template && typeof req.body.master_template === 'object')
+                ? req.body.master_template
+                : {};
+            if (req.body.master_template_id) {
+                const { data: tplRow, error: tplErr } = await getSupabase()
+                    .from('commander_tournament_templates')
+                    .select('*')
+                    .eq('id', String(req.body.master_template_id).trim())
+                    .maybeSingle();
+                if (tplErr) throw tplErr;
+                if (!tplRow) {
+                    return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Master Template Not Found' } });
+                }
+                if (denyCrossVenue(res, staff, tplRow, 'Template')) return;
+                masterTemplate = {
+                    ...hydrateTemplate(tplRow),
+                    ...(tplRow.settings && typeof tplRow.settings === 'object' ? tplRow.settings : {}),
+                    ...masterTemplate,
+                };
+            }
+            const venueOverride = (req.body.venue_override && typeof req.body.venue_override === 'object')
+                ? req.body.venue_override
+                : {};
+            const validation = validateMasterTourTemplateOverride(masterTemplate, venueOverride);
+            return res.status(200).json({
+                success: true,
+                data: {
+                    validation,
+                    wave5_master_tour_override: validation,
+                },
+            });
+        }
+
+        // Wave 5: Physical Chip-Set Inventory & Denomination Shortfall Guard
+        if (req.body?.action === 'audit_chip_inventory') {
+            const resolvedVenueId = req.body.venue_id || staff.venue_id;
+            if (!resolvedVenueId) {
+                return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Venue ID Required' } });
+            }
+            if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Templates')) return;
+
+            const audit = auditPhysicalChipInventory({
+                projectedEntries: req.body.projected_entries ?? req.body.projectedEntries ?? 100,
+                projectedReentries: req.body.projected_reentries ?? req.body.projectedReentries ?? 25,
+                projectedAddons: req.body.projected_addons ?? req.body.projectedAddons ?? 0,
+                startingStackBreakdown: req.body.starting_stack_breakdown ?? req.body.startingStackBreakdown ?? undefined,
+                addonBreakdown: req.body.addon_breakdown ?? req.body.addonBreakdown ?? {},
+                vaultInventory: req.body.vault_inventory ?? req.body.vaultInventory ?? {},
+                colorUpBufferPct: req.body.color_up_buffer_pct ?? req.body.colorUpBufferPct ?? 15,
+            });
+            return res.status(200).json({
+                success: true,
+                data: {
+                    chip_inventory_audit: audit,
+                    wave5_chip_inventory: audit,
+                },
+            });
+        }
+
         // Wave 4.9: Post-Event Structure Debrief & 1-Click Auto-Tuner
         if (req.body?.action === 'auto_tune_template') {
             const resolvedVenueId = req.body.venue_id || staff.venue_id;
@@ -360,6 +431,7 @@ async function createTemplate(req, res, staff) {
                 success: true,
                 data: {
                     auto_tune: autoTune,
+                    persisted: Boolean(existingTpl && req.body?.preview_only !== true),
                     ...(updatedTemplate ? { template: updatedTemplate } : {}),
                 },
             });

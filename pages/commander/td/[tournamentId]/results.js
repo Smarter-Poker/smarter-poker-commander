@@ -47,6 +47,15 @@ const Wave4TdOperationsPanels = dynamic(
     () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
     { ssr: false }
 );
+const Wave5TdOperationsPanels = dynamic(
+    () => import('../../../../src/components/commander/td/Wave5TdOperationsPanels'),
+    { ssr: false }
+);
+
+const TdLeagueContextStrip = dynamic(
+    () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
+    { ssr: false }
+);
 
 const NAV_ITEMS = [
     { key: 'control', label: 'Control', path: '' },
@@ -419,6 +428,11 @@ export default function TDResults() {
                 if (!matched?.entry_id) {
                     playScanTone('alert');
                     setToast({ type: 'error', text: `${fullName} Does Not Have A Payable Finish In This Event` });
+                    return;
+                }
+                if (matched.projected) {
+                    playScanTone('alert');
+                    setToast({ type: 'error', text: `${fullName}'s Payout Is Still Provisional - Finalize Standings First` });
                     return;
                 }
                 playScanTone('success');
@@ -960,6 +974,17 @@ export default function TDResults() {
 
                 <div className="max-w-2xl mx-auto px-4 py-4 space-y-4">
 
+                    {tournament && (
+                        <TdLeagueContextStrip
+                            tournament={tournament}
+                            mode="results"
+                            fieldSize={liveEntries.length}
+                            payingPlaces={asArray(payoutData?.calculated_payouts).length || 3}
+                            playersRemaining={playersRemaining}
+                            standings={standings}
+                        />
+                    )}
+
                     {/* Champion */}
                     <div className="bg-gradient-to-br from-[#0A1829] to-[#132A42] border border-[#5A7590] rounded-xl p-5 text-center">
                         <Trophy className="w-8 h-8 text-[#F2F7FF] mx-auto mb-2" />
@@ -1219,8 +1244,18 @@ export default function TDResults() {
                             tournamentId={tournamentId}
                             tournament={tournament}
                             entries={liveEntries}
-                            autoTuneEngine={computePostEventStructureAutoTune}
-                            autoTuneAction="auto_tune_template"
+                            onToast={setToast}
+                        />
+                    </div>
+
+                    {/* Wave 5: 1-Click Hendon Mob CSV / GPI JSON Official Results & Winner Media Pack */}
+                    <div className="no-print">
+                        <Wave5TdOperationsPanels
+                            mode="results"
+                            tournamentId={tournamentId}
+                            tournament={tournament}
+                            entries={liveEntries}
+                            venueName={tournament?.venue_name || 'Poker Room'}
                             onToast={setToast}
                         />
                     </div>

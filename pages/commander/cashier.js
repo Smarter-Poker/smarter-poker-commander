@@ -22,13 +22,13 @@ import {
   QrCode, Loader2, CheckCircle2, AlertTriangle,
   Users, Printer,
   ListOrdered, ArrowDownLeft, Layers, History, X,
-  ShieldAlert, Coins, Nfc, Vault, Armchair,
+  ShieldAlert, Coins, Nfc, Vault, Armchair, Trophy,
 } from 'lucide-react';
 import { HARDWARE_SCAN_EVENT, isHardwareWedgeBurstActive } from '../../src/lib/commander/hardwareWedgeState';
 import { busEmit } from '../../src/engine/EventBus';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
-import LoadError from '../../src/components/commander/shared/LoadError';
+const LoadError = dynamic(() => import('../../src/components/commander/shared/LoadError'), { ssr: false });
 import { SatinButton, SatinDialog, SatinPanel } from '../../src/components/commander/shared/Satin';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
@@ -131,6 +131,10 @@ const CageVaultMarkersDrawer = dynamic(
   () => import('../../src/components/commander/cashier/CageVaultMarkersDrawer'),
   { ssr: false }
 );
+const CageLeagueEscrowPanel = dynamic(
+  () => import('../../src/components/commander/cashier/CageLeagueEscrowPanel'),
+  { ssr: false }
+);
 const PrinterHealthBanner = dynamic(
   () => import('../../src/components/commander/print/PrinterHealthBanner'),
   { ssr: false }
@@ -222,6 +226,7 @@ export default function Cashier() {
   const [showComplianceDrawer, setShowComplianceDrawer] = useState(false);
   const [showChipFillsDrawer, setShowChipFillsDrawer] = useState(false);
   const [showVaultMarkersDrawer, setShowVaultMarkersDrawer] = useState(false);
+  const [showLeagueEscrowPanel, setShowLeagueEscrowPanel] = useState(false);
   const [nfcListening, setNfcListening] = useState(false);
   const [thermalConnected, setThermalConnected] = useState(false);
   const stopNfcRef = useRef(null);
@@ -263,6 +268,12 @@ export default function Cashier() {
   // Membership form
   const [selectedTier, setSelectedTier] = useState(null);
   const [memberPayMethod, setMemberPayMethod] = useState('cash');
+  // Server quote for the selected plan: early renewal, unused-term credit, promo code.
+  const [membershipPromoInput, setMembershipPromoInput] = useState('');
+  const [membershipPromo, setMembershipPromo] = useState('');
+  const [membershipQuote, setMembershipQuote] = useState(null);
+  const [membershipQuoteError, setMembershipQuoteError] = useState('');
+  const [membershipQuoteLoading, setMembershipQuoteLoading] = useState(false);
 
   // Dynamic pricing from Time Billing settings & Membership Plans
   const [timeBillingRate, setTimeBillingRate] = useState(0);
@@ -322,12 +333,23 @@ export default function Cashier() {
     };
   }, [venueId]);
 
+  const selectedPlayerRef = useRef(null);
+  selectedPlayerRef.current = selectedPlayer;
+  const seatOrTournModeRef = useRef(null);
+  seatOrTournModeRef.current = seatOrTournMode;
+
   const emitCustomerDisplay = useCallback((snapshot) => {
     if (typeof window === 'undefined' || !venueId) return;
     const venueKey = String(venueId);
+    const activePass = selectedPlayerRef.current?.digital_pass_url || null;
     const payload = snapshot?.clear
       ? { clear: true, status: 'idle', venueId: venueKey }
-      : { venueName, ...snapshot, venueId: venueKey };
+      : {
+          venueName,
+          ...(activePass && !snapshot?.digitalPassUrl ? { digitalPassUrl: activePass } : {}),
+          ...snapshot,
+          venueId: venueKey,
+        };
     try {
       const storageKey = cashierSnapshotKey(venueKey);
       if (payload.clear) window.localStorage.removeItem(storageKey);
@@ -751,6 +773,11 @@ export default function Cashier() {
       const { extractQrCodeValue } = await loadCashierDeviceActions();
       const code = extractQrCodeValue(qrData);
       if (!code) return;
+      if (/^SAT1\./i.test(code) || /^SAT-[A-Z0-9-]{4,}$/i.test(code)) {
+        setPendingVoucherToken(code);
+        setSeatOrTournMode('register_tournament');
+        return;
+      }
       const scanRes = await commanderFetch('/api/commander/members/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -805,6 +832,7 @@ export default function Cashier() {
     if (!venueId) return undefined;
     const onHardwareScan = (event) => {
       if (event?.defaultPrevented) return;
+      if (seatOrTournModeRef.current) return;
       const parsed = event?.detail;
       if (!parsed) return;
       const rawVoucher = String(parsed.token || parsed.code || parsed.raw || '').trim();
@@ -1248,7 +1276,7 @@ export default function Cashier() {
       const json = wr.data;
       if (wr.ok && json?.success) {
         const saved = apiData(json);
-        const { autoPrintThermalReceipt } = await loadCashierUtils();
+        const { autoPrintThermalReceipt, signCashierReceiptUrl } = await loadCashierUtils();
         setMessage({ type: 'success', text: `Buy-In Recorded, ${formatCurrency(amt)}, ${playerName}` });
         setShowBuyIn(false);
         const printed = await autoPrintThermalReceipt({
@@ -1261,6 +1289,7 @@ export default function Cashier() {
         playSuccessSound();
         busEmit.celebration('confetti');
         showSuccessPopup({ title: 'Buy-In Recorded', amount: formatCurrency(amt), detail: playerName });
+        const receiptVerificationUrl = await signCashierReceiptUrl(commanderFetch, saved?.id || saved?.transaction?.id, venueId);
         emitCustomerDisplay({
           title: 'Buy-In Complete',
           playerName,
@@ -1269,6 +1298,7 @@ export default function Cashier() {
           items: [{ label: 'Chip Buy-In', amount: amt }],
           total: amt,
           status: 'completed',
+          ...(receiptVerificationUrl ? { receiptVerificationUrl } : {}),
         });
         setBuyInAmount('');
         fetchData();
@@ -1313,7 +1343,7 @@ export default function Cashier() {
       const json = await readJson(res);
       if (res.ok && json?.success) {
         const saved = apiData(json);
-        const { getTxDisplayMeta, autoPrintThermalReceipt } = await loadCashierUtils();
+        const { getTxDisplayMeta, autoPrintThermalReceipt, signCashierReceiptUrl } = await loadCashierUtils();
         const meta = getTxDisplayMeta({ type: payload.type });
         setMessage({ type: 'success', text: `${meta.label} Recorded, ${formatCurrency(amt)}, ${payload.player_name}` });
         setCageOpMode(null);
@@ -1326,12 +1356,14 @@ export default function Cashier() {
         }
         playSuccessSound();
         showSuccessPopup({ title: `${meta.label} Recorded`, amount: formatCurrency(amt), detail: payload.player_name });
+        const receiptVerificationUrl = await signCashierReceiptUrl(commanderFetch, saved?.id || saved?.transaction?.id, venueId);
         emitCustomerDisplay({
           title: `${meta.label} Complete`,
           playerName: payload.player_name,
           items: [{ label: meta.label, amount: amt }],
           total: amt,
           status: 'completed',
+          ...(receiptVerificationUrl ? { receiptVerificationUrl } : {}),
         });
         fetchData();
         broadcastChange('members');
@@ -1466,6 +1498,33 @@ export default function Cashier() {
   };
 
   // Update Membership (C-P0-2 & C-P0-3)
+
+  const quoteMemberId = selectedPlayer?.id && !String(selectedPlayer.id).startsWith('wl-') ? selectedPlayer.id : null;
+  useEffect(() => {
+    if (!showMembership || !selectedTier || !quoteMemberId || !venueId) {
+      setMembershipQuote(null); setMembershipQuoteError(''); return undefined;
+    }
+    let alive = true;
+    setMembershipQuoteLoading(true);
+    const qs = new URLSearchParams({ venue_id: String(venueId), member_id: quoteMemberId, plan_id: selectedTier });
+    if (membershipPromo) qs.set('promo_code', membershipPromo);
+    commanderFetch(`/api/commander/memberships/lifecycle?${qs}`, {})
+      .then(readJson)
+      .then((json) => {
+        if (!alive) return;
+        const data = apiData(json);
+        setMembershipQuote(data?.quote || null);
+        setMembershipQuoteError(data?.quote_error || '');
+      })
+      .catch(() => { if (alive) { setMembershipQuote(null); setMembershipQuoteError(''); } })
+      .finally(() => { if (alive) setMembershipQuoteLoading(false); });
+    return () => { alive = false; };
+  }, [showMembership, selectedTier, quoteMemberId, venueId, membershipPromo]);
+
+  useEffect(() => {
+    if (!showMembership) { setMembershipPromoInput(''); setMembershipPromo(''); }
+  }, [showMembership]);
+
   const doUpdateMembership = async (staff) => {
     if (actionLoading) return;
     if (membershipPricingUnavailable) {
@@ -1486,17 +1545,23 @@ export default function Cashier() {
 
     const memberId = selectedPlayer.id;
     const slot = `commander.membership.${JSON.stringify([venueId, memberId])}`;
-    const intent = JSON.stringify([tierInfo.planId, memberPayMethod, staff?.id]);
+    if (membershipPromo && (!membershipQuote || membershipQuote.promo_code !== membershipPromo || membershipQuote.plan_id !== tierInfo.planId)) {
+      setMessage({ type: 'error', text: membershipQuoteError || 'Wait For The Promo Price Before Collecting' });
+      return;
+    }
+    // A quote for this plan means the desk shows the credit and promo it will charge.
+    const quoteUsable = Boolean(membershipQuote && membershipQuote.plan_id === tierInfo.planId);
+    const intent = JSON.stringify([tierInfo.planId, memberPayMethod, staff?.id, quoteUsable ? membershipPromo : '', quoteUsable]);
     let operation;
     let priceAtConfirmation;
     try {
       const pending = JSON.parse(sessionStorage.getItem(slot));
       if (pending && pending.intent !== intent) {
-        setMessage({ type: 'error', text: 'A Membership Receipt Is Unconfirmed. Retry With The Original Plan, Payment Method, And Staff PIN.' });
+        setMessage({ type: 'error', text: 'A Membership Receipt Is Unconfirmed. Retry With The Original Plan, Payment Method, Promo Code, And Staff PIN.' });
         return;
       }
       operation = pending?.operation || generateCashierUuid();
-      priceAtConfirmation = pending?.price ?? tierInfo.price;
+      priceAtConfirmation = pending?.price ?? (quoteUsable ? Number(membershipQuote.final_price) : tierInfo.price);
       sessionStorage.setItem(slot, JSON.stringify({ intent, operation, price: priceAtConfirmation }));
     } catch {
       setMessage({ type: 'error', text: 'The Cashier Cannot Save A Membership Receipt Key On This Device' });
@@ -1513,6 +1578,7 @@ export default function Cashier() {
           venue_id: venueId, player_name: selectedPlayer.player_name, type: 'membership',
           member_id: memberId, plan_id: tierInfo.planId, operation_id: operation,
           amount: priceAtConfirmation, payment_method: memberPayMethod,
+          ...(quoteUsable ? { apply_credit: true, ...(membershipPromo ? { promo_code: membershipPromo } : {}) } : {}),
           override_staff_session: staff?.sig ? staff : undefined,
         }),
       });
@@ -2021,12 +2087,20 @@ export default function Cashier() {
                   { label: 'Vault & Markers', Icon: Vault, onClick: () => setShowVaultMarkersDrawer(true), pressed: showVaultMarkersDrawer },
                   { label: 'Cage Tools & Title 31', Icon: ShieldAlert, onClick: () => setShowComplianceDrawer(true), pressed: showComplianceDrawer, badge: title31AlertCount },
                   { label: 'Print New Card', Icon: Printer, onClick: () => openPrintCardFor(selectedPlayer) },
+                  { label: 'League Escrow & Dues', Icon: Trophy, onClick: () => setShowLeagueEscrowPanel((prev) => !prev), pressed: showLeagueEscrowPanel },
                 ].map(({ label, Icon, onClick, pressed, badge }) => (
                   <SatinButton key={label} variant="secondary" className={cashierStyles.secondaryAction} onClick={onClick} pressed={pressed}>
                     <Icon size={20} aria-hidden="true" /><span>{label}</span>{badge > 0 && <span className={cashierStyles.alertCount}>{badge}</span>}
                   </SatinButton>
                 ))}
               </div>
+              {/* === LEAGUE ESCROW & DUES QUICK-VIEW PANEL (Lazy-Loaded) === */}
+              {showLeagueEscrowPanel && (
+                <CageLeagueEscrowPanel
+                  venueId={venueId}
+                  onClose={() => setShowLeagueEscrowPanel(false)}
+                />
+              )}
             {/* === TRANSACTION LOG (Lazy-Loaded) === */}
             {showLog && (
               <CashierSecondaryModals
@@ -2106,6 +2180,14 @@ export default function Cashier() {
             setSelectedTier={setSelectedTier}
             memberPayMethod={memberPayMethod}
             setMemberPayMethod={setMemberPayMethod}
+            membershipQuote={membershipQuote}
+            membershipQuoteError={membershipQuoteError}
+            membershipQuoteLoading={membershipQuoteLoading}
+            membershipPromoInput={membershipPromoInput}
+            setMembershipPromoInput={setMembershipPromoInput}
+            membershipPromo={membershipPromo}
+            onApplyMembershipPromo={() => setMembershipPromo(membershipPromoInput.trim().toUpperCase())}
+            onClearMembershipPromo={() => { setMembershipPromo(''); setMembershipPromoInput(''); }}
             membershipPricingUnavailable={membershipPricingUnavailable}
             pricingLoading={pricingLoading}
             showRecentMembership={showRecentMembership}

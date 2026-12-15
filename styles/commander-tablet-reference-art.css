@@ -280,7 +280,7 @@
 .tt-premium[data-tablet-theme="emerald-club"] {--tt-art-ground-tile:url('../public/images/tablet-designs/midnight-reserve-ground.webp');--tt-art-dock-tile:url('../public/images/tablet-designs/midnight-reserve-dock.webp')}
 
 .tt-premium :is(.tt-viewport,.tt-felt-area,.tt-dealer-map):not([style*="background-image"]) {
- background-image:radial-gradient(ellipse at 50% 48%,transparent 55%,#0005),var(--tt-art-ground-tile);
+ background-image:radial-gradient(ellipse at center,#171D268C 30%,#0D1219C4 68%,#080A0FDB),var(--tt-art-ground-tile);
 }
 .tt-premium :is(.tt-tray,.tt-preview-dock) {
  background:linear-gradient(#ffffff08,#0003),var(--tt-art-dock-tile),var(--tt-dock)!important;
@@ -388,3 +388,88 @@
  .tt-premium .tt-header-status {gap:clamp(4px,.45vw,7px)}
  .tt-premium .tt-header-status .tt-occupancy {font-size:clamp(10px,1.55vw,25px)}
 }
+
+/* Manage the table and return to fullscreen without floating over the
+   occupancy readout. The visible buttons still invoke the PIN and lock flows. */
+.tt-premium .tt-header .tt-header-status {
+ padding:0 1vw 0 .7vw;gap:clamp(3px,.45vw,8px);justify-content:space-between;
+}
+.tt-premium .tt-header .tt-occupancy {margin:0;text-align:center}
+.tt-premium .tt-manager-actions {display:flex;gap:4px;align-items:center}
+.tt-premium .tt-manager-actions button {min-width:44px;padding:0 .5vw!important;gap:.3vw}
+.tt-premium .tt-manager-actions svg {flex:none}
+.tt-premium .tt-header-status .tt-kiosk-unlock {height:auto}
+.tt-premium .tt-header-game,.tt-premium .tt-header-venue {overflow:hidden;text-overflow:ellipsis}
+.tt-premium .tt-header-identity strong {white-space:nowrap}
+.tt-premium .tt-tournament-tools {
+ bottom:auto;max-height:calc(100dvh - clamp(58px,var(--tt-header-h),110px) - 12px);
+ overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;
+}
+.tt-premium .tt-floor-tools {display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+.tt-premium .tt-floor-tools > span {justify-content:center}
+.tt-premium .tt-floor-tools > button {white-space:normal}
+@media (min-width:761px) {
+ .tt-premium[data-tablet-theme="arena-command"] .tt-header-identity {
+   display:grid;grid-template-columns:19.5vw minmax(0,1fr);gap:1.4vw;padding-right:1vw;
+ }
+ .tt-premium[data-tablet-theme="arena-command"] .tt-header-identity strong {font-size:2.55vw}
+ .tt-premium[data-tablet-theme="arena-command"] .tt-header-identity .tt-header-venue {font-size:1.28vw;text-align:center}
+ .tt-premium .tt-header-status:has(.tt-manager-actions) .tt-occupancy {font-size:clamp(10px,1.28vw,21px)}
+}
+@media (max-width:1399px) {
+ .tt-premium .tt-manager-actions button {width:44px;gap:0;padding:0!important}
+ .tt-premium .tt-manager-actions button > span:not(:has(svg)) {display:none}
+ .tt-premium .tt-manager-actions button svg {width:20px;height:20px}
+}
+@media (min-width:761px) and (max-width:960px) {
+ .tt-premium .tt-header-status:has(.tt-manager-actions) .tt-occupancy {white-space:normal;line-height:1.15;flex:1 1 0;min-width:0}
+}
+@media (max-width:760px) {
+ .tt-premium .tt-header {height:106px;grid-template-rows:58px 48px;position:relative;padding:0!important;background-image:none!important;background-color:#0D192E!important}
+ .tt-premium .tt-header .tt-header-status {position:static;grid-column:1/-1;justify-content:flex-end;padding:0 6px;background:var(--tt-panel)}
+ .tt-premium .tt-header .tt-occupancy {display:block;margin-right:auto}
+ .tt-premium .tt-tournament-tools {max-height:calc(100dvh - 114px)}
+}
+
+/* Keep five-digit, comma-separated chip values readable on the two
+   leather designs where the portrait sits beside the player's name. */
+.tt-premium:is([data-tablet-theme="midnight-reserve"],[data-tablet-theme="emerald-club"]) :is(.ca-seat-box,.tt-preview-board) > [data-seat] .ca-seat__meta {
+ font-size:clamp(8px,1.19cqw,20px)!important;letter-spacing:0;font-variant-numeric:tabular-nums;
+}
+@media (max-width:1699px) {
+ .tt-premium .tt-manager-actions [data-testid="tablet-enter-fullscreen-btn"] {width:44px;gap:0;padding:0!important}
+ .tt-premium .tt-manager-actions [data-testid="tablet-enter-fullscreen-btn"] span {display:none}
+}
+@media (min-width:761px) and (max-width:960px) {
+ .tt-premium .tt-header .tt-header-status:has(.tt-manager-actions) {padding:0 .35vw;gap:2px}
+ .tt-premium .tt-manager-actions {gap:2px}
+}
+
+/* Use the rails and trim in the artwork without adding a second metal edge. */
+.tt-viewport .tt-landscape.tt-premium:not(.tt-mini) {
+ background-color:transparent!important;
+}
+.tt-premium[data-tablet-theme="arctic-steel"] :is(.ca-seat-box,.tt-dealer-board,.tt-preview-board) > [data-seat],
+.tt-premium[data-tablet-theme="arena-command"] :is(.ca-seat--dealer .ca-seat__card,.tt-dealer-person),
+.tt-premium :is(.tt-tray button,.tt-preview-key)[data-tablet-action="call-clock"] {
+ border:0!important;box-shadow:none!important;
+}
+.tt-premium .tt-tray button[data-tablet-action] {
+ font-family:inherit!important;font-weight:700!important;letter-spacing:normal;
+}
+/* Trim neighboring glyphs in the 96px atlas cells. */
+.tt-premium:is([data-tablet-theme="arctic-steel"],[data-tablet-theme="arena-command"]) :is([data-tablet-action="tournament-clock"],[data-tablet-action="shot-clock"],[data-tablet-action="time-collect"])::before {
+ clip-path:polygon(0 27%,41% 27%,41% 20%,61% 20%,61% 27%,100% 27%,100% 77%,0 77%);
+}
+.tt-premium[data-tablet-theme="arctic-steel"] [data-tablet-action="floor"]::before,
+.tt-premium[data-tablet-theme="arena-command"] [data-tablet-action="chips"]::before {
+ clip-path:polygon(0 29%,42% 29%,42% 23%,58% 23%,58% 29%,100% 29%,100% 100%,0 100%);
+}
+.tt-premium[data-tablet-theme="arena-command"] [data-tablet-action="call-clock"]::before {
+ clip-path:inset(25% 0 16%);
+}
+
+/* The paired table also shows live level, blinds and attendance between
+   the upper seats and dealer. Keep that group within the center of the felt. */
+.tt-premium .tt-felt-area .ca-seat-center .tt-felt-identity {gap:.2cqw}
+.tt-premium .tt-felt-area .ca-seat-center .tt-felt-event ~ div {margin-top:0!important;line-height:1.06}

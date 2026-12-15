@@ -758,6 +758,7 @@ export default function PromotionsPage() {
     setPromoAwards([]);
     setAwardsError(null);
     setNewAwardForm({
+      member_id: null,
       player_name: '',
       prize_value: promo.prize_value ? String(promo.prize_value) : '',
       prize_description: `${promo.name} Winner`,
@@ -779,6 +780,7 @@ export default function PromotionsPage() {
           'Idempotency-Key': makeIdempotencyKey(),
         },
         body: JSON.stringify({
+          ...(newAwardForm.member_id ? { member_id: newAwardForm.member_id } : {}),
           player_name: newAwardForm.player_name.trim(),
           prize_value: Number(newAwardForm.prize_value),
           prize_description: newAwardForm.prize_description.trim() || `${selectedPromoForAwards.name} Winner`,
@@ -795,6 +797,7 @@ export default function PromotionsPage() {
       setToast({ type: 'success', text: 'Promotion Award Recorded!' });
       setShowNewAwardForm(false);
       setNewAwardForm({
+        member_id: null,
         player_name: '',
         prize_value: selectedPromoForAwards.prize_value ? String(selectedPromoForAwards.prize_value) : '',
         prize_description: `${selectedPromoForAwards.name} Winner`,

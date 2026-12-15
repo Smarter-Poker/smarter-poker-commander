@@ -9,7 +9,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
     Trophy, ChevronRight, Settings, Clock, Loader2, Timer, Plus, Bookmark, X, Play, Layers,
-    Package, ArrowLeftRight, RotateCcw, Printer, Calculator, Upload, Globe, BarChart3, ShieldCheck, Ticket,
+    Package, ArrowLeftRight, RotateCcw, Printer, Calculator, Upload, Globe, BarChart3, ShieldCheck, Ticket, Coins,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -54,6 +54,10 @@ import dynamic from 'next/dynamic';
 const TournamentToolsPanel = dynamic(() => import('../../src/components/commander/settings/TournamentToolsPanel'), { ssr: false });
 const Wave4FestivalComplianceModals = dynamic(
     () => import('../../src/components/commander/tournaments/Wave4FestivalComplianceModals'),
+    { ssr: false }
+);
+const Wave5GovernanceModals = dynamic(
+    () => import('../../src/components/commander/tournaments/Wave5GovernanceModals'),
     { ssr: false }
 );
 
@@ -251,6 +255,8 @@ export default function TournamentSettingsPage() {
     const [jurisdictionOpen, setJurisdictionOpen] = useState(false);
     const [activeJurisdictionPreset, setActiveJurisdictionPreset] = useState('');
     const [voucherOpen, setVoucherOpen] = useState(false);
+    const [chipVaultOpen, setChipVaultOpen] = useState(false);
+    const [masterTourOpen, setMasterTourOpen] = useState(false);
 
     const proFormaResult = useMemo(
         () => computeFinancialProForma(proFormaInput),
@@ -1146,6 +1152,24 @@ export default function TournamentSettingsPage() {
                             >
                                 <Ticket className="w-3.5 h-3.5" /> Cross-Venue Satellite Voucher
                             </SatinButton>
+                            <SatinButton
+                                variant="secondary"
+                                type="button"
+                                onClick={() => setChipVaultOpen(true)}
+                                data-testid="open-chip-vault-audit-btn"
+                                className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                            >
+                                <Coins className="w-3.5 h-3.5" /> Chip Vault Audit
+                            </SatinButton>
+                            <SatinButton
+                                variant="secondary"
+                                type="button"
+                                onClick={() => setMasterTourOpen(true)}
+                                data-testid="open-master-tour-governance-btn"
+                                className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                            >
+                                <ShieldCheck className="w-3.5 h-3.5" /> Master Tour Governance
+                            </SatinButton>
                         </div>
 
                         <div className="space-y-2">
@@ -1675,21 +1699,55 @@ export default function TournamentSettingsPage() {
                         jurisdictionOpen={jurisdictionOpen}
                         onCloseJurisdiction={() => setJurisdictionOpen(false)}
                         selectedPresetId={activeJurisdictionPreset || 'nevada_ngc'}
-                        onApplyJurisdictionPreset={(preset) => {
-                            setActiveJurisdictionPreset(preset.id);
-                            setJurisdictionOpen(false);
-                            setToast({
-                                type: 'success',
-                                text: `Applied ${preset.name} (${preset.jurisdiction}) Compliance Preset.`,
-                            });
+                        onApplyJurisdictionPreset={async (preset) => {
+                            try {
+                                const res = await commanderFetch('/api/commander/tournaments/templates', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({
+                                        action: 'apply_jurisdiction_preset',
+                                        preset_id: preset.id,
+                                        jurisdiction_id: preset.id,
+                                        ...(venue?.id ? { venue_id: venue.id } : {}),
+                                    }),
+                                });
+                                const json = await readJson(res);
+                                if (apiFailed(res, json)) {
+                                    setToast({
+                                        type: 'error',
+                                        text: json?.error?.message || json?.error || 'Could Not Apply Jurisdiction Compliance Preset.',
+                                    });
+                                    return;
+                                }
+                                setActiveJurisdictionPreset(preset.id);
+                                setJurisdictionOpen(false);
+                                setToast({
+                                    type: 'success',
+                                    text: `Applied ${preset.name} (${preset.jurisdiction}) Compliance Preset.`,
+                                });
+                            } catch {
+                                setToast({
+                                    type: 'error',
+                                    text: 'Could Not Apply Jurisdiction Compliance Preset.',
+                                });
+                            }
                         }}
                         voucherOpen={voucherOpen}
                         onCloseVoucher={() => setVoucherOpen(false)}
                         venueId={venue?.id}
                         venueName={venue?.name || 'Club Commander'}
                         parentEvents={parentEvents}
-                        voucherGenerator={generateCrossVenueSatelliteVoucher}
-                        voucherAction="issue_cross_venue_voucher"
+                        onToast={setToast}
+                    />
+
+                    <Wave5GovernanceModals
+                        mode="settings-dialogs"
+                        chipVaultOpen={chipVaultOpen}
+                        onCloseChipVault={() => setChipVaultOpen(false)}
+                        masterTourOpen={masterTourOpen}
+                        onCloseMasterTour={() => setMasterTourOpen(false)}
+                        venueId={venue?.id}
+                        templates={venueTemplates}
                         onToast={setToast}
                     />
 

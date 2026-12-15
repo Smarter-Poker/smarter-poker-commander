@@ -283,7 +283,7 @@ function partitionStage2SmsTargets(people, { config, now, timeZone }) {
   return { onShiftManagers, offShiftManagers, onShiftOwners, offShiftOwners, quietIds };
 }
 
-async function loadPeople(sb, venueId, subs, { loadEscalationRoster = false, loadSmsQuota = false } = {}) {
+export async function loadPeople(sb, venueId, subs, { loadEscalationRoster = false, loadSmsQuota = false } = {}) {
   // Filter to valid UUIDs so a malformed staff_id in JSON can never throw 22P02
   // and abort alerts for the entire venue.
   const subIds = [...new Set(subs.map((s) => String(s.staff_id)).filter((id) => UUID_RE.test(id)))];
@@ -454,7 +454,7 @@ async function deliverStage2SmsFallback(sb, call, candidates, {
   return outcome;
 }
 
-async function deliverPushBatch(targets, payload, { send, env, expired }) {
+export async function deliverPushBatch(targets, payload, { send, env, expired }) {
   if (!targets.length) return { sent: 0, failed: 0, sentStaffIds: new Set() };
   const results = await Promise.allSettled(
     targets.map((t) => send({ endpoint: t.endpoint, keys: t.keys || {} }, payload, { env, ttl: ALERT_TTL_SECONDS, urgency: 'high' })),

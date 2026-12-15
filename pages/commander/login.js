@@ -474,6 +474,17 @@ export default function CommanderLogin() {
       }
 
       if (!isHubOrigin()) {
+        // Inside an installed standalone/fullscreen Home Screen PWA on commander.smarter.poker,
+        // never jump cross-origin to smarter.poker (iPadOS opens an out-of-scope URL top bar).
+        const inStandalonePwa =
+          window.navigator?.standalone === true
+          || window.matchMedia?.('(display-mode: standalone)')?.matches
+          || window.matchMedia?.('(display-mode: fullscreen)')?.matches;
+        if (inStandalonePwa) {
+          setError('Please Sign In With Your Email And Password Below.');
+          setSsoLoading(false);
+          return;
+        }
         window.location.href = `${HUB_ORIGIN}/commander/login?bridge=1${dashboardBridgeQuery(sessionStorage)}`;
         return;
       }

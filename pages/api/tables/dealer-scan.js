@@ -86,7 +86,7 @@ export default async function handler(req, res) {
               rawInput: qr_code,
           });
           if (!resolvedStaff.ok) {
-              if (resolvedStaff.status === 400 || resolvedStaff.status === 403 || resolvedStaff.status === 503 || (resolvedStaff.status === 409 && resolvedStaff.code === 'CARD_REPLACED')) {
+              if (resolvedStaff.status === 400 || resolvedStaff.status === 403 || resolvedStaff.status === 503 || (resolvedStaff.status === 409 && (resolvedStaff.code === 'CARD_REPLACED' || resolvedStaff.code === 'AMBIGUOUS_CARD'))) {
                   return res.status(resolvedStaff.status).json({
                       success: false,
                       ...(resolvedStaff.code ? { code: resolvedStaff.code } : {}),
@@ -236,6 +236,32 @@ export default async function handler(req, res) {
               }
 
               const outgoingRows = Array.isArray(activeOnTable) ? activeOnTable : [];
+              // Guard against accidental same-dealer double-scan within 60 seconds
+              if (outgoingRows.length === 1) {
+                  const onlyActive = outgoingRows[0];
+                  const activeStartMs = onlyActive?.started_at ? Date.parse(onlyActive.started_at) : NaN;
+                  if (
+                      onlyActive?.dealer_id &&
+                      String(onlyActive.dealer_id) === String(resolvedDealerId) &&
+                      Number.isFinite(activeStartMs) &&
+                      (nowMs - activeStartMs) < 60_000
+                  ) {
+                      return res.status(200).json({
+                          success: true,
+                          data: {
+                              dealer_name: staff.display_name,
+                              dealer_role: staff.role,
+                              table_number: resolvedTableNumber,
+                              game_type: game?.game_type || tableRow?.game_type || null,
+                              stakes: game?.stakes || tableRow?.stakes || null,
+                              rotation_id: onlyActive.id,
+                              started_at: onlyActive.started_at,
+                              already_active: true,
+                              outgoing_down_minutes: null,
+                          },
+                      });
+                  }
+              }
               if (outgoingRows.length > 0) {
                   const primaryOutgoing = outgoingRows[0];
                   outgoingDealerName = primaryOutgoing.dealer_name || null;

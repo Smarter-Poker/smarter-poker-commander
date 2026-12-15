@@ -136,18 +136,32 @@ export function parseScannedTabletPairingInput(rawInput, expectedVenueId = null)
 
   if (parsedUrl) {
     const pairParam = (parsedUrl.searchParams.get('pair') || '').trim();
-    const venueParam = (parsedUrl.searchParams.get('venue') || parsedUrl.searchParams.get('venue_id') || '').trim() || null;
-    const venueMismatch = checkVenue(venueParam);
-    if (venueMismatch) return { ok: false, kind: 'venue_mismatch', error: venueMismatch };
+    let venueParam = (parsedUrl.searchParams.get('venue') || parsedUrl.searchParams.get('venue_id') || '').trim() || null;
 
-    const pathMatch = parsedUrl.pathname.match(/\/commander\/tablet\/(\d+)(?:\/|$)/i);
+    const pathMatch = parsedUrl.pathname.match(/\/commander\/(?:tablet|dealer)\/(\d+)(?:\/|$)/i);
     let tableNum = pathMatch ? Number(pathMatch[1]) : NaN;
 
-    if ((!Number.isInteger(tableNum) || tableNum < 1) && pairParam.startsWith('pair1.')) {
+    if ((!Number.isInteger(tableNum) || tableNum < 1) && /\/commander\/table-tablets(?:\/|$)/i.test(parsedUrl.pathname)) {
+      const qTable = parsedUrl.searchParams.get('table') || parsedUrl.searchParams.get('table_number') || '';
+      if (/^\d+$/.test(qTable.trim())) tableNum = Number(qTable.trim());
+    }
+
+    if (pairParam.startsWith('pair1.')) {
       const parts = pairParam.split('.');
       const payload = parts.length === 3 ? decodeBase64UrlJson(parts[1]) : null;
-      tableNum = Number(payload?.table_number ?? payload?.t);
+      if (!venueParam && payload) {
+        const tokenVenue = payload.venue_id ?? payload.vn ?? null;
+        if (tokenVenue !== null && tokenVenue !== undefined && String(tokenVenue).trim() !== '') {
+          venueParam = String(tokenVenue).trim();
+        }
+      }
+      if (!Number.isInteger(tableNum) || tableNum < 1) {
+        tableNum = Number(payload?.table_number ?? payload?.t);
+      }
     }
+
+    const venueMismatch = checkVenue(venueParam);
+    if (venueMismatch) return { ok: false, kind: 'venue_mismatch', error: venueMismatch };
 
     if (Number.isInteger(tableNum) && tableNum >= 1 && tableNum <= 9999) {
       if (pairParam) {

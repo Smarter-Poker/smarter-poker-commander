@@ -696,17 +696,6 @@ export default function ScanMemberModal({
                                         >
                                             Flip Camera
                                         </button>
-                                        {torchSupported && (
-                                            <button
-                                                type="button"
-                                                onClick={handleToggleTorch}
-                                                className={`w-full py-2.5 rounded-lg text-sm font-medium ${
-                                                    torchOn ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#F2F7FF]'
-                                                }`}
-                                            >
-                                                {torchOn ? 'Light On' : 'Light'}
-                                            </button>
-                                        )}
                                         <button type="button" onClick={stopScanning} className="w-full py-2.5 bg-[#132A42] text-[#BDD0E2] rounded-lg text-sm font-medium">Stop Camera</button>
                                     </div>
                                 </div>

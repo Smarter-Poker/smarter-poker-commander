@@ -50,6 +50,10 @@ import {
 } from '../../../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
+const TdLeagueContextStrip = dynamic(
+  () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
+  { ssr: false }
+);
 const Wave4TdOperationsPanels = dynamic(
   () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
   { ssr: false }
@@ -326,7 +330,12 @@ export default function TDPlayers() {
         if (!bountyTok) return;
         event.preventDefault();
         const winnerEntry = selectedPlayer || koLastWinnerEntry;
-        const winnerName = winnerEntry?.player_name || 'Bounty Winner';
+        if (!winnerEntry?.entry_id) {
+          playScanTone('error');
+          setQrBanner({ tone: 'error', text: 'Select Or Scan The Winning Player First Before Revealing A Mystery Bounty Envelope' });
+          return;
+        }
+        const winnerName = winnerEntry.player_name || 'Bounty Winner';
         try {
           const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournamentId)}/mystery-bounty`, {
             method: 'POST',
@@ -417,7 +426,10 @@ export default function TDPlayers() {
             });
             return;
           }
-          if (String(koEliminatedEntry.entry_id) === String(matchedEntry.entry_id)) {
+          if (
+            String(koEliminatedEntry.entry_id) === String(matchedEntry.entry_id)
+            || ['eliminated', 'cancelled', 'voided'].includes(String(matchedEntry.status || '').toLowerCase())
+          ) {
             playScanTone('error');
             setQrBanner({ tone: 'error', text: 'Scan A Different Active Player As The Knockout Winner' });
             return;
@@ -1304,6 +1316,17 @@ export default function TDPlayers() {
           </div>
         )}
 
+        {floor?.tournament && (
+          <div className="px-4 pt-3">
+            <TdLeagueContextStrip
+              tournament={floor.tournament}
+              mode="players"
+              fieldSize={floor?.stats?.total_entries ?? allPlayers.length}
+              playersRemaining={liveSeatedCount}
+            />
+          </div>
+        )}
+
         {/* Milestone Satellite Auto-Claim Banner */}
         {milestoneQualifiers.length > 0 && (
           <div className="px-4 pt-3">
@@ -2094,7 +2117,6 @@ export default function TDPlayers() {
           serverOffer={bustBridgeState?.serverOffer}
           lateRegOpen={Boolean(floor?.stats?.late_reg_open)}
           venueId={floor?.tournament?.venue_id}
-          offerBuilder={buildBustToCashConversionOffer}
           onQuickReentry={performQuickReentry}
           onToast={setToast}
         />

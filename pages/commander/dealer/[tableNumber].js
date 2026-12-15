@@ -49,7 +49,11 @@ import {
   getPreferredTabletCameraFacing,
   setPreferredTabletCameraFacing,
 } from '../../../src/lib/commander/scanFeedback';
-import { acquireTabletCameraStream, formatCameraError } from '../../../src/lib/commander/cameraErrors';
+import {
+  acquireTabletCameraStream,
+  computeAdaptiveScanDelayMs,
+  formatCameraError,
+} from '../../../src/lib/commander/cameraErrors';
 import { supabase } from '../../../src/lib/supabase';
 import {
   extractLocalDeviceId,
@@ -106,6 +110,13 @@ import {
   formatTournamentCurrency,
   computeColorUpRaceOff,
 } from '../../../src/lib/commander/tournamentAnalytics';
+import {
+  buildFloorDispatchTicket,
+  evaluatePlayerPenaltyState,
+  computeMixedGameRotationState,
+  reconcileBreakChipCounts,
+  evaluateTagTeamRosterState,
+} from '../../../src/lib/commander/tournamentOperationsWave5';
 
 const GlobalFloorCallOverlay = dynamic(
   () => import('../../../src/components/commander/shared/GlobalFloorCallOverlay'),
@@ -194,6 +205,162 @@ function extractGlobalTimeBankBonus(settings) {
     return Number.isFinite(total) ? Math.max(0, Math.round(total)) : 0;
   }
   return 0;
+}
+
+function normalizeDealerWave5Penalties(raw) {
+  if (Array.isArray(raw)) return raw.filter((item) => item && typeof item === 'object');
+  if (raw && typeof raw === 'object') {
+    if (Array.isArray(raw.active_penalties)) return raw.active_penalties.filter((item) => item && typeof item === 'object');
+    if (Array.isArray(raw.penalties)) return raw.penalties.filter((item) => item && typeof item === 'object');
+    return Object.values(raw).filter((item) => item && typeof item === 'object');
+  }
+  return [];
+}
+
+function isDealerPenaltyActiveRecord(pen) {
+  if (!pen || typeof pen !== 'object') return false;
+  if (pen.active === false || pen.is_active === false) return false;
+  const st = String(pen.status || '').trim().toLowerCase();
+  if (['cleared', 'expired', 'resolved', 'completed', 'cancelled', 'canceled'].includes(st)) return false;
+  return true;
+}
+
+function matchDealerPenaltyToSeat(seatNum, player, penalties, tableNum) {
+  const targetSeat = Number(seatNum);
+  const playerIds = [player?.player_id, player?.entry_id, player?.id]
+    .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
+    .map((v) => String(v).trim());
+  const playerName = String(player?.player_name || player?.name || '').trim().toLowerCase();
+
+  for (const pen of penalties) {
+    if (!isDealerPenaltyActiveRecord(pen)) continue;
+    const penTable = Number(pen.table_number);
+    if (Number.isInteger(penTable) && penTable > 0 && Number.isInteger(tableNum) && tableNum > 0 && penTable !== tableNum) {
+      continue;
+    }
+    const penSeat = Number(pen.seat_number);
+    if (Number.isInteger(penSeat) && penSeat > 0 && Number.isInteger(targetSeat) && targetSeat > 0 && penSeat === targetSeat) {
+      return pen;
+    }
+    const penIds = [pen.player_id, pen.entry_id]
+      .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
+      .map((v) => String(v).trim());
+    if (penIds.length > 0 && playerIds.some((idVal) => penIds.includes(idVal))) {
+      return pen;
+    }
+    const penName = String(pen.player_name || pen.name || '').trim().toLowerCase();
+    if (penName && playerName && penName === playerName) {
+      return pen;
+    }
+  }
+  return null;
+}
+
+function resolveDealerTagTeamRoster(wave5Telemetry, settings, tableNum) {
+  const tNum = Number(tableNum) || 0;
+  const teamKey = `table-${tNum || 1}`;
+  const sources = [
+    wave5Telemetry?.tag_team_rosters,
+    settings?.wave5_tag_team?.rosters,
+    settings?.wave5_tag_team,
+    settings?.tag_team?.rosters,
+    settings?.tag_team,
+    settings?.wave5?.tag_team,
+  ];
+  for (const src of sources) {
+    if (!src) continue;
+    if (Array.isArray(src)) {
+      const match = src.find(
+        (r) => r && typeof r === 'object' && (
+          String(r.team_id || '') === teamKey
+          || (tNum > 0 && Number(r.table_number) === tNum)
+        )
+      ) || src.find((r) => r && typeof r === 'object' && Array.isArray(r.members) && r.members.length >= 2);
+      if (match) return match;
+    } else if (typeof src === 'object') {
+      if (src[teamKey] && typeof src[teamKey] === 'object') return src[teamKey];
+      if (tNum > 0 && src[String(tNum)] && typeof src[String(tNum)] === 'object') return src[String(tNum)];
+      if (Array.isArray(src.teams)) {
+        const match = src.teams.find(
+          (r) => r && typeof r === 'object' && (
+            String(r.team_id || '') === teamKey
+            || (tNum > 0 && Number(r.table_number) === tNum)
+          )
+        ) || src.teams[0];
+        if (match) return match;
+      }
+      if (Array.isArray(src.members) || src.active_member_id || Array.isArray(src.swap_history)) {
+        return src;
+      }
+    }
+  }
+  return null;
+}
+
+async function readCompactDealerBagPhotoProof(file, tableNum) {
+  const cleanName = String(file?.name || 'bag.jpg').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 36);
+  const sizeBytes = Number(file?.size) || 0;
+  const modMs = Number(file?.lastModified) || 0;
+  const fallbackFingerprint = async () => {
+    try {
+      if (typeof file?.arrayBuffer === 'function' && typeof crypto !== 'undefined' && crypto.subtle?.digest) {
+        const buf = await file.arrayBuffer();
+        const hashBuf = await crypto.subtle.digest('SHA-256', buf);
+        const hex = Array.from(new Uint8Array(hashBuf)).slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('');
+        return `BAGPROOF-T${tableNum || '0'}-${hex}-${sizeBytes}B-${cleanName}`;
+      }
+    } catch { /* fall through to metadata fingerprint */ }
+    return `BAGPROOF-T${tableNum || '0'}-${sizeBytes}B-${modMs}-${cleanName}`;
+  };
+
+  if (typeof FileReader === 'undefined') {
+    return fallbackFingerprint();
+  }
+
+  const rawDataUrl = await new Promise((resolve) => {
+    try {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(file);
+    } catch {
+      resolve('');
+    }
+  });
+
+  if (rawDataUrl && rawDataUrl.startsWith('data:image/') && typeof document !== 'undefined' && typeof Image !== 'undefined') {
+    const thumb = await new Promise((resolve) => {
+      try {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const maxDim = 320;
+            const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round((img.width || maxDim) * scale));
+            canvas.height = Math.max(1, Math.round((img.height || maxDim) * scale));
+            const ctx = canvas.getContext('2d');
+            if (!ctx) { resolve(''); return; }
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            const compact = canvas.toDataURL('image/jpeg', 0.65);
+            resolve(compact && compact.length <= 48000 ? compact : '');
+          } catch {
+            resolve('');
+          }
+        };
+        img.onerror = () => resolve('');
+        img.src = rawDataUrl;
+      } catch {
+        resolve('');
+      }
+    });
+    if (thumb) return thumb;
+  }
+
+  if (rawDataUrl && rawDataUrl.length <= 48000) {
+    return rawDataUrl;
+  }
+  return fallbackFingerprint();
 }
 
 export default function DealerTablet() {
@@ -355,6 +522,13 @@ export default function DealerTablet() {
   const [bagProofPlayerPin, setBagProofPlayerPin] = useState('');
   const [bagProofSubmitting, setBagProofSubmitting] = useState(false);
 
+  // Wave 5 Table Action Bar state
+  const [wave5DrawerOpen, setWave5DrawerOpen] = useState(false);
+  const [wave5ActionBusy, setWave5ActionBusy] = useState('');
+  const [wave5MixedHandNum, setWave5MixedHandNum] = useState(1);
+  const [wave5TagTeamIdx, setWave5TagTeamIdx] = useState(0);
+  const [wave5TagTeamSwaps, setWave5TagTeamSwaps] = useState([]);
+
   // Staff session token for write operations (x-staff-session header)
   // Preserve ONLY non-PII venue_id across revocation wipes so on-device PIN recovery works without ?venue=.
   const [venueId] = useState(() => getVenueId());
@@ -406,7 +580,8 @@ export default function DealerTablet() {
 
   const dealerFreerollCutoffAlert = useMemo(() => {
     if (!Array.isArray(dealerFreerolls) || dealerFreerolls.length === 0) return null;
-    const nowMsVal = Number.isFinite(timerNowMs) && timerNowMs > 0 ? timerNowMs : Date.now();
+    if (!Number.isFinite(timerNowMs) || timerNowMs <= 0) return null;
+    const nowMsVal = timerNowMs;
     let best = null;
     for (const fr of dealerFreerolls) {
       const alert = computeCutoffCountdownAlert({ freeroll: fr, nowMs: nowMsVal, lang: tabletLang });
@@ -566,6 +741,7 @@ export default function DealerTablet() {
               on_break: tData?.alerts?.on_break === true,
               hand_for_hand: tData?.alerts?.hand_for_hand === true,
               clock: tData?.clock || null,
+              wave5_telemetry: tData?.wave5_telemetry || tData?.tournament?.wave5_telemetry || tData?.clock?.wave5_telemetry || null,
               tables: asArray(tData?.tables),
               alternates: asArray(tData?.alternates),
               breaking_order: asArray(tData?.breaking_order || tData?.alerts?.breaking_order || tData?.clock?.breaking_order),
@@ -1347,7 +1523,7 @@ export default function DealerTablet() {
   ]);
 
   // Store last sync timestamp for drift-free countdown
-  const lastSyncRef = useRef(Date.now());
+  const lastSyncRef = useRef(0);
   const serverSnapshotRef = useRef({});
   const playerSnapshotKey = seatedPlayers
     .map((p) => `${p.session_id || p.seat_number}:${p.seat_number}:${p.time_remaining ?? ''}:${p.session_status || p.status || ''}`)
@@ -1541,9 +1717,13 @@ export default function DealerTablet() {
   };
 
   const dealerCameraSessionRef = useRef(0);
+  const dealerCameraStartMsRef = useRef(0);
   const dealerMountedRef = useRef(true);
   useEffect(() => {
     dealerMountedRef.current = true;
+    import('../../../src/lib/commander/registerQrFallback')
+      .then((m) => m.prewarmQrDecoderOnIdle?.())
+      .catch(() => {});
     return () => {
       dealerMountedRef.current = false;
       dealerCameraSessionRef.current += 1;
@@ -1567,6 +1747,16 @@ export default function DealerTablet() {
         return;
       }
       streamRef.current = stream;
+      dealerCameraStartMsRef.current = Date.now();
+      const videoTrack = stream.getVideoTracks?.()[0];
+      if (videoTrack) {
+        videoTrack.onended = () => {
+          if (mountedRef.current && dealerMountedRef.current && scannerOpenRef.current && streamRef.current === stream) {
+            stopCamera();
+            setScanError('Camera Stream Interrupted. Tap Open Camera To Resume Or Enter Code Manually Below.');
+          }
+        };
+      }
       const [{ ensureQrFallbackInstalled }, { decodeQrFromSource }] = await Promise.all([
         import('../../../src/lib/commander/registerQrFallback'),
         import('../../../src/lib/commander/qrDecode'),
@@ -1598,8 +1788,15 @@ export default function DealerTablet() {
 
   const detectQR = () => {
     if (!videoRef.current || !streamRef.current) return;
+    const delay = computeAdaptiveScanDelayMs(Date.now() - dealerCameraStartMsRef.current, {
+      hidden: typeof document !== 'undefined' && document.hidden,
+    });
+    if (delay === null) {
+      animFrameRef.current = setTimeout(detectQR, 600);
+      return;
+    }
     if (videoRef.current.readyState < 2 || typeof detectorRef.current !== 'function') {
-      animFrameRef.current = setTimeout(detectQR, 140);
+      animFrameRef.current = setTimeout(detectQR, delay);
       return;
     }
     const activeSession = dealerCameraSessionRef.current;
@@ -1616,11 +1813,11 @@ export default function DealerTablet() {
         }
       }
       if (streamRef.current && dealerCameraSessionRef.current === activeSession) {
-        animFrameRef.current = setTimeout(detectQR, 140);
+        animFrameRef.current = setTimeout(detectQR, delay);
       }
     }).catch(() => {
       if (streamRef.current && dealerCameraSessionRef.current === activeSession) {
-        animFrameRef.current = setTimeout(detectQR, 180);
+        animFrameRef.current = setTimeout(detectQR, Math.max(delay, 220));
       }
     });
   };
@@ -1798,12 +1995,23 @@ export default function DealerTablet() {
       if (handleBadgeScan(event?.detail)) event.preventDefault();
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareEvent);
-    const detachWedge = attachWindowHardwareWedge({ onScan: handleBadgeScan });
+    let detachWedge = null;
+    if (!window.__commanderPowerHostActive && !scannerOpen) {
+      detachWedge = attachWindowHardwareWedge({ onScan: handleBadgeScan });
+    }
+    const onPowerHostReady = () => {
+      if (detachWedge) {
+        detachWedge();
+        detachWedge = null;
+      }
+    };
+    window.addEventListener('commander-power-host-ready', onPowerHostReady);
     return () => {
       window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareEvent);
-      detachWedge();
+      window.removeEventListener('commander-power-host-ready', onPowerHostReady);
+      if (detachWedge) detachWedge();
     };
-  }, [isPreview, router.isReady, tableNumber, handleBackgroundDealerBadge]);
+  }, [isPreview, router.isReady, tableNumber, scannerOpen, handleBackgroundDealerBadge]);
 
   // Dealer scan-in handler
   const dealerScanIn = async (qrCode) => {
@@ -3248,6 +3456,271 @@ export default function DealerTablet() {
     }
   }, [tournamentMode?.tournament_id, tableNumber, isPreview, breakReadinessBusy, breakReadiness, createDealerFetch]);
 
+  const dealerWave5Telemetry = tournamentMode?.wave5_telemetry
+    || tournamentMode?.clock?.wave5_telemetry
+    || tournamentMode?.settings?.wave5_telemetry
+    || {};
+
+  const dealerWave5MixedCfg = dealerWave5Telemetry.mixed_game_rotation
+    || tournamentMode?.settings?.wave5_mixed_game
+    || tournamentMode?.settings?.mixed_game
+    || tournamentMode?.settings?.wave5?.mixed_game
+    || {};
+
+  const dealerWave5TagRoster = useMemo(
+    () => resolveDealerTagTeamRoster(dealerWave5Telemetry, tournamentMode?.settings, tableNumber),
+    [dealerWave5Telemetry, tournamentMode?.settings, tableNumber]
+  );
+
+  const dealerActiveWave5Penalties = useMemo(() => {
+    const telPens = normalizeDealerWave5Penalties(dealerWave5Telemetry.active_penalties);
+    const setPens = normalizeDealerWave5Penalties(tournamentMode?.settings?.wave5_penalties);
+    return telPens.length > 0 ? telPens : setPens;
+  }, [dealerWave5Telemetry.active_penalties, tournamentMode?.settings?.wave5_penalties]);
+
+  useEffect(() => {
+    const mgHand = Number(
+      dealerWave5Telemetry.mixed_game_rotation?.current_hand_number
+      ?? tournamentMode?.settings?.wave5_mixed_game?.current_hand_number
+      ?? tournamentMode?.settings?.mixed_game?.current_hand_number
+      ?? tournamentMode?.settings?.wave5?.mixed_game?.current_hand_number
+    );
+    if (Number.isFinite(mgHand) && mgHand >= 1) {
+      setWave5MixedHandNum(mgHand);
+    }
+    if (dealerWave5TagRoster) {
+      const rosterMembers = asArray(dealerWave5TagRoster.members);
+      if (dealerWave5TagRoster.active_member_id && rosterMembers.length > 0) {
+        const idx = rosterMembers.findIndex((m) => String(m?.id) === String(dealerWave5TagRoster.active_member_id));
+        if (idx >= 0) setWave5TagTeamIdx(idx);
+      }
+      if (Array.isArray(dealerWave5TagRoster.swap_history)) {
+        setWave5TagTeamSwaps(dealerWave5TagRoster.swap_history);
+      }
+    }
+  }, [
+    dealerWave5Telemetry.mixed_game_rotation?.current_hand_number,
+    tournamentMode?.settings?.wave5_mixed_game?.current_hand_number,
+    tournamentMode?.settings?.mixed_game?.current_hand_number,
+    tournamentMode?.settings?.wave5?.mixed_game?.current_hand_number,
+    dealerWave5TagRoster,
+  ]);
+
+  const dealerWave5MixedState = computeMixedGameRotationState({
+    rotationKey: dealerWave5MixedCfg.rotation_key || dealerWave5MixedCfg.rotationKey || tournamentMode?.settings?.game_variant || 'horse',
+    customGames: Array.isArray(dealerWave5MixedCfg.custom_games || dealerWave5MixedCfg.games)
+      ? (dealerWave5MixedCfg.custom_games || dealerWave5MixedCfg.games)
+      : null,
+    mode: dealerWave5MixedCfg.mode || 'hands',
+    handsPerGame: Number(dealerWave5MixedCfg.hands_per_game ?? dealerWave5MixedCfg.handsPerGame ?? 8) || 8,
+    minutesPerGame: Number(dealerWave5MixedCfg.minutes_per_game ?? dealerWave5MixedCfg.minutesPerGame ?? 30) || 30,
+    currentHandNumber: wave5MixedHandNum,
+    elapsedMinutes: Number(dealerWave5MixedCfg.elapsed_minutes ?? dealerWave5MixedCfg.elapsedMinutes ?? 0) || 0,
+    dealerSelectedGame: dealerWave5MixedCfg.dealer_selected_game || dealerWave5MixedCfg.dealerSelectedGame || '',
+  });
+
+  const dealerWave5TagMembers = (() => {
+    const rosterMembers = asArray(dealerWave5TagRoster?.members);
+    if (rosterMembers.length >= 2) return rosterMembers;
+    const cfgMembers = asArray(
+      tournamentMode?.settings?.wave5_tag_team?.members
+      || tournamentMode?.settings?.tag_team?.members
+      || tournamentMode?.settings?.wave5?.tag_team?.members
+    );
+    if (cfgMembers.length >= 2) return cfgMembers;
+    return [
+      { id: 'partner-a', name: 'Partner A' },
+      { id: 'partner-b', name: 'Partner B' },
+    ];
+  })();
+  const dealerWave5TagState = evaluateTagTeamRosterState({
+    teamId: dealerWave5TagRoster?.team_id || `table-${tableNumber || 1}`,
+    members: dealerWave5TagMembers,
+    activeMemberId: dealerWave5TagMembers[wave5TagTeamIdx % dealerWave5TagMembers.length]?.id,
+    swapHistory: wave5TagTeamSwaps,
+    mandatoryMinSwaps: 1,
+  });
+
+  const handleDealerWave5FloorDispatch = useCallback(async (category, label) => {
+    const tid = tournamentMode?.tournament_id;
+    const parsedTableNum = parseInt(tableNumber, 10);
+    if (isPreview || !tid || !Number.isInteger(parsedTableNum) || parsedTableNum <= 0 || wave5ActionBusy) return;
+    const ticket = buildFloorDispatchTicket({
+      tableNumber: parsedTableNum,
+      category,
+      requestedBy: currentDealer?.name || `Table ${parsedTableNum} Dealer`,
+    });
+    setWave5ActionBusy(category);
+    try {
+      const scopedFetch = createDealerFetch();
+      const res = await scopedFetch(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'floor_dispatch_ticket',
+          table_number: parsedTableNum,
+          category: ticket.category,
+          ticket,
+        }),
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success !== false) {
+        const respData = json ? apiData(json) : {};
+        const serverTicketId = respData?.ticket?.id || json?.ticket?.id || respData?.id || ticket.id;
+        broadcastChange('tournaments');
+        setToast({ type: 'success', text: `${label} Dispatched For Table ${parsedTableNum} (${serverTicketId})` });
+      } else {
+        setToast({ type: 'error', text: apiMessage(json, `${label} Dispatch Failed.`) });
+      }
+    } catch {
+      setToast({ type: 'error', text: `Network Error Dispatching ${label}.` });
+    } finally {
+      setWave5ActionBusy('');
+    }
+  }, [tournamentMode?.tournament_id, tableNumber, isPreview, wave5ActionBusy, currentDealer?.name, createDealerFetch]);
+
+  const handleDealerWave5AdvanceMixedGame = useCallback(async () => {
+    const tid = tournamentMode?.tournament_id;
+    const parsedTableNum = parseInt(tableNumber, 10);
+    if (isPreview || !tid || !Number.isInteger(parsedTableNum) || parsedTableNum <= 0 || wave5ActionBusy) return;
+    const step = Number(dealerWave5MixedState.units_per_game || 8);
+    const nextHand = wave5MixedHandNum + step;
+    setWave5ActionBusy('advance_mixed_game');
+    try {
+      const scopedFetch = createDealerFetch();
+      const res = await scopedFetch(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'advance_mixed_game',
+          table_number: parsedTableNum,
+          current_hand_number: nextHand,
+          next_game: dealerWave5MixedState.next_game,
+        }),
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success !== false) {
+        const respData = json ? apiData(json) : {};
+        const serverHand = Number(
+          respData?.mixed_game_rotation?.current_hand_number
+          ?? respData?.wave5_telemetry?.mixed_game_rotation?.current_hand_number
+          ?? nextHand
+        );
+        setWave5MixedHandNum(Number.isFinite(serverHand) && serverHand >= 1 ? serverHand : nextHand);
+        broadcastChange('tournaments');
+        setToast({ type: 'success', text: `Mixed Game Advanced To ${dealerWave5MixedState.next_game}` });
+      } else {
+        setToast({ type: 'error', text: apiMessage(json, 'Advance Mixed Game Failed.') });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Advancing Mixed Game.' });
+    } finally {
+      setWave5ActionBusy('');
+    }
+  }, [tournamentMode?.tournament_id, tableNumber, isPreview, wave5ActionBusy, dealerWave5MixedState.units_per_game, dealerWave5MixedState.next_game, wave5MixedHandNum, createDealerFetch]);
+
+  const handleDealerWave5SubmitBreakChips = useCallback(async () => {
+    const tid = tournamentMode?.tournament_id;
+    const parsedTableNum = parseInt(tableNumber, 10);
+    if (isPreview || !tid || !Number.isInteger(parsedTableNum) || parsedTableNum <= 0 || wave5ActionBusy) return;
+    const submissions = seatedPlayers
+      .filter((p) => p && p.status !== 'eliminated')
+      .map((p) => ({
+        player_id: p.player_id || p.entry_id || p.id || null,
+        player_name: String(p.player_name || `Seat ${p.seat_number || 0}`).trim(),
+        table_number: parsedTableNum,
+        seat_number: Math.max(0, Number(p.seat_number) || 0),
+        chip_count: Math.max(0, Math.round(Number(p.current_chips ?? p.chips ?? 0) || 0)),
+        dealer_verified: true,
+      }));
+    const reconciled = reconcileBreakChipCounts(submissions, {
+      totalChipsInPlay: Number(tournamentMode?.total_chips_in_play || 0),
+    });
+    setWave5ActionBusy('submit_break_chips');
+    try {
+      const scopedFetch = createDealerFetch();
+      const res = await scopedFetch(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'submit_break_chips',
+          table_number: parsedTableNum,
+          dealer_verified: true,
+          submissions,
+          summary: reconciled,
+        }),
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success !== false) {
+        broadcastChange('tournaments');
+        setToast({ type: 'success', text: `Dealer-Verified Break Chips Submitted (${reconciled.verified_count} Seats)` });
+      } else {
+        setToast({ type: 'error', text: apiMessage(json, 'Break Chip Count Submit Failed.') });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Submitting Break Chip Counts.' });
+    } finally {
+      setWave5ActionBusy('');
+    }
+  }, [tournamentMode?.tournament_id, tournamentMode?.total_chips_in_play, tableNumber, isPreview, wave5ActionBusy, seatedPlayers, createDealerFetch]);
+
+  const handleDealerWave5TagTeamSwap = useCallback(async () => {
+    const tid = tournamentMode?.tournament_id;
+    const parsedTableNum = parseInt(tableNumber, 10);
+    if (isPreview || !tid || !Number.isInteger(parsedTableNum) || parsedTableNum <= 0 || wave5ActionBusy) return;
+    const currentPartner = dealerWave5TagMembers[wave5TagTeamIdx % dealerWave5TagMembers.length];
+    const nextIdx = (wave5TagTeamIdx + 1) % dealerWave5TagMembers.length;
+    const nextPartner = dealerWave5TagMembers[nextIdx];
+    const nextSwaps = [
+      ...wave5TagTeamSwaps,
+      {
+        from_member_id: currentPartner?.id || null,
+        to_member_id: nextPartner?.id || null,
+        at: new Date().toISOString(),
+      },
+    ];
+    const teamId = dealerWave5TagRoster?.team_id || `table-${parsedTableNum}`;
+    const firstActiveSeat = seatedPlayers.find((p) => p && p.status !== 'eliminated');
+    const seatNum = Number(dealerWave5TagRoster?.seat_number ?? firstActiveSeat?.seat_number ?? 1) || 1;
+    setWave5ActionBusy('tag_team_swap');
+    try {
+      const scopedFetch = createDealerFetch();
+      const res = await scopedFetch(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'tag_team_swap',
+          table_number: parsedTableNum,
+          seat_number: seatNum,
+          team_id: teamId,
+          members: dealerWave5TagMembers,
+          active_member_id: nextPartner?.id,
+          swap_history: nextSwaps,
+        }),
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success !== false) {
+        const respData = json ? apiData(json) : {};
+        const serverRoster = respData?.roster || respData?.tag_team_roster || null;
+        if (serverRoster?.active_member_id) {
+          const foundIdx = dealerWave5TagMembers.findIndex((m) => String(m?.id) === String(serverRoster.active_member_id));
+          setWave5TagTeamIdx(foundIdx >= 0 ? foundIdx : nextIdx);
+        } else {
+          setWave5TagTeamIdx(nextIdx);
+        }
+        setWave5TagTeamSwaps(Array.isArray(serverRoster?.swap_history) ? serverRoster.swap_history : nextSwaps);
+        broadcastChange('tournaments');
+        setToast({ type: 'success', text: `Tag-Team Active Player Swapped To ${nextPartner?.name || 'Partner'}` });
+      } else {
+        setToast({ type: 'error', text: apiMessage(json, 'Tag-Team Swap Failed.') });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Recording Tag-Team Swap.' });
+    } finally {
+      setWave5ActionBusy('');
+    }
+  }, [tournamentMode?.tournament_id, tableNumber, isPreview, wave5ActionBusy, wave5TagTeamIdx, dealerWave5TagMembers, wave5TagTeamSwaps, dealerWave5TagRoster, seatedPlayers, createDealerFetch]);
+
   const startDealerShotClock = useCallback((initialSecondsOverride = null) => {
     if (!effectiveDealerShotClockEnabled) return;
     const baseDur = dealerShotClockCfg.seconds || 30;
@@ -4111,6 +4584,103 @@ export default function DealerTablet() {
                   </div>
                 );
               })()}
+              {/* Wave 5 Compact Table Action Bar (fixed bottom-left collapsible pill so .tt-dealer-board height stays untouched) */}
+              <div
+                data-testid="dealer-wave5-action-bar"
+                style={{ position: 'fixed', bottom: 8, left: 10, zIndex: 45, maxWidth: 'calc(100vw - 20px)' }}
+                className="rounded-xl px-2 py-1.5 bg-[#0D192E] border border-[#445E77] flex items-center gap-1.5 flex-wrap shadow-lg"
+              >
+                <SatinButton
+                  variant={wave5DrawerOpen ? 'primary' : 'secondary'}
+                  size="sm"
+                  data-testid="dealer-w5-toggle-btn"
+                  onClick={() => setWave5DrawerOpen((v) => !v)}
+                  style={{ minHeight: 32 }}
+                  className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                >
+                  <Bell className="w-3.5 h-3.5" aria-hidden="true" /> {wave5DrawerOpen ? 'Hide Floor Tools' : 'Floor Tools'}
+                </SatinButton>
+                {wave5DrawerOpen && (
+                <>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={isPreview || Boolean(wave5ActionBusy)}
+                    data-testid="dealer-w5-call-floor-btn"
+                    onClick={() => handleDealerWave5FloorDispatch('floor_call', 'Floor Call')}
+                    style={{ minHeight: 36 }}
+                    className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                  >
+                    <Bell className="w-3.5 h-3.5" aria-hidden="true" /> Call Floor
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={isPreview || Boolean(wave5ActionBusy)}
+                    data-testid="dealer-w5-chip-fill-btn"
+                    onClick={() => handleDealerWave5FloorDispatch('chip_fill', 'Chip Fill')}
+                    style={{ minHeight: 36 }}
+                    className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                  >
+                    <Coins className="w-3.5 h-3.5" aria-hidden="true" /> Chip Fill
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={isPreview || Boolean(wave5ActionBusy)}
+                    data-testid="dealer-w5-color-up-runner-btn"
+                    onClick={() => handleDealerWave5FloorDispatch('color_up_runner', 'Color-Up Runner')}
+                    style={{ minHeight: 36 }}
+                    className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" /> Color-Up Runner
+                  </SatinButton>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span
+                    data-testid="dealer-w5-mixed-game-pill"
+                    className="px-2.5 py-1 rounded-full bg-[#0D192E] border border-[#1054AE] text-[11px] font-extrabold text-[#F2F7FF]"
+                  >
+                    {dealerWave5MixedState.active_game} · Next: {dealerWave5MixedState.next_game}
+                  </span>
+                  <SatinButton
+                    variant="primary"
+                    size="sm"
+                    disabled={isPreview || Boolean(wave5ActionBusy)}
+                    data-testid="dealer-w5-advance-mixed-btn"
+                    onClick={handleDealerWave5AdvanceMixedGame}
+                    style={{ minHeight: 36 }}
+                    className="px-2.5 py-1 text-[11px] font-extrabold"
+                  >
+                    Advance Game
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={isPreview || Boolean(wave5ActionBusy)}
+                    data-testid="dealer-w5-break-chips-btn"
+                    onClick={handleDealerWave5SubmitBreakChips}
+                    style={{ minHeight: 36 }}
+                    className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" /> Break Chip Count
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={isPreview}
+                    data-testid="dealer-w5-tag-team-swap-btn"
+                    onClick={handleDealerWave5TagTeamSwap}
+                    style={{ minHeight: 36 }}
+                    className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                  >
+                    <Users className="w-3.5 h-3.5" aria-hidden="true" /> Tag-Team: {dealerWave5TagState.active_player_name}
+                  </SatinButton>
+                </div>
+                </>
+                )}
+              </div>
             </div>
           );
         })()}
@@ -4290,6 +4860,26 @@ export default function DealerTablet() {
               const isPendingVerify = Boolean(tournamentMode && isTournamentSeatPending(player));
               const isIncomingMove = Boolean(tournamentMode && player?.incoming_move === true);
               const isAbsentBlinded = Boolean(tournamentMode && player?.absent_marked === true);
+              const rawSeatPenalty = tournamentMode
+                ? (
+                  player?.penalty
+                  || player?.active_penalty
+                  || player?.metadata?.penalty
+                  || matchDealerPenaltyToSeat(pos.seat, player, dealerActiveWave5Penalties, Number(tableNumber))
+                  || null
+                )
+                : null;
+              const seatPenaltyState = rawSeatPenalty && isDealerPenaltyActiveRecord(rawSeatPenalty)
+                ? evaluatePlayerPenaltyState({
+                    penaltyType: rawSeatPenalty.penalty_type || rawSeatPenalty.type || '1_orbit',
+                    tableSeats: Number(table?.max_seats || 9),
+                    handsElapsed: Number(rawSeatPenalty.hands_elapsed || 0),
+                    startedAtMs: Number(rawSeatPenalty.started_at_ms || (rawSeatPenalty.started_at ? Date.parse(rawSeatPenalty.started_at) : 0)) || 0,
+                    priorPenaltyCount: Number(rawSeatPenalty.prior_penalty_count || 0),
+                    reason: rawSeatPenalty.reason || '',
+                  })
+                : null;
+              const isSeatPenalized = Boolean(seatPenaltyState?.is_active);
               const seatEntryId = player?.entry_id || player?.id || '';
               const isSyncingVerify = Boolean(seatEntryId && pendingSyncEntryIds.has(String(seatEntryId)));
               const incomingHold = isEmpty ? (incomingHoldsBySeat.get(pos.seat) || null) : null;
@@ -4353,6 +4943,14 @@ export default function DealerTablet() {
                     </SatinButton>
                   )}
                   {player && <span className="tt-dealer-name" title={player.player_name}>{player.player_name || 'Player'}</span>}
+                  {isSeatPenalized && (
+                    <span
+                      data-testid={`seat-penalty-badge-${pos.seat}`}
+                      className="mt-0.5 px-1.5 py-0.5 rounded-full bg-[#0D192E] border border-[#EF4444] text-[9px] font-extrabold uppercase tracking-wide text-[#FCA5A5] whitespace-nowrap"
+                    >
+                      {seatPenaltyState.sitting_out_banner}
+                    </span>
+                  )}
                   {incomingHold && (
                     <div className="flex flex-col items-center gap-1 mt-1 bg-[#0A1829]/95 border border-[#1054AE] rounded-lg px-2 py-1 z-10">
                       <span className="text-[9px] font-extrabold text-[#F2F7FF] uppercase whitespace-nowrap">
@@ -5135,6 +5733,8 @@ export default function DealerTablet() {
                   .map((pl) => pl.entry_id || pl.id)
                   .filter((idVal) => typeof idVal === 'string' && idVal.trim().length > 0);
                 const targetIds = bagProofEntryId ? [bagProofEntryId] : activeEntryIds;
+                const cleanedPhotoRef = bagProofPhotoRef.trim();
+                const isDataUrl = cleanedPhotoRef.startsWith('data:image/');
                 setBagProofSubmitting(true);
                 try {
                   const res = await createDealerFetch()(
@@ -5147,8 +5747,9 @@ export default function DealerTablet() {
                         table_number: Number(tableNumber),
                         bag_seal_number: bagProofSeal.trim() || undefined,
                         verified_chips: bagProofChips ? Number(bagProofChips) : undefined,
-                        bag_photo_ref: bagProofPhotoRef.trim() || undefined,
-                        photo_proof_ref: bagProofPhotoRef.trim() || undefined,
+                        bag_photo_ref: cleanedPhotoRef || undefined,
+                        photo_proof_ref: cleanedPhotoRef || undefined,
+                        ...(isDataUrl ? { bag_photo_data_url: cleanedPhotoRef } : {}),
                         dealer_verified_by: bagProofDealerBadge.trim(),
                         dealer_badge: bagProofDealerBadge.trim(),
                         player_confirmed: true,
@@ -5253,12 +5854,11 @@ export default function DealerTablet() {
                   type="file"
                   accept="image/*"
                   capture="environment"
-                  onChange={(e) => {
+                  onChange={async (e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
-                    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-                    const clean = String(file.name || 'bag.jpg').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 36);
-                    setBagProofPhotoRef(`BAGPHOTO-T${tableNumber}-${stamp}-${clean}`);
+                    const proof = await readCompactDealerBagPhotoProof(file, tableNumber);
+                    setBagProofPhotoRef(proof);
                   }}
                   className="block w-full text-xs text-[#A9BDD1]"
                 />

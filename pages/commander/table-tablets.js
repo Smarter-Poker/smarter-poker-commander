@@ -61,7 +61,20 @@ import {
     exitTabletFullscreen,
     requestTabletFullscreen,
 } from '../../src/lib/commander/tabletQuickPair';
-import { acquireTabletCameraStream, formatCameraError } from '../../src/lib/commander/cameraErrors';
+import {
+    acquireTabletCameraStream,
+    computeAdaptiveScanDelayMs,
+    formatCameraError,
+} from '../../src/lib/commander/cameraErrors';
+import {
+    getPreferredTabletCameraFacing,
+    playScanTone,
+    setPreferredTabletCameraFacing,
+} from '../../src/lib/commander/scanFeedback';
+import {
+    enqueuePendingAction,
+    isNetworkWriteError,
+} from '../../src/lib/commander/offlineActionQueue';
 
 const TableTabletModals = dynamic(
     () => import('../../src/components/commander/tablets/TableTabletModals'),
@@ -386,7 +399,11 @@ export default function TableTabletsPage() {
     const [scanError, setScanError] = useState('');
     const [dealerScanSubmitting, setDealerScanSubmitting] = useState(false);
     const [manualDealerCode, setManualDealerCode] = useState('');
-    const [dealerCameraFacing, setDealerCameraFacing] = useState('user');
+    const [dealerCameraFacing, setDealerCameraFacing] = useState(() => getPreferredTabletCameraFacing('user'));
+    const [dealerTorchSupported, setDealerTorchSupported] = useState(false);
+    const [dealerTorchOn, setDealerTorchOn] = useState(false);
+    const [dealerCameraPaused, setDealerCameraPaused] = useState(false);
+    const [undoingDealerPush, setUndoingDealerPush] = useState(false);
     const [manualSeatCode, setManualSeatCode] = useState('');
     const [seatCameraFacing, setSeatCameraFacing] = useState('environment');
     const dealerCameraSessionRef = useRef(0);
@@ -395,6 +412,9 @@ export default function TableTabletsPage() {
     const dealerMountedRef = useRef(true);
     useEffect(() => {
         dealerMountedRef.current = true;
+        import('../../src/lib/commander/registerQrFallback')
+            .then((m) => m.prewarmQrDecoderOnIdle?.())
+            .catch(() => {});
         return () => {
             dealerMountedRef.current = false;
             dealerCameraSessionRef.current += 1;
@@ -1615,8 +1635,13 @@ export default function TableTabletsPage() {
         setClaimingTable(parsedNum);
         try {
             const existingToken = getDeviceCredential(venueId, parsedNum);
+            const prevTableNum = Number(tableLock?.table_number || 0);
+            const prevToken = (prevTableNum > 0 && prevTableNum !== parsedNum)
+                ? getDeviceCredential(venueId, prevTableNum)
+                : '';
             const headers = { 'Content-Type': 'application/json' };
             if (existingToken) headers[DEVICE_CREDENTIAL_HEADER] = existingToken;
+            if (prevToken) headers['x-previous-device-credential'] = prevToken;
             const res = await commanderFetch('/api/commander/dealer/device-token', {
                 method: 'POST',
                 headers,
@@ -1629,6 +1654,9 @@ export default function TableTabletsPage() {
             const json = await parseApiResponse(res);
             if (res.ok && json.success) {
                 const payload = apiData(json);
+                if (prevToken && prevTableNum > 0 && prevTableNum !== parsedNum) {
+                    clearDeviceCredential(venueId, prevTableNum);
+                }
                 const mintedToken = String(payload?.token || payload?.device_token || '').trim();
                 if (mintedToken) {
                     storeDeviceCredential(venueId, mintedToken, payload?.expires_at || null, parsedNum);
@@ -1718,13 +1746,14 @@ export default function TableTabletsPage() {
         claimTableForThisDevice(tableNumber);
     }, [claimTableForThisDevice]);
 
-    // Release this device's pairing when a manager unlocks the tablet with their PIN
+    // Release this device's pairing when a manager unlocks the tablet with their PIN.
+    // Retries server DELETE before clearing local credential so a transient Wi-Fi blip
+    // cannot orphan the table as Taken for 30 days.
     onUnlockCleanupRef.current = (verifiedManagerStaff) => {
         const prevLock = tableLock;
         exitTabletFullscreen().catch(() => {});
         if (!prevLock?.table_number || !venueId) return;
         const unlockedTable = Number(prevLock.table_number);
-        clearDeviceCredential(venueId, unlockedTable);
         const revokeBody = prevLock.device_id
             ? { device_id: prevLock.device_id, table_number: unlockedTable, venue_id: venueId }
             : prevLock.pairing_id
@@ -1735,14 +1764,29 @@ export default function TableTabletsPage() {
             if (verifiedManagerStaff?.sig) {
                 headers['x-staff-session'] = JSON.stringify(verifiedManagerStaff);
             }
-            commanderFetch('/api/commander/dealer/device-token', {
-                method: 'DELETE',
-                headers,
-                body: JSON.stringify(revokeBody),
-            })
-                .then(() => fetchDisplayStatus())
-                .catch(() => {});
+            const attemptRevoke = async (attemptsLeft) => {
+                try {
+                    const res = await commanderFetch('/api/commander/dealer/device-token', {
+                        method: 'DELETE',
+                        headers,
+                        body: JSON.stringify(revokeBody),
+                    });
+                    if (res.ok) {
+                        clearDeviceCredential(venueId, unlockedTable);
+                        fetchDisplayStatus();
+                        return;
+                    }
+                } catch { /* retry below */ }
+                if (attemptsLeft > 0) {
+                    setTimeout(() => { attemptRevoke(attemptsLeft - 1); }, 800);
+                } else {
+                    setToast({ type: 'error', text: `Table ${unlockedTable} Unlocked Locally - Tap Unpair If Still Marked Taken` });
+                    fetchDisplayStatus();
+                }
+            };
+            attemptRevoke(2);
         } else {
+            clearDeviceCredential(venueId, unlockedTable);
             fetchDisplayStatus();
         }
     };
@@ -1918,6 +1962,9 @@ export default function TableTabletsPage() {
         const sessionId = ++dealerCameraSessionRef.current;
         dealerScanSubmitRef.current = false; // fresh scan session
         setScanError('');
+        setDealerCameraPaused(false);
+        setDealerTorchOn(false);
+        setDealerTorchSupported(false);
         try {
             const stream = await acquireTabletCameraStream(targetFacing);
             if (!dealerMountedRef.current || !dealerModalOpenRef.current || dealerCameraSessionRef.current !== sessionId) {
@@ -1925,6 +1972,17 @@ export default function TableTabletsPage() {
                 return;
             }
             streamRef.current = stream;
+
+            const videoTrack = stream.getVideoTracks?.()[0];
+            if (videoTrack) {
+                videoTrack.onended = () => {
+                    if (dealerMountedRef.current && dealerModalOpenRef.current && streamRef.current === stream) {
+                        setDealerCameraPaused(true);
+                    }
+                };
+                const caps = typeof videoTrack.getCapabilities === 'function' ? videoTrack.getCapabilities() : null;
+                setDealerTorchSupported(Boolean(caps && caps.torch));
+            }
 
             // Load cross-browser QR decoder (native BarcodeDetector + lazy zxing-wasm fallback for iPad Safari)
             let decodeQrFromSource = null;
@@ -1949,8 +2007,16 @@ export default function TableTabletsPage() {
             setScanCameraActive(true);
 
             if (typeof decodeQrFromSource === 'function') {
+                const scanStartedAt = Date.now();
                 const scheduleDealerDetect = () => {
                     if (!dealerMountedRef.current || !streamRef.current || dealerCameraSessionRef.current !== sessionId) return;
+                    const delay = computeAdaptiveScanDelayMs(Date.now() - scanStartedAt, {
+                        hidden: typeof document !== 'undefined' && document.hidden,
+                    });
+                    if (delay === null) {
+                        scanIntervalRef.current = setTimeout(scheduleDealerDetect, 600);
+                        return;
+                    }
                     scanIntervalRef.current = setTimeout(async () => {
                         if (!dealerMountedRef.current || !streamRef.current || dealerCameraSessionRef.current !== sessionId) return;
                         const videoEl = videoRef.current;
@@ -1970,7 +2036,7 @@ export default function TableTabletsPage() {
                             }
                         } catch (e) { console.warn('[table-tablets.js]', e); }
                         scheduleDealerDetect();
-                    }, 220);
+                    }, delay);
                 };
                 scheduleDealerDetect();
             }
@@ -1985,8 +2051,21 @@ export default function TableTabletsPage() {
     const toggleDealerCamera = () => {
         const nextFacing = dealerCameraFacing === 'user' ? 'environment' : 'user';
         setDealerCameraFacing(nextFacing);
+        setPreferredTabletCameraFacing(nextFacing);
         if (scanCameraActive) {
             startDealerCamera(nextFacing);
+        }
+    };
+
+    const toggleDealerTorch = async () => {
+        const track = streamRef.current?.getVideoTracks?.()[0];
+        if (!track || !dealerTorchSupported) return;
+        const next = !dealerTorchOn;
+        try {
+            await track.applyConstraints({ advanced: [{ torch: next }] });
+            setDealerTorchOn(next);
+        } catch {
+            setDealerTorchSupported(false);
         }
     };
 
@@ -1997,6 +2076,9 @@ export default function TableTabletsPage() {
         if (videoRef.current) {
             try { videoRef.current.srcObject = null; } catch { /* ignore */ }
         }
+        setDealerTorchOn(false);
+        setDealerTorchSupported(false);
+        setDealerCameraPaused(false);
         setScanCameraActive(false);
     };
 
@@ -2006,28 +2088,79 @@ export default function TableTabletsPage() {
         setDealerScanSubmitting(true);
         setScanError('');
         setScanResult(null);
+        const payload = { venue_id: venueId, qr_code: qrCode, table_number: scanningTable };
         try {
             const res = await commanderFetch('/api/commander/dealer/scan-in', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ venue_id: venueId, qr_code: qrCode, table_number: scanningTable }) });
+                body: JSON.stringify(payload) });
             const data = await parseApiResponse(res);
             if (data.success) {
+                playScanTone('success');
                 setScanResult({
                     dealer_name: data.data?.dealer?.name || data.data?.dealer_name || 'Dealer',
-                    table_number: data.data?.table_number || scanningTable });
+                    table_number: data.data?.table_number || scanningTable,
+                    already_active: Boolean(data.data?.already_active),
+                    previous_dealer_ended: data.data?.previous_dealer_ended || null,
+                    push_string_warning: data.data?.push_string_warning || null,
+                    queued: false,
+                });
                 fetchAll();
                 broadcastChange('dealers');
                 broadcastChange('tables');
-                setTimeout(() => closeDealerScan(), 3000);
+                setTimeout(() => closeDealerScan(), data.data?.push_string_warning ? 6000 : 4000);
             } else {
+                playScanTone('error');
                 setScanError(apiError(data, 'Failed To Assign Dealer'));
+            }
+        } catch (err) {
+            if (venueId && isNetworkWriteError(err)) {
+                enqueuePendingAction(venueId, {
+                    url: '/api/commander/dealer/scan-in',
+                    method: 'POST',
+                    body: payload,
+                    label: `Dealer Scan-In Table ${scanningTable}`,
+                });
+                playScanTone('success');
+                setScanResult({
+                    dealer_name: 'Dealer Scan Queued',
+                    table_number: scanningTable,
+                    queued: true,
+                });
+                setTimeout(() => closeDealerScan(), 3500);
+            } else {
+                playScanTone('error');
+                setScanError('Network Error');
+            }
+        } finally {
+            dealerScanSubmitRef.current = false;
+            setDealerScanSubmitting(false);
+        }
+    };
+
+    const handleUndoDealerPush = async () => {
+        if (undoingDealerPush || !venueId) return;
+        setUndoingDealerPush(true);
+        try {
+            const res = await commanderFetch('/api/commander/dealers/undo-push', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ venue_id: venueId }),
+            });
+            const data = await parseApiResponse(res);
+            if (data.success) {
+                setToast({ type: 'success', text: 'Dealer Push Undone' });
+                fetchAll();
+                broadcastChange('dealers');
+                broadcastChange('tables');
+                closeDealerScan();
+            } else {
+                setScanError(apiError(data, 'Unable To Undo Dealer Push'));
             }
         } catch {
             setScanError('Network Error');
         } finally {
-            dealerScanSubmitRef.current = false;
-            setDealerScanSubmitting(false);
+            setUndoingDealerPush(false);
         }
     };
 
@@ -2728,7 +2861,7 @@ const headers = { 'Content-Type': 'application/json' };
         if (!seatScanner || typeof window === 'undefined') return undefined;
         const onHardwareScan = (event) => {
             const parsed = event?.detail;
-            if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id' && parsed.kind !== 'raw_scan')) return;
+            if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id' && parsed.kind !== 'staff_badge' && parsed.kind !== 'raw_scan')) return;
             const code = String(parsed.code || parsed.raw || '').trim();
             if (!code || seatSubmitRef.current) return;
             event.preventDefault();
@@ -2738,6 +2871,22 @@ const headers = { 'Content-Type': 'application/json' };
         window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
         return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     }, [seatScanner]);
+
+    // USB / Bluetooth hardware wedge listener while Dealer Scan-In modal is open
+    // (accepts both STAFF- badges AND employee player CMD-/CMDV2. cards hands-free)
+    useEffect(() => {
+        if (!scanningTable || typeof window === 'undefined') return undefined;
+        const onHardwareScan = (event) => {
+            const parsed = event?.detail;
+            if (!parsed || (parsed.kind !== 'staff_badge' && parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id' && parsed.kind !== 'raw_scan')) return;
+            const code = String(parsed.code || parsed.raw || '').trim();
+            if (!code || dealerScanSubmitRef.current) return;
+            event.preventDefault();
+            handleDealerScan(code, { fromCamera: false });
+        };
+        window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+        return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    }, [scanningTable]);
 
     // ── Renders a single table visualization (reused in grid and fullscreen) ──
     const renderTableVisual = (table, isFullscreen = false) => {
@@ -3358,6 +3507,12 @@ const headers = { 'Content-Type': 'application/json' };
                     startDealerCamera={startDealerCamera}
                     dealerCameraFacing={dealerCameraFacing}
                     onToggleDealerCamera={toggleDealerCamera}
+                    dealerTorchSupported={dealerTorchSupported}
+                    dealerTorchOn={dealerTorchOn}
+                    onToggleDealerTorch={toggleDealerTorch}
+                    dealerCameraPaused={dealerCameraPaused}
+                    onUndoDealerPush={handleUndoDealerPush}
+                    undoingDealerPush={undoingDealerPush}
                     manualDealerCode={manualDealerCode}
                     setManualDealerCode={setManualDealerCode}
                     handleDealerScan={handleDealerScan}

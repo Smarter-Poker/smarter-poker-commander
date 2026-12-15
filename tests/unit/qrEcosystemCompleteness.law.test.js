@@ -60,6 +60,9 @@ const {
   sanitizeDeskSnapshot,
 } = await import('../../src/lib/commander/deskDisplayMirror.js');
 
+const { evaluateMemberScanAlerts } = await import('../../src/lib/commander/scanFeedback.js');
+const { isSensitivePrintJob } = await import('../../src/components/commander/print/PrintStationQrBar.jsx');
+
 describe('1. Hardware wedge classification — Wave 6 kinds & SP- member card preservation', () => {
   it('classifies plain SAT- vouchers, SAT1 signed tokens, and voucher query URLs as satellite_voucher', () => {
     const plain = classifyHardwareScan('SAT-1996-main01');
@@ -365,5 +368,126 @@ describe('7. Structural laws — shortcut burst guards, consumers, and bundle-bu
     const waitlistChoicesSrc = read('src/lib/commander/waitlistGameChoices.js');
     expect(waitlistChoicesSrc).toContain('./waitEstimateClient');
     expect(waitlistChoicesSrc).not.toMatch(/from\s+['"]\.\/waitEstimate['"]/);
+  });
+});
+
+describe('8. Forensic Hardening Laws — Permanent Regression Guards', () => {
+  const prevSecret = process.env.COMMANDER_RECEIPT_SIGNING_SECRET;
+
+  beforeEach(() => {
+    process.env.COMMANDER_RECEIPT_SIGNING_SECRET = 'unit-test-wave6-signing-key-only';
+  });
+
+  afterEach(() => {
+    if (prevSecret === undefined) delete process.env.COMMANDER_RECEIPT_SIGNING_SECRET;
+    else process.env.COMMANDER_RECEIPT_SIGNING_SECRET = prevSecret;
+  });
+
+  it('never coerces empty-string tierIndex to ti: 0 (top prize) in BOUNTY1 tokens', () => {
+    const token = signBountyEnvelopeToken({
+      envelopeCode: 'BOUNTY-rand-01',
+      venueId: 990001,
+      tournamentId: 'tourney-mb-01',
+      tierIndex: '',
+    });
+    const verified = verifyBountyEnvelopeToken(token);
+    expect(verified.valid).toBe(true);
+    expect(verified.payload.ti).toBeUndefined();
+  });
+
+  it('never emits false-positive NO_TIME alert when time_balance_minutes is null or undefined', () => {
+    const alertsNull = evaluateMemberScanAlerts({ id: 'm1', time_balance_minutes: null });
+    const alertsUndef = evaluateMemberScanAlerts({ id: 'm2' });
+    const alertsZero = evaluateMemberScanAlerts({ id: 'm3', time_balance_minutes: 0 });
+    expect(alertsNull.some((a) => a.code === 'NO_TIME')).toBe(false);
+    expect(alertsUndef.some((a) => a.code === 'NO_TIME')).toBe(false);
+    expect(alertsZero.some((a) => a.code === 'NO_TIME')).toBe(true);
+  });
+
+  it('classifies custom W-2G / tax / payout print jobs as sensitive for Follow-Me Hold', () => {
+    expect(isSensitivePrintJob({ job_type: 'w2g' })).toBe(true);
+    expect(isSensitivePrintJob({ job_type: 'custom', payload: { receipts: [{ receipt_kind: 'w2g' }] } })).toBe(true);
+    expect(isSensitivePrintJob({ job_type: 'custom', payload: { receipts: [{ receipt_kind: 'payout_w2g_slip' }] } })).toBe(true);
+    expect(isSensitivePrintJob({ job_type: 'custom', payload: { receipts: [{ receipt_kind: 'member_card' }] } })).toBe(false);
+  });
+
+  it('locks down mystery-bounty replay stamping, cashier voided_at checks, and satellite CAS guards', () => {
+    const mb = read('pages/api/tournaments/[id]/mystery-bounty.js');
+    expect(mb).not.toContain('i === arr.length - 1');
+    expect(mb).toContain('d?.id === result.draw.id');
+    expect(mb).toContain('BOUNTY_TIER_MISMATCH');
+    expect(mb).toContain('INVALID_BOUNTY_TIER');
+
+    const vr = read('pages/api/public/verify-receipt.js');
+    expect(vr).toContain('voided_at');
+    expect(vr).toContain('Boolean(data.voided_at)');
+
+    const sc = read('pages/api/receipts/sign-cashier.js');
+    expect(sc).toContain('voided_at');
+    expect(sc).toContain('Cannot Sign Receipt For Voided Transaction');
+
+    const sv = read('pages/api/tournaments/satellite-voucher.js');
+    expect(sv).toContain("neq('status', 'redeemed')");
+    expect(sv).toContain('rollbackClaimedVoucher');
+
+    const st = read('pages/api/tournaments/[id]/satellite-tickets.js');
+    expect(st).toContain('SATELLITE_CONCURRENT_MODIFICATION');
+  });
+
+  it('locks down all UI/wiring forensic fixes against regression', () => {
+    // 1. table-assignments.js uses assignmentRefresh.current?.refresh?.()
+    const ta = read('pages/commander/table-assignments.js');
+    expect(ta).not.toContain('assignmentRefresh.current?.()');
+    expect(ta).toContain('assignmentRefresh.current?.refresh?.()');
+
+    // 2. freerolls.js uses PATCH with qualification_id and broadcasts freeroll-attendance
+    const fr = read('pages/commander/freerolls.js');
+    expect(fr).toContain("method: 'PATCH'");
+    expect(fr).toContain('qualification_id: matchedQual.id');
+    expect(fr).toContain("broadcastChange('freeroll-attendance')");
+
+    // 3. qr-code.js includes venue= on Seat Plaque URLs
+    const qr = read('pages/commander/qr-code.js');
+    expect(qr).toContain('venue=${encodeURIComponent(String(vid))}');
+    expect(qr).toContain('venue=${encodeURIComponent(String(venueId))}');
+
+    // 4. cashier.js calls signCashierReceiptUrl (/api/commander/receipts/sign-cashier) & guards modal ref
+    const cashier = read('pages/commander/cashier.js');
+    const cashierUtils = read('src/components/commander/cashier/cashierUtils.js');
+    expect(cashier).toContain('signCashierReceiptUrl');
+    expect(cashierUtils).toContain('/api/commander/receipts/sign-cashier');
+    expect(cashier).toContain('seatOrTournModeRef.current');
+
+    // 5. desk-display.js renders QR in checkin mode & members.js emits mode: 'checkin'
+    const desk = read('pages/commander/desk-display.js');
+    expect(desk).toContain("snap.mode !== 'complete' && snap.mode !== 'checkin'");
+    const members = read('pages/commander/members.js');
+    expect(members).toContain("mode: 'checkin'");
+    expect(members).toContain('showAddModalRef.current || showScanModalRef.current');
+
+    // 6. ComplianceScanAuditFleetPanel.jsx uses /api/commander/displays and sections (never /devices or bodyHtml)
+    const fleet = read('src/components/commander/settings/ComplianceScanAuditFleetPanel.jsx');
+    expect(fleet).toContain('/api/commander/displays');
+    expect(fleet).not.toContain('/api/commander/devices');
+    expect(fleet).not.toContain('bodyHtml');
+    expect(fleet).toContain('sections:');
+
+    // 7. CagePayoutsCard.jsx tracks lastHandledNonceRef and skips projected rows
+    const cage = read('src/components/commander/tournaments/CagePayoutsCard.jsx');
+    expect(cage).toContain('lastHandledNonceRef');
+    expect(cage).toContain('!r.projected');
+
+    // 8. staff-activity.js switches to audit tab and triggers fetchAuditLogsRef
+    const staffAct = read('pages/commander/reports/staff-activity.js');
+    expect(staffAct).toContain("setActiveTab('audit')");
+    expect(staffAct).toContain('fetchAuditLogsRef.current?.');
+
+    // 9. blockedScanAlert.js never falls back to free-text r?.detail for station comparison
+    const bsa = read('src/lib/commander/blockedScanAlert.js');
+    expect(bsa).not.toContain('|| r?.detail');
+
+    // 10. hardwareWedge.js supports STAFF-, DLR-, EMP- in badge override
+    const hw = read('src/lib/commander/hardwareWedge.js');
+    expect(hw).toContain("['STAFF-', 'DLR-', 'EMP-']");
   });
 });

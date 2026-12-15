@@ -33,6 +33,7 @@ import {
 } from '../../../src/lib/commander/auth';
 import { OVERRIDE_TTL_MS } from '../../../src/lib/commander/staffOverride';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
+import { resolveStaffByQrScan } from '../../../src/lib/commander/staffQrResolver';
 import {
   assertCardMatchesVenue,
   escapeIlikeExact,
@@ -298,24 +299,39 @@ export default async function handler(req, res) {
 
       if (hasBadgeQr) {
         const cleanBadge = parseScanPayload(qr_code);
-        if (
-          !cleanBadge ||
-          cleanBadge.length > 128 ||
-          !/^STAFF-[A-Za-z0-9-]{2,}$/i.test(cleanBadge) ||
-          assertCardMatchesVenue(cleanBadge, venue_id)
-        ) {
+        if (!cleanBadge || cleanBadge.length > 128 || assertCardMatchesVenue(cleanBadge, venue_id)) {
           return res.status(200).json(INVALID_ANSWER);
         }
+        const badgeSelect = 'id, venue_id, role, is_active, display_name, permissions, member_id, user_id, linked_user_id, profiles ( id, display_name, avatar_url )';
         const badgePattern = escapeIlikeExact(cleanBadge);
         const { data: badgeStaff, error: badgeErr } = await getSupabase()
           .from('commander_staff')
-          .select('id, venue_id, role, is_active, display_name, permissions, profiles ( id, display_name, avatar_url )')
+          .select(badgeSelect)
           .eq('venue_id', String(venue_id))
           .ilike('qr_code', badgePattern)
           .eq('is_active', true)
           .maybeSingle();
         staff = badgeStaff || null;
         dbError = badgeErr || null;
+
+        if (!staff && !dbError) {
+          try {
+            const resolved = await resolveStaffByQrScan(getSupabase(), {
+              venueId: String(venue_id),
+              rawInput: qr_code,
+              select: badgeSelect,
+              allowLegacyEmployeeMember: false,
+              notStaffError: 'Invalid Badge Or Employee Card',
+            });
+            if (resolved.status === 503) {
+              dbError = new Error(resolved.error || 'Database lookup failed');
+            } else {
+              staff = resolved.ok ? (resolved.staff || null) : null;
+            }
+          } catch (resolverErr) {
+            dbError = resolverErr;
+          }
+        }
       } else {
         // 2026-08-07 security fix: this compared the PLAINTEXT `pin_code` column.
         // PINs are now bcrypt-hashed into commander_staff.pin_hash (a BEFORE

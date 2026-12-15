@@ -10,6 +10,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { isPendingKioskMembership } from '../../../src/lib/commander/kioskMembership';
 import { parseScanPayload, lookupVenueMemberByScan, checkMemberScanEligibility } from '../../../src/lib/commander/memberQrLookup';
 import { emitBlockedScanSecurityAlert } from '../../../src/lib/commander/blockedScanAlert';
+import { checkRgSuppression, stripRewardsEncouragement } from '../../../src/lib/commander/rgSuppression';
 
 function isLawfullyErasedMember(member) {
   if (!member || typeof member !== 'object') return false;
@@ -163,6 +164,9 @@ export default async function handler(req, res) {
         ? sb.from('commander_player_preferences').select('notification_preferences').eq('venue_id', venueId).eq('player_id', member.user_id).order('updated_at', { ascending: false }).limit(1)
         : { data: [], error: null },
     ]);
+    // Responsible Gaming (Phase 5): no next-tier nudge or promo for a member who
+    // may not be encouraged. Fails closed.
+    const rgSuppressed = rewards.error ? false : (await checkRgSuppression(sb, { venueId, memberId: member.id, member })).suppressed;
     const unavailable = [['Visit History', visits], ['Table Sessions', sessions], ['Member Credit History', credits], ['Linked Player Credit History', linkedCredits], ['Reward Points', rewards], ['Time Payments', payments], ['Preferences', preferences]]
       .filter(([, result]) => result.error).map(([label]) => label);
     // Expose only explicitly stored flags. Preference JSON may also contain private contact details.
@@ -174,7 +178,7 @@ export default async function handler(req, res) {
     }
     return res.status(200).json({ success: true, data: {
       member: publicMember(member),
-      rewards: rewards.error ? null : rewards.data,
+      rewards: rewards.error ? null : (rgSuppressed ? stripRewardsEncouragement(rewards.data) : rewards.data),
       visits: visits.error ? null : visits.data || [],
       sessions: sessions.error ? null : sessions.data || [],
       // Local member entries record a signed credit amount without a balance-after snapshot.

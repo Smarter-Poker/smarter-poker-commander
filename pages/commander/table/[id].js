@@ -277,7 +277,7 @@ export default function TableSeating() {
 
   // Direct Hardware QR / Dealer Badge Scan-To-Seat on /commander/table/[id] (suppressed when SeatActionDrawer is open)
   useEffect(() => {
-    const tNum = Number(table?.table_number || 0);
+    const tNum = Number(table?.table_number ?? table?.number ?? 0);
     if (!venueId || !tNum || activeSeatNum !== null) return undefined;
     const onHardwareScan = async (event) => {
       if (event?.defaultPrevented) return;

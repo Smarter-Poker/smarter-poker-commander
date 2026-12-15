@@ -311,12 +311,18 @@ export function evaluateMemberScanAlerts(member, now = new Date()) {
     }
   }
 
-  const timeMin = Number(member.time_balance_minutes);
-  if (Number.isFinite(timeMin)) {
-    if (timeMin === 0) {
-      alerts.push({ code: 'NO_TIME', severity: 'warn', label: 'Zero Time Balance' });
-    } else if (timeMin > 0 && timeMin < 15) {
-      alerts.push({ code: 'LOW_TIME', severity: 'warn', label: `Low Time: ${Math.round(timeMin)}m` });
+  if (
+    member.time_balance_minutes !== null
+    && member.time_balance_minutes !== undefined
+    && member.time_balance_minutes !== ''
+  ) {
+    const timeMin = Number(member.time_balance_minutes);
+    if (Number.isFinite(timeMin)) {
+      if (timeMin === 0) {
+        alerts.push({ code: 'NO_TIME', severity: 'warn', label: 'Zero Time Balance' });
+      } else if (timeMin > 0 && timeMin < 15) {
+        alerts.push({ code: 'LOW_TIME', severity: 'warn', label: `Low Time: ${Math.round(timeMin)}m` });
+      }
     }
   }
 

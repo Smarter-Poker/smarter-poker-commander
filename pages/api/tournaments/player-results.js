@@ -25,6 +25,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { buildAnnualPlayerWinLossStatement } from '../../../src/lib/commander/tournamentOperationsWave5';
 
 let _supabase = null;
 function getSupabase() {
@@ -161,6 +162,39 @@ export default async function handler(req, res) {
       };
     });
 
+    const requestedTaxYear = Number(req.query.tax_year);
+    const taxYear = Number.isInteger(requestedTaxYear) && requestedTaxYear >= 2000 && requestedTaxYear <= 2100
+      ? requestedTaxYear
+      : new Date().getUTCFullYear();
+    const taxYearEntries = results
+      .filter((r) => {
+        if (!r.date) return false;
+        const parsed = new Date(r.date);
+        return !Number.isNaN(parsed.getTime()) && parsed.getUTCFullYear() === taxYear;
+      })
+      .map((r) => {
+        const baseBuyin = r.buyin_amount + r.buyin_fee;
+        const extraSpend = Math.max(0, r.total_invested - baseBuyin);
+        const rebuySpend = r.rebuys > 0 ? extraSpend : 0;
+        const addonSpend = r.rebuys === 0 && r.addon ? extraSpend : 0;
+        const buyinSpend = Math.max(0, r.total_invested - rebuySpend - addonSpend);
+        return {
+          event_date: r.date,
+          tournament_name: r.tournament_name,
+          buyin_amount: buyinSpend,
+          rebuy_amount: rebuySpend,
+          addon_amount: addonSpend,
+          bounty_payout: r.bounty_winnings,
+          payout_amount: r.payout,
+        };
+      });
+    const playerName = (entries || []).find((e) => e?.player_name)?.player_name || 'Player';
+    const wave5AnnualWinLoss = buildAnnualPlayerWinLossStatement({
+      playerName,
+      taxYear,
+      entries: taxYearEntries,
+    });
+
     return res.status(200).json({
       success: true,
       data: {
@@ -168,6 +202,7 @@ export default async function handler(req, res) {
         results,
         summary: summarize(results),
         verified_career_profile: buildVerifiedCareerProfile(results),
+        wave5_annual_win_loss: wave5AnnualWinLoss,
       }
     });
 
