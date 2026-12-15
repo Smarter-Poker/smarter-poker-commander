@@ -22,7 +22,7 @@ import {
   QrCode, Loader2, CheckCircle2, AlertTriangle,
   Users, Printer,
   ListOrdered, ArrowDownLeft, Layers, History, X,
-  ShieldAlert, Coins, Nfc, Vault, Armchair,
+  ShieldAlert, Coins, Nfc, Vault, Armchair, Trophy,
 } from 'lucide-react';
 import { HARDWARE_SCAN_EVENT, isHardwareWedgeBurstActive } from '../../src/lib/commander/hardwareWedgeState';
 import { busEmit } from '../../src/engine/EventBus';
