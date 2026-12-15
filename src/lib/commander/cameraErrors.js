@@ -61,10 +61,16 @@ export async function acquireTabletCameraStream(preferredFacing = 'user') {
     throw err;
   }
 
+  const normalizedFacing = (
+    typeof preferredFacing === 'object' && preferredFacing !== null
+      ? String(preferredFacing.facingMode || 'user')
+      : String(preferredFacing || 'user')
+  ).trim() || 'user';
+
   const attempts = [
     {
       video: {
-        facingMode: { ideal: preferredFacing || 'user' },
+        facingMode: { ideal: normalizedFacing },
         width: { ideal: 640 },
         height: { ideal: 480 },
       },
@@ -176,4 +182,61 @@ export function resetCameraScanMetricsForTests() {
   _scanMetrics.decode_samples = 0;
   _scanMetrics.last_decode_ms = null;
   _scanMetrics.error_counts = {};
+}
+
+export const CAMERA_IDLE_SLEEP_MS = 90_000;
+export const CAMERA_LEASE_CHANNEL = 'commander_camera_owner';
+
+/**
+ * Compact, zero-PII camera health summary suitable for tablet heartbeat payloads.
+ */
+export function getCompactCameraTelemetry() {
+  const m = getCameraScanMetrics();
+  const errorCount = Object.values(m.error_counts).reduce((sum, n) => sum + (Number(n) || 0), 0);
+  const engine = m.native_decodes > 0 && m.wasm_decodes === 0
+    ? 'native'
+    : m.wasm_decodes > 0
+      ? 'zxing-wasm'
+      : null;
+  return {
+    engine,
+    native_decodes: m.native_decodes,
+    wasm_decodes: m.wasm_decodes,
+    avg_decode_ms: m.avg_decode_ms,
+    last_decode_ms: m.last_decode_ms,
+    error_count: errorCount,
+  };
+}
+
+/**
+ * Cross-tab BroadcastChannel camera lease so opening the QR scanner in one
+ * Commander tab automatically pauses any background tab holding getUserMedia,
+ * preventing iPadOS/Android NotReadableError ("Camera Is In Use") conflicts.
+ */
+export function createCameraTabLease({ onYield } = {}) {
+  const tabId = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+  let channel = null;
+  try {
+    if (typeof window !== 'undefined' && typeof window.BroadcastChannel === 'function') {
+      channel = new window.BroadcastChannel(CAMERA_LEASE_CHANNEL);
+      channel.onmessage = (event) => {
+        const msg = event?.data;
+        if (msg && msg.type === 'claim' && msg.tabId && msg.tabId !== tabId) {
+          try { onYield?.(); } catch { /* ignore */ }
+        }
+      };
+    }
+  } catch {
+    channel = null;
+  }
+  return {
+    tabId,
+    claim() {
+      try { channel?.postMessage({ type: 'claim', tabId, ts: Date.now() }); } catch { /* ignore */ }
+    },
+    close() {
+      try { channel?.close(); } catch { /* ignore */ }
+      channel = null;
+    },
+  };
 }

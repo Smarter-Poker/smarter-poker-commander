@@ -522,3 +522,187 @@ describe('7. Wave 2 Master Suite (live push-string, ROI crop, offline WASM cache
     expect(readRepo('pages/commander/tablet/[tableNumber].js')).toContain('dealer?.started_at');
   });
 });
+
+describe('8. Wave 3 Hardware, Telemetry, Quick-Replace, Revocation & Desk Parity', () => {
+  it('public/sw.js keeps commander-qr-wasm-v1 on activate and serves /zxing/ cache-first', () => {
+    const sw = readRepo('public/sw.js');
+    expect(sw).toContain("const ZXING_WASM_CACHE_NAME = 'commander-qr-wasm-v1'");
+    expect(sw).toContain("key !== ZXING_WASM_CACHE_NAME");
+    expect(sw).toContain("url.pathname.startsWith('/zxing/')");
+  });
+
+  it('cameraErrors exports compact zero-PII telemetry and cross-tab BroadcastChannel lease', async () => {
+    const {
+      CAMERA_IDLE_SLEEP_MS,
+      CAMERA_LEASE_CHANNEL,
+      createCameraTabLease,
+      getCompactCameraTelemetry,
+      recordCameraScanMetric,
+      resetCameraScanMetricsForTests,
+    } = await import('../../src/lib/commander/cameraErrors.js');
+
+    expect(CAMERA_IDLE_SLEEP_MS).toBe(90_000);
+    expect(CAMERA_LEASE_CHANNEL).toBe('commander_camera_owner');
+
+    resetCameraScanMetricsForTests();
+    recordCameraScanMetric({ engine: 'native', decodeMs: 55 });
+    recordCameraScanMetric({ errorCode: 'NotReadableError' });
+    expect(getCompactCameraTelemetry()).toEqual({
+      engine: 'native',
+      native_decodes: 1,
+      wasm_decodes: 0,
+      avg_decode_ms: 55,
+      last_decode_ms: 55,
+      error_count: 1,
+    });
+
+    const lease = createCameraTabLease({ onYield: () => {} });
+    expect(typeof lease.claim).toBe('function');
+    expect(typeof lease.close).toBe('function');
+    lease.close();
+  });
+
+  it('applyCameraZoomAndFocus applies continuous autofocus and clamped zoom safely', async () => {
+    const { applyCameraZoomAndFocus } = await import('../../src/lib/commander/cameraLifecycle.js');
+    const applied = [];
+    const fakeTrack = {
+      getCapabilities: () => ({ zoom: { min: 1, max: 3 }, focusMode: ['continuous', 'manual'] }),
+      applyConstraints: async (c) => { applied.push(c); },
+    };
+    const res = await applyCameraZoomAndFocus(fakeTrack, 1.5);
+    expect(res).toEqual({
+      zoomSupported: true,
+      minZoom: 1,
+      maxZoom: 3,
+      appliedZoom: 1.5,
+      continuousFocus: true,
+    });
+    expect(applied[0]).toEqual({ advanced: [{ focusMode: 'continuous' }, { zoom: 1.5 }] });
+  });
+
+  it('readiness-check flags slow_camera when heartbeat reports high avg_decode_ms or repeated errors', async () => {
+    const { evaluateTabletFleet } = await import('../../pages/api/floor/readiness-check.js');
+    const now = Date.parse('2026-12-15T15:00:00Z');
+    const fleet = evaluateTabletFleet({
+      venueId: 42,
+      displayRows: [],
+      settingsRow: {
+        desk_customization: {
+          tc_config: {
+            paired_devices: [
+              {
+                device_id: `tablet-42-t2-v1-${now}-abcd1234`,
+                pairing_id: 'abcd1234',
+                table_number: 2,
+                last_heartbeat: new Date(now - 5000).toISOString(),
+                telemetry: {
+                  camera_permission: 'granted',
+                  camera_metrics: { engine: 'zxing-wasm', avg_decode_ms: 1250, error_count: 0 },
+                },
+              },
+            ],
+          },
+        },
+      },
+      now,
+    });
+    expect(fleet.slow_camera).toBe(1);
+    expect(fleet.details[0].slow_camera).toBe(true);
+    expect(fleet.details[0].camera_metrics.avg_decode_ms).toBe(1250);
+  });
+
+  it('wires Wave 3 API guards (RECENT_DEALER_SWAP, BADGE_REVOKED, scan_source) and UI surfaces', () => {
+    const scanIn = readRepo('pages/api/dealer/scan-in.js');
+    const dealerScan = readRepo('pages/api/tables/dealer-scan.js');
+    expect(scanIn).toContain('RECENT_DEALER_SWAP');
+    expect(scanIn).toContain('BADGE_REVOKED');
+    expect(scanIn).toContain('scan_source');
+    expect(dealerScan).toContain('RECENT_DEALER_SWAP');
+    expect(dealerScan).toContain('BADGE_REVOKED');
+    expect(dealerScan).toContain('scan_source');
+
+    const modal = readRepo('src/components/commander/tablets/TabletSeatScanModal.jsx');
+    expect(modal).toContain('Camera Paused To Save Battery');
+    expect(modal).toContain('createCameraTabLease');
+    expect(modal).toContain('applyCameraZoomAndFocus');
+    expect(modal).toContain('tablet-quick-replace-prompt');
+
+    expect(readRepo('pages/commander/tablet/[tableNumber].js')).toContain('PendingSyncBanner');
+    expect(readRepo('pages/commander/dealer/[tableNumber].js')).toContain('canUndoDealerPush');
+    expect(readRepo('pages/commander/dealer-rotation.js')).toContain('Overdue Down');
+    expect(readRepo('pages/commander/dealers.js')).toContain('Test-Scan Badge');
+    expect(readRepo('src/components/commander/tablets/FloorReadinessDiagnosticModal.jsx')).toContain('Slow Camera');
+  });
+
+  it('hardens Open Camera stream acquisition (no broken { stream } destructuring) and staff club-card resolution (Jake Harper regression)', async () => {
+    // 1. Regression guard: no caller may destructure `{ stream }` from acquireTabletCameraStream (returns MediaStream directly)
+    const tableTabletsSrc = readRepo('pages/commander/table-tablets.js');
+    expect(tableTabletsSrc).not.toMatch(/const\s*\{\s*stream\s*\}\s*=\s*await\s+acquireTabletCameraStream/);
+    expect(tableTabletsSrc).toContain('const stream = await acquireTabletCameraStream(facingMode)');
+    const quickPairSrc = readRepo('src/components/commander/tablets/TabletQuickPairModal.jsx');
+    expect(quickPairSrc).not.toContain('acquireTabletCameraStream({');
+
+    // 2. Staff club card (`member_type: 'staff'`) resolves as staff via unique display_name or staff member_type,
+    //    while a regular player (`member_type: 'player'`) with no staff record is still refused fail-closed.
+    const { resolveStaffByQrScan } = await import('../../src/lib/commander/staffQrResolver.js');
+    const makeMockSupabase = ({ memberRow, staffRows = [] }) => ({
+      from(table) {
+        const filters = [];
+        const chain = {
+          select() { return chain; },
+          eq(k, v) { filters.push([k, v]); return chain; },
+          ilike(k, v) { filters.push([k, v]); return chain; },
+          not() { return chain; },
+          in() { return chain; },
+          order() { return chain; },
+          limit() {
+            if (table === 'commander_staff') {
+              const isInactiveQuery = filters.some(([k, v]) => k === 'is_active' && v === false);
+              const isQrQuery = filters.some(([k]) => k === 'qr_code');
+              const isMemberIdQuery = filters.some(([k]) => k === 'member_id');
+              if (isInactiveQuery || isQrQuery || isMemberIdQuery) return Promise.resolve({ data: [], error: null });
+              return Promise.resolve({ data: staffRows, error: null });
+            }
+            if (table === 'commander_members') {
+              return Promise.resolve({ data: memberRow ? [memberRow] : [], error: null });
+            }
+            return Promise.resolve({ data: [], error: null });
+          },
+          maybeSingle() {
+            return Promise.resolve({ data: null, error: null });
+          },
+        };
+        return chain;
+      },
+    });
+
+    // Case A: Staff club card (member_type='staff') matches active commander_staff by unique display_name
+    const sbNameMatch = makeMockSupabase({
+      memberRow: { id: 'm-jake', venue_id: 1996, first_name: 'Jake', last_name: 'Harper', member_type: 'staff', membership_status: 'active', qr_code: 'CMD-1996-JAKE0001' },
+      staffRows: [{ id: 'st-jake', venue_id: 1996, display_name: 'Jake Harper', role: 'dealer', is_active: true }],
+    });
+    const resName = await resolveStaffByQrScan(sbNameMatch, { venueId: 1996, rawInput: 'CMD-1996-JAKE0001', allowLegacyEmployeeMember: true });
+    expect(resName.ok).toBe(true);
+    expect(resName.staff?.id).toBe('st-jake');
+    expect(resName.matchSource).toBe('display_name');
+
+    // Case B: Staff club card (member_type='staff') even before commander_staff link succeeds with allowLegacyEmployeeMember
+    const sbStaffCard = makeMockSupabase({
+      memberRow: { id: 'm-jake2', venue_id: 1996, first_name: 'Jake', last_name: 'Harper', member_type: 'staff', membership_status: 'active', qr_code: 'CMD-1996-JAKE0002' },
+      staffRows: [],
+    });
+    const resStaffCard = await resolveStaffByQrScan(sbStaffCard, { venueId: 1996, rawInput: 'CMD-1996-JAKE0002', allowLegacyEmployeeMember: true });
+    expect(resStaffCard.ok).toBe(true);
+    expect(resStaffCard.matchSource).toBe('legacy_employee_member');
+
+    // Case C: Regular player (member_type='player') with no staff row MUST still be refused (players never have staff status)
+    const sbPlainPlayer = makeMockSupabase({
+      memberRow: { id: 'm-ply', venue_id: 1996, first_name: 'Regular', last_name: 'Player', member_type: 'player', membership_status: 'active', qr_code: 'CMD-1996-PLAY0001' },
+      staffRows: [],
+    });
+    const resPlayer = await resolveStaffByQrScan(sbPlainPlayer, { venueId: 1996, rawInput: 'CMD-1996-PLAY0001', allowLegacyEmployeeMember: true });
+    expect(resPlayer.ok).toBe(false);
+    expect(resPlayer.status).toBe(403);
+    expect(resPlayer.code).toBe('NOT_STAFF_MEMBER');
+  });
+});

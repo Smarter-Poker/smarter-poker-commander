@@ -1258,7 +1258,9 @@ export default function DealerRotation() {
                             </div>
                           )}
                         </div>
-                        {isOverdue && <span className="dr-badge overdue-badge">Push Due</span>}
+                        {mins >= 35
+                          ? <span className="dr-badge overdue-badge">Overdue Down ({mins}m)</span>
+                          : isOverdue && <span className="dr-badge overdue-badge">Push Due</span>}
                         {isWarning && !isOverdue && <span className="dr-badge push">Push Soon</span>}
                       </div>
 

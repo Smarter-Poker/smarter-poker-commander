@@ -2125,11 +2125,11 @@ export default function DealerTablet() {
       setScannerOpen(false);
       setDealerScanMode(false);
       if (d.push_string_warning) {
-        setTdNotice({ title: 'Push String Warning', lines: [d.push_string_warning] });
+        setTdNotice({ title: 'Push String Warning', lines: [d.push_string_warning], canUndoDealerPush: true });
       } else if (d.already_active) {
         setToast({ type: 'success', text: d.message || `${d.dealer?.name || 'Dealer'} Is Already Dealing At Table ${tableNumber}` });
       } else if (d.previous_dealer_ended) {
-        setTdNotice({ title: 'Dealer Push-In', lines: [d.message || `${d.dealer?.name || 'Dealer'} Replaced ${d.previous_dealer_ended}`] });
+        setTdNotice({ title: 'Dealer Push-In', lines: [d.message || `${d.dealer?.name || 'Dealer'} Replaced ${d.previous_dealer_ended}`], canUndoDealerPush: true });
       }
       broadcastChange('dealers');
     } catch { setScanError('Network Error, Try Again'); }
@@ -4884,7 +4884,20 @@ export default function DealerTablet() {
             <ClubArenaTableFelt tabletTheme={tabletTheme(tabletOps?.table_theme)} />
             <div className="tt-dealer-person" style={{ left: dealerPos.left }}>
               <SeatPortrait player={{ avatar_url: currentDealer?.photo_url }} />
-              <b>{currentDealer?.name || 'Dealer'}</b><span className="tt-dealer-label">Dealer</span>
+              <b>{currentDealer?.name || 'Dealer'}</b>
+              <span className="tt-dealer-label">
+                Dealer
+                {currentDealer?.started_at && (() => {
+                  const startMs = Date.parse(currentDealer.started_at);
+                  if (!Number.isFinite(startMs)) return null;
+                  const mins = Math.max(0, Math.floor((timerNowMs - startMs) / 60000));
+                  return (
+                    <span style={{ marginLeft: 4, fontWeight: 700, color: mins >= 35 ? '#EF4444' : '#BDD0E2' }}>
+                      · {mins}m
+                    </span>
+                  );
+                })()}
+              </span>
             </div>
             {/* Dealer Position - center of table */}
             <div className="tt-dealer-center absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center flex flex-col items-center gap-2">
@@ -6831,6 +6844,40 @@ export default function DealerTablet() {
                 ))}
               </div>
               <div className="flex gap-3">
+                {tdNotice.canUndoDealerPush && (
+                  <SatinButton
+                    variant="secondary"
+                    disabled={tdBusy !== ''}
+                    onClick={async () => {
+                      const vid = resolveVenueId();
+                      if (!vid) return;
+                      setTdBusy('undo_dealer_push');
+                      try {
+                        const res = await createDealerFetch(vid)('/api/commander/dealers/undo-push', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ venue_id: vid }),
+                        });
+                        const json = await readJson(res);
+                        if (res.ok && json?.success) {
+                          setTdNotice(null);
+                          setToast({ type: 'success', text: 'Dealer Push Undone' });
+                          broadcastChange('dealers');
+                          broadcastChange('tables');
+                        } else {
+                          setToast({ type: 'error', text: apiError(json, 'Unable To Undo Dealer Push') });
+                        }
+                      } catch {
+                        setToast({ type: 'error', text: 'Network Error Undoing Dealer Push' });
+                      } finally {
+                        setTdBusy('');
+                      }
+                    }}
+                    className="flex-1 py-3 rounded-xl text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50"
+                  >
+                    {tdBusy === 'undo_dealer_push' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />} Wrong Table? Undo Push
+                  </SatinButton>
+                )}
                 {lastBusted && (
                   <SatinButton variant="secondary" onClick={() => restoreEntry(lastBusted.entry_id, lastBusted.player_name)} disabled={tdBusy !== ''}
                     className="flex-1 py-3 rounded-xl text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
