@@ -186,7 +186,9 @@ export default async function handler(req, res) {
           }
 
           // Capture outgoing dealer on this table so push completion is auditable
-          // and duration_minutes + current_status stay in sync with tables/dealer-scan.
+          // and guard against accidental same-dealer double-scans within 60 seconds,
+          // keeping duration_minutes + current_status in sync with tables/dealer-scan.
+          const SAME_DEALER_RESCAN_COOLDOWN_MS = 60_000;
           const nowMs = Date.now();
           const nowIso = new Date(nowMs).toISOString();
           let previousDealerEnded = null;
@@ -202,6 +204,27 @@ export default async function handler(req, res) {
               if (prevRotErr) {
                   console.warn('[dealer/scan-in] previous rotation read warning:', prevRotErr.message || prevRotErr);
               } else if (Array.isArray(prevRot) && prevRot.length > 0) {
+                  const activeRow = prevRot[0];
+                  const activeStartedMs = activeRow.started_at ? Date.parse(activeRow.started_at) : NaN;
+                  const sameDealer = activeRow.dealer_id && String(activeRow.dealer_id) === String(dealerId);
+                  if (sameDealer && Number.isFinite(activeStartedMs) && (nowMs - activeStartedMs) < SAME_DEALER_RESCAN_COOLDOWN_MS) {
+                      return res.status(200).json({
+                          success: true,
+                          data: {
+                              dealer: {
+                                  name: dealerName,
+                                  photo_url: member.photo_url,
+                                  started_at: activeRow.started_at,
+                              },
+                              rotation_id: activeRow.id,
+                              table_number: tableNum,
+                              started_at: activeRow.started_at,
+                              already_active: true,
+                              rotation_completed: false,
+                              message: `${dealerName} Is Already Dealing At Table ${tableNum}`,
+                          },
+                      });
+                  }
                   for (const row of prevRot) {
                       const startedMs = row.started_at ? new Date(row.started_at).getTime() : NaN;
                       const durMins = Number.isFinite(startedMs) ? Math.max(0, Math.round((nowMs - startedMs) / 60000)) : null;

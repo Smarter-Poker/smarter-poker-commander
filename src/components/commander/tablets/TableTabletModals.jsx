@@ -102,6 +102,12 @@ export default function TableTabletModals({
     startDealerCamera,
     dealerCameraFacing = 'user',
     onToggleDealerCamera,
+    dealerTorchSupported = false,
+    dealerTorchOn = false,
+    onToggleDealerTorch,
+    dealerCameraPaused = false,
+    onUndoDealerPush,
+    undoingDealerPush = false,
     manualDealerCode,
     setManualDealerCode,
     handleDealerScan,
@@ -843,12 +849,31 @@ export default function TableTabletModals({
                         </div>
 
                         {scanResult ? (
-                            <div style={{ textAlign: 'center', padding: '24px 0' }}>
+                            <div style={{ textAlign: 'center', padding: '20px 0' }}>
                                 <CheckCircle size={48} color="#1054AE" style={{ margin: '0 auto 12px' }} />
                                 <p style={{ fontSize: 18, fontWeight: 700, color: '#F2F7FF', margin: '0 0 4px' }}>{scanResult.dealer_name}</p>
                                 <p style={{ fontSize: 13, color: '#F2F7FF', fontWeight: 600, margin: 0 }}>
-                                    Assigned To Table {scanResult.table_number}
+                                    {scanResult.queued
+                                        ? `Queued For Table ${scanResult.table_number}, Will Sync On Reconnect`
+                                        : scanResult.already_active
+                                            ? `Already Dealing At Table ${scanResult.table_number}`
+                                            : `Assigned To Table ${scanResult.table_number}`}
                                 </p>
+                                {scanResult.push_string_warning && (
+                                    <div style={{ marginTop: 12, padding: '8px 12px', borderRadius: 8, background: 'rgba(239,68,68,0.16)', border: '1px solid rgba(239,68,68,0.5)', color: '#FCA5A5', fontSize: 12, fontWeight: 600 }}>
+                                        {scanResult.push_string_warning}
+                                    </div>
+                                )}
+                                {!scanResult.queued && !scanResult.already_active && typeof onUndoDealerPush === 'function' && (
+                                    <button
+                                        type="button"
+                                        disabled={undoingDealerPush}
+                                        onClick={() => { haptic('light'); onUndoDealerPush(); }}
+                                        style={{ marginTop: 14, padding: '8px 16px', background: '#2A4560', color: '#F2F7FF', border: '1px solid #445E77', borderRadius: 8, cursor: undoingDealerPush ? 'not-allowed' : 'pointer', fontWeight: 600, fontSize: 12 }}
+                                    >
+                                        {undoingDealerPush ? 'Undoing...' : 'Wrong Table? Undo Push'}
+                                    </button>
+                                )}
                             </div>
                         ) : (
                             <>
@@ -860,27 +885,54 @@ export default function TableTabletModals({
 
                                 {scanCameraActive ? (
                                     <div style={{ textAlign: 'center' }}>
-                                        <video
-                                            ref={videoRef}
-                                            autoPlay
-                                            playsInline
-                                            muted
-                                            style={{ width: '100%', borderRadius: 12, background: '#040D18', marginBottom: 12 }}
-                                        />
-                                        <div style={{ display: 'flex', justifyContent: 'center', gap: 10 }}>
+                                        <div style={{ position: 'relative', borderRadius: 12, overflow: 'hidden', background: '#040D18', marginBottom: 12 }}>
+                                            <video
+                                                ref={videoRef}
+                                                autoPlay
+                                                playsInline
+                                                muted
+                                                style={{ width: '100%', display: 'block', borderRadius: 12, background: '#040D18' }}
+                                            />
+                                            {/* High-contrast dim-room QR framing reticle */}
+                                            <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
+                                                <div style={{ width: 160, height: 160, border: '2px solid rgba(242,247,255,0.85)', borderRadius: 12, boxShadow: '0 0 0 9999px rgba(4,13,24,0.35)' }} />
+                                            </div>
+                                            {dealerCameraPaused && (
+                                                <div style={{ position: 'absolute', inset: 0, background: 'rgba(4,13,24,0.86)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+                                                    <p style={{ margin: 0, fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}>Camera Paused</p>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => { haptic('light'); startDealerCamera(); }}
+                                                        style={{ padding: '8px 18px', background: '#1054AE', color: '#F2F7FF', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 700, fontSize: 13 }}
+                                                    >
+                                                        Resume Camera
+                                                    </button>
+                                                </div>
+                                            )}
+                                        </div>
+                                        <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 8 }}>
                                             {typeof onToggleDealerCamera === 'function' && (
                                                 <button
                                                     type="button"
                                                     onClick={() => { haptic('light'); onToggleDealerCamera(); }}
-                                                    style={{ padding: '8px 16px', background: '#132A42', color: '#F2F7FF', border: '1px solid #445E77', borderRadius: 8, cursor: 'pointer', fontWeight: 600, fontSize: 13 }}
+                                                    style={{ padding: '8px 14px', background: '#132A42', color: '#F2F7FF', border: '1px solid #445E77', borderRadius: 8, cursor: 'pointer', fontWeight: 600, fontSize: 12 }}
                                                 >
                                                     {dealerCameraFacing === 'user' ? 'Switch To Rear Camera' : 'Switch To Front Camera'}
+                                                </button>
+                                            )}
+                                            {dealerTorchSupported && typeof onToggleDealerTorch === 'function' && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => { haptic('light'); onToggleDealerTorch(); }}
+                                                    style={{ padding: '8px 14px', background: dealerTorchOn ? '#1054AE' : '#132A42', color: '#F2F7FF', border: '1px solid #445E77', borderRadius: 8, cursor: 'pointer', fontWeight: 600, fontSize: 12 }}
+                                                >
+                                                    {dealerTorchOn ? 'Light On' : 'Light'}
                                                 </button>
                                             )}
                                             <button
                                                 type="button"
                                                 onClick={() => { haptic(); stopDealerCamera(); }}
-                                                style={{ padding: '8px 20px', background: '#2A4560', color: '#F2F7FF', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600, fontSize: 13 }}
+                                                style={{ padding: '8px 18px', background: '#2A4560', color: '#F2F7FF', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600, fontSize: 12 }}
                                             >
                                                 Cancel
                                             </button>

@@ -47,4 +47,40 @@ export function ensureQrFallbackInstalled() {
   installQrDecoderFallback();
 }
 
+let prewarmed = false;
+
+/**
+ * Idle pre-warm for Safari / iPadOS (browsers lacking window.BarcodeDetector).
+ * Fetches and initializes zxing_reader.wasm during browser idle time so the
+ * very first camera scan decodes in <200ms without a 1-2s cold start.
+ */
+export function prewarmQrDecoderOnIdle() {
+  if (prewarmed || typeof window === 'undefined') return false;
+  if ('BarcodeDetector' in window && typeof window.BarcodeDetector === 'function') {
+    return false; // Native hardware decoder available; skip WASM download
+  }
+  prewarmed = true;
+  const run = () => {
+    import('zxing-wasm/reader')
+      .then((mod) => {
+        if (typeof mod.prepareZXingModule === 'function') {
+          mod.prepareZXingModule({
+            overrides: { locateFile: () => resolveZxingWasmUrl() },
+            fireImmediately: true,
+          });
+        }
+      })
+      .catch(() => {
+        // Non-fatal: scanner will retry on demand
+        prewarmed = false;
+      });
+  };
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(run, { timeout: 2500 });
+  } else {
+    setTimeout(run, 1200);
+  }
+  return true;
+}
+
 installQrDecoderFallback();
