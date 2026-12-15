@@ -40,6 +40,10 @@ const FlightMergeModal = dynamic(
   () => import('../../../../src/components/commander/td/FlightMergeModal'),
   { ssr: false }
 );
+const Wave5TdOperationsPanels = dynamic(
+  () => import('../../../../src/components/commander/td/Wave5TdOperationsPanels'),
+  { ssr: false }
+);
 
 const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
   typeof err === 'string' ? err : err?.message || fallback;
@@ -1766,6 +1770,15 @@ export default function TDTablesMap() {
               </div>
             </div>
           )}
+
+          {/* Wave 5: Multi-Room Zone Break Planner, Alternate Seat-Hold Queue, Conflict Guard & Find My Seat */}
+          <Wave5TdOperationsPanels
+            mode="tables"
+            tournament={floor?.tournament || {}}
+            tables={tables}
+            alternates={floor?.alternates || []}
+            onToast={setToast}
+          />
         </div>
 
         {/* ===== TABLE DETAIL MODAL ===== */}

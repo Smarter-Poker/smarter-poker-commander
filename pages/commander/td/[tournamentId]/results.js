@@ -45,6 +45,10 @@ const Wave4TdOperationsPanels = dynamic(
     () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
     { ssr: false }
 );
+const Wave5TdOperationsPanels = dynamic(
+    () => import('../../../../src/components/commander/td/Wave5TdOperationsPanels'),
+    { ssr: false }
+);
 
 const NAV_ITEMS = [
     { key: 'control', label: 'Control', path: '' },
@@ -1159,6 +1163,18 @@ export default function TDResults() {
                             entries={liveEntries}
                             autoTuneEngine={computePostEventStructureAutoTune}
                             autoTuneAction="auto_tune_template"
+                            onToast={setToast}
+                        />
+                    </div>
+
+                    {/* Wave 5: 1-Click Hendon Mob CSV / GPI JSON Official Results & Winner Media Pack */}
+                    <div className="no-print">
+                        <Wave5TdOperationsPanels
+                            mode="results"
+                            tournamentId={tournamentId}
+                            tournament={tournament}
+                            entries={liveEntries}
+                            venueName={tournament?.venue_name || 'Poker Room'}
                             onToast={setToast}
                         />
                     </div>

@@ -68,6 +68,13 @@ import {
   computeTableBreakingOrder,
   formatTournamentCurrency,
 } from '../../../lib/commander/tournamentAnalytics';
+import {
+  buildFloorDispatchTicket,
+  evaluatePlayerPenaltyState,
+  computeMixedGameRotationState,
+  reconcileBreakChipCounts,
+  evaluateTagTeamRosterState,
+} from '../../../lib/commander/tournamentOperationsWave5';
 
 export function extractDeviceTelemetry(device) {
   const tel = device?.telemetry && typeof device.telemetry === 'object' ? device.telemetry : {};
@@ -838,6 +845,12 @@ export function FullscreenTableChrome({
   const [bagProofPlayerPin, setBagProofPlayerPin] = useState('');
   const [bagProofBusy, setBagProofBusy] = useState(false);
 
+  // Wave 5 Table Action Bar state
+  const [wave5Busy, setWave5Busy] = useState('');
+  const [wave5MixedHand, setWave5MixedHand] = useState(1);
+  const [wave5TagTeamIdx, setWave5TagTeamIdx] = useState(0);
+  const [wave5TagSwaps, setWave5TagSwaps] = useState([]);
+
   useEffect(() => {
     setSeatTimeBanks({});
     setSelectedTimeBankSeat(null);
@@ -895,7 +908,15 @@ export function FullscreenTableChrome({
         bags_unbagged: Boolean(savedReady.bags_unbagged),
       });
     }
-  }, [fullscreenTableNum, tournamentData.hand_for_hand_state, tournamentSettings.hand_for_hand_state, tournamentSettings.break_readiness, tournamentData.clock?.clock_state?.break_readiness]);
+    const mgHand = Number(
+      tournamentSettings.mixed_game?.current_hand_number
+      ?? tournamentSettings.wave5?.mixed_game?.current_hand_number
+      ?? tournamentData.mixed_game?.current_hand_number
+    );
+    if (Number.isFinite(mgHand) && mgHand >= 1) {
+      setWave5MixedHand(mgHand);
+    }
+  }, [fullscreenTableNum, tournamentData.hand_for_hand_state, tournamentSettings.hand_for_hand_state, tournamentSettings.break_readiness, tournamentData.clock?.clock_state?.break_readiness, tournamentSettings.mixed_game?.current_hand_number, tournamentSettings.wave5?.mixed_game?.current_hand_number, tournamentData.mixed_game?.current_hand_number]);
 
   const fullscreenSeats = useMemo(() => {
     if (!fullscreenTable) return [];
@@ -1130,6 +1151,186 @@ export function FullscreenTableChrome({
     }
   }, [fullscreenTable?.tournament_id, fullscreenTableNum, bagProofBusy, bagProofDealerBadge, bagProofPlayerPin, bagProofEntryId, bagProofSeal, bagProofChips, bagProofPhotoRef, fullscreenSeats, commanderFetchFn, parseApiResponse, broadcastChange, setToast, onStacksSaved]);
 
+  const wave5MixedCfg = tournamentSettings.mixed_game || tournamentSettings.wave5?.mixed_game || tournamentData.mixed_game || {};
+  const wave5MixedState = useMemo(() => computeMixedGameRotationState({
+    rotationKey: wave5MixedCfg.rotation_key || wave5MixedCfg.rotationKey || tournamentSettings.game_variant || 'horse',
+    customGames: Array.isArray(wave5MixedCfg.custom_games || wave5MixedCfg.games) ? (wave5MixedCfg.custom_games || wave5MixedCfg.games) : null,
+    mode: wave5MixedCfg.mode || 'hands',
+    handsPerGame: Number(wave5MixedCfg.hands_per_game ?? wave5MixedCfg.handsPerGame ?? 8) || 8,
+    minutesPerGame: Number(wave5MixedCfg.minutes_per_game ?? wave5MixedCfg.minutesPerGame ?? 30) || 30,
+    currentHandNumber: wave5MixedHand,
+    elapsedMinutes: Number(wave5MixedCfg.elapsed_minutes ?? wave5MixedCfg.elapsedMinutes ?? 0) || 0,
+    dealerSelectedGame: wave5MixedCfg.dealer_selected_game || wave5MixedCfg.dealerSelectedGame || '',
+  }), [wave5MixedCfg, tournamentSettings.game_variant, wave5MixedHand]);
+
+  const wave5PenalizedSeats = useMemo(() => {
+    const out = [];
+    for (const seat of fullscreenSeats) {
+      const pen = seat?.penalty || seat?.active_penalty || seat?.metadata?.penalty;
+      if (!pen) continue;
+      const evalState = evaluatePlayerPenaltyState({
+        penaltyType: pen.penalty_type || pen.type || '1_orbit',
+        tableSeats: Number(fullscreenTable?.max_seats || 9),
+        handsElapsed: Number(pen.hands_elapsed || 0),
+        startedAtMs: Number(pen.started_at_ms || (pen.started_at ? Date.parse(pen.started_at) : 0)) || 0,
+        priorPenaltyCount: Number(pen.prior_penalty_count || 0),
+        reason: pen.reason || '',
+      });
+      if (evalState.is_active) {
+        out.push({
+          seatNumber: seat.seat_number,
+          playerName: seat.player_name || `Seat ${seat.seat_number}`,
+          banner: evalState.sitting_out_banner,
+        });
+      }
+    }
+    return out;
+  }, [fullscreenSeats, fullscreenTable?.max_seats]);
+
+  const wave5TagTeamMembers = useMemo(() => {
+    const cfgMembers = asArray(tournamentSettings.tag_team?.members || tournamentSettings.wave5?.tag_team?.members);
+    if (cfgMembers.length >= 2) return cfgMembers;
+    return [
+      { id: 'member-a', name: 'Partner A' },
+      { id: 'member-b', name: 'Partner B' },
+    ];
+  }, [tournamentSettings.tag_team?.members, tournamentSettings.wave5?.tag_team?.members]);
+
+  const wave5TagTeamState = useMemo(() => evaluateTagTeamRosterState({
+    teamId: `table-${fullscreenTableNum || 1}`,
+    members: wave5TagTeamMembers,
+    activeMemberId: wave5TagTeamMembers[wave5TagTeamIdx % wave5TagTeamMembers.length]?.id,
+    swapHistory: wave5TagSwaps,
+    mandatoryMinSwaps: 1,
+  }), [fullscreenTableNum, wave5TagTeamMembers, wave5TagTeamIdx, wave5TagSwaps]);
+
+  const handleWave5FloorDispatch = useCallback(async (category, label) => {
+    const tid = fullscreenTable?.tournament_id;
+    const tNum = Number(fullscreenTableNum);
+    if (!tid || !Number.isInteger(tNum) || tNum <= 0 || wave5Busy) return;
+    haptic?.();
+    const ticket = buildFloorDispatchTicket({
+      tableNumber: tNum,
+      category,
+      requestedBy: `Table ${tNum} Tablet`,
+    });
+    setWave5Busy(category);
+    try {
+      const fetchFn = commanderFetchFn || commanderFetch;
+      const r = await fetchFn(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'floor_dispatch_ticket',
+          table_number: tNum,
+          category: ticket.category,
+          ticket,
+        }),
+      });
+      const j = parseApiResponse ? await parseApiResponse(r) : await r.json().catch(() => null);
+      if (r.ok && j?.success !== false) {
+        broadcastChange?.('tournaments');
+        setToast?.({ type: 'success', text: `${label} Dispatched For Table ${tNum} (${ticket.id})` });
+      } else {
+        setToast?.({ type: 'error', text: apiError(j, `${label} Dispatch Failed`) });
+      }
+    } catch {
+      setToast?.({ type: 'error', text: `Network Error Dispatching ${label}` });
+    } finally {
+      setWave5Busy('');
+    }
+  }, [fullscreenTable?.tournament_id, fullscreenTableNum, wave5Busy, haptic, commanderFetchFn, parseApiResponse, broadcastChange, setToast]);
+
+  const handleWave5AdvanceMixedGame = useCallback(async () => {
+    const tid = fullscreenTable?.tournament_id;
+    const tNum = Number(fullscreenTableNum);
+    if (!tid || !Number.isInteger(tNum) || tNum <= 0 || wave5Busy) return;
+    haptic?.();
+    const perGame = Number(wave5MixedState.units_per_game || 8);
+    const nextHand = wave5MixedHand + perGame;
+    setWave5Busy('advance_mixed_game');
+    try {
+      const fetchFn = commanderFetchFn || commanderFetch;
+      const r = await fetchFn(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'advance_mixed_game',
+          table_number: tNum,
+          current_hand_number: nextHand,
+          next_game: wave5MixedState.next_game,
+        }),
+      });
+      const j = parseApiResponse ? await parseApiResponse(r) : await r.json().catch(() => null);
+      if (r.ok && j?.success !== false) {
+        setWave5MixedHand(nextHand);
+        broadcastChange?.('tournaments');
+        setToast?.({ type: 'success', text: `Mixed Game Advanced To ${wave5MixedState.next_game}` });
+      } else {
+        setToast?.({ type: 'error', text: apiError(j, 'Advance Mixed Game Failed') });
+      }
+    } catch {
+      setToast?.({ type: 'error', text: 'Network Error Advancing Mixed Game' });
+    } finally {
+      setWave5Busy('');
+    }
+  }, [fullscreenTable?.tournament_id, fullscreenTableNum, wave5Busy, haptic, wave5MixedState, wave5MixedHand, commanderFetchFn, parseApiResponse, broadcastChange, setToast]);
+
+  const handleWave5SubmitBreakChips = useCallback(async () => {
+    const tid = fullscreenTable?.tournament_id;
+    const tNum = Number(fullscreenTableNum);
+    if (!tid || !Number.isInteger(tNum) || tNum <= 0 || wave5Busy) return;
+    haptic?.();
+    const submissions = fullscreenSeats
+      .filter((s) => s && s.status !== 'eliminated')
+      .map((s) => ({
+        player_id: s.player_id || s.entry_id || s.id || null,
+        player_name: s.player_name || `Seat ${s.seat_number}`,
+        table_number: tNum,
+        seat_number: Number(s.seat_number) || 0,
+        chip_count: Number(s.current_chips ?? s.chips ?? 0) || 0,
+        dealer_verified: true,
+      }));
+    const reconciled = reconcileBreakChipCounts(submissions, {
+      totalChipsInPlay: Number(tournamentData.total_chips_in_play || 0),
+    });
+    setWave5Busy('submit_break_chips');
+    try {
+      const fetchFn = commanderFetchFn || commanderFetch;
+      const r = await fetchFn(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'submit_break_chips',
+          table_number: tNum,
+          dealer_verified: true,
+          submissions,
+          summary: reconciled,
+        }),
+      });
+      const j = parseApiResponse ? await parseApiResponse(r) : await r.json().catch(() => null);
+      if (r.ok && j?.success !== false) {
+        broadcastChange?.('tournaments');
+        setToast?.({ type: 'success', text: `Dealer-Verified Break Chips Submitted (${reconciled.verified_count} Seats)` });
+      } else {
+        setToast?.({ type: 'error', text: apiError(j, 'Break Chip Count Submit Failed') });
+      }
+    } catch {
+      setToast?.({ type: 'error', text: 'Network Error Submitting Break Chip Counts' });
+    } finally {
+      setWave5Busy('');
+    }
+  }, [fullscreenTable?.tournament_id, fullscreenTableNum, wave5Busy, haptic, fullscreenSeats, tournamentData.total_chips_in_play, commanderFetchFn, parseApiResponse, broadcastChange, setToast]);
+
+  const handleWave5TagTeamSwap = useCallback(() => {
+    haptic?.();
+    const nextIdx = (wave5TagTeamIdx + 1) % wave5TagTeamMembers.length;
+    const nextMember = wave5TagTeamMembers[nextIdx];
+    setWave5TagTeamIdx(nextIdx);
+    setWave5TagSwaps((prev) => [...prev, { to_member_id: nextMember?.id, at: Date.now() }]);
+    setToast?.({ type: 'success', text: `Tag-Team Active Player Swapped To ${nextMember?.name || 'Partner'}` });
+  }, [haptic, wave5TagTeamIdx, wave5TagTeamMembers, setToast]);
+
   if (!fullscreenTable) return null;
 
   const n = fullscreenTable.table_number || fullscreenTable.number;
@@ -1204,6 +1405,103 @@ export function FullscreenTableChrome({
             {h4hComplete ? <CheckCircle size={15} aria-hidden="true" /> : <Hand size={15} aria-hidden="true" />}
             {h4hBusy ? 'Syncing...' : h4hComplete ? 'Hand Complete (Tap To Undo)' : 'Hand Complete'}
           </SatinButton>
+        </div>
+      )}
+      {isTournamentTable(fullscreenTable) && fullscreenTable.tournament_id && (
+        <div
+          data-testid="fullscreen-wave5-action-bar"
+          style={{
+            position: 'absolute', top: isH4hActive ? 110 : 54, left: '50%', transform: 'translateX(-50%)', zIndex: 71,
+            display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'center',
+            padding: '5px 10px', borderRadius: 12, maxWidth: '94vw',
+            background: '#0D192E', border: '1px solid #445E77',
+            boxShadow: '0 4px 16px rgba(0,0,0,0.45)',
+          }}
+        >
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            disabled={Boolean(wave5Busy)}
+            data-testid="fullscreen-w5-call-floor"
+            onClick={() => handleWave5FloorDispatch('floor_call', 'Floor Call')}
+            style={{ minHeight: 34, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
+          >
+            <Bell size={13} aria-hidden="true" /> Call Floor
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            disabled={Boolean(wave5Busy)}
+            data-testid="fullscreen-w5-chip-fill"
+            onClick={() => handleWave5FloorDispatch('chip_fill', 'Chip Fill')}
+            style={{ minHeight: 34, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
+          >
+            <Coins size={13} aria-hidden="true" /> Chip Fill
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            disabled={Boolean(wave5Busy)}
+            data-testid="fullscreen-w5-color-up-runner"
+            onClick={() => handleWave5FloorDispatch('color_up_runner', 'Color-Up Runner')}
+            style={{ minHeight: 34, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
+          >
+            <RefreshCw size={13} aria-hidden="true" /> Color-Up Runner
+          </SatinButton>
+          <span
+            data-testid="fullscreen-w5-mixed-game-pill"
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 6,
+              padding: '4px 10px', borderRadius: 999,
+              background: '#0D192E', border: '1px solid #1054AE',
+              color: '#F2F7FF', fontSize: 11, fontWeight: 800,
+            }}
+          >
+            {wave5MixedState.active_game} · Next: {wave5MixedState.next_game}
+          </span>
+          <SatinButton
+            variant="primary"
+            size="sm"
+            disabled={Boolean(wave5Busy)}
+            data-testid="fullscreen-w5-advance-mixed"
+            onClick={handleWave5AdvanceMixedGame}
+            style={{ minHeight: 34, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
+          >
+            Advance Game
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            disabled={Boolean(wave5Busy)}
+            data-testid="fullscreen-w5-break-chips"
+            onClick={handleWave5SubmitBreakChips}
+            style={{ minHeight: 34, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
+          >
+            <CheckCircle size={13} aria-hidden="true" /> Break Chip Count
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            data-testid="fullscreen-w5-tag-team-swap"
+            onClick={handleWave5TagTeamSwap}
+            style={{ minHeight: 34, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
+          >
+            <Users size={13} aria-hidden="true" /> Tag-Team: {wave5TagTeamState.active_player_name}
+          </SatinButton>
+          {wave5PenalizedSeats.map((p) => (
+            <span
+              key={`pen-${p.seatNumber}`}
+              data-testid={`fullscreen-w5-penalty-seat-${p.seatNumber}`}
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: 4,
+                padding: '4px 8px', borderRadius: 999,
+                background: '#0D192E', border: '1px solid #EF4444',
+                color: '#FCA5A5', fontSize: 10, fontWeight: 800,
+              }}
+            >
+              S{p.seatNumber}: {p.banner}
+            </span>
+          ))}
         </div>
       )}
       {isBreakOrPaused && (
