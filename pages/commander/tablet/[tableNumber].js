@@ -2145,11 +2145,21 @@ export default function TabletDisplay() {
                     <SatinButton variant="primary"
                         type="button"
                         disabled={preview}
-                        onClick={() => { setSeatScanInitialCode(''); setSeatScanTarget(firstOpenSeat); setSeatScanOpen(true); }}
+                        onClick={() => { setSeatScanInitialCode(''); setSeatScanTarget(firstOpenSeat); setSeatScanIntent('auto'); setSeatScanOpen(true); }}
                         aria-label="Sit Player By QR Camera"
                         style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #1054AE', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
                     >
                         <QrCode size={14} color="currentColor" /> {copy.sitPlayer}
+                    </SatinButton>
+                    <SatinButton variant="secondary"
+                        type="button"
+                        disabled={preview}
+                        data-testid="tablet-dealer-scan-in-btn"
+                        onClick={() => { setSeatScanTarget(null); setSeatScanInitialCode(''); setSeatScanIntent('dealer'); setSeatScanOpen(true); }}
+                        aria-label="Dealer Scan-In"
+                        style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #445E77', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                    >
+                        <QrCode size={14} color="#1054AE" /> Dealer Scan-In
                     </SatinButton>
                     {canUseDealerTools && (
                         <TabletDealerActions key={toolScope} players={players} tableNumber={tableNumber}
