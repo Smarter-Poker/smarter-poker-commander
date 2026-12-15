@@ -51,6 +51,10 @@ const Wave5TdOperationsPanels = dynamic(
     () => import('../../../../src/components/commander/td/Wave5TdOperationsPanels'),
     { ssr: false }
 );
+const Wave6TdOperationsPanels = dynamic(
+    () => import('../../../../src/components/commander/td/Wave6TdOperationsPanels'),
+    { ssr: false }
+);
 
 const TdLeagueContextStrip = dynamic(
     () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
@@ -1251,6 +1255,18 @@ export default function TDResults() {
                     {/* Wave 5: 1-Click Hendon Mob CSV / GPI JSON Official Results & Winner Media Pack */}
                     <div className="no-print">
                         <Wave5TdOperationsPanels
+                            mode="results"
+                            tournamentId={tournamentId}
+                            tournament={tournament}
+                            entries={liveEntries}
+                            venueName={tournament?.venue_name || 'Poker Room'}
+                            onToast={setToast}
+                        />
+                    </div>
+
+                    {/* Wave 6: 1-Click Festival Compliance & CPA Audit Binder */}
+                    <div className="no-print">
+                        <Wave6TdOperationsPanels
                             mode="results"
                             tournamentId={tournamentId}
                             tournament={tournament}
