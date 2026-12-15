@@ -1034,7 +1034,7 @@ export default function TaxCompliance() {
                 { key: 'all', label: 'all' },
                 { key: 'pending', label: 'pending' },
                 { key: 'generated', label: 'generated' },
-                { key: 'league', label: 'league season prize' },
+                { key: 'league', label: 'League Season Prize' },
               ].map((f) => (
                 <SatinChip
                   key={f.key}
