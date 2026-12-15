@@ -32,10 +32,7 @@ import { tabletTheme } from '../../../src/lib/commander/tabletTheme';
 import { tabletControlFeedback } from '../../../src/lib/commander/tabletFeedback';
 import { cashClockUrgent } from '../../../src/lib/commander/cashClockUrgent';
 import SeatPortrait from '../../../src/components/commander/tablets/SeatPortrait';
-const TabletFeltIdentity = dynamic(
-    () => import('../../../src/components/commander/tablets/TabletFeltIdentity'),
-    { ssr: false }
-);
+import TabletFeltIdentity from '../../../src/components/commander/tablets/TabletFeltIdentity';
 import useTabletPlayerPress from '../../../src/hooks/useTabletPlayerPress';
 import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
