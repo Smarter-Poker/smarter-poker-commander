@@ -395,7 +395,7 @@ describe('6. Forensic hardening regressions (schema safety, readiness warn, tele
 
   it('tabletTelemetry detects unavailable camera and skips unknown in headers so it never clobbers real states', async () => {
     const { collectTabletTelemetry, buildTelemetryHeaders } = await import('../../src/lib/commander/tabletTelemetry.js');
-    const tel = await collectTabletTelemetry({ navigatorObj: { onLine: true } });
+    const tel = await collectTabletTelemetry({ navigatorObj: { onLine: true, mediaDevices: null } });
     expect(tel.camera_permission).toBe('unavailable');
     expect(buildTelemetryHeaders({ camera_permission: 'unknown' })).not.toHaveProperty('x-tablet-camera-permission');
     expect(buildTelemetryHeaders({ camera_permission: 'unavailable' })['x-tablet-camera-permission']).toBe('unavailable');

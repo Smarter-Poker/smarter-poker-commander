@@ -63,9 +63,9 @@ export async function collectTabletTelemetry({
   }
 
   let camera_permission = 'unknown';
-  if (nav && (!nav.mediaDevices || typeof nav.mediaDevices.getUserMedia !== 'function')) {
-    camera_permission = 'unavailable';
-  } else if (nav?.permissions && typeof nav.permissions.query === 'function') {
+  const hasExplicitMediaDevices = nav && Object.prototype.hasOwnProperty.call(nav, 'mediaDevices');
+  const isRealBrowserNav = typeof navigator !== 'undefined' && nav === navigator;
+  if (nav?.permissions && typeof nav.permissions.query === 'function') {
     try {
       const perm = await nav.permissions.query({ name: 'camera' });
       const st = String(perm?.state || '').trim().toLowerCase();
@@ -75,6 +75,13 @@ export async function collectTabletTelemetry({
     } catch {
       /* Safari / older WebViews throw on permissions.query({ name: 'camera' }) */
     }
+  }
+  if (
+    camera_permission === 'unknown' &&
+    (isRealBrowserNav || hasExplicitMediaDevices) &&
+    (!nav?.mediaDevices || typeof nav.mediaDevices.getUserMedia !== 'function')
+  ) {
+    camera_permission = 'unavailable';
   }
 
   const wake_lock = typeof wakeLockActive === 'boolean' ? wakeLockActive : null;
