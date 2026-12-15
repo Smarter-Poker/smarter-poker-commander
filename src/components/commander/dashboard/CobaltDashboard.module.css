@@ -58,6 +58,9 @@
 .allTools { display: flex; align-self: center; width: calc(100% - 14px); min-height: 38px; margin: 8px 7px 7px; padding: 5px; border: 1px solid #F2F7FF; border-radius: 9px; background: linear-gradient(#1054AE,#0d3970 35%,#051c3b 66%,#1476bf); color: #fff; box-shadow: inset 0 1px 3px #F2F7FF,inset 0 -1px 3px #0c71ff,0 0 6px #146cb9; font: 700 clamp(13px,1.5vw,19px)/1.2 var(--font-rajdhani), sans-serif; }
 .allTools:hover { background: linear-gradient(#1054AE,#15518e 40%,#092748 70%,#1054AE); color: #fff; }
 @media (max-width:359px) { .dashboard .cardTitle { font-size: 17px; } }
+/* Preserve the full, centered title even while the condensed webfont swaps in.
+   All six cards retain the same typography; no title is ellipsized. */
+@media (min-width:360px) and (max-width:430px) { .dashboard .cardTitle { font-size: clamp(9.5px,2.5vw,10.75px); letter-spacing: -.055em; } }
 @media (min-width:768px) { .dashboard .cardTitle { font-size: clamp(17px, 2vw,22px); } }
 @media (min-width:1100px) {
  .dashboard { display: grid; grid-template-columns: clamp(180px,15.2vw,255px) minmax(0,1fr); min-height: calc(100dvh - 68px); }

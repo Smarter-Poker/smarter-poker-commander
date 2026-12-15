@@ -317,7 +317,7 @@ const roomDialog = (page: Page, title: string) => page.getByRole('dialog', { nam
 const roomTrigger = (page: Page, title: string) => page.getByRole('button', { name: `Open ${title} Tools`, exact: true });
 const dashboardUrl = /\/commander\/dashboard$/;
 
-for (const width of [320, 375, 393, 430, 768, 1024, 1440]) {
+for (const width of [320, 360, 375, 393, 430, 768, 1024, 1440]) {
   test(`responsive dashboard at ${width}px keeps full titles, six artworks and Pulse first`, async ({ page, dashboard }, info) => {
     await page.setViewportSize({ width, height: width === 1440 ? 1100 : 900 });
     await dashboard.open();
@@ -409,6 +409,22 @@ for (const width of [320, 375, 393, 430, 768, 1024, 1440]) {
     }
     expect(new Set(layout.titles.map(title => title.fontSize)).size, 'all six titles use the same readable size').toBe(1);
     await page.screenshot({ path: info.outputPath(`cobalt-dashboard-${width}.png`), fullPage: true });
+    if (width >= 360 && width <= 430) {
+      // Font swap must never temporarily crop a title on a narrow two-column card.
+      await page.addStyleTag({ content: '[data-room-card-title] { font-family: Arial, sans-serif !important; }' });
+      const fallback = await page.locator('[data-room-card-title]').evaluateAll(titles => titles.map(title => {
+        const range = document.createRange();
+        range.selectNodeContents(title);
+        const text = range.getBoundingClientRect();
+        const box = title.getBoundingClientRect();
+        return { title: title.textContent, overflow: Math.max(box.left - text.left, text.right - box.right),
+          lines: [...range.getClientRects()].filter(rect => rect.width > 0).length };
+      }));
+      for (const title of fallback) {
+        expect(title.lines, `${title.title} must stay on one line during fallback`).toBe(1);
+        expect(title.overflow, `${title.title} must fit before the webfont loads`).toBeLessThanOrEqual(0.5);
+      }
+    }
   });
 }
 
