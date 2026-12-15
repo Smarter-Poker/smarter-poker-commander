@@ -236,6 +236,38 @@ async function setupLeagueRoom(context: BrowserContext, baseURL: string | undefi
     if (path === '/public/league-sponsor-track') {
       return route.fulfill({ headers, json: { success: true, data: { tracked: true } } });
     }
+    if (path === '/public/league-career') {
+      return route.fulfill({
+        headers,
+        json: {
+          success: true,
+          data: {
+            venue_id: VENUE_ID,
+            seasons_counted: 4,
+            leaders: [
+              {
+                rank: 1,
+                player_name: 'Elena Vance',
+                titles: 2,
+                lifetime_points: 1840,
+                career_wins: 9,
+                career_final_tables: 16,
+                best_season_points: 540,
+              },
+              {
+                rank: 2,
+                player_name: 'Marcus Sterling',
+                titles: 1,
+                lifetime_points: 1520,
+                career_wins: 6,
+                career_final_tables: 12,
+                best_season_points: 465,
+              },
+            ],
+          },
+        },
+      });
+    }
     if (path === `/leagues/${LEAGUE_ID}/season`) {
       if (req.method() === 'GET') {
         const view = url.searchParams.get('view');
@@ -308,6 +340,61 @@ async function setupLeagueRoom(context: BrowserContext, baseURL: string | undefi
             },
           });
         }
+        if (view === 'health') {
+          return route.fulfill({
+            headers,
+            json: {
+              success: true,
+              data: {
+                race_competitiveness: 'Tight Race',
+                leader_gap: 65,
+                dues_collection_pct: 82,
+                dues_paid_count: 34,
+                enrolled_count: 42,
+                repeat_retention_pct: 76,
+                one_and_done_count: 6,
+              },
+            },
+          });
+        }
+        if (view === 'bubble_watch') {
+          return route.fulfill({
+            headers,
+            json: {
+              success: true,
+              data: {
+                leader: { player_name: 'Elena Vance', points: 420 },
+                top_climbers: [{ player_name: 'Elena Vance', rank: 1, rank_delta: 3 }],
+                newly_clinched: [{ player_name: 'Elena Vance', rank: 1 }],
+                bubble_players: [
+                  { player_name: 'Marcus Sterling', rank: 2, points_from_cut: 0, qualified: true },
+                  { player_name: 'Devon Brooks', rank: 3, points_from_cut: 65, qualified: false },
+                ],
+              },
+            },
+          });
+        }
+        if (view === 'readiness') {
+          return route.fulfill({
+            headers,
+            json: {
+              success: true,
+              data: {
+                ready: false,
+                checks: [
+                  { id: 'rules_locked', label: 'Scoring Rules Locked', passed: true, detail: 'Rulebook Locked With Digest' },
+                  { id: 'open_disputes', label: 'Zero Open Player Disputes', passed: true, detail: 'No Open Questions' },
+                  { id: 'cut_line_ties', label: 'No Unresolved Cut-Line Ties', passed: true, detail: 'Clean Cut Line' },
+                  { id: 'dues_settled', label: 'Qualifier Dues Settled', passed: true, detail: 'All Qualifiers Paid' },
+                  { id: 'standings_finalized', label: 'Final Standings Published', passed: false, detail: 'Publish Standings Before Finale' },
+                ],
+                w2g_alerts: [
+                  { place: 1, player_name: 'Elena Vance', amount: 5200 },
+                ],
+              },
+            },
+          });
+        }
         return route.fulfill({ headers, json: { success: true, data: {} } });
       }
       const body = req.postDataJSON();
@@ -359,6 +446,45 @@ async function setupLeagueRoom(context: BrowserContext, baseURL: string | undefi
       if (body.action === 'review_roster_request') {
         return route.fulfill({ headers, json: { success: true, data: { request_id: body.request_id, status: body.decision } } });
       }
+      if (body.action === 'send_segmented_broadcast') {
+        return route.fulfill({
+          headers,
+          json: {
+            success: true,
+            data: {
+              sent: 14,
+              skipped_quiet_hours: 1,
+              skipped_rg: 1,
+              segment: body.segment || 'all_active',
+            },
+          },
+        });
+      }
+      if (body.action === 'push_circuit_rules') {
+        return route.fulfill({
+          headers,
+          json: {
+            success: true,
+            data: {
+              updated_feeders: 1,
+              feeder_names: ['Dallas Feeder'],
+            },
+          },
+        });
+      }
+      if (body.action === 'pay_dues_comp') {
+        return route.fulfill({
+          headers,
+          json: {
+            success: true,
+            data: {
+              paid: true,
+              amount: 50,
+              remaining_comp_balance: 125,
+            },
+          },
+        });
+      }
       return route.fulfill({ headers, json: { success: true, data: { ok: true } } });
     }
 
@@ -386,7 +512,19 @@ test('staff Season Console operates Standings, Direct Schedule, Offline Finish S
   const dialog = page.getByRole('dialog', { name: /Austin Championship League Season Console/i });
   await expect(dialog).toBeVisible();
 
-  // Standings tab shows Integrity Check banner, Cut Line, Clinched, Qualified, and Semi-Final badges
+  // Standings tab shows Owner Season Health, Bubble Watch, Integrity Check banner, Cut Line, Clinched, Qualified, and Semi-Final badges
+  const seasonHealth = dialog.getByTestId('league-season-health');
+  await expect(seasonHealth).toBeVisible();
+  await expect(seasonHealth.getByText('Tight Race')).toBeVisible();
+  await expect(seasonHealth.getByText('82%')).toBeVisible();
+  await expect(seasonHealth.getByText('76%')).toBeVisible();
+
+  const bubbleWatch = dialog.getByTestId('league-bubble-watch');
+  await expect(bubbleWatch).toBeVisible();
+  await expect(bubbleWatch.getByText('Top Climbers')).toBeVisible();
+  await expect(bubbleWatch.getByText('Bubble Players')).toBeVisible();
+  await expect(bubbleWatch.getByText(/Devon Brooks/)).toBeVisible();
+
   const integrityBanner = dialog.getByTestId('league-integrity-banner');
   await expect(integrityBanner).toBeVisible();
   await expect(integrityBanner.getByText(/Possible duplicate alias/)).toBeVisible();
@@ -409,8 +547,23 @@ test('staff Season Console operates Standings, Direct Schedule, Offline Finish S
   await dialog.getByRole('button', { name: 'Score Offline Event' }).click();
   await expect.poll(() => actionsCalled.some(a => a.action === 'log_offline_event' && a.finishes?.length === 2)).toBe(true);
 
-  // Season tab: Phase 6 TOC Finale, Roll Over Season, Sponsor ROI, Locked Rulebook Digest, Regional Circuit Rollup, and Social Auto-Post
+  // Season tab: Phase 7 Pre-Finale Readiness Gate & Segmented Broadcast + Phase 6 TOC Finale, Roll Over Season, Sponsor ROI, Locked Rulebook Digest, Regional Circuit Rollup, and Social Auto-Post
   await dialog.getByRole('tab', { name: 'Season' }).click();
+  const readinessGate = dialog.getByTestId('league-readiness-gate');
+  await expect(readinessGate).toBeVisible();
+  await expect(readinessGate.getByText('Scoring Rules Locked')).toBeVisible();
+  await expect(readinessGate.getByText('Final Standings Published')).toBeVisible();
+  await expect(readinessGate.getByTestId('league-w2g-alert')).toBeVisible();
+  await expect(readinessGate.getByText(/5,200/)).toBeVisible();
+
+  const broadcastCard = dialog.getByTestId('league-segmented-broadcast');
+  await expect(broadcastCard).toBeVisible();
+  await broadcastCard.locator('select').selectOption('bubble');
+  await broadcastCard.getByPlaceholder('Double Points Night Starts At 7 PM').fill('Final Week Bubble Push Starts Friday');
+  await broadcastCard.getByRole('button', { name: 'Send Segment Broadcast' }).click();
+  await expect.poll(() => actionsCalled.some(a => a.action === 'send_segmented_broadcast' && a.segment === 'bubble' && a.message === 'Final Week Bubble Push Starts Friday')).toBe(true);
+  await expect(broadcastCard.getByText(/Sent To 14 Players/)).toBeVisible();
+
   await expect(dialog.getByTestId('sponsor-roi-card')).toBeVisible();
   await expect(dialog.getByText(/1,420 Impressions/)).toBeVisible();
   await expect(dialog.getByText(/6\.27% CTR/)).toBeVisible();
@@ -425,6 +578,9 @@ test('staff Season Console operates Standings, Direct Schedule, Offline Finish S
 
   await expect(dialog.getByText(/Verification Digest: LG-/)).toBeVisible();
   await expect(dialog.getByText(/Regional Circuit Rollup/)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Push Rules & Sponsor To Feeders' }).click();
+  await expect.poll(() => actionsCalled.some(a => a.action === 'push_circuit_rules' && a.include_sponsor === true)).toBe(true);
+  await expect(dialog.getByText(/Updated 1 Feeders/)).toBeVisible();
 
   await dialog.getByRole('button', { name: 'Post To Venue Social Page' }).click();
   await expect.poll(() => actionsCalled.some(a => a.action === 'publish_social_recap')).toBe(true);
