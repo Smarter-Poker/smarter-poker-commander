@@ -323,10 +323,10 @@ export default function TabletKioskEnhancementsModal({
                   <div>
                     <div style={{ fontSize: 13, fontWeight: 800, color: '#F2F7FF' }}>
                       {ACTION_LABELS[ev.action] || ev.action}
-                      {ev.details?.table_number ? ` · Table ${ev.details.table_number}` : ''}
+                      {(ev.metadata?.table_number || ev.details?.table_number) ? ` · Table ${ev.metadata?.table_number || ev.details?.table_number}` : ''}
                     </div>
                     <div style={{ fontSize: 11, color: '#9FB3C8' }}>
-                      {ev.actor_name || 'Staff'} {ev.actor_role ? `(${ev.actor_role})` : ''}
+                      {ev.actor_name || 'Staff'}
                     </div>
                   </div>
                   <span style={{ fontSize: 11, color: '#BDD0E2', fontFamily: 'monospace' }}>

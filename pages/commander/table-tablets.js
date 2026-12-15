@@ -2406,10 +2406,11 @@ export default function TableTabletsPage() {
             if (data.success) {
                 playScanTone('success');
                 triggerTabletScanFeedback('success');
-                if (data.data?.clocked_in === false && data.data?.staff_id) {
+                const scanPayload = apiData(data);
+                if (scanPayload?.clocked_in === false && scanPayload?.staff_id) {
                     setUnclockedDealerPrompt({
-                        staff_id: data.data.staff_id,
-                        dealer_name: data.data?.dealer?.name || data.data?.dealer_name || 'Dealer',
+                        staff_id: scanPayload.staff_id,
+                        dealer_name: scanPayload?.dealer?.name || scanPayload?.dealer_name || 'Dealer',
                     });
                 } else {
                     setUnclockedDealerPrompt(null);
@@ -3282,10 +3283,11 @@ const headers = { 'Content-Type': 'application/json' };
                 if (json.success) {
                     playScanTone('success');
                     triggerTabletScanFeedback('success');
-                    const dName = json.data?.dealer?.name || 'Dealer';
+                    const scanPayload = apiData(json);
+                    const dName = scanPayload?.dealer?.name || 'Dealer';
                     setToast({ type: 'success', text: `${dName} Scanned In At Table ${lockedNum}` });
-                    if (json.data?.clocked_in === false && json.data?.staff_id) {
-                        setUnclockedDealerPrompt({ staff_id: json.data.staff_id, dealer_name: dName });
+                    if (scanPayload?.clocked_in === false && scanPayload?.staff_id) {
+                        setUnclockedDealerPrompt({ staff_id: scanPayload.staff_id, dealer_name: dName });
                     }
                     fetchAll();
                     broadcastChange('dealers');

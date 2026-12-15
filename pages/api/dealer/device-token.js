@@ -583,7 +583,7 @@ async function handleGet(req, res) {
     if (denyUnlessRole(res, staff, ['owner', 'manager', 'admin'], 'Tablet Activity Log')) return;
     const { data: logs, error: logErr } = await sb
       .from('commander_audit_logs')
-      .select('id, action, actor_name, actor_role, details, created_at')
+      .select('id, action, actor_name, metadata, created_at')
       .eq('venue_id', venueId)
       .in('action', [
         'tablet_claimed',
