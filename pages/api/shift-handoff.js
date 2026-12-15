@@ -135,6 +135,7 @@ export function normalizeHandoff(row) {
       pending_floor_calls_snapshot: [],
       tv_fleet_snapshot: null,
       card_time_adjustments_snapshot: null,
+      paused_tournaments_snapshot: [],
       upcoming_freerolls: [],
     };
   }
@@ -148,6 +149,7 @@ export function normalizeHandoff(row) {
       pending_floor_calls_snapshot: Array.isArray(raw.pending_floor_calls) ? raw.pending_floor_calls : [],
       tv_fleet_snapshot: raw.tv_fleet && typeof raw.tv_fleet === 'object' ? raw.tv_fleet : null,
       card_time_adjustments_snapshot: raw.card_time_adjustments && typeof raw.card_time_adjustments === 'object' ? raw.card_time_adjustments : null,
+      paused_tournaments_snapshot: Array.isArray(raw.paused_tournaments) ? raw.paused_tournaments : [],
       upcoming_freerolls: Array.isArray(raw.upcoming_freerolls) ? raw.upcoming_freerolls : [],
     };
   }
@@ -160,6 +162,7 @@ export function normalizeHandoff(row) {
     pending_floor_calls_snapshot: [],
     tv_fleet_snapshot: null,
     card_time_adjustments_snapshot: null,
+    paused_tournaments_snapshot: [],
     upcoming_freerolls: [],
   };
 }
@@ -405,6 +408,49 @@ async function fetchLiveFloorSnapshot(supabase, venueId, { timeZone, rolloverHou
     fetchUpcomingFreerollsHandoffSnapshot(supabase, venueId, Date.now()),
   ]);
 
+  // Active paused tournaments summary (non-fatal if tournament read is unavailable)
+  let pausedTournaments = [];
+  try {
+    const { data: tourneyRows, error: tourneyErr } = await supabase
+      .from('commander_tournaments')
+      .select('id, name, status, current_level, settings')
+      .eq('venue_id', venueId)
+      .in('status', ['paused', 'running', 'final_table'])
+      .limit(50);
+    if (tourneyErr) {
+      console.warn('[shift-handoff] paused tournaments read warning:', tourneyErr.message || tourneyErr);
+    } else if (Array.isArray(tourneyRows)) {
+      const nowMs = Date.now();
+      pausedTournaments = tourneyRows
+        .filter((t) => {
+          const cs = t?.settings?.clock_state && typeof t.settings.clock_state === 'object' ? t.settings.clock_state : {};
+          return t?.status === 'paused' || (cs.isRunning === false && Boolean(cs.pausedAt || cs.pause_started_at || cs.final_hands?.active));
+        })
+        .map((t) => {
+          const cs = t?.settings?.clock_state && typeof t.settings.clock_state === 'object' ? t.settings.clock_state : {};
+          const pausedIso = cs.pause_started_at || cs.pausedAt || null;
+          const pausedMs = pausedIso ? Date.parse(pausedIso) : NaN;
+          const pausedMinutes = Number.isFinite(pausedMs) ? Math.max(0, Math.floor((nowMs - pausedMs) / 60000)) : 0;
+          const handForHand = Boolean(cs.hand_for_hand || t.status === 'hand_for_hand' || cs.pre_break_status === 'hand_for_hand');
+          const finalHands = cs.final_hands && cs.final_hands.active ? cs.final_hands : null;
+          return {
+            id: t.id,
+            name: t.name || 'Tournament',
+            status: t.status || 'paused',
+            on_break: Boolean(cs.on_break),
+            hand_for_hand: handForHand,
+            final_hands: finalHands,
+            pause_reason: cs.pause_reason || (cs.on_break ? 'On Break' : null),
+            paused_at: pausedIso,
+            paused_minutes: pausedMinutes,
+            estimated_resume_at: cs.estimated_resume_at || null,
+          };
+        });
+    }
+  } catch (tCatchErr) {
+    console.warn('[shift-handoff] paused tournaments summary warning:', tCatchErr?.message || tCatchErr);
+  }
+
   return {
     tables_count: tables.length,
     total_players: totalPlayers,
@@ -414,6 +460,7 @@ async function fetchLiveFloorSnapshot(supabase, venueId, { timeZone, rolloverHou
     cage_summary: cageSummary,
     card_time_adjustments: cardTimeAdjustments,
     tv_fleet: tvFleet,
+    paused_tournaments: pausedTournaments,
     upcoming_freerolls: upcomingFreerolls,
     active_promotions: activePromos.map((p) => ({
       id: p.id,
@@ -557,6 +604,7 @@ async function createHandoff(req, res, staff) {
       upcoming_freerolls: live.upcoming_freerolls || [],
       ...(live.card_time_adjustments ? { card_time_adjustments: live.card_time_adjustments } : {}),
       ...(live.tv_fleet ? { tv_fleet: live.tv_fleet } : {}),
+      ...(Array.isArray(live.paused_tournaments) ? { paused_tournaments: live.paused_tournaments } : {}),
     };
 
     let incomingStaffRow = null;

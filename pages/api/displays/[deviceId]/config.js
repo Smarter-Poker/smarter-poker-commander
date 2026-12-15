@@ -173,11 +173,59 @@ async function handleGet(req, res, deviceId, staff) {
       }
     }
 
+    // Automatic Primary Audio Failover Leader Election: when a room locks PA audio
+    // to a designated Primary Audio TV (`primary_audio_only === true`) and every
+    // configured Primary TV has been offline for >180s, deterministically elect
+    // one online room TV (`telemetry.audio_unlocked === true` first, then
+    // `String(device_id)` ascending) so the room never goes silent and never echoes.
+    evaluated.failover_primary_audio = false;
+    if (evaluated.config?.primary_audio_only === true && evaluated.config?.primary_audio !== true) {
+      const { data: venueDisplays, error: failoverErr } = await getSupabase()
+        .from('commander_table_displays')
+        .select('device_id, device_type, last_heartbeat, config')
+        .eq('venue_id', display.venue_id);
+      if (failoverErr) {
+        console.warn('[displays/config] primary audio failover lookup warning:', failoverErr.message || failoverErr);
+      } else if (Array.isArray(venueDisplays)) {
+        const nowMs = Date.now();
+        const FAILOVER_ONLINE_WINDOW_MS = 180_000;
+        const isRoomTvRow = (row) => (
+          Boolean(row)
+          && !isInternalPairingRow(row)
+          && ['tv', 'monitor', 'projector'].includes(String(row.device_type || '').toLowerCase())
+        );
+        const isOnlineRoomTv = (row) => {
+          if (!isRoomTvRow(row)) return false;
+          const hbMs = row.last_heartbeat ? new Date(row.last_heartbeat).getTime() : NaN;
+          return Number.isFinite(hbMs) && (nowMs - hbMs) <= FAILOVER_ONLINE_WINDOW_MS;
+        };
+        const venueTvs = venueDisplays.filter(isRoomTvRow);
+        const primaryTvs = venueTvs.filter((row) => row.config?.primary_audio === true);
+        if (primaryTvs.length > 0 && !primaryTvs.some(isOnlineRoomTv)) {
+          const onlineCandidates = venueTvs
+            .filter(isOnlineRoomTv)
+            .sort((a, b) => {
+              const aUnlocked = a.config?.telemetry?.audio_unlocked === true ? 1 : 0;
+              const bUnlocked = b.config?.telemetry?.audio_unlocked === true ? 1 : 0;
+              if (bUnlocked !== aUnlocked) return bUnlocked - aUnlocked;
+              const idA = String(a.device_id || '');
+              const idB = String(b.device_id || '');
+              return idA < idB ? -1 : (idA > idB ? 1 : 0);
+            });
+          const leader = onlineCandidates[0] || null;
+          if (leader && String(leader.device_id) === String(display.device_id)) {
+            evaluated.failover_primary_audio = true;
+          }
+        }
+      }
+    }
+
     return res.status(200).json({
       success: true,
       data: {
         display: {
           ...evaluated,
+          failover_primary_audio: Boolean(evaluated.failover_primary_audio),
           time_zone: timeZone,
         },
       },
@@ -563,7 +611,7 @@ async function handlePatch(req, res, deviceId, staff) {
         ? srcRow.config
         : {};
       const CLONEABLE_KEYS = [
-        'orientation', 'rotation_deg', 'overscan_pct', 'text_scale', 'zone', 'dim_mode',
+        'orientation', 'rotation_deg', 'overscan_pct', 'text_scale', 'zone', 'zone_voice', 'dim_mode',
         'wall_slice', 'fallback_screen', 'theme_override', 'tv_schedule', 'standard',
         'audio_chimes', 'voice_callouts', 'audio_profile', 'sync_playlist',
         'playlist_offset', 'stream_overlay', 'custom_slides', 'clock_view',
@@ -585,6 +633,18 @@ async function handlePatch(req, res, deviceId, staff) {
     }
     if (body.voice_callouts !== undefined) {
       nextConfig = { ...(nextConfig || baseConfig), voice_callouts: Boolean(body.voice_callouts) };
+    }
+    if (body.zone_voice !== undefined) {
+      nextConfig = { ...(nextConfig || baseConfig) };
+      if (body.zone_voice === null || body.zone_voice === '') {
+        delete nextConfig.zone_voice;
+      } else {
+        const cleanZoneVoice = String(body.zone_voice || '').trim().toLowerCase();
+        if (!['gideon', 'helena', 'fraser', 'mateo'].includes(cleanZoneVoice)) {
+          return bad('Zone Voice Must Be Gideon, Helena, Fraser, Or Mateo');
+        }
+        nextConfig.zone_voice = cleanZoneVoice;
+      }
     }
     const primaryAudioRequested = body.primary_audio !== undefined;
     const primaryAudioValue = Boolean(body.primary_audio);

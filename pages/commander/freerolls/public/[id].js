@@ -10,8 +10,9 @@
  *
  * Strictly #SMARTERDESIGN palette, Satin primitives, Title Case UI strings, zero em-dashes.
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
+import Head from 'next/head';
 import Link from 'next/link';
 import {
   Trophy,
@@ -24,6 +25,8 @@ import {
   Share2,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
+  DollarSign,
   Loader2,
   ExternalLink,
 } from 'lucide-react';
@@ -39,6 +42,7 @@ import {
   evaluateQualification,
   normalizeFreerollSettings,
 } from '../../../../src/lib/commander/freerollTemplates';
+import { normalizeFreerollLang, tFreeroll } from '../../../../src/lib/commander/freerollBilingual';
 import useClientNow, { formatClientDateTime } from '../../../../src/hooks/useClientNow';
 
 function formatMoney(val) {
@@ -73,6 +77,18 @@ function formatCountdown(scheduledDate, nowDate) {
   const pad = (n) => String(n).padStart(2, '0');
   if (days > 0) return `${days}d ${pad(hours)}h ${pad(mins)}m`;
   return `${pad(hours)}h ${pad(mins)}m ${pad(secs)}s`;
+}
+
+function formatAlternateCallRemaining(expiresAt, nowDate) {
+  if (!expiresAt || !nowDate) return null;
+  const expiresMs = Date.parse(String(expiresAt));
+  if (!Number.isFinite(expiresMs)) return null;
+  const diffMs = expiresMs - nowDate.getTime();
+  if (diffMs <= 0) return null;
+  const totalSec = Math.ceil(diffMs / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 function getQualTypeMeta(qType) {
@@ -155,6 +171,26 @@ function normalizePublicStandings(raw) {
     0,
     Number(fr.effective_prize_pool ?? raw.effective_prize_pool) || prizePool + progressivePoolAccrued
   );
+  const liveAddonRebuyTotal = Math.max(
+    0,
+    Number(fr.live_addon_rebuy_total ?? raw.live_addon_rebuy_total ?? settings.live_addon_rebuy_total) || 0
+  );
+  const livePrizePool = Math.max(
+    effectivePrizePool,
+    Number(fr.live_prize_pool ?? raw.live_prize_pool) || effectivePrizePool + liveAddonRebuyTotal
+  );
+  const alternateCallState =
+    (fr.alternate_call_state && typeof fr.alternate_call_state === 'object' ? fr.alternate_call_state : null) ||
+    (raw.alternate_call_state && typeof raw.alternate_call_state === 'object' ? raw.alternate_call_state : null) ||
+    (settings.alternate_call_state && typeof settings.alternate_call_state === 'object'
+      ? settings.alternate_call_state
+      : null);
+  const winnerRecapPayload =
+    (fr.winner_recap_payload && typeof fr.winner_recap_payload === 'object' ? fr.winner_recap_payload : null) ||
+    (raw.winner_recap_payload && typeof raw.winner_recap_payload === 'object' ? raw.winner_recap_payload : null) ||
+    (settings.winner_recap_payload && typeof settings.winner_recap_payload === 'object'
+      ? settings.winner_recap_payload
+      : null);
 
   const rawQualifiers = asArray(
     raw.top_qualifiers ||
@@ -261,6 +297,10 @@ function normalizePublicStandings(raw) {
     prizePool,
     progressivePoolAccrued,
     effectivePrizePool,
+    liveAddonRebuyTotal,
+    livePrizePool,
+    alternateCallState,
+    winnerRecapPayload,
     prizeDescription: fr.prize_description || '',
     maxQualifiers: Math.max(0, Number(fr.max_qualifiers) || 0),
     qualifiedCount: Math.max(0, Number(fr.qualified_count ?? raw.qualified_count ?? qualifiers.length) || 0),
@@ -277,12 +317,25 @@ export default function PublicFreerollStandingsPage() {
   const router = useRouter();
   const freerollId = typeof router.query.id === 'string' ? router.query.id.trim() : '';
   const isEmbed = router.query.embed === '1';
+  const rawTheme = typeof router.query.theme === 'string' ? router.query.theme.trim().toLowerCase() : '';
+  const resolvedTheme = rawTheme === 'light' ? 'light' : rawTheme === 'cobalt' ? 'cobalt' : 'dark';
+  const isLightTheme = resolvedTheme === 'light';
 
   const [event, setEvent] = useState(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [copied, setCopied] = useState(false);
+  const [manualLang, setManualLang] = useState('');
   const [now, setNow] = useClientNow();
+  const sponsorImpressionSentRef = useRef('');
+
+  const queryLang = typeof router.query.lang === 'string' ? router.query.lang.trim() : '';
+  const lang = useMemo(() => {
+    if (manualLang) return normalizeFreerollLang(manualLang);
+    if (queryLang) return normalizeFreerollLang(queryLang);
+    return 'en';
+  }, [manualLang, queryLang]);
+  const tx = useCallback((key, fallback) => tFreeroll(lang, key, fallback), [lang]);
 
   const fetchStandings = useCallback(
     async (signal) => {
@@ -361,6 +414,88 @@ export default function PublicFreerollStandingsPage() {
     };
   }, [router.isReady, freerollId, fetchStandings, setNow]);
 
+  // Lightweight cross-device Supabase Realtime refresh subscription
+  useEffect(() => {
+    if (typeof window === 'undefined' || !router.isReady || !freerollId) return undefined;
+    let active = true;
+    let sbClient = null;
+    let channel = null;
+
+    import('../../../../src/lib/supabase')
+      .then((mod) => {
+        if (!active) return;
+        const client = mod?.supabase || mod?.default;
+        if (!client || typeof client.channel !== 'function') return;
+        sbClient = client;
+        try {
+          channel = client
+            .channel(`public-freeroll-rt-${freerollId}-${Date.now()}`)
+            .on(
+              'postgres_changes',
+              {
+                event: '*',
+                schema: 'public',
+                table: 'commander_freerolls',
+                filter: `id=eq.${freerollId}`,
+              },
+              () => {
+                fetchStandings();
+              }
+            )
+            .on(
+              'postgres_changes',
+              {
+                event: '*',
+                schema: 'public',
+                table: 'commander_freeroll_qualifications',
+                filter: `freeroll_id=eq.${freerollId}`,
+              },
+              () => {
+                fetchStandings();
+              }
+            )
+            .subscribe();
+        } catch {
+          // Ignore realtime subscription errors on restricted networks
+        }
+      })
+      .catch(() => {
+        // Ignore dynamic supabase import errors
+      });
+
+    return () => {
+      active = false;
+      if (sbClient && channel) {
+        try {
+          sbClient.removeChannel(channel);
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    };
+  }, [router.isReady, freerollId, fetchStandings]);
+
+  // Privacy-safe Sponsor Impression Beacon (fires once per mounted freeroll sponsor)
+  useEffect(() => {
+    if (!event?.id || !event?.sponsor?.name) return;
+    if (sponsorImpressionSentRef.current === event.id) return;
+    sponsorImpressionSentRef.current = event.id;
+    fetch(`/api/commander/freerolls/${encodeURIComponent(event.id)}/sponsor-metric`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ metric: 'impression' }),
+    }).catch(() => {});
+  }, [event?.id, event?.sponsor?.name]);
+
+  const handleSponsorClick = useCallback(() => {
+    if (!event?.id || !event?.sponsor?.name) return;
+    fetch(`/api/commander/freerolls/${encodeURIComponent(event.id)}/sponsor-metric`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ metric: 'click' }),
+    }).catch(() => {});
+  }, [event?.id, event?.sponsor?.name]);
+
   const stackCards = useMemo(() => {
     if (!event) return [];
     const sc = event.settings?.stack_config || {};
@@ -425,40 +560,142 @@ export default function PublicFreerollStandingsPage() {
   const tc = event?.settings?.tournament_config || {};
   const statusLabel = STATUS_LABELS[event?.status] || 'Active';
 
+  const alternateCallRemaining = useMemo(() => {
+    const cs = event?.alternateCallState;
+    if (!cs || !cs.active) return null;
+    return formatAlternateCallRemaining(cs.expires_at, now);
+  }, [event?.alternateCallState, now]);
+
+  const alternateCallPlayer = useMemo(() => {
+    const cs = event?.alternateCallState;
+    if (!cs || !cs.active) return '';
+    return maskPublicName({
+      display_name: cs.display_name,
+      masked_name: cs.masked_name,
+      player_name: cs.player_name || 'Alternate',
+    });
+  }, [event?.alternateCallState]);
+
+  const ogId = event?.id || freerollId || '';
+  const ogTitle = event ? `${event.name} | Free Roll Standings` : 'Free Roll Standings | Club Commander';
+  const ogDescription = event
+    ? `${event.effectivePrizePool > 0 ? `${formatMoney(event.effectivePrizePool)} GTD ` : ''}${event.name}${event.venueName ? ` At ${event.venueName}` : ''} - Live Privacy-Masked Qualification Standings And Bubble Watch.`
+    : 'Live Privacy-Masked Club Free Roll Qualification Standings, Starting Stack Tiers, And Bubble Watch.';
+  const ogImageUrl = ogId ? `/api/og/freeroll-card/${encodeURIComponent(ogId)}` : '';
+
+  const sportsEventJsonLd = useMemo(() => {
+    const schema = {
+      '@context': 'https://schema.org',
+      '@type': 'SportsEvent',
+      name: event?.name || 'Club Commander Free Roll',
+      description: ogDescription,
+      sport: 'Poker',
+      eventStatus:
+        event?.status === 'cancelled'
+          ? 'https://schema.org/EventCancelled'
+          : 'https://schema.org/EventScheduled',
+    };
+    if (event?.scheduledDate) schema.startDate = event.scheduledDate;
+    if (event?.venueName) {
+      schema.location = {
+        '@type': 'Place',
+        name: event.venueName,
+      };
+    }
+    if (event?.sponsor?.name) {
+      schema.sponsor = {
+        '@type': 'Organization',
+        name: event.sponsor.name,
+      };
+    }
+    return schema;
+  }, [event, ogDescription]);
+
+  const pageSurfaceClass = isLightTheme
+    ? 'bg-[#FFFFFF] text-[#0D192E]'
+    : resolvedTheme === 'cobalt'
+      ? 'bg-[#0D192E] text-[#F2F7FF]'
+      : 'bg-[#040D18] text-[#F2F7FF]';
+  const cardSurfaceClass = isLightTheme
+    ? 'rounded-2xl bg-[#F2F7FF] border border-[#BDD0E2] text-[#0D192E] shadow-sm'
+    : '';
+  const innerCardClass = isLightTheme
+    ? 'rounded-xl bg-[#FFFFFF] border border-[#BDD0E2] text-[#0D192E]'
+    : 'rounded-xl bg-[#0D192E] border border-[#445E77]/70';
+  const chipCardClass = isLightTheme
+    ? 'rounded-xl bg-[#EBF3FF] border border-[#BDD0E2] text-[#0D192E]'
+    : 'rounded-xl bg-[#132A42] border border-[#445E77]';
+  const headingTextClass = isLightTheme ? 'text-[#0D192E]' : 'text-[#FFFFFF]';
+  const mutedTextClass = isLightTheme ? 'text-[#445E77]' : 'text-[#BDD0E2]';
+  const subtleTextClass = isLightTheme ? 'text-[#445E77]' : 'text-[#9FB3C8]';
+
+  const PanelContainer = isLightTheme ? 'section' : SatinPanel;
+  const panelProps = isLightTheme ? {} : { depth: 'raised' };
+
   return (
     <div
       className={`${
         isEmbed ? 'min-h-0 p-2 sm:p-3' : 'min-h-screen px-3 sm:px-6 py-5 sm:py-8'
-      } bg-[#040D18] text-[#F2F7FF] font-sans overflow-x-hidden`}
+      } ${pageSurfaceClass} font-sans overflow-x-hidden`}
+      data-theme={resolvedTheme}
       data-testid={isEmbed ? 'public-freeroll-embed' : 'public-freeroll-standings-page'}
     >
+      <Head>
+        <meta property="og:type" content="website" />
+        <meta property="og:title" content={ogTitle} />
+        <meta property="og:description" content={ogDescription} />
+        <meta property="og:image" content={ogImageUrl} />
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:title" content={ogTitle} />
+        <meta name="twitter:description" content={ogDescription} />
+        <meta name="twitter:image" content={ogImageUrl} />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(sportsEventJsonLd) }}
+        />
+      </Head>
+
       {!isEmbed && (
         <SEOHead
-          title={event ? `${event.name} | Free Roll Standings` : 'Free Roll Standings | Club Commander'}
-          description="Live Privacy-Masked Club Free Roll Qualification Standings, Starting Stack Tiers, And Bubble Watch."
+          title={ogTitle}
+          description={ogDescription}
           noindex={false}
         />
       )}
 
       <div className={`${isEmbed ? 'max-w-full' : 'max-w-4xl mx-auto'} space-y-4 min-w-0`}>
         {/* Public Cardroom Header Chrome (omitted in ?embed=1 mode) */}
-        {!isEmbed && (
-          <header className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-[#445E77]/60">
+        {!isEmbed ? (
+          <header
+            className={`flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b ${
+              isLightTheme ? 'border-[#BDD0E2]' : 'border-[#445E77]/60'
+            }`}
+          >
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-[#1054AE] flex items-center justify-center flex-shrink-0">
                 <Trophy className="w-5 h-5 text-[#FFFFFF]" aria-hidden="true" />
               </div>
               <div className="min-w-0">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#9FB3C8] truncate">
+                <p className={`text-[11px] font-bold uppercase tracking-wider ${subtleTextClass} truncate`}>
                   {event?.venueName || 'Club Commander Poker Room'}
                 </p>
-                <p className="text-sm font-extrabold text-[#FFFFFF] truncate">
-                  Live Free Roll Standings
+                <p className={`text-sm font-extrabold ${headingTextClass} truncate`}>
+                  {tx('Live Free Roll Standings')}
                 </p>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <SatinButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="public-lang-toggle"
+                onClick={() => setManualLang(lang === 'es' ? 'en' : 'es')}
+                className="min-h-[38px] px-3 py-1.5 text-xs font-extrabold"
+              >
+                {lang === 'es' ? 'ES / EN' : 'EN / ES'}
+              </SatinButton>
               <SatinButton
                 type="button"
                 variant="secondary"
@@ -471,17 +708,30 @@ export default function PublicFreerollStandingsPage() {
                 ) : (
                   <Share2 className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
                 )}
-                <span>{copied ? 'Link Copied' : 'Share'}</span>
+                <span>{copied ? tx('Link Copied') : tx('Share')}</span>
               </SatinButton>
               <Link
                 href="/commander/my-promos"
                 className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#1054AE] text-[#FFFFFF] text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95"
               >
-                <span>My Progress &amp; RSVP</span>
+                <span>{tx('My Progress & RSVP')}</span>
                 <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
               </Link>
             </div>
           </header>
+        ) : (
+          <div className="flex items-center justify-end">
+            <SatinButton
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid="public-lang-toggle"
+              onClick={() => setManualLang(lang === 'es' ? 'en' : 'es')}
+              className="px-2.5 py-1 text-[11px] font-extrabold"
+            >
+              {lang === 'es' ? 'ES / EN' : 'EN / ES'}
+            </SatinButton>
+          </div>
         )}
 
         {loading ? (
@@ -522,34 +772,49 @@ export default function PublicFreerollStandingsPage() {
         ) : (
           <>
             {/* Event Hero Banner */}
-            <SatinPanel depth="raised" className="rounded-2xl p-4 sm:p-5 space-y-4 min-w-0">
+            <PanelContainer
+              {...panelProps}
+              className={`${cardSurfaceClass} rounded-2xl p-4 sm:p-5 space-y-4 min-w-0`}
+            >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[#1054AE] text-[#FFFFFF]">
                       {statusLabel}
                     </span>
-                    <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#132A42] border border-[#445E77] text-[#F2F7FF]">
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
+                        isLightTheme
+                          ? 'bg-[#EBF3FF] border-[#BDD0E2] text-[#0D192E]'
+                          : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF]'
+                      }`}
+                    >
                       {event.qualificationMeta.shortLabel}
                     </span>
                     {event.qualifiedCount > 0 && (
-                      <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#0C55C0]/25 border border-[#1054AE]/60 text-[#F2F7FF] inline-flex items-center gap-1">
+                      <span
+                        className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border inline-flex items-center gap-1 ${
+                          isLightTheme
+                            ? 'bg-[#EBF3FF] border-[#1054AE]/50 text-[#1054AE]'
+                            : 'bg-[#0C55C0]/25 border-[#1054AE]/60 text-[#F2F7FF]'
+                        }`}
+                      >
                         <Users className="w-3 h-3" aria-hidden="true" />
                         <span>
                           {event.qualifiedCount}
-                          {event.maxQualifiers > 0 ? ` / ${event.maxQualifiers}` : ''} Qualified
+                          {event.maxQualifiers > 0 ? ` / ${event.maxQualifiers}` : ''} {tx('Qualified')}
                         </span>
                       </span>
                     )}
                   </div>
 
-                  <h1 className="text-xl sm:text-2xl font-black text-[#FFFFFF] leading-tight [overflow-wrap:anywhere]">
+                  <h1 className={`text-xl sm:text-2xl font-black ${headingTextClass} leading-tight [overflow-wrap:anywhere]`}>
                     {event.name}
                   </h1>
 
                   {event.scheduledDate && (
-                    <p className="text-xs sm:text-sm text-[#BDD0E2] flex items-center gap-1.5">
-                      <Calendar className="w-3.5 h-3.5 text-[#9FB3C8] flex-shrink-0" aria-hidden="true" />
+                    <p className={`text-xs sm:text-sm ${mutedTextClass} flex items-center gap-1.5`}>
+                      <Calendar className={`w-3.5 h-3.5 ${subtleTextClass} flex-shrink-0`} aria-hidden="true" />
                       <span>
                         {formatClientDateTime(event.scheduledDate, {
                           weekday: 'short',
@@ -567,40 +832,121 @@ export default function PublicFreerollStandingsPage() {
                 <div className="flex flex-wrap sm:flex-nowrap items-stretch gap-2.5 w-full sm:w-auto">
                   {event.effectivePrizePool > 0 && (
                     <div
-                      className="flex-1 sm:flex-initial rounded-xl bg-[#0D192E] border-2 border-[#1054AE] px-3.5 py-2 text-center min-w-[130px]"
+                      className={`flex-1 sm:flex-initial rounded-xl border-2 border-[#1054AE] px-3.5 py-2 text-center min-w-[130px] ${
+                        isLightTheme ? 'bg-[#FFFFFF]' : 'bg-[#0D192E]'
+                      }`}
                       data-testid="public-freeroll-prize-pool"
                     >
-                      <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#9FB3C8]">
-                        Guaranteed Pool
+                      <p className={`text-[10px] font-extrabold uppercase tracking-wider ${subtleTextClass}`}>
+                        {tx('Guaranteed Pool')}
                       </p>
-                      <p className="text-xl font-black text-[#FFFFFF] leading-tight">
+                      <p className={`text-xl font-black ${headingTextClass} leading-tight`}>
                         {formatMoney(event.effectivePrizePool)} GTD
                       </p>
                       {event.progressivePoolAccrued > 0 && (
-                        <p className="text-[11px] font-bold text-[#F2F7FF] mt-0.5 px-2 py-0.5 rounded-full bg-[#0C55C0]/30 border border-[#1054AE]/60 inline-block">
+                        <p
+                          className={`text-[11px] font-bold mt-0.5 px-2 py-0.5 rounded-full border inline-block ${
+                            isLightTheme
+                              ? 'bg-[#EBF3FF] border-[#1054AE]/50 text-[#1054AE]'
+                              : 'bg-[#0C55C0]/30 border-[#1054AE]/60 text-[#F2F7FF]'
+                          }`}
+                        >
                           +{formatMoney(event.progressivePoolAccrued)} Progressive
                         </p>
                       )}
                     </div>
                   )}
 
-                  <div className="flex-1 sm:flex-initial rounded-xl bg-[#0D192E] border border-[#445E77] px-3.5 py-2 text-center min-w-[130px]">
-                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#9FB3C8] flex items-center justify-center gap-1">
-                      <Clock className="w-3 h-3 text-[#F2F7FF]" aria-hidden="true" />
-                      <span>Countdown</span>
+                  <div className={`flex-1 sm:flex-initial ${innerCardClass} px-3.5 py-2 text-center min-w-[130px]`}>
+                    <p className={`text-[10px] font-extrabold uppercase tracking-wider ${subtleTextClass} flex items-center justify-center gap-1`}>
+                      <Clock className={`w-3 h-3 ${isLightTheme ? 'text-[#1054AE]' : 'text-[#F2F7FF]'}`} aria-hidden="true" />
+                      <span>{tx('Countdown')}</span>
                     </p>
-                    <p className="text-base sm:text-lg font-extrabold font-mono text-[#FFFFFF] leading-tight mt-0.5">
+                    <p className={`text-base sm:text-lg font-extrabold font-mono ${headingTextClass} leading-tight mt-0.5`}>
                       {formatCountdown(event.scheduledDate, now)}
                     </p>
                   </div>
                 </div>
               </div>
 
-              {/* Sponsor Banner (strict https:// or relative path check) */}
+              {/* Event-Day Alternate Call-Up Notice */}
+              {alternateCallRemaining && alternateCallPlayer && (
+                <div
+                  role="alert"
+                  data-testid="public-alternate-callup-banner"
+                  className="rounded-xl bg-[#C62828] border border-[#FFFFFF]/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm font-black uppercase tracking-wide text-[#FFFFFF]"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+                    <span>
+                      {lang === 'es'
+                        ? `${tx('Seat Open')} · ${tx('Alternate Called')}: ${alternateCallPlayer}`
+                        : `SEAT OPEN · ALTERNATE CALLED: ${alternateCallPlayer}`}
+                    </span>
+                  </span>
+                  <span className="font-mono">
+                    {alternateCallRemaining} {tx('To Claim At Podium')}
+                  </span>
+                </div>
+              )}
+
+              {/* Live Event-Day Prize Pool Ticker */}
+              {(event.liveAddonRebuyTotal > 0 || event.livePrizePool > event.effectivePrizePool) && (
+                <div
+                  data-testid="public-live-prize-ticker"
+                  className="rounded-xl bg-[#1054AE] px-3.5 py-2 flex flex-wrap items-center justify-center gap-2 text-xs sm:text-sm font-black text-[#FFFFFF]"
+                >
+                  <DollarSign className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+                  <span>
+                    {`${formatMoney(event.effectivePrizePool)} GTD + ${formatMoney(event.liveAddonRebuyTotal)} ${tx('Add-Ons')} = ${formatMoney(event.livePrizePool)} ${tx('Live Prize Pool')}`}
+                  </span>
+                </div>
+              )}
+
+              {/* Winner Spotlight Recap Banner */}
+              {event.winnerRecapPayload && (
+                <div
+                  data-testid="public-winner-recap-banner"
+                  className={`rounded-xl border-2 border-[#1054AE] px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 ${
+                    isLightTheme ? 'bg-[#EBF3FF] text-[#0D192E]' : 'bg-[#132240] text-[#FFFFFF]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Trophy className={`w-5 h-5 flex-shrink-0 ${isLightTheme ? 'text-[#1054AE]' : 'text-[#F2F7FF]'}`} aria-hidden="true" />
+                    <div className="min-w-0">
+                      <p className={`text-[11px] font-extrabold uppercase tracking-wider ${subtleTextClass}`}>
+                        {tx('Winner Spotlight')}
+                      </p>
+                      <p className={`text-sm sm:text-base font-black ${headingTextClass} [overflow-wrap:anywhere]`}>
+                        {event.winnerRecapPayload.winner_name || event.winnerRecapPayload.champion || 'Event Champion'}
+                        {Number(event.winnerRecapPayload.first_place_payout || event.winnerRecapPayload.payout) > 0
+                          ? ` · ${formatMoney(event.winnerRecapPayload.first_place_payout || event.winnerRecapPayload.payout)}`
+                          : ''}
+                      </p>
+                    </div>
+                  </div>
+                  {(event.winnerRecapPayload.summary || event.winnerRecapPayload.headline) && (
+                    <span className={`text-xs font-semibold ${mutedTextClass} [overflow-wrap:anywhere]`}>
+                      {event.winnerRecapPayload.summary || event.winnerRecapPayload.headline}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {/* Sponsor Banner (strict https:// or relative path check, privacy-safe impression/click beacon) */}
               {event.sponsor && (
                 <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={handleSponsorClick}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleSponsorClick();
+                    }
+                  }}
                   data-testid="public-freeroll-sponsor-banner"
-                  className="rounded-xl bg-[#132A42] border border-[#445E77] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs sm:text-sm"
+                  className={`${chipCardClass} px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs sm:text-sm cursor-pointer`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     {event.sponsor.logoUrl && (
@@ -613,12 +959,12 @@ export default function PublicFreerollStandingsPage() {
                         }}
                       />
                     )}
-                    <span className="font-extrabold uppercase tracking-wide text-[#FFFFFF] [overflow-wrap:anywhere]">
-                      Presented By {event.sponsor.name}
+                    <span className={`font-extrabold uppercase tracking-wide ${headingTextClass} [overflow-wrap:anywhere]`}>
+                      {tx('Presented By')} {event.sponsor.name}
                     </span>
                   </div>
                   {event.sponsor.tagline && (
-                    <span className="text-[#BDD0E2] font-medium [overflow-wrap:anywhere]">
+                    <span className={`${mutedTextClass} font-medium [overflow-wrap:anywhere]`}>
                       {event.sponsor.tagline}
                     </span>
                   )}
@@ -627,39 +973,56 @@ export default function PublicFreerollStandingsPage() {
 
               {/* Just Qualified Celebration Strip */}
               {event.recentQualifiers.length > 0 && (
-                <div className="rounded-xl bg-[#0C55C0]/25 border border-[#1054AE] px-3.5 py-2 flex flex-wrap items-center gap-2 text-xs font-bold text-[#FFFFFF]">
-                  <Sparkles className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" aria-hidden="true" />
+                <div
+                  className={`rounded-xl border border-[#1054AE] px-3.5 py-2 flex flex-wrap items-center gap-2 text-xs font-bold ${
+                    isLightTheme ? 'bg-[#EBF3FF] text-[#0D192E]' : 'bg-[#0C55C0]/25 text-[#FFFFFF]'
+                  }`}
+                >
+                  <Sparkles className={`w-4 h-4 flex-shrink-0 ${isLightTheme ? 'text-[#1054AE]' : 'text-[#F2F7FF]'}`} aria-hidden="true" />
                   <span>
-                    Just Qualified: {event.recentQualifiers[0].displayName} Locked In A Seat!
+                    {tx('Just Qualified')}: {event.recentQualifiers[0].displayName} {tx('Locked In A Seat')}!
                   </span>
                 </div>
               )}
-            </SatinPanel>
+            </PanelContainer>
 
             {/* Qualification Rules & Stack Tiers */}
-            <SatinPanel depth="raised" className="rounded-2xl p-4 sm:p-5 space-y-3.5 min-w-0">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#445E77]/60">
-                <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-[#FFFFFF] flex items-center gap-2">
-                  <Award className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
-                  <span>Qualification Rules &amp; Stack Tiers</span>
+            <PanelContainer
+              {...panelProps}
+              className={`${cardSurfaceClass} rounded-2xl p-4 sm:p-5 space-y-3.5 min-w-0`}
+            >
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 pb-2 border-b ${
+                  isLightTheme ? 'border-[#BDD0E2]' : 'border-[#445E77]/60'
+                }`}
+              >
+                <h2 className={`text-sm sm:text-base font-extrabold uppercase tracking-wide ${headingTextClass} flex items-center gap-2`}>
+                  <Award className={`w-4 h-4 ${isLightTheme ? 'text-[#1054AE]' : 'text-[#F2F7FF]'}`} aria-hidden="true" />
+                  <span>{tx('Qualification Rules & Stack Tiers')}</span>
                 </h2>
                 {event.threshold > 0 && (
-                  <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-[#F2F7FF]">
+                  <span
+                    className={`text-xs font-bold px-2.5 py-1 rounded-full border ${
+                      isLightTheme
+                        ? 'bg-[#EBF3FF] border-[#BDD0E2] text-[#0D192E]'
+                        : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF]'
+                    }`}
+                  >
                     Target: {event.threshold} {event.unitLabel}
                   </span>
                 )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                <div className="rounded-xl bg-[#0D192E] border border-[#445E77]/70 p-3 space-y-1 min-w-0">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#9FB3C8]">
-                    Qualification Method
+                <div className={`${innerCardClass} p-3 space-y-1 min-w-0`}>
+                  <p className={`text-[11px] font-bold uppercase tracking-wider ${subtleTextClass}`}>
+                    {tx('Qualification Method')}
                   </p>
-                  <p className="text-sm font-bold text-[#FFFFFF]">
+                  <p className={`text-sm font-bold ${headingTextClass}`}>
                     {event.qualificationMeta.label}
                   </p>
                   {(event.eligibleGames.length > 0 || event.minStakes) && (
-                    <p className="text-[#BDD0E2] [overflow-wrap:anywhere]">
+                    <p className={`${mutedTextClass} [overflow-wrap:anywhere]`}>
                       {event.eligibleGames.length > 0
                         ? `Eligible Games: ${event.eligibleGames.join(', ').toUpperCase()}`
                         : ''}
@@ -669,14 +1032,14 @@ export default function PublicFreerollStandingsPage() {
                   )}
                 </div>
 
-                <div className="rounded-xl bg-[#0D192E] border border-[#445E77]/70 p-3 space-y-1 min-w-0">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#9FB3C8]">
-                    Tournament Format
+                <div className={`${innerCardClass} p-3 space-y-1 min-w-0`}>
+                  <p className={`text-[11px] font-bold uppercase tracking-wider ${subtleTextClass}`}>
+                    {tx('Tournament Format')}
                   </p>
-                  <p className="text-sm font-bold text-[#FFFFFF] [overflow-wrap:anywhere]">
+                  <p className={`text-sm font-bold ${headingTextClass} [overflow-wrap:anywhere]`}>
                     {getGameVariantLabel(tc.game_variant)} · {getFormatLabel(tc.format)}
                   </p>
-                  <p className="text-[#BDD0E2]">
+                  <p className={mutedTextClass}>
                     {tc.blind_level_minutes || 15} Min Levels · Blinds {tc.starting_blinds || '100/200'}
                     {tc.big_blind_ante ? ' (BBA)' : ''}
                   </p>
@@ -694,10 +1057,10 @@ export default function PublicFreerollStandingsPage() {
                 {stackCards.map((sc) => (
                   <div
                     key={sc.key}
-                    className="rounded-xl bg-[#132A42] border border-[#445E77] px-3 py-2 min-w-0"
+                    className={`${chipCardClass} px-3 py-2 min-w-0`}
                   >
-                    <p className="text-[11px] font-bold text-[#BDD0E2] truncate">{sc.label}</p>
-                    <p className="text-sm font-black font-mono text-[#FFFFFF] truncate">{sc.chips}</p>
+                    <p className={`text-[11px] font-bold ${mutedTextClass} truncate`}>{sc.label}</p>
+                    <p className={`text-sm font-black font-mono ${headingTextClass} truncate`}>{sc.chips}</p>
                   </div>
                 ))}
               </div>
@@ -707,7 +1070,11 @@ export default function PublicFreerollStandingsPage() {
                   {bonusLines.map((line) => (
                     <span
                       key={line}
-                      className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#0C55C0]/20 border border-[#1054AE]/60 text-[#F2F7FF]"
+                      className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${
+                        isLightTheme
+                          ? 'bg-[#EBF3FF] border-[#1054AE]/50 text-[#1054AE]'
+                          : 'bg-[#0C55C0]/20 border-[#1054AE]/60 text-[#F2F7FF]'
+                      }`}
                     >
                       {line}
                     </span>
@@ -716,94 +1083,112 @@ export default function PublicFreerollStandingsPage() {
               )}
 
               {event.rulesText && (
-                <p className="text-xs text-[#BDD0E2] rounded-xl bg-[#0D192E] border border-[#445E77]/60 p-3 leading-relaxed [overflow-wrap:anywhere]">
+                <p className={`text-xs ${mutedTextClass} ${innerCardClass} p-3 leading-relaxed [overflow-wrap:anywhere]`}>
                   {event.rulesText}
                 </p>
               )}
-            </SatinPanel>
+            </PanelContainer>
 
             {/* Leaderboard + On The Bubble Grid */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 min-w-0">
               {/* Top 25 Privacy-Masked Qualifiers Leaderboard */}
-              <SatinPanel
-                depth="raised"
-                className="lg:col-span-7 rounded-2xl p-4 space-y-3 min-w-0"
+              <PanelContainer
+                {...panelProps}
+                className={`lg:col-span-7 ${cardSurfaceClass} rounded-2xl p-4 space-y-3 min-w-0`}
                 data-testid="public-freeroll-qualifiers-list"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#445E77]/60">
-                  <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-[#FFFFFF] flex items-center gap-2">
-                    <Trophy className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
-                    <span>Top Qualifiers Leaderboard</span>
+                <div
+                  className={`flex flex-wrap items-center justify-between gap-2 pb-2 border-b ${
+                    isLightTheme ? 'border-[#BDD0E2]' : 'border-[#445E77]/60'
+                  }`}
+                >
+                  <h2 className={`text-sm sm:text-base font-extrabold uppercase tracking-wide ${headingTextClass} flex items-center gap-2`}>
+                    <Trophy className={`w-4 h-4 ${isLightTheme ? 'text-[#1054AE]' : 'text-[#F2F7FF]'}`} aria-hidden="true" />
+                    <span>{tx('Top Qualifiers Leaderboard')}</span>
                   </h2>
                   <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#1054AE] text-[#FFFFFF]">
-                    {event.qualifiers.length} Shown
+                    {event.qualifiers.length} {tx('Shown')}
                   </span>
                 </div>
 
                 {event.qualifiers.length === 0 ? (
                   <div className="py-8 text-center space-y-1.5">
-                    <Award className="w-8 h-8 text-[#9FB3C8] mx-auto" aria-hidden="true" />
-                    <p className="text-sm font-bold text-[#F2F7FF]">Qualification Race Is Open!</p>
-                    <p className="text-xs text-[#BDD0E2]">
+                    <Award className={`w-8 h-8 ${subtleTextClass} mx-auto`} aria-hidden="true" />
+                    <p className={`text-sm font-bold ${headingTextClass}`}>{tx('Qualification Race Is Open!')}</p>
+                    <p className={`text-xs ${mutedTextClass}`}>
                       Swipe In At Your Table With Your Club Card To Claim A Qualifying Spot.
                     </p>
                   </div>
                 ) : (
-                  <div className="divide-y divide-[#445E77]/40">
-                    <div className="grid grid-cols-12 gap-2 px-2 py-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#9FB3C8]">
+                  <div className={`divide-y ${isLightTheme ? 'divide-[#BDD0E2]' : 'divide-[#445E77]/40'}`}>
+                    <div className={`grid grid-cols-12 gap-2 px-2 py-1.5 text-[11px] font-extrabold uppercase tracking-wider ${subtleTextClass}`}>
                       <span className="col-span-2 sm:col-span-1">#</span>
-                      <span className="col-span-5 sm:col-span-4">Player</span>
-                      <span className="hidden sm:block sm:col-span-3">Tier</span>
+                      <span className="col-span-5 sm:col-span-4">{tx('Player')}</span>
+                      <span className="hidden sm:block sm:col-span-3">{tx('Tier')}</span>
                       <span className="col-span-2 text-right">{event.qualificationMeta.shortLabel}</span>
-                      <span className="col-span-3 sm:col-span-2 text-right">Stack</span>
+                      <span className="col-span-3 sm:col-span-2 text-right">{tx('Stack')}</span>
                     </div>
                     {event.qualifiers.map((q) => (
                       <div
                         key={q.id}
                         className={`grid grid-cols-12 gap-2 items-center px-2 py-2 text-xs sm:text-sm ${
-                          q.rank <= 3 ? 'bg-[#0C55C0]/20 rounded-lg' : ''
+                          q.rank <= 3
+                            ? isLightTheme
+                              ? 'bg-[#EBF3FF] rounded-lg'
+                              : 'bg-[#0C55C0]/20 rounded-lg'
+                            : ''
                         }`}
                       >
-                        <span className="col-span-2 sm:col-span-1 font-black font-mono text-[#F2F7FF]">
+                        <span className={`col-span-2 sm:col-span-1 font-black font-mono ${headingTextClass}`}>
                           #{q.rank}
                         </span>
                         <div className="col-span-5 sm:col-span-4 min-w-0">
-                          <p className="font-bold text-[#FFFFFF] truncate">{q.displayName}</p>
-                          <p className="sm:hidden text-[10px] text-[#9FB3C8] truncate">{q.tierLabel}</p>
+                          <p className={`font-bold ${headingTextClass} truncate`}>{q.displayName}</p>
+                          <p className={`sm:hidden text-[10px] ${subtleTextClass} truncate`}>{q.tierLabel}</p>
                         </div>
                         <span className="hidden sm:block sm:col-span-3 min-w-0">
-                          <span className="inline-block max-w-full truncate text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#132A42] border border-[#445E77] text-[#F2F7FF]">
+                          <span
+                            className={`inline-block max-w-full truncate text-[11px] font-bold px-2 py-0.5 rounded-full border ${
+                              isLightTheme
+                                ? 'bg-[#FFFFFF] border-[#BDD0E2] text-[#0D192E]'
+                                : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF]'
+                            }`}
+                          >
                             {q.tierLabel}
                           </span>
                         </span>
-                        <span className="col-span-2 text-right font-mono font-bold text-[#BDD0E2] truncate">
+                        <span className={`col-span-2 text-right font-mono font-bold ${mutedTextClass} truncate`}>
                           {q.metricDisplay}
                         </span>
-                        <span className="col-span-3 sm:col-span-2 text-right font-mono font-extrabold text-[#FFFFFF] truncate">
+                        <span className={`col-span-3 sm:col-span-2 text-right font-mono font-extrabold ${headingTextClass} truncate`}>
                           {formatChips(q.totalChips)}
                         </span>
                       </div>
                     ))}
                   </div>
                 )}
-              </SatinPanel>
+              </PanelContainer>
 
               {/* Top 10 On The Bubble Progress Watch */}
-              <SatinPanel
-                depth="raised"
-                className="lg:col-span-5 rounded-2xl p-4 space-y-3 min-w-0"
+              <PanelContainer
+                {...panelProps}
+                className={`lg:col-span-5 ${cardSurfaceClass} rounded-2xl p-4 space-y-3 min-w-0`}
                 data-testid="public-freeroll-bubble-watch"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#445E77]/60">
-                  <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wide text-[#FFFFFF] flex items-center gap-2">
-                    <Flame className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
-                    <span>On The Bubble Watch</span>
+                <div
+                  className={`flex flex-wrap items-center justify-between gap-2 pb-2 border-b ${
+                    isLightTheme ? 'border-[#BDD0E2]' : 'border-[#445E77]/60'
+                  }`}
+                >
+                  <h2 className={`text-sm sm:text-base font-extrabold uppercase tracking-wide ${headingTextClass} flex items-center gap-2`}>
+                    <Flame className={`w-4 h-4 ${isLightTheme ? 'text-[#1054AE]' : 'text-[#F2F7FF]'}`} aria-hidden="true" />
+                    <span>{tx('On The Bubble Watch')}</span>
                   </h2>
-                  <span className="text-xs font-bold text-[#BDD0E2]">Top 10 Closest</span>
+                  <span className={`text-xs font-bold ${mutedTextClass}`}>{tx('Top 10 Closest')}</span>
                 </div>
 
                 {event.bubble.length === 0 ? (
-                  <div className="py-8 text-center text-xs text-[#BDD0E2]">
+                  <div className={`py-8 text-center text-xs ${mutedTextClass}`}>
                     No Players On The Bubble Yet. Log Live Sessions To Track Progress Here.
                   </div>
                 ) : (
@@ -811,14 +1196,20 @@ export default function PublicFreerollStandingsPage() {
                     {event.bubble.map((b) => (
                       <div key={b.id} className="space-y-1">
                         <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="font-bold text-[#FFFFFF] truncate">{b.displayName}</span>
-                          <span className="font-mono font-bold text-[#BDD0E2] flex-shrink-0">
+                          <span className={`font-bold ${headingTextClass} truncate`}>{b.displayName}</span>
+                          <span className={`font-mono font-bold ${mutedTextClass} flex-shrink-0`}>
                             {b.remaining > 0
                               ? `${b.remaining} ${b.unitLabel} Left`
                               : `${b.progressPct}%`}
                           </span>
                         </div>
-                        <div className="w-full h-2.5 rounded-full bg-[#132A42] overflow-hidden border border-[#445E77]/60">
+                        <div
+                          className={`w-full h-2.5 rounded-full overflow-hidden border ${
+                            isLightTheme
+                              ? 'bg-[#FFFFFF] border-[#BDD0E2]'
+                              : 'bg-[#132A42] border-[#445E77]/60'
+                          }`}
+                        >
                           <div
                             className="h-full bg-[#1054AE] rounded-full"
                             style={{ width: `${Math.max(6, b.progressPct)}%` }}
@@ -828,20 +1219,22 @@ export default function PublicFreerollStandingsPage() {
                     ))}
                   </div>
                 )}
-              </SatinPanel>
+              </PanelContainer>
             </div>
 
             {/* Compact Footer */}
-            <footer className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[#9FB3C8]">
-              <span>Powered By Smarter.Poker Club Commander</span>
+            <footer className={`flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] ${subtleTextClass}`}>
+              <span>{tx('Powered By Smarter.Poker Club Commander')}</span>
               {isEmbed && (
                 <a
                   href={`/commander/freerolls/public/${encodeURIComponent(event.id)}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="font-semibold text-[#F2F7FF] underline inline-flex items-center gap-1"
+                  className={`font-semibold underline inline-flex items-center gap-1 ${
+                    isLightTheme ? 'text-[#1054AE]' : 'text-[#F2F7FF]'
+                  }`}
                 >
-                  <span>Open Full Standings</span>
+                  <span>{tx('Open Full Standings')}</span>
                   <ExternalLink className="w-3 h-3" aria-hidden="true" />
                 </a>
               )}

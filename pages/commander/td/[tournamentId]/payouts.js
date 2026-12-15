@@ -29,7 +29,7 @@ import {
     Trophy, Users, DollarSign, LayoutGrid, Monitor,
     Save, RefreshCw, Loader2, FileText,
     ChevronDown, AlertTriangle, Handshake, X, Coins, Ticket, Printer, ExternalLink,
-    Copy, Check, CheckCircle2, Plus, Trash2, RotateCcw, Download
+    Copy, Check, CheckCircle2, Plus, Trash2, RotateCcw, Download, Pause, Play
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { calculateICM, calculateChipChop, formatPrize } from '../../../../src/lib/commander/icm-utils';
@@ -108,6 +108,8 @@ export default function TDPayouts() {
     const [denomination, setDenomination] = useState(null);
     const [savingDenom, setSavingDenom] = useState(false);
     const [downloadingTaxPacket, setDownloadingTaxPacket] = useState(false);
+    const [clockPaused, setClockPaused] = useState(false);
+    const [clockToggleBusy, setClockToggleBusy] = useState(false);
 
     const [toast, setToast] = useState(null);
     const [scannedPayoutEntryId, setScannedPayoutEntryId] = useState(null);
@@ -124,25 +126,35 @@ export default function TDPayouts() {
         const safeOpts = signal instanceof AbortSignal ? { signal } : {};
         try {
             const denomParam = denomination === null ? '' : `&denomination=${denomination}`;
-            const [payoutRes, tournamentRes, entriesRes] = await Promise.all([
+            const [payoutRes, tournamentRes, entriesRes, clockRes] = await Promise.all([
                 commanderFetch(`/api/commander/tournaments/${tournamentId}/payout?mode=calculate${denomParam}`, safeOpts),
                 commanderFetch(`/api/commander/tournaments/${tournamentId}`, safeOpts).catch(() => null),
                 commanderFetch(`/api/commander/tournaments/${tournamentId}/entries`, safeOpts).catch(() => null),
+                commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, safeOpts).catch(() => null),
             ]);
 
-            const [json, tJson, entriesJson] = await Promise.all([
+            const [json, tJson, entriesJson, clockJson] = await Promise.all([
                 readJson(payoutRes),
                 tournamentRes ? readJson(tournamentRes) : Promise.resolve(null),
                 entriesRes ? readJson(entriesRes) : Promise.resolve(null),
+                clockRes ? readJson(clockRes) : Promise.resolve(null),
             ]);
 
+            let loadedStatus = null;
             if (tJson && !apiFailed(tournamentRes, tJson)) {
                 const tData = apiData(tJson);
                 const tObj = asObject(tData.tournament && typeof tData.tournament === 'object' ? tData.tournament : tData);
                 if (tObj.id || tObj.name) {
                     setTournamentInfo(tObj);
-                    setTournamentStatus(tObj.status || null);
+                    loadedStatus = tObj.status || null;
+                    setTournamentStatus(loadedStatus);
                 }
+            }
+            if (clockJson && clockRes?.ok && clockJson?.success) {
+                const cInfo = asObject(apiData(clockJson).clock);
+                setClockPaused(Boolean(cInfo.isPaused || loadedStatus === 'paused'));
+            } else if (loadedStatus) {
+                setClockPaused(loadedStatus === 'paused');
             }
 
             if (entriesJson && !apiFailed(entriesRes, entriesJson)) {
@@ -281,6 +293,70 @@ export default function TDPayouts() {
     const navigateTo = (path) => {
         router.push(`/commander/td/${tournamentId}${path}`);
     };
+
+    const isClockCurrentlyPaused = Boolean(clockPaused || tournamentStatus === 'paused');
+
+    const handleToggleDealClock = useCallback(async () => {
+        if (!tournamentId || clockToggleBusy) return;
+        const action = isClockCurrentlyPaused ? 'resume' : 'pause';
+        setClockToggleBusy(true);
+        try {
+            const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action,
+                    ...(action === 'pause'
+                        ? {
+                            reason: 'ICM / Deal Discussion',
+                            pause_reason: 'ICM / Deal Discussion',
+                            client_paused_at: new Date().toISOString(),
+                            idempotency_key: `payouts-deal-${tournamentId}-${Date.now()}`,
+                        }
+                        : {}),
+                }),
+            });
+            const json = await readJson(res);
+            if (!res.ok || !json?.success) {
+                setToast({
+                    type: 'error',
+                    text: extractError(json, `Could Not ${action === 'pause' ? 'Pause' : 'Resume'} Tournament Clock.`),
+                });
+                return;
+            }
+            const nextPaused = action === 'pause';
+            setClockPaused(nextPaused);
+            if (nextPaused) {
+                setTournamentStatus('paused');
+                const vid = tournamentInfo?.venue_id || getVenueId();
+                if (vid) {
+                    commanderFetch('/api/commander/displays/takeover', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            action: 'announce_audio',
+                            venue_id: vid,
+                            clip_key: 'deal_discussion',
+                            message: 'Clock Paused For Deal Discussion.',
+                            chime: true,
+                        }),
+                    }).catch(() => {});
+                }
+            } else if (tournamentStatus === 'paused') {
+                setTournamentStatus('running');
+            }
+            broadcastChange('tournaments');
+            setToast({
+                type: 'success',
+                text: nextPaused ? 'Clock Paused For Deal Discussion.' : 'Tournament Clock Resumed.',
+            });
+        } catch (err) {
+            console.warn('Deal clock toggle error:', err);
+            setToast({ type: 'error', text: 'Could Not Update Tournament Clock.' });
+        } finally {
+            setClockToggleBusy(false);
+        }
+    }, [tournamentId, clockToggleBusy, isClockCurrentlyPaused, tournamentInfo?.venue_id, tournamentStatus]);
 
     const handleDownloadTournamentTaxPacket = async () => {
         if (!tournamentId || downloadingTaxPacket) return;
@@ -537,6 +613,24 @@ export default function TDPayouts() {
                             >
                                 {diff > 0 ? `+${formatMoney(diff)} Over` : `${formatMoney(Math.abs(diff))} Short`}
                             </span>
+                        )}
+                        {!['completed', 'cancelled'].includes(String(tournamentStatus || '').toLowerCase()) && (
+                            <SatinButton
+                                variant={isClockCurrentlyPaused ? 'primary' : 'danger'}
+                                onClick={handleToggleDealClock}
+                                disabled={clockToggleBusy}
+                                data-testid="payouts-deal-clock-toggle"
+                                className="min-h-[44px] px-3 py-2 rounded-xl text-white text-xs font-semibold flex items-center gap-1.5 active:scale-95 disabled:opacity-50"
+                            >
+                                {clockToggleBusy ? (
+                                    <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : isClockCurrentlyPaused ? (
+                                    <Play className="w-4 h-4" />
+                                ) : (
+                                    <Pause className="w-4 h-4" />
+                                )}
+                                {isClockCurrentlyPaused ? 'Resume Clock' : 'Pause Clock For Deal Discussion'}
+                            </SatinButton>
                         )}
                         <SatinButton variant="secondary" onClick={() => setShowDealCalc(true)}
                             className="min-h-[44px] px-3 py-2 rounded-xl text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 active:scale-95">
@@ -980,6 +1074,9 @@ export default function TDPayouts() {
                         calcData={calcData}
                         overrides={overrides}
                         setToast={setToast}
+                        isClockPaused={isClockCurrentlyPaused}
+                        clockToggleBusy={clockToggleBusy}
+                        onToggleDealClock={handleToggleDealClock}
                         onClose={() => setShowDealCalc(false)}
                         onApplied={async () => { await fetchPayouts(); broadcastChange('tournaments'); }}
                     />
@@ -1044,7 +1141,7 @@ const DEAL_MODES = [
 
 const SAVE_FOR_FIRST_PRESETS = [0, 5, 10];
 
-function DealCalculator({ tournamentId, tournamentName, tournamentInfo, calcData, overrides, setToast, onClose, onApplied }) {
+function DealCalculator({ tournamentId, tournamentName, tournamentInfo, calcData, overrides, setToast, isClockPaused, clockToggleBusy, onToggleDealClock, onClose, onApplied }) {
     const [players, setPlayers] = useState(null);
     const [mode, setMode] = useState('icm');
     const [moneyInput, setMoneyInput] = useState('');
@@ -1324,11 +1421,29 @@ td.date { width: 14%; }
                             <p className="text-xs text-[#9FB3C8]">{n} Player{n === 1 ? '' : 's'} Remaining</p>
                         </div>
                     </div>
-                    <SatinButton variant="secondary" onClick={onClose} disabled={applying} aria-label="Close Deal Calculator"
-                        className="w-11 h-11 rounded-full flex items-center justify-center active:bg-[#0D192E]">
-                        <X className="w-5 h-5 text-[#F2F7FF]" />
-                    </SatinButton>
+                        <SatinButton variant="secondary" onClick={onClose} disabled={applying} aria-label="Close Deal Calculator"
+                            className="w-11 h-11 rounded-full flex items-center justify-center active:bg-[#0D192E]">
+                            <X className="w-5 h-5 text-[#F2F7FF]" />
+                        </SatinButton>
                 </div>
+                {onToggleDealClock && (
+                    <div className="px-5 py-2.5 border-b border-[#445E77] flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-xs font-semibold text-[#BDD0E2]">
+                            {isClockPaused ? 'Clock Frozen For Deal Discussion' : 'Pause Tournament Clock While Negotiating Chop'}
+                        </span>
+                        <SatinButton
+                            variant={isClockPaused ? 'primary' : 'danger'}
+                            size="sm"
+                            disabled={clockToggleBusy}
+                            data-testid="deal-modal-clock-toggle"
+                            onClick={onToggleDealClock}
+                            className="min-h-[36px] px-3 rounded-lg text-white text-xs font-bold flex items-center gap-1.5"
+                        >
+                            {clockToggleBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : isClockPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                            {isClockPaused ? 'Resume Clock' : 'Pause Clock For Deal Discussion'}
+                        </SatinButton>
+                    </div>
+                )}
 
                 <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
                     {players === null ? (

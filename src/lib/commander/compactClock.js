@@ -67,6 +67,10 @@ export function compactClockFromFeed(json, receivedAt = Date.now()) {
   if (n(t.average_stack) > 0) stats.push({ id: 'average_stack', label: 'Average Stack', value: chips(t.average_stack) });
   const pool = d.payouts?.prize_pool;
   if (n(pool) > 0) stats.push({ id: 'prize_pool', label: 'Prize Pool', value: money(pool) });
+  const rawEta = clock.estimatedResumeSecondsLeft;
+  const estimatedResumeSecondsLeft = (rawEta !== null && rawEta !== undefined && rawEta !== '' && Number.isFinite(Number(rawEta)))
+    ? Number(rawEta)
+    : null;
   return {
     id: String(t.id),
     title: t.name || 'Tournament',
@@ -76,6 +80,9 @@ export function compactClockFromFeed(json, receivedAt = Date.now()) {
     level: n(current?.level) || n(t.current_level) + 1,
     isBreak,
     paused,
+    pauseReason: paused ? (clock.pauseReason || null) : null,
+    estimatedResumeSecondsLeft,
+    finalHands: clock.finalHands?.active ? clock.finalHands : null,
     running,
     handForHand: Boolean(clock.handForHand),
     seconds,
@@ -95,6 +102,12 @@ export function compactSecondsAt(clock, nowMs = Date.now()) {
   if (!clock) return 0;
   if (!clock.running) return clock.seconds;
   return Math.max(0, clock.seconds - Math.floor(Math.max(0, nowMs - clock.anchorAt) / 1000));
+}
+
+/** Pause resume ETA seconds left on a compact clock at `nowMs`, or null when unset. */
+export function compactEtaSecondsAt(clock, nowMs = Date.now()) {
+  if (!clock || clock.estimatedResumeSecondsLeft === null || clock.estimatedResumeSecondsLeft === undefined) return null;
+  return Math.max(0, Math.floor(clock.estimatedResumeSecondsLeft) - Math.floor(Math.max(0, nowMs - clock.anchorAt) / 1000));
 }
 
 /** "Break", "Paused", "Hand For Hand" or null: the one status line under the level. */

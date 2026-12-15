@@ -386,6 +386,41 @@ export function buildDefaultFreerollSettings(overrides = {}) {
       page_seconds: 15,
       rows_per_page: 12,
       pixel_shift_burn_in_guard: true,
+      bilingual_enabled: false,
+      default_language: 'en',
+      cutoff_alerts_enabled: true,
+      cutoff_chime_enabled: false,
+    },
+    feeder_ladder: {
+      enabled: false,
+      target_freeroll_id: null,
+      top_n_advance: 9,
+      advance_bonus_chips: 0,
+    },
+    referral_bonus: {
+      enabled: false,
+      min_referee_hours: 4,
+      bonus_chips_per_referral: 2500,
+      max_bonus_chips: 10000,
+    },
+    ironman_streak: {
+      enabled: false,
+      min_consecutive_weeks: 3,
+      bonus_chips_per_streak: 1500,
+      max_bonus_chips: 6000,
+    },
+    alternate_callup: {
+      enabled: true,
+      claim_countdown_minutes: 5,
+      auto_page_sms_push: true,
+    },
+    wallet_pass: {
+      enabled: true,
+      geofence_radius_meters: 250,
+    },
+    embed_theme: {
+      default_theme: 'cobalt',
+      allow_sponsor_tracking: true,
     },
     rsvp: {
       enabled: true,

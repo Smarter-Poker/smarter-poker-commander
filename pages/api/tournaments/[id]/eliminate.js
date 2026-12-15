@@ -61,6 +61,29 @@ function getSupabase() {
 // the guard is worse than none, because the next reader trusts it.
 // Whether the cash-taking routes SHOULD be manager-only is a product
 // decision, not a bug fix - see .agent/audits/.
+function resolvePlacesPaid(tourney) {
+  let rawStruct = tourney?.payout_structure;
+  if (typeof rawStruct === 'string' && rawStruct.trim()) {
+    try {
+      rawStruct = JSON.parse(rawStruct);
+    } catch {
+      rawStruct = null;
+    }
+  }
+  if (Array.isArray(rawStruct)) {
+    const validEntries = rawStruct.filter(
+      (row) =>
+        row &&
+        typeof row === 'object' &&
+        (Number(row.place ?? row.position) > 0 ||
+          Number(row.percentage ?? row.pct) > 0 ||
+          Number(row.amount) > 0)
+    );
+    if (validEntries.length > 0) return validEntries.length;
+  }
+  return Number(tourney?.settings?.places_paid) || Number(tourney?.paying_places) || 0;
+}
+
 async function awardSeasonPointsForFinishedEvent(tournament, tournamentId) {
   try {
     const { data: placed, error: placedErr } = await getSupabase()
@@ -1069,8 +1092,212 @@ export default async function handler(req, res) {
       }
 
 
+      let activeTourney = freshTournament || tournament;
+      if (autoBreakResult && autoBreakResult.executed !== false && activeTourney?.status !== 'completed') {
+        const { data: postBreakTourney, error: postBreakErr } = await getSupabase()
+          .from('commander_tournaments')
+          .select('*')
+          .eq('id', tournamentId)
+          .maybeSingle();
+        if (postBreakErr) {
+          console.warn('[eliminate.js] post-break tournament reload warning:', postBreakErr.message || postBreakErr);
+        } else if (postBreakTourney) {
+          activeTourney = postBreakTourney;
+        }
+      }
+
+      // --- MILESTONE AUTO-PAUSE & IN-THE-MONEY TRACKING (Item #6) ---
+      const playersRemainingNow = Math.max(0, (remainingCount - 1) + (promotedAlternate ? 1 : 0));
+      const placesPaid = resolvePlacesPaid(activeTourney);
+      const reachedInTheMoney = Boolean(placesPaid > 0 && playersRemainingNow === placesPaid);
+      let autoPaused = false;
+      let autoPauseReason = null;
+      let handForHandActivated = false;
+
+      if (activeTourney && activeTourney.status !== 'completed') {
+        let venueAutoPauseRules = {};
+        if (activeTourney.venue_id != null) {
+          try {
+            const { data: vSettingsRow, error: vSettingsErr } = await getSupabase()
+              .from('commander_venue_settings')
+              .select('desk_customization')
+              .eq('venue_id', activeTourney.venue_id)
+              .maybeSingle();
+            if (vSettingsErr) {
+              console.warn('[eliminate.js] venue auto-pause rules lookup warning:', vSettingsErr.message || vSettingsErr);
+            } else if (
+              vSettingsRow?.desk_customization?.tc_config?.auto_pause_rules
+              && typeof vSettingsRow.desk_customization.tc_config.auto_pause_rules === 'object'
+              && !Array.isArray(vSettingsRow.desk_customization.tc_config.auto_pause_rules)
+            ) {
+              venueAutoPauseRules = vSettingsRow.desk_customization.tc_config.auto_pause_rules;
+            }
+          } catch (vRuleErr) {
+            console.warn('[eliminate.js] venue auto-pause rules exception:', vRuleErr?.message || vRuleErr);
+          }
+        }
+
+        const buildMilestoneClockMutation = (tourneySnap) => {
+          const snapSettings = (tourneySnap?.settings && typeof tourneySnap.settings === 'object')
+            ? tourneySnap.settings
+            : {};
+          const tourneyRules = (
+            snapSettings.auto_pause_rules
+            && typeof snapSettings.auto_pause_rules === 'object'
+            && !Array.isArray(snapSettings.auto_pause_rules)
+          ) ? snapSettings.auto_pause_rules : {};
+          const rules = { ...venueAutoPauseRules, ...tourneyRules };
+          const prevClock = (snapSettings.clock_state && typeof snapSettings.clock_state === 'object')
+            ? snapSettings.clock_state
+            : {};
+          const nowIso = new Date().toISOString();
+
+          const shouldStampItm = Boolean(reachedInTheMoney && !prevClock.itm_reached_at);
+          let triggerPause = false;
+          let reason = null;
+          let actorLabel = 'Auto-Pause';
+          let activateH4h = false;
+          const extraClockFields = {};
+
+          if (['running', 'hand_for_hand'].includes(tourneySnap?.status) && prevClock.isRunning !== false) {
+            const completedRedraws = Array.isArray(prevClock.completed_redraw_pauses)
+              ? prevClock.completed_redraw_pauses.map(Number).filter(Number.isFinite)
+              : [];
+            const redrawTargets = Array.isArray(rules.redraw_at_players)
+              ? rules.redraw_at_players.map(Number).filter(Number.isFinite)
+              : [];
+            const stopPct = Number(rules.stop_at_players_pct) || 0;
+            const stopPlayersTarget = (stopPct > 0 && totalEntries > 0)
+              ? Math.max(1, Math.ceil((totalEntries * stopPct) / 100))
+              : 0;
+
+            if (
+              rules.on_bubble === true
+              && placesPaid > 0
+              && playersRemainingNow === placesPaid + 1
+              && !prevClock.bubble_auto_paused
+            ) {
+              triggerPause = true;
+              activateH4h = true;
+              reason = 'Stone Bubble - Hand For Hand';
+              actorLabel = 'Auto-Pause (Stone Bubble)';
+              extraClockFields.hand_for_hand = true;
+              extraClockFields.hand_for_hand_started_at = prevClock.hand_for_hand_started_at || nowIso;
+              extraClockFields.bubble_auto_paused = true;
+            } else if (
+              redrawTargets.includes(playersRemainingNow)
+              && !completedRedraws.includes(playersRemainingNow)
+            ) {
+              triggerPause = true;
+              reason = `Table Redraw (${playersRemainingNow} Players)`;
+              actorLabel = 'Auto-Pause (Table Redraw)';
+              extraClockFields.completed_redraw_pauses = [...completedRedraws, playersRemainingNow];
+            } else if (
+              stopPlayersTarget > 0
+              && playersRemainingNow <= stopPlayersTarget
+              && !prevClock.bag_pct_auto_paused
+            ) {
+              triggerPause = true;
+              reason = 'Day 1 Bag And Tag Target Reached';
+              actorLabel = 'Auto-Pause (Day 1 Target)';
+              extraClockFields.bag_pct_auto_paused = true;
+            }
+          }
+
+          if (!triggerPause && !shouldStampItm) return null;
+
+          const nextClockState = {
+            ...prevClock,
+            ...(shouldStampItm ? { itm_reached_at: nowIso } : {}),
+            ...extraClockFields,
+          };
+
+          if (triggerPause) {
+            const prevHistory = Array.isArray(prevClock.pause_history) ? prevClock.pause_history : [];
+            nextClockState.isRunning = false;
+            nextClockState.levelStartedAt = prevClock.levelStartedAt || nowIso;
+            nextClockState.pausedAt = nowIso;
+            nextClockState.pause_started_at = nowIso;
+            nextClockState.pausedDuration = prevClock.pausedDuration || 0;
+            nextClockState.pause_reason = reason;
+            nextClockState.estimated_resume_at = null;
+            nextClockState.pre_break_status = activateH4h ? 'hand_for_hand' : tourneySnap.status;
+            nextClockState.pause_history = [
+              ...prevHistory.slice(-24),
+              {
+                pausedAt: nowIso,
+                resumedAt: null,
+                reason,
+                durationSeconds: null,
+                actor: actorLabel,
+              },
+            ];
+          }
+
+          return {
+            triggerPause,
+            reason,
+            activateH4h,
+            rpcPayload: {
+              p_tournament_id: tournamentId,
+              p_clock_state: nextClockState,
+              p_updates: triggerPause ? { status: 'paused' } : {},
+              p_expected: {
+                clock_state: snapSettings.clock_state ?? null,
+                status: tourneySnap.status,
+                current_level: tourneySnap.current_level ?? null,
+              },
+              p_actor_id: auditActor.staffId ?? null,
+              p_actor_name: _g?.display_name || _g?.name || actorLabel,
+              p_action: triggerPause ? 'pause' : 'itm_reached',
+            },
+          };
+        };
+
+        try {
+          let mutation = buildMilestoneClockMutation(activeTourney);
+          if (mutation) {
+            let rpcRes = await getSupabase().rpc('commander_record_clock_correction', mutation.rpcPayload);
+            if (rpcRes.error?.code === '40001') {
+              const { data: retryTourney, error: retryErr } = await getSupabase()
+                .from('commander_tournaments')
+                .select('*')
+                .eq('id', tournamentId)
+                .maybeSingle();
+              if (retryErr) {
+                console.warn('[eliminate.js] milestone retry lookup warning:', retryErr.message || retryErr);
+              } else if (retryTourney) {
+                activeTourney = retryTourney;
+                mutation = buildMilestoneClockMutation(retryTourney);
+                if (mutation) {
+                  rpcRes = await getSupabase().rpc('commander_record_clock_correction', mutation.rpcPayload);
+                } else {
+                  rpcRes = { data: null, error: null };
+                }
+              }
+            }
+            if (rpcRes.error) {
+              console.warn('[eliminate.js] commander_record_clock_correction warning:', rpcRes.error.message || rpcRes.error);
+            } else if (mutation) {
+              autoPaused = mutation.triggerPause;
+              autoPauseReason = mutation.reason;
+              handForHandActivated = mutation.activateH4h;
+              if (mutation.triggerPause) {
+                broadcastTableSync({
+                  venueId: activeTourney.venue_id,
+                  tournamentId,
+                  tableNumber: null,
+                  reason: 'milestone_auto_pause',
+                });
+              }
+            }
+          }
+        } catch (milestoneErr) {
+          console.warn('[eliminate.js] milestone auto-pause warning:', milestoneErr?.message || milestoneErr);
+        }
+      }
+
       let milestoneQualifiers;
-      const activeTourney = freshTournament || tournament;
       if (
         String(activeTourney?.tournament_type || '').toLowerCase() === 'satellite'
         && Number(activeTourney?.settings?.milestone_chip_target) > 0
@@ -1172,6 +1399,10 @@ export default async function handler(req, res) {
             eliminator_bounty_winnings: bountyAward.eliminator_bounty_winnings
           } : undefined,
           remainingPlayers: remainingCount - 1,
+          auto_paused: autoPaused,
+          auto_pause_reason: autoPauseReason,
+          hand_for_hand_activated: handForHandActivated,
+          in_the_money: reachedInTheMoney,
           // Present only when the last player could not be recorded as the
           // winner. The tournament is deliberately left open in that case.
           winner_warning: winnerWriteFailure || undefined,

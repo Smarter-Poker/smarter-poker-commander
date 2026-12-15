@@ -26,11 +26,11 @@ import TabletFeedbackControls from '../../../src/components/commander/tablets/Ta
 import { tabletControlFeedback, tabletFeedback } from '../../../src/lib/commander/tabletFeedback';
 import useTabletPlayerPress from '../../../src/hooks/useTabletPlayerPress';
 import useTabletCountdown from '../../../src/hooks/useTabletCountdown';
-import { CallClock, CashAlerts, TournamentClockButton } from '../../../src/components/commander/tablets/DealerTools';
+import { CallClock, CashAlerts, DealerTournamentStatusBanner, TournamentClockButton } from '../../../src/components/commander/tablets/DealerTools';
 import SeatPortrait from '../../../src/components/commander/tablets/SeatPortrait';
 import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
 import ClubArenaTableFelt, { clubArenaRoomStyle } from '../../../src/components/commander/shared/ClubArenaTable';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
@@ -126,6 +126,7 @@ const ActiveFreerollTicker = dynamic(
   () => import('../../../src/components/commander/freerolls/ActiveFreerollTicker'),
   { ssr: false }
 );
+import { computeCutoffCountdownAlert } from '../../../src/lib/commander/freerollBilingual';
 
 const TIER_COLORS = { standard: '#BDD0E2', gold: '#1054AE', platinum: '#A9BDD1', vip: '#1054AE' };
 
@@ -362,6 +363,59 @@ export default function DealerTablet() {
   const effectiveVenueId = rawEffectiveVenueId || lastKnownVenueIdRef.current || '';
   const effectiveVenueIdRef = useRef(effectiveVenueId);
   effectiveVenueIdRef.current = effectiveVenueId;
+
+  // Synchronized 30m / 15m / 5m Free Roll Cutoff & Check-In Countdown Alert
+  const [dealerFreerolls, setDealerFreerolls] = useState([]);
+  useEffect(() => {
+    if (!effectiveVenueId) {
+      setDealerFreerolls([]);
+      return undefined;
+    }
+    let alive = true;
+    const controller = new AbortController();
+    const loadDealerFreerolls = async () => {
+      try {
+        const res = await commanderFetch(
+          `/api/commander/freerolls/public?venue_id=${encodeURIComponent(String(effectiveVenueId))}`,
+          { signal: controller.signal }
+        );
+        if (!alive || !res?.ok) return;
+        const json = await res.json().catch(() => null);
+        if (!alive || !json || json.success === false) return;
+        const d = apiData(json);
+        const list = asArray(d.freerolls).length > 0
+          ? asArray(d.freerolls)
+          : (d.freeroll && typeof d.freeroll === 'object' ? [d.freeroll] : asArray(json.data));
+        setDealerFreerolls(list.filter((item) => item && typeof item === 'object'));
+      } catch {
+        // Fail-silent by contract
+      }
+    };
+    loadDealerFreerolls();
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      loadDealerFreerolls();
+    }, 60000);
+    return () => {
+      alive = false;
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [effectiveVenueId]);
+
+  const dealerFreerollCutoffAlert = useMemo(() => {
+    if (!Array.isArray(dealerFreerolls) || dealerFreerolls.length === 0) return null;
+    const nowMsVal = Number.isFinite(timerNowMs) && timerNowMs > 0 ? timerNowMs : Date.now();
+    let best = null;
+    for (const fr of dealerFreerolls) {
+      const alert = computeCutoffCountdownAlert({ freeroll: fr, nowMs: nowMsVal, lang: tabletLang });
+      if (!alert) continue;
+      if (!best || alert.minutesRemaining < best.minutesRemaining) {
+        best = alert;
+      }
+    }
+    return best;
+  }, [dealerFreerolls, timerNowMs, tabletLang]);
 
   // Wave 3: Tablet battery telemetry, ping alert, revocation guard, wake lock & offline sync strip
   const { batteryPct, isCharging } = useTabletBatteryTelemetry();
@@ -3392,6 +3446,23 @@ export default function DealerTablet() {
           </div>
           <div className="flex items-center gap-2"><TabletFeedbackControls />
             {effectiveVenueId && <ActiveFreerollTicker venueId={effectiveVenueId} variant="dealer" />}
+            {dealerFreerollCutoffAlert && (
+              <div
+                role="status"
+                data-testid="dealer-freeroll-cutoff-banner"
+                data-cutoff-level={dealerFreerollCutoffAlert.level}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 flex-shrink-0 ${
+                  dealerFreerollCutoffAlert.level === 'cutoff_5m'
+                    ? 'bg-[#C62828] border-[#FFFFFF]/50 text-[#FFFFFF]'
+                    : 'bg-[#1054AE] border-[#BDD0E2]/50 text-[#FFFFFF]'
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5 text-[#FFFFFF] flex-shrink-0" aria-hidden="true" />
+                <span className="text-xs font-extrabold whitespace-nowrap">
+                  {dealerFreerollCutoffAlert.headline}
+                </span>
+              </div>
+            )}
             <CallClock key={requestScope + activeTournamentId} players={displayPlayers} tableNumber={tableNumber} />
             {table?.game?.is_must_move && (
               <div className="bg-[#1054AE]/15 border border-[#1054AE]/30 rounded-lg px-2.5 py-1.5">
@@ -3752,6 +3823,16 @@ export default function DealerTablet() {
         )}
 
         <div className={!isDealerH4hActive ? 'tt-dealer-game' : ''}>
+        {tournamentMode && activeTournamentId && !isPreview && (
+          <div className="px-4 pt-2 flex-shrink-0">
+            <DealerTournamentStatusBanner
+              tournamentId={activeTournamentId}
+              tableNumber={tableNumber}
+              fetchFn={createDealerFetch()}
+              hideH4hAction={isDealerH4hActive}
+            />
+          </div>
+        )}
         {/* TOURNAMENT HEADER - level, blinds, level clock, field size */}
         {tournamentMode && (() => {
           const cb = tournamentMode.clock?.current_blinds || {};
