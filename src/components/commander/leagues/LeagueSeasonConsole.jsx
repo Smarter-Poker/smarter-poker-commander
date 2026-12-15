@@ -63,8 +63,47 @@ function Badge({ children, tone = 'blue' }) {
     green: 'bg-[#285681]/40 border-[#1054AE]/50 text-[#F2F7FF]',
     amber: 'bg-[#0C55C0]/30 border-[#F2F7FF]/40 text-[#F2F7FF]',
     grey: 'bg-[#1B3753] border-[#36506E] text-[#BDD0E2]',
+    danger: 'bg-[#DC2626]/20 border-[#DC2626]/60 text-[#F2F7FF]',
   };
   return <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase border ${tones[tone] || tones.blue}`}>{children}</span>;
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getStandingDivision(s) {
+  const raw = String(s?.division || '').trim().toLowerCase();
+  if (raw === 'championship') return 'Championship';
+  if (raw === 'silver' || s?.silver_qualified) return 'Silver';
+  if (raw === 'wildcard' || s?.wildcard_qualified) return 'Wildcard';
+  return null;
+}
+
+function getStandingStreakBadges(s, cfg) {
+  const badges = [];
+  const add = (label) => {
+    if (label && !badges.includes(label)) badges.push(label);
+  };
+  for (const b of asArray(s?.streak_badges || s?.badges)) {
+    add(typeof b === 'string' ? b : b?.label);
+  }
+  if (s?.ironman || s?.is_ironman) add('Ironman');
+  if (s?.ft_machine || s?.is_ft_machine) add('FT Machine');
+  if (s?.bounty_hunter || s?.is_bounty_hunter) add('Bounty Hunter');
+  if (
+    s?.defending_champion
+    || s?.is_defending_champion
+    || (cfg?.defending_champion_key && cfg.defending_champion_key === s?.player_key)
+  ) {
+    add('Defending Champ');
+  }
+  return badges;
 }
 
 export default function LeagueSeasonConsole({ league, leagues = [], staff, timeZone, onClose, onChanged, onTemplateSaved, showToast, confirm }) {
@@ -185,11 +224,71 @@ export default function LeagueSeasonConsole({ league, leagues = [], staff, timeZ
 
 function StandingsTab({ board, revision, cfg, act, busy, view, isManager, onRecalculate, otherLeagues = [] }) {
   const [openKey, setOpenKey] = useState(null);
+  const [integrity, setIntegrity] = useState(null);
+  const loadIntegrity = useCallback(() => {
+    view('integrity').then(setIntegrity).catch(() => setIntegrity(null));
+  }, [view]);
+  useEffect(() => { loadIntegrity(); }, [loadIntegrity, revision]);
+  const integrityIssues = asArray(integrity?.issues);
   const rows = board.standings || [];
   const cutRank = board.summary?.cut_line_rank || null;
   const open = rows.find(r => r.player_key === openKey) || null;
   return (
     <div className="space-y-3">
+      {integrityIssues.length > 0 && (
+        <SatinPanel
+          depth="raised"
+          data-testid="league-integrity-banner"
+          className="p-3 border border-[#DC2626]/60 bg-[#0A1829] space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <p className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 text-[#DC2626]" aria-hidden="true" />
+              Integrity Check ({integrityIssues.length} {integrityIssues.length === 1 ? 'Issue' : 'Issues'})
+            </p>
+            {integrity?.checked_at && (
+              <span className="text-[11px] text-[#9FB3C8]">
+                Checked {new Date(integrity.checked_at).toLocaleTimeString()}
+              </span>
+            )}
+          </div>
+          <div className="space-y-1.5">
+            {integrityIssues.map((issue) => (
+              <div
+                key={issue.id || `${issue.type}-${issue.summary}`}
+                className="flex items-center justify-between gap-2 flex-wrap px-2.5 py-2 rounded bg-[#0D192E] border border-[#1B3753] text-xs"
+              >
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <Badge tone={issue.severity === 'high' || issue.severity === 'critical' ? 'danger' : 'amber'}>
+                    {issue.severity || 'Alert'}
+                  </Badge>
+                  <span className="text-[#F2F7FF]">{issue.summary}</span>
+                </div>
+                {issue.type === 'duplicate_player' && issue.source_key && issue.target_key && (
+                  <SatinButton
+                    size="sm"
+                    variant="primary"
+                    disabled={busy}
+                    onClick={async () => {
+                      const r = await act(
+                        {
+                          action: 'merge_duplicate_alias',
+                          source_key: issue.source_key,
+                          target_key: issue.target_key,
+                        },
+                        { success: 'Duplicate Alias Merged' }
+                      );
+                      if (r.ok) loadIntegrity();
+                    }}
+                  >
+                    Merge Alias
+                  </SatinButton>
+                )}
+              </div>
+            ))}
+          </div>
+        </SatinPanel>
+      )}
       <div className="flex items-center justify-between flex-wrap gap-2">
         <p className="text-xs text-[#9FB3C8]">
           {cfg.championship_enabled && cutRank ? `Cut Line: Top ${cutRank} Qualify For ${cfg.championship_name} · ${board.summary.clinched_count} Clinched · ${board.summary.events_remaining} Events Left` : `${rows.length} Players`}
@@ -201,7 +300,10 @@ function StandingsTab({ board, revision, cfg, act, busy, view, isManager, onReca
         <SatinPanel depth="inset" className="p-4 text-sm text-[#9FB3C8] text-center">No Standings Yet. Finished Tournaments In This Season Score Automatically.</SatinPanel>
       ) : (
         <div className="space-y-1">
-          {rows.map(s => (
+          {rows.map(s => {
+            const divisionLabel = getStandingDivision(s);
+            const streakBadges = getStandingStreakBadges(s, cfg);
+            return (
             <div key={s.player_key}>
               <SatinButton
                 variant="card"
@@ -217,6 +319,8 @@ function StandingsTab({ board, revision, cfg, act, busy, view, isManager, onReca
                     {s.clinched && <Badge tone="green">Clinched</Badge>}
                     {!s.clinched && s.qualified && <Badge>Qualified</Badge>}
                     {!s.qualified && s.semi_final_qualified && <Badge tone="grey">Semi-Final</Badge>}
+                    {divisionLabel && <Badge tone={divisionLabel === 'Championship' ? 'blue' : 'grey'}>{divisionLabel}</Badge>}
+                    {streakBadges.map((b) => <Badge key={b} tone="amber">{b}</Badge>)}
                     {s.dues_paid === true && <Badge tone="grey">Paid</Badge>}
                     {cfg.season_dues > 0 && s.dues_paid === false && <Badge tone="amber">Dues Unpaid</Badge>}
                     {s.team_name && <Badge tone="grey">{s.team_name}</Badge>}
@@ -240,7 +344,8 @@ function StandingsTab({ board, revision, cfg, act, busy, view, isManager, onReca
                 <PlayerDrawer player={open} revision={revision} rows={rows} act={act} busy={busy} view={view} isManager={isManager} otherLeagues={otherLeagues} />
               )}
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
@@ -608,9 +713,12 @@ function OfflineFinishSheetPanel({ act, busy, onDone }) {
 function PlayersTab({ league, staff, cfg, board, act, busy, view, isManager, confirm }) {
   const [members, setMembers] = useState(null);
   const [adjustments, setAdjustments] = useState([]);
+  const [rosterRequests, setRosterRequests] = useState([]);
   const [name, setName] = useState('');
   const [team, setTeam] = useState('');
   const [csv, setCsv] = useState('');
+  const [csvPreview, setCsvPreview] = useState(null);
+  const [csvResult, setCsvResult] = useState(null);
   const [receipt, setReceipt] = useState(null);
   const [teamEdit, setTeamEdit] = useState({ key: null, value: '' });
   const [cardCode, setCardCode] = useState('');
@@ -620,6 +728,7 @@ function PlayersTab({ league, staff, cfg, board, act, busy, view, isManager, con
   const load = useCallback(() => {
     view('members').then(d => setMembers(asArray(d.members))).catch(() => setMembers([]));
     view('adjustments').then(d => setAdjustments(asArray(d.adjustments))).catch(() => setAdjustments([]));
+    view('roster_requests').then(d => setRosterRequests(asArray(d.requests))).catch(() => setRosterRequests([]));
   }, [view]);
   useEffect(() => { load(); }, [load]);
   const parsed = useMemo(() => parseStandingsCsv(csv), [csv]);
@@ -719,25 +828,135 @@ function PlayersTab({ league, staff, cfg, board, act, busy, view, isManager, con
 
       {receipt && <DuesReceipt receipt={receipt} venueName={staff?.venue_name} onClose={() => setReceipt(null)} />}
 
-      <SatinPanel depth="inset" className="p-3 space-y-2">
-        <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Import Starting Standings (CSV)</p>
-        <p className="text-[11px] text-[#9FB3C8]">Switching Mid-Season? Paste Or Load A CSV With Name, Points And Optional Events, Wins, Cashes, Earnings. Commander Scores Every Event After That Automatically.</p>
-        <SatinTextarea rows={4} value={csv} onChange={e => setCsv(e.target.value)} placeholder={'Name,Points,Events,Wins,Cashes,Earnings\nMike Smith,420,6,1,3,850'} />
+      {/* Team Captain Roster Requests */}
+      <SatinPanel depth="inset" className="p-3 space-y-2" data-testid="roster-requests-panel">
+        <p className="text-xs font-semibold text-[#BDD0E2] uppercase">
+          Team Captain Roster Requests ({rosterRequests.filter(r => !r.status || r.status === 'pending').length} Pending)
+        </p>
+        {rosterRequests.length === 0 ? (
+          <p className="text-[11px] text-[#9FB3C8]">No Team Captain Roster Requests Yet.</p>
+        ) : (
+          <div className="space-y-1.5">
+            {rosterRequests.map((req) => {
+              const isPending = !req.status || req.status === 'pending';
+              return (
+                <div
+                  key={req.id}
+                  className="flex items-center justify-between gap-2 flex-wrap px-2.5 py-2 rounded bg-[#0D192E] border border-[#1B3753] text-xs"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-bold text-[#F2F7FF]">{req.team_name || 'Team'}</span>
+                      <Badge tone={req.status === 'approved' ? 'green' : req.status === 'rejected' ? 'danger' : 'amber'}>
+                        {req.status || 'pending'}
+                      </Badge>
+                      <span className="text-[#9FB3C8]">
+                        {String(req.request_type || 'roster_change').replace(/_/g, ' ')} · By {req.captain_name || 'Captain'}
+                      </span>
+                    </div>
+                    <p className="text-[#BDD0E2]">
+                      Player: <strong className="text-[#F2F7FF]">{req.target_player_name}</strong>
+                      {req.replacing_player_name ? ` (Replacing ${req.replacing_player_name})` : ''}
+                      {req.notes ? ` · ${req.notes}` : ''}
+                    </p>
+                  </div>
+                  {isPending && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <SatinButton
+                        size="sm"
+                        variant="primary"
+                        disabled={busy}
+                        onClick={async () => {
+                          const r = await act(
+                            { action: 'review_roster_request', request_id: req.id, decision: 'approved', review_note: '' },
+                            { success: 'Roster Request Approved' }
+                          );
+                          if (r.ok) load();
+                        }}
+                      >
+                        Approve
+                      </SatinButton>
+                      <SatinButton
+                        size="sm"
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={async () => {
+                          const r = await act(
+                            { action: 'review_roster_request', request_id: req.id, decision: 'rejected', review_note: '' },
+                            { success: 'Roster Request Rejected' }
+                          );
+                          if (r.ok) load();
+                        }}
+                      >
+                        Reject
+                      </SatinButton>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </SatinPanel>
+
+      <SatinPanel depth="inset" className="p-3 space-y-2" data-testid="mid-season-csv-importer">
+        <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Mid-Season CSV Importer</p>
+        <p className="text-[11px] text-[#9FB3C8]">Switching Mid-Season? Paste Or Load A CSV With player_name,points,events_played,wins,cashes. Preview Matches First, Then Commit.</p>
+        <SatinTextarea
+          rows={4}
+          value={csv}
+          onChange={e => { setCsv(e.target.value); setCsvPreview(null); setCsvResult(null); }}
+          placeholder={'player_name,points,events_played,wins,cashes\nMike Smith,420,6,1,3'}
+        />
         <div className="flex items-center gap-2 flex-wrap">
           <label className="text-[11px] text-[#9FB3C8]">
             <span className="sr-only">Load CSV File</span>
-            <input type="file" accept=".csv,text/csv" className="text-[11px] text-[#9FB3C8]" onChange={async e => { const f = e.target.files?.[0]; if (f) setCsv(await f.text()); }} />
+            <input type="file" accept=".csv,text/csv" className="text-[11px] text-[#9FB3C8]" onChange={async e => { const f = e.target.files?.[0]; if (f) { setCsv(await f.text()); setCsvPreview(null); setCsvResult(null); } }} />
           </label>
-          <span className="text-[11px] text-[#9FB3C8] flex-1">{csv ? `${parsed.rows.length} Players Ready${parsed.errors.length ? ` · ${parsed.errors.length} Rows Skipped` : ''}` : ''}</span>
-          <SatinButton variant="primary" disabled={busy || !isManager || !parsed.rows.length} onClick={async () => {
-            let r = await act({ action: 'import_standings', rows: parsed.rows, source_label: 'CSV' }, { success: 'Starting Standings Imported' });
-            if (!r.ok && r.json?.error?.code === 'IMPORT_EXISTS') {
-              const ok = confirm ? await confirm('An Import Already Exists. Void It And Replace With This File?') : false;
-              if (ok) r = await act({ action: 'import_standings', rows: parsed.rows, source_label: 'CSV', replace: true }, { success: 'Starting Standings Replaced' });
-            }
-            if (r.ok) { setCsv(''); load(); }
-          }}>Import Standings</SatinButton>
+          <span className="text-[11px] text-[#9FB3C8] flex-1">{csv ? `${parsed.rows.length} Rows Detected${parsed.errors.length ? ` · ${parsed.errors.length} Skipped` : ''}` : ''}</span>
+          <SatinButton
+            size="sm"
+            disabled={busy || !csv.trim()}
+            onClick={async () => {
+              const r = await act({ action: 'import_csv', csv_text: csv, dry_run: true }, { reload: false });
+              if (r.ok) setCsvPreview(r.data || null);
+            }}
+          >
+            Preview Import
+          </SatinButton>
+          <SatinButton
+            variant="primary"
+            disabled={busy || !isManager || !csv.trim()}
+            onClick={async () => {
+              const r = await act({ action: 'import_csv', csv_text: csv, dry_run: false }, { success: 'Mid-Season CSV Imported' });
+              if (r.ok) {
+                setCsvResult(r.data || null);
+                setCsvPreview(null);
+                setCsv('');
+                load();
+              }
+            }}
+          >
+            Commit Import
+          </SatinButton>
         </div>
+        {csvPreview && (
+          <div className="p-2.5 rounded bg-[#0D192E] border border-[#1054AE]/40 text-xs space-y-1">
+            <p className="font-semibold text-[#F2F7FF]">
+              Preview Ready: {Number(csvPreview.matched_count || 0)} Matched · {Number(csvPreview.new_count || 0)} New Players
+            </p>
+            {asArray(csvPreview.preview_rows).slice(0, 8).map((row, idx) => (
+              <p key={idx} className="text-[#BDD0E2]">
+                {row.player_name} · {row.points} Pts · {row.events_played ?? 0} Events · {row.wins ?? 0} Wins · {row.cashes ?? 0} Cashes
+              </p>
+            ))}
+          </div>
+        )}
+        {csvResult && (
+          <p className="text-xs font-semibold text-[#F2F7FF]">
+            Imported {Number(csvResult.imported_count ?? csvResult.matched_count ?? 0)} Players Into Standings.
+          </p>
+        )}
         {!isManager && <p className="text-[11px] text-[#5E7591]">Imports Need A Manager Login.</p>}
       </SatinPanel>
 
@@ -863,6 +1082,21 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
   const [revenue, setRevenue] = useState(null);
   const [checklist, setChecklist] = useState(null);
   const [regional, setRegional] = useState(null);
+  const [sponsorRoi, setSponsorRoi] = useState(null);
+  const [finale, setFinale] = useState({
+    name: cfg.championship_name || `${league.name} TOC Finale`,
+    scheduled_start: '',
+    buyin_amount: '0',
+  });
+  const [finaleResult, setFinaleResult] = useState(null);
+  const [rollover, setRollover] = useState({
+    name: league.name,
+    season: '',
+    shift_days: '90',
+    carry_roster: true,
+    tag_defending_champion: true,
+  });
+  const [rolloverResult, setRolloverResult] = useState(null);
   const [next, setNext] = useState({ name: league.name, season: '', start: '', end: '', carry: true });
   const [winbackSent, setWinbackSent] = useState(() => new Set());
   const rulesDigest = useMemo(() => computeLockedRulesDigest(league), [league]);
@@ -870,6 +1104,7 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
     view('revenue').then(setRevenue).catch(() => setRevenue(null));
     view('checklist').then(setChecklist).catch(() => setChecklist(null));
     view('regional').then(setRegional).catch(() => setRegional(null));
+    view('sponsor_roi').then(setSponsorRoi).catch(() => setSponsorRoi(null));
   }, [view, revision]);
   const loadPayouts = useCallback(() => { view('payouts').then(setPayouts).catch(() => setPayouts(null)); }, [view]);
   useEffect(() => {
@@ -899,8 +1134,224 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
       });
     } catch { showToast?.('error', 'Could Not Export Payouts'); }
   };
+  const openPromoKit = () => {
+    const hubUrl = `https://smarter.poker/hub/commander/leagues/${league.id}`;
+    const icsUrl = `${origin}/api/commander/public/league-calendar?league_id=${league.id}`;
+    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(hubUrl)}`;
+    const poolStr = money(board?.summary?.prize_pool || league.prize_pool || 0);
+    const sponsorBlock = cfg.sponsor?.name
+      ? `<div class="sponsor">${cfg.sponsor.logo_url ? `<img src="${escapeHtml(cfg.sponsor.logo_url)}" alt="${escapeHtml(cfg.sponsor.name)}" />` : ''}<div><strong>Presented By ${escapeHtml(cfg.sponsor.name)}</strong>${cfg.sponsor.tagline ? `<p>${escapeHtml(cfg.sponsor.tagline)}</p>` : ''}</div></div>`
+      : '';
+    const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(league.name)} — Printable League Promo Kit</title>
+<style>
+  body { margin: 0; padding: 32px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0D192E; color: #F2F7FF; }
+  .sheet { max-width: 760px; margin: 0 auto; background: #0A1829; border: 2px solid #1054AE; border-radius: 16px; padding: 28px; }
+  .header { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; border-bottom: 1px solid #1B3753; padding-bottom: 18px; }
+  h1 { margin: 0 0 6px; font-size: 28px; color: #F2F7FF; }
+  .sub { margin: 0; font-size: 14px; color: #9FB3C8; }
+  .pool { margin-top: 12px; display: inline-block; padding: 8px 14px; border-radius: 10px; background: #1054AE; color: #F2F7FF; font-weight: 800; font-size: 16px; }
+  .qr { text-align: center; background: #F2F7FF; color: #0D192E; padding: 10px; border-radius: 12px; }
+  .qr img { width: 150px; height: 150px; display: block; }
+  .qr small { display: block; margin-top: 6px; font-weight: 700; font-size: 11px; }
+  .sponsor { margin-top: 18px; padding: 12px 16px; background: #1B3753; border: 1px solid #445E77; border-radius: 10px; display: flex; align-items: center; gap: 14px; }
+  .sponsor img { max-height: 44px; border-radius: 6px; }
+  .sponsor p { margin: 2px 0 0; font-size: 12px; color: #BDD0E2; }
+  .box { margin-top: 18px; padding: 16px; background: #0D192E; border: 1px solid #1B3753; border-radius: 10px; }
+  .box h2 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: #BDD0E2; }
+  .box p { margin: 4px 0; font-size: 13px; color: #F2F7FF; word-break: break-all; }
+  .digest { font-family: ui-monospace, SFMono-Regular, monospace; font-weight: 700; color: #F2F7FF; }
+  .actions { margin-top: 20px; text-align: right; }
+  .btn { background: #1054AE; color: #F2F7FF; border: 0; border-radius: 8px; padding: 10px 18px; font-weight: 700; cursor: pointer; }
+  @media print { .actions { display: none; } body { background: #0D192E; -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+</style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="header">
+      <div>
+        <h1>${escapeHtml(league.name)}</h1>
+        <p class="sub">${escapeHtml(league.season || 'Official Poker League')}${staff?.venue_name ? ` · ${escapeHtml(staff.venue_name)}` : ''}</p>
+        <div class="pool">Prize Pool: ${escapeHtml(poolStr)}</div>
+      </div>
+      <div class="qr">
+        <img src="${qrUrl}" alt="League QR Code" />
+        <small>Scan For Live Standings</small>
+      </div>
+    </div>
+    ${sponsorBlock}
+    <div class="box">
+      <h2>Player Links &amp; Calendar</h2>
+      <p><strong>Live League Hub:</strong> ${escapeHtml(hubUrl)}</p>
+      <p><strong>Subscribe To Schedule (.ics):</strong> ${escapeHtml(icsUrl)}</p>
+    </div>
+    <div class="box">
+      <h2>Official Posted Rulebook</h2>
+      <p>${escapeHtml(league.description || 'Official venue poker league standings and championship qualification rules apply.')}</p>
+      <p><strong>Scoring:</strong> ${escapeHtml(board?.summary?.scoring_label || cfg.formula_type || 'Points')} · <strong>Planned Events:</strong> ${escapeHtml(cfg.planned_events || 12)}</p>
+      <p><strong>Cryptographic Verification Digest:</strong> <span class="digest">${escapeHtml(rulesDigest)}</span></p>
+    </div>
+    <div class="actions">
+      <button class="btn" onclick="window.print()">Print Promo Kit</button>
+    </div>
+  </div>
+</body>
+</html>`;
+    const win = window.open('', '_blank', 'width=840,height=980');
+    if (!win) {
+      showToast?.('error', 'Allow Pop-Ups To Open The Printable Promo Kit');
+      return;
+    }
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+  };
+
   return (
     <div className="space-y-4">
+      {/* Phase 6: 1-Click TOC Finale & Season Rollover + Sponsor ROI */}
+      <div className="grid sm:grid-cols-2 gap-3">
+        <SatinPanel depth="inset" className="p-3 space-y-2" data-testid="launch-toc-finale-card">
+          <p className="text-xs font-semibold text-[#BDD0E2] uppercase">1-Click Launch TOC Finale</p>
+          <p className="text-[11px] text-[#9FB3C8]">Create The Championship Finale, Auto-Register All Qualifiers With Earned Stacks, And Queue Seat Cards.</p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <label className="text-[11px] text-[#9FB3C8] sm:col-span-3">Finale Name
+              <SatinInput value={finale.name} onChange={e => setFinale(f => ({ ...f, name: e.target.value }))} placeholder="Quarterly TOC Finale" />
+            </label>
+            <label className="text-[11px] text-[#9FB3C8] sm:col-span-2">Scheduled Start
+              <SatinInput type="datetime-local" value={finale.scheduled_start} onChange={e => setFinale(f => ({ ...f, scheduled_start: e.target.value }))} />
+            </label>
+            <label className="text-[11px] text-[#9FB3C8]">Buy-In $
+              <SatinInput type="number" min="0" value={finale.buyin_amount} onChange={e => setFinale(f => ({ ...f, buyin_amount: e.target.value }))} />
+            </label>
+          </div>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <SatinButton
+              size="sm"
+              variant="primary"
+              disabled={busy || !finale.name.trim()}
+              onClick={async () => {
+                const r = await act(
+                  {
+                    action: 'launch_toc_finale',
+                    name: finale.name.trim(),
+                    scheduled_start: finale.scheduled_start || undefined,
+                    buyin_amount: Math.max(0, Number(finale.buyin_amount) || 0),
+                  },
+                  { success: 'TOC Finale Launched', reload: false }
+                );
+                if (r.ok) setFinaleResult(r.data || null);
+              }}
+            >
+              Launch TOC Finale
+            </SatinButton>
+            {finaleResult && (
+              <span className="text-xs font-semibold text-[#F2F7FF]">
+                {Number(finaleResult.registered_count || 0)} Registered · {Number(finaleResult.print_jobs_queued || 0)} Print Jobs Queued
+              </span>
+            )}
+          </div>
+        </SatinPanel>
+
+        <SatinPanel depth="inset" className="p-3 space-y-2" data-testid="rollover-season-card">
+          <p className="text-xs font-semibold text-[#BDD0E2] uppercase">1-Click Roll Over To Next Season</p>
+          <p className="text-[11px] text-[#9FB3C8]">Clone Scoring Rules, Shift Season Dates, Carry The Roster, And Tag Your Defending Champion.</p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <label className="text-[11px] text-[#9FB3C8] sm:col-span-2">Next Season Name
+              <SatinInput value={rollover.name} onChange={e => setRollover(r => ({ ...r, name: e.target.value }))} placeholder="League Name" />
+            </label>
+            <label className="text-[11px] text-[#9FB3C8]">Season Label
+              <SatinInput value={rollover.season} onChange={e => setRollover(r => ({ ...r, season: e.target.value }))} placeholder="Q1 2027" />
+            </label>
+          </div>
+          <div className="flex items-center gap-3 flex-wrap text-xs text-[#BDD0E2]">
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={rollover.carry_roster}
+                onChange={e => setRollover(r => ({ ...r, carry_roster: e.target.checked }))}
+              />
+              Carry Roster
+            </label>
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={rollover.tag_defending_champion}
+                onChange={e => setRollover(r => ({ ...r, tag_defending_champion: e.target.checked }))}
+              />
+              Tag Defending Champion
+            </label>
+            <label className="flex items-center gap-1 text-[11px] text-[#9FB3C8]">
+              Shift Days
+              <input
+                type="number"
+                min="7"
+                max="365"
+                value={rollover.shift_days}
+                onChange={e => setRollover(r => ({ ...r, shift_days: e.target.value }))}
+                className="w-16 px-2 py-1 rounded bg-[#0D192E] border border-[#1B3753] text-xs text-[#F2F7FF]"
+              />
+            </label>
+          </div>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <SatinButton
+              size="sm"
+              variant="primary"
+              disabled={busy || !rollover.name.trim()}
+              onClick={async () => {
+                const r = await act(
+                  {
+                    action: 'rollover_season',
+                    name: rollover.name.trim(),
+                    season: rollover.season.trim() || undefined,
+                    shift_days: Math.max(1, Number(rollover.shift_days) || 90),
+                    carry_roster: rollover.carry_roster,
+                    tag_defending_champion: rollover.tag_defending_champion,
+                  },
+                  { success: 'Rolled Over To Next Season' }
+                );
+                if (r.ok) setRolloverResult(r.data || null);
+              }}
+            >
+              Roll Over To Next Season
+            </SatinButton>
+            {rolloverResult && (
+              <span className="text-xs font-semibold text-[#F2F7FF]">
+                Created {rolloverResult.name} ({Number(rolloverResult.carried_members || 0)} Carried)
+              </span>
+            )}
+          </div>
+        </SatinPanel>
+      </div>
+
+      {sponsorRoi && (
+        <SatinPanel depth="inset" className="p-3 space-y-2" data-testid="sponsor-roi-card">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <p className="text-xs font-semibold text-[#BDD0E2] uppercase">
+              Sponsor ROI &amp; Impressions{sponsorRoi.sponsor_name ? ` · ${sponsorRoi.sponsor_name}` : ''}
+            </p>
+            <span className="text-xs font-bold text-[#F2F7FF] font-mono">
+              {Number(sponsorRoi.totals?.impressions || 0).toLocaleString()} Impressions · {Number(sponsorRoi.totals?.clicks || 0).toLocaleString()} Clicks · {Number(sponsorRoi.totals?.ctr_pct || 0).toFixed(2)}% CTR
+            </span>
+          </div>
+          {asArray(sponsorRoi.surfaces).length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {asArray(sponsorRoi.surfaces).map((surf) => (
+                <div key={surf.surface} className="p-2 rounded bg-[#0D192E] border border-[#1B3753] text-xs">
+                  <p className="font-bold uppercase text-[#9FB3C8] text-[10px]">{surf.surface}</p>
+                  <p className="text-[#F2F7FF] font-mono mt-0.5">
+                    {Number(surf.impressions || 0).toLocaleString()} Imp · {Number(surf.clicks || 0).toLocaleString()} Clicks · {Number(surf.ctr_pct || 0).toFixed(2)}%
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </SatinPanel>
+      )}
+
       {checklist && (
         <SatinPanel depth="inset" className="p-3 space-y-1">
           <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Season-End Checklist</p>
@@ -1015,6 +1466,7 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
             <SatinButton size="sm" onClick={() => window.open(`/commander/leagues/print?league_id=${league.id}`, '_blank')}><span className="inline-flex items-center gap-1"><Printer className="w-3.5 h-3.5" aria-hidden="true" />Rules Poster</span></SatinButton>
             <SatinButton size="sm" onClick={() => window.open(`/commander/leagues/print?league_id=${league.id}&lang=es`, '_blank')}><span className="inline-flex items-center gap-1"><Printer className="w-3.5 h-3.5" aria-hidden="true" />Spanish Poster</span></SatinButton>
             <SatinButton size="sm" onClick={() => window.open(`/commander/leagues/print?league_id=${league.id}&sheet=standings`, '_blank')}><span className="inline-flex items-center gap-1"><Printer className="w-3.5 h-3.5" aria-hidden="true" />Standings Sheet</span></SatinButton>
+            <SatinButton size="sm" onClick={openPromoKit}><span className="inline-flex items-center gap-1"><Printer className="w-3.5 h-3.5" aria-hidden="true" />Printable League Promo Kit</span></SatinButton>
             <SatinButton size="sm" onClick={async () => {
               try {
                 const url = await drawLeagueRecapCard({ league, board });

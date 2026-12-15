@@ -8,7 +8,7 @@
  * renders the Sponsor Banner when configured, and includes an interactive
  * "Points Available Tonight" mini-calculator pill.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import { Trophy, Calculator } from 'lucide-react';
 import SEOHead from '../../../src/components/seo/SEOHead';
@@ -22,6 +22,54 @@ export { computePointsAvailableTonight };
 const POLL_MS = 60000;
 const FIELD_PRESETS = [18, 27, 45];
 
+function sendSponsorBeacon(leagueId, eventType, surface) {
+  if (!leagueId || typeof window === 'undefined') return;
+  try {
+    const payload = JSON.stringify({
+      league_id: String(leagueId),
+      event_type: eventType,
+      surface,
+    });
+    if (eventType === 'click' && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+      const blob = new Blob([payload], { type: 'application/json' });
+      navigator.sendBeacon('/api/commander/public/league-sponsor-track', blob);
+      return;
+    }
+    fetch('/api/commander/public/league-sponsor-track', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload,
+      keepalive: true,
+    }).catch(() => {});
+  } catch { /* fire-and-forget */ }
+}
+
+function getRowDivision(s) {
+  const raw = String(s?.division || '').trim().toLowerCase();
+  if (raw === 'championship') return 'Championship';
+  if (raw === 'silver' || s?.silver_qualified) return 'Silver';
+  if (raw === 'wildcard' || s?.wildcard_qualified) return 'Wildcard';
+  return null;
+}
+
+function getRowStreakBadges(s) {
+  const out = [];
+  const add = (label) => {
+    if (label && !out.includes(label)) out.push(label);
+  };
+  if (Array.isArray(s?.streak_badges)) {
+    for (const b of s.streak_badges) add(typeof b === 'string' ? b : b?.label);
+  }
+  if (Array.isArray(s?.badges)) {
+    for (const b of s.badges) add(typeof b === 'string' ? b : b?.label);
+  }
+  if (s?.ironman || s?.is_ironman) add('Ironman');
+  if (s?.ft_machine || s?.is_ft_machine) add('FT Machine');
+  if (s?.bounty_hunter || s?.is_bounty_hunter) add('Bounty Hunter');
+  if (s?.defending_champion || s?.is_defending_champion) add('Defending Champ');
+  return out;
+}
+
 export default function LeagueEmbedWidget() {
   const router = useRouter();
   const { league_id: leagueId, limit, theme, lang: queryLang, bilingual: queryBilingual, venue_id: queryVenueId } = router.query;
@@ -30,6 +78,7 @@ export default function LeagueEmbedWidget() {
   const [tonightField, setTonightField] = useState(27);
   const [showCalcDetail, setShowCalcDetail] = useState(false);
   const [langOverride, setLangOverride] = useState('');
+  const trackedImpressionsRef = useRef(new Set());
 
   const resolvedVenueId = queryVenueId || data?.league?.venue_id || null;
   const bilingual = useVenueBilingualMode(resolvedVenueId, queryLang || queryBilingual);
@@ -70,6 +119,41 @@ export default function LeagueEmbedWidget() {
     return () => clearInterval(t);
   }, [router.isReady, load]);
 
+  // Fire-and-forget sponsor impression beacon once per league load
+  useEffect(() => {
+    if (!leagueId || !data?.league?.sponsor?.name) return;
+    const key = String(leagueId);
+    if (trackedImpressionsRef.current.has(key)) return;
+    trackedImpressionsRef.current.add(key);
+    sendSponsorBeacon(key, 'impression', 'embed');
+  }, [leagueId, data?.league?.sponsor?.name]);
+
+  // Optional Supabase Realtime broadcast listener via dynamic import ONLY after mount
+  useEffect(() => {
+    if (!router.isReady || !leagueId) return undefined;
+    let active = true;
+    let channel = null;
+    let client = null;
+    import('../../../src/lib/supabase')
+      .then((mod) => {
+        if (!active) return;
+        client = mod?.supabase || mod?.default || null;
+        if (!client || typeof client.channel !== 'function') return;
+        channel = client
+          .channel(`league:${leagueId}:updated`)
+          .on('broadcast', { event: 'updated' }, () => { if (active) load(); })
+          .on('broadcast', { event: '*' }, () => { if (active) load(); })
+          .subscribe();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      if (channel && client && typeof client.removeChannel === 'function') {
+        try { client.removeChannel(channel); } catch { /* ignore */ }
+      }
+    };
+  }, [router.isReady, leagueId, load]);
+
   const tonightPoints = useMemo(
     () => computePointsAvailableTonight(data?.league?.scoring_rules, { fieldSize: tonightField }),
     [data?.league?.scoring_rules, tonightField]
@@ -104,9 +188,17 @@ export default function LeagueEmbedWidget() {
           {/* Header + Bilingual Toggle */}
           <header className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0">
-              <h1 className="text-lg font-bold flex items-center gap-1.5">
+              <h1 className="text-lg font-bold flex items-center gap-1.5 flex-wrap">
                 <Trophy className="w-4 h-4 shrink-0 text-[#1054AE]" aria-hidden="true" />
                 <span className="truncate">{data.league.name}</span>
+                {data.live_projected?.active && (
+                  <span
+                    data-testid="league-embed-live-projected-pill"
+                    className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-[#1054AE] text-[#F2F7FF]"
+                  >
+                    {es ? 'En Vivo · Proyección Actual' : 'Live · As-It-Stands'}
+                  </span>
+                )}
               </h1>
               <p className={`text-xs ${sub}`}>
                 {data.league.season ? `${data.league.season} · ` : ''}
@@ -157,6 +249,7 @@ export default function LeagueEmbedWidget() {
                     href={data.league.sponsor.url}
                     target="_blank"
                     rel="noopener noreferrer sponsored"
+                    onClick={() => sendSponsorBeacon(leagueId, 'click', 'embed')}
                     className="font-bold underline"
                   >
                     {data.league.sponsor.name}
@@ -225,7 +318,10 @@ export default function LeagueEmbedWidget() {
 
           {/* Standings List */}
           <ol className="space-y-1">
-            {data.standings.map((s) => (
+            {data.standings.map((s) => {
+              const divisionLabel = getRowDivision(s);
+              const streakBadges = getRowStreakBadges(s);
+              return (
               <li key={`${s.rank}-${s.name}`}>
                 <div className={`flex items-center gap-2 px-2.5 py-1.5 rounded ${cardBg}`}>
                   <span className="w-7 font-bold">{s.rank}</span>
@@ -236,16 +332,29 @@ export default function LeagueEmbedWidget() {
                   >
                     {s.rank_delta > 0 ? `+${s.rank_delta}` : s.rank_delta < 0 ? `${s.rank_delta}` : '-'}
                   </span>
-                  <span className="flex-1 truncate">
+                  <span className="flex-1 min-w-0 truncate">
                     {s.name}
                     {s.team_name ? <span className={`ml-1 text-xs ${sub}`}>({s.team_name})</span> : null}
                   </span>
+                  {divisionLabel && (
+                    <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-[#0D192E] border border-[#445E77] text-[#BDD0E2] shrink-0">
+                      {divisionLabel}
+                    </span>
+                  )}
+                  {streakBadges.map((b) => (
+                    <span
+                      key={b}
+                      className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-[#0A1829] border border-[#1054AE]/60 text-[#F2F7FF] shrink-0"
+                    >
+                      {b}
+                    </span>
+                  ))}
                   {s.clinched && (
-                    <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-[#1054AE] text-white">
+                    <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-[#1054AE] text-white shrink-0">
                       {es ? 'Asegurado' : 'Clinched'}
                     </span>
                   )}
-                  <span className="font-bold font-mono">
+                  <span className="font-bold font-mono shrink-0">
                     {s.points} {ptsUnit}
                   </span>
                 </div>
@@ -257,7 +366,8 @@ export default function LeagueEmbedWidget() {
                   </div>
                 )}
               </li>
-            ))}
+              );
+            })}
           </ol>
 
           <p className={`text-[10px] text-right ${sub}`}>

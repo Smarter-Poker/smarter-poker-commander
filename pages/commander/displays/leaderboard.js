@@ -120,6 +120,57 @@ function normalizePrizes(prizes) {
 
 export { buildLeagueTvBoard, formatLeagueSecondaryAwardLeader };
 
+function sendTvSponsorBeacon(leagueId, eventType = 'impression') {
+  if (!leagueId || typeof window === 'undefined') return;
+  try {
+    fetch('/api/commander/public/league-sponsor-track', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        league_id: String(leagueId),
+        event_type: eventType,
+        surface: 'tv',
+      }),
+      keepalive: true,
+    }).catch(() => {});
+  } catch { /* fire-and-forget */ }
+}
+
+function enrichLeagueTvBoard(board, payload, fallbackLeague = null) {
+  if (!board) return board;
+  const rawStandings = asArray(payload?.standings);
+  const scoringSource = payload?.league?.scoring_system ?? fallbackLeague?.scoring_system;
+  const sponsor = parseLeagueConfig(scoringSource).sponsor || payload?.config?.sponsor || payload?.league?.sponsor || null;
+  return {
+    ...board,
+    sponsor,
+    liveProjected: payload?.live_projected || null,
+    entries: asArray(board.entries).map((entry, idx) => {
+      const src = rawStandings[idx] || {};
+      const rawDiv = String(src.division || '').trim().toLowerCase();
+      const division = rawDiv === 'championship'
+        ? 'Championship'
+        : (rawDiv === 'silver' || src.silver_qualified)
+          ? 'Silver'
+          : (rawDiv === 'wildcard' || src.wildcard_qualified)
+            ? 'Wildcard'
+            : null;
+      const streakBadges = [];
+      const addBadge = (lbl) => { if (lbl && !streakBadges.includes(lbl)) streakBadges.push(lbl); };
+      for (const b of asArray(src.streak_badges || src.badges)) addBadge(typeof b === 'string' ? b : b?.label);
+      if (src.ironman || src.is_ironman) addBadge('Ironman');
+      if (src.ft_machine || src.is_ft_machine) addBadge('FT Machine');
+      if (src.bounty_hunter || src.is_bounty_hunter) addBadge('Bounty Hunter');
+      if (src.defending_champion || src.is_defending_champion) addBadge('Defending Champ');
+      return {
+        ...entry,
+        division,
+        streakBadges,
+      };
+    }),
+  };
+}
+
 export default function LeaderboardDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-displays-leaderboard'); }, []);
   const router = useRouter();
@@ -147,6 +198,7 @@ export default function LeaderboardDisplay() {
   const boardLoadedRef = useRef(false);
   boardLoadedRef.current = boardLoaded;
   const lastGoodSectionsRef = useRef({ custom: [], leagues: [], hours: [], roster: [] });
+  const trackedTvSponsorsRef = useRef(new Set());
 
   useEffect(() => {
     try {
@@ -232,7 +284,11 @@ export default function LeaderboardDisplay() {
         const stJson = await stRes.json().catch(() => null);
         if (!stJson?.success) return;
         const payload = apiData(stJson);
-        const pinnedBoard = buildLeagueTvBoard(payload, payload?.league || null, { pinned: true });
+        const pinnedBoard = enrichLeagueTvBoard(
+          buildLeagueTvBoard(payload, payload?.league || null, { pinned: true }),
+          payload,
+          payload?.league || null
+        );
         setBoards([pinnedBoard]);
         setActiveIdx(0);
         markGood();
@@ -395,7 +451,7 @@ export default function LeaderboardDisplay() {
               if (standings.length > 0) {
                 const funding = leagueTvFunding(stData, lg);
                 leagueBuilt.push({
-                  ...buildLeagueTvBoard(stData, lg, { pinned: false }),
+                  ...enrichLeagueTvBoard(buildLeagueTvBoard(stData, lg, { pinned: false }), stData, lg),
                   prizePoolTotal: funding.pool,
                 });
               }
@@ -604,6 +660,42 @@ export default function LeaderboardDisplay() {
 
   const board = boards[activeIdx] || boards[0];
   const hasPrizeLadder = Boolean(board && ((board.prizes && board.prizes.length > 0) || board.prizePoolTotal));
+  const activeLeagueId = board?.source === 'league' ? (board.leagueId || pinnedLeagueId || null) : (pinnedLeagueId || null);
+
+  // Fire-and-forget sponsor impression beacon when a sponsored league board is shown on TV
+  useEffect(() => {
+    if (!activeLeagueId || !board?.sponsor?.name) return;
+    const key = String(activeLeagueId);
+    if (trackedTvSponsorsRef.current.has(key)) return;
+    trackedTvSponsorsRef.current.add(key);
+    sendTvSponsorBeacon(key, 'impression');
+  }, [activeLeagueId, board?.sponsor?.name]);
+
+  // Optional Supabase Realtime broadcast listener via dynamic import ONLY after mount
+  useEffect(() => {
+    if (!activeLeagueId) return undefined;
+    let active = true;
+    let channel = null;
+    let client = null;
+    import('../../../src/lib/supabase')
+      .then((mod) => {
+        if (!active) return;
+        client = mod?.supabase || mod?.default || null;
+        if (!client || typeof client.channel !== 'function') return;
+        channel = client
+          .channel(`league:${activeLeagueId}:updated`)
+          .on('broadcast', { event: 'updated' }, () => { if (active) fetchData(); })
+          .on('broadcast', { event: '*' }, () => { if (active) fetchData(); })
+          .subscribe();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      if (channel && client && typeof client.removeChannel === 'function') {
+        try { client.removeChannel(channel); } catch { /* ignore */ }
+      }
+    };
+  }, [activeLeagueId, fetchData]);
 
   const content = (
     <>
@@ -652,6 +744,14 @@ export default function LeaderboardDisplay() {
               )}
               {board?.source === 'custom' && <span className="text-lg bg-[#040D18]/60 border border-white/30 px-2.5 py-0.5 rounded-full font-bold">{tr('CUSTOM')}</span>}
               {board?.source === 'league' && <span className="text-lg bg-[#1054AE]/30 text-[#F2F7FF] px-2.5 py-0.5 rounded-full font-bold">{board.pinned ? tr('PINNED LEAGUE') : tr('LEAGUE')}</span>}
+              {board?.liveProjected?.active && (
+                <span
+                  data-testid="tv-league-live-projected-pill"
+                  className="text-lg bg-[#0D192E] text-[#F2F7FF] border border-[#F2F7FF]/50 px-2.5 py-0.5 rounded-full font-extrabold uppercase"
+                >
+                  {tr('Live · As-It-Stands')}
+                </span>
+              )}
               {board?.source === 'poy' && <span className="text-lg bg-[#040D18]/45 text-[#F2F7FF] border border-[#1054AE]/50 px-2.5 py-0.5 rounded-full font-bold">{tr('POY STANDINGS')}</span>}
             </div>
             <p className={`text-lg text-[#DCE8F5] mt-0.5 truncate ${portrait.subtitle}`}>
@@ -808,6 +908,14 @@ export default function LeaderboardDisplay() {
                             {entry.clinched && (
                               <span className="text-lg font-extrabold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#1054AE]/30 text-[#F2F7FF] border border-[#1054AE]/50">{tr('Clinched')}</span>
                             )}
+                            {entry.division && (
+                              <span className="text-lg font-bold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#1B3753] text-[#BDD0E2] border border-[#445E77]">{entry.division}</span>
+                            )}
+                            {asArray(entry.streakBadges).map((badge) => (
+                              <span key={badge} className="text-lg font-bold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#0A1829] text-[#F2F7FF] border border-[#1054AE]/60">
+                                {badge}
+                              </span>
+                            ))}
                             {entry.rankDelta !== 0 && board?.source === 'league' && (
                               <span className="text-lg font-bold text-[#BDD0E2] flex-shrink-0">{entry.rankDelta > 0 ? `${tr('Up')} ${entry.rankDelta}` : `${tr('Down')} ${Math.abs(entry.rankDelta)}`}</span>
                             )}

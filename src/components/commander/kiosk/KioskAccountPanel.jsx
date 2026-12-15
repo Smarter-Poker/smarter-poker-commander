@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { titleCase } from '../../../lib/commander/formatters';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiError, readJson } from '../../../lib/commander/apiShape';
+import { apiData, apiError, readJson } from '../../../lib/commander/apiShape';
 import { classifySeatTimeState } from '../../../lib/commander/timeAlertEngine';
 import { KioskIcon } from './KioskChrome';
 import { SatinButton } from '../shared/Satin';
@@ -32,6 +32,9 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab
   const [transactionSection, setTransactionSection] = useState('All Transactions');
   const [historySection, setHistorySection] = useState('Recent Visits');
   const [profile, setProfile] = useState({});
+  const [leagueSummary, setLeagueSummary] = useState(null);
+  const [payingLeagueId, setPayingLeagueId] = useState(null);
+  const [duesReceipt, setDuesReceipt] = useState(null);
   const alive = useRef(true);
   const request = async (action, fields) => {
     const response = await commanderFetch('/api/commander/kiosk/account', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader }, body: JSON.stringify({ venue_id: venueId, qr_code: cardToken, action, ...(fields ? { profile: fields } : {}) }) });
@@ -64,6 +67,110 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab
     finally { if (alive.current) setBusy(false); }
   };
   const member = data?.member;
+
+  useEffect(() => {
+    if (!staffHeader || !member) {
+      setLeagueSummary(null);
+      return undefined;
+    }
+    let cancelled = false;
+    const qs = new URLSearchParams();
+    if (member.id) qs.set('member_id', member.id);
+    if (member.user_id) qs.set('user_id', member.user_id);
+    const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
+    if (fullName) qs.set('name', fullName);
+    if (![...qs.keys()].length) return undefined;
+    commanderFetch(`/api/commander/leagues/player-badges?${qs.toString()}`, {
+      headers: { 'x-staff-session': staffHeader },
+    })
+      .then(async (res) => {
+        const json = await readJson(res);
+        if (!cancelled && res.ok && json?.success) {
+          setLeagueSummary(apiData(json));
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [staffHeader, member?.id, member?.user_id, member?.first_name, member?.last_name]);
+
+  const activeLeagues = Array.isArray(data?.leagues) && data.leagues.length > 0
+    ? data.leagues
+    : Array.isArray(leagueSummary?.leagues)
+      ? leagueSummary.leagues
+      : [];
+
+  const streakBadges = [];
+  const pushBadge = (label) => {
+    if (label && !streakBadges.includes(label)) streakBadges.push(label);
+  };
+  for (const b of (Array.isArray(data?.league_badges) ? data.league_badges : [])) {
+    pushBadge(typeof b === 'string' ? b : b?.label);
+  }
+  for (const b of (Array.isArray(leagueSummary?.streak_badges) ? leagueSummary.streak_badges : [])) {
+    pushBadge(typeof b === 'string' ? b : b?.label);
+  }
+  for (const lg of activeLeagues) {
+    for (const b of (Array.isArray(lg.streak_badges || lg.badges) ? (lg.streak_badges || lg.badges) : [])) {
+      pushBadge(typeof b === 'string' ? b : b?.label);
+    }
+    if (lg.ironman || lg.is_ironman) pushBadge('Ironman');
+    if (lg.ft_machine || lg.is_ft_machine) pushBadge('FT Machine');
+    if (lg.bounty_hunter || lg.is_bounty_hunter) pushBadge('Bounty Hunter');
+    if (lg.defending_champion || lg.is_defending_champion) pushBadge('Defending Champ');
+  }
+
+  const unpaidLeagues = activeLeagues.filter(
+    (lg) => lg && (lg.league_id || lg.id) && lg.dues_paid === false && (Number(lg.season_dues || lg.dues_amount || 0) > 0 || lg.unpaid_dues)
+  );
+
+  const handlePayLeagueDues = async (lg) => {
+    const lid = lg.league_id || lg.id;
+    if (!lid || !member?.id || payingLeagueId) return;
+    setPayingLeagueId(lid);
+    setError('');
+    setDuesReceipt(null);
+    try {
+      const res = await commanderFetch(`/api/commander/leagues/${encodeURIComponent(lid)}/join`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(staffHeader ? { 'x-staff-session': staffHeader } : {}),
+        },
+        body: JSON.stringify({ member_id: member.id, pay_dues: true }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        throw new Error(apiError(json, 'Could Not Process League Dues'));
+      }
+      const resData = apiData(json) || {};
+      const receiptRef = resData.receipt_ref || resData.receipt?.receipt_ref || resData.id || 'CONFIRMED';
+      const amountPaid = Number(resData.dues_amount ?? lg.season_dues ?? lg.dues_amount ?? 0);
+      setDuesReceipt({
+        leagueId: lid,
+        leagueName: lg.league_name || lg.name || 'Poker League',
+        amount: amountPaid,
+        ref: receiptRef,
+      });
+      setLeagueSummary((prev) => prev ? ({
+        ...prev,
+        leagues: (prev.leagues || []).map((item) =>
+          (item.league_id || item.id) === lid ? { ...item, dues_paid: true, unpaid_dues: false } : item
+        ),
+      }) : prev);
+      setData((prev) => prev && Array.isArray(prev.leagues) ? ({
+        ...prev,
+        leagues: prev.leagues.map((item) =>
+          (item.league_id || item.id) === lid ? { ...item, dues_paid: true, unpaid_dues: false } : item
+        ),
+      }) : prev);
+      setNotice(`League Dues Paid For ${lg.league_name || lg.name || 'Poker League'}`);
+      broadcastChange('leagues');
+    } catch (err) {
+      if (alive.current) setError(err.message);
+    } finally {
+      if (alive.current) setPayingLeagueId(null);
+    }
+  };
   const transactions = [];
   if (transactionSection !== 'Payments') {
     const ledgers = [['Member Credit', data?.points], ['Linked Player Credit', data?.linkedCredits]];
@@ -125,6 +232,18 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab
           className="mt-2"
         />
       )}
+      {streakBadges.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 mt-2" data-testid="kiosk-league-streak-badges" aria-label="League Milestone Badges">
+          {streakBadges.map((badge) => (
+            <span
+              key={badge}
+              className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#1054AE] text-[#F2F7FF] border border-[#445E77]"
+            >
+              {badge}
+            </span>
+          ))}
+        </div>
+      )}
       </div>}
       {tab === 'Overview' && <div className="kiosk-stats">{overviewStats.map(([statKey, label, value]) => <div key={statKey} data-stat={statKey} className="kiosk-readout"><span>{label}</span><strong>{value}</strong></div>)}</div>}
       {tab === 'Overview' && <div className="kiosk-tabs" role="tablist" aria-label="Account Sections">{TABS.map(label => <button key={label} type="button" role="tab" aria-selected={tab === label} aria-pressed={tab === label} id={`kiosk-tab-${label.replace(/ /g, '-')}`} aria-controls="kiosk-account-section" onClick={() => { setTab(label); setNotice(''); }}>{label}</button>)}</div>}
@@ -143,6 +262,38 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab
                   {rt(lang, 'openRewards')}
                 </SatinButton>
               )}
+            </div>
+          )}
+          {unpaidLeagues.length > 0 && (
+            <div className="kiosk-readout space-y-2" data-testid="kiosk-league-dues-panel">
+              <span>Active League Dues</span>
+              {unpaidLeagues.map((lg) => {
+                const lid = lg.league_id || lg.id;
+                const amt = Number(lg.season_dues || lg.dues_amount || 0);
+                return (
+                  <div key={lid} className="flex items-center justify-between gap-2 flex-wrap pt-1">
+                    <div>
+                      <strong>{lg.league_name || lg.name || 'Poker League'}</strong>
+                      {amt > 0 && <p>Season Dues: {money(amt)}</p>}
+                    </div>
+                    <SatinButton
+                      variant="primary"
+                      size="lg"
+                      disabled={Boolean(payingLeagueId)}
+                      onClick={() => handlePayLeagueDues(lg)}
+                    >
+                      {payingLeagueId === lid ? 'Processing...' : 'Pay League Dues / Enroll'}
+                    </SatinButton>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {duesReceipt && (
+            <div className="kiosk-readout" role="status" data-testid="kiosk-league-dues-receipt">
+              <span>League Dues Receipt Confirmed</span>
+              <strong>{duesReceipt.leagueName}{duesReceipt.amount > 0 ? ` · ${money(duesReceipt.amount)}` : ''}</strong>
+              <p>Confirmation Ref: {duesReceipt.ref}</p>
             </div>
           )}
           {data.sessions?.filter(session => ['active','paused','meal_break'].includes(session.status)).map(session => <div className="kiosk-readout" key={session.id}><span>Current Table {session.table_number} · Seat {session.seat_number}</span><strong>{session.status.replace(/_/g, ' ')} · {classifySeatTimeState(session).remaining_minutes == null ? 'Open Session' : duration(classifySeatTimeState(session).remaining_minutes) + ' Remaining'}</strong><p>Started {date(session.started_at)}. The Table Clock Shows Your Live Remaining Time.</p></div>)}
