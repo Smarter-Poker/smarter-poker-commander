@@ -1164,7 +1164,7 @@ export function FullscreenTableChrome({
   const allBreakReady = Boolean(breakReady.dealer_seated && breakReady.color_up_verified && breakReady.bags_unbagged);
 
   return (
-    <div data-dark-surface="true" onClickCapture={tabletControlFeedback} className="tt-fullscreen tt-premium" data-tablet-theme={tabletTheme(theme)} style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#1a1f22', display: 'flex', flexDirection: 'column', animation: 'fullscreenIn 0.2s ease-out', overscrollBehavior: 'none', touchAction: 'manipulation', overflow: 'hidden', height: '100dvh', width: '100vw' }}>
+    <div data-dark-surface="true" onClickCapture={tabletControlFeedback} className="tt-fullscreen tt-premium" data-tablet-theme={tabletTheme(theme)} style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#1a1f22', display: 'flex', flexDirection: 'column', overscrollBehavior: 'none', touchAction: 'manipulation', overflow: 'hidden', height: '100dvh', width: '100vw' }}>
       <header className="tt-header">
         <div className="tt-header-identity"><strong>Table {String(n).padStart(2, '0')}</strong>{tabletTheme(theme) !== 'arctic-steel' && <span className="tt-header-venue">{venueName}</span>}</div>
         <span className="tt-header-game">{tabletTheme(theme) === 'arctic-steel' && <span className="tt-header-venue">{venueName}</span>}{isTournamentTable(fullscreenTable) ? ((fullscreenTable._tournamentData || fullscreenTable.tournament)?.name || tabletTournamentTitle(fullscreenTable._tournamentData || fullscreenTable.tournament)) : fullscreenTable.stakes || 'Cash Game'}<small>{[headerGameName, isTournamentTable(fullscreenTable) ? 'Tournament' : 'Cash Game'].filter(Boolean).join(' · ')}</small></span>

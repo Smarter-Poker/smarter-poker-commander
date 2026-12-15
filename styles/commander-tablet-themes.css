@@ -213,6 +213,15 @@ html[data-tablet-fullscreen] body.cmd-sd::before { display: none; }
   backdrop-filter: none;
 }
 
+/* A light staff dashboard supplies pale button faces. Keep the white
+   fullscreen symbols on dark keys when the underlying account uses it. */
+html[data-sd-theme="light"] :is(.tt-fullscreen .tt-header, .tt-call-toolbar) {
+  --sd-control: var(--tt-panel, linear-gradient(#1d354f, #0a1829));
+  --sd-text: #f2f7ff;
+  --sd-key-depth: inset 0 1px 1px #bdd0e299, inset 0 -2px 1px #040d1880, 0 2px 4px #0009;
+}
+html[data-sd-theme="light"] .tt-premium-clock:not(.tt-counting) .tt-eyebrow { color: var(--sd-text); }
+
 /* A called decision owns the viewport. The setup form and shot clocks retain
    their independent sizing. Keep every control above the measured dial area. */
 .tt-counting.tt-premium-clock.cmd-satin-scrim {
