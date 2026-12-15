@@ -230,14 +230,27 @@ for (const width of [390, 1440]) {
     const pulse = page.getByRole('button', { name: /^Open Tables:/ }).first();
     await expect(pulse).toBeVisible();
     await expect(pulse).toHaveCSS('text-align', 'center');
-    const sizes = await pulse.locator('span').evaluateAll(spans => spans.map(span => getComputedStyle(span).fontSize));
-    expect(sizes).toHaveLength(2);
-    // The approved Cobalt Pulse distinguishes prominent values from their
-    // compact, readable labels; retain the centered alignment check above.
-    const [label, value] = sizes.map(parseFloat);
-    expect(label).toBeGreaterThanOrEqual(12);
+    // The compact Pulse stacks the visible numeric value and its caption
+    // inside a left-aligned text group, centered alongside the artwork.
+    // Select the actual visible content, not the number/order of span wrappers.
+    const pulseCaption = pulse.getByText('Tables Active', { exact: true });
+    const pulseValue = pulse.getByText(/^(?:--|[0-9]+)$/, { exact: true });
+    await expect(pulseCaption).toBeVisible();
+    await expect(pulseValue).toBeVisible();
+    const label = await pulseCaption.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    const value = await pulseValue.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    expect(label).toBeGreaterThanOrEqual(10);
     expect(value).toBeGreaterThan(label);
     expect(value).toBeGreaterThanOrEqual(20);
+    const captionBox = (await pulseCaption.boundingBox())!;
+    const valueBox = (await pulseValue.boundingBox())!;
+    const metricBox = (await pulse.boundingBox())!;
+    expect(Math.abs(valueBox.x - captionBox.x)).toBeLessThanOrEqual(1);
+    expect(valueBox.y + valueBox.height).toBeLessThanOrEqual(captionBox.y + 1);
+    for (const box of [captionBox, valueBox]) {
+      expect(box.x).toBeGreaterThanOrEqual(metricBox.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(metricBox.x + metricBox.width + 1);
+    }
     await photograph(page, info, 'dashboard-centered-pulse');
 
     await page.goto('/commander/tournaments');

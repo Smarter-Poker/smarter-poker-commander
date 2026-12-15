@@ -78,7 +78,7 @@ describe('the dashboard TV wall art', () => {
     const page = read('pages/commander/dashboard.js');
     expect(page).not.toMatch(/^import DisplayWallArtwork/m);
     expect(page).toMatch(/const DisplayWallArtwork = dynamic\(\(\) => import\('\.\.\/\.\.\/src\/components\/commander\/dashboard\/DisplayWallArtwork'\)/);
-    expect(page).toMatch(/loading: \(\) => <div className=\{styles\.artwork\}[^\n]*displays-960\.webp/);
+    expect(page).toMatch(/loading: \(\) => <div className=\{styles\.artwork\}[^\n]*displays-approved-480\.webp/);
   });
 });
 

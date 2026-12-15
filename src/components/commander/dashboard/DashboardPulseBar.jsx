@@ -12,6 +12,10 @@ import {
   BellRing,
   ChevronDown,
   ClipboardList,
+  CircleAlert,
+  Coins,
+  Trophy,
+  Users,
   Clock,
   PlusCircle,
   RefreshCw,
@@ -25,6 +29,9 @@ import { canRoleAccessRoute } from '../../../lib/commander/roleAccess';
 import { apiData, asArray, asNumber, asObject, readJson } from '../../../lib/commander/apiShape';
 import { isHardwareWedgeBurstActive } from '../../../lib/commander/hardwareWedgeState';
 import styles from './DashboardPulseBar.module.css';
+
+const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
+const PULSE_ARTWORK = { seated: 'players', tables: 'tables', tournaments: 'tournaments', waitlist: 'waitlist' };
 
 const ACTIVE_TOURNAMENT_STATUSES = new Set([
   'registration',
@@ -67,6 +74,8 @@ export default function DashboardPulseBar({
   const disclosureId = useId();
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [coreDataReady, setCoreDataReady] = useState(null);
+  const focusSearchOnOpen = useRef(false);
   const [pulse, setPulse] = useState({
     roomOpen: null,
     openTables: null,
@@ -158,6 +167,12 @@ export default function DashboardPulseBar({
         ? settingsData.room_open !== false
         : null;
 
+      setCoreDataReady([tablesJson, waitlistJson, tournamentsJson, settingsJson].every(json => json && json.success !== false && json.ok !== false)
+        && Array.isArray(apiData(tablesJson).tables)
+        && (Array.isArray(waitlistJson.data) || Array.isArray(apiData(waitlistJson).entries))
+        && Array.isArray(apiData(tournamentsJson).tournaments)
+        && typeof settingsData.room_open === 'boolean');
+
       setPulse((prev) => {
         const next = {
           roomOpen: roomOpen !== null ? roomOpen : (prev?.roomOpen ?? null),
@@ -174,6 +189,7 @@ export default function DashboardPulseBar({
       });
     } catch (err) {
       if (err?.name === 'AbortError') return;
+      setCoreDataReady(false);
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
@@ -212,6 +228,14 @@ export default function DashboardPulseBar({
     setMoreActionsOpen(false);
   }, [venueId, staffRole]);
 
+  useEffect(() => {
+    if (moreActionsOpen && focusSearchOnOpen.current) {
+      focusSearchOnOpen.current = false;
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    }
+  }, [moreActionsOpen]);
+
   // '/' focuses dashboard search. Global shortcuts belong to CommanderPowerHost.
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -219,8 +243,13 @@ export default function DashboardPulseBar({
       const isEditable = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable;
       if (e.key === '/' && !isEditable && !e.metaKey && !e.ctrlKey && !e.altKey && !isHardwareWedgeBurstActive()) {
         e.preventDefault();
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
+        if (searchInputRef.current?.getClientRects().length) {
+          searchInputRef.current.focus();
+          searchInputRef.current.select();
+        } else {
+          focusSearchOnOpen.current = true;
+          setMoreActionsOpen(true);
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -230,42 +259,42 @@ export default function DashboardPulseBar({
   const metrics = [
     {
       key: 'tables',
-      label: 'Open Tables',
+      label: 'Open Tables', displayLabel: 'Tables Active', Icon: Coins,
       value: pulse.openTables !== null ? String(pulse.openTables) : '--',
       href: '/commander/tables',
       alert: false,
     },
     {
       key: 'seated',
-      label: 'Seated Players',
+      label: 'Seated Players', displayLabel: 'Players In Room', Icon: Users,
       value: pulse.seatedPlayers !== null ? String(pulse.seatedPlayers) : '--',
       href: '/commander/floor',
       alert: false,
     },
     {
       key: 'waitlist',
-      label: 'Waitlist Depth',
+      label: 'Waitlist Depth', displayLabel: 'On Waitlist', Icon: Users,
       value: pulse.waitlistDepth !== null ? String(pulse.waitlistDepth) : '--',
       href: '/commander/waitlist/desk',
       alert: false,
     },
     {
       key: 'floor_calls',
-      label: 'Active Floor Calls',
+      label: 'Active Floor Calls', Icon: BellRing,
       value: pulse.activeFloorCalls !== null ? String(pulse.activeFloorCalls) : '--',
       href: '/commander/floor-calls',
       alert: (pulse.activeFloorCalls || 0) > 0,
     },
     {
       key: 'tournaments',
-      label: 'Active Tournaments',
+      label: 'Active Tournaments', displayLabel: 'Tournaments', Icon: Trophy,
       value: pulse.activeTournaments !== null ? String(pulse.activeTournaments) : '--',
       href: '/commander/tournaments',
       alert: false,
     },
     {
       key: 'cage',
-      label: 'Daily Cage Net',
+      label: 'Daily Cage Net', Icon: Coins,
       value: formatCurrency(pulse.dailyCageNet),
       href: '/commander/cashier',
       alert: false,
@@ -282,13 +311,16 @@ export default function DashboardPulseBar({
   };
 
   const dayStatus = roomDayStatus(pulse);
+  const coreMetrics = ['seated', 'tables', 'tournaments', 'waitlist'].map(key => metrics.find(metric => metric.key === key));
+  const extraMetrics = metrics.filter(metric => !coreMetrics.includes(metric));
   const primaryActions = allowedQuickActions.slice(0, 2);
   const additionalActions = allowedQuickActions.slice(2);
   const hasRoomControls = Boolean(venueId && roomControls);
-  const hasMoreActions = additionalActions.length > 0 || hasRoomControls;
+  // Feature search remains available even for a restricted staff role.
   const additionalActionsId = `${disclosureId}-actions`;
   const roomControlsId = `${disclosureId}-room-controls`;
   const disclosedIds = [
+    `${disclosureId}-operations`,
     additionalActions.length > 0 ? additionalActionsId : null,
     hasRoomControls ? roomControlsId : null,
   ].filter(Boolean).join(' ');
@@ -308,6 +340,17 @@ export default function DashboardPulseBar({
         <Icon size={17} aria-hidden="true" /><span>{act.label}</span>
       </button>
     );
+  };
+
+  const renderMetric = (m) => {
+    const accessible = canRoleAccessRoute(staffRole, m.href);
+    const { Icon } = m;
+    return <button key={m.key} type="button" onClick={() => navigateIfAllowed(m.href)} disabled={!accessible}
+      className={`${styles.metric} ${m.alert ? styles.metricAlert : ''}`} aria-label={`${m.label}: ${m.value}`}>
+      {PULSE_ARTWORK[m.key] ? <img className={styles.metricArt} src={`${ASSET_PREFIX}/images/commander/cobalt-edge/pulse-${PULSE_ARTWORK[m.key]}.webp`} alt="" width="37" height="30" /> : <Icon size={27} aria-hidden="true" />}
+      <span className={styles.metricText}><span className={`${styles.metricValue} ${m.alert || m.negative ? styles.negativeValue : ''}`}>{m.value}</span>
+        <span className={styles.metricLabel}>{m.displayLabel || m.label}</span></span>
+    </button>;
   };
 
   return (
@@ -335,41 +378,27 @@ export default function DashboardPulseBar({
           </header>
 
           <div className={styles.metrics} aria-busy={loading}>
-            {metrics.map((m) => {
-              const accessible = canRoleAccessRoute(staffRole, m.href);
-              return (
-                <button
-                  key={m.key}
-                  type="button"
-                  onClick={() => navigateIfAllowed(m.href)}
-                  disabled={!accessible}
-                  className={`${styles.metric} ${m.alert ? styles.metricAlert : ''}`}
-                  aria-label={`${m.label}: ${m.value}`}
-                >
-                  <span className={styles.metricLabel}>{m.label}</span>
-                  <span className={`${styles.metricValue} ${m.alert || m.negative ? styles.negativeValue : ''}`}>
-                    {m.value}
-                  </span>
-                </button>
-              );
-            })}
+            {coreMetrics.map(renderMetric)}
+          </div>
+          <div className={styles.dataStatus} aria-live="polite">
+            {coreDataReady ? <img className={styles.statusArt} src={`${ASSET_PREFIX}/images/commander/cobalt-edge/pulse-online.webp`} alt="" width="32" height="32" /> : <CircleAlert size={24} aria-hidden="true" />}
+            <span>{coreDataReady === true ? 'Room Data Online' : coreDataReady === false ? 'Room Data Limited' : 'Checking Room Data'}</span>
           </div>
         </>
       ) : null}
 
+      <button className={styles.moreToggle} type="button" aria-expanded={moreActionsOpen} aria-controls={disclosedIds} onClick={() => { if (moreActionsOpen) onSearchChange?.(''); setMoreActionsOpen(open => !open); }}>
+        <span>{moreActionsOpen ? 'Fewer Actions' : 'More Actions'}</span><ChevronDown size={16} className={moreActionsOpen ? styles.chevronOpen : ''} aria-hidden="true" />
+      </button>
+      <div className={styles.operations} id={`${disclosureId}-operations`} hidden={!moreActionsOpen}>
+      {venueId && <div className={styles.extraMetrics} aria-busy={loading}>{extraMetrics.map(renderMetric)}</div>}
       <div className={styles.toolbar}>
-        {(allowedQuickActions.length > 0 || hasMoreActions) && (
+        {(allowedQuickActions.length > 0) && (
           <div className={styles.actions}>
             {primaryActions.length > 0 && (
               <div className={styles.primaryActions} role="group" aria-label="Quick Launch Actions">
                 {primaryActions.map((act, index) => renderAction(act, index === 0))}
               </div>
-            )}
-            {hasMoreActions && (
-              <button type="button" className={styles.moreToggle} aria-expanded={moreActionsOpen} aria-controls={disclosedIds} onClick={() => setMoreActionsOpen((open) => !open)}>
-                {moreActionsOpen ? 'Fewer Actions' : 'More Actions'}
-                <ChevronDown size={15} className={moreActionsOpen ? styles.chevronOpen : ''} aria-hidden="true" />
-              </button>
             )}
             {additionalActions.length > 0 && (
               <div id={additionalActionsId} className={`${styles.additionalActions} ${moreActionsOpen ? styles.actionsExpanded : ''}`} role="group" aria-label="More Quick Launch Actions">
@@ -432,6 +461,7 @@ export default function DashboardPulseBar({
           )}
         </div>
       ) : null}
+      </div>
     </section>
   );
 }
