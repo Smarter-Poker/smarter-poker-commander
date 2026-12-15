@@ -8,6 +8,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaffSecondFactor, verifyManagerSession } from '../../../src/lib/commander/auth';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { isDealerEligibleRole } from '../../../src/lib/commander/staffQrResolver';
+import { syncStaffDealerLifecycle } from '../../../src/lib/commander/dealerRosterSync';
 import { escapeIlikeExact } from '../../../src/lib/commander/memberQrLookup';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -475,39 +476,16 @@ async function handlePost(req, res) {
       });
     }
 
-    // Ensure all dealer-eligible staff (dealer, dualrate, floor, manager, owner, admin)
-    // immediately exist in commander_dealers so dealer badge / player-card table scan-in
-    // never fails with 422 DEALER_RECORD_NOT_FOUND.
+    // Unified Staff -> commander_dealers lifecycle sync (create/reactivate/link employee_id)
     if (staff && isDealerEligibleRole(role) && display_name) {
-      try {
-        const { data: existingDealer, error: existingDealerErr } = await getSupabase()
-          .from('commander_dealers')
-          .select('id')
-          .eq('venue_id', venue_id)
-          .ilike('name', escapeIlikeExact(display_name.trim()))
-          .eq('is_active', true)
-          .limit(1);
-        if (existingDealerErr) {
-          console.warn('[staff] existing commander_dealers check warning:', existingDealerErr.message || existingDealerErr);
-        } else if (!existingDealer?.[0]) {
-          const { error: dealerInsertErr } = await getSupabase()
-            .from('commander_dealers')
-            .insert({
-              venue_id,
-              name: display_name.trim(),
-              user_id: user_id || null,
-              employee_id: staff.id,
-              skill_level: 3,
-              certified_games: ['nlh'],
-              is_active: true,
-            });
-          if (dealerInsertErr) {
-            console.warn('[staff] auto-create commander_dealers insert warning:', dealerInsertErr.message || dealerInsertErr);
-          }
-        }
-      } catch (dealerSyncErr) {
-        console.warn('[staff] auto-create commander_dealers warning (non-critical):', dealerSyncErr?.message || dealerSyncErr);
-      }
+      await syncStaffDealerLifecycle(getSupabase(), {
+        ...staff,
+        venue_id,
+        role,
+        display_name: display_name.trim(),
+        user_id: user_id || staff.user_id || null,
+        is_active: true,
+      });
     }
 
     if (authResult.staff) {

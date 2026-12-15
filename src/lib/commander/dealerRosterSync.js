@@ -7,10 +7,115 @@
  * keeping tablet scan endpoints strictly fail-closed.
  */
 
+import { isDealerEligibleRole } from './staffQrResolver';
+
 export const DEALER_ROSTER_ROLES = new Set(['dealer', 'dualrate']);
 
 export function isDealerRosterRole(role) {
   return DEALER_ROSTER_ROLES.has(String(role || '').trim().toLowerCase());
+}
+
+/**
+ * Unified Staff -> commander_dealers lifecycle sync (create, rename, rehire,
+ * role promotion, role demotion, and deactivation). Used by staff/index.js,
+ * staff/[id].js, and dealers/sync-from-staff.js so all paths share one source of truth.
+ */
+export async function syncStaffDealerLifecycle(supabase, staffRow, { allowAllDealerEligible = true } = {}) {
+  if (!supabase || !staffRow || !staffRow.venue_id) {
+    return { synced: false, action: 'skipped' };
+  }
+  const venueId = staffRow.venue_id;
+  const staffId = staffRow.id ? String(staffRow.id) : null;
+  const resolvedUserId = staffRow.user_id || staffRow.linked_user_id || null;
+  const displayName = String(staffRow.display_name || staffRow.name || '').trim();
+  const eligible = allowAllDealerEligible
+    ? isDealerEligibleRole(staffRow.role)
+    : isDealerRosterRole(staffRow.role);
+  const shouldBeActive = staffRow.is_active !== false && eligible;
+
+  try {
+    const { data: existingRows, error: listErr } = await supabase
+      .from('commander_dealers')
+      .select('id, employee_id, user_id, name, is_active')
+      .eq('venue_id', venueId)
+      .limit(500);
+    if (listErr) {
+      console.warn('[dealerRosterSync] lifecycle lookup warning:', listErr.message || listErr);
+      return { synced: false, action: 'error', error: listErr.message || String(listErr) };
+    }
+
+    const matched = matchStaffToDealerRow(staffRow, existingRows || []);
+    if (!shouldBeActive) {
+      if (!matched || matched.is_active === false) {
+        return { synced: true, action: 'inactive_unchanged', dealer_id: matched?.id || null };
+      }
+      const { error: deactErr } = await supabase
+        .from('commander_dealers')
+        .update({ is_active: false })
+        .eq('id', matched.id)
+        .eq('venue_id', venueId);
+      if (deactErr) {
+        console.warn('[dealerRosterSync] lifecycle deactivate warning:', deactErr.message || deactErr);
+        return { synced: false, action: 'error', error: deactErr.message || String(deactErr) };
+      }
+      return { synced: true, action: 'deactivated', dealer_id: matched.id };
+    }
+
+    if (!displayName) {
+      return { synced: false, action: 'missing_name' };
+    }
+
+    if (matched) {
+      const needsUpdate =
+        matched.is_active === false ||
+        (staffId && !matched.employee_id) ||
+        (resolvedUserId && !matched.user_id) ||
+        (displayName && String(matched.name || '').trim() !== displayName);
+      if (!needsUpdate) {
+        return { synced: true, action: 'unchanged', dealer_id: matched.id };
+      }
+      const patch = {
+        is_active: true,
+        name: displayName,
+        ...(staffId && !matched.employee_id ? { employee_id: staffId } : {}),
+        ...(resolvedUserId && !matched.user_id ? { user_id: resolvedUserId } : {}),
+      };
+      const { error: updErr } = await supabase
+        .from('commander_dealers')
+        .update(patch)
+        .eq('id', matched.id)
+        .eq('venue_id', venueId);
+      if (updErr) {
+        console.warn('[dealerRosterSync] lifecycle update warning:', updErr.message || updErr);
+        return { synced: false, action: 'error', error: updErr.message || String(updErr) };
+      }
+      return { synced: true, action: 'updated', dealer_id: matched.id };
+    }
+
+    const insertPayload = {
+      venue_id: venueId,
+      name: displayName,
+      is_active: true,
+      current_status: 'available',
+      skill_level: 3,
+      certified_games: ['nlh'],
+      ...(staffId ? { employee_id: staffId } : {}),
+      ...(resolvedUserId ? { user_id: resolvedUserId } : {}),
+    };
+    const { data: inserted, error: insErr } = await supabase
+      .from('commander_dealers')
+      .insert(insertPayload)
+      .select('id')
+      .maybeSingle();
+    if (insErr) {
+      console.warn('[dealerRosterSync] lifecycle insert warning:', insErr.message || insErr);
+      return { synced: false, action: 'error', error: insErr.message || String(insErr) };
+    }
+    return { synced: true, action: 'created', dealer_id: inserted?.id || null };
+  } catch (err) {
+    console.warn('[dealerRosterSync] lifecycle exception:', err?.message || err);
+    return { synced: false, action: 'error', error: err?.message || 'Unknown Error' };
+  }
 }
 
 /**

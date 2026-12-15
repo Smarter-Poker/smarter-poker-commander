@@ -27,11 +27,18 @@ export const PENDING_ACTION_TTL_MS = 24 * 60 * 60 * 1000;
 export const SENSITIVE_HEADER_KEYS = Object.freeze([
   'authorization',
   'x-staff-session',
+  'x-device-credential',
   'x-staff-override',
   'x-approver-pin',
   'x-approver-qr',
   'cookie',
   'x-csrf-token',
+]);
+
+const PIN_OVERRIDE_HEADER_SET = new Set([
+  'x-staff-override',
+  'x-approver-pin',
+  'x-approver-qr',
 ]);
 
 export const SENSITIVE_BODY_KEYS = Object.freeze([
@@ -74,10 +81,15 @@ function hasLocalStorage() {
 function sanitizeHeaders(headers) {
   const safeHeaders = {};
   let stripped = false;
+  let pinStripped = false;
   if (headers && typeof headers === 'object') {
     for (const [k, v] of Object.entries(headers)) {
-      if (SENSITIVE_HEADER_SET.has(String(k).toLowerCase())) {
-        if (v !== undefined && v !== null && v !== '') stripped = true;
+      const lower = String(k).toLowerCase();
+      if (SENSITIVE_HEADER_SET.has(lower)) {
+        if (v !== undefined && v !== null && v !== '') {
+          stripped = true;
+          if (PIN_OVERRIDE_HEADER_SET.has(lower)) pinStripped = true;
+        }
         continue;
       }
       if (typeof v === 'string') {
@@ -85,7 +97,7 @@ function sanitizeHeaders(headers) {
       }
     }
   }
-  return { safeHeaders, stripped };
+  return { safeHeaders, stripped, pinStripped };
 }
 
 function sanitizeBodyDeep(value) {
@@ -311,7 +323,7 @@ export function enqueuePendingAction(venueId, {
     headers: headerSanitized.safeHeaders,
     idempotencyKey: trimmedKey,
     label: typeof label === 'string' && label.trim() ? label.trim().slice(0, 140) : 'Pending Action',
-    requiresPinReauth: Boolean(requiresPinReauth || headerSanitized.stripped || bodySanitized.stripped),
+    requiresPinReauth: Boolean(requiresPinReauth || headerSanitized.pinStripped || bodySanitized.stripped),
     createdAt: Date.now(),
     lastError: null,
   };

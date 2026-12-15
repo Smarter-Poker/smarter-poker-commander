@@ -169,6 +169,7 @@ export default function TabletSeatScanModal({
   const [cameraPaused, setCameraPaused] = useState(false);
   const [burstSeatedCount, setBurstSeatedCount] = useState(0);
   const [submitting, setSubmitting] = useState(false);
+  const [undoingDealerPush, setUndoingDealerPush] = useState(false);
   const [manualCode, setManualCode] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [needsPair, setNeedsPair] = useState(false);
@@ -491,6 +492,18 @@ export default function TabletSeatScanModal({
             setErrorMsg('Dealer Record Not Found In Active Roster. Open Dealers To Sync Staff Roster.');
             return;
           }
+          if (json?.code === 'STAFF_INACTIVE') {
+            setErrorMsg('Dealer Badge Is Inactive. Ask Floor To Reactivate In Staff.');
+            return;
+          }
+          if (json?.code === 'NON_DEALER_ROLE') {
+            setErrorMsg('Staff Role Is Not Authorized To Deal. Update Role In Staff.');
+            return;
+          }
+          if (json?.code === 'WRONG_VENUE_BADGE') {
+            setErrorMsg('Badge Belongs To A Different Venue.');
+            return;
+          }
           setErrorMsg(extractErr(json, 'Could Not Scan Dealer Badge'));
           return;
         }
@@ -507,6 +520,7 @@ export default function TabletSeatScanModal({
         playScanTone('success');
         setSeatedBanner({
           isDealer: true,
+          alreadyActive: Boolean(d.already_active),
           action: 'dealer_assigned',
           playerName: dealerName,
           seatNumber: null,
@@ -706,6 +720,40 @@ export default function TabletSeatScanModal({
     }
   }, [venueId, tableNumber, mode, scanIntent, clearRapidTimer, stopCamera, stopNfc, getFetchImpl, onSeated, refreshQueuedScans]);
   seatByCodeRef.current = seatByCode;
+
+  const handleUndoDealerPush = async () => {
+    if (undoingDealerPush || !venueId) return;
+    setUndoingDealerPush(true);
+    setErrorMsg('');
+    try {
+      const fetchImpl = getFetchImpl();
+      const res = await fetchImpl('/api/commander/dealers/undo-push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId }),
+      });
+      const json = await readJson(res);
+      if (!mountedRef.current) return;
+      if (res.ok && json?.success) {
+        playScanTone('success');
+        setSeatedBanner(null);
+        broadcastChange('dealers');
+        broadcastChange('tables');
+        onSeated?.({ undone: true, is_dealer: true });
+        onClose?.();
+      } else {
+        playScanTone('error');
+        setErrorMsg(extractErr(json, 'Unable To Undo Dealer Push'));
+      }
+    } catch {
+      if (mountedRef.current) {
+        playScanTone('error');
+        setErrorMsg('Network Error Undoing Dealer Push');
+      }
+    } finally {
+      if (mountedRef.current) setUndoingDealerPush(false);
+    }
+  };
 
   const handleRetryQueuedScans = async () => {
     if (!venueId || retryingQueue || queuedScans.length === 0) return;
@@ -1328,6 +1376,20 @@ export default function TabletSeatScanModal({
               <p className="text-[11px] font-bold text-[#F2F7FF] mt-1">
                 {seatedBanner.pushStringWarning}
               </p>
+            )}
+            {seatedBanner.isDealer && !seatedBanner.alreadyActive && (
+              <div className="mt-2">
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={undoingDealerPush}
+                  onClick={handleUndoDealerPush}
+                  style={{ minHeight: 40 }}
+                  className="text-xs font-bold px-3"
+                >
+                  {undoingDealerPush ? 'Undoing...' : 'Wrong Table? Undo Push'}
+                </SatinButton>
+              </div>
             )}
             {seatedBanner.waitlistCleared && (
               <p data-testid="tablet-waitlist-cleared-badge" className="text-[11px] font-bold text-[#F2F7FF] mt-1">
