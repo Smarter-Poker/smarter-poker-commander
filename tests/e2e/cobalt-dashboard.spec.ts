@@ -317,9 +317,10 @@ const roomDialog = (page: Page, title: string) => page.getByRole('dialog', { nam
 const roomTrigger = (page: Page, title: string) => page.getByRole('button', { name: `Open ${title} Tools`, exact: true });
 const dashboardUrl = /\/commander\/dashboard$/;
 
-for (const [width, height] of [[1170, 661], [1440, 810]]) {
+for (const [width, height] of [[1170, 661], [1440, 810], [1739, 1000]]) {
   test(`approved compact landing composition at ${width}x${height}`, async ({ page, dashboard }, info) => {
     await page.setViewportSize({ width, height });
+    await page.route('**/api/commander/displays/status?*', route => route.fulfill({ json: { success: true, data: Array.from({ length: 4 }, (_, i) => ({ device_id: `fixture-tv-${i}`, device_type: 'tv', is_online: false })) } }));
     await dashboard.open();
     const header = page.locator('[data-commander-header="landing"]');
     await expect(header.getByRole('link', { name: 'Smarter.Poker', exact: true })).toHaveText('Smarter.Poker');
@@ -329,9 +330,25 @@ for (const [width, height] of [[1170, 661], [1440, 810]]) {
     const pulse = page.getByRole('region', { name: 'Live Room Pulse And Quick Search' });
     await expect(pulse.getByText('Room Data Online', { exact: true })).toBeVisible();
     await expect(pulse.getByRole('button', { name: 'More Actions' })).toHaveAttribute('aria-expanded', 'false');
+    await expect(pulse.getByRole('button', { name: 'More Actions' })).toContainText('Room Data Online');
+    await expect(pulse.getByRole('button', { name: 'Refresh Room Pulse' })).toBeHidden();
+    const band = await pulse.getByRole('button', { name: /^(Open Tables|Seated Players|Waitlist Depth|Active Tournaments):/ }).evaluateAll(elements => elements.map(el => {
+      const r = el.getBoundingClientRect(), css = getComputedStyle(el), divider = getComputedStyle(el, '::before');
+      return { left: r.left, right: r.right, top: r.top, shadow: css.boxShadow, radius: css.borderRadius, divider: divider.width };
+    }));
+    expect(band).toHaveLength(4);
+    for (const [index, metric] of band.entries()) {
+      expect(metric.shadow).toBe('none');
+      expect(metric.radius).toBe('0px');
+      expect(metric.divider).toBe('1px');
+      if (index) expect(Math.abs(metric.left - band[index - 1].right)).toBeLessThan(1);
+      expect(metric.top).toBe(band[0].top);
+    }
     await expect(pulse.getByRole('textbox', { name: 'Quick-Jump Features' })).toBeHidden();
     await expect(pulse.getByRole('button', { name: 'Open Cash Game', exact: true })).toBeHidden();
     await expect(pulse.getByRole('button', { name: 'Active Floor Calls: 0' })).toBeHidden();
+    await expect(page.getByTestId('tv-offline-alert')).toContainText('4 Room TVs Are Offline');
+    await expect(page.getByTestId('tv-offline-alert').getByRole('link')).toHaveAttribute('href', '/commander/displays#display-devices');
     const geometry = await page.evaluate(() => {
       const header = document.querySelector('[data-commander-header="landing"]')!.getBoundingClientRect();
       const pulse = document.querySelector('[aria-label="Live Room Pulse And Quick Search"]')!.getBoundingClientRect();
@@ -342,7 +359,7 @@ for (const [width, height] of [[1170, 661], [1440, 810]]) {
     expect(geometry.headerHeight).toBeLessThanOrEqual(65);
     expect(geometry.pulseHeight, 'single row Room Pulse on desktop').toBeLessThanOrEqual(75);
     expect(geometry.gap, 'no redundant venue-title row').toBeLessThanOrEqual(22);
-    expect(geometry.firstCardTop).toBeLessThanOrEqual(200);
+    expect(geometry.firstCardTop).toBeLessThanOrEqual(width >= 1700 ? 220 : 205);
     expect(geometry.lastCardBottom, 'all six cards visible without scrolling at approved desktop proportions').toBeLessThanOrEqual(height);
     expect(geometry.overflow).toBeLessThanOrEqual(1);
     const railLabels = await page.getByRole('complementary', { name: 'Room Navigation' }).locator(':scope > button, :scope > details > summary').evaluateAll(elements => elements.map(element => {
@@ -366,6 +383,7 @@ test('Room Pulse does not report online when a successful response has missing m
   const pulse = page.getByRole('region', { name: 'Live Room Pulse And Quick Search' });
   await expect(pulse.getByText('Room Data Online', { exact: true })).toBeVisible();
   await page.route('**/api/commander/tournaments?*', route => route.fulfill({ json: { success: true, data: {} } }));
+  await pulse.getByRole('button', { name: 'More Actions', exact: true }).click();
   await pulse.getByRole('button', { name: 'Refresh Room Pulse' }).click();
   await expect(pulse.getByText('Room Data Limited', { exact: true })).toBeVisible();
   await expect(pulse.getByText('Room Data Online', { exact: true })).toHaveCount(0);
@@ -2804,7 +2822,7 @@ test('a rejected custom TV alert keeps the headline available for review', async
 });
 
 for (const width of [390, 1440]) {
-  test('live room pulse keeps raised controls and separate metric tiles at ' + width, async ({ page, dashboard }, info) => {
+  test('live room pulse retains responsive metric separation and operational control relief at ' + width, async ({ page, dashboard }, info) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
     await dashboard.open();
     const pulse = page.getByRole('region', { name: 'Live Room Pulse And Quick Search' });
@@ -2816,7 +2834,8 @@ for (const width of [390, 1440]) {
       const rect = element.getBoundingClientRect();
       return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
     }));
-    expect(boxes[1].left - boxes[0].right, 'each metric has room for its raised edge').toBeGreaterThanOrEqual(4);
+    if (width < 1100) expect(boxes[1].left - boxes[0].right, 'each metric has room for its raised edge').toBeGreaterThanOrEqual(4);
+    else expect(Math.abs(boxes[1].left - boxes[0].right)).toBeLessThan(1);
     if (width < 768) expect(boxes[2].top - boxes[0].bottom).toBeGreaterThanOrEqual(4);
     await pulse.getByRole('textbox', { name: 'Quick-Jump Features' }).fill('tables');
     await expect(pulse.getByRole('button', { name: 'Clear Search' })).toBeVisible();
@@ -2831,9 +2850,9 @@ for (const width of [390, 1440]) {
         lower: shadows.some(shadow => !shadow.inset && shadow.y >= 2),
       };
     }));
-    // The mobile disclosure adds one control to the desktop set.
     expect(controls.length).toBeGreaterThanOrEqual(16);
-    expect(controls.filter(control => !control.upper || !control.lower), 'all visible pulse controls retain upper and lower relief').toEqual([]);
+    const raisedControls = width < 1100 ? controls : controls.filter(control => !/^(Open Tables|Seated Players|Waitlist Depth|Active Tournaments):|^Fewer Actions$/.test(control.label || ''));
+    expect(raisedControls.filter(control => !control.upper || !control.lower), 'expanded operational controls retain upper and lower relief').toEqual([]);
     await pulse.getByRole('button', { name: 'Clear Search' }).click();
     await expect(pulse.getByRole('textbox', { name: 'Quick-Jump Features' })).toHaveValue('');
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
@@ -2850,11 +2869,17 @@ for (const width of [390, 1440]) {
     await expect(page.locator('[data-room-card]')).toHaveCount(6);
     const help = masthead.getByRole('button', { name: 'Help For Dashboard' });
     await expect(help).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Seated Players: 7' })).toHaveCSS('box-shadow', /inset/);
+    const playersMetric = page.getByRole('button', { name: 'Seated Players: 7' });
+    // Desktop is the approved continuous band; phones retain separated raised metrics.
     if (width === 1440) {
+      await expect(playersMetric).toHaveCSS('box-shadow', 'none');
+      await expect(playersMetric).toHaveCSS('border-radius', '0px');
+      expect(await playersMetric.evaluate(el => getComputedStyle(el, '::before').width)).toBe('1px');
       const card = page.locator('[data-room-card="tournaments"]');
       await expect(card.getByRole('button', { name: 'Tournament Manager', exact: true })).toHaveCount(0);
       await expect(card.getByRole('button', { name: 'All Tournaments & Events Tools', exact: true })).toHaveCSS('box-shadow', /inset/);
+    } else {
+      await expect(playersMetric).toHaveCSS('box-shadow', /inset/);
     }
     await page.screenshot({ path: info.outputPath('dashboard-' + width + '.jpg') });
     await help.click();

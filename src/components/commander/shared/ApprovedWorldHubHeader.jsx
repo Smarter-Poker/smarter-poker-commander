@@ -7,6 +7,7 @@ import { approvedHeaderAssets, approvedHeaderAssetVars, HEADER_DEFAULT_AVATAR } 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const HUB = 'https://smarter.poker';
+const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
 
 /**
  * Commander staff navigation uses its independent Cobalt header. Existing
@@ -85,7 +86,7 @@ export default function ApprovedWorldHubHeader({
   const popup = dashboard && ['waitlist','tournaments','floor','staff','displays','reports'].includes(router.query.card);
   const landing = dashboard && !popup;
   return (
-    <header className={`approved-global-header ${styles.header}`} data-artwork="approved-global-header" data-cobalt-global-header="" data-commander-header={landing ? 'landing' : popup ? 'popup' : 'subpage'}>
+    <header className={`approved-global-header ${styles.header}`} data-artwork="approved-global-header" data-cobalt-global-header="" data-commander-header={landing ? 'landing' : popup ? 'popup' : 'subpage'} style={landing ? { '--commander-masthead-chrome': `url("${ASSET_PREFIX}/images/commander/cobalt-edge/masthead-chrome-approved.webp")` } : undefined}>
       <div className={styles.frame}>
         <button type="button" className={styles.icon} onClick={onOpenMenu} aria-label="Open Menu"><Menu aria-hidden="true" size={24} /></button>
         {landing ? <a className={styles.hub} href={`${HUB}/hub`} aria-label="Smarter.Poker" title="Go To The Hub"><span>Smarter.Poker</span></a> : !popup && <button type="button" className={styles.icon} onClick={() => router.back()} aria-label="Go Back"><ArrowLeft aria-hidden="true" size={22} /></button>}
