@@ -1031,16 +1031,16 @@ export default function TaxCompliance() {
                 {yearOptions.map((y) => <option key={y} value={y}>{y}</option>)}
               </select>
               {[
-                { key: 'all', label: 'All' },
-                { key: 'pending', label: 'Pending' },
-                { key: 'generated', label: 'Generated' },
-                { key: 'league', label: 'League Season Prize' },
+                { key: 'all', label: 'all' },
+                { key: 'pending', label: 'pending' },
+                { key: 'generated', label: 'generated' },
+                { key: 'league', label: 'league season prize' },
               ].map((f) => (
                 <SatinChip
                   key={f.key}
                   selected={filter === f.key}
                   onClick={() => setFilter(f.key)}
-                  className="min-h-[44px] px-3.5 py-2 text-xs font-semibold"
+                  className="min-h-[44px] px-3.5 py-2 text-xs font-semibold capitalize"
                 >
                   {f.label}
                 </SatinChip>

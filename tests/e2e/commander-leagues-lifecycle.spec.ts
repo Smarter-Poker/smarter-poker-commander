@@ -211,7 +211,7 @@ async function setupLeagueRoom(context: BrowserContext, baseURL: string | undefi
     if (path === `/leagues/${LEAGUE_ID}/standings`) {
       return route.fulfill({ headers, json: { success: true, data: standingsBoard } });
     }
-    if (path === `/leagues/${LEAGUE_ID}/public-standings`) {
+    if (path === `/leagues/${LEAGUE_ID}/public-standings` || path === '/public/league-standings') {
       return route.fulfill({
         headers,
         json: {
@@ -281,8 +281,8 @@ test('staff Season Console operates Standings, Direct Schedule, Offline Finish S
 
   // Standings tab shows Cut Line, Clinched, Qualified, and Semi-Final badges
   await expect(dialog.getByText('Elena Vance')).toBeVisible();
-  await expect(dialog.getByText('Clinched')).toBeVisible();
-  await expect(dialog.getByText('Semi-Final')).toBeVisible();
+  await expect(dialog.getByText('Clinched', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('Semi-Final', { exact: true })).toBeVisible();
 
   // Events tab: Direct Quick Schedule (without needing a template) + Offline Finish Sheet
   await dialog.getByRole('tab', { name: 'Events' }).click();
