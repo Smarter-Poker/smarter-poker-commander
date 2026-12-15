@@ -157,6 +157,7 @@ export default function CommanderStaffPage() {
 
   const [statusTab, setStatusTab] = useState('active'); // 'active' | 'inactive' | 'all'
   const [roleFilter, setRoleFilter] = useState('all');
+  const [syncingDealers, setSyncingDealers] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const debouncedSearchQuery = useDebounce(searchTerm, 300);
 
@@ -635,14 +636,53 @@ export default function CommanderStaffPage() {
               Change My PIN
             </SatinButton>
             {canManageStaff && (
-              <button
-                type="button"
-                onClick={() => setShowAddModal(true)}
-                className="flex items-center gap-2 px-4 py-2 cmd-btn cmd-btn-primary"
-              >
-                <Plus className="w-4 h-4" />
-                Add Staff
-              </button>
+              <>
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={syncingDealers}
+                  data-testid="staff-sync-dealers-btn"
+                  onClick={async () => {
+                    if (syncingDealers) return;
+                    setSyncingDealers(true);
+                    try {
+                      const res = await commanderFetch('/api/commander/dealers/sync-from-staff', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({}),
+                      });
+                      const json = await res.json().catch(() => null);
+                      if (res.ok && json?.success) {
+                        const created = Number(json.data?.created_count ?? json.data?.created ?? 0);
+                        setToast({
+                          type: 'success',
+                          text: created > 0
+                            ? `Synced ${created} Staff Account${created === 1 ? '' : 's'} To Dealer Roster`
+                            : 'Dealer Roster Already Up To Date',
+                        });
+                      } else {
+                        setToast({ type: 'error', text: extractApiError(json, 'Could Not Sync Dealer Roster') });
+                      }
+                    } catch {
+                      setToast({ type: 'error', text: 'Network Error Syncing Dealer Roster' });
+                    } finally {
+                      setSyncingDealers(false);
+                    }
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5${syncingDealers ? ' animate-spin' : ''}`} aria-hidden="true" />
+                  {syncingDealers ? 'Syncing...' : 'Sync To Dealer Roster'}
+                </SatinButton>
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(true)}
+                  className="flex items-center gap-2 px-4 py-2 cmd-btn cmd-btn-primary"
+                >
+                  <Plus className="w-4 h-4" />
+                  Add Staff
+                </button>
+              </>
             )}
           </div>
         </PageBar>
@@ -842,6 +882,14 @@ export default function CommanderStaffPage() {
                               ) : (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs text-[#9FB3C8] rounded-full bg-[#132A42]/70">
                                   Not Linked
+                                </span>
+                              )}
+                              {staff.linked_member_number && (
+                                <span
+                                  data-testid={`staff-linked-card-${staff.id}`}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono font-semibold rounded-full bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/35"
+                                >
+                                  Card: {staff.linked_member_number}
                                 </span>
                               )}
                             </div>

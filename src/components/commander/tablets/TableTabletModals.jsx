@@ -1021,7 +1021,7 @@ export default function TableTabletModals({
                             </div>
                             <h3 style={{ margin: 0, fontSize: 20, fontWeight: 800, color: '#F2F7FF' }}>Unlock Tablet</h3>
                             <p style={{ margin: '6px 0 0', fontSize: 13, color: '#9FB3C8' }}>
-                                Enter Owner, Manager, Or Admin PIN To Unlock
+                                Enter Owner, Manager, Or Admin PIN Or Scan Manager Badge To Unlock
                             </p>
                         </div>
 
