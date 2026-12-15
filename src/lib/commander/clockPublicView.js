@@ -188,7 +188,11 @@ export function publicClockView(eventData, clockData, { nowMs = Date.now(), tile
     status: statusLabel(t.status, clock, onBreak),
     running: Boolean(clock.isRunning) && !(clock.isPaused || t.status === 'paused'),
     paused: Boolean(clock.isPaused || t.status === 'paused'),
-    pauseReason: clock.isPaused ? (clock.pauseReason || null) : null,
+    pauseReason: (clock.isPaused || t.status === 'paused') ? (clock.pauseReason || null) : null,
+    estimatedResumeAt: clock.estimatedResumeAt || null,
+    estimatedResumeSecondsLeft: num(clock.estimatedResumeSecondsLeft),
+    pauseEtaReady: Boolean(clock.pauseEtaReady),
+    finalHands: clock.finalHands?.active ? clock.finalHands : null,
     handForHand: Boolean(clock.handForHand),
     onBreak,
     level: onBreak ? null : num(cur?.level),
@@ -217,6 +221,13 @@ export function liveRemaining(view, confirmedAtMs, nowMs = Date.now()) {
   const base = num(view?.remainingSeconds);
   if (base === null) return null;
   if (!view.running) return base;
+  return Math.max(0, base - Math.floor(Math.max(0, nowMs - confirmedAtMs) / 1000));
+}
+
+/** The pause resume ETA countdown now, from the confirmed ETA seconds and when they were confirmed. */
+export function livePauseEtaSeconds(view, confirmedAtMs, nowMs = Date.now()) {
+  const base = num(view?.estimatedResumeSecondsLeft);
+  if (base === null) return null;
   return Math.max(0, base - Math.floor(Math.max(0, nowMs - confirmedAtMs) / 1000));
 }
 
@@ -296,7 +307,7 @@ export const OVERLAY_TILE_CHOICES = Object.freeze([
 ].map(id => Object.freeze({ id, label: clockTile(id)?.label || id })));
 
 /** The overlay URL (path and query) the staff link builder copies. */
-export function buildClockOverlayPath({ tournamentId = '', venueId = '', position = 'lower_third', corner = 'top_right', presetId = '', tiles = [], bg = 'transparent' } = {}) {
+export function buildClockOverlayPath({ tournamentId = '', venueId = '', position = 'lower_third', corner = 'top_right', presetId = '', tiles = [], bg = 'transparent', delaySec = 0 } = {}) {
   const params = new URLSearchParams({ mode: 'clock' });
   if (String(tournamentId || '').trim()) params.set('tournamentId', String(tournamentId).trim());
   else if (String(venueId || '').trim()) params.set('venueId', String(venueId).trim());
@@ -307,5 +318,8 @@ export function buildClockOverlayPath({ tournamentId = '', venueId = '', positio
   if (chosen.length) params.set('tiles', chosen.join(','));
   else if (isClockId(presetId)) params.set('preset', presetId);
   params.set('bg', bg === 'chroma' ? 'chroma' : 'transparent');
+  if (Number(delaySec) > 0) {
+    params.set('delay_sec', String(Math.min(3600, Math.max(0, Math.round(Number(delaySec))))));
+  }
   return `/commander/displays/stream-overlay?${params.toString()}`;
 }

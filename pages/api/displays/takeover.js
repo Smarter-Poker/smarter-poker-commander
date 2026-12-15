@@ -32,9 +32,12 @@ import { normalizeTvZone, matchesTvZone } from '../../../src/lib/commander/tvZon
 import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 import { runInBatches } from '../../../src/lib/commander/batchAsync';
 import { normalizeTvAutomation } from '../../../src/lib/commander/tvAutoTakeover';
+import { isValidCustomPaClipUrl } from '../../../src/lib/commander/announcementVoices';
 
 const PA_CALLOUT_TTL_SECONDS = 60;
 const MAX_SNAPSHOT_DEVICES = 100;
+const VALID_PA_VOICES = ['gideon', 'helena', 'fraser', 'mateo'];
+const VALID_PA_PRIORITIES = ['emergency', 'critical', 'normal'];
 
 const VALID_KINDS = ['high_hand', 'bbj', 'break', 'announcement'];
 const VALID_EMERGENCY_CATEGORIES = ['weather', 'evacuation', 'security', 'power', 'general'];
@@ -214,14 +217,26 @@ function getUnexpiredTakeover(raw) {
 
 function getUnexpiredPaCallout(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  if (!raw.id || !raw.message || !raw.expires_at) return null;
+  const rawCustomUrl = typeof raw.custom_clip_url === 'string' && isValidCustomPaClipUrl(raw.custom_clip_url)
+    ? raw.custom_clip_url.trim()
+    : null;
+  if (!raw.id || (!raw.message && !rawCustomUrl) || !raw.expires_at) return null;
   const expiresMs = new Date(raw.expires_at).getTime();
   if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) return null;
+  const rawClipKey = typeof raw.clip_key === 'string' ? raw.clip_key.trim().slice(0, 64) : '';
+  const rawVoiceId = typeof raw.voice_id === 'string' ? raw.voice_id.trim().toLowerCase() : '';
+  const cleanVoiceId = VALID_PA_VOICES.includes(rawVoiceId) ? rawVoiceId : null;
+  const rawPriority = typeof raw.priority === 'string' ? raw.priority.trim().toLowerCase() : '';
+  const cleanPriority = VALID_PA_PRIORITIES.includes(rawPriority) ? rawPriority : null;
   return {
     id: String(raw.id),
-    message: String(raw.message).trim().slice(0, 180),
+    message: String(raw.message || 'Floor Announcement').trim().slice(0, 180),
     target_zone: raw.target_zone ? String(raw.target_zone) : null,
     chime: raw.chime !== false,
+    ...(rawClipKey ? { clip_key: rawClipKey } : {}),
+    ...(cleanVoiceId ? { voice_id: cleanVoiceId } : {}),
+    ...(rawCustomUrl ? { custom_clip_url: rawCustomUrl } : {}),
+    ...(cleanPriority ? { priority: cleanPriority } : {}),
     triggered_at: raw.triggered_at || null,
     expires_at: raw.expires_at,
     created_by: typeof raw.created_by === 'string' ? raw.created_by : '',
@@ -622,7 +637,15 @@ export default async function handler(req, res) {
     }
 
     if (action === 'announce_audio') {
-      const cleanMessage = typeof body.message === 'string' ? body.message.replace(/\s+/g, ' ').trim().slice(0, 180) : '';
+      let cleanCustomClipUrl = null;
+      if (body.custom_clip_url !== undefined && body.custom_clip_url !== null && String(body.custom_clip_url).trim() !== '') {
+        if (!isValidCustomPaClipUrl(body.custom_clip_url)) {
+          return res.status(400).json({ success: false, error: 'Invalid Custom Audio Clip URL' });
+        }
+        cleanCustomClipUrl = String(body.custom_clip_url).trim();
+      }
+      const rawMessage = typeof body.message === 'string' ? body.message.replace(/\s+/g, ' ').trim().slice(0, 180) : '';
+      const cleanMessage = rawMessage || (cleanCustomClipUrl ? 'Floor Announcement' : '');
       if (!cleanMessage) {
         return res.status(400).json({ success: false, error: 'PA Announcement Message Is Required' });
       }
@@ -633,9 +656,17 @@ export default async function handler(req, res) {
       if (cleanZone === null) {
         return res.status(400).json({ success: false, error: 'Invalid Target TV Zone' });
       }
+      let cleanPaPriority = null;
+      if (body.priority !== undefined && body.priority !== null && String(body.priority).trim() !== '') {
+        const candidatePriority = String(body.priority).trim().toLowerCase();
+        if (!VALID_PA_PRIORITIES.includes(candidatePriority)) {
+          return res.status(400).json({ success: false, error: 'PA Priority Must Be Emergency, Critical, Or Normal' });
+        }
+        cleanPaPriority = candidatePriority;
+      }
       const rawClipKey = typeof body.clip_key === 'string' ? body.clip_key.trim().slice(0, 64) : '';
       const rawVoiceId = typeof body.voice_id === 'string' ? body.voice_id.trim().toLowerCase() : '';
-      const cleanVoiceId = ['gideon', 'helena', 'fraser'].includes(rawVoiceId) ? rawVoiceId : null;
+      const cleanVoiceId = VALID_PA_VOICES.includes(rawVoiceId) ? rawVoiceId : null;
       const paCallout = {
         id: crypto.randomUUID(),
         message: cleanMessage,
@@ -643,6 +674,8 @@ export default async function handler(req, res) {
         chime: body.chime !== false,
         ...(rawClipKey ? { clip_key: rawClipKey } : {}),
         ...(cleanVoiceId ? { voice_id: cleanVoiceId } : {}),
+        ...(cleanCustomClipUrl ? { custom_clip_url: cleanCustomClipUrl } : {}),
+        ...(cleanPaPriority ? { priority: cleanPaPriority } : {}),
         triggered_at: nowIso,
         expires_at: new Date(nowMs + PA_CALLOUT_TTL_SECONDS * 1000).toISOString(),
         created_by: actor,
