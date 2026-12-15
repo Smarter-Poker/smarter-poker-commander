@@ -9,7 +9,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
     Trophy, ChevronRight, Settings, Clock, Loader2, Timer, Plus, Bookmark, X, Play, Layers,
-    Package, ArrowLeftRight, RotateCcw, Printer, Calculator, Upload, Globe, BarChart3,
+    Package, ArrowLeftRight, RotateCcw, Printer, Calculator, Upload, Globe, BarChart3, ShieldCheck, Ticket,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -25,6 +25,9 @@ import {
     computeFinancialProForma,
     parseImportedBlindStructure,
     STARTER_ROOM_PACKS,
+    JURISDICTION_COMPLIANCE_PRESETS,
+    applyJurisdictionCompliancePreset,
+    generateCrossVenueSatelliteVoucher,
 } from '../../src/lib/commander/tournamentAnalytics';
 import TemplateComparison from '../../src/components/commander/tournaments/TemplateComparison';
 import TournamentSetupReview from '../../src/components/commander/tournaments/TournamentSetupReview';
@@ -49,6 +52,10 @@ import { addDaysToKey, businessDateKey, zonedTimeToDate, zonedParts } from '../.
 import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 import dynamic from 'next/dynamic';
 const TournamentToolsPanel = dynamic(() => import('../../src/components/commander/settings/TournamentToolsPanel'), { ssr: false });
+const Wave4FestivalComplianceModals = dynamic(
+    () => import('../../src/components/commander/tournaments/Wave4FestivalComplianceModals'),
+    { ssr: false }
+);
 
 const DEFAULT_CUSTOM_BLINDS = [
     { level: 1, small_blind: 100, big_blind: 200, ante: 200, duration: 20 },
@@ -241,6 +248,9 @@ export default function TournamentSettingsPage() {
     const [analyticsLoading, setAnalyticsLoading] = useState(false);
     const [analyticsData, setAnalyticsData] = useState([]);
     const [analyticsError, setAnalyticsError] = useState('');
+    const [jurisdictionOpen, setJurisdictionOpen] = useState(false);
+    const [activeJurisdictionPreset, setActiveJurisdictionPreset] = useState('');
+    const [voucherOpen, setVoucherOpen] = useState(false);
 
     const proFormaResult = useMemo(
         () => computeFinancialProForma(proFormaInput),
@@ -679,6 +689,7 @@ export default function TournamentSettingsPage() {
                         fee_breakdown: launchTemplate.fee_breakdown ?? tplSettings.fee_breakdown ?? null,
                         dealer_bonus: launchTemplate.dealer_bonus ?? tplSettings.dealer_bonus ?? null,
                         early_bird_bonus: launchTemplate.early_bird_bonus ?? tplSettings.early_bird_bonus ?? null,
+                        ...(activeJurisdictionPreset ? applyJurisdictionCompliancePreset(activeJurisdictionPreset, {}) : {}),
                         ...buildShotClockSettingsPatch(resolvedSc),
                     };
                 })()
@@ -882,6 +893,7 @@ export default function TournamentSettingsPage() {
                 settings: {
                     gallery_cover: tplForm.gallery_cover || null,
                     reentry_policy: tplForm.reentry_policy || null,
+                    ...(activeJurisdictionPreset ? applyJurisdictionCompliancePreset(activeJurisdictionPreset, {}) : {}),
                 },
                 blind_structure: tplForm.blind_structure,
             };
@@ -1115,6 +1127,24 @@ export default function TournamentSettingsPage() {
                                 className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
                             >
                                 <Printer className="w-3.5 h-3.5" /> Print Series Brochure
+                            </SatinButton>
+                            <SatinButton
+                                variant="secondary"
+                                type="button"
+                                onClick={() => setJurisdictionOpen(true)}
+                                data-testid="open-jurisdiction-presets-btn"
+                                className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                            >
+                                <ShieldCheck className="w-3.5 h-3.5" /> Jurisdiction Compliance ({JURISDICTION_COMPLIANCE_PRESETS.length})
+                            </SatinButton>
+                            <SatinButton
+                                variant="secondary"
+                                type="button"
+                                onClick={() => setVoucherOpen(true)}
+                                data-testid="open-cross-venue-voucher-btn"
+                                className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                            >
+                                <Ticket className="w-3.5 h-3.5" /> Cross-Venue Satellite Voucher
                             </SatinButton>
                         </div>
 
@@ -1639,6 +1669,29 @@ export default function TournamentSettingsPage() {
 
                     {/* Per-room on/off switches for the Wave 3 tournament tools */}
                     <TournamentToolsPanel />
+
+                    <Wave4FestivalComplianceModals
+                        mode="settings-dialogs"
+                        jurisdictionOpen={jurisdictionOpen}
+                        onCloseJurisdiction={() => setJurisdictionOpen(false)}
+                        selectedPresetId={activeJurisdictionPreset || 'nevada_ngc'}
+                        onApplyJurisdictionPreset={(preset) => {
+                            setActiveJurisdictionPreset(preset.id);
+                            setJurisdictionOpen(false);
+                            setToast({
+                                type: 'success',
+                                text: `Applied ${preset.name} (${preset.jurisdiction}) Compliance Preset.`,
+                            });
+                        }}
+                        voucherOpen={voucherOpen}
+                        onCloseVoucher={() => setVoucherOpen(false)}
+                        venueId={venue?.id}
+                        venueName={venue?.name || 'Club Commander'}
+                        parentEvents={parentEvents}
+                        voucherGenerator={generateCrossVenueSatelliteVoucher}
+                        voucherAction="issue_cross_venue_voucher"
+                        onToast={setToast}
+                    />
 
                 </div>
             </div>
