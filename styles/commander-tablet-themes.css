@@ -282,8 +282,11 @@ html[data-tablet-fullscreen] body.cmd-sd::before { display: none; }
 }
 .tt-counting .tt-clock-dial {
   width: min(95vw, calc(100dvh - 90px));
+  /* WebKit's grid auto minimum can add the ring padding to the height. */
   width: 100cqmin;
-  height: auto;
+  height: 100cqmin;
+  min-width: 0;
+  min-height: 0;
   padding: clamp(6px, 1.65cqmin, 24px);
 }
 .tt-counting .tt-clock-dial__digits {
