@@ -175,6 +175,23 @@ export default function FloorMap() {
   const [zoom, setZoom] = useState(1);
   const [heatmapMode, setHeatmapMode] = useState('normal');
   const [waitlistBridge, setWaitlistBridge] = useState(null); // { table, seatNumber, openSeatNumbers }
+  const [floorQrArmed, setFloorQrArmed] = useState(false);
+  const [pendingFloorScan, setPendingFloorScan] = useState(null);
+
+  // Lazy-arm FloorQrSpotlightBar only on the first hardware scan so /commander/floor pays 0 chunk overhead on idle load
+  useEffect(() => {
+    if (floorQrArmed || !venueId || editMode) return undefined;
+    const onFirstScan = (event) => {
+      if (event?.defaultPrevented) return;
+      const d = event?.detail;
+      if (!d || (d.kind !== 'member_card' && d.kind !== 'staff_badge')) return;
+      event.preventDefault();
+      setPendingFloorScan(d);
+      setFloorQrArmed(true);
+    };
+    window.addEventListener('commander:hardware-scan', onFirstScan);
+    return () => window.removeEventListener('commander:hardware-scan', onFirstScan);
+  }, [floorQrArmed, venueId, editMode]);
 
   // Minute-precision hydration-safe clock (avoids 1s full-canvas re-renders)
   const [now] = useClientNow({ intervalMs: 15000 });
@@ -1394,8 +1411,8 @@ export default function FloorMap() {
           />
         )}
 
-        {/* Lazy-Loaded Floor QR & Dealer Badge Spotlight */}
-        {venueId && !editMode && (
+        {/* Lazy-Loaded Floor QR & Dealer Badge Spotlight (mounted only after first hardware scan) */}
+        {venueId && !editMode && floorQrArmed && (
           <div style={{ position: 'fixed', bottom: 16, left: 16, right: 16, maxWidth: 680, margin: '0 auto', zIndex: 45 }}>
             <FloorQrSpotlightBar
               venueId={venueId}
@@ -1403,6 +1420,8 @@ export default function FloorMap() {
               sessions={sessionsMap}
               waitlist={waitlists}
               selectedTableId={selectedTableId}
+              initialScan={pendingFloorScan}
+              onInitialScanConsumed={() => setPendingFloorScan(null)}
               onSelectTable={(idOrObj) => {
                 const nextId = typeof idOrObj === 'object' ? idOrObj?.id : idOrObj;
                 if (nextId) setSelectedTableId(nextId);

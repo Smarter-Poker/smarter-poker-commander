@@ -47,6 +47,8 @@ export default function FloorQrSpotlightBar({
   onSelectTable,
   onRefreshTables,
   onToast,
+  initialScan = null,
+  onInitialScanConsumed,
 }) {
   const router = useRouter();
   const [spotlight, setSpotlight] = useState(null); // { kind: 'member'|'dealer', member, code, statusMsg, errorMsg }
@@ -240,8 +242,12 @@ export default function FloorQrSpotlightBar({
       }
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    if (initialScan) {
+      onInitialScanConsumed?.();
+      onHardwareScan({ detail: initialScan, defaultPrevented: false, preventDefault() {} });
+    }
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-  }, [venueId, disabled, selectedTable, flatSessions, tables, onSelectTable, onToast]);
+  }, [venueId, disabled, selectedTable, flatSessions, tables, onSelectTable, onToast, initialScan, onInitialScanConsumed]);
 
   if (!spotlight && !busy) return null;
 
