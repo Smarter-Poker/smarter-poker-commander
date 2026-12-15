@@ -202,3 +202,9 @@
   .tool { min-height: 99px; grid-template-columns: 84px minmax(0,1fr); }
   .dialog[data-tools-category="tournaments"] .tool:last-child:nth-child(odd) { grid-template-columns: 84px minmax(0,1fr); }
 }
+/* The live 4-screen display wall must keep its original vertical separation
+ * from the title even on short laptop viewports. */
+@media (min-width: 880px) and (max-height: 800px) {
+  .heading:has(.displayWall) { min-height: 214px; }
+  .heading:has(.displayWall) .heroCopy { padding: 72px 24px 26px; }
+}
