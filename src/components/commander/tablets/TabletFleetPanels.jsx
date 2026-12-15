@@ -1246,7 +1246,7 @@ export function FullscreenTableChrome({
             </SatinButton>
 
             {!isTournamentTable(fullscreenTable) && fullscreenSeats.some((player) => player.has_time_clock === true) && (
-              <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'time_collection', 'Time Collection'); }}>
+              <SatinButton data-tablet-action="time-collect" variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'time_collection', 'Time Collection'); }}>
                 <Clock size={16} color="#F2F7FF" aria-hidden="true" /> Time Collect
               </SatinButton>
             )}
@@ -1277,7 +1277,7 @@ export function FullscreenTableChrome({
           const scDuration = shotClockCfg.seconds || 30;
           const scActive = shotClockSeconds !== null;
           return (
-            <SatinButton
+            <SatinButton data-tablet-action="shot-clock"
               variant={scActive ? 'danger' : 'secondary'}
               size="md"
               onClick={() => {

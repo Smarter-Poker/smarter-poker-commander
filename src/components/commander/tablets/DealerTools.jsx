@@ -127,7 +127,7 @@ export function StackButton({ tournamentId, tableNumber, players, fetchFn, onSav
   const seated = players.filter(p => p.entry_id && p.seat_number && (!p.tournament_id || p.tournament_id === tournamentId));
   if (!tournamentId || !seated.length) return null;
   return <>
-    <SatinButton variant="secondary" size="md" style={{ minHeight: 44 }} onClick={() => setOpen(true)}>Update Stacks</SatinButton>
+    <SatinButton data-tablet-action="update-stacks" variant="secondary" size="md" style={{ minHeight: 44 }} onClick={() => setOpen(true)}>Update Stacks</SatinButton>
     {open && createPortal(<ChipCount open onClose={() => setOpen(false)} tournamentId={tournamentId}
       tableNumber={tableNumber} players={seated} averageStack={stats?.average_stack}
       totalChipsInPlay={stats?.total_chips_in_play} fetchFn={fetchFn} onSaved={onSaved} />, document.body)}

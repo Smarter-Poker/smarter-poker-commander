@@ -2503,7 +2503,7 @@ const headers = { 'Content-Type': 'application/json' };
                             </div>
                         )}
                         {!table._seatsUnavailable && isFullscreen && !lockedTable && seatArr.some(s => !s.taken) && (
-                            <SatinButton variant="primary" size="lg" onClick={() => openSeatScanner(tNum, seatArr.find(s => !s.taken).number)}>
+                            <SatinButton className="tt-center-camera" variant="secondary" size="sm" onClick={() => openSeatScanner(tNum, seatArr.find(s => !s.taken).number)}>
                                 Open Camera
                             </SatinButton>
                         )}

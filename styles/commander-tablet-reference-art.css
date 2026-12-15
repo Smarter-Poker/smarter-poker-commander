@@ -183,3 +183,36 @@
  .tt-premium .tt-tray button[data-tablet-action]::before{width:23px;height:23px}
  .tt-premium .tt-tray{padding:4px;gap:3px}
 }
+
+/* Last-mile reference proportions: visible portraits sit proud of the plate,
+   the header's three chrome segments retain their original full-width grid,
+   and the six physical keys use the larger original service artwork. */
+@media(min-width:761px) {
+ .tt-premium .tt-header {padding-right:0!important}
+ .tt-premium .tt-header-identity strong {flex:none}
+ .tt-premium .tt-header-venue {flex:1;min-width:0;white-space:normal;line-height:1.05;letter-spacing:.07em;font-size:clamp(10px,1.38vw,22px)}
+ .tt-premium .tt-header-status {padding-right:clamp(90px,12vw,205px);gap:.45vw}
+ .tt-premium .tt-header-status .tt-occupancy {font-size:clamp(12px,1.72vw,27px)}
+ .tt-premium .tt-header-status .tt-feedback-controls {margin:0}
+ .tt-premium .tt-header-status .tt-feedback-controls button {min-width:29px;min-height:29px;padding:3px}
+ .tt-premium .tt-tray button[data-tablet-action]::before {width:clamp(30px,5.1vw,82px);height:clamp(30px,5.1vw,82px)}
+ .tt-premium .tt-tray button {gap:.13em!important;padding:.35vw .4vw!important}
+}
+/* Nine-seat geometry is set on the reference board, rather than the entire
+   viewport, and leaves extra badges and cash timer text in normal flow. */
+.tt-premium:is([data-tablet-theme="cobalt-edge"],[data-tablet-theme="arctic-steel"]) :is(.tt-landscape:not(.tt-mini) .ca-seat-box,.tt-preview-board):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-seat]:not([data-empty="true"]) {
+  padding-top:4.9cqw!important;min-height:9.55cqw;justify-content:flex-end!important;overflow:visible
+}
+.tt-premium:is([data-tablet-theme="cobalt-edge"],[data-tablet-theme="arctic-steel"]) :is(.tt-landscape:not(.tt-mini) .ca-seat-box,.tt-preview-board):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-seat]:not([data-empty="true"]) > .ca-seat__avatar {
+  position:absolute!important;top:-1.15cqw;left:45%;transform:translateX(-50%);margin-top:0!important;width:6.7cqw!important;height:6.7cqw!important
+}
+.tt-premium[data-tablet-theme="arctic-steel"] :is(.tt-landscape:not(.tt-mini) .ca-seat-box,.tt-preview-board) > [data-seat]:not([data-empty="true"]) > .ca-seat__avatar {left:50%}
+.tt-premium .ca-seat--dealer .ca-seat__card {min-height:9.35cqw}
+.tt-premium .ca-seat--dealer .tt-number,.tt-premium .tt-dealer-person .tt-number {display:none}
+.tt-premium .ca-seat--dealer .ca-seat__name {font-size:clamp(10px,1.5cqw,24px)!important;white-space:normal!important}
+.tt-premium .ca-seat--dealer .ca-seat__avatar {width:7.0cqw!important;height:7.0cqw!important}
+.tt-premium [data-tablet-action="update-stacks"] {--tt-control-icon:var(--tt-art-icon-chips)}
+.tt-premium [data-tablet-action="shot-clock"],.tt-premium [data-tablet-action="time-collect"] {--tt-control-icon:var(--tt-art-icon-tournament-clock)}
+.tt-design-preview .tt-preview-key[data-tablet-action]::before {width:4.4cqw;height:4.4cqw}
+
+.tt-premium .tt-center-camera {position:absolute!important;left:50%;top:100%;transform:translateX(-50%);font-size:clamp(9px,.85cqw,13px)!important;min-height:27px!important;padding:3px 8px!important;opacity:.92}
