@@ -13,6 +13,7 @@ import { useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
+const MysteryChestOverlay = dynamic(() => import('../../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
@@ -962,6 +963,10 @@ export default function TDTablesMap() {
   };
 
   const handleEliminate = async (entryId, playerName) => {
+    // The Players screen has the complete, verified roster for a chest pick.
+    if (floor?.tournament?.tournament_type === 'mystery_bounty') {
+      return router.push(`/commander/td/${encodeURIComponent(tournamentId)}/players?knockout=${encodeURIComponent(entryId)}`);
+    }
     setConfirmAction({
       type: 'eliminate',
       message: `Eliminate ${playerName || 'This Player'}?`,
@@ -1328,6 +1333,7 @@ export default function TDTablesMap() {
 
   return (
     <CommanderLayout title="Commander - Tables" backHref={`/commander/td/${tournamentId}`}>
+      {floor?.tournament?.tournament_type === 'mystery_bounty' && <MysteryChestOverlay tournamentId={tournamentId} role="director" request={commanderFetch} />}
       <SEOHead
         title="Commander - Tables"
         description="Club Commander Poker Room Management Tool."

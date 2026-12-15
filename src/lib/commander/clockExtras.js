@@ -12,6 +12,7 @@
  * left out and its tile stays hidden. Player names leave as the public alias
  * unless the caller is the room's own staff or paired device.
  */
+import { mysteryClockExtras } from './clockMysteryInventory';
 import { publicAlias } from './publicAlias';
 import { readAllPages } from './pagedRead';
 import { fetchVenueBusinessContext } from './venueTimeZone';
@@ -97,14 +98,7 @@ export function entryClockExtras(entries, { tiles = CLOCK_EXTRA_TILES, fullNames
   return out;
 }
 
-/** Top remaining mystery bounty prizes from the vault summary the clock already computes. Pure. */
-export function mysteryClockExtras(vault) {
-  const tiers = (Array.isArray(vault?.tiers) ? vault.tiers : [])
-    .filter(tier => num(tier?.amount) > 0 && num(tier?.remaining) > 0)
-    .sort((a, b) => num(b.amount) - num(a.amount))
-    .slice(0, 4).map(tier => ({ amount: num(tier.amount), remaining: num(tier.remaining) }));
-  return tiers.length ? { tiers } : null;
-}
+export { mysteryClockExtras };
 
 /**
  * Read what the asked-for tiles need. Each part is independent: a failed read
