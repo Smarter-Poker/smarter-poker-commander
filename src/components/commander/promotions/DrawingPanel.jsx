@@ -19,6 +19,8 @@ import {
   makeIdempotencyKey,
   printPromoPayoutSlip,
 } from '../../../lib/commander/promoPayoutSlip';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
 import DrawingRecordModal from './DrawingRecordModal';
 
 const PromoDualCustodyModal = dynamic(
@@ -92,6 +94,66 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
   }, [selectedId]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Direct Member QR Scan -> Immediately Add Drawing Ticket Entry For Scanned Player
+  useEffect(() => {
+    if (!selectedId || !venueId) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: venueId, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const member = apiData(json).member;
+        if (!res.ok || !json?.success || !member?.id) {
+          playScanTone('error');
+          setMsg({ ok: false, text: errText(json, 'Member Card Not Recognized') });
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
+        const ticketCount = Math.max(1, parseInt(tickets, 10) || 1);
+        const addRes = await commanderFetch(`/api/commander/promotions/${selectedId}/drawing`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'add_entry',
+            member_id: member.id,
+            player_name: fullName,
+            tickets: ticketCount,
+          }),
+        });
+        const addJson = await readJson(addRes);
+        if (!addRes.ok || !addJson?.success) {
+          playScanTone('error');
+          setMsg({ ok: false, text: errText(addJson, 'Could Not Add Drawing Entry') });
+          return;
+        }
+        playScanTone('success');
+        setMsg({ ok: true, text: `Added ${ticketCount} Drawing Ticket${ticketCount === 1 ? '' : 's'} For ${fullName}` });
+        recordScanTelemetry({
+          venueId,
+          eventType: 'promo_voucher_claim',
+          message: `Drawing QR Entry: ${fullName} (+${ticketCount})`,
+          memberId: member.id,
+        });
+        load();
+        onChanged?.();
+      } catch {
+        playScanTone('error');
+        setMsg({ ok: false, text: 'Network Error Adding Drawing Entry' });
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [selectedId, venueId, tickets, load, onChanged]);
 
   useEffect(() => {
     const q = query.trim();

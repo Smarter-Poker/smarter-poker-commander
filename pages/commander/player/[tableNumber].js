@@ -171,6 +171,14 @@ function PlayerTable() {
   // Read-only Player Info modal (shows timer + quick service request for that seat)
   const [selectedPlayer, setSelectedPlayer] = useState(null);
 
+  const rawPlaqueSeat = router.query?.seat;
+  const parsedPlaqueSeat = parseInt(Array.isArray(rawPlaqueSeat) ? rawPlaqueSeat[0] : rawPlaqueSeat, 10);
+  const queryPlaqueSeat = Number.isInteger(parsedPlaqueSeat) && parsedPlaqueSeat >= 1 && parsedPlaqueSeat <= 10
+    ? String(parsedPlaqueSeat)
+    : '';
+  const [plaqueSeatUnlocked, setPlaqueSeatUnlocked] = useState(false);
+  const lockedPlaqueSeat = queryPlaqueSeat && !plaqueSeatUnlocked ? queryPlaqueSeat : '';
+
   // Table-Side Service & Runner Order Quick Drawer
   const [serviceModalOpen, setServiceModalOpen] = useState(false);
   const [serviceSeat, setServiceSeat] = useState('');
@@ -189,6 +197,13 @@ function PlayerTable() {
   const [conciergeRequests, setConciergeRequests] = useState([]);
   const [conciergePendingCount, setConciergePendingCount] = useState(0);
 
+  // Lock & pre-select player seat when launched from a Per-Seat Table QR Plaque (?seat=N)
+  useEffect(() => {
+    if (!lockedPlaqueSeat) return;
+    setServiceSeat(lockedPlaqueSeat);
+    setConciergeSeat(lockedPlaqueSeat);
+  }, [lockedPlaqueSeat]);
+
   // A draft for one occupant must not follow a chair to another occupant.
   const priorRoster = useRef(players);
   useEffect(() => {
@@ -200,16 +215,16 @@ function PlayerTable() {
     );
     if (changed(serviceSeat)) {
       setServiceModalOpen(false);
-      setServiceSeat('');
+      setServiceSeat(lockedPlaqueSeat || '');
       setServiceNotes('');
       setPayWithComps(false);
     }
     if (changed(conciergeSeat)) {
-      setConciergeSeat('');
+      setConciergeSeat(lockedPlaqueSeat || '');
       setConciergeNote('');
       setConciergeAmount('');
     }
-  }, [players, serviceSeat, conciergeSeat]);
+  }, [players, serviceSeat, conciergeSeat, lockedPlaqueSeat]);
 
   // PIN-Gated Switch To Dealer Mode Or In-Place Tablet Pairing
   const [pinModalOpen, setPinModalOpen] = useState(false);
@@ -1149,23 +1164,33 @@ function PlayerTable() {
           </div>
 
           <div className="flex items-center gap-2 flex-shrink-0">
+            {lockedPlaqueSeat && (
+              <SatinButton variant="secondary"
+                type="button"
+                data-testid="player-plaque-seat-lock"
+                onClick={(e) => { e.stopPropagation(); setPlaqueSeatUnlocked(true); }}
+                className="px-3 py-2 rounded-lg border border-[#1054AE] text-xs font-bold text-[#F2F7FF]"
+              >
+                Seat {lockedPlaqueSeat} Locked
+              </SatinButton>
+            )}
             <SatinButton variant="secondary"
               type="button"
-              onClick={(e) => { e.stopPropagation(); setServiceType('food'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
+              onClick={(e) => { e.stopPropagation(); setServiceType('food'); setServiceSeat(lockedPlaqueSeat || ''); setPayWithComps(false); setServiceModalOpen(true); }}
               className="px-3.5 py-2 rounded-lg border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
             >
               <UtensilsCrossed className="w-4 h-4 text-[#F2F7FF]" /> {copy.foodAndDrink}
             </SatinButton>
             <SatinButton variant="primary"
               type="button"
-              onClick={(e) => { e.stopPropagation(); setServiceType('chips'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
+              onClick={(e) => { e.stopPropagation(); setServiceType('chips'); setServiceSeat(lockedPlaqueSeat || ''); setPayWithComps(false); setServiceModalOpen(true); }}
               className="px-3.5 py-2 rounded-lg text-xs font-semibold text-white flex items-center gap-1.5 active:bg-[#0A4AA8]"
             >
               <Coins className="w-4 h-4" /> {copy.chipRunner}
             </SatinButton>
             <SatinButton variant="primary"
               type="button"
-              onClick={(e) => { e.stopPropagation(); setServiceType('floor'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
+              onClick={(e) => { e.stopPropagation(); setServiceType('floor'); setServiceSeat(lockedPlaqueSeat || ''); setPayWithComps(false); setServiceModalOpen(true); }}
               className="px-3.5 py-2 rounded-lg border border-[#1054AE]/50 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
             >
               <Gavel className="w-4 h-4" /> {copy.tableService}

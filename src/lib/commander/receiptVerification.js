@@ -20,7 +20,11 @@ import { deriveSessionSubkey } from './auth';
 
 export const RECEIPT_TOKEN_VERSION = 'v1';
 export const RECEIPT_SUBKEY_LABEL = 'receipt-verification-v1';
-export const RECEIPT_KINDS = Object.freeze(['hh', 'award', 'comp', 'drawing', 'jackpot', 'perk']);
+export const RECEIPT_KINDS = Object.freeze(['hh', 'award', 'comp', 'drawing', 'jackpot', 'perk', 'cashier']);
+export const SATELLITE_VOUCHER_VERSION = 'SAT1';
+export const SATELLITE_VOUCHER_SUBKEY_LABEL = 'satellite-voucher-v1';
+export const BOUNTY_ENVELOPE_VERSION = 'BOUNTY1';
+export const BOUNTY_ENVELOPE_SUBKEY_LABEL = 'bounty-envelope-v1';
 export const VERIFY_RECEIPT_PATH = '/commander/verify-receipt';
 export const DEFAULT_COMMANDER_PUBLIC_ORIGIN = 'https://commander.smarter.poker';
 
@@ -52,6 +56,11 @@ const KIND_ALIASES = Object.freeze({
   perk: 'perk',
   perk_voucher: 'perk',
   reward_store: 'perk',
+  cashier: 'cashier',
+  cage: 'cashier',
+  cash_transaction: 'cashier',
+  buy_in: 'cashier',
+  cash_out: 'cashier',
 });
 
 /** Normalize a receipt kind alias into the canonical short token code, or null. */
@@ -298,6 +307,266 @@ export function createSignedReceiptVerification(params, origin = '') {
   }
 }
 
+function satelliteSigningKey() {
+  return deriveSessionSubkey(SATELLITE_VOUCHER_SUBKEY_LABEL);
+}
+
+function bountySigningKey() {
+  return deriveSessionSubkey(BOUNTY_ENVELOPE_SUBKEY_LABEL);
+}
+
+/**
+ * Sign a tamper-evident Satellite Seat Voucher QR token: `SAT1.<payload_b64url>.<sig_b64url>`.
+ * Payload schema: `{ id, c, v, st, tt, a }` (ticketId, voucherCode, venueId, sourceTournamentId, targetTournamentId, amountCents).
+ */
+export function signSatelliteVoucherToken({
+  ticketId,
+  id,
+  voucherCode,
+  c,
+  venueId,
+  v,
+  sourceTournamentId,
+  st,
+  targetTournamentId = null,
+  tt = null,
+  amountCents,
+  a,
+  buyinValue,
+} = {}) {
+  const resolvedId = String(id ?? ticketId ?? '').trim();
+  const resolvedCode = String(c ?? voucherCode ?? '').trim().toUpperCase();
+  if (!resolvedId || resolvedId.length > MAX_ID_LENGTH) {
+    throw new Error('Valid Satellite Ticket ID Required');
+  }
+  if (!/^SAT-[A-Z0-9-]{4,64}$/.test(resolvedCode)) {
+    throw new Error('Valid Satellite Voucher Code Required');
+  }
+  const resolvedVenue = normalizeVenueId(v ?? venueId);
+  if (resolvedVenue === null) {
+    throw new Error('Valid Venue ID Required');
+  }
+  const resolvedSource = String(st ?? sourceTournamentId ?? '').trim();
+  if (!resolvedSource || resolvedSource.length > MAX_ID_LENGTH) {
+    throw new Error('Valid Source Tournament ID Required');
+  }
+  const rawTarget = tt ?? targetTournamentId;
+  const resolvedTarget = rawTarget !== null && rawTarget !== undefined && String(rawTarget).trim()
+    ? String(rawTarget).trim().slice(0, MAX_ID_LENGTH)
+    : null;
+  const resolvedAmountCents = normalizeAmountCents(a ?? amountCents, buyinValue ?? 0);
+  if (resolvedAmountCents === null) {
+    throw new Error('Valid Non-Negative Amount Cents Required');
+  }
+
+  const payload = {
+    id: resolvedId,
+    c: resolvedCode,
+    v: resolvedVenue,
+    st: resolvedSource,
+    ...(resolvedTarget ? { tt: resolvedTarget } : {}),
+    a: resolvedAmountCents,
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sigB64 = crypto
+    .createHmac('sha256', satelliteSigningKey())
+    .update(`${SATELLITE_VOUCHER_VERSION}.${payloadB64}`, 'utf8')
+    .digest('base64url');
+  return `${SATELLITE_VOUCHER_VERSION}.${payloadB64}.${sigB64}`;
+}
+
+/**
+ * Verify a signed `SAT1.<payload_b64url>.<sig_b64url>` Satellite Seat Voucher token.
+ * Fails closed and never throws.
+ */
+export function verifySatelliteVoucherToken(rawToken) {
+  if (typeof rawToken !== 'string') {
+    return { valid: false, reason: 'MISSING_TOKEN' };
+  }
+  const token = rawToken.trim();
+  if (!token || token.length > MAX_TOKEN_LENGTH) {
+    return { valid: false, reason: 'INVALID_TOKEN_FORMAT' };
+  }
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    return { valid: false, reason: 'INVALID_TOKEN_FORMAT' };
+  }
+  const [version, payloadB64, sigB64] = parts;
+  if (version !== SATELLITE_VOUCHER_VERSION || !B64URL_RE.test(payloadB64) || !B64URL_RE.test(sigB64)) {
+    return { valid: false, reason: 'INVALID_TOKEN_FORMAT' };
+  }
+  let key;
+  try {
+    key = satelliteSigningKey();
+  } catch {
+    return { valid: false, reason: 'SIGNING_KEY_UNAVAILABLE' };
+  }
+  let expectedBuf;
+  let givenBuf;
+  try {
+    expectedBuf = crypto
+      .createHmac('sha256', key)
+      .update(`${version}.${payloadB64}`, 'utf8')
+      .digest();
+    givenBuf = Buffer.from(sigB64, 'base64url');
+  } catch {
+    return { valid: false, reason: 'INVALID_SIGNATURE' };
+  }
+  if (
+    expectedBuf.length !== givenBuf.length
+    || givenBuf.toString('base64url') !== sigB64
+    || !crypto.timingSafeEqual(expectedBuf, givenBuf)
+  ) {
+    return { valid: false, reason: 'SIGNATURE_MISMATCH' };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+  } catch {
+    return { valid: false, reason: 'INVALID_PAYLOAD' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { valid: false, reason: 'INVALID_PAYLOAD' };
+  }
+  const id = typeof parsed.id === 'string' && parsed.id.trim().length > 0 && parsed.id.trim().length <= MAX_ID_LENGTH
+    ? parsed.id.trim()
+    : null;
+  const c = typeof parsed.c === 'string' && /^SAT-[A-Z0-9-]{4,64}$/.test(parsed.c.trim())
+    ? parsed.c.trim()
+    : null;
+  const v = normalizeVenueId(parsed.v);
+  const st = typeof parsed.st === 'string' && parsed.st.trim().length > 0 && parsed.st.trim().length <= MAX_ID_LENGTH
+    ? parsed.st.trim()
+    : null;
+  const tt = typeof parsed.tt === 'string' && parsed.tt.trim()
+    ? parsed.tt.trim().slice(0, MAX_ID_LENGTH)
+    : null;
+  const a = Number.isInteger(parsed.a) && parsed.a >= 0 && Number.isSafeInteger(parsed.a) ? parsed.a : null;
+  if (!id || !c || v === null || !st || a === null) {
+    return { valid: false, reason: 'INVALID_PAYLOAD' };
+  }
+  return {
+    valid: true,
+    payload: { id, c, v, st, ...(tt ? { tt } : {}), a },
+  };
+}
+
+/**
+ * Sign a tamper-evident Mystery Bounty Envelope QR token: `BOUNTY1.<payload_b64url>.<sig_b64url>`.
+ * Payload schema: `{ c, v, t, ti }` (envelopeCode, venueId, tournamentId, optional tierIndex).
+ */
+export function signBountyEnvelopeToken({
+  envelopeCode,
+  c,
+  venueId,
+  v,
+  tournamentId,
+  t,
+  tierIndex = null,
+  ti = null,
+} = {}) {
+  const resolvedCode = String(c ?? envelopeCode ?? '').trim().toUpperCase();
+  if (!/^BOUNTY-[A-Z0-9-]{3,64}$/.test(resolvedCode)) {
+    throw new Error('Valid Bounty Envelope Code Required');
+  }
+  const resolvedVenue = normalizeVenueId(v ?? venueId);
+  if (resolvedVenue === null) {
+    throw new Error('Valid Venue ID Required');
+  }
+  const resolvedTournament = String(t ?? tournamentId ?? '').trim();
+  if (!resolvedTournament || resolvedTournament.length > MAX_ID_LENGTH) {
+    throw new Error('Valid Tournament ID Required');
+  }
+  const rawTier = ti ?? tierIndex;
+  const resolvedTier = rawTier !== null && rawTier !== undefined && Number.isInteger(Number(rawTier)) && Number(rawTier) >= 0
+    ? Number(rawTier)
+    : null;
+  const payload = {
+    c: resolvedCode,
+    v: resolvedVenue,
+    t: resolvedTournament,
+    ...(resolvedTier !== null ? { ti: resolvedTier } : {}),
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sigB64 = crypto
+    .createHmac('sha256', bountySigningKey())
+    .update(`${BOUNTY_ENVELOPE_VERSION}.${payloadB64}`, 'utf8')
+    .digest('base64url');
+  return `${BOUNTY_ENVELOPE_VERSION}.${payloadB64}.${sigB64}`;
+}
+
+/**
+ * Verify a signed `BOUNTY1.<payload_b64url>.<sig_b64url>` Mystery Bounty Envelope token.
+ * Fails closed and never throws.
+ */
+export function verifyBountyEnvelopeToken(rawToken) {
+  if (typeof rawToken !== 'string') {
+    return { valid: false, reason: 'MISSING_TOKEN' };
+  }
+  const token = rawToken.trim();
+  if (!token || token.length > MAX_TOKEN_LENGTH) {
+    return { valid: false, reason: 'INVALID_TOKEN_FORMAT' };
+  }
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    return { valid: false, reason: 'INVALID_TOKEN_FORMAT' };
+  }
+  const [version, payloadB64, sigB64] = parts;
+  if (version !== BOUNTY_ENVELOPE_VERSION || !B64URL_RE.test(payloadB64) || !B64URL_RE.test(sigB64)) {
+    return { valid: false, reason: 'INVALID_TOKEN_FORMAT' };
+  }
+  let key;
+  try {
+    key = bountySigningKey();
+  } catch {
+    return { valid: false, reason: 'SIGNING_KEY_UNAVAILABLE' };
+  }
+  let expectedBuf;
+  let givenBuf;
+  try {
+    expectedBuf = crypto
+      .createHmac('sha256', key)
+      .update(`${version}.${payloadB64}`, 'utf8')
+      .digest();
+    givenBuf = Buffer.from(sigB64, 'base64url');
+  } catch {
+    return { valid: false, reason: 'INVALID_SIGNATURE' };
+  }
+  if (
+    expectedBuf.length !== givenBuf.length
+    || givenBuf.toString('base64url') !== sigB64
+    || !crypto.timingSafeEqual(expectedBuf, givenBuf)
+  ) {
+    return { valid: false, reason: 'SIGNATURE_MISMATCH' };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+  } catch {
+    return { valid: false, reason: 'INVALID_PAYLOAD' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { valid: false, reason: 'INVALID_PAYLOAD' };
+  }
+  const c = typeof parsed.c === 'string' && /^BOUNTY-[A-Z0-9-]{3,64}$/.test(parsed.c.trim())
+    ? parsed.c.trim()
+    : null;
+  const v = normalizeVenueId(parsed.v);
+  const t = typeof parsed.t === 'string' && parsed.t.trim().length > 0 && parsed.t.trim().length <= MAX_ID_LENGTH
+    ? parsed.t.trim()
+    : null;
+  const ti = parsed.ti === undefined || parsed.ti === null
+    ? null
+    : (Number.isInteger(parsed.ti) && parsed.ti >= 0 ? parsed.ti : NaN);
+  if (!c || v === null || !t || Number.isNaN(ti)) {
+    return { valid: false, reason: 'INVALID_PAYLOAD' };
+  }
+  return {
+    valid: true,
+    payload: { c, v, t, ...(ti !== null ? { ti } : {}) },
+  };
+}
+
 export default {
   RECEIPT_TOKEN_VERSION,
   RECEIPT_SUBKEY_LABEL,
@@ -311,4 +580,12 @@ export default {
   buildReceiptQrSvgDataUrl,
   buildReceiptVerificationUrl,
   createSignedReceiptVerification,
+  SATELLITE_VOUCHER_VERSION,
+  SATELLITE_VOUCHER_SUBKEY_LABEL,
+  signSatelliteVoucherToken,
+  verifySatelliteVoucherToken,
+  BOUNTY_ENVELOPE_VERSION,
+  BOUNTY_ENVELOPE_SUBKEY_LABEL,
+  signBountyEnvelopeToken,
+  verifyBountyEnvelopeToken,
 };

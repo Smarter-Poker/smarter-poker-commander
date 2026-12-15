@@ -794,6 +794,17 @@ export default function Cashier() {
 
   const handleScanResultRef = useRef(null);
   handleScanResultRef.current = handleScanResult;
+  const [pendingVoucherToken, setPendingVoucherToken] = useState('');
+
+  // Auto-open Satellite Voucher redemption when routed via ?voucher=<token>
+  useEffect(() => {
+    if (!router.isReady || !venueId) return;
+    const qVoucher = typeof router.query?.voucher === 'string' ? router.query.voucher.trim() : '';
+    if (!qVoucher) return;
+    setPendingVoucherToken(qVoucher);
+    setSeatOrTournMode('register_tournament');
+    router.replace('/commander/cashier', undefined, { shallow: true }).catch(() => {});
+  }, [router.isReady, router.query?.voucher, venueId, router]);
 
   // Scan-anywhere hardware wedge listener on Cashier Cage
   useEffect(() => {
@@ -801,7 +812,15 @@ export default function Cashier() {
     const onHardwareScan = (event) => {
       if (event?.defaultPrevented) return;
       const parsed = event?.detail;
-      if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id')) return;
+      if (!parsed) return;
+      const rawVoucher = String(parsed.token || parsed.code || parsed.raw || '').trim();
+      if (parsed.kind === 'satellite_voucher' || /^SAT1\./i.test(rawVoucher) || /^SAT-[A-Z0-9-]{4,}$/i.test(rawVoucher)) {
+        event.preventDefault();
+        setPendingVoucherToken(rawVoucher);
+        setSeatOrTournMode('register_tournament');
+        return;
+      }
+      if (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id') return;
       const code = parsed.code || parsed.raw;
       if (!code || /^STAFF-/i.test(code)) return;
       event.preventDefault();
@@ -839,6 +858,7 @@ export default function Cashier() {
       phone: member.phone,
       photo_url: member.photo_url || null,
       avatar_url: member.avatar_url || null,
+      digital_pass_url: member.digital_pass_url || null,
       id_expiry: member.id_expiry || null,
       is_banned: Boolean(member.is_banned),
       self_excluded: Boolean(member.self_excluded || member.is_self_excluded),
@@ -848,6 +868,7 @@ export default function Cashier() {
       playerName: name,
       compBalance: member.comp_balance || 0,
       timeRemainingMinutes: showClubFeatures ? member.time_balance_minutes || 0 : null,
+      ...(member.digital_pass_url ? { digitalPassUrl: member.digital_pass_url } : {}),
       items: [],
       status: 'active',
     });
@@ -1122,7 +1143,7 @@ export default function Cashier() {
   useEffect(() => {
     if (!pinStep) return undefined;
     const onPinKeyDown = (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || isHardwareWedgeBurstActive()) return;
       if (pinVerifying) return;
       if (/^[0-9]$/.test(e.key)) {
         e.preventDefault();
@@ -2238,6 +2259,8 @@ export default function Cashier() {
             venueId={venueId}
             businessDate={businessDate}
             selectedPlayer={selectedPlayer}
+            initialVoucherToken={pendingVoucherToken}
+            onClearVoucher={() => setPendingVoucherToken('')}
             onSelectPlayer={selectMember}
             onClearPlayer={() => setSelectedPlayer(null)}
             onMirrorDisplay={emitCustomerDisplay}
@@ -2246,7 +2269,10 @@ export default function Cashier() {
               startScan();
             }}
             onNotify={setMessage}
-            onClose={() => setSeatOrTournMode(null)}
+            onClose={() => {
+              setPendingVoucherToken('');
+              setSeatOrTournMode(null);
+            }}
           />
         )}
 

@@ -38,6 +38,7 @@ import { clockRehearsal } from '../../../../src/lib/commander/clockRehearsal';
 import useWakeLock from '../../../../src/hooks/useWakeLock';
 import useClientNow from '../../../../src/hooks/useClientNow';
 import { busEmit } from '../../../../src/engine/EventBus';
+import { isHardwareWedgeBurstActive } from '../../../../src/lib/commander/hardwareWedgeState';
 import { commanderFetch, commanderFetchJSON } from '../../../../src/lib/commander/commanderFetch';
 import { normalizeSdColor } from '../../../../src/lib/commander/sdPalette';
 import { normalizeClockPreset, buildClockFacts } from '../../../../src/lib/commander/clockLayout';
@@ -1472,7 +1473,7 @@ export default function ClockDisplay() {
     const allowShortcut = Boolean(canDirectClock && !previewParam && !isPublicMode && !router.query.device_id);
     if (!allowShortcut) return undefined;
     const onKeyDown = (e) => {
-      if (e.repeat || actionLoading) return;
+      if (e.repeat || actionLoading || isHardwareWedgeBurstActive()) return;
       const tag = (e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || tag === 'button' || tag === 'a' || e.target?.isContentEditable) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;

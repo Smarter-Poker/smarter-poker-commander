@@ -161,6 +161,31 @@ async function lookupAuthoritativeRecord(supabase, { k, id, v }) {
     };
   }
 
+  if (k === 'cashier') {
+    const { data, error } = await supabase
+      .from('commander_cash_transactions')
+      .select('id, venue_id, player_name, type, amount, payment_method, notes, created_at')
+      .eq('id', id)
+      .eq('venue_id', v)
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) return null;
+    const typeLower = String(data.type || 'completed').trim().toLowerCase();
+    const isVoided = VOIDED_STATUSES.has(typeLower) || /\bVOIDED\b/i.test(String(data.notes || ''));
+    const typeLabel = data.type
+      ? String(data.type).replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+      : 'Cage Transaction';
+    return {
+      found: true,
+      status: isVoided ? 'voided' : 'completed',
+      voided: isVoided,
+      amountCents: toCents(data.amount),
+      recipientMasked: data.player_name ? publicAlias(data.player_name) : null,
+      receiptLabel: `Cashier Receipt (${typeLabel})`,
+      issuedAt: data.created_at || null,
+    };
+  }
+
   if (k === 'drawing') {
     const { data: promoRow, error: promoErr } = await supabase
       .from('commander_promotions')

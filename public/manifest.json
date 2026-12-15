@@ -3,7 +3,7 @@
   "short_name": "Commander",
   "description": "Club Commander Poker Room Operations Suite — Digital Waitlist, Floor Map, Tournament Clock, Cashier & TV Displays.",
   "start_url": "/commander/dashboard",
-  "scope": "/commander/",
+  "scope": "/",
   "display": "standalone",
   "display_override": ["fullscreen", "standalone"],
   "orientation": "any",
