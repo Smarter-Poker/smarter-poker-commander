@@ -21,3 +21,9 @@
   .header[data-commander-header="landing"] .venue { flex-basis: 100%; }
   .header[data-commander-header="landing"] .brand { min-width: max-content; }
 }
+.header[data-commander-header="popup"] .brand { display: flex; align-items: center; gap: 6px; }
+.header[data-commander-header="popup"] .brand svg { color: #1054AE; flex-shrink: 0; }
+.header[data-commander-header="popup"] .brand sup { align-self: flex-start; margin-top: 6px; }
+@media(min-width:901px) {
+  .header[data-commander-header="popup"] .frame > button:first-child { order: 9; }
+}

@@ -48,26 +48,26 @@ const toolDescriptions = {
   "promotions": "Manage Room Promotions And Events.",
   "displays-dealers": "Preview Dealer Rotation Displays.",
   "high-hands": "Manage High Hand Promotions.",
-  "reports": "Access Room Reports And Tools.",
-  "reports-tournament-results": "Review Tournament Results And Finishes.",
-  "reports-daily-summary": "Review Daily Room Activity.",
-  "reports-revenue": "Review Revenue And Collections.",
-  "reports-staff-activity": "Review Staff Activity.",
-  "reports-player-activity": "Review Player Activity.",
-  "analytics": "Explore Room Performance.",
-  "reports-analytics-daily": "Review Daily Analytics.",
-  "reports-table-utilization": "Review Table Occupancy.",
-  "reports-waitlist-metrics": "Review Waiting Times And Demand.",
-  "reports-tax-compliance": "Review Tax Reporting And Compliance.",
-  "activity": "Review Room Activity Feed.",
-  "churn-prediction": "Review Player Retention Signals.",
-  "settings": "Manage Room Settings.",
-  "system-info": "View System Status And Diagnostics.",
-  "close-day": "Review And Close The Business Day.",
-  "exports": "Manage Data Exports.",
-  "downloads": "Access Generated Files.",
-  "responsible-gaming": "Manage Responsible Gaming Tools.",
-  "reputation": "Manage Room Reputation."
+  "reports": "Access And Manage All Core Reports In One Central Place.",
+  "reports-tournament-results": "View Detailed Tournament Results, Payouts And Standings.",
+  "reports-daily-summary": "See Key Operational Totals, Activity And Performance For Today.",
+  "reports-revenue": "Analyze Revenue, Fees, Rake And Overall Financial Performance.",
+  "reports-staff-activity": "Review Staff Logins, Actions And Operational Activity.",
+  "reports-player-activity": "Track Player Logins, Sessions, Play And Overall Activity.",
+  "analytics": "Explore Performance Trends, KPIs And Operational Insights.",
+  "reports-analytics-daily": "View Daily Analytics With Key Metrics And Trend Comparisons.",
+  "reports-table-utilization": "Analyze Table Usage, Occupancy And Productivity By Time Period.",
+  "reports-waitlist-metrics": "Monitor Waitlist Volume, Wait Times And Seating Conversions.",
+  "reports-tax-compliance": "Manage Tax Reporting, W-2G Forms And Player Tax Records.",
+  "activity": "View A Live Stream Of Key Room Events, Actions And System Logs.",
+  "churn-prediction": "Identify At-Risk Players And Forecast Potential Player Churn.",
+  "settings": "Configure Room Preferences, Features And System Behavior.",
+  "system-info": "View System Status, Version Details And Operational Health.",
+  "close-day": "Run End-Of-Day Processing, Reconcile Totals And Finalize Activity.",
+  "exports": "Export Reports And Data To CSV, Excel Or Other Supported Formats.",
+  "downloads": "Access Generated Files, Reports And System Exports.",
+  "responsible-gaming": "Manage Responsible Gaming Tools, Limits And Player Protections.",
+  "reputation": "View And Manage Player Reputation, Ratings And Standing History."
 };
 
 export default function DashboardToolsDialog({ card, staff, tier, onClose, onSelect, isLocked, badges }) {
@@ -101,14 +101,16 @@ export default function DashboardToolsDialog({ card, staff, tier, onClose, onSel
     <dialog ref={dialogRef} className={styles.dialog} aria-labelledby="dashboard-tools-title" aria-describedby="dashboard-tools-description" data-tools-category={card.id} onKeyDown={containTab} onCancel={event => { event.preventDefault(); onClose(); }} onClick={event => { if (event.target === dialogRef.current) onClose(); }}>
       <div className={styles.content}>
         <header className={styles.heading} data-cobalt-tools-hero="" data-dark-surface="">
-          {card.id === 'displays' ? <DisplayWallArtwork assetPrefix={ASSET_PREFIX} className={styles.displayWall} /> : <picture className={styles.artwork}>
+          {card.id === 'reports' ? <picture className={styles.artwork}>
+            <img src={`${ASSET_PREFIX}/images/commander/cobalt-dashboard-tools/reports-hero.webp`} alt="" width="1394" height="194" decoding="async" draggable={false} />
+          </picture> : card.id === 'displays' ? <DisplayWallArtwork assetPrefix={ASSET_PREFIX} className={styles.displayWall} /> : <picture className={styles.artwork}>
             <source srcSet={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-480.webp 480w, ${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-960.webp 960w`} sizes="(min-width: 1008px) 980px, calc(100vw - 28px)" />
             <img src={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-960.webp`} alt="" width="960" height="400" decoding="async" draggable={false} />
           </picture>}
           <span className={styles.categoryPill}>Room Tools</span>
           <button type="button" onClick={onClose} className={styles.close} aria-label="Close Tools" autoFocus><X size={22} aria-hidden="true" /></button>
           <div className={styles.heroCopy}>
-            <h2 id="dashboard-tools-title">{card.title}</h2>
+            <h2 id="dashboard-tools-title">{card.id === 'reports' && <span className={styles.reportTitleArt} aria-hidden="true" style={{ backgroundImage: `url("${ASSET_PREFIX}/images/commander/cobalt-dashboard-tools/reports-title.webp")` }} />}{card.title}</h2>
             <p id="dashboard-tools-description">{card.subtitle}</p>
           </div>
         </header>

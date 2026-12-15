@@ -208,3 +208,106 @@
   .heading:has(.displayWall) { min-height: 214px; }
   .heading:has(.displayWall) .heroCopy { padding: 72px 24px 26px; }
 }
+
+/* Reports & System: the owner's approved sixth Cobalt reference.
+ * Separate real controls and copy from the reference artwork, so every route,
+ * permission state, focus target and responsive layout remains functional. */
+.dialog[data-tools-category="reports"] {
+  --dialog-height: calc(100dvh - 24px);
+  width: min(1440px, calc(100% - 32px));
+  border: 2px solid #d0e4f6;
+  border-radius: 22px;
+  background: #041422;
+  box-shadow: inset 0 0 0 2px #486981, 0 4px 12px #000b;
+}
+.dialog[data-tools-category="reports"] .heading {
+  min-height: 230px;
+  border-bottom-color: #91b1c9;
+  background: #041422;
+}
+.dialog[data-tools-category="reports"] .artwork { background: #041422; }
+.dialog[data-tools-category="reports"] .artwork img {
+  width: 100%;
+  height: 80%;
+  object-fit: contain;
+  mask-image: linear-gradient(90deg,transparent,#000 4%,#000 96%,transparent);
+}
+.dialog[data-tools-category="reports"] .artwork::after {
+  background: linear-gradient(180deg,transparent 51%,#041422cc 85%,#041422);
+}
+.dialog[data-tools-category="reports"] .heading::after {
+  height: 2px;
+  background: linear-gradient(90deg,transparent,#1054AE 44%,#e2faff 50%,#1054AE 56%,transparent);
+  box-shadow: 0 0 15px #1054AE;
+}
+.dialog[data-tools-category="reports"] .heroCopy { padding: 78px 14px 12px; }
+.dialog[data-tools-category="reports"] .heroCopy h2 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  font-family: Arial,sans-serif;
+  font-size: clamp(23px,3vw,42px);
+  text-shadow: 0 2px 1px #9eb9cc,0 4px 5px #000;
+}
+.reportTitleArt { width: clamp(27px,4.4vw,60px); aspect-ratio: 66/52; background-position: center; background-size: contain; background-repeat: no-repeat; mix-blend-mode: screen; flex-shrink: 0; }
+.dialog[data-tools-category="reports"] .heroCopy p { font-size: 15px; margin-top: 4px; color: #eef5ff; }
+.dialog[data-tools-category="reports"] .categoryPill { font-size: 15px; min-height: 40px; padding: 8px 24px; border: 2px solid #91adc4; border-radius: 11px; }
+.dialog[data-tools-category="reports"] .close { border: 2px solid #91adc4; border-radius: 12px; }
+.dialog[data-tools-category="reports"] .body { padding: 9px 15px 24px; background: #031320; }
+.dialog[data-tools-category="reports"] .sectionHeading { border: 0; margin: 0 0 9px; padding: 0; }
+.dialog[data-tools-category="reports"] .sectionHeading h3 { font: 700 clamp(19px,2vw,28px)/1.15 Arial,sans-serif; border-left: 5px solid #1054AE; padding-left: 12px; }
+.dialog[data-tools-category="reports"] .sectionHeading > span { font: 500 16px/1.2 Arial,sans-serif; }
+.dialog[data-tools-category="reports"] .tool {
+  min-height: 115px;
+  border: 2px solid #a9c4da;
+  border-radius: 19px;
+  background: radial-gradient(ellipse at 26% 100%,#072e54,transparent 57%),linear-gradient(155deg,#071c2c,#03111e 75%,#071b30);
+  box-shadow: inset 0 0 0 1px #355c79,0 3px 5px #000b;
+}
+.dialog[data-tools-category="reports"] .tool::before,
+.dialog[data-tools-category="reports"] .tool::after {
+  background: linear-gradient(90deg,transparent,#1054AE,#ebfbff,#1054AE,transparent);
+  box-shadow: 0 0 9px #1054AE;
+}
+.dialog[data-tools-category="reports"] .toolArtwork { mix-blend-mode: normal; }
+.dialog[data-tools-category="reports"] .toolLabel { font-family: 'Arial Narrow',var(--font-rajdhani),Arial,sans-serif; font-size: 20px; font-weight: 700; line-height: 1.07; }
+.dialog[data-tools-category="reports"] .toolDescription { font-family: 'Arial Narrow',var(--font-rajdhani),Arial,sans-serif; font-size: 14px; line-height: 1.12; color: #fff; }
+.dialog[data-tools-category="reports"] .toolMeta { align-self: center; min-width: 72%; min-height: 29px; border-color: #F2F7FF; border-radius: 9px; background: linear-gradient(#1054AE,#004a92 24%,#05274e 52%,#0054a5 88%,#1054AE); box-shadow: inset 0 1px 2px #e1f8ff,0 0 5px #1054AE; }
+.dialog[data-tools-category="reports"] .openLabel { font-family: 'Arial Narrow',var(--font-rajdhani),Arial,sans-serif; font-size: 16px; line-height: 1; }
+@media(min-width: 1100px) {
+  .dialog[data-tools-category="reports"] .heading { min-height: clamp(180px,25vh,272px); }
+  .dialog[data-tools-category="reports"] .tools { gap: 9px; }
+  .dialog[data-tools-category="reports"] .tool { grid-template-columns: minmax(76px,41%) minmax(0,1fr); gap: 2px; padding: 7px 9px; min-height: 115px; }
+  .dialog[data-tools-category="reports"] .toolCopy { gap: 5px; }
+  .dialog[data-tools-category="reports"] .illustration { position: relative; height: 100px; aspect-ratio: auto; }
+  .dialog[data-tools-category="reports"] .toolArtwork { position: absolute; width: 100%; height: auto; aspect-ratio: 1; }
+
+}
+@media(min-width: 880px) and (max-width: 1099px) {
+  .dialog[data-tools-category="reports"] .tools { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .dialog[data-tools-category="reports"] .tool { grid-template-columns: 100px minmax(0,1fr); }
+}
+@media(max-width: 599px) {
+  .dialog[data-tools-category="reports"] { width: calc(100% - 16px); border-radius: 15px; }
+  .dialog[data-tools-category="reports"] .heading { min-height: 155px; }
+  .dialog[data-tools-category="reports"] .artwork img { height: 60%; }
+  .dialog[data-tools-category="reports"] .heroCopy { padding: 65px 8px 10px; }
+  .dialog[data-tools-category="reports"] .heroCopy h2 { gap: 7px; }
+  .dialog[data-tools-category="reports"] .heroCopy p { font-size: 12px; }
+  .dialog[data-tools-category="reports"] .categoryPill { font-size: 10px; min-height: 28px; padding: 5px 10px; }
+  .dialog[data-tools-category="reports"] .body { padding: 10px 9px 15px; }
+  .dialog[data-tools-category="reports"] .tool { min-height: 112px; grid-template-columns: 95px minmax(0,1fr); padding: 8px; gap: 5px; }
+  .dialog[data-tools-category="reports"] .toolLabel { font-size: 19px; }
+  .dialog[data-tools-category="reports"] .toolDescription { font-size: 13px; }
+}
+@media(max-height: 640px) {
+  .dialog[data-tools-category="reports"] .heading { min-height: 130px; }
+  .dialog[data-tools-category="reports"] .heroCopy { padding: 53px 8px 9px; }
+}
+/* Native modal focus/inert semantics are preserved; leave the independent
+ * Commander masthead visible above the approved desktop panel. */
+@media(min-width: 1100px) and (min-height: 850px) {
+  .dialog[data-tools-category="reports"] { --dialog-height: calc(100dvh - 86px); margin: 76px auto 10px; }
+  .dialog[data-tools-category="reports"]::backdrop { background: linear-gradient(to bottom,transparent 64px,#041422 64px); backdrop-filter: none; }
+}

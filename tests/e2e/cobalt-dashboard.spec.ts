@@ -500,6 +500,35 @@ for (const viewport of [
   });
 }
 
+
+test('approved Reports & System artwork, order and four-column desktop panel', async ({ page, dashboard }, info) => {
+  await page.setViewportSize({ width: 1448, height: 1086 });
+  await dashboard.open();
+  await roomTrigger(page, 'Reports & System').click();
+  const dialog = roomDialog(page, 'Reports & System');
+  await expect(dialog).toBeVisible();
+  const reports = EXPECTED_CARDS.find(card => card.id === 'reports')!;
+  await expect(dialog.locator('[data-cobalt-tool-title]')).toHaveText(reports.features.map(([label]) => label));
+  await expect(dialog.locator('[data-cobalt-tools-hero] picture img')).toHaveAttribute('src', /cobalt-dashboard-tools\/reports-hero\.webp$/);
+  const icons = dialog.locator('img[data-poker-tool-art]');
+  await expect(icons).toHaveCount(20);
+  await expect.poll(() => icons.evaluateAll(images => images.every(node => {
+    const image = node as HTMLImageElement;
+    return image.complete && image.naturalWidth === 160 && image.src.includes('/cobalt-dashboard-tools/');
+  }))).toBe(true);
+  const geometry = await dialog.locator('[data-cobalt-tool-card]').evaluateAll(items => {
+    const boxes = items.map(item => item.getBoundingClientRect());
+    const frame = items[0].closest('dialog')!.getBoundingClientRect();
+    return { columns: new Set(boxes.map(box => Math.round(box.x))).size,
+      rows: new Set(boxes.map(box => Math.round(box.y))).size,
+      finalBottom: boxes[19].bottom, frameBottom: frame.bottom };
+  });
+  expect(geometry.columns).toBe(4);
+  expect(geometry.rows).toBe(5);
+  expect(geometry.finalBottom).toBeLessThanOrEqual(geometry.frameBottom);
+  await page.screenshot({ path: info.outputPath('reports-approved-desktop.png') });
+});
+
 test('all 60 launcher tools are reachable through their category dialogs', async ({ page, dashboard }) => {
   // Sixty real click/route/close cycles need a longer budget on cold CI workers.
   test.setTimeout(180_000);
