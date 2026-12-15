@@ -2931,7 +2931,7 @@ const headers = { 'Content-Type': 'application/json' };
                             </div>
                         )}
                         {!table._seatsUnavailable && isFullscreen && !lockedTable && seatArr.some(s => !s.taken) && (
-                            <SatinButton variant="primary" size="lg" onClick={() => openSeatScanner(tNum, seatArr.find(s => !s.taken).number)}>
+                            <SatinButton className="tt-center-camera" variant="secondary" size="sm" onClick={() => openSeatScanner(tNum, seatArr.find(s => !s.taken).number)}>
                                 Open Camera
                             </SatinButton>
                         )}
@@ -3338,6 +3338,10 @@ const headers = { 'Content-Type': 'application/json' };
                     roomStyle={background.current && background.current !== 'black-diamond' ? tabletRoomStyle(background.current) : undefined}
                     theme={background.theme}
                     venueName={venueName}
+                    headerGameName={(() => {
+                        const type = fullscreenTable._tournamentData?.game_type || fullscreenTable.tournament?.game_type || getTableGame(fullscreenTable)?.game_type || fullscreenTable.game_type;
+                        return typeof type === 'string' && type.trim() ? getFullGameName(type) : '';
+                    })()}
                     fullscreenTable={fullscreenTable}
                     lockedTable={lockedTable}
                     isTournamentTable={isTournamentTable}
