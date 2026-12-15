@@ -18,6 +18,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { normalizePhoneDigits, buildTwimlResponse } from '../../../src/lib/commander/smsReplyParser';
 import { parseFreerollSmsReply } from '../../../src/lib/commander/freerollPhase5Engine';
 import { normalizeFreerollSettings } from '../../../src/lib/commander/freerollTemplates';
@@ -25,6 +26,7 @@ import {
   createSignedRsvpToken,
   buildRsvpDeepLink,
   deliverFreerollNotifications,
+  formatSmsPhoneE164,
 } from '../../../src/lib/commander/freerollDelivery';
 import { getExcludedPlayerIdsForVenue } from '../../../src/lib/commander/selfExclusionGuard';
 
@@ -82,6 +84,35 @@ function sendReply(res, useTwiml, statusCode, replyText, jsonData = {}) {
   });
 }
 
+async function persistSmsOptStatus(supabase, e164, isActive) {
+  if (!supabase || typeof supabase.from !== 'function' || !e164) return;
+  const emailKey = `sms:${e164}`;
+  const nowIso = new Date().toISOString();
+  const payload = { email: emailKey, is_active: Boolean(isActive), updated_at: nowIso };
+  const table = supabase.from('newsletter_subscribers');
+  if (!table) return;
+  if (typeof table.upsert === 'function') {
+    const { error } = await table.upsert(payload, { onConflict: 'email' });
+    if (!error) return;
+  }
+  if (typeof table.select === 'function') {
+    const { data: existing } = await table.select('id').eq('email', emailKey).limit(1);
+    if (Array.isArray(existing) && existing.length > 0) {
+      const updRef = supabase.from('newsletter_subscribers');
+      if (updRef && typeof updRef.update === 'function') {
+        await updRef
+          .update({ is_active: Boolean(isActive), updated_at: nowIso })
+          .eq('email', emailKey);
+        return;
+      }
+    }
+  }
+  const insRef = supabase.from('newsletter_subscribers');
+  if (insRef && typeof insRef.insert === 'function') {
+    await insRef.insert(payload);
+  }
+}
+
 // Auth: PUBLIC (Twilio HMAC-SHA1 signature or authenticated staff bearer)
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -104,6 +135,7 @@ export default async function handler(req, res) {
     const twilioSignature = req.headers?.['x-twilio-signature'];
     const hasBearerOrStaff = Boolean(req.headers?.authorization || req.headers?.['x-staff-session']);
 
+    let staffGuard = null;
     if (twilioSignature || !hasBearerOrStaff) {
       if (!twilioAuthToken) {
         console.error('[freerolls/sms-reply] TWILIO_AUTH_TOKEN not configured - rejecting webhook');
@@ -152,6 +184,8 @@ export default async function handler(req, res) {
     } else {
       const guard = await guardStaff(req, res);
       if (!guard) return;
+      if (denyUnlessRole(res, guard, SUPERVISOR_ROLES, 'Processing Freeroll SMS Replies')) return;
+      staffGuard = guard;
     }
 
     const fromRaw = String(params.From || params.from || params.phone || '').trim();
@@ -171,12 +205,34 @@ export default async function handler(req, res) {
     const parsed = parseFreerollSmsReply(bodyRaw);
 
     if (parsed.command === 'stop') {
+      const e164 = formatSmsPhoneE164(fromRaw) || (digits.length === 10 ? `+1${digits}` : `+${digits}`);
+      try {
+        await persistSmsOptStatus(getSupabase(), e164, false);
+      } catch (optErr) {
+        console.warn('[freerolls/sms-reply] STOP opt-out persist warning:', optErr?.message || optErr);
+      }
       return sendReply(
         res,
         useTwiml,
         200,
         'You Have Been Opted Out Of Free Roll SMS Alerts. Your Current Seat Was Not Changed. Reply START To Re-Subscribe.',
         { command: 'stop', opted_out: true }
+      );
+    }
+
+    if (parsed.command === 'start') {
+      const e164 = formatSmsPhoneE164(fromRaw) || (digits.length === 10 ? `+1${digits}` : `+${digits}`);
+      try {
+        await persistSmsOptStatus(getSupabase(), e164, true);
+      } catch (optErr) {
+        console.warn('[freerolls/sms-reply] START re-subscribe persist warning:', optErr?.message || optErr);
+      }
+      return sendReply(
+        res,
+        useTwiml,
+        200,
+        'You Have Been Re-Subscribed To Free Roll SMS Alerts. Reply YES To Confirm, NO To Decline, Or STOP To Opt Out.',
+        { command: 'start', opted_out: false, resubscribed: true }
       );
     }
 
@@ -193,11 +249,14 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
 
     // 1. Match sender phone to commander_members (last 4 digits match formatted or raw numbers, then exact 10-digit filter)
-    const { data: memberCandidates, error: memErr } = await supabase
+    let memberQuery = supabase
       .from('commander_members')
       .select('id, venue_id, user_id, first_name, last_name, phone')
-      .ilike('phone', `%${digits.slice(-4)}%`)
-      .limit(200);
+      .ilike('phone', `%${digits.slice(-4)}%`);
+    if (staffGuard?.venue_id) {
+      memberQuery = memberQuery.eq('venue_id', staffGuard.venue_id);
+    }
+    const { data: memberCandidates, error: memErr } = await memberQuery.limit(200);
 
     if (memErr) {
       console.error('[freerolls/sms-reply] Member lookup error:', memErr.message || memErr);
@@ -251,11 +310,15 @@ export default async function handler(req, res) {
     }
 
     const freerollIds = Array.from(new Set(activeQuals.map((q) => String(q.freeroll_id))));
-    const { data: freerollRows, error: frErr } = await supabase
+    let frQuery = supabase
       .from('commander_freerolls')
       .select('id, venue_id, name, status, scheduled_date, settings')
       .in('id', freerollIds)
-      .in('status', ['upcoming', 'qualifying', 'closed'])
+      .in('status', ['upcoming', 'qualifying', 'closed']);
+    if (staffGuard?.venue_id) {
+      frQuery = frQuery.eq('venue_id', staffGuard.venue_id);
+    }
+    const { data: freerollRows, error: frErr } = await frQuery
       .order('scheduled_date', { ascending: true, nullsFirst: false })
       .limit(50);
 
@@ -356,7 +419,7 @@ export default async function handler(req, res) {
       if (excludedSet && !qual.is_alternate) {
         const { data: altRows, error: altErr } = await supabase
           .from('commander_freeroll_qualifications')
-          .select('id, freeroll_id, player_id, player_name, seat_priority, points_earned, hours_logged')
+          .select('id, freeroll_id, player_id, player_name, rsvp_status, seat_priority, points_earned, hours_logged')
           .eq('freeroll_id', freeroll.id)
           .eq('is_alternate', true)
           .order('seat_priority', { ascending: true, nullsFirst: false })
@@ -368,7 +431,11 @@ export default async function handler(req, res) {
           console.error('[freerolls/sms-reply] Alternate lookup error:', altErr.message || altErr);
         } else {
           const topAlt = (altRows || []).find(
-            (a) => a && a.id !== qual.id && !(a.player_id && excludedSet.has(String(a.player_id)))
+            (a) =>
+              a &&
+              a.id !== qual.id &&
+              !['declined', 'no_show'].includes(String(a.rsvp_status || '').toLowerCase()) &&
+              !(a.player_id && excludedSet.has(String(a.player_id)))
           );
           if (topAlt) {
             const { error: promErr } = await supabase
@@ -380,7 +447,8 @@ export default async function handler(req, res) {
                 updated_at: nowIso,
               })
               .eq('id', topAlt.id)
-              .eq('freeroll_id', freeroll.id);
+              .eq('freeroll_id', freeroll.id)
+              .eq('is_alternate', true);
 
             if (promErr) {
               console.error('[freerolls/sms-reply] Alternate promotion error:', promErr.message || promErr);

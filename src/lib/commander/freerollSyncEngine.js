@@ -1317,14 +1317,20 @@ export async function runFreerollQualificationSync(
       Boolean(existing) &&
       Number(existing.points_redeemed) > 0 &&
       !existing.points_refunded;
-    const effectiveQualified = Boolean(evalResult.isQualified || hasActiveRedemption);
+    let effectiveQualified = Boolean(evalResult.isQualified || hasActiveRedemption);
 
     let isAlternate = false;
     if (effectiveQualified) {
       if (qualifiedSlots >= maxSeats) {
-        isAlternate = Boolean(settings.registration_rules?.alternates_allowed);
+        if (settings.registration_rules?.alternates_allowed) {
+          isAlternate = true;
+        } else if (!preserveManual && !hasActiveRedemption) {
+          effectiveQualified = false;
+        }
       }
-      qualifiedSlots += 1;
+      if (effectiveQualified) {
+        qualifiedSlots += 1;
+      }
     }
 
     const phase5Bonuses = computeReferralAndIronmanBonuses({
