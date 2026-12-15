@@ -188,7 +188,7 @@ export default function VenueScannerHealthDashboard({ venueId }) {
       {bleBattery?.isLow && !bleBattery?.disconnected && (
         <div role="alert" className="rounded-xl border border-[#EF4444]/60 bg-[#EF4444]/15 px-3 py-2 text-xs font-bold text-[#F2F7FF] flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0 text-[#EF4444]" />
-          <span>Low Scanner Battery: {bleBattery.deviceName} Is At {bleBattery.batteryPct}% — Dock S740 On Charger Soon.</span>
+          <span>Low Scanner Battery: {bleBattery.deviceName} Is At {bleBattery.batteryPct}% - Dock S740 On Charger Soon.</span>
         </div>
       )}
 

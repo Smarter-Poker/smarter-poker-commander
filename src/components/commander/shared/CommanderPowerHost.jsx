@@ -1053,7 +1053,7 @@ export default function CommanderPowerHost() {
               hardStop: true,
               member: snap.member,
               title: snap.member.self_excluded ? 'Self-Excluded (Offline Cache)' : 'Member Banned (Offline Cache)',
-              subtitle: 'Check-In Refused Offline — Do Not Seat Or Admit',
+              subtitle: 'Check-In Refused Offline - Do Not Seat Or Admit',
               alerts: [{ code: blockCode, severity: 'danger', label: snap.member.self_excluded ? 'Self-Excluded' : 'Banned' }],
             });
             return;
@@ -1340,12 +1340,13 @@ export default function CommanderPowerHost() {
           });
           return;
         }
-        const entry = json.data?.entry || {};
-        const tNum = json.data?.table_number;
+        const payload = (json && typeof json.data === 'object' && json.data) ? json.data : {};
+        const entry = payload.entry || {};
+        const tNum = payload.table_number;
         playScanTone('success');
         setScanHud({
           tone: 'success',
-          title: entry.player_name ? `${entry.player_name} — Seat Ready` : 'Seat Ready Express Pass Verified',
+          title: entry.player_name ? `${entry.player_name} - Seat Ready` : 'Seat Ready Express Pass Verified',
           subtitle: `${entry.game_type || 'Cash'} ${entry.stakes || ''}${tNum ? ` · Table ${tNum}` : ''} (${entry.status || 'called'})`.trim(),
           alerts: [{ code: 'SEAT_READY_VERIFIED', severity: 'info', label: tNum ? `Table ${tNum}` : 'Express Pass Verified' }],
           actionLabel: 'Open Waitlist Desk',
@@ -1358,7 +1359,7 @@ export default function CommanderPowerHost() {
         setScanHud({
           tone: 'error',
           title: 'Seat Ready Verification Error',
-          subtitle: 'Could Not Verify Express Pass — Check Connection',
+          subtitle: 'Could Not Verify Express Pass - Check Connection',
           alerts: [],
         });
       }
@@ -1475,7 +1476,7 @@ export default function CommanderPowerHost() {
           setScanHud({
             tone: 'success',
             title: `Table ${tNum} · Seat ${sNum}`,
-            subtitle: 'Seat Plaque QR Scanned — Jump Directly To Floor Map Or Table Tablet',
+            subtitle: 'Seat Plaque QR Scanned - Jump Directly To Floor Map Or Table Tablet',
             alerts: [{ code: 'SEAT_PLAQUE', severity: 'info', label: `T${tNum} S${sNum}` }],
             actionLabel: `Open Table ${tNum}`,
             actionHref: `/commander/floor?table=${tNum}`,

@@ -121,10 +121,11 @@ export default function QuickCompSpendModal({ open, onClose, venueId, defaultTab
         message: `Table-Side F&B Comp Spend $${parsedAmt.toFixed(2)} (${tableTag})`,
         memberId: member.id,
       });
-      if (json?.data && Number.isFinite(Number(json.data.new_balance))) {
-        setMember((prev) => (prev ? { ...prev, comp_balance: Number(json.data.new_balance) } : prev));
+      const payload = (json && typeof json.data === 'object' && json.data) ? json.data : null;
+      if (payload && Number.isFinite(Number(payload.new_balance))) {
+        setMember((prev) => (prev ? { ...prev, comp_balance: Number(payload.new_balance) } : prev));
       }
-      setReceipt(json.data || { amount: parsedAmt, itemLabel, tableTag });
+      setReceipt(payload || { amount: parsedAmt, itemLabel, tableTag });
       if (typeof onRedeemed === 'function') onRedeemed(json.data);
     } catch {
       playScanTone('error');

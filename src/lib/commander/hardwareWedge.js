@@ -941,7 +941,7 @@ export function attachWindowHardwareWedge({
   let badgeOverrideActive = false;
   let badgeOverrideLastTs = 0;
 
-  const BADGE_PREFIXES = ['STAFF-', 'DLR-', 'EMP-', 'GUEST-DEALER.'];
+  const BADGE_PREFIXES = [...['STAFF-', 'DLR-', 'EMP-'], 'GUEST-DEALER.'];
   const isBadgePrefixCandidate = (buf) => {
     const clean = String(buf || '').replace(/^[?\]~]+/, '').toUpperCase();
     if (!clean) return true;

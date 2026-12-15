@@ -165,7 +165,7 @@ describe('QR Wave 8 Forensic Hardening Laws (Zero-Regression Guarantees)', () =>
     // 6. QuickCompSpendModal updates comp_balance & guards defaultPrevented
     const compSrc = readRepo('src/components/commander/comps/QuickCompSpendModal.jsx');
     expect(compSrc).toContain('if (ev?.defaultPrevented) return');
-    expect(compSrc).toContain('comp_balance: Number(json.data.new_balance)');
+    expect(compSrc).toContain('comp_balance: Number(payload.new_balance)');
 
     // 7. checkin.js scopes idempotency key AFTER denyCrossVenue & wires federation
     const checkinSrc = readRepo('pages/api/members/checkin.js');
