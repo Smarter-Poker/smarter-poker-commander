@@ -1,3 +1,4 @@
+import { clockMysteryInventory } from '../../../../src/lib/commander/clockMysteryInventory';
 import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBrand';
 /**
  * Floor View API
@@ -813,6 +814,9 @@ export default async function handler(req, res) {
             resume_time: tournament.resume_time || null,
       };
 
+      if (isDeviceCaller && want('clock') && tournament.tournament_type === 'mystery_bounty') {
+        data.mystery_inventory = clockMysteryInventory(tournamentSettings);
+      }
       if (want('clock')) data.clock = {
             current_level: currentLevel,
             // Break rows share the array with playing levels, so the index is not

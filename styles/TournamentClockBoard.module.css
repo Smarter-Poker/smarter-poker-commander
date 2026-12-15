@@ -118,6 +118,13 @@
    A custom layout sets --clock-list-rows when a list shares its rail with more tiles. */
 .payoutRow { display: flex; align-items: center; justify-content: space-between; padding: .07em .25em; border-bottom: 1px solid #9cacbf9c; font-size: min(1.79em, calc((100cqh / var(--clock-list-rows, 10) - 1.2px) / 1.26)); line-height: 1.12; font-variant-numeric: tabular-nums; }
 .payoutRow > span { color: var(--clock-text); font-weight: 750; }
+/* Use the same payout track for the mystery section unless its own tile is placed. */
+.mysteryDivider { padding: .3em .1em; margin: .25em 0; text-align: center; text-transform: uppercase; letter-spacing: .04em;
+  font-size: min(1.42em, 7cqw); font-weight: 850; line-height: 1.14; background: var(--clock-band-face); border-block: 1px solid currentColor; }
+.mysteryList { container-type: size; }
+.mysteryList.payouts h2 { flex: none; font-size: min(7.5cqw, 18cqh); overflow-wrap: anywhere; }
+.mysteryList .payoutViewport { font-size: 4cqw; }
+.payoutRow[data-clock-mystery-prize] { gap: .3em; white-space: nowrap; font-size: min(1.79em, 9.25cqw, calc((100cqh / var(--clock-list-rows, 10) - 1.2px) / 1.26)); }
 .payoutScroll { transform: translate3d(0,0,0); will-change: transform; backface-visibility: hidden; }
 .bottom { display: flex; gap: .6%; height: auto; min-height: 5.15cqw; flex: none; padding: 0 .95%; }
 .leaders { flex: 1; min-width: 0; display: flex; align-items: stretch; }
@@ -188,6 +195,7 @@
 .main[data-clock-large-text] .compact > span { font-size: 2.05cqw; }
 .main[data-clock-large-text] .compact > strong { font-size: 3.3cqw; }
 .main[data-clock-large-text] :is(.payouts h2, .note h2) { font-size: 2.2cqw; }
+.main[data-clock-large-text] .mysteryList h2 { font-size: min(8.1cqw, 20cqh); }
 .main[data-clock-large-text] .note h2 { font-size: min(9cqw, 32cqh); }
 .main[data-clock-large-text] .registration, .main[data-clock-large-text] .status { font-size: 2.1cqw; }
 .main[data-clock-large-text] .ante { font-size: min(2.6em, 15cqh); }

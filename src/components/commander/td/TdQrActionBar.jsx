@@ -228,6 +228,12 @@ export default function TdQrActionBar({
         url = `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/entries/${encodeURIComponent(entryId)}/addon`;
         body = { idempotency_key: makeIdemKey('td_addon', entryId) };
       } else if (kind === 'eliminate' && entryId) {
+        // A scan identifies the busted entry only. Confirm the same-table
+        // winner against the full roster before submitting a mystery bust.
+        if (tournament?.tournament_type === 'mystery_bounty') {
+          await router.push(`/commander/td/${encodeURIComponent(tournamentId)}/players?knockout=${encodeURIComponent(entryId)}`);
+          return;
+        }
         url = `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/eliminate`;
         body = { entry_id: entryId };
       }

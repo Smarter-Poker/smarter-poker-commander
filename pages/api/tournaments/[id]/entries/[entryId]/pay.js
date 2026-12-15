@@ -98,6 +98,11 @@ export const PAYOUT_STATUS_PAID = 'paid';
 export const PAYOUT_STATUS_UNPAID = 'unpaid';
 export const PAYOUT_STATUS_VOIDED = 'voided';
 
+const PENDING_CHEST = {
+  code: 'MYSTERY_DRAW_PENDING',
+  message: 'Choose All Pending Mystery Bounty Chests For This Player Before Paying.'
+};
+
 // commander_cash_transactions.payment_method CHECK. This list used to live
 // here; it now comes from the shared vocabulary so it cannot drift from the
 // copies register.js and payoutPayments.js carried (both of which had).
@@ -160,12 +165,12 @@ export default async function handler(req, res) {
       });
     }
 
-    const loaded = await loadContext(tournamentId, entryId, staff);
+    const action = String(req.body?.action || 'pay').toLowerCase();
+    const loaded = await loadContext(tournamentId, entryId, staff, action);
     if (loaded.error) {
       return res.status(loaded.status).json({ success: false, error: loaded.error });
     }
 
-    const action = String(req.body?.action || 'pay').toLowerCase();
     if (action === 'receipt') return readPaidReceipt(res, loaded);
     if (action === 'void') {
       return voidPayment(req, res, loaded, staff);
@@ -194,10 +199,10 @@ export default async function handler(req, res) {
  * Load the tournament and the entry, venue-scoped.
  * Returns { tournament, entry } or { status, error }.
  */
-async function loadContext(tournamentId, entryId, staff) {
+async function loadContext(tournamentId, entryId, staff, action) {
   const { data: tournament, error: tErr } = await getSupabase()
     .from('commander_tournaments')
-    .select('id, venue_id, name, status, parent_tournament_id, settings')
+    .select('id, venue_id, name, status, tournament_type, parent_tournament_id, settings')
     .eq('id', tournamentId)
     .maybeSingle();
 
@@ -216,6 +221,24 @@ async function loadContext(tournamentId, entryId, staff) {
   // handler already knows how to send { status, error }.
   if (!isSameVenue(staff, tournament)) {
     return { status: 403, error: { code: 'WRONG_VENUE', message: 'Tournament Belongs To A Different Venue' } };
+  }
+
+  // Check before reading the prize and bounty balances. A pick commits its
+  // credit with its selection, so the following entry read sees that credit.
+  // Checking only the final paid flag is too late: force can already have
+  // voided the previous payment and the cash row is inserted before the flag.
+  if (action === 'pay' && tournament.tournament_type === 'mystery_bounty') {
+    const { data: pending, error: drawError } = await getSupabase()
+      .from('commander_mystery_chest_draws')
+      .select('id')
+      .eq('tournament_id', tournamentId)
+      .eq('winner_id', entryId)
+      .is('selected', null)
+      .limit(1);
+    if (drawError || !Array.isArray(pending)) {
+      return { status: 503, error: { code: 'MYSTERY_DRAW_UNAVAILABLE', message: 'Could Not Verify Mystery Bounties. Check The Draw And Try Again.' } };
+    }
+    if (pending.length) return { status: 409, error: PENDING_CHEST };
   }
 
   // bounty_winnings arrived in a later migration; fall back so a deploy that
@@ -520,6 +543,9 @@ async function payEntry(req, res, { tournament, entry }, staff) {
   let replayed = false;
 
   if (insertErr) {
+    if (insertErr.message === 'MYSTERY_DRAW_PENDING') {
+      return res.status(409).json({ success: false, error: PENDING_CHEST });
+    }
     // Two devices tapped Pay at the same instant. The unique index on
     // idempotency_key means exactly one insert wins; the loser reports the
     // WINNER's row and success, because the money moved exactly once, which is
