@@ -141,6 +141,7 @@ export const SATIN_DIALOG_IDS = {
   'tablet-batch-verify': 'src/components/commander/tablets/TabletBatchVerifyModal.jsx',
   'tablet-audit-drawer': 'src/components/commander/tablets/TabletAuditDrawer.jsx',
   'tablet-decision': 'src/components/commander/tablets/DealerTools.jsx',
+  'tablet-player-actions': 'src/components/commander/tablets/TableTabletModals.jsx',
   'tablet-clock': 'src/components/commander/tablets/DealerTools.jsx',
   'clock-rehearsal': 'src/components/commander/displays/ClockRehearsal.jsx',
   'dealer-chip-count': 'src/components/commander/tablets/DealerChipCountModal.jsx',

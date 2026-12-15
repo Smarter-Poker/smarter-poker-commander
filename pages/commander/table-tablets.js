@@ -13,6 +13,7 @@ import tableHeading from '../../src/components/commander/tables/TableSessionHead
 import FloorTableNumber from '../../src/components/commander/tables/FloorTableNumber';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
+import Head from 'next/head';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import { Loader2, Battery, BatteryCharging, BatteryLow, Wifi, WifiOff, Camera, CameraOff, Printer, Tablet, ScanLine } from 'lucide-react';
@@ -667,10 +668,36 @@ export default function TableTabletsPage() {
         }
     }, [fullscreenTable, lockedTournamentId]);
 
+    const isTableScreenActive = Boolean(lockedTable || fullscreenTable);
+    // The table is a dark surface even when the staff dashboard follows the
+    // light theme. Keep the iPad status area in sync through focus and theme
+    // changes, without changing the staff member's saved theme.
+    useEffect(() => {
+        if (!isTableScreenActive) return;
+        const root = document.documentElement;
+        const tint = document.querySelector('meta[name="theme-color"]');
+        root.setAttribute('data-tablet-fullscreen', '');
+        let restoreTint = tint?.content;
+        const dark = '#040D18';
+        const keepTableTint = () => {
+            if (!tint || tint.content === dark) return;
+            restoreTint = tint.content;
+            tint.content = dark;
+        };
+        keepTableTint();
+        const observer = new MutationObserver(keepTableTint);
+        if (tint) observer.observe(tint, { attributes: true, attributeFilter: ['content'] });
+        return () => {
+            observer.disconnect();
+            root.removeAttribute('data-tablet-fullscreen');
+            if (tint) tint.content = root.dataset.sdTheme === 'dark' ? dark : restoreTint;
+        };
+    }, [isTableScreenActive]);
+
     // ── Body scroll lock when fullscreen is active ──
     // Prevents iOS rubber-band overscroll from revealing the page underneath
     useEffect(() => {
-        if (!fullscreenTable && !lockedTable) return;
+        if (!isTableScreenActive) return;
         const orig = document.body.style.overflow;
         document.body.style.overflow = 'hidden';
         // Also prevent touch-move on body to stop pull-to-refresh / overscroll on tablets
@@ -689,7 +716,7 @@ export default function TableTabletsPage() {
             document.documentElement.style.overscrollBehavior = '';
             document.body.style.overscrollBehavior = '';
         };
-    }, [fullscreenTable, lockedTable]);
+    }, [isTableScreenActive]);
 
     // ── Cleanup camera streams on unmount - prevents tablet camera resource leaks ──
     const dealerCloseTimerRef = useRef(null);
@@ -3886,14 +3913,11 @@ const headers = { 'Content-Type': 'application/json' };
         );
     };
 
-    const isTableScreenActive = Boolean(lockedTable || fullscreenTable);
-
     const sharedOverlays = (
         <>
             <InlineStyle css={`
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
         button:hover { border-color: rgba(16, 84, 174,0.4) !important; }
-        @keyframes fullscreenIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
         @keyframes pulse { from { transform: scale(1); opacity: 1; } to { transform: scale(1.08); opacity: 0.85; } }
       `} />
 
@@ -4137,6 +4161,9 @@ const headers = { 'Content-Type': 'application/json' };
                 }}
             >
                 <SEOHead title="Commander - Table Tablets" description="Dealer tablet view for all tables." noindex={true} />
+                <Head>
+                    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+                </Head>
                 {lockedTable && !fullscreenTable && (
                     <div data-dark-surface="true" style={{ position: 'fixed', inset: 0, zIndex: 9998, display: 'grid', placeItems: 'center', background: '#061321', color: '#F2F7FF' }}>
                         <div>

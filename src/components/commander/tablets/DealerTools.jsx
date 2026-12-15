@@ -66,16 +66,23 @@ export function CallClock({ players, tableNumber }) {
     {open && createPortal(
       <SatinDialog id="tablet-decision" label="Call Clock" onDismiss={decision ? undefined : close}
         className={decision ? 'tt-counting tt-premium-clock' : 'tt-premium-clock'} sheetClassName="tt-decision" onClickCapture={tabletControlFeedback}>
-        <p className="tt-eyebrow">Table {tableNumber} · Call Clock</p>
-        <TabletFeedbackControls />
-        {decision ? <>
-          <h2>{decision.label}</h2>
-          <TabletClockDial seconds={seconds} duration={clock.totalSeconds} paused={clock.phase === 'paused'} label="Call Clock" />
-          <div className="tt-decision-buttons">
-            {seconds > 0 && <SatinButton variant="secondary" size="lg" onClick={clock.phase === 'paused' ? clock.resume : clock.pause}>{clock.phase === 'paused' ? 'Resume' : 'Pause'}</SatinButton>}
-            <SatinButton variant="primary" size="lg" onClick={close}>{seconds ? 'End Clock' : 'Back To Table'}</SatinButton>
-          </div>
-        </> : <>
+        {decision ? (
+          <TabletClockDial seconds={seconds} duration={clock.totalSeconds} paused={clock.phase === 'paused'} label="Call Clock"
+            renderHeader={status => (
+              <div className="tt-call-toolbar" data-dark-surface="true">
+                <p className="tt-eyebrow">Table {tableNumber} · Call Clock</p>
+                <h2 title={decision.label}>{decision.label}</h2>
+                <span className="tt-clock-announcement" role="status" aria-live="polite">{status}</span>
+                <TabletFeedbackControls />
+                <div className="tt-decision-buttons">
+                  {seconds > 0 && <SatinButton variant="secondary" size="lg" onClick={clock.phase === 'paused' ? clock.resume : clock.pause}>{clock.phase === 'paused' ? 'Resume' : 'Pause'}</SatinButton>}
+                  <SatinButton variant="primary" size="lg" onClick={close}>{seconds ? 'End Clock' : 'Back To Table'}</SatinButton>
+                </div>
+              </div>
+            )} />
+        ) : <>
+          <p className="tt-eyebrow">Table {tableNumber} · Call Clock</p>
+          <TabletFeedbackControls />
           <div className="grid min-w-0 gap-1.5">
             <label htmlFor={`${fieldId}-player`}>Player</label>
             <select id={`${fieldId}-player`} value={target} onChange={e => setTarget(e.target.value)}>
