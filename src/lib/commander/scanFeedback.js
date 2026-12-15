@@ -374,6 +374,25 @@ export function evaluateMemberScanAlerts(member, now = new Date()) {
     }
   }
 
+  // Pre-Transaction Title 31 / MTL Early-Warning Banner
+  const t31 = member.title31_rolling_24h;
+  if (t31 && typeof t31 === 'object') {
+    const maxSide = Number(t31.max_side || 0);
+    if (t31.approaching_ctr || maxSide >= 8500) {
+      alerts.push({
+        code: 'TITLE31_APPROACHING_CTR',
+        severity: 'danger',
+        label: `Title 31 CTR Alert ($${Math.round(maxSide).toLocaleString()} / 24h)`,
+      });
+    } else if (t31.approaching_mtl || maxSide >= 2000) {
+      alerts.push({
+        code: 'TITLE31_APPROACHING_MTL',
+        severity: 'warn',
+        label: `Title 31 MTL Alert ($${Math.round(maxSide).toLocaleString()} / 24h)`,
+      });
+    }
+  }
+
   if (
     member.time_balance_minutes !== null
     && member.time_balance_minutes !== undefined
