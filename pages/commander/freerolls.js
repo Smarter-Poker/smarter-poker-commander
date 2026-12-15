@@ -223,6 +223,7 @@ export default function FreerollsManagement() {
   const submitRef = useRef(false);
 
   const [expandedId, setExpandedId] = useState(null);
+  const [qualifications, setQualifications] = useState({});
 
   // Direct Member QR Scan on Freerolls -> Instant Qualification Check & 1-Scan Check-In
   useEffect(() => {
@@ -258,14 +259,36 @@ export default function FreerollsManagement() {
           return;
         }
         setExpandedId(targetFr.id);
+        let qualRows = Array.isArray(qualifications[targetFr.id]) ? qualifications[targetFr.id] : [];
+        if (qualRows.length === 0) {
+          const qRes = await commanderFetch(`/api/commander/freerolls/${encodeURIComponent(targetFr.id)}/qualifications`);
+          const qJson = await readJson(qRes);
+          if (qRes.ok && qJson?.success) {
+            qualRows = Array.isArray(apiData(qJson).qualifications)
+              ? apiData(qJson).qualifications
+              : Array.isArray(qJson?.data)
+                ? qJson.data
+                : [];
+          }
+        }
+        const normName = fullName.toLowerCase();
+        const targetIds = new Set([member.id, member.user_id].filter(Boolean).map(String));
+        const matchedQual = qualRows.find((q) => (
+          (q?.player_id && targetIds.has(String(q.player_id)))
+          || (q?.member_id && targetIds.has(String(q.member_id)))
+          || (normName && String(q?.player_name || '').trim().toLowerCase() === normName)
+        ));
+        if (!matchedQual?.id) {
+          playScanTone('alert');
+          showToast('error', `${fullName} Is Not Qualified For ${targetFr.name}`);
+          return;
+        }
         const checkRes = await commanderFetch(`/api/commander/freerolls/${encodeURIComponent(targetFr.id)}/qualifications`, {
-          method: 'POST',
+          method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             action: 'kiosk_check_in',
-            member_id: member.id,
-            player_id: member.user_id || member.id,
-            player_name: fullName,
+            qualification_id: matchedQual.id,
           }),
         });
         const checkJson = await readJson(checkRes);
@@ -281,7 +304,7 @@ export default function FreerollsManagement() {
           message: `Freeroll QR Check-In: ${fullName} -> ${targetFr.name}`,
           memberId: member.id,
         });
-        broadcastChange('freerolls');
+        broadcastChange('freeroll-attendance');
         showToast('success', `Checked In ${fullName} For ${targetFr.name}`);
         fetchQualifications(targetFr.id, true);
       } catch {
@@ -291,8 +314,7 @@ export default function FreerollsManagement() {
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-  }, [staff?.venue_id, freerolls, expandedId, showToast]);
-  const [qualifications, setQualifications] = useState({});
+  }, [staff?.venue_id, freerolls, expandedId, qualifications, showToast]);
   const [qualsLoadingId, setQualsLoadingId] = useState(null);
   const [rosterErrors, setRosterErrors] = useState({});
   const [offlineCacheBanner, setOfflineCacheBanner] = useState({});

@@ -1382,7 +1382,8 @@ function PlayerTable() {
               <div className="flex flex-wrap gap-1">
                 <SatinButton variant={conciergeSeat === '' ? 'primary' : 'secondary'}
                   type="button"
-                  onClick={() => setConciergeSeat('')}
+                  disabled={Boolean(lockedPlaqueSeat)}
+                  onClick={() => { if (!lockedPlaqueSeat) setConciergeSeat(''); }}
                   className={`px-2 py-1 rounded-md text-[11px] font-bold border ${
                     conciergeSeat === ''
                       ? 'border-[#1054AE] text-white'
@@ -1395,7 +1396,8 @@ function PlayerTable() {
                   <SatinButton variant={conciergeSeat === s ? 'primary' : 'secondary'}
                     key={s}
                     type="button"
-                    onClick={() => setConciergeSeat(conciergeSeat === s ? '' : s)}
+                    disabled={Boolean(lockedPlaqueSeat) && String(lockedPlaqueSeat) !== s}
+                    onClick={() => { if (!lockedPlaqueSeat) setConciergeSeat(conciergeSeat === s ? '' : s); }}
                     className={`px-2 py-1 rounded-md text-[11px] font-bold border ${
                       conciergeSeat === s
                         ? 'border-[#1054AE] text-white'
@@ -1728,7 +1730,8 @@ function PlayerTable() {
                   <SatinButton variant={serviceSeat === s ? 'primary' : 'secondary'}
                     key={s}
                     type="button"
-                    onClick={() => setServiceSeat(serviceSeat === s ? '' : s)}
+                    disabled={Boolean(lockedPlaqueSeat) && String(lockedPlaqueSeat) !== s}
+                    onClick={() => { if (!lockedPlaqueSeat) setServiceSeat(serviceSeat === s ? '' : s); }}
                     className={`py-2 rounded-lg text-sm font-bold border ${serviceSeat === s
                       ? 'border-[#1054AE] text-white'
                       : 'border-[#445E77] text-[#BDD0E2]'

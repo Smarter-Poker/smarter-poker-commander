@@ -20,7 +20,7 @@
  */
 import { buildTournamentPaidReceipt } from '../../../lib/commander/tournamentPayoutReceipts';
 import useClubBranding from '../../../lib/commander/useClubBranding';
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { DollarSign, CheckCircle2, Loader2 } from 'lucide-react';
 import PayoutPaySheet from './PayoutPaySheet';
 import {
@@ -79,10 +79,13 @@ export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToas
     [rows]
   );
 
-  // Auto-open PayoutPaySheet when parent scans a finisher's member card QR
+  const lastHandledNonceRef = useRef(null);
+
+  // Auto-open PayoutPaySheet once per scan nonce when parent scans a finalized finisher's member card QR
   useEffect(() => {
-    if (!focusedEntryTrigger?.id) return;
-    const matched = owedRows.find((r) => String(r.entry_id) === String(focusedEntryTrigger.id));
+    if (!focusedEntryTrigger?.id || focusedEntryTrigger.nonce === lastHandledNonceRef.current) return;
+    lastHandledNonceRef.current = focusedEntryTrigger.nonce;
+    const matched = owedRows.find((r) => String(r.entry_id) === String(focusedEntryTrigger.id) && !r.projected);
     if (matched) setPaySheetRow(matched);
   }, [focusedEntryTrigger, owedRows]);
   const summary = useMemo(() => summarisePayouts(owedRows), [owedRows]);

@@ -322,12 +322,23 @@ export default function Cashier() {
     };
   }, [venueId]);
 
+  const selectedPlayerRef = useRef(null);
+  selectedPlayerRef.current = selectedPlayer;
+  const seatOrTournModeRef = useRef(null);
+  seatOrTournModeRef.current = seatOrTournMode;
+
   const emitCustomerDisplay = useCallback((snapshot) => {
     if (typeof window === 'undefined' || !venueId) return;
     const venueKey = String(venueId);
+    const activePass = selectedPlayerRef.current?.digital_pass_url || null;
     const payload = snapshot?.clear
       ? { clear: true, status: 'idle', venueId: venueKey }
-      : { venueName, ...snapshot, venueId: venueKey };
+      : {
+          venueName,
+          ...(activePass && !snapshot?.digitalPassUrl ? { digitalPassUrl: activePass } : {}),
+          ...snapshot,
+          venueId: venueKey,
+        };
     try {
       const storageKey = cashierSnapshotKey(venueKey);
       if (payload.clear) window.localStorage.removeItem(storageKey);
@@ -751,6 +762,11 @@ export default function Cashier() {
       const { extractQrCodeValue } = await loadCashierDeviceActions();
       const code = extractQrCodeValue(qrData);
       if (!code) return;
+      if (/^SAT1\./i.test(code) || /^SAT-[A-Z0-9-]{4,}$/i.test(code)) {
+        setPendingVoucherToken(code);
+        setSeatOrTournMode('register_tournament');
+        return;
+      }
       const scanRes = await commanderFetch('/api/commander/members/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -805,6 +821,7 @@ export default function Cashier() {
     if (!venueId) return undefined;
     const onHardwareScan = (event) => {
       if (event?.defaultPrevented) return;
+      if (seatOrTournModeRef.current) return;
       const parsed = event?.detail;
       if (!parsed) return;
       const rawVoucher = String(parsed.token || parsed.code || parsed.raw || '').trim();
@@ -1248,7 +1265,7 @@ export default function Cashier() {
       const json = wr.data;
       if (wr.ok && json?.success) {
         const saved = apiData(json);
-        const { autoPrintThermalReceipt } = await loadCashierUtils();
+        const { autoPrintThermalReceipt, signCashierReceiptUrl } = await loadCashierUtils();
         setMessage({ type: 'success', text: `Buy-In Recorded, ${formatCurrency(amt)}, ${playerName}` });
         setShowBuyIn(false);
         const printed = await autoPrintThermalReceipt({
@@ -1261,6 +1278,7 @@ export default function Cashier() {
         playSuccessSound();
         busEmit.celebration('confetti');
         showSuccessPopup({ title: 'Buy-In Recorded', amount: formatCurrency(amt), detail: playerName });
+        const receiptVerificationUrl = await signCashierReceiptUrl(commanderFetch, saved?.id || saved?.transaction?.id, venueId);
         emitCustomerDisplay({
           title: 'Buy-In Complete',
           playerName,
@@ -1269,6 +1287,7 @@ export default function Cashier() {
           items: [{ label: 'Chip Buy-In', amount: amt }],
           total: amt,
           status: 'completed',
+          ...(receiptVerificationUrl ? { receiptVerificationUrl } : {}),
         });
         setBuyInAmount('');
         fetchData();
@@ -1313,7 +1332,7 @@ export default function Cashier() {
       const json = await readJson(res);
       if (res.ok && json?.success) {
         const saved = apiData(json);
-        const { getTxDisplayMeta, autoPrintThermalReceipt } = await loadCashierUtils();
+        const { getTxDisplayMeta, autoPrintThermalReceipt, signCashierReceiptUrl } = await loadCashierUtils();
         const meta = getTxDisplayMeta({ type: payload.type });
         setMessage({ type: 'success', text: `${meta.label} Recorded, ${formatCurrency(amt)}, ${payload.player_name}` });
         setCageOpMode(null);
@@ -1326,12 +1345,14 @@ export default function Cashier() {
         }
         playSuccessSound();
         showSuccessPopup({ title: `${meta.label} Recorded`, amount: formatCurrency(amt), detail: payload.player_name });
+        const receiptVerificationUrl = await signCashierReceiptUrl(commanderFetch, saved?.id || saved?.transaction?.id, venueId);
         emitCustomerDisplay({
           title: `${meta.label} Complete`,
           playerName: payload.player_name,
           items: [{ label: meta.label, amount: amt }],
           total: amt,
           status: 'completed',
+          ...(receiptVerificationUrl ? { receiptVerificationUrl } : {}),
         });
         fetchData();
         broadcastChange('members');

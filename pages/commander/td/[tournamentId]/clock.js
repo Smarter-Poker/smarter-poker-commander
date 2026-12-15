@@ -1088,15 +1088,15 @@ export default function TDClock() {
         if (notStartedNow) return;
         e.preventDefault();
         clockAction('adjust_time', { delta_seconds: -60 });
-      } else if (e.key === 'n' || e.key === 'N') {
+      } else if (!e.shiftKey && e.key === 'n') {
         if (notStartedNow) return;
         e.preventDefault();
         clockAction('next_level');
-      } else if (e.key === 'p' || e.key === 'P') {
+      } else if (!e.shiftKey && e.key === 'p') {
         if (notStartedNow) return;
         e.preventDefault();
         clockAction('prev_level');
-      } else if (e.key === 'b' || e.key === 'B') {
+      } else if (!e.shiftKey && e.key === 'b') {
         e.preventDefault();
         if (!notStartedNow) {
           const onManualBreak = !!floor?.alerts?.on_break;

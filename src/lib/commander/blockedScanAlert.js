@@ -202,14 +202,13 @@ export async function evaluateCardSharingAnomaly(
           const loggedStation = String(
             r?.metadata?.station_id
             || (r?.table_number ? `table_${r.table_number}` : '')
-            || r?.detail
             || ''
           ).trim().toLowerCase();
           return loggedStation && loggedStation !== currentStation;
         });
         if (conflict) {
           const otherLabel = conflict?.metadata?.station_id
-            || (conflict?.table_number ? `Table ${conflict.table_number}` : conflict?.detail || 'Another Station');
+            || (conflict?.table_number ? `Table ${conflict.table_number}` : 'Another Station');
           anomalyDetail = `Card Scanned Across Two Stations Within 20s (${otherLabel} And ${doorLabel || currentStation})`;
         }
       }
@@ -226,7 +225,7 @@ export async function evaluateCardSharingAnomaly(
     memberName,
     memberId: member.id,
     tableNumber: parsedReqTable ?? parsedActiveTable ?? null,
-    doorLabel: `${doorLabel || currentStation || 'Scanner'} (${anomalyDetail})`,
+    doorLabel: doorLabel || currentStation || 'Scanner',
   });
 
   return {

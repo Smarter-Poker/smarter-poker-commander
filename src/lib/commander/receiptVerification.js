@@ -472,7 +472,12 @@ export function signBountyEnvelopeToken({
     throw new Error('Valid Tournament ID Required');
   }
   const rawTier = ti ?? tierIndex;
-  const resolvedTier = rawTier !== null && rawTier !== undefined && Number.isInteger(Number(rawTier)) && Number(rawTier) >= 0
+  const resolvedTier = rawTier !== null
+    && rawTier !== undefined
+    && typeof rawTier !== 'boolean'
+    && String(rawTier).trim() !== ''
+    && Number.isInteger(Number(rawTier))
+    && Number(rawTier) >= 0
     ? Number(rawTier)
     : null;
   const payload = {

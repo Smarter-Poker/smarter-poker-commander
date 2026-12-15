@@ -869,11 +869,20 @@ export default function OpenGame() {
           }).catch(() => {});
         }
       }
+      const seatedMemberIds = new Set(scannedLineup.map((lp) => String(lp.id || '')).filter(Boolean));
+      const seatedNames = new Set(scannedLineup.map((lp) => String(lp.name || '').trim().toLowerCase()).filter(Boolean));
+      const remainingWaitlistIds = selectedWaitlistIds.filter((wlId) => {
+        const w = (allWaitlist || []).find((entry) => entry?.id === wlId);
+        if (!w) return true;
+        if (w.member_id && seatedMemberIds.has(String(w.member_id))) return false;
+        if (w.player_name && seatedNames.has(String(w.player_name).trim().toLowerCase())) return false;
+        return true;
+      });
       setScannedLineup([]);
       setScannedDealerBadge('');
-      if (callSelectedPlayers && selectedWaitlistIds.length > 0) {
+      if (callSelectedPlayers && remainingWaitlistIds.length > 0) {
         const callResults = await Promise.all(
-          selectedWaitlistIds.map(wlId =>
+          remainingWaitlistIds.map(wlId =>
             commanderFetch(`/api/commander/waitlist/${wlId}/call`, {
               method: 'POST',
               headers,
@@ -901,7 +910,7 @@ export default function OpenGame() {
       }
 
       finishFloorOperation(venueId, 'open');
-      if (callSelectedPlayers && calledCount < selectedWaitlistIds.length) {
+      if (callSelectedPlayers && calledCount < remainingWaitlistIds.length) {
         setStep(1);
         setSelectedTable(null);
         setToast({ type: 'error', text: `Table Opened. ${calledCount} Of ${selectedWaitlistIds.length} Calls Were Confirmed. Check The Waitlist Before Calling Again.` });

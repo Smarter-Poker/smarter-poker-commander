@@ -23,7 +23,9 @@ export default function BbjTableShareScanner({
   tableNumber = '',
   onApplyRoster,
 }) {
-  const [roster, setRoster] = useState([]); // [{ id, name, role: 'loser'|'winner'|'table_share', seatNumber, verifiedAtTable }]
+  const [roster, setRoster] = useState([]);
+  const rosterRef = useRef([]);
+  rosterRef.current = roster; // [{ id, name, role: 'loser'|'winner'|'table_share', seatNumber, verifiedAtTable }]
   const [seatedPlayers, setSeatedPlayers] = useState([]);
   const [statusNote, setStatusNote] = useState('');
   const mountedRef = useRef(true);
@@ -98,47 +100,47 @@ export default function BbjTableShareScanner({
           detectedTable != null && (!targetTable || String(detectedTable) === targetTable)
         );
 
-        setRoster((prev) => {
-          if (prev.some((x) => String(x.id) === String(member.id))) {
-            playScanTone('duplicate');
-            setStatusNote(`${fullName} Is Already On The BBJ Table-Share Roster`);
-            return prev;
-          }
-          if (prev.length >= 9) {
-            playScanTone('alert');
-            setStatusNote('BBJ Roster Full (9 Players)');
-            return prev;
-          }
-          const hasLoser = prev.some((x) => x.role === 'loser');
-          const hasWinner = prev.some((x) => x.role === 'winner');
-          const role = !hasLoser ? 'loser' : !hasWinner ? 'winner' : 'table_share';
-          const next = [
-            ...prev,
-            {
-              id: member.id,
-              name: fullName,
-              role,
-              tableNumber: detectedTable,
-              seatNumber: detectedSeat,
-              verifiedAtTable,
-            },
-          ];
-          playScanTone(verifiedAtTable ? 'success' : 'alert');
-          setStatusNote(
-            verifiedAtTable
-              ? `Verified ${fullName} At Table ${detectedTable}${detectedSeat ? ` Seat ${detectedSeat}` : ''} (${role.replace('_', ' ')})`
-              : `Added ${fullName} (${role.replace('_', ' ')}) - Seat Not Confirmed On Table ${targetTable || 'List'}`
-          );
-          recordScanTelemetry({
-            venueId: vid,
-            eventType: 'bbj_table_share_qr_scan',
-            message: `BBJ Roster Scan: ${fullName} (${role})`,
-            memberId: member.id,
-            ...(detectedTable != null ? { tableNumber: Number(detectedTable) } : {}),
-          });
-          syncParent(next);
-          return next;
+        const prev = rosterRef.current || [];
+        if (prev.some((x) => String(x.id) === String(member.id))) {
+          playScanTone('duplicate');
+          setStatusNote(`${fullName} Is Already On The BBJ Table-Share Roster`);
+          return;
+        }
+        if (prev.length >= 9) {
+          playScanTone('alert');
+          setStatusNote('BBJ Roster Full (9 Players)');
+          return;
+        }
+        const hasLoser = prev.some((x) => x.role === 'loser');
+        const hasWinner = prev.some((x) => x.role === 'winner');
+        const role = !hasLoser ? 'loser' : !hasWinner ? 'winner' : 'table_share';
+        const next = [
+          ...prev,
+          {
+            id: member.id,
+            name: fullName,
+            role,
+            tableNumber: detectedTable,
+            seatNumber: detectedSeat,
+            verifiedAtTable,
+          },
+        ];
+        rosterRef.current = next;
+        setRoster(next);
+        playScanTone(verifiedAtTable ? 'success' : 'alert');
+        setStatusNote(
+          verifiedAtTable
+            ? `Verified ${fullName} At Table ${detectedTable}${detectedSeat ? ` Seat ${detectedSeat}` : ''} (${role.replace('_', ' ')})`
+            : `Added ${fullName} (${role.replace('_', ' ')}) - Seat Not Confirmed On Table ${targetTable || 'List'}`
+        );
+        recordScanTelemetry({
+          venueId: vid,
+          eventType: 'bbj_table_share_qr_scan',
+          message: `BBJ Roster Scan: ${fullName} (${role})`,
+          memberId: member.id,
+          ...(detectedTable != null ? { tableNumber: Number(detectedTable) } : {}),
         });
+        syncParent(next);
       } catch {
         if (mountedRef.current) {
           playScanTone('error');
@@ -165,7 +167,7 @@ export default function BbjTableShareScanner({
             type="button"
             variant="ghost"
             size="sm"
-            onClick={() => { setRoster([]); setStatusNote(''); }}
+            onClick={() => { rosterRef.current = []; setRoster([]); setStatusNote(''); syncParent([]); }}
             className="text-[11px]"
           >
             Clear Roster

@@ -1323,7 +1323,7 @@ export default function CommanderPowerHost() {
       if (typeof window !== 'undefined') window.__commanderPowerHostActive = false;
       detach();
     };
-  }, [venueId, staff]);
+  }, [venueId]);
 
   useEffect(() => {
     if (!scanHud) return undefined;

@@ -24,6 +24,20 @@ import { SatinButton, SatinChip } from '../shared/Satin';
 
 const FOLLOW_ME_STORAGE_KEY = 'commander_print_station_follow_me_v1';
 const SENSITIVE_JOB_TYPES = new Set(['payout', 'w2g', 'tax', 'jackpot']);
+const SENSITIVE_RECEIPT_KINDS = new Set([
+  'w2g',
+  'payout_w2g_slip',
+  'tax_forms_5754',
+  'express_payout_pass',
+  'payout',
+]);
+
+export function isSensitivePrintJob(job) {
+  if (!job) return false;
+  if (SENSITIVE_JOB_TYPES.has(String(job.job_type || '').toLowerCase())) return true;
+  const receipts = Array.isArray(job?.payload?.receipts) ? job.payload.receipts : [];
+  return receipts.some((r) => SENSITIVE_RECEIPT_KINDS.has(String(r?.receipt_kind || '').toLowerCase()));
+}
 
 export default function PrintStationQrBar({
   venueId,
@@ -61,7 +75,7 @@ export default function PrintStationQrBar({
   };
 
   const heldSensitiveJobs = useMemo(() => (
-    asArray(queued).filter((j) => SENSITIVE_JOB_TYPES.has(String(j?.job_type || '').toLowerCase()))
+    asArray(queued).filter((j) => isSensitivePrintJob(j))
   ), [queued]);
 
   const matchedLastJob = useMemo(() => {
@@ -174,15 +188,16 @@ export default function PrintStationQrBar({
     try {
       const prefs = getMemberCardPrintPrefs();
       const fullName = `${scannedMember.first_name || ''} ${scannedMember.last_name || ''}`.trim() || 'Member';
-      await autoPrintMemberCard({
+      const printRes = await autoPrintMemberCard(scannedMember, {
         venueName,
-        memberName: fullName,
-        memberNumber: scannedMember.member_number || '',
-        membershipTier: scannedMember.membership_tier || 'standard',
-        qrPayload: getMemberCardQrPayload(scannedMember),
         format: prefs.format || '80mm',
         theme: prefs.theme || 'light',
       });
+      if (!printRes?.printed) {
+        playScanTone('error');
+        setErrorMsg(printRes?.error || 'Could Not Reprint Member Card');
+        return;
+      }
       playScanTone('success');
       setStatusMsg(`Reprinted Member Card For ${fullName}`);
       recordScanTelemetry({

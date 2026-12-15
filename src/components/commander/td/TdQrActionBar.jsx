@@ -302,7 +302,7 @@ export default function TdQrActionBar({
         buyinAmount: Number(tournament?.buyin_amount) || 0,
         buyinFee: Number(tournament?.buyin_fee) || 0,
         dealerAddon: Number(tournament?.dealer_addon || tournament?.staff_bonus) || 0,
-        entryNumber: entry?.id ? String(entry.id).slice(-5).toUpperCase() : '',
+        entryNumber: (entry?.entry_id || entry?.id) ? String(entry.entry_id || entry.id).slice(-5).toUpperCase() : '',
         staffName: staffMeta.name || staffMeta.display_name || '',
         timestamp: new Date().toISOString(),
       };
@@ -423,6 +423,7 @@ export default function TdQrActionBar({
             setEntry(null);
             setErrorMsg('');
             setStatusMsg('');
+            setRapidReg(false);
           }}
           aria-label="Close Tournament QR Bar"
           className="w-8 h-8 p-0 flex items-center justify-center shrink-0"

@@ -623,10 +623,12 @@ export default function TDRegisterPlayer() {
         }
         if (trimmed === lastAutoSearchQrRef.current) return undefined;
         const parsed = classifyHardwareScan(trimmed);
-        if ((parsed.kind !== 'member_card' && parsed.kind !== 'satellite_voucher') || !parsed.code) return undefined;
+        const isPreRegToken = /^pc1\./i.test(trimmed);
+        if (!isPreRegToken && ((parsed.kind !== 'member_card' && parsed.kind !== 'satellite_voucher') || !parsed.code)) return undefined;
+        const scanTarget = isPreRegToken ? trimmed : parsed.code;
         const t = setTimeout(() => {
             lastAutoSearchQrRef.current = trimmed;
-            scanMemberByQr(parsed.code).then((outcome) => {
+            scanMemberByQr(scanTarget).then((outcome) => {
                 if (!outcome.matched && !outcome.terminal) {
                     setMessage({ type: 'error', text: 'Member Card Not Found At This Club.' });
                 }
@@ -649,8 +651,10 @@ export default function TDRegisterPlayer() {
                 scanMemberByQr(vTok);
                 return;
             }
-            if (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id') return;
-            const code = parsed.code || parsed.raw;
+            const rawCode = String(parsed.code || parsed.raw || '').trim();
+            const isPreRegToken = /^pc1\./i.test(rawCode);
+            if (!isPreRegToken && parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id') return;
+            const code = rawCode;
             if (!code || /^STAFF-/i.test(code)) return;
             event.preventDefault();
             scanMemberByQr(code).then((outcome) => {

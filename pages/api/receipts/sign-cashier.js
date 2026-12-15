@@ -45,17 +45,18 @@ export default async function handler(req, res) {
 
     const txId = typeof req.body?.transaction_id === 'string' ? req.body.transaction_id.trim() : '';
     const effectiveVenueId = req.body?.venue_id ?? staff.venue_id;
-    if (!txId || !effectiveVenueId) {
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!txId || !UUID_RE.test(txId) || !effectiveVenueId) {
       return res.status(400).json({
         success: false,
-        error: 'Transaction ID And Venue ID Are Required',
+        error: 'Valid Transaction ID And Venue ID Are Required',
       });
     }
     if (denyCrossVenue(res, staff, { venue_id: effectiveVenueId }, 'Cashier Receipt')) return;
 
     const { data: row, error: readErr } = await getSupabase()
       .from('commander_cash_transactions')
-      .select('id, venue_id, amount, type, created_at')
+      .select('id, venue_id, amount, type, voided_at, created_at')
       .eq('id', txId)
       .eq('venue_id', effectiveVenueId)
       .maybeSingle();
@@ -66,6 +67,12 @@ export default async function handler(req, res) {
     }
     if (!row) {
       return res.status(404).json({ success: false, error: 'Transaction Not Found' });
+    }
+    if (row.voided_at || String(row.type || '').trim().toLowerCase() === 'void') {
+      return res.status(409).json({
+        success: false,
+        error: 'Cannot Sign Receipt For Voided Transaction',
+      });
     }
 
     const signed = createSignedReceiptVerification({

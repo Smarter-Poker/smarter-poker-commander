@@ -421,6 +421,11 @@ export default function TDResults() {
                     setToast({ type: 'error', text: `${fullName} Does Not Have A Payable Finish In This Event` });
                     return;
                 }
+                if (matched.projected) {
+                    playScanTone('alert');
+                    setToast({ type: 'error', text: `${fullName}'s Payout Is Still Provisional - Finalize Standings First` });
+                    return;
+                }
                 playScanTone('success');
                 setFocusedEntryTrigger({ id: matched.entry_id, nonce: Date.now() });
                 recordScanTelemetry({

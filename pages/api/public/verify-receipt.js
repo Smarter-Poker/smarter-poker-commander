@@ -164,14 +164,16 @@ async function lookupAuthoritativeRecord(supabase, { k, id, v }) {
   if (k === 'cashier') {
     const { data, error } = await supabase
       .from('commander_cash_transactions')
-      .select('id, venue_id, player_name, type, amount, payment_method, notes, created_at')
+      .select('id, venue_id, player_name, type, amount, payment_method, notes, voided_at, created_at')
       .eq('id', id)
       .eq('venue_id', v)
       .maybeSingle();
     if (error) throw error;
     if (!data) return null;
     const typeLower = String(data.type || 'completed').trim().toLowerCase();
-    const isVoided = VOIDED_STATUSES.has(typeLower) || /\bVOIDED\b/i.test(String(data.notes || ''));
+    const isVoided = Boolean(data.voided_at)
+      || VOIDED_STATUSES.has(typeLower)
+      || /\bVOIDED\b/i.test(String(data.notes || ''));
     const typeLabel = data.type
       ? String(data.type).replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
       : 'Cage Transaction';

@@ -374,6 +374,7 @@ export default async function handler(req, res) {
       target_tournament_name: targetTournament.name || located.ticket.target_tournament_name || 'Main Event',
     };
 
+    let claimedSettings = null;
     if (located.sourceTournament && located.ticketIndex >= 0) {
       const prevSettings = located.sourceTournament.settings && typeof located.sourceTournament.settings === 'object'
         ? located.sourceTournament.settings
@@ -408,13 +409,64 @@ export default async function handler(req, res) {
           },
         });
       }
+      claimedSettings = nextSettings;
+      await updateDedicatedRow(supabase, 'satellite_tickets', located.ticket.id, effectiveVenueId, {
+        status: 'redeemed',
+        redeemed_at: nowIso,
+        target_tournament_id: toUuidOrNull(targetTournament.id),
+      });
+    } else {
+      // Dedicated-only voucher: atomic conditional CAS update on commander_satellite_tickets
+      const { data: dedCasRow, error: dedCasErr } = await supabase
+        .from('commander_satellite_tickets')
+        .update({
+          status: 'redeemed',
+          redeemed_at: nowIso,
+          target_tournament_id: toUuidOrNull(targetTournament.id),
+        })
+        .eq('id', located.ticket.id)
+        .eq('venue_id', effectiveVenueId)
+        .neq('status', 'redeemed')
+        .select('id')
+        .maybeSingle();
+      if (dedCasErr) {
+        console.error('[satellite-voucher] dedicated CAS update failed:', dedCasErr.message || dedCasErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DB_ERROR', message: 'Failed To Redeem Satellite Voucher' },
+        });
+      }
+      if (!dedCasRow) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'VOUCHER_ALREADY_REDEEMED',
+            message: `Satellite Voucher ${located.ticket.voucher_code} Has Already Been Redeemed`,
+          },
+        });
+      }
     }
 
-    await updateDedicatedRow(supabase, 'satellite_tickets', located.ticket.id, effectiveVenueId, {
-      status: 'redeemed',
-      redeemed_at: nowIso,
-      target_tournament_id: toUuidOrNull(targetTournament.id),
-    });
+    const rollbackClaimedVoucher = async () => {
+      try {
+        if (located.sourceTournament && located.ticketIndex >= 0 && claimedSettings) {
+          const { error: rbSettingsErr } = await supabase
+            .from('commander_tournaments')
+            .update({ settings: located.sourceTournament.settings })
+            .eq('id', located.sourceTournament.id)
+            .eq('venue_id', effectiveVenueId);
+          if (rbSettingsErr) console.error('[satellite-voucher] rollback settings failed:', rbSettingsErr.message || rbSettingsErr);
+        }
+        const { error: rbDedErr } = await supabase
+          .from('commander_satellite_tickets')
+          .update({ status: 'issued', redeemed_at: null })
+          .eq('id', located.ticket.id)
+          .eq('venue_id', effectiveVenueId);
+        if (rbDedErr) console.error('[satellite-voucher] rollback dedicated row failed:', rbDedErr.message || rbDedErr);
+      } catch (rbErr) {
+        console.error('[satellite-voucher] compensating rollback failed:', rbErr?.message || rbErr);
+      }
+    };
 
     // Step 2: Stamp existing active entry or insert new registered entry in target tournament
     const { data: existingEntries, error: entriesErr } = await supabase
@@ -426,9 +478,10 @@ export default async function handler(req, res) {
 
     if (entriesErr) {
       console.error('[satellite-voucher] target entries read failed:', entriesErr.message || entriesErr);
+      await rollbackClaimedVoucher();
       return res.status(500).json({
         success: false,
-        error: { code: 'DB_ERROR', message: 'Voucher Claimed, But Target Entries Read Failed' },
+        error: { code: 'DB_ERROR', message: 'Failed To Read Target Tournament Entries; Voucher Restored' },
       });
     }
 
@@ -459,6 +512,7 @@ export default async function handler(req, res) {
         .maybeSingle();
       if (stampErr) {
         console.error('[satellite-voucher] stamp existing entry failed:', stampErr.message || stampErr);
+        await rollbackClaimedVoucher();
         return res.status(500).json({
           success: false,
           error: { code: 'DB_ERROR', message: 'Failed To Attach Voucher To Existing Tournament Entry' },
@@ -489,6 +543,7 @@ export default async function handler(req, res) {
         .maybeSingle();
       if (insErr) {
         console.error('[satellite-voucher] create target entry failed:', insErr.message || insErr);
+        await rollbackClaimedVoucher();
         return res.status(500).json({
           success: false,
           error: { code: 'DB_ERROR', message: 'Failed To Register Player From Satellite Voucher' },
@@ -501,6 +556,21 @@ export default async function handler(req, res) {
       ...redeemedTicket,
       ...(targetEntry?.id ? { target_entry_id: targetEntry.id } : {}),
     };
+
+    // Persist target_entry_id back into settings JSONB when present
+    if (targetEntry?.id && located.sourceTournament && located.ticketIndex >= 0 && claimedSettings) {
+      try {
+        const stampedList = (claimedSettings.satellite_tickets || []).map((item, idx) => (
+          idx === located.ticketIndex ? redeemedTicket : item
+        ));
+        const { error: linkErr } = await supabase
+          .from('commander_tournaments')
+          .update({ settings: { ...claimedSettings, satellite_tickets: stampedList } })
+          .eq('id', located.sourceTournament.id)
+          .eq('venue_id', effectiveVenueId);
+        if (linkErr) console.warn('[satellite-voucher] target_entry_id linkage warning:', linkErr.message || linkErr);
+      } catch { /* best-effort linkage */ }
+    }
 
     try {
       const { error: logErr } = await supabase.from('commander_activity_log').insert({
