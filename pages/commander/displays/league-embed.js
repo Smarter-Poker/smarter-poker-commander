@@ -141,7 +141,7 @@ export default function LeagueEmbedWidget() {
         if (!client || typeof client.channel !== 'function') return;
         channel = client
           .channel(`league:${leagueId}:updated`)
-          .on('broadcast', { event: 'updated' }, () => { if (active) load(); })
+          .on('broadcast', { event: 'league_updated' }, () => { if (active) load(); })
           .on('broadcast', { event: '*' }, () => { if (active) load(); })
           .subscribe();
       })

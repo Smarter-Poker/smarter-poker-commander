@@ -15,7 +15,8 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { parseLeagueConfig } from '../../../src/lib/commander/leagueConfig';
 import { readHallOfFame } from '../../../src/lib/commander/leagueBoard';
-import { buildAllTimeVenueLeaderboard, computeBoardEtag } from '../../../src/lib/commander/leaguePhase7';
+import { buildAllTimeVenueLeaderboard, computeBoardEtag, etagMatches, normalizeExcludedIdsSet } from '../../../src/lib/commander/leaguePhase7';
+import { getExcludedPlayerIdsForVenue } from '../../../src/lib/commander/selfExclusionGuard';
 import { shortName } from './league-standings';
 
 let _supabase = null;
@@ -60,6 +61,14 @@ export default async function handler(req, res) {
     }
     const leagueIds = [...leagueMap.keys()];
 
+    // Fail-closed RG self-exclusion check: excluded patrons never appear on public career boards
+    let excludedSet;
+    try {
+      excludedSet = normalizeExcludedIdsSet(await getExcludedPlayerIdsForVenue(sb, venueId));
+    } catch {
+      return res.status(503).json({ success: false, error: { code: 'RG_CHECK_UNAVAILABLE', message: 'Career Leaderboard Temporarily Unavailable' } });
+    }
+
     let standingRows = [];
     if (leagueIds.length > 0) {
       for (let i = 0; i < leagueIds.length; i += 25) {
@@ -67,7 +76,7 @@ export default async function handler(req, res) {
         const { rows } = await readAllPages(
           () => sb
             .from('commander_league_standings')
-            .select('id, league_id, player_key, player_name, points, events_played, wins, cashes, final_tables, knockouts')
+            .select('id, league_id, player_key, player_id, member_id, player_name, points, events_played, wins, cashes, final_tables, knockouts')
             .in('league_id', chunk),
           { maxRows: 25000 }
         );
@@ -75,9 +84,21 @@ export default async function handler(req, res) {
       }
     }
 
-    const hallOfFame = await readHallOfFame(sb, [venueId]);
+    const filteredStandingRows = standingRows.filter((r) => {
+      const pid = r.player_id || (String(r.player_key || '').startsWith('p:') ? String(r.player_key).slice(2) : null);
+      const mid = r.member_id || (String(r.player_key || '').startsWith('m:') ? String(r.player_key).slice(2) : null);
+      if (pid && excludedSet.has(String(pid))) return false;
+      if (mid && excludedSet.has(String(mid))) return false;
+      return true;
+    });
+
+    const hallOfFame = (await readHallOfFame(sb, [venueId])).filter((h) => {
+      const ck = String(h?.champion_key || '');
+      const rawId = ck.startsWith('p:') || ck.startsWith('m:') ? ck.slice(2) : ck;
+      return !rawId || !excludedSet.has(rawId);
+    });
     const career = buildAllTimeVenueLeaderboard({
-      standingRows,
+      standingRows: filteredStandingRows,
       hallOfFame,
       limit,
       shortNameFn: shortName,
@@ -110,7 +131,7 @@ export default async function handler(req, res) {
     const etag = computeBoardEtag(payload);
     res.setHeader('Cache-Control', 'public, s-maxage=120, stale-while-revalidate=300');
     res.setHeader('ETag', etag);
-    if (req.headers['if-none-match'] === etag) {
+    if (etagMatches(req.headers['if-none-match'], etag)) {
       return res.status(304).end();
     }
     return res.status(200).json({ success: true, data: payload });

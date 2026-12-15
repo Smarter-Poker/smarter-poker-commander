@@ -10,6 +10,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { parseLeagueConfig } from '../../../src/lib/commander/leagueConfig';
 import { getExcludedPlayerIdsForVenue } from '../../../src/lib/commander/selfExclusionGuard';
+import { normalizeExcludedIdsSet } from '../../../src/lib/commander/leaguePhase7';
 
 let _supabase = null;
 function getSupabase() {
@@ -86,8 +87,8 @@ export default async function handler(req, res) {
     let isExcluded = false;
     try {
       for (const vid of venueIds) {
-        const excludedIds = await getExcludedPlayerIdsForVenue(sb, vid);
-        if (excludedIds instanceof Set && excludedIds.has(String(user.id))) {
+        const excludedSet = normalizeExcludedIdsSet(await getExcludedPlayerIdsForVenue(sb, vid));
+        if (excludedSet.has(String(user.id))) {
           isExcluded = true;
           break;
         }
