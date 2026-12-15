@@ -43,14 +43,17 @@ import {
   Hand,
   Loader2,
   Lock,
+  Maximize2,
   MessageSquare,
   Printer,
   QrCode,
   Radio,
   RefreshCw,
+  ScanLine,
   Send,
   ShieldOff,
   Sparkles,
+  Tablet,
   Timer,
   Trophy,
   Users,
@@ -63,6 +66,14 @@ import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, apiError } from '../../../lib/commander/apiShape';
 import { formatLastSeen } from '../../../lib/commander/floorAttention';
+import { getDeviceCredential } from '../../../lib/commander/tabletCredentialClient';
+import {
+  extractLocalCredentialPairingId,
+  isTabletFullscreenOrStandalone,
+  requestTabletFullscreen,
+  exitTabletFullscreen,
+  resolveTableAssignmentState,
+} from '../../../lib/commander/tabletQuickPair';
 import {
   normalizeShotClockConfig,
   computeTableBreakingOrder,
@@ -826,6 +837,24 @@ export function FullscreenTableChrome({
     bags_unbagged: false,
   });
   const [breakReadyBusy, setBreakReadyBusy] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(() => (
+    typeof document !== 'undefined' ? isTabletFullscreenOrStandalone(document, window) : true
+  ));
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return undefined;
+    const syncFs = () => setIsFullscreen(isTabletFullscreenOrStandalone(document, window));
+    syncFs();
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs);
+    window.addEventListener('resize', syncFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFs);
+      document.removeEventListener('webkitfullscreenchange', syncFs);
+      window.removeEventListener('resize', syncFs);
+    };
+  }, []);
+
   const [momentStripOpen, setMomentStripOpen] = useState(false);
   const [momentSeatNum, setMomentSeatNum] = useState('');
   const [momentBusyKey, setMomentBusyKey] = useState('');
@@ -1158,7 +1187,7 @@ export function FullscreenTableChrome({
   const allBreakReady = Boolean(breakReady.dealer_seated && breakReady.color_up_verified && breakReady.bags_unbagged);
 
   return (
-    <div data-dark-surface="true" onClickCapture={tabletControlFeedback} className="tt-fullscreen tt-premium" data-tablet-theme={tabletTheme(theme)} style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#1a1f22', display: 'flex', flexDirection: 'column', animation: 'fullscreenIn 0.2s ease-out', overscrollBehavior: 'none', touchAction: 'manipulation', overflow: 'hidden', height: '100vh', width: '100vw' }}>
+    <div data-dark-surface="true" onClickCapture={tabletControlFeedback} className="tt-fullscreen tt-premium" data-tablet-theme={tabletTheme(theme)} style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#1a1f22', display: 'flex', flexDirection: 'column', animation: 'fullscreenIn 0.2s ease-out', overscrollBehavior: 'none', touchAction: 'manipulation', overflow: 'hidden', height: '100dvh', width: '100vw' }}>
       <header className="tt-header"><TabletFeedbackControls /><strong>Table {String(n).padStart(2, '0')}</strong>
         <span>{isTournamentTable(fullscreenTable) ? tabletTournamentTitle(fullscreenTable._tournamentData || fullscreenTable.tournament) : fullscreenTable.stakes || 'Cash Game'}<small>{venueName}</small></span>
         <span className="tt-occupancy">{fullscreenSeats.length} / {fullscreenTable.max_seats || 9} Seated</span>
@@ -1245,10 +1274,22 @@ export function FullscreenTableChrome({
       )}
       {!lockedTable && (
         <div style={{ position: 'absolute', top: 8, right: 8, zIndex: 70, display: 'flex', alignItems: 'center', gap: 10 }}>
+          {!isFullscreen && (
+            <SatinButton
+              variant="secondary"
+              size="md"
+              onClick={() => { haptic('light'); requestTabletFullscreen().catch(() => {}); }}
+              aria-label="Enter Full Screen"
+              data-testid="tablet-enter-fullscreen-btn"
+              style={{ minHeight: 44 }}
+            >
+              <Maximize2 size={15} color="#F2F7FF" aria-hidden="true" /> Full Screen
+            </SatinButton>
+          )}
           <SatinButton
-            variant="secondary"
+            variant="primary"
             size="md"
-            onClick={() => { haptic(); lockToTable(n); }}
+            onClick={() => { haptic(); requestTabletFullscreen().catch(() => {}); lockToTable(n); }}
             aria-label="Lock Table Kiosk"
             title="Lock Tablet To This Table (Manager PIN Required To Unlock)"
             style={{ minHeight: 44 }}
@@ -1258,7 +1299,7 @@ export function FullscreenTableChrome({
           <SatinButton
             variant="secondary"
             size="md"
-            onClick={() => { haptic('light'); setFullscreenTable(null); }}
+            onClick={() => { haptic('light'); exitTabletFullscreen().catch(() => {}); setFullscreenTable(null); }}
             aria-label="Close Fullscreen"
             style={{ minHeight: 44, minWidth: 44, borderRadius: '50%', padding: 0 }}
           >
@@ -1268,7 +1309,19 @@ export function FullscreenTableChrome({
       )}
 
       {lockedTable && (
-        <div style={{ position: 'absolute', top: 12, right: 12, zIndex: 10 }}>
+        <div style={{ position: 'absolute', top: 10, right: 12, zIndex: 70, display: 'flex', alignItems: 'center', gap: 8 }}>
+          {!isFullscreen && (
+            <SatinButton
+              variant="secondary"
+              size="md"
+              onClick={() => { haptic('light'); requestTabletFullscreen().catch(() => {}); }}
+              aria-label="Enter Full Screen"
+              data-testid="locked-enter-fullscreen-btn"
+              style={{ minHeight: 44 }}
+            >
+              <Maximize2 size={14} aria-hidden="true" /> Full Screen
+            </SatinButton>
+          )}
           <SatinButton
             variant="ghost"
             size="md"
@@ -1875,6 +1928,9 @@ export default function TabletFleetPanels({
   pingTimestamps,
   pingingTable,
   activeDirectives = [],
+  claimingTable = null,
+  onClaimTable = null,
+  onOpenQrScanner = null,
   onCopyUrl,
   onRefreshStatus,
   onRevokeDevice,
@@ -1974,6 +2030,17 @@ export default function TabletFleetPanels({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {typeof onOpenQrScanner === 'function' && (
+            <SatinButton
+              variant="primary"
+              size="md"
+              onClick={() => onOpenQrScanner()}
+              data-testid="fleet-scan-pairing-qr-btn"
+              style={{ minHeight: 44 }}
+            >
+              <ScanLine size={15} aria-hidden="true" /> Scan Table QR
+            </SatinButton>
+          )}
           <SatinButton
             variant="secondary"
             size="md"
@@ -2267,6 +2334,36 @@ export default function TabletFleetPanels({
 
               {/* Per-Table Actions (All >= 44px Touch Targets) */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {typeof onClaimTable === 'function' && (() => {
+                  const localToken = venueId ? getDeviceCredential(venueId, tNum) : '';
+                  const localPid = extractLocalCredentialPairingId(localToken);
+                  const assignState = resolveTableAssignmentState(tNum, displayStatus, localPid);
+                  const checking = displayStatus === null && !registryError;
+                  const claimingThis = claimingTable === tNum;
+                  return (
+                    <SatinButton
+                      variant={assignState.takenByOther ? 'secondary' : 'primary'}
+                      size="sm"
+                      disabled={checking || assignState.takenByOther || claimingTable !== null}
+                      data-testid={`fleet-claim-table-${tNum}`}
+                      onClick={() => {
+                        requestTabletFullscreen().catch(() => {});
+                        onClaimTable(tNum);
+                      }}
+                      style={{ minHeight: 44, opacity: assignState.takenByOther ? 0.55 : 1 }}
+                    >
+                      <Tablet size={13} aria-hidden="true" />
+                      {claimingThis
+                        ? `Assigning Table ${tNum}...`
+                        : assignState.takenByOther
+                          ? 'Position Taken'
+                          : assignState.ownedByThisDevice
+                            ? `Lock Table ${tNum}`
+                            : `This Device Is Table ${tNum}`}
+                    </SatinButton>
+                  );
+                })()}
+
                 <SatinButton
                   variant={isCopied ? 'primary' : 'secondary'}
                   size="sm"
