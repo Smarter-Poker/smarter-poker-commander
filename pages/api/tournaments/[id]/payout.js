@@ -445,7 +445,9 @@ export function calculateSatellitePayouts(pool, seatValue, seatsAwarded) {
  */
 export function bountyPortionPerEntry(tournament) {
   const type = tournamentType(tournament);
-  if (type !== 'bounty' && type !== 'pko') return 0;
+  // The vault is funded out of the same buy-in. Including it on the ladder
+  // as well would pay that money a second time through regular placements.
+  if (type !== 'bounty' && type !== 'pko' && type !== 'mystery_bounty') return 0;
 
   const settings = tournamentSettings(tournament);
   if (settings.bounty && settings.bounty.on_top === true) return 0;
@@ -493,6 +495,8 @@ export function pkoSplit(bountyValue) {
  */
 export function bountyAwardFor(tournament, bustedBountyValue) {
   const type = tournamentType(tournament);
+  // Only a confirmed chest pick determines the amount for this knockout.
+  if (type === 'mystery_bounty') return null;
   if (type === 'pko') {
     const head = Math.max(0, Number(bustedBountyValue) || 0);
     if (head <= 0) return null;

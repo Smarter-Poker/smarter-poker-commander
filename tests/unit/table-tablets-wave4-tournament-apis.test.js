@@ -53,6 +53,8 @@ const { default: runnerRequest } = await import(
   '../../pages/api/tournaments/[id]/entries/[entryId]/runner-request.js'
 );
 const { default: eliminatePlayer } = await import('../../pages/api/tournaments/[id]/eliminate.js');
+const { default: restorePlayer } = await import('../../pages/api/tournaments/[id]/entries/[entryId]/restore.js');
+const { collectedPrizePool, collectedBountyPool, bountyAwardFor } = await import('../../pages/api/tournaments/[id]/payout.js');
 const { default: playerScanIn } = await import('../../pages/api/dealer/player-scan-in.js');
 const { default: auditDrawer } = await import('../../pages/api/tables/[id]/audit-drawer.js');
 
@@ -1125,6 +1127,91 @@ describe('3. POST /api/tournaments/[id]/entries/[entryId]/runner-request', () =>
 });
 
 describe('4. POST /api/tournaments/[id]/eliminate (Bounty Tracking + Move-vs-Bust Race Guard)', () => {
+  it('separates Mystery Bounty funds from the ladder and never awards a flat prize', () => {
+    const event = { tournament_type: 'mystery_bounty', buyin_amount: 350, bounty_amount: 100 };
+    const counts = { entries: 100 };
+    expect(collectedPrizePool(event, counts)).toBe(25000);
+    expect(collectedBountyPool(event, counts)).toBe(10000);
+    expect(bountyAwardFor(event, 100)).toBeNull();
+    expect(collectedPrizePool({ ...event, settings: { bounty: { on_top: true } } }, counts)).toBe(35000);
+  });
+
+  it('routes a dealer mystery knockout to the atomic claim once and defers credit until the chest pick', async () => {
+    const db = seedWave4Room();
+    db.tables.commander_tournaments[0].tournament_type = 'mystery_bounty';
+    db.rpcHandlers.commander_claim_mystery_finish = db.rpcHandlers.commander_claim_finish_position;
+    const headers = await staffHeader(DEALER_A);
+    const submit = () => call(eliminatePlayer, {
+      method: 'POST', query: { id: TOURN_UUID }, headers,
+      body: { entry_id: ENTRY_ALICE, expected_seat: { table: 3, seat: 2 },
+        eliminated_by_entry_id: ENTRY_CAROL, eliminated_by_seat: 7 },
+    });
+    const result = await submit();
+    expect(result.statusCode).toBe(200);
+    expect(result.body.data.bountiesAwarded).toBe(0);
+    expect((await submit()).body.error.code).toBe('ALREADY_ELIMINATED');
+    expect(db.rpcCalls.filter(c => c.fn.startsWith('commander_claim_'))).toEqual([{
+      fn: 'commander_claim_mystery_finish',
+      args: { p_tournament_id: TOURN_UUID, p_entry_id: ENTRY_ALICE, p_eliminated_by: ENTRY_CAROL,
+        p_table_number: 3, p_seat_number: 2, p_winner_seat: 7 },
+    }]);
+    expect(db.tables.commander_tournament_entries.find(e => e.id === ENTRY_CAROL))
+      .toMatchObject({ bounties_collected: 1, bounty_winnings: 50 });
+  });
+
+  it('refuses a mystery winner from another table even when supplied by entry ID alone', async () => {
+    const db = seedWave4Room();
+    db.tables.commander_tournaments[0].tournament_type = 'mystery_bounty';
+    const result = await call(eliminatePlayer, {
+      method: 'POST', query: { id: TOURN_UUID }, headers: await staffHeader(DEALER_A),
+      body: { entry_id: ENTRY_ALICE, eliminated_by_entry_id: ENTRY_DAVE },
+    });
+    expect(result.statusCode).toBe(409);
+    expect(result.body.error.code).toBe('MYSTERY_WINNER_INVALID');
+    expect(db.rpcCalls.some(c => c.fn.startsWith('commander_claim_'))).toBe(false);
+  });
+
+  it.each(['MYSTERY_WINNER_REQUIRED', 'MYSTERY_SEAT_CHANGED', 'MYSTERY_WINNER_INVALID', 'MYSTERY_POOL_EMPTY'])(
+    'surfaces atomic refusal %s and never retries as a regular elimination', async code => {
+      const db = seedWave4Room();
+      db.tables.commander_tournaments[0].tournament_type = 'mystery_bounty';
+      db.rpcHandlers.commander_claim_mystery_finish = () => ({ data: null, error: { code: 'P0001', message: code } });
+      const result = await call(eliminatePlayer, {
+        method: 'POST', query: { id: TOURN_UUID }, headers: await staffHeader(DEALER_A),
+        body: { entry_id: ENTRY_ALICE },
+      });
+      expect(result.statusCode).toBe(409);
+      expect(result.body.error.code).toBe(code);
+      expect(db.tables.commander_tournament_entries[0].status).toBe('seated');
+      expect(db.rpcCalls.some(c => c.fn === 'commander_claim_finish_position')).toBe(false);
+    }
+  );
+
+  it('reports a settled chest refusal even on a director force restore', async () => {
+    const db = seedWave4Room();
+    db.tables.commander_tournaments[0].tournament_type = 'mystery_bounty';
+    const row = db.tables.commander_tournament_entries.find(e => e.id === ENTRY_ELIM);
+    row.payout_amount = 0;
+    const from = db.client.from;
+    db.client.from = table => {
+      const builder = from(table);
+      if (table === 'commander_tournament_entries') {
+        builder.update = () => {
+          builder.maybeSingle = async () => ({ error: { code: 'P0001', message: 'MYSTERY_PRIZE_SETTLED' } });
+          return builder;
+        };
+      }
+      return builder;
+    };
+    const result = await call(restorePlayer, {
+      method: 'POST', query: { id: TOURN_UUID, entryId: ENTRY_ELIM }, headers: await staffHeader(FLOOR_A),
+      body: { force: true },
+    });
+    expect(result.statusCode).toBe(409);
+    expect(result.body.error.code).toBe('MYSTERY_PRIZE_SETTLED');
+    expect(row.status).toBe('eliminated');
+  });
+
   it('blocks Move-vs-Bust race with 409 SEAT_CHANGED before claiming finish position', async () => {
     const db = seedWave4Room();
     const res = await call(eliminatePlayer, {

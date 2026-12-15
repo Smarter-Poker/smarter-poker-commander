@@ -212,16 +212,42 @@ export default async function handler(req, res) {
       const reqActivationMode = typeof body.activation_mode === 'string' && validActivationModes.has(body.activation_mode.trim().toLowerCase())
         ? body.activation_mode.trim().toLowerCase()
         : (currentConfig.activation_mode || null);
+      if (currentConfig.last_chest_id) {
+        // A resubmitted setup form may omit drawn_count. A tier cannot
+        // disappear or decrease below the physical awards already paid.
+        const used = normalizeEnvelopeTiers(currentConfig.tiers).filter(t => t.drawn_count > 0);
+        for (const prior of used) {
+          const replacement = tiers.find(t => t.id === prior.id && t.amount === prior.amount)
+            || tiers.find(t => t.amount === prior.amount && !t.assigned);
+          if (!replacement || replacement.assigned || replacement.total_count < prior.drawn_count) {
+            timer.flush();
+            return res.status(409).json({ success: false, error: {
+              code: 'MYSTERY_PRIZE_SETTLED', message: 'Keep All Awarded Prizes In The Pool History.'
+            } });
+          }
+          replacement.assigned = true;
+          replacement.drawn_count = prior.drawn_count;
+          replacement.remaining_count = replacement.total_count - prior.drawn_count;
+        }
+        for (const tier of tiers) delete tier.assigned;
+      }
       nextConfig = {
+        ...(currentConfig.last_chest_id ? { last_chest_id: currentConfig.last_chest_id } : {}),
         enabled: body.enabled !== false,
         active_from_level: Math.max(1, Math.floor(Number(body.active_from_level) || 1)),
         ...(reqActivationMode ? { activation_mode: reqActivationMode } : {}),
         tiers,
-        draws: body.preserve_draws === true && Array.isArray(currentConfig.draws) ? currentConfig.draws : [],
+        draws: (currentConfig.last_chest_id || body.preserve_draws === true) && Array.isArray(currentConfig.draws) ? currentConfig.draws : [],
         updated_at: nowIso,
         updated_by: actorName,
       };
     } else if (action === 'draw') {
+      if (currentConfig.last_chest_id) {
+        timer.flush();
+        return res.status(409).json({ success: false, error: {
+          code: 'CHEST_DRAW_REQUIRED', message: 'Use The Three Chests For This Tournament’s Knockout Prizes.'
+        } });
+      }
       const currentVault = buildVaultSummary(tournament, existingSettings, currentConfig);
       if (!currentVault.isActivated && body.override_activation !== true) {
         timer.flush();
@@ -447,6 +473,12 @@ export default async function handler(req, res) {
       return query.select('id, updated_at').maybeSingle();
     });
 
+    if (writeErr?.message === 'MYSTERY_DRAW_PENDING') {
+      timer.flush();
+      return res.status(409).json({ success: false, error: {
+        code: 'MYSTERY_DRAW_PENDING', message: 'Finish The Pending Chest Draw Before Editing The Prize Pool.'
+      } });
+    }
     if (writeErr) {
       console.error('[mystery-bounty] update failed', { tournamentId, code: writeErr.code });
       timer.flush();

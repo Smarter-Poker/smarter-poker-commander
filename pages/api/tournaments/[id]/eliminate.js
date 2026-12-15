@@ -28,6 +28,7 @@ import { enqueueRecordedBustPayout } from '../../../../src/lib/commander/tournam
 import { buildPayoutTable, collectedPrizePool, effectivePrizePool as poolFor, recordPayoutsLocked, awardTournamentPoints } from './payout';
 import { applyKnockoutBounty, hasBounties } from '../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { denyTableStaff } from '../../../../src/lib/commander/tournamentRoles';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { isWithinConfiguredRegistrationWindow } from '../../../../src/lib/parseBlindStructure';
@@ -53,8 +54,8 @@ function getSupabase() {
     return _supabase;
 }
 
-// Auth: any active staff session for THIS venue (guardStaff + denyCrossVenue).
-// NOT role-gated. This header used to claim "requires manager or owner
+// Auth: an active staff session for THIS venue (guardStaff + denyCrossVenue).
+// Mystery draws also require table access. This header used to claim "requires manager or owner
 // role"; neither guardStaff nor guardWriteStaff performs any role check,
 // so every role in commander_staff - including dealer and brush - passes.
 // Stated accurately rather than aspirationally: a comment that overstates
@@ -347,6 +348,9 @@ export default async function handler(req, res) {
         return res.status(200).json(response);
       }
 
+      const mystery = String(tournament.tournament_type || '').trim().toLowerCase() === 'mystery_bounty';
+      if (mystery && denyTableStaff(res, _g)) return;
+
       if (entry.status === 'eliminated') {
         return res.status(400).json({ success: false, error: { code: 'ALREADY_ELIMINATED', message: 'Player Already Eliminated' } });
       }
@@ -474,6 +478,19 @@ export default async function handler(req, res) {
         killerEntry = killerById || killerBySeat;
       }
 
+      if (mystery && killerEntry && (
+        !(Number(entry.table_number) > 0)
+        || Number(killerEntry.table_number) !== Number(entry.table_number)
+        || !(Number(killerEntry.seat_number) > 0)
+        || Number(killerEntry.seat_number) === Number(entry.seat_number)
+        || (entry.player_id && killerEntry.player_id === entry.player_id)
+      )) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'MYSTERY_WINNER_INVALID', message: 'Choose A Different Live Player At This Table.' },
+        });
+      }
+
       const resolvedEliminatorEntryId = killerEntry?.id || null;
 
       // Count remaining players to determine finish position (this entry
@@ -492,8 +509,19 @@ export default async function handler(req, res) {
       // counts the field, picks the highest unclaimed place and performs the
       // elimination in ONE statement behind a lock on the tournament row, so
       // concurrent busts serialize instead of colliding.
-      const { data: claimRows, error: claimError } = await getSupabase()
-        .rpc('commander_claim_finish_position', {
+      // The mystery wrapper checks the gate and both seats under the same
+      // tournament lock, then claims the finish and queues one draw together.
+      // Never fall back to a plain claim after a refusal or lost reply.
+      const { data: claimRows, error: claimError } = mystery
+        ? await getSupabase().rpc('commander_claim_mystery_finish', {
+          p_entry_id: entry_id,
+          p_tournament_id: tournamentId,
+          p_eliminated_by: resolvedEliminatorEntryId,
+          p_table_number: entry.table_number ?? null,
+          p_seat_number: entry.seat_number ?? null,
+          p_winner_seat: killerEntry?.seat_number ?? null,
+        })
+        : await getSupabase().rpc('commander_claim_finish_position', {
           p_entry_id: entry_id,
           p_tournament_id: tournamentId,
           p_eliminated_by: resolvedEliminatorEntryId
@@ -505,6 +533,18 @@ export default async function handler(req, res) {
       // instant. Retrying the bust is correct and safe, so say that instead of
       // returning an opaque 500.
       if (claimError) {
+        if (mystery) {
+          const code = claimError.message;
+          const reasons = {
+            MYSTERY_WINNER_REQUIRED: 'Select The Player Who Won The Knockout On The Table Tablet.',
+            MYSTERY_WINNER_INVALID: 'Refresh The Table And Select The Knockout Winner Again.',
+            MYSTERY_SEAT_CHANGED: 'A Player Changed Seats. Refresh The Table Before Eliminating.',
+            MYSTERY_POOL_EMPTY: 'No Mystery Prizes Remain. Ask The Tournament Director To Check The Vault.',
+          };
+          if (Object.hasOwn(reasons, code)) {
+            return res.status(409).json({ success: false, error: { code, message: reasons[code] } });
+          }
+        }
         if (isUniqueViolation(claimError)) {
           return res.status(409).json({
             success: false,
@@ -714,7 +754,9 @@ export default async function handler(req, res) {
       let bountiesCollected = 0;
       let bountyAward = null;
       try {
-        bountyAward = await applyKnockoutBounty(getSupabase(), {
+        // A mystery knockout earns a pick. The pick alone increments both
+        // bounties_collected and bounty_winnings, including after a reconnect.
+        bountyAward = mystery ? null : await applyKnockoutBounty(getSupabase(), {
           tournament,
           tournamentId,
           bustedEntry: eliminated || entry,
@@ -722,7 +764,7 @@ export default async function handler(req, res) {
         });
         if (bountyAward?.awarded) {
           bountiesCollected = 1;
-        } else if (!bountyAward && killerEntry && !hasBounties(tournament)) {
+        } else if (!mystery && !bountyAward && killerEntry && !hasBounties(tournament)) {
           // Non-bounty tournament knockout tracking only. Never award
           // bounty_winnings outside hasBounties(tournament) / applyKnockoutBounty.
           // Re-read the fresh killer row AFTER commander_claim_finish_position and

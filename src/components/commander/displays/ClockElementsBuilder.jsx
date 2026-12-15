@@ -315,6 +315,7 @@ export default function ClockElementsBuilder({ displayOptions, onChange, venueId
             const choices = available.filter(tile => tile.category === category);
             return choices.length > 0 && <div key={category} role="group" aria-label={category}>
               <h4>{category}</h4>
+              {choices.some(tile => tile.id === 'mystery_bounties') && <p className={ui.gridNote}>Add Mystery Bounties For A Separate Scrolling List</p>}
               <div>{choices.map(tile => <SatinChip key={tile.id} onClick={() => add(zone.id, tile.id)}>{tile.label}</SatinChip>)}</div>
             </div>;
           })}
