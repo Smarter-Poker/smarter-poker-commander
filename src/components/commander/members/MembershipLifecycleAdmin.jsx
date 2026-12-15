@@ -50,7 +50,14 @@ export default function MembershipLifecycleAdmin({ venueId, plans = [], canManag
       ]);
       const [cJson, eJson] = await Promise.all([readJson(cRes), readJson(eRes)]);
       if (cRes.ok) setCodes(Array.isArray(apiData(cJson)) ? apiData(cJson) : []);
-      if (eRes.ok) setExpiring(apiData(eJson) || { soon: [], grace: [], grace_hours: 0 });
+      if (eRes.ok) {
+        const raw = apiData(eJson);
+        setExpiring({
+          soon: Array.isArray(raw?.soon) ? raw.soon : [],
+          grace: Array.isArray(raw?.grace) ? raw.grace : [],
+          grace_hours: Number.isFinite(Number(raw?.grace_hours)) ? Number(raw.grace_hours) : 0,
+        });
+      }
       if (!cRes.ok || !eRes.ok) setError(extractErrorMessage(cRes.ok ? eJson : cJson, 'Some Membership Details Are Unavailable'));
       else setError('');
     } catch {

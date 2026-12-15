@@ -57,7 +57,7 @@ export default function PlayerPersonaSimulator({ rules }) {
           />
         </label>
       </div>
-      <p className="text-sm font-bold text-white" role="status" data-testid="player-persona-result">
+      <p className="text-sm font-bold text-white" aria-live="polite" data-testid="player-persona-result">
         Reaches {result.reached.label}{result.reached.weeks ? ` In ${result.reached.weeks} ${result.reached.weeks === 1 ? 'Week' : 'Weeks'}` : ''}
         {result.next ? ` · ${result.next.label} ${seasonal ? 'Not Reached This Season' : 'Not Reached'}` : ''}
       </p>
