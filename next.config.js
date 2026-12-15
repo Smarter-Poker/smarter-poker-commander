@@ -342,6 +342,14 @@ const nextConfig = {
         ],
       },
       {
+        source: '/audio/announcements/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+          { key: 'Access-Control-Allow-Origin', value: 'https://smarter.poker' },
+          { key: 'Vary', value: 'Origin' },
+        ],
+      },
+      {
         source: '/images/smarterdesign/headers/:path*',
         headers: [
           { key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=604800' },

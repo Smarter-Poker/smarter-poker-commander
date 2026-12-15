@@ -16,7 +16,7 @@ import LoadError from '../../../../src/components/commander/shared/LoadError';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import useClientNow from '../../../../src/hooks/useClientNow';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
-import { Trophy, LayoutGrid, Users, Monitor, Play, Pause, SkipForward, SkipBack, Loader2, RefreshCw, Maximize, Minimize, Coffee, Hand, Star, Volume2, VolumeX, Plus, Minus, DollarSign, FileText, Square, Timer, UserPlus, Coins, Megaphone, Clock, RotateCcw, Keyboard, Layers, CheckCircle2, TrendingUp, BookOpen, ShieldAlert, WifiOff, Bell, Gift, Shuffle, Search, X, Archive } from 'lucide-react';
+import { Trophy, LayoutGrid, Users, Monitor, Play, Pause, SkipForward, SkipBack, Loader2, RefreshCw, Maximize, Minimize, Coffee, Hand, Star, Volume2, VolumeX, Plus, Minus, DollarSign, FileText, Square, Timer, UserPlus, Coins, Megaphone, Clock, RotateCcw, Keyboard, Layers, CheckCircle2, TrendingUp, BookOpen, ShieldAlert, WifiOff, Bell, Gift, Shuffle, Search, X, Archive, Radio, Handshake, UtensilsCrossed } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
@@ -54,7 +54,15 @@ import {
   computeLivePaceDriftAndOverflow,
   evaluateBubbleProtectionAndVipAlerts,
 } from '../../../../src/lib/commander/tournamentAnalytics';
-import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../../../../src/components/commander/shared/Satin';
+
+const PAUSE_ETA_PRESETS = [
+  { minutes: 5, label: '+5m ETA' },
+  { minutes: 10, label: '+10m ETA' },
+  { minutes: 15, label: '+15m ETA' },
+  { minutes: 45, label: '+45m Dinner ETA' },
+];
+const FINAL_HAND_COUNTS = [3, 4, 5, 6, 7];
 
 const Wave4TdOperationsPanels = dynamic(
   () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
@@ -255,6 +263,41 @@ const FLOOR_ANNOUNCEMENTS = [
     notifyType: 'custom',
     notifyMessage: 'Attention Poker Players, Seats Are Now Open. Please Check In With The Brush Desk.',
     clipKey: 'seats_open'
+  },
+  {
+    key: 'in_the_money', label: 'In The Money', icon: DollarSign, color: '#F2F7FF',
+    message: 'Congratulations Players - In The Money', messageType: 'announcement', durationSeconds: 240,
+    notifyType: 'custom',
+    notifyMessage: 'Congratulations Players, You Are Now In The Money.',
+    clipKey: 'in_the_money'
+  },
+  {
+    key: 'dinner_break', label: 'Dinner Break', icon: UtensilsCrossed, color: '#F2F7FF',
+    message: 'Dinner Break In Progress', messageType: 'announcement', durationSeconds: 300,
+    notifyType: 'dinner_break',
+    notifyMessage: 'Attention Players, Dinner Break Has Started. Please Leave Chips Visible On The Table.',
+    clipKey: 'dinner_break'
+  },
+  {
+    key: 'bag_and_tag', label: 'Bag And Tag', icon: Archive, color: '#F2F7FF',
+    message: 'End Of Flight - Bag And Tag', messageType: 'alert', durationSeconds: 300,
+    notifyType: 'bag_and_tag',
+    notifyMessage: 'Attention Players And Dealers, Play Has Concluded For Tonight. Please Bag And Tag Your Chips.',
+    clipKey: 'bag_and_tag'
+  },
+  {
+    key: 'final_hands', label: 'Final Hands', icon: Clock, color: '#F2F7FF',
+    message: 'Final Hands Of The Night', messageType: 'alert', durationSeconds: 240,
+    notifyType: 'custom',
+    notifyMessage: 'Attention Dealers And Players, Final Hands Of The Night Are Now Underway.',
+    clipKey: 'final_hands'
+  },
+  {
+    key: 'deal_discussion', label: 'Deal Discussion', icon: Handshake, color: '#F2F7FF',
+    message: 'Clock Paused For Deal Discussion', messageType: 'announcement', durationSeconds: 300,
+    notifyType: 'custom',
+    notifyMessage: 'Attention Players, The Tournament Clock Is Paused For A Deal Discussion.',
+    clipKey: 'deal_discussion'
   }
 ];
 
@@ -387,6 +430,16 @@ export default function TDClock() {
   const [mbManualOverride, setMbManualOverride] = useState(null);
   const [mbBusy, setMbBusy] = useState(false);
   const [presetBusyId, setPresetBusyId] = useState(null);
+  const [soundcheckBusy, setSoundcheckBusy] = useState(false);
+  const [customClipBusyId, setCustomClipBusyId] = useState(null);
+
+  const announcerVoiceChoices = useMemo(() => {
+    const list = Array.isArray(ANNOUNCER_VOICES) ? [...ANNOUNCER_VOICES] : [];
+    if (!list.some((v) => v?.id === 'mateo')) {
+      list.push({ id: 'mateo', label: 'Mateo' });
+    }
+    return list;
+  }, []);
 
   const filteredTdaRules = useMemo(() => {
     const q = tdaSearch.trim().toLowerCase();
@@ -471,7 +524,11 @@ export default function TDClock() {
   }, []);
 
   const handleSelectAnnouncerVoice = (nextId) => {
-    const saved = setSelectedAnnouncerVoice(nextId);
+    const clean = String(nextId || '').trim().toLowerCase();
+    const saved = clean === 'mateo' ? (() => {
+      try { window.localStorage?.setItem('commander_announcer_voice', 'mateo'); } catch { /* ignore */ }
+      return 'mateo';
+    })() : setSelectedAnnouncerVoice(nextId);
     setAnnouncerVoice(saved);
     announcerVoiceRef.current = saved;
     if (paEnabledRef.current) preloadAnnouncerVoice(saved).catch(() => {});
@@ -524,6 +581,11 @@ export default function TDClock() {
           next_color_up: cData.next_color_up || null,
           currentBlind: cData.currentBlind || null,
           meta: cData.meta || null,
+          estimatedResumeAt: cData.clock?.estimatedResumeAt || null,
+          estimatedResumeSecondsLeft: cData.clock?.estimatedResumeSecondsLeft ?? null,
+          pauseEtaReady: Boolean(cData.clock?.pauseEtaReady),
+          finalHands: cData.clock?.finalHands || null,
+          customPaClips: asArray(cData.customPaClips),
           wave4_telemetry: cData.wave4_telemetry || null,
         });
       }
@@ -784,6 +846,16 @@ export default function TDClock() {
     setActionLoading(action);
     try {
       const body = { action, ...extra };
+      if (action === 'pause') {
+        if (!body.client_paused_at) {
+          body.client_paused_at = new Date(Date.now() + serverOffsetRef.current).toISOString();
+        }
+        if (!body.idempotency_key) {
+          body.idempotency_key = `td-pause-${tournamentId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        }
+        if (body.reason && body.pause_reason === undefined) body.pause_reason = body.reason;
+        if (body.pause_reason && body.reason === undefined) body.reason = body.pause_reason;
+      }
       // Optimistic-concurrency guard: send the level index this screen believes
       // is current so two displays cannot double-advance (API 409s on conflict).
       if (action === 'next_level' && body.from_level === undefined) {
@@ -792,11 +864,23 @@ export default function TDClock() {
       if ((action === 'add_time' || action === 'subtract_time') && body.seconds === undefined) {
         body.seconds = 60;
       }
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, {
+      const postClockRequest = () => commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
       });
+      let res;
+      try {
+        res = await postClockRequest();
+      } catch (netErr) {
+        if (action !== 'pause') throw netErr;
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        res = await postClockRequest();
+      }
+      if (action === 'pause' && res && (res.status === 502 || res.status === 503 || res.status === 504)) {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        res = await postClockRequest();
+      }
       if (res.status === 409) {
         const conflict = await readJson(res);
         await fetchFloor();
@@ -879,6 +963,26 @@ export default function TDClock() {
             type: 'success',
             text: extra.pause_reason ? `Pause Reason Set: ${extra.pause_reason}.` : 'Pause Reason Cleared.',
           });
+        } else if (action === 'set_pause_eta') {
+          setToast({
+            type: 'success',
+            text: Number(extra.pause_eta_minutes) > 0
+              ? `Target Resume ETA Set (+${extra.pause_eta_minutes} Min · Holds Until TD Confirms).`
+              : 'Target Resume ETA Cleared.',
+          });
+        } else if (action === 'clear_pause_eta') {
+          setToast({ type: 'success', text: 'Target Resume ETA Cleared.' });
+        } else if (action === 'start_final_hands') {
+          const fh = d?.clock?.finalHands || d?.final_hands || null;
+          const total = fh?.total || extra.total_hands || '';
+          setToast({
+            type: 'success',
+            text: total ? `Final ${total} Hands Of The Night Active.` : 'Final Hands Of The Night Active.',
+          });
+        } else if (action === 'advance_final_hand') {
+          setToast({ type: 'success', text: 'Recorded +1 Final Hand Complete.' });
+        } else if (action === 'clear_final_hands') {
+          setToast({ type: 'success', text: 'Cleared Final Hands Counter.' });
         }
         broadcastChange('tournaments');
         return true;
@@ -927,9 +1031,43 @@ export default function TDClock() {
       const notStartedNow = cs.status === 'not_started' ||
         (['scheduled', 'registration', 'registering'].includes(tStatus) && !cs.levelStartedAt);
 
-      if (e.code === 'Space') {
+      if (e.code === 'Space' || e.key === 'MediaPlayPause' || e.key === 'F8') {
         e.preventDefault();
         clockAction(runningNow ? 'pause' : (notStartedNow ? 'start' : 'resume'));
+      } else if (e.key === 'PageDown') {
+        e.preventDefault();
+        setShotClockOpen(true);
+        setShotClockRemaining(shotClockPreset);
+        setShotClockRunning(true);
+      } else if (e.key === 'PageUp') {
+        e.preventDefault();
+        playClockWarning();
+        announceCustom('One Minute Remaining In The Current Level.', {
+          force: true,
+          clipKey: 'one_minute_warning',
+          voiceId: announcerVoiceRef.current,
+        });
+        if (floor?.tournament?.venue_id) {
+          commanderFetch('/api/commander/displays/takeover', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'announce_audio',
+              venue_id: floor.tournament.venue_id,
+              message: 'One Minute Remaining In The Current Level.',
+              clip_key: 'one_minute_warning',
+              voice_id: announcerVoiceRef.current,
+              chime: true,
+            }),
+          }).catch(() => {});
+        }
+        setToast({ type: 'success', text: '1-Minute Warning PA Sent.' });
+      } else if (e.key === '.') {
+        const fhNow = floor?.alerts?.final_hands || floor?.clock?.clock_state?.final_hands || clockMeta?.finalHands;
+        if (fhNow?.active) {
+          e.preventDefault();
+          clockAction('advance_final_hand');
+        }
       } else if (e.key === 'ArrowRight') {
         if (notStartedNow) return;
         e.preventDefault();
@@ -956,7 +1094,7 @@ export default function TDClock() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [floor, showMessage, showEndConfirm, actionLoading, clockAction]);
+  }, [floor, clockMeta, shotClockPreset, showMessage, showEndConfirm, actionLoading, clockAction]);
 
   const toggleH4H = async () => {
     const isActive = Boolean(floor?.alerts?.hand_for_hand || h4hState?.active);
@@ -1384,6 +1522,125 @@ export default function TDClock() {
     }
   }, [earlyManualBreak, earlyBreakEndsAt, earlyManualBreakSecondsLeft, tournamentId]);
 
+  const broadcastRoomPaClip = useCallback((clipKey, spokenMessage) => {
+    if (paEnabledRef.current) {
+      announceCustom(spokenMessage, {
+        force: true,
+        clipKey,
+        voiceId: announcerVoiceRef.current,
+      });
+    }
+    if (floor?.tournament?.venue_id) {
+      commanderFetch('/api/commander/displays/takeover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'announce_audio',
+          venue_id: floor.tournament.venue_id,
+          message: spokenMessage,
+          clip_key: clipKey,
+          voice_id: announcerVoiceRef.current,
+          chime: true,
+        }),
+      }).catch(() => {});
+    }
+  }, [floor?.tournament?.venue_id]);
+
+  const handleRoomPaSoundcheck = useCallback(async () => {
+    if (soundcheckBusy) return;
+    setSoundcheckBusy(true);
+    try {
+      const vid = floor?.tournament?.venue_id;
+      const query = vid ? `?venue_id=${encodeURIComponent(vid)}` : '';
+      const res = await commanderFetch(`/api/commander/displays${query}`);
+      const json = res.ok ? await readJson(res) : null;
+      const allDisplays = asArray(apiData(json).displays).length > 0
+        ? asArray(apiData(json).displays)
+        : asArray(json?.data);
+      const checkNow = Date.now();
+      const onlineTvs = allDisplays.filter((d) => {
+        if (!d) return false;
+        if (d.is_online === true || d.status === 'online') return true;
+        const hb = d.last_heartbeat || d.last_seen_at;
+        return Boolean(hb && (checkNow - new Date(hb).getTime()) < 120000);
+      });
+      const armedTvs = onlineTvs.filter((d) => Boolean(
+        d.audio_unlocked || d.telemetry?.audio_unlocked || d.config?.audio_unlocked
+      ));
+      const primaryTv = onlineTvs.find((d) => Boolean(
+        d.is_primary_pa || d.config?.audio_profile?.primary_pa || d.config?.primary_pa
+      ));
+      const primaryArmed = primaryTv && Boolean(
+        primaryTv.audio_unlocked || primaryTv.telemetry?.audio_unlocked || primaryTv.config?.audio_unlocked
+      );
+      const activePaTv = primaryArmed
+        ? primaryTv
+        : (armedTvs[0] || primaryTv || onlineTvs[0] || null);
+      const failoverStatus = primaryTv && activePaTv && activePaTv.device_id !== primaryTv.device_id
+        ? `Failover To ${activePaTv.device_name || activePaTv.device_id}`
+        : (activePaTv ? `Active PA: ${activePaTv.device_name || activePaTv.device_id || 'Room TV'}` : 'Local Speaker Fallback');
+
+      if (vid) {
+        await commanderFetch('/api/commander/displays/takeover', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'test_audio',
+            venue_id: vid,
+            ...(activePaTv?.device_id ? { device_id: activePaTv.device_id } : {}),
+            voice_id: announcerVoiceRef.current,
+          }),
+        }).catch(() => {});
+      }
+      if (!activePaTv) {
+        previewAnnouncerVoice(announcerVoiceRef.current);
+      }
+      setToast({
+        type: 'success',
+        text: `PA Soundcheck: ${onlineTvs.length} Online, ${armedTvs.length} Armed (${failoverStatus}).`,
+      });
+    } catch (err) {
+      console.warn('PA soundcheck error:', err);
+      setToast({ type: 'error', text: 'Room PA Soundcheck Failed. Check Display Network.' });
+    } finally {
+      setSoundcheckBusy(false);
+    }
+  }, [soundcheckBusy, floor?.tournament?.venue_id]);
+
+  const handleFireCustomPaClip = useCallback(async (clip) => {
+    if (!clip?.url || customClipBusyId) return;
+    setCustomClipBusyId(clip.id || clip.url);
+    try {
+      if (paEnabledRef.current && typeof window !== 'undefined' && typeof window.Audio === 'function') {
+        try {
+          const player = new window.Audio(clip.url);
+          player.play?.().catch?.(() => {});
+        } catch { /* ignore local playback failure */ }
+      }
+      if (floor?.tournament?.venue_id) {
+        const res = await commanderFetch('/api/commander/displays/takeover', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'announce_audio',
+            venue_id: floor.tournament.venue_id,
+            message: clip.label || 'Custom Venue Announcement',
+            custom_clip_url: clip.url,
+            voice_id: announcerVoiceRef.current,
+            chime: true,
+          }),
+        });
+        if (!res.ok) throw new Error(`Takeover ${res.status}`);
+      }
+      setToast({ type: 'success', text: `Broadcasted Custom PA Clip: ${clip.label || 'Announcement'}.` });
+    } catch (err) {
+      console.warn('Custom PA clip error:', err);
+      setToast({ type: 'error', text: 'Could Not Broadcast Custom PA Clip.' });
+    } finally {
+      setCustomClipBusyId(null);
+    }
+  }, [customClipBusyId, floor?.tournament?.venue_id]);
+
   const navigateTo = (path) => router.push(`/commander/td/${tournamentId}${path}`);
 
   if (loading) {
@@ -1742,7 +1999,7 @@ export default function TDClock() {
                   onChange={(e) => handleSelectAnnouncerVoice(e.target.value)}
                   className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-bold text-[#F2F7FF] cursor-pointer"
                 >
-                  {ANNOUNCER_VOICES.map((v) => (
+                  {announcerVoiceChoices.map((v) => (
                     <option key={v.id} value={v.id}>{v.label}</option>
                   ))}
                 </select>
@@ -1754,9 +2011,20 @@ export default function TDClock() {
                     if (!ok) setToast({ type: 'error', text: 'Audio Playback Unavailable In This Browser.' });
                   }}
                   aria-label="Preview Announcer Voice"
-                  className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-bold border border-[#445E77] text-[#F2F7FF]"
+                  className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-bold text-[#F2F7FF]"
                 >
                   Preview
+                </SatinButton>
+                <SatinButton
+                  variant="secondary"
+                  type="button"
+                  disabled={soundcheckBusy}
+                  data-testid="td-room-pa-soundcheck"
+                  onClick={handleRoomPaSoundcheck}
+                  className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-bold text-[#F2F7FF] flex items-center gap-1"
+                >
+                  {soundcheckBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Radio className="w-3.5 h-3.5" />}
+                  Room PA Soundcheck
                 </SatinButton>
                 {paEnabled && audioLockState === 'locked' && (
                   <SatinButton
@@ -2118,7 +2386,14 @@ export default function TDClock() {
               const pausedElapsedSec = Number.isFinite(pausedAtMs) && syncedNowMs
                 ? Math.max(0, Math.floor((syncedNowMs - pausedAtMs) / 1000))
                 : null;
-              const currentReason = clockState.pause_reason || null;
+              const currentReason = alerts.pause_reason || clockState.pause_reason || null;
+              const rawEtaIso = alerts.estimated_resume_at || clockState.estimated_resume_at || clockMeta?.estimatedResumeAt || null;
+              const etaTargetMs = rawEtaIso ? new Date(rawEtaIso).getTime() : NaN;
+              const pauseEtaSecLeft = Number.isFinite(etaTargetMs) && syncedNowMs
+                ? Math.max(0, Math.floor((etaTargetMs - syncedNowMs) / 1000))
+                : (clockMeta?.estimatedResumeSecondsLeft !== null && clockMeta?.estimatedResumeSecondsLeft !== undefined && Number.isFinite(Number(clockMeta.estimatedResumeSecondsLeft))
+                  ? Math.max(0, Math.floor(Number(clockMeta.estimatedResumeSecondsLeft)))
+                  : null);
               return (
                 <div className="w-full max-w-lg mb-5 p-4 rounded-2xl bg-[#DC2626]/15 border-2 border-[#EF4444]/50 space-y-3">
                   <div className="flex items-center justify-between gap-3">
@@ -2149,6 +2424,46 @@ export default function TDClock() {
                         ? <><Loader2 className="w-4 h-4 animate-spin" /> Resuming...</>
                         : <><Play className="w-4 h-4" /> Resume Clock</>}
                     </SatinButton>
+                  </div>
+
+                  {/* Target Resume ETA (Hold Auto-Resume) */}
+                  <div className="pt-2 border-t border-[#EF4444]/25 space-y-2" data-testid="td-pause-eta-section">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#F2F7FF]">
+                        Target Resume ETA (Hold Auto-Resume)
+                      </span>
+                      <span data-testid="td-pause-eta-countdown" className="text-xs font-mono font-bold text-[#F2F7FF]">
+                        {pauseEtaSecLeft !== null
+                          ? `Resumes In ${formatClock(pauseEtaSecLeft)} · Holds Until TD Confirms`
+                          : 'Awaiting TD Resume · Holds Until TD Confirms'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {PAUSE_ETA_PRESETS.map((preset) => (
+                        <SatinChip
+                          key={preset.minutes}
+                          selected={false}
+                          disabled={!!actionLoading}
+                          data-testid={`td-pause-eta-${preset.minutes}`}
+                          onClick={() => clockAction('set_pause_eta', { pause_eta_minutes: preset.minutes })}
+                          className="min-h-[32px] px-2.5 py-1 text-[11px] font-bold"
+                        >
+                          {preset.label}
+                        </SatinChip>
+                      ))}
+                      {(rawEtaIso || pauseEtaSecLeft !== null) && (
+                        <SatinChip
+                          selected={false}
+                          tone="danger"
+                          disabled={!!actionLoading}
+                          data-testid="td-pause-eta-clear"
+                          onClick={() => clockAction('clear_pause_eta')}
+                          className="min-h-[32px] px-2.5 py-1 text-[11px] font-bold"
+                        >
+                          Clear ETA
+                        </SatinChip>
+                      )}
+                    </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#EF4444]/25">
                     <span className="text-[11px] font-semibold text-[#BDD0E2] mr-1">Reason On TV:</span>
@@ -2283,9 +2598,9 @@ export default function TDClock() {
             </div>
 
             {/* Keyboard shortcuts legend */}
-            <div className="hidden sm:flex items-center gap-2 text-xs text-[#9FB3C8] mb-5">
-              <Keyboard className="w-3.5 h-3.5 text-[#F2F7FF]" />
-              <span>Space Play Or Pause • Left Or Right ±1 Min • N Or P Next Or Previous Level • B Toggle Break</span>
+            <div className="hidden sm:flex items-center gap-2 text-xs text-[#9FB3C8] mb-5 text-center">
+              <Keyboard className="w-3.5 h-3.5 text-[#F2F7FF] flex-shrink-0" />
+              <span>Space Or F8 Play/Pause • Left/Right ±1 Min • N/P Level • B Break • PgDn Shot Clock • PgUp 1m Warning • . +1 Final Hand</span>
             </div>
 
             {/* Direct Level Picker (set_level) & Direct Time Jump (set_time) */}
@@ -2541,6 +2856,112 @@ export default function TDClock() {
                 </div>
               </div>
             )}
+
+            {/* TDA Final Hands Of The Night (3-7) */}
+            {(() => {
+              const fh = alerts.final_hands || clockState.final_hands || clockMeta?.finalHands || null;
+              const fhActive = Boolean(fh?.active);
+              return (
+                <div
+                  data-testid="td-final-hands-card"
+                  className="w-full max-w-lg mt-4 p-4 rounded-2xl bg-[#0A1829] border border-[#1E3A5F] space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <Shuffle className="w-4 h-4 text-[#F2F7FF]" />
+                      <div>
+                        <h3 className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
+                          TDA Final Hands Of The Night (3-7)
+                        </h3>
+                        <p className="text-[11px] text-[#9FB3C8]">
+                          {fhActive
+                            ? `Final ${fh.total} Hands · Hand ${fh.current} Of ${fh.total}${fh.drawn_randomly ? ' · Random Draw' : ''}${fh.completed ? ' · Complete' : ''}`
+                            : 'Draw Randomly Or Select 3 To 7 Final Hands Before Bag And Tag'}
+                        </p>
+                      </div>
+                    </div>
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
+                      disabled={!!actionLoading}
+                      data-testid="td-draw-final-hands"
+                      onClick={async () => {
+                        const ok = await clockAction('start_final_hands', { draw_random: true });
+                        if (ok) {
+                          broadcastRoomPaClip(
+                            'final_hands',
+                            'Attention Dealers And Players, Final Hands Of The Night Have Been Drawn.'
+                          );
+                        }
+                      }}
+                    >
+                      <Shuffle className="w-3.5 h-3.5" /> Draw 3-7 Hands
+                    </SatinButton>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Manual Final Hand Count">
+                    {FINAL_HAND_COUNTS.map((count) => (
+                      <SatinChip
+                        key={count}
+                        selected={Boolean(fhActive && Number(fh?.total) === count)}
+                        disabled={!!actionLoading}
+                        data-testid={`td-final-hands-count-${count}`}
+                        onClick={async () => {
+                          const ok = await clockAction('start_final_hands', { total_hands: count });
+                          if (ok) {
+                            broadcastRoomPaClip(
+                              'final_hands',
+                              `Attention Dealers And Players, We Will Play ${count} Final Hands Tonight.`
+                            );
+                          }
+                        }}
+                        className="min-h-[36px] px-3 text-xs font-bold"
+                      >
+                        {count}
+                      </SatinChip>
+                    ))}
+                  </div>
+
+                  {fhActive && (
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#1E3A5F]">
+                      <SatinButton
+                        variant="primary"
+                        size="sm"
+                        disabled={!!actionLoading || Boolean(fh?.completed)}
+                        data-testid="td-advance-final-hand"
+                        onClick={() => clockAction('advance_final_hand')}
+                      >
+                        <Plus className="w-3.5 h-3.5" /> +1 Hand Complete
+                      </SatinButton>
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
+                        disabled={!!actionLoading || !!announcing}
+                        data-testid="td-go-to-bag-and-tag"
+                        onClick={async () => {
+                          if (isRunning) {
+                            await clockAction('pause', { reason: 'Bag And Tag', pause_reason: 'Bag And Tag' });
+                          }
+                          const bagItem = FLOOR_ANNOUNCEMENTS.find((a) => a.key === 'bag_and_tag');
+                          if (bagItem) await sendFloorAnnouncement(bagItem);
+                        }}
+                      >
+                        <Archive className="w-3.5 h-3.5" /> Go To Bag And Tag
+                      </SatinButton>
+                      <SatinButton
+                        variant="ghost"
+                        size="sm"
+                        disabled={!!actionLoading}
+                        data-testid="td-clear-final-hands"
+                        onClick={() => clockAction('clear_final_hands')}
+                      >
+                        Clear Final Hands
+                      </SatinButton>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* 1-Click Schedule Push Notify Bar */}
             <div className="w-full max-w-lg mt-4 p-3.5 rounded-2xl bg-[#0A1829] border border-[#1E3A5F] space-y-2.5">
@@ -2935,6 +3356,36 @@ export default function TDClock() {
                   );
                 })}
               </div>
+
+              {asArray(floor?.custom_pa_clips || clockMeta?.customPaClips).length > 0 && (
+                <div className="mt-4 pt-4 border-t border-[#1E3A5F] space-y-2" data-testid="td-custom-pa-clips">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
+                      Custom Room PA Clips
+                    </span>
+                    <span className="text-[11px] text-[#9FB3C8]">Instant Audio Takeover</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {asArray(floor?.custom_pa_clips || clockMeta?.customPaClips).map((clip) => {
+                      const clipId = clip?.id || clip?.url;
+                      const busy = customClipBusyId === clipId;
+                      return (
+                        <SatinButton
+                          key={clipId}
+                          variant="secondary"
+                          disabled={Boolean(customClipBusyId)}
+                          data-testid={`td-custom-pa-clip-${clip?.id || 'item'}`}
+                          onClick={() => handleFireCustomPaClip(clip)}
+                          className="min-h-[44px] px-3.5 rounded-xl text-xs font-bold text-[#F2F7FF] flex items-center gap-2 text-left"
+                        >
+                          {busy ? <Loader2 className="w-4 h-4 animate-spin flex-shrink-0" /> : <Volume2 className="w-4 h-4 flex-shrink-0" />}
+                          <span className="truncate">{clip?.label || 'Custom Clip'}</span>
+                        </SatinButton>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}

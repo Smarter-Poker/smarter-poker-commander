@@ -29,7 +29,7 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   CheckCircle2, Clock, Users, AlertTriangle, Loader2, Send, FileText,
   Star, ListChecks, MessageSquare, LayoutGrid, ChevronDown, ChevronUp,
-  ArrowLeft, DollarSign, Gift, Bell, Copy, Printer, Lock, RefreshCw, Search, Tv
+  ArrowLeft, DollarSign, Gift, Bell, Copy, Printer, Lock, RefreshCw, Search, Tv, Pause
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
@@ -45,7 +45,18 @@ import { currentClubOfflineActions, OFFLINE_QUEUE_EVENT } from '../../src/lib/co
 import { useConfirmationClub, CLUB_CHANGED } from '../../src/lib/commander/clubConfirmation';
 import { SUBSCRIPTION_UPDATED_EVENT } from '../../src/lib/commander/routeGate';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../../src/components/commander/shared/Satin';
+
+function describePausedTournamentStatus(pt) {
+  if (!pt || typeof pt !== 'object') return 'Paused';
+  if (pt.final_hands?.active) {
+    if (pt.final_hands.completed) return 'Final Hands Complete';
+    return `Final Hands (${asNumber(pt.final_hands.current, 1)}/${asNumber(pt.final_hands.total, 5)})`;
+  }
+  if (pt.hand_for_hand) return 'Hand-For-Hand';
+  if (pt.on_break) return 'On Break';
+  return 'Paused';
+}
 
 function extractErrorMessage(json, fallback) {
   if (!json || typeof json !== 'object') return fallback;
@@ -261,6 +272,9 @@ export default function ShiftHandoff() {
       const names = asArray(tvFleet.degraded_names).join(', ');
       lines.push(`[TV Fleet Degraded] ${tvFleet.degraded} TVs Degraded${Number(tvFleet.hdmi_off) > 0 ? ` (${tvFleet.hdmi_off} HDMI Off)` : ''}${names ? ` (${names})` : ''}`);
     }
+    for (const pt of asArray(livePreview?.paused_tournaments)) {
+      lines.push(`[Paused Tournament] ${pt.name || 'Tournament'}: ${describePausedTournamentStatus(pt)} (${pt.pause_reason || 'No Reason Recorded'}, ${asNumber(pt.paused_minutes, 0)}m)`);
+    }
     if (lines.length === 0) {
       setToast({ type: 'error', msg: 'No Open Incidents Or Floor Calls To Copy' });
       return;
@@ -403,6 +417,7 @@ export default function ShiftHandoff() {
     const cage = asObject(h.cage_snapshot);
     const tables = asArray(h.table_snapshot);
     const promos = asArray(h.active_promotions);
+    const pausedTourneys = asArray(h.paused_tournaments_snapshot);
     const outstanding = savedItems(h);
     const html = `<!DOCTYPE html>
 <html>
@@ -446,6 +461,7 @@ export default function ShiftHandoff() {
     ` : ''}
   </table>
   ${tables.length > 0 ? `<h2>Tables (${tables.length})</h2><table>${tables.map((t) => `<tr><td>T${escapeHtml(t.table_number)} - ${escapeHtml(t.game)}</td><td class="val">${escapeHtml(t.players)}/${escapeHtml(t.max_seats)}</td></tr>`).join('')}</table>` : ''}
+  ${pausedTourneys.length > 0 ? `<h2>Paused Tournaments (${pausedTourneys.length})</h2><table>${pausedTourneys.map((pt) => `<tr><td>${escapeHtml(pt.name)} (${escapeHtml(describePausedTournamentStatus(pt))}) - ${escapeHtml(pt.pause_reason || 'No Reason Recorded')}</td><td class="val">${escapeHtml(asNumber(pt.paused_minutes, 0))}m</td></tr>`).join('')}</table>` : ''}
   ${promos.length > 0 ? `<h2>Active Promotions</h2><div class="box">${escapeHtml(promos.map((p) => p.name).join(', '))}</div>` : ''}
   ${outstanding.length ? `<h2>Open Items At Handoff</h2><ul>${outstanding.map(line => `<li>${escapeHtml(line)}</li>`).join('')}</ul>` : ''}
   ${h.notes ? `<h2>Floor Notes</h2><div class="box">${escapeHtml(h.notes)}</div>` : ''}
@@ -679,7 +695,7 @@ export default function ShiftHandoff() {
                 <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-3">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">Live Snapshot Preview (Attached Automatically)</span>
-                    {(asArray(livePreview.open_incidents).length > 0 || asArray(livePreview.pending_floor_calls).length > 0 || Number(livePreview.tv_fleet?.offline) > 0 || Number(livePreview.tv_fleet?.degraded) > 0) && (
+                    {(asArray(livePreview.open_incidents).length > 0 || asArray(livePreview.pending_floor_calls).length > 0 || Number(livePreview.tv_fleet?.offline) > 0 || Number(livePreview.tv_fleet?.degraded) > 0 || asArray(livePreview.paused_tournaments).length > 0) && (
                       <SatinButton
                         variant="secondary"
                         size="sm"
@@ -748,6 +764,51 @@ export default function ShiftHandoff() {
                         Manage TVs
                       </a>
                     </div>
+                  )}
+                  {asArray(livePreview.paused_tournaments).length > 0 && (
+                    <SatinPanel
+                      as="section"
+                      depth="row"
+                      data-testid="shift-handoff-paused-tournaments-live"
+                      className="p-3 rounded-lg space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
+                          <Pause size={13} className="text-[#F2F7FF]" />
+                          <span>Paused Tournaments ({asArray(livePreview.paused_tournaments).length})</span>
+                        </div>
+                        <SatinButton
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => router.push('/commander/tournaments')}
+                          className="px-2.5 py-1 text-xs font-semibold"
+                        >
+                          Open Tournaments
+                        </SatinButton>
+                      </div>
+                      <div className="space-y-1.5">
+                        {asArray(livePreview.paused_tournaments).map((pt) => (
+                          <div
+                            key={pt.id || pt.name}
+                            className="flex items-center justify-between gap-2 flex-wrap px-2.5 py-2 rounded bg-[#040D18] border border-[#2A4560] text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-bold text-white truncate">{pt.name || 'Tournament'}</div>
+                              <div className="text-[#BDD0E2]">
+                                {describePausedTournamentStatus(pt)} · {pt.pause_reason || 'No Reason Recorded'}
+                              </div>
+                            </div>
+                            <span className={`px-2 py-0.5 rounded font-bold ${
+                              asNumber(pt.paused_minutes, 0) >= 45
+                                ? 'bg-[#EF4444]/15 text-[#FCA5A5] border border-[#EF4444]/40'
+                                : 'bg-[#132A42] text-[#F2F7FF] border border-[#445E77]'
+                            }`}>
+                              {asNumber(pt.paused_minutes, 0)}m
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </SatinPanel>
                   )}
                 </div>
               )}
@@ -1235,6 +1296,31 @@ export default function ShiftHandoff() {
                         )}
 
                         {/* Active promotions snapshot */}
+                        {asArray(h.paused_tournaments_snapshot).length > 0 && (
+                          <SatinPanel
+                            as="section"
+                            depth="row"
+                            data-testid="shift-handoff-paused-tournaments-saved"
+                            className="p-3 rounded-lg space-y-1.5 text-xs"
+                          >
+                            <div className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-[#F2F7FF]">
+                              <Pause size={13} /> Paused Tournaments Snapshot ({asArray(h.paused_tournaments_snapshot).length})
+                            </div>
+                            <div className="space-y-1">
+                              {asArray(h.paused_tournaments_snapshot).map((pt, idx) => (
+                                <div
+                                  key={pt.id || idx}
+                                  className="flex items-center justify-between gap-2 flex-wrap px-2.5 py-1.5 rounded bg-[#040D18] border border-[#2A4560]"
+                                >
+                                  <div className="text-[#F2F7FF]">
+                                    <strong>{pt.name || 'Tournament'}</strong> · {describePausedTournamentStatus(pt)} · <span className="text-[#BDD0E2]">{pt.pause_reason || 'No Reason Recorded'}</span>
+                                  </div>
+                                  <span className="font-bold text-[#F2F7FF]">{asNumber(pt.paused_minutes, 0)}m</span>
+                                </div>
+                              ))}
+                            </div>
+                          </SatinPanel>
+                        )}
                         {promos.length > 0 && (
                           <div>
                             <div className="text-[#F2F7FF] text-xs font-bold mb-1 tracking-wider uppercase">Active Promotions</div>

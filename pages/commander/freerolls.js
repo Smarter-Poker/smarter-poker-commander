@@ -1682,7 +1682,7 @@ export default function FreerollsManagement() {
                           venueName={staff?.venue_name || 'Poker Room'}
                           onRefresh={async () => {
                             await fetchQualifications(fr.id, true);
-                            await fetchFreerolls();
+                            await fetchFreerolls(undefined, { silent: true });
                           }}
                           onToast={showToast}
                           onOpenTv={(event) =>

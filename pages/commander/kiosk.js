@@ -31,7 +31,7 @@ import {
   AlertTriangle, Plus, X, Timer, QrCode, Camera, ArrowLeft, Delete, MessageSquare, CreditCard,
   Nfc
 } from 'lucide-react';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import useWakeLock from '../../src/hooks/useWakeLock';
 import { KioskAction, KioskIcon } from '../../src/components/commander/kiosk/KioskChrome';
@@ -55,6 +55,46 @@ import RoomAnnouncementBanner from '../../src/components/commander/shared/RoomAn
 
 const IDLE_RESET_MS = 60 * 1000; // 60s PII auto-reset on interactive screens
 const SUCCESS_RESET_MS = 12 * 1000; // 12s auto-reset on success screen
+
+function isKioskTournamentLateRegOpen(tourney) {
+  if (!tourney || typeof tourney !== 'object') return false;
+  if (typeof tourney.late_reg_open === 'boolean') return tourney.late_reg_open;
+  if (typeof tourney.late_registration_open === 'boolean') return tourney.late_registration_open;
+  const cs = tourney.clock_state || tourney.settings?.clock_state || {};
+  if (typeof cs.late_reg_open === 'boolean') return cs.late_reg_open;
+  const lateLevels = Number(tourney.late_registration_levels) || 0;
+  if (lateLevels <= 0) return false;
+  const currentIdx = Math.max(0, Number(tourney.current_level) || 0);
+  const structure = Array.isArray(tourney.blind_structure) ? tourney.blind_structure : [];
+  if (structure.length > 0) {
+    let playCount = 0;
+    for (let i = 0; i <= currentIdx && i < structure.length; i += 1) {
+      if (!structure[i]?.is_break && !structure[i]?.isBreak) playCount += 1;
+    }
+    return playCount <= lateLevels;
+  }
+  return currentIdx < lateLevels;
+}
+
+function resolveKioskTournamentBadge(tourney) {
+  const status = String(tourney?.status || '').trim().toLowerCase();
+  const cs = (tourney?.clock_state && typeof tourney.clock_state === 'object')
+    ? tourney.clock_state
+    : ((tourney?.settings?.clock_state && typeof tourney.settings.clock_state === 'object') ? tourney.settings.clock_state : {});
+  const onBreak = status === 'break' || Boolean(cs.on_break || tourney?.on_break);
+  const isPaused = status === 'paused' || Boolean(cs.status === 'paused' || cs.isPaused || tourney?.is_paused);
+  const pauseReason = cs.pause_reason || cs.pauseReason || tourney?.pause_reason || tourney?.pauseReason || null;
+  if (onBreak) return { label: 'On Break', tone: 'default' };
+  if (isPaused) return { label: pauseReason ? `Paused · ${pauseReason}` : 'Paused', tone: 'danger' };
+  if (status === 'final_table') return { label: 'Final Table', tone: 'default' };
+  if (status === 'registering' || status === 'registration') return { label: 'Reg Open', tone: 'default' };
+  if (status === 'running' || status === 'hand_for_hand') {
+    if (isKioskTournamentLateRegOpen(tourney)) return { label: 'Late Reg Open', tone: 'default' };
+    if (status === 'hand_for_hand' || cs.hand_for_hand) return { label: 'Hand For Hand', tone: 'danger' };
+    return { label: 'In Progress', tone: 'default' };
+  }
+  return { label: 'Upcoming', tone: 'default' };
+}
 
 function liveFormatPhone(value) {
   const digits = String(value || '').replace(/\D/g, '').slice(0, 10);
@@ -294,6 +334,40 @@ export default function MembershipKiosk() {
   const [idQuickFillOpen, setIdQuickFillOpen] = useState(false);
   const [idRawInput, setIdRawInput] = useState('');
   const [idDob, setIdDob] = useState('');
+  const [homeTournaments, setHomeTournaments] = useState([]);
+
+  useEffect(() => {
+    if (!venueId || mode !== 'home') return undefined;
+    let cancelled = false;
+    const controller = new AbortController();
+    const loadHomeTournaments = async () => {
+      try {
+        const headers = staffHeader ? { 'x-staff-session': staffHeader } : {};
+        const res = await Promise.resolve(
+          commanderFetch(`/api/commander/tournaments?venue_id=${encodeURIComponent(venueId)}`, {
+            headers,
+            signal: controller.signal,
+          })
+        ).catch(() => null);
+        if (!res || !res.ok || typeof res.json !== 'function' || cancelled) return;
+        const json = await res.json().catch(() => null);
+        if (!json?.success || cancelled) return;
+        const payload = apiData(json);
+        const list = Array.isArray(json.data) ? json.data : asArray(payload.tournaments);
+        const active = list.filter((item) =>
+          ['scheduled', 'registering', 'registration', 'running', 'paused', 'break', 'final_table', 'hand_for_hand'].includes(item?.status)
+        ).slice(0, 4);
+        setHomeTournaments(active);
+      } catch { /* non-fatal on attract screen */ }
+    };
+    loadHomeTournaments();
+    const timer = setInterval(loadHomeTournaments, 30000);
+    return () => {
+      cancelled = true;
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [venueId, staffHeader, mode]);
 
   useEffect(() => {
     if (typeof window !== 'undefined') setOrigin(window.location.origin);
@@ -1504,6 +1578,24 @@ export default function MembershipKiosk() {
                 <KioskAction icon="member" title={t(lang, 'newMember', 'New Member')} detail="Create Your Player Account" onClick={() => { haptic(); setMode('signup'); }} />
                 <KioskAction icon="points" title={lang === 'es' ? 'Canjear Puntos' : 'Redeem Points'} detail="Explore Your Available Rewards" className="kiosk-rewards" onClick={() => { haptic(); setMode('comps'); }} />
               </div>
+              {homeTournaments.length > 0 && (
+                <div className="mt-4 space-y-2 text-left" data-testid="kiosk-home-tournaments">
+                  {homeTournaments.map((item) => {
+                    const badge = resolveKioskTournamentBadge(item);
+                    return (
+                      <div
+                        key={item.id}
+                        className="px-3.5 py-2.5 rounded-xl bg-[#0A1829] border border-[#445E77]/60 flex items-center justify-between gap-2 flex-wrap"
+                      >
+                        <span className="text-sm font-bold text-[#F2F7FF] truncate">{item.name}</span>
+                        <SatinChip selected={true} tone={badge.tone} className="min-h-[28px] px-2.5 py-0.5 text-xs font-bold pointer-events-none">
+                          {badge.label}
+                        </SatinChip>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
               {nfcSupported && (
                 <div className="mt-4">
                   <SatinButton variant="primary"
