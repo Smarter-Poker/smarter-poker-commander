@@ -161,6 +161,11 @@ export default function CommanderStaffPage() {
   const [testQrInput, setTestQrInput] = useState('');
   const [testQrBusy, setTestQrBusy] = useState(false);
   const [testQrResult, setTestQrResult] = useState(null);
+  const [guestDealerName, setGuestDealerName] = useState('');
+  const [guestSeriesName, setGuestSeriesName] = useState('');
+  const [guestPassHours, setGuestPassHours] = useState(72);
+  const [guestPassBusy, setGuestPassBusy] = useState(false);
+  const [guestPassResult, setGuestPassResult] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const debouncedSearchQuery = useDebounce(searchTerm, 300);
 
@@ -784,6 +789,100 @@ export default function CommanderStaffPage() {
                   {testQrResult.valid
                     ? `Recognized As ${testQrResult.staff?.display_name || 'Staff'} (${testQrResult.staff?.role || 'staff'})${testQrResult.linked_member_number ? ` · Card: ${testQrResult.linked_member_number}` : ''} · Ready For Table Tablets`
                     : (testQrResult.error || 'Card Not Recognized As Active Staff')}
+                </div>
+              )}
+
+              {/* Time-Boxed Guest / Tournament Series Dealer Pass Issuer */}
+              <div
+                data-testid="guest-series-dealer-pass-panel"
+                className="pt-2 border-t border-[#2A4560] flex flex-wrap items-center gap-2"
+              >
+                <span className="text-xs font-bold text-[#F2F7FF]">Issue Series Dealer Pass:</span>
+                <input
+                  type="text"
+                  value={guestDealerName}
+                  onChange={(e) => setGuestDealerName(e.target.value)}
+                  placeholder="Guest Dealer Name"
+                  aria-label="Guest Dealer Name"
+                  data-testid="guest-dealer-name-input"
+                  className="min-w-[150px] px-3 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs text-[#F2F7FF]"
+                />
+                <input
+                  type="text"
+                  value={guestSeriesName}
+                  onChange={(e) => setGuestSeriesName(e.target.value)}
+                  placeholder="Series Name"
+                  aria-label="Series Name"
+                  className="min-w-[150px] px-3 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs text-[#F2F7FF]"
+                />
+                <select
+                  value={guestPassHours}
+                  onChange={(e) => setGuestPassHours(Number(e.target.value) || 72)}
+                  aria-label="Pass Duration"
+                  className="px-2.5 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs text-[#F2F7FF]"
+                >
+                  <option value={24}>24 Hours</option>
+                  <option value={72}>3 Days</option>
+                  <option value={168}>7 Days</option>
+                  <option value={336}>14 Days</option>
+                </select>
+                <SatinButton
+                  variant="primary"
+                  size="sm"
+                  disabled={guestPassBusy || !guestDealerName.trim()}
+                  data-testid="issue-guest-dealer-pass-btn"
+                  onClick={async () => {
+                    if (!guestDealerName.trim() || guestPassBusy) return;
+                    setGuestPassBusy(true);
+                    setGuestPassResult(null);
+                    try {
+                      const res = await commanderFetch('/api/commander/staff', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          action: 'issue_guest_dealer_pass',
+                          venue_id: venueId,
+                          dealer_name: guestDealerName.trim(),
+                          series_name: guestSeriesName.trim() || 'Tournament Series',
+                          duration_hours: guestPassHours,
+                        }),
+                      });
+                      const json = await res.json().catch(() => null);
+                      if (res.ok && json?.success && json?.data?.token) {
+                        setGuestPassResult(json.data);
+                      } else {
+                        setToast({ type: 'error', text: extractApiError(json, 'Could Not Issue Series Dealer Pass') });
+                      }
+                    } catch {
+                      setToast({ type: 'error', text: 'Network Error Issuing Series Dealer Pass' });
+                    } finally {
+                      setGuestPassBusy(false);
+                    }
+                  }}
+                >
+                  {guestPassBusy ? 'Issuing...' : 'Issue Pass'}
+                </SatinButton>
+              </div>
+              {guestPassResult?.token && (
+                <div
+                  data-testid="guest-series-dealer-pass-result"
+                  className="px-3 py-2 rounded-lg bg-[#1054AE]/20 border border-[#1054AE]/60 text-xs text-[#F2F7FF] flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span className="font-mono break-all">
+                    {guestPassResult.dealer_name} ({guestPassResult.series_name}) · {guestPassResult.token}
+                  </span>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                        navigator.clipboard.writeText(guestPassResult.token).catch(() => {});
+                      }
+                      setToast({ type: 'success', text: 'Guest Dealer Pass Token Copied' });
+                    }}
+                  >
+                    Copy Token
+                  </SatinButton>
                 </div>
               )}
             </div>

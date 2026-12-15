@@ -15,6 +15,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { validateNewStaffPin } from '../../../src/lib/commander/staffPinRules';
 import { permissionChangeRefusal } from '../../../src/lib/commander/staffPermissionRules';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { signGuestDealerPass } from '../../../src/lib/commander/guestDealerPass';
 
 let _supabase = null;
 function getSupabase() {
@@ -50,6 +51,8 @@ export default async function handler(req, res) {
         return handleGet(req, res);
       case 'POST':
         return handlePost(req, res);
+      case 'PATCH':
+        return handlePatch(req, res);
       default:
         return res.status(405).json({
           success: false,
@@ -196,6 +199,56 @@ async function handlePost(req, res) {
     // Staff and role changes (PIN resets included) ask for the second factor
     // when the role's policy row says so (2026-12-10, lane W3-B).
     if (!(await guardStaffSecondFactor(req, res, authResult.staff))) return undefined;
+
+    if (String(body.action || '').trim().toLowerCase() === 'issue_guest_dealer_pass') {
+      const targetVenueId = body.venue_id ?? authResult.staff?.venue_id;
+      const cleanName = String(body.dealer_name || body.display_name || '').trim();
+      const seriesName = String(body.series_name || 'Tournament Series').trim();
+      const durationHours = Math.min(60 * 24, Math.max(1, Number(body.duration_hours) || 72));
+      const expiresAt = body.expires_at
+        ? new Date(body.expires_at).toISOString()
+        : new Date(Date.now() + durationHours * 60 * 60 * 1000).toISOString();
+      if (!cleanName) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Dealer Name Is Required' },
+        });
+      }
+      try {
+        const signed = signGuestDealerPass({
+          venueId: targetVenueId,
+          dealerName: cleanName,
+          seriesName,
+          expiresAt,
+          issuedBy: authResult.staff?.display_name || authResult.staff?.id || null,
+        });
+        await logAction(
+          { action: 'guest_dealer_pass_issued', category: 'staff' },
+          {
+            venueId: targetVenueId,
+            staffId: authResult.staff?.id || null,
+            targetType: 'guest_dealer_pass',
+            targetName: cleanName,
+            metadata: { dealer_name: cleanName, series_name: seriesName, expires_at: expiresAt },
+            req,
+          }
+        ).catch(() => {});
+        return res.status(200).json({
+          success: true,
+          data: {
+            token: signed.token,
+            dealer_name: cleanName,
+            series_name: seriesName,
+            expires_at: expiresAt,
+          },
+        });
+      } catch (passErr) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: passErr?.message || 'Invalid Guest Dealer Pass Request' },
+        });
+      }
+    }
 
     const {
       venue_id,
@@ -509,6 +562,90 @@ async function handlePost(req, res) {
     return res.status(500).json({
       success: false,
       error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' }
+    });
+  }
+}
+
+async function handlePatch(req, res) {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const action = String(body.action || '').trim().toLowerCase();
+    if (action !== 'rotate_qr') {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Unsupported Staff Patch Action' },
+      });
+    }
+
+    const authResult = await verifyManagerSession(req, body.venue_id);
+    if (authResult.error) {
+      return res.status(authResult.error.status).json({
+        success: false,
+        error: { code: authResult.error.code, message: authResult.error.message },
+      });
+    }
+    if (!(await guardStaffSecondFactor(req, res, authResult.staff))) return undefined;
+
+    const staffId = String(body.staff_id || body.id || '').trim();
+    const venueId = authResult.staff?.venue_id ?? body.venue_id;
+    if (!staffId) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Staff ID Is Required' },
+      });
+    }
+
+    const { data: existing, error: readErr } = await getSupabase()
+      .from('commander_staff')
+      .select('id, venue_id, display_name, qr_code')
+      .eq('id', staffId)
+      .eq('venue_id', venueId)
+      .maybeSingle();
+    if (readErr) throw readErr;
+    if (!existing) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Staff Member Not Found At This Venue' },
+      });
+    }
+
+    const nextQr = `STAFF-${venueId}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    const { data: updated, error: updErr } = await getSupabase()
+      .from('commander_staff')
+      .update({ qr_code: nextQr, updated_at: new Date().toISOString() })
+      .eq('id', existing.id)
+      .eq('venue_id', venueId)
+      .select('id, display_name, qr_code')
+      .maybeSingle();
+    if (updErr) throw updErr;
+
+    await logAction(
+      { action: 'staff_qr_rotated', category: 'staff' },
+      {
+        venueId,
+        staffId: authResult.staff?.id || null,
+        targetId: existing.id,
+        targetType: 'commander_staff',
+        targetName: existing.display_name || 'Staff',
+        metadata: { staff_id: existing.id, previous_qr_suffix: String(existing.qr_code || '').slice(-4) },
+        req,
+      }
+    ).catch(() => {});
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        id: updated?.id || existing.id,
+        display_name: updated?.display_name || existing.display_name,
+        qr_code: updated?.qr_code || nextQr,
+      },
+    });
+  } catch (error) {
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('Commander staff PATCH error:', error);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' },
     });
   }
 }

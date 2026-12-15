@@ -1,34 +1,51 @@
 /**
- * Manager Fleet Operations & iPadOS Kiosk Setup Modal (Phase 4)
+ * Manager Fleet Operations & iPadOS Kiosk Setup Modal (Phases 4 & 5)
  * Lazy-loaded via next/dynamic({ ssr: false }) from pages/commander/table-tablets.js.
  *
- * Three focused operational tabs:
- *   1. Morning Roll Call: 1-tap ping across all paired tablets + pass/fail matrix
- *   2. Recent Activity: Last 20 tablet pairing, takeover, replacement & resync events
- *   3. iPad Kiosk Profile: 1-tap Apple .mobileconfig Web Clip download + Guided Access guide
+ * Five focused operational tabs:
+ *   1. Morning Roll Call: 1-tap ping matrix, Asset Tags, Sleep/Wake Fleet, Auto-Dim Schedule, Pre-Open Health Digest
+ *   2. Pair Entire Pit: Guided walk-around pairing wizard + 1-tap Rotate Table QR
+ *   3. Dealer Audit: Time-clock vs. dealer down reconciliation anomalies
+ *   4. Recent Activity: Last 20 tablet pairing, takeover, replacement, rotation & fleet events
+ *   5. iPad Kiosk Profile: Web Clip (.mobileconfig) + Supervised ABM/MDM Single-App Mode profile
  */
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Activity,
   CheckCircle2,
+  ClipboardCheck,
   Download,
   Loader2,
+  Moon,
+  QrCode,
   Radio,
   RefreshCw,
   Shield,
+  Sun,
   Tablet,
   X,
 } from 'lucide-react';
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
-import { generateIpadKioskMobileConfig } from '../../../lib/commander/tabletKioskGuards';
+import {
+  DEFAULT_DIM_SCHEDULE,
+  buildFleetHealthDigest,
+  generateIpadKioskMobileConfig,
+  generateSupervisedSingleAppProfile,
+} from '../../../lib/commander/tabletKioskGuards';
 
 const ACTION_LABELS = {
   tablet_claimed: 'Tablet Claimed',
   tablet_offline_takeover: 'Offline Takeover',
   tablet_active_replaced: 'Active Tablet Replaced',
   tablet_fleet_resynced: 'Fleet Re-Synced',
+  tablet_asset_tag_updated: 'Asset Tag Updated',
+  tablet_dim_schedule_updated: 'Auto-Dim Schedule Updated',
+  tablet_fleet_sleep: 'Fleet Put To Sleep',
+  tablet_fleet_wake: 'Fleet Woken Up',
+  tablet_qr_rotated: 'Table Pairing QR Rotated',
+  tablet_health_digest: 'Pre-Open Health Digest Recorded',
   device_credentials_revoked: 'All Tablets Unpaired',
   device_credential_revoked: 'Tablet Unpaired',
   device_paired_via_qr: 'Paired Via QR Code',
@@ -36,11 +53,14 @@ const ACTION_LABELS = {
 
 export default function TabletKioskEnhancementsModal({
   open = false,
-  initialTab = 'roll_call', // 'roll_call' | 'activity' | 'ipad_kiosk'
+  initialTab = 'roll_call', // 'roll_call' | 'pair_pit' | 'dealer_audit' | 'activity' | 'ipad_kiosk'
   venueId = null,
   venueName = '',
   tables = [],
   displayStatus = null,
+  fleetAlerts = null,
+  assetTags = null,
+  dimSchedule = null,
   liveAppVersion = null,
   onPingTable,
   onRefreshStatus,
@@ -53,13 +73,44 @@ export default function TabletKioskEnhancementsModal({
   const [activityLoading, setActivityLoading] = useState(false);
   const [activityEvents, setActivityEvents] = useState([]);
   const [downloadedProfile, setDownloadedProfile] = useState(false);
+  const [downloadedMdmProfile, setDownloadedMdmProfile] = useState(false);
+
+  // Phase 5: Asset tags, Sleep/Wake, Auto-Dim Schedule, Health Digest
+  const [tagDrafts, setTagDrafts] = useState({});
+  const [savingTagTable, setSavingTagTable] = useState(null);
+  const [powerBusy, setPowerBusy] = useState('');
+  const [powerNotice, setPowerNotice] = useState('');
+  const [scheduleDraft, setScheduleDraft] = useState({ ...DEFAULT_DIM_SCHEDULE });
+  const [scheduleSaving, setScheduleSaving] = useState(false);
+  const [digestSaving, setDigestSaving] = useState(false);
+  const [digestCopied, setDigestCopied] = useState(false);
+
+  // Phase 5: Pair Entire Pit Wizard
+  const [pitStartTable, setPitStartTable] = useState(1);
+  const [pitEndTable, setPitEndTable] = useState(10);
+  const [pitIndex, setPitIndex] = useState(0);
+  const [pitRotatedQr, setPitRotatedQr] = useState({});
+  const [rotatingQrTable, setRotatingQrTable] = useState(null);
+
+  // Phase 5: Dealer Down Reconciliation Audit
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditResult, setAuditResult] = useState(null);
 
   useEffect(() => {
     if (open) {
       setTab(initialTab || 'roll_call');
       setDownloadedProfile(false);
+      setDownloadedMdmProfile(false);
+      setPowerNotice('');
+      setDigestCopied(false);
+      if (assetTags && typeof assetTags === 'object') {
+        setTagDrafts({ ...assetTags });
+      }
+      if (dimSchedule && typeof dimSchedule === 'object') {
+        setScheduleDraft({ ...DEFAULT_DIM_SCHEDULE, ...dimSchedule });
+      }
     }
-  }, [open, initialTab]);
+  }, [open, initialTab, assetTags, dimSchedule]);
 
   const fetchActivityLog = useCallback(async () => {
     if (!venueId) return;
@@ -80,11 +131,28 @@ export default function TabletKioskEnhancementsModal({
     }
   }, [venueId]);
 
-  useEffect(() => {
-    if (open && tab === 'activity') {
-      fetchActivityLog();
+  const fetchDealerAudit = useCallback(async () => {
+    if (!venueId) return;
+    setAuditLoading(true);
+    try {
+      const res = await commanderFetch(
+        `/api/commander/dealer/device-token?action=reconcile_downs&venue_id=${encodeURIComponent(venueId)}`
+      );
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        setAuditResult(apiData(json));
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      setAuditLoading(false);
     }
-  }, [open, tab, fetchActivityLog]);
+  }, [venueId]);
+
+  useEffect(() => {
+    if (open && tab === 'activity') fetchActivityLog();
+    if (open && tab === 'dealer_audit') fetchDealerAudit();
+  }, [open, tab, fetchActivityLog, fetchDealerAudit]);
 
   const rollCallRows = useMemo(() => {
     const sorted = [...asArray(tables)]
@@ -104,6 +172,7 @@ export default function TabletKioskEnhancementsModal({
       const camera = entry?.telemetry?.camera_permission || 'unknown';
       const version = String(entry?.telemetry?.app_version || entry?.app_version || '').trim();
       const versionMatch = !liveAppVersion || !version || version === liveAppVersion;
+      const savedTag = (assetTags && (assetTags[tNum] || assetTags[String(tNum)])) || entry?.asset_tag || '';
       return {
         tNum,
         paired,
@@ -113,9 +182,30 @@ export default function TabletKioskEnhancementsModal({
         camera,
         version,
         versionMatch,
+        savedTag,
       };
     });
-  }, [tables, displayStatus, liveAppVersion]);
+  }, [tables, displayStatus, liveAppVersion, assetTags]);
+
+  const healthDigest = useMemo(() => buildFleetHealthDigest({
+    alerts: fleetAlerts || {},
+    rollCallRows,
+    venueName: venueName || 'Poker Room',
+  }), [fleetAlerts, rollCallRows, venueName]);
+
+  const pitTables = useMemo(() => {
+    const start = Math.max(1, Number(pitStartTable) || 1);
+    const end = Math.max(start, Number(pitEndTable) || start);
+    const matching = rollCallRows.filter((r) => r.tNum >= start && r.tNum <= end);
+    if (matching.length > 0) return matching;
+    const synthetic = [];
+    for (let n = start; n <= Math.min(end, start + 29); n += 1) {
+      synthetic.push({ tNum: n, paired: false, online: false, savedTag: '' });
+    }
+    return synthetic;
+  }, [rollCallRows, pitStartTable, pitEndTable]);
+
+  const activePitRow = pitTables[Math.min(pitIndex, Math.max(0, pitTables.length - 1))] || null;
 
   const handleRunRollCall = async () => {
     if (rollCallBusy) return;
@@ -132,21 +222,137 @@ export default function TabletKioskEnhancementsModal({
     }
   };
 
-  const handleDownloadMobileConfig = () => {
+  const handleSaveAssetTag = async (tNum) => {
+    setSavingTagTable(tNum);
+    try {
+      const res = await commanderFetch('/api/commander/dealer/device-token', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'set_asset_tag',
+          venue_id: venueId,
+          table_number: tNum,
+          asset_tag: String(tagDrafts[String(tNum)] ?? '').trim(),
+        }),
+      });
+      if (res.ok) {
+        setPowerNotice(`Saved Asset Tag For Table ${tNum}`);
+        await onRefreshStatus?.();
+      }
+    } finally {
+      setSavingTagTable(null);
+    }
+  };
+
+  const handleFleetPower = async (action) => {
+    setPowerBusy(action);
+    setPowerNotice('');
+    try {
+      const res = await commanderFetch('/api/commander/dealer/device-token', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, venue_id: venueId }),
+      });
+      if (res.ok) {
+        setPowerNotice(action === 'sleep_fleet' ? 'Sleep Command Sent To Idle Tablets' : 'Wake Command Sent To Fleet');
+      }
+    } finally {
+      setPowerBusy('');
+    }
+  };
+
+  const handleSaveDimSchedule = async () => {
+    setScheduleSaving(true);
+    setPowerNotice('');
+    try {
+      const res = await commanderFetch('/api/commander/dealer/device-token', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'set_dim_schedule',
+          venue_id: venueId,
+          schedule: scheduleDraft,
+        }),
+      });
+      if (res.ok) {
+        setPowerNotice(scheduleDraft.enabled ? 'Auto-Dim Schedule Pushed To Fleet' : 'Auto-Dim Schedule Disabled');
+      }
+    } finally {
+      setScheduleSaving(false);
+    }
+  };
+
+  const handleRecordDigest = async () => {
+    setDigestSaving(true);
+    setDigestCopied(false);
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(healthDigest.summaryText).catch(() => {});
+      }
+      await commanderFetch('/api/commander/dealer/device-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'send_health_digest',
+          venue_id: venueId,
+          summary: healthDigest.summaryText,
+          counts: healthDigest.counts,
+        }),
+      });
+      setDigestCopied(true);
+    } finally {
+      setDigestSaving(false);
+    }
+  };
+
+  const handleRotateTableQr = async (tNum) => {
+    setRotatingQrTable(tNum);
+    try {
+      const res = await commanderFetch('/api/commander/dealer/device-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'rotate_table_qr',
+          venue_id: venueId,
+          table_number: tNum,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        const d = apiData(json);
+        setPitRotatedQr((prev) => ({ ...prev, [tNum]: d.pairing_code || `CMD-TABLE-${tNum}` }));
+        setPowerNotice(`Rotated Pairing QR For Table ${tNum}`);
+      }
+    } finally {
+      setRotatingQrTable(null);
+    }
+  };
+
+  const triggerXmlDownload = (xml, filename) => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
-    const origin = window.location?.origin || 'https://smarter.poker';
-    const targetUrl = `${origin}/commander/table-tablets`;
-    const xml = generateIpadKioskMobileConfig({ venueName, url: targetUrl });
     const blob = new Blob([xml], { type: 'application/x-apple-aspen-config' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'club-commander-table-tablets.mobileconfig';
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleDownloadMobileConfig = () => {
+    const origin = typeof window !== 'undefined' ? (window.location?.origin || 'https://smarter.poker') : 'https://smarter.poker';
+    const xml = generateIpadKioskMobileConfig({ venueName, url: `${origin}/commander/table-tablets` });
+    triggerXmlDownload(xml, 'club-commander-table-tablets.mobileconfig');
     setDownloadedProfile(true);
+  };
+
+  const handleDownloadSupervisedMdm = () => {
+    const origin = typeof window !== 'undefined' ? (window.location?.origin || 'https://smarter.poker') : 'https://smarter.poker';
+    const xml = generateSupervisedSingleAppProfile({ venueName, url: `${origin}/commander/table-tablets` });
+    triggerXmlDownload(xml, 'club-commander-supervised-mdm.mobileconfig');
+    setDownloadedMdmProfile(true);
   };
 
   return (
@@ -155,7 +361,7 @@ export default function TabletKioskEnhancementsModal({
       open={open}
       onDismiss={() => onClose?.()}
       label="Tablet Fleet Tools"
-      style={{ maxWidth: 860, width: '100%', maxHeight: '90dvh', overflowY: 'auto', padding: 20 }}
+      style={{ maxWidth: 900, width: '100%', maxHeight: '90dvh', overflowY: 'auto', padding: 20 }}
     >
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 14 }}>
@@ -172,7 +378,7 @@ export default function TabletKioskEnhancementsModal({
               Tablet Fleet Tools
             </h3>
             <p style={{ margin: '2px 0 0', fontSize: 12, color: '#BDD0E2' }}>
-              Morning Roll Call, Recent Pairing Activity, And iPadOS Full-Screen Kiosk Profile.
+              Roll Call, Pit Pairing, Dealer Audit, Sleep/Wake, And iPadOS MDM Kiosk Profiles.
             </p>
           </div>
         </div>
@@ -199,6 +405,24 @@ export default function TabletKioskEnhancementsModal({
           <Radio size={14} aria-hidden="true" /> Morning Roll Call
         </SatinButton>
         <SatinButton
+          variant={tab === 'pair_pit' ? 'primary' : 'secondary'}
+          size="sm"
+          data-testid="fleet-tools-tab-pair-pit"
+          onClick={() => { setTab('pair_pit'); setPitIndex(0); }}
+          style={{ minHeight: 44 }}
+        >
+          <QrCode size={14} aria-hidden="true" /> Pair Entire Pit
+        </SatinButton>
+        <SatinButton
+          variant={tab === 'dealer_audit' ? 'primary' : 'secondary'}
+          size="sm"
+          data-testid="fleet-tools-tab-dealer-audit"
+          onClick={() => setTab('dealer_audit')}
+          style={{ minHeight: 44 }}
+        >
+          <ClipboardCheck size={14} aria-hidden="true" /> Dealer Audit
+        </SatinButton>
+        <SatinButton
           variant={tab === 'activity' ? 'primary' : 'secondary'}
           size="sm"
           data-testid="fleet-tools-tab-activity"
@@ -218,73 +442,353 @@ export default function TabletKioskEnhancementsModal({
         </SatinButton>
       </div>
 
-      {/* Tab 1: Morning Roll Call */}
+      {powerNotice && (
+        <div
+          data-testid="fleet-tools-notice"
+          style={{
+            marginBottom: 12,
+            padding: '8px 12px',
+            borderRadius: 10,
+            background: 'rgba(16, 84, 174, 0.22)',
+            border: '1px solid #1054AE',
+            color: '#F2F7FF',
+            fontSize: 12,
+            fontWeight: 700,
+          }}
+        >
+          {powerNotice}
+        </div>
+      )}
+
+      {/* Tab 1: Morning Roll Call + Power + Auto-Dim + Pre-Open Health Digest */}
       {tab === 'roll_call' && (
-        <SatinPanel depth="inset" style={{ padding: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
-            <div style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}>
-              Fleet Status Matrix ({rollCallRows.filter((r) => r.paired).length} Paired)
-              {rollCallAt ? ` · Checked ${rollCallAt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}` : ''}
-            </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <SatinButton
-                variant="primary"
-                size="sm"
-                disabled={rollCallBusy}
-                data-testid="run-morning-roll-call-btn"
-                onClick={handleRunRollCall}
-                style={{ minHeight: 44 }}
-              >
-                {rollCallBusy ? <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} aria-hidden="true" /> : <Radio size={14} aria-hidden="true" />}
-                {rollCallBusy ? 'Pinging Fleet...' : 'Run Morning Roll Call'}
-              </SatinButton>
-              {typeof onResyncFleet === 'function' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <SatinPanel depth="inset" style={{ padding: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}>
+                Fleet Status Matrix ({rollCallRows.filter((r) => r.paired).length} Paired)
+                {rollCallAt ? ` · Checked ${rollCallAt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}` : ''}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <SatinButton
+                  variant="primary"
+                  size="sm"
+                  disabled={rollCallBusy}
+                  data-testid="run-morning-roll-call-btn"
+                  onClick={handleRunRollCall}
+                  style={{ minHeight: 44 }}
+                >
+                  {rollCallBusy ? <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} aria-hidden="true" /> : <Radio size={14} aria-hidden="true" />}
+                  {rollCallBusy ? 'Pinging Fleet...' : 'Run Morning Roll Call'}
+                </SatinButton>
                 <SatinButton
                   variant="secondary"
                   size="sm"
-                  data-testid="reload-idle-tablets-btn"
-                  onClick={() => onResyncFleet(null, { reloadIdle: true })}
+                  disabled={Boolean(powerBusy)}
+                  data-testid="sleep-fleet-btn"
+                  onClick={() => handleFleetPower('sleep_fleet')}
                   style={{ minHeight: 44 }}
                 >
-                  <RefreshCw size={14} aria-hidden="true" /> Update Idle Tablets
+                  <Moon size={14} aria-hidden="true" /> Sleep Fleet
                 </SatinButton>
-              )}
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={Boolean(powerBusy)}
+                  data-testid="wake-fleet-btn"
+                  onClick={() => handleFleetPower('wake_fleet')}
+                  style={{ minHeight: 44 }}
+                >
+                  <Sun size={14} aria-hidden="true" /> Wake Fleet
+                </SatinButton>
+                {typeof onResyncFleet === 'function' && (
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    data-testid="reload-idle-tablets-btn"
+                    onClick={() => onResyncFleet(null, { reloadIdle: true })}
+                    style={{ minHeight: 44 }}
+                  >
+                    <RefreshCw size={14} aria-hidden="true" /> Update Idle Tablets
+                  </SatinButton>
+                )}
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(225px, 1fr))', gap: 8 }}>
+              {rollCallRows.map((row) => (
+                <div
+                  key={row.tNum}
+                  data-testid={`roll-call-row-${row.tNum}`}
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    background: '#0A1829',
+                    border: `1px solid ${!row.paired ? '#2A4560' : row.online ? '#1054AE' : 'rgba(239, 68, 68, 0.55)'}`,
+                    fontSize: 12,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <span style={{ fontWeight: 800, color: '#F2F7FF' }}>
+                      Table {row.tNum}
+                      {row.savedTag ? ` (${row.savedTag})` : ''}
+                    </span>
+                    <span style={{ fontSize: 11, fontWeight: 800, color: !row.paired ? '#9FB3C8' : row.online ? '#F2F7FF' : '#FCA5A5' }}>
+                      {!row.paired ? 'Open' : row.online ? 'Online' : 'Offline'}
+                    </span>
+                  </div>
+                  {row.paired && (
+                    <>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 11, color: '#BDD0E2', marginBottom: 6 }}>
+                        <span>{row.batteryPct !== null ? `${row.batteryPct}%${row.charging ? ' AC' : ''}` : 'Battery N/A'}</span>
+                        <span>· Cam: {row.camera}</span>
+                        {!row.versionMatch && <span style={{ color: '#FCA5A5', fontWeight: 700 }}>· Update Needed</span>}
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <input
+                          type="text"
+                          value={tagDrafts[String(row.tNum)] ?? row.savedTag ?? ''}
+                          onChange={(e) => setTagDrafts((prev) => ({ ...prev, [String(row.tNum)]: e.target.value }))}
+                          placeholder="Asset Tag (e.g. iPad-04)"
+                          aria-label={`Asset Tag For Table ${row.tNum}`}
+                          data-testid={`asset-tag-input-${row.tNum}`}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            padding: '5px 8px',
+                            borderRadius: 6,
+                            border: '1px solid #2A4560',
+                            background: '#061220',
+                            color: '#F2F7FF',
+                            fontSize: 11,
+                          }}
+                        />
+                        <SatinButton
+                          variant="ghost"
+                          size="sm"
+                          disabled={savingTagTable === row.tNum}
+                          data-testid={`save-asset-tag-btn-${row.tNum}`}
+                          onClick={() => handleSaveAssetTag(row.tNum)}
+                          style={{ minHeight: 32, padding: '4px 8px', fontSize: 11 }}
+                        >
+                          Save
+                        </SatinButton>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+          </SatinPanel>
+
+          {/* Auto-Dim Schedule & Pre-Open Health Digest */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 12 }}>
+            <SatinPanel depth="inset" style={{ padding: 14 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                <span style={{ fontSize: 13, fontWeight: 800, color: '#F2F7FF' }}>Venue Auto-Dim Schedule</span>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#BDD0E2', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(scheduleDraft.enabled)}
+                    onChange={(e) => setScheduleDraft((prev) => ({ ...prev, enabled: e.target.checked }))}
+                    data-testid="dim-schedule-toggle"
+                  />
+                  Enabled
+                </label>
+              </div>
+              <div style={{ fontSize: 11, color: '#BDD0E2', lineHeight: 1.6, marginBottom: 10 }}>
+                Day ({scheduleDraft.dayStartHour}:00): {scheduleDraft.dayLevel}% · Evening ({scheduleDraft.eveningStartHour}:00): {scheduleDraft.eveningLevel}% · Overnight (0:00): {scheduleDraft.overnightLevel}%
+              </div>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                disabled={scheduleSaving}
+                data-testid="push-dim-schedule-btn"
+                onClick={handleSaveDimSchedule}
+                style={{ minHeight: 40 }}
+              >
+                {scheduleSaving ? 'Pushing Schedule...' : 'Push Schedule To Fleet'}
+              </SatinButton>
+            </SatinPanel>
+
+            <SatinPanel depth="inset" style={{ padding: 14 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                <span style={{ fontSize: 13, fontWeight: 800, color: '#F2F7FF' }}>Pre-Open Health Digest</span>
+                <span style={{ fontSize: 11, fontWeight: 800, color: healthDigest.ready ? '#F2F7FF' : '#FCA5A5' }}>
+                  {healthDigest.ready ? 'All Ready' : `${healthDigest.issuesCount} Issues`}
+                </span>
+              </div>
+              <pre
+                data-testid="fleet-health-digest-preview"
+                style={{
+                  margin: '0 0 10px',
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  background: '#061220',
+                  border: '1px solid #2A4560',
+                  color: '#BDD0E2',
+                  fontSize: 11,
+                  whiteSpace: 'pre-wrap',
+                  fontFamily: 'monospace',
+                }}
+              >
+                {healthDigest.summaryText}
+              </pre>
+              <SatinButton
+                variant="primary"
+                size="sm"
+                disabled={digestSaving}
+                data-testid="record-health-digest-btn"
+                onClick={handleRecordDigest}
+                style={{ minHeight: 40 }}
+              >
+                {digestCopied ? 'Digest Copied & Logged' : digestSaving ? 'Recording...' : 'Record & Copy Digest'}
+              </SatinButton>
+            </SatinPanel>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 2: Guided Pair Entire Pit Walk-Around Wizard */}
+      {tab === 'pair_pit' && (
+        <SatinPanel depth="inset" style={{ padding: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
+            <div>
+              <div style={{ fontSize: 14, fontWeight: 800, color: '#F2F7FF' }}>Pair Entire Pit Walk-Around Wizard</div>
+              <div style={{ fontSize: 12, color: '#BDD0E2' }}>
+                Walk Down Your Pit And Scan Or Rotate Each Table QR In Sequence.
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <label style={{ fontSize: 12, color: '#BDD0E2' }}>
+                From
+                <input
+                  type="number"
+                  min={1}
+                  max={200}
+                  value={pitStartTable}
+                  onChange={(e) => { setPitStartTable(Number(e.target.value) || 1); setPitIndex(0); }}
+                  style={{ width: 58, marginLeft: 6, padding: '4px 6px', borderRadius: 6, border: '1px solid #2A4560', background: '#061220', color: '#F2F7FF' }}
+                />
+              </label>
+              <label style={{ fontSize: 12, color: '#BDD0E2' }}>
+                To
+                <input
+                  type="number"
+                  min={1}
+                  max={200}
+                  value={pitEndTable}
+                  onChange={(e) => { setPitEndTable(Number(e.target.value) || 10); setPitIndex(0); }}
+                  style={{ width: 58, marginLeft: 6, padding: '4px 6px', borderRadius: 6, border: '1px solid #2A4560', background: '#061220', color: '#F2F7FF' }}
+                />
+              </label>
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 8 }}>
-            {rollCallRows.map((row) => (
-              <div
-                key={row.tNum}
-                data-testid={`roll-call-row-${row.tNum}`}
-                style={{
-                  padding: '10px 12px',
-                  borderRadius: 10,
-                  background: '#0A1829',
-                  border: `1px solid ${!row.paired ? '#2A4560' : row.online ? '#1054AE' : 'rgba(239, 68, 68, 0.55)'}`,
-                  fontSize: 12,
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                  <span style={{ fontWeight: 800, color: '#F2F7FF' }}>Table {row.tNum}</span>
-                  <span style={{ fontSize: 11, fontWeight: 800, color: !row.paired ? '#9FB3C8' : row.online ? '#F2F7FF' : '#FCA5A5' }}>
-                    {!row.paired ? 'Open' : row.online ? 'Online' : 'Offline'}
-                  </span>
+          {activePitRow && (
+            <div
+              data-testid="pit-wizard-active-card"
+              style={{
+                padding: 16,
+                borderRadius: 12,
+                background: '#0A1829',
+                border: '1px solid #1054AE',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ fontSize: 18, fontWeight: 900, color: '#F2F7FF' }}>
+                  Table {activePitRow.tNum} ({pitIndex + 1} Of {pitTables.length})
                 </div>
-                {row.paired && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 11, color: '#BDD0E2' }}>
-                    <span>{row.batteryPct !== null ? `${row.batteryPct}%${row.charging ? ' AC' : ''}` : 'Battery N/A'}</span>
-                    <span>· Cam: {row.camera}</span>
-                    {!row.versionMatch && <span style={{ color: '#FCA5A5', fontWeight: 700 }}>· Update Needed</span>}
-                  </div>
-                )}
+                <span style={{ fontSize: 12, fontWeight: 800, color: activePitRow.paired ? '#F2F7FF' : '#FCA5A5' }}>
+                  {activePitRow.paired ? (activePitRow.online ? 'Paired & Online' : 'Paired (Offline)') : 'Open For Pairing'}
+                </span>
               </div>
-            ))}
-          </div>
+              <div style={{ fontSize: 12, color: '#BDD0E2', fontFamily: 'monospace', wordBreak: 'break-all' }}>
+                Active Pairing Code: {pitRotatedQr[activePitRow.tNum] || `CMD-TABLE-${activePitRow.tNum}`}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={rotatingQrTable === activePitRow.tNum}
+                  data-testid="rotate-table-qr-btn"
+                  onClick={() => handleRotateTableQr(activePitRow.tNum)}
+                  style={{ minHeight: 44 }}
+                >
+                  <RefreshCw size={14} aria-hidden="true" />
+                  {rotatingQrTable === activePitRow.tNum ? 'Rotating...' : `Rotate Table ${activePitRow.tNum} QR`}
+                </SatinButton>
+                <SatinButton
+                  variant="ghost"
+                  size="sm"
+                  disabled={pitIndex <= 0}
+                  onClick={() => setPitIndex((i) => Math.max(0, i - 1))}
+                  style={{ minHeight: 44 }}
+                >
+                  Previous Table
+                </SatinButton>
+                <SatinButton
+                  variant="primary"
+                  size="sm"
+                  disabled={pitIndex >= pitTables.length - 1}
+                  data-testid="pit-wizard-next-btn"
+                  onClick={() => setPitIndex((i) => Math.min(pitTables.length - 1, i + 1))}
+                  style={{ minHeight: 44 }}
+                >
+                  Next Table
+                </SatinButton>
+              </div>
+            </div>
+          )}
         </SatinPanel>
       )}
 
-      {/* Tab 2: Recent Activity */}
+      {/* Tab 3: Dealer Down vs. Time-Clock Reconciliation Audit */}
+      {tab === 'dealer_audit' && (
+        <SatinPanel depth="inset" style={{ padding: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+            <span style={{ fontSize: 13, fontWeight: 800, color: '#F2F7FF' }}>
+              Dealer Down &amp; Time-Clock Audit (Last 24h)
+            </span>
+            <SatinButton variant="ghost" size="sm" onClick={fetchDealerAudit} style={{ minHeight: 40 }}>
+              <RefreshCw size={13} aria-hidden="true" /> Refresh Audit
+            </SatinButton>
+          </div>
+          {auditLoading ? (
+            <div style={{ padding: 20, textAlign: 'center', color: '#BDD0E2', fontSize: 13 }}>
+              Checking Dealer Shifts Against Scanned Downs...
+            </div>
+          ) : !auditResult || asArray(auditResult.anomalies).length === 0 ? (
+            <div data-testid="dealer-audit-clean" style={{ padding: 20, textAlign: 'center', color: '#F2F7FF', fontSize: 13 }}>
+              All Dealer Shifts Reconciled Cleanly ({auditResult?.checkedShifts ?? 0} Shifts Checked).
+            </div>
+          ) : (
+            <div data-testid="dealer-audit-anomalies" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {asArray(auditResult.anomalies).map((item, idx) => (
+                <div
+                  key={`${item.type}-${item.shiftId || idx}`}
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    background: '#0A1829',
+                    border: '1px solid rgba(239, 68, 68, 0.55)',
+                    color: '#F2F7FF',
+                    fontSize: 12,
+                    fontWeight: 700,
+                  }}
+                >
+                  {item.message}
+                </div>
+              ))}
+            </div>
+          )}
+        </SatinPanel>
+      )}
+
+      {/* Tab 4: Recent Activity */}
       {tab === 'activity' && (
         <SatinPanel depth="inset" style={{ padding: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
@@ -339,14 +843,14 @@ export default function TabletKioskEnhancementsModal({
         </SatinPanel>
       )}
 
-      {/* Tab 3: iPadOS Kiosk Profile */}
+      {/* Tab 5: iPadOS Kiosk Profile + Supervised ABM/MDM Single-App Mode */}
       {tab === 'ipad_kiosk' && (
         <SatinPanel depth="inset" style={{ padding: 16 }}>
           <div style={{ fontSize: 15, fontWeight: 800, color: '#F2F7FF', marginBottom: 6 }}>
-            iPadOS Full-Screen Web Clip &amp; Guided Access Setup
+            iPadOS Full-Screen Web Clip &amp; Supervised MDM Single-App Mode
           </div>
           <p style={{ margin: '0 0 12px', fontSize: 12, color: '#BDD0E2', lineHeight: 1.5 }}>
-            Install This Profile On Each Room iPad To Create A Dedicated Full-Screen Home Screen App With Zero Safari URL Bar. Pair With Apple Guided Access To Lock Out The Home Swipe Gesture.
+            Install The Standard Web Clip Profile With Guided Access For Unmanaged iPads, Or Push The Supervised MDM Single-App Profile Through Apple Business Manager For Zero-Touch Room Deployments.
           </p>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
             <SatinButton
@@ -358,16 +862,25 @@ export default function TabletKioskEnhancementsModal({
             >
               <Download size={15} aria-hidden="true" /> Download iPad Kiosk Profile (.mobileconfig)
             </SatinButton>
-            {downloadedProfile && (
+            <SatinButton
+              variant="secondary"
+              size="md"
+              data-testid="download-supervised-mdm-btn"
+              onClick={handleDownloadSupervisedMdm}
+              style={{ minHeight: 44 }}
+            >
+              <Shield size={15} aria-hidden="true" /> Download Supervised MDM Profile
+            </SatinButton>
+            {(downloadedProfile || downloadedMdmProfile) && (
               <span data-testid="ipad-profile-downloaded-badge" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}>
                 <CheckCircle2 size={14} aria-hidden="true" /> Profile Downloaded
               </span>
             )}
           </div>
           <ol style={{ margin: 0, paddingLeft: 20, fontSize: 12, color: '#BDD0E2', lineHeight: 1.7 }}>
-            <li>Open Settings On The iPad → General → VPN &amp; Device Management → Install Club Commander Kiosk Profile.</li>
-            <li>Open Settings → Accessibility → Guided Access → Turn On And Set A Room Passcode.</li>
-            <li>Launch Club Commander Tablets From The Home Screen, Claim The Table, And Triple-Click The Top Button To Start Guided Access.</li>
+            <li>Standard iPad: Open Settings → General → VPN &amp; Device Management → Install Club Commander Kiosk Profile, Then Enable Guided Access.</li>
+            <li>Supervised Fleet (30+ iPads): Upload The Supervised MDM Profile To Apple Business Manager / Jamf / Mosyle To Enforce Single-App Lock Automatically.</li>
+            <li>Launch Club Commander Tablets From The Home Screen And Tap This Device Is Table N To Lock In Full Screen.</li>
           </ol>
         </SatinPanel>
       )}

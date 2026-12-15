@@ -64,13 +64,16 @@ import {
 import {
     IPAD_PWA_HINT_DISMISSED_KEY,
     computeFleetHealthAlerts,
+    computeScheduledDimLevel,
     createTabletTabGuard,
+    detectWeakCharger,
     formatDealerDownMinutes,
     readTabletDimLevel,
     shouldShowIpadPwaInstallHint,
     triggerTabletScanFeedback,
     writeTabletDimLevel,
 } from '../../src/lib/commander/tabletKioskGuards';
+import { startNfcBadgeListener } from '../../src/lib/commander/nfcBadgeReader';
 import TabletKioskErrorBoundary from '../../src/components/commander/tablets/TabletKioskErrorBoundary';
 import { listPendingActions } from '../../src/lib/commander/offlineActionQueue';
 import {
@@ -502,10 +505,17 @@ export default function TableTabletsPage() {
     const [dimLevel, setDimLevel] = useState(100);
     const [portraitWarning, setPortraitWarning] = useState(false);
     const [offlineQueueCount, setOfflineQueueCount] = useState(0);
+    const [offlineQueueDrawerOpen, setOfflineQueueDrawerOpen] = useState(false);
+    const [offlineQueueItems, setOfflineQueueItems] = useState([]);
     const [unclockedDealerPrompt, setUnclockedDealerPrompt] = useState(null);
     const [clockingInDealer, setClockingInDealer] = useState(false);
+    const [outgoingNextFlash, setOutgoingNextFlash] = useState(null);
+    const [assetTags, setAssetTags] = useState({});
+    const [dimSchedule, setDimSchedule] = useState(null);
+    const [nfcReady, setNfcReady] = useState(false);
     const tabGuardRef = useRef(null);
     const prevChargingByTableRef = useRef({});
+    const batterySamplesByTableRef = useRef({});
     const [pinValue, setPinValue] = useState('');
     const [pinError, setPinError] = useState('');
     const [pinLoading, setPinLoading] = useState(false);
@@ -1069,7 +1079,16 @@ export default function TableTabletsPage() {
                     if (number != null && number !== '') (map[String(number)] ||= []).push(device);
                 }
             }
-            const merged = tokenJson?.success ? mergeDeviceTokenTelemetry(map, apiData(tokenJson)) : map;
+            const tokenPayload = tokenJson?.success ? apiData(tokenJson) : null;
+            const merged = tokenPayload ? mergeDeviceTokenTelemetry(map, tokenPayload) : map;
+            if (tokenPayload?.asset_tags && typeof tokenPayload.asset_tags === 'object') {
+                setAssetTags(tokenPayload.asset_tags);
+            }
+            if (tokenPayload?.dim_schedule && typeof tokenPayload.dim_schedule === 'object') {
+                setDimSchedule(tokenPayload.dim_schedule);
+                const scheduledLvl = computeScheduledDimLevel(tokenPayload.dim_schedule);
+                if (scheduledLvl) setDimLevel(scheduledLvl);
+            }
             setRegistryError(false);
             setDisplayStatus(merged);
             return merged;
@@ -1647,6 +1666,18 @@ export default function TableTabletsPage() {
                 .channel(`commander-table-sync-${venueId}`)
                 .on('broadcast', { event: 'table_sync' }, (msg) => {
                     const payload = msg?.payload || {};
+                    if (payload?.reason === 'fleet_sleep') {
+                        if (tableLock?.table_number) setIdleScreenSaverActive(true);
+                        return;
+                    }
+                    if (payload?.reason === 'fleet_wake') {
+                        setIdleScreenSaverActive(false);
+                        return;
+                    }
+                    if (payload?.reason === 'dim_schedule_updated') {
+                        fetchDisplayStatus();
+                        return;
+                    }
                     if (payload?.reason === 'fleet_resync') {
                         const targetTbl = Number(payload?.table_number || 0);
                         const myLockedNum = Number(tableLock?.table_number || 0);
@@ -2414,6 +2445,13 @@ export default function TableTabletsPage() {
                     });
                 } else {
                     setUnclockedDealerPrompt(null);
+                }
+                if (scanPayload?.previous_dealer_ended && scanPayload?.outgoing_next_assignment?.label) {
+                    setOutgoingNextFlash({
+                        dealerName: scanPayload.previous_dealer_ended,
+                        nextLabel: scanPayload.outgoing_next_assignment.label,
+                    });
+                    setTimeout(() => setOutgoingNextFlash(null), 5000);
                 }
                 setScanResult({
                     dealer_name: data.data?.dealer?.name || data.data?.dealer_name || 'Dealer',
@@ -3289,6 +3327,13 @@ const headers = { 'Content-Type': 'application/json' };
                     if (scanPayload?.clocked_in === false && scanPayload?.staff_id) {
                         setUnclockedDealerPrompt({ staff_id: scanPayload.staff_id, dealer_name: dName });
                     }
+                    if (scanPayload?.previous_dealer_ended && scanPayload?.outgoing_next_assignment?.label) {
+                        setOutgoingNextFlash({
+                            dealerName: scanPayload.previous_dealer_ended,
+                            nextLabel: scanPayload.outgoing_next_assignment.label,
+                        });
+                        setTimeout(() => setOutgoingNextFlash(null), 5000);
+                    }
                     fetchAll();
                     broadcastChange('dealers');
                     broadcastChange('tables');
@@ -3305,7 +3350,21 @@ const headers = { 'Content-Type': 'application/json' };
             }
         };
         window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-        return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+        let nfcStop = () => {};
+        startNfcBadgeListener({
+            onScan: (code) => {
+                if (typeof window !== 'undefined' && code) {
+                    window.dispatchEvent(new CustomEvent(HARDWARE_SCAN_EVENT, { detail: { code, source: 'web_nfc' } }));
+                }
+            },
+        }).then((handle) => {
+            if (handle?.supported) setNfcReady(true);
+            if (typeof handle?.stop === 'function') nfcStop = handle.stop;
+        }).catch(() => {});
+        return () => {
+            window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+            nfcStop();
+        };
     }, [lockedTable, venueId, showPinModal, scanningTable, seatScanner, quickPairMode, showPlayerMenu, highHandModal, addTimeModal, crossTableMoveFor, fetchAll]);
 
     // Idle / closed-table screen saver: dims OLED/LCD if locked table has 0 seated
@@ -3339,8 +3398,30 @@ const headers = { 'Content-Type': 'application/json' };
     }, [lockedTable, fullscreenTable]);
 
     const fleetHealthAlerts = useMemo(() => {
-        const result = computeFleetHealthAlerts(displayStatus, Date.now(), {
+        const nowMs = Date.now();
+        const weakChargerTables = new Set();
+        if (displayStatus && typeof displayStatus === 'object') {
+            for (const [key, rawEntry] of Object.entries(displayStatus)) {
+                const entry = Array.isArray(rawEntry) ? rawEntry[0] : rawEntry;
+                const tNum = Number(entry?.table_number ?? key);
+                const pct = entry?.telemetry?.battery_pct ?? entry?.battery_pct;
+                const chg = entry?.telemetry?.battery_charging ?? entry?.battery_charging;
+                if (Number.isInteger(tNum) && typeof chg === 'boolean' && Number.isFinite(Number(pct))) {
+                    const samples = (batterySamplesByTableRef.current[tNum] || []).slice(-11);
+                    if (chg) {
+                        samples.push({ ts: nowMs, batteryPct: Number(pct), charging: true });
+                        batterySamplesByTableRef.current[tNum] = samples;
+                        if (detectWeakCharger(samples).isWeak) weakChargerTables.add(tNum);
+                    } else {
+                        batterySamplesByTableRef.current[tNum] = [];
+                    }
+                }
+            }
+        }
+        const result = computeFleetHealthAlerts(displayStatus, nowMs, {
             prevChargingByTable: prevChargingByTableRef.current,
+            weakChargerTables,
+            assetTagsByTable: assetTags,
         });
         if (displayStatus && typeof displayStatus === 'object') {
             const nextMap = { ...prevChargingByTableRef.current };
@@ -3355,7 +3436,7 @@ const headers = { 'Content-Type': 'application/json' };
             prevChargingByTableRef.current = nextMap;
         }
         return result;
-    }, [displayStatus]);
+    }, [displayStatus, assetTags]);
 
     // ── Renders a single table visualization (reused in grid and fullscreen) ──
     const renderTableVisual = (table, isFullscreen = false) => {
@@ -3923,6 +4004,9 @@ const headers = { 'Content-Type': 'application/json' };
                     venueName={venueName}
                     tables={tables}
                     displayStatus={displayStatus}
+                    fleetAlerts={fleetHealthAlerts}
+                    assetTags={assetTags}
+                    dimSchedule={dimSchedule}
                     onPingTable={canManageFleet ? pingTableTablet : null}
                     onRefreshStatus={refreshDisplayStatus}
                     onResyncFleet={canManageFleet ? handleResyncFleet : null}
@@ -4093,9 +4177,31 @@ const headers = { 'Content-Type': 'application/json' };
                         >
                             Dim {dimLevel}%
                         </SatinButton>
-                        {offlineQueueCount > 0 && (
+                        {nfcReady && (
                             <span
+                                data-testid="locked-nfc-ready-pill"
+                                style={{
+                                    padding: '6px 10px',
+                                    borderRadius: 999,
+                                    fontSize: 11,
+                                    fontWeight: 800,
+                                    background: 'rgba(6, 19, 33, 0.88)',
+                                    border: '1px solid #1054AE',
+                                    color: '#F2F7FF',
+                                }}
+                            >
+                                NFC Ready
+                            </span>
+                        )}
+                        {offlineQueueCount > 0 && (
+                            <button
+                                type="button"
                                 data-testid="locked-offline-queue-pill"
+                                onClick={async () => {
+                                    const items = await listPendingActions().catch(() => []);
+                                    setOfflineQueueItems(Array.isArray(items) ? items : []);
+                                    setOfflineQueueDrawerOpen((v) => !v);
+                                }}
                                 style={{
                                     padding: '6px 10px',
                                     borderRadius: 999,
@@ -4104,11 +4210,79 @@ const headers = { 'Content-Type': 'application/json' };
                                     background: 'rgba(16, 84, 174, 0.9)',
                                     border: '1px solid #445E77',
                                     color: '#F2F7FF',
+                                    cursor: 'pointer',
                                 }}
                             >
                                 {offlineQueueCount} Queued Offline
-                            </span>
+                            </button>
                         )}
+                    </div>
+                )}
+                {/* Offline Queue & Conflict Drawer */}
+                {offlineQueueDrawerOpen && (
+                    <div
+                        role="region"
+                        aria-label="Offline Queue Log"
+                        data-testid="offline-queue-drawer"
+                        style={{
+                            position: 'fixed',
+                            bottom: 58,
+                            left: 12,
+                            zIndex: 2147482800,
+                            width: 320,
+                            maxWidth: 'calc(100vw - 24px)',
+                            padding: 12,
+                            borderRadius: 12,
+                            background: '#0A1829',
+                            border: '2px solid #1054AE',
+                            color: '#F2F7FF',
+                            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.65)',
+                        }}
+                    >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                            <span style={{ fontSize: 12, fontWeight: 800 }}>Offline Queue &amp; Sync Log ({offlineQueueItems.length})</span>
+                            <SatinButton variant="ghost" size="sm" onClick={() => setOfflineQueueDrawerOpen(false)} style={{ minHeight: 30, fontSize: 11 }}>
+                                Close
+                            </SatinButton>
+                        </div>
+                        {offlineQueueItems.length === 0 ? (
+                            <div style={{ fontSize: 11, color: '#BDD0E2' }}>All Offline Actions Synced.</div>
+                        ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 180, overflowY: 'auto' }}>
+                                {offlineQueueItems.map((it, idx) => (
+                                    <div key={it.id || idx} style={{ padding: '6px 8px', borderRadius: 8, background: '#061220', border: '1px solid #2A4560', fontSize: 11 }}>
+                                        <div style={{ fontWeight: 700, color: '#F2F7FF' }}>{it.label || it.type || 'Queued Action'}</div>
+                                        <div style={{ color: it.conflict ? '#FCA5A5' : '#BDD0E2' }}>
+                                            {it.conflict ? `Conflict: ${it.conflict}` : 'Waiting For Connection'}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                )}
+                {/* Outgoing Dealer Next Table / Break Flash */}
+                {outgoingNextFlash && (
+                    <div
+                        role="status"
+                        data-testid="outgoing-dealer-next-banner"
+                        style={{
+                            position: 'fixed',
+                            top: 64,
+                            left: '50%',
+                            transform: 'translateX(-50%)',
+                            zIndex: 2147482800,
+                            padding: '10px 18px',
+                            borderRadius: 12,
+                            background: '#1054AE',
+                            border: '2px solid #F2F7FF',
+                            color: '#F2F7FF',
+                            fontSize: 14,
+                            fontWeight: 900,
+                            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.6)',
+                        }}
+                    >
+                        Outgoing: {outgoingNextFlash.dealerName} → Next: {outgoingNextFlash.nextLabel}
                     </div>
                 )}
                 {/* Unclocked-In Dealer 1-Tap Clock-In Prompt */}
@@ -4428,8 +4602,8 @@ const headers = { 'Content-Type': 'application/json' };
                         </div>
                     )}
 
-                    {/* Proactive Low-Battery, Unplugged Cord, Stale Version & Offline Fleet Alert Strip */}
-                    {(fleetHealthAlerts.lowBattery.length > 0 || fleetHealthAlerts.offline.length > 0 || fleetHealthAlerts.unplugged.length > 0 || fleetHealthAlerts.staleVersion.length > 0) && (
+                    {/* Proactive Low-Battery, Weak Charger, Unplugged Cord, Stale Version & Offline Fleet Alert Strip */}
+                    {(fleetHealthAlerts.lowBattery.length > 0 || fleetHealthAlerts.weakCharger?.length > 0 || fleetHealthAlerts.offline.length > 0 || fleetHealthAlerts.unplugged.length > 0 || fleetHealthAlerts.staleVersion.length > 0) && (
                         <div
                             role="status"
                             data-testid="fleet-health-alert-strip"
@@ -4453,6 +4627,11 @@ const headers = { 'Content-Type': 'application/json' };
                                 {fleetHealthAlerts.lowBattery.length > 0 && (
                                     <span>
                                         Low Battery: {fleetHealthAlerts.lowBattery.map((item) => `Table ${item.tableNumber} (${item.batteryPct}%)`).join(', ')}
+                                    </span>
+                                )}
+                                {fleetHealthAlerts.weakCharger?.length > 0 && (
+                                    <span>
+                                        Weak Charger: {fleetHealthAlerts.weakCharger.map((item) => `Table ${item.tableNumber}${item.assetTag ? ` (${item.assetTag})` : ''}`).join(', ')}
                                     </span>
                                 )}
                                 {fleetHealthAlerts.unplugged.length > 0 && (

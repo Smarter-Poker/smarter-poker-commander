@@ -56,6 +56,7 @@ import {
   broadcastTableSync,
 } from '../../../src/lib/commander/tableTabletAuth';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { reconcileDealerDownsAndShifts } from '../../../src/lib/commander/dealerReconciliation';
 
 const MAX_PAIRED_DEVICES_TRACKED = 200;
 const PING_TTL_MS = 24 * 60 * 60 * 1000;
@@ -579,7 +580,8 @@ async function handleGet(req, res) {
   const sb = getSupabase();
   const now = Date.now();
 
-  if (String(req.query?.action || '').trim().toLowerCase() === 'audit_log') {
+  const getAction = String(req.query?.action || '').trim().toLowerCase();
+  if (getAction === 'audit_log') {
     if (denyUnlessRole(res, staff, ['owner', 'manager', 'admin'], 'Tablet Activity Log')) return;
     const { data: logs, error: logErr } = await sb
       .from('commander_audit_logs')
@@ -590,6 +592,12 @@ async function handleGet(req, res) {
         'tablet_offline_takeover',
         'tablet_active_replaced',
         'tablet_fleet_resynced',
+        'tablet_asset_tag_updated',
+        'tablet_dim_schedule_updated',
+        'tablet_fleet_sleep',
+        'tablet_fleet_wake',
+        'tablet_qr_rotated',
+        'tablet_health_digest',
         'device_credentials_revoked',
         'device_credential_revoked',
         'device_paired_via_qr',
@@ -601,6 +609,48 @@ async function handleGet(req, res) {
       return res.status(200).json({ success: true, data: { events: [] } });
     }
     return res.status(200).json({ success: true, data: { events: Array.isArray(logs) ? logs : [] } });
+  }
+
+  if (getAction === 'reconcile_downs') {
+    if (denyUnlessRole(res, staff, ['owner', 'manager', 'admin'], 'Dealer Down Reconciliation')) return;
+    const sinceIso = new Date(now - 24 * 60 * 60 * 1000).toISOString();
+    const [shiftsRes, rotsRes, staffRes] = await Promise.all([
+      sb
+        .from('commander_time_clock')
+        .select('id, staff_id, clock_in, clock_out')
+        .eq('venue_id', venueId)
+        .gte('clock_in', sinceIso)
+        .limit(200),
+      sb
+        .from('commander_dealer_rotations')
+        .select('id, dealer_id, dealer_name, table_number, started_at, ended_at')
+        .eq('venue_id', venueId)
+        .gte('started_at', sinceIso)
+        .limit(500),
+      sb
+        .from('commander_staff')
+        .select('id, display_name, role')
+        .eq('venue_id', venueId)
+        .eq('is_active', true)
+        .limit(300),
+    ]);
+    const staffMap = new Map(
+      (Array.isArray(staffRes.data) ? staffRes.data : []).map((s) => [String(s.id), s])
+    );
+    const dealerShifts = (Array.isArray(shiftsRes.data) ? shiftsRes.data : [])
+      .map((sh) => {
+        const st = staffMap.get(String(sh.staff_id));
+        const role = String(st?.role || '').toLowerCase();
+        if (st && !['dealer', 'dualrate'].includes(role)) return null;
+        return { ...sh, staff_name: st?.display_name || 'Dealer' };
+      })
+      .filter(Boolean);
+    const result = reconcileDealerDownsAndShifts({
+      shifts: dealerShifts,
+      rotations: Array.isArray(rotsRes.data) ? rotsRes.data : [],
+      nowMs: now,
+    });
+    return res.status(200).json({ success: true, data: result });
   }
 
   const [revocationState, displaysRes] = await Promise.all([
@@ -727,6 +777,8 @@ async function handleGet(req, res) {
       venue_id: venueId,
       devices,
       fleet_power_mode: tcConfig.fleet_power_mode || null,
+      asset_tags: tcConfig.tablet_asset_tags && typeof tcConfig.tablet_asset_tags === 'object' ? tcConfig.tablet_asset_tags : {},
+      dim_schedule: tcConfig.tablet_dim_schedule && typeof tcConfig.tablet_dim_schedule === 'object' ? tcConfig.tablet_dim_schedule : null,
     },
   });
 }
@@ -2141,6 +2193,87 @@ async function handlePatch(req, res) {
     });
   }
 
+  if (action === 'set_asset_tag') {
+    const tableNum = parseTableNumber(body.table_number);
+    if (!Number.isInteger(tableNum)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Table Number Is Required For Asset Tag' },
+      });
+    }
+    const cleanTag = String(body.asset_tag || '').trim().slice(0, 40);
+    const current = await readDeviceRevocationState(sb, staff.venue_id);
+    const existingTags = (current.row?.desk_customization?.tc_config?.tablet_asset_tags && typeof current.row.desk_customization.tc_config.tablet_asset_tags === 'object')
+      ? { ...current.row.desk_customization.tc_config.tablet_asset_tags }
+      : {};
+    if (cleanTag) {
+      existingTags[String(tableNum)] = cleanTag;
+    } else {
+      delete existingTags[String(tableNum)];
+    }
+    await setDeskKey(sb, {
+      venueId: staff.venue_id,
+      path: ['tc_config', 'tablet_asset_tags'],
+      value: existingTags,
+      updatedBy,
+    });
+    await audit('tablet_asset_tag_updated', staff, { table_number: tableNum, asset_tag: cleanTag || null }, req);
+    return res.status(200).json({
+      success: true,
+      data: { table_number: tableNum, asset_tag: cleanTag || null, asset_tags: existingTags },
+    });
+  }
+
+  if (action === 'set_dim_schedule') {
+    const rawSched = body.schedule && typeof body.schedule === 'object' ? body.schedule : {};
+    const clampLvl = (v, fb) => (Number(v) === 50 || Number(v) === 75 || Number(v) === 100 ? Number(v) : fb);
+    const clampHr = (v, fb) => (Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 23 ? Number(v) : fb);
+    const schedule = {
+      enabled: rawSched.enabled === true,
+      dayStartHour: clampHr(rawSched.dayStartHour, 8),
+      eveningStartHour: clampHr(rawSched.eveningStartHour, 19),
+      overnightStartHour: clampHr(rawSched.overnightStartHour, 0),
+      dayLevel: clampLvl(rawSched.dayLevel, 100),
+      eveningLevel: clampLvl(rawSched.eveningLevel, 75),
+      overnightLevel: clampLvl(rawSched.overnightLevel, 50),
+      updated_at: new Date().toISOString(),
+    };
+    await setDeskKey(sb, {
+      venueId: staff.venue_id,
+      path: ['tc_config', 'tablet_dim_schedule'],
+      value: schedule,
+      updatedBy,
+    });
+    broadcastTableSync({
+      venueId: staff.venue_id,
+      tableNumber: null,
+      reason: 'dim_schedule_updated',
+    });
+    await audit('tablet_dim_schedule_updated', staff, { schedule }, req);
+    return res.status(200).json({ success: true, data: { schedule } });
+  }
+
+  if (action === 'sleep_fleet' || action === 'wake_fleet') {
+    const isSleep = action === 'sleep_fleet';
+    const mode = isSleep ? 'dim' : 'wake';
+    await setDeskKey(sb, {
+      venueId: staff.venue_id,
+      path: ['tc_config', 'fleet_power_mode'],
+      value: { mode, updated_at: new Date().toISOString(), by: staff.display_name || staff.id || null },
+      updatedBy,
+    });
+    broadcastTableSync({
+      venueId: staff.venue_id,
+      tableNumber: null,
+      reason: isSleep ? 'fleet_sleep' : 'fleet_wake',
+    });
+    await audit(isSleep ? 'tablet_fleet_sleep' : 'tablet_fleet_wake', staff, { mode }, req);
+    return res.status(200).json({
+      success: true,
+      data: { mode, action, timestamp: new Date().toISOString() },
+    });
+  }
+
   if (action === 'ping') {
     const tableNum = parseTableNumber(body.table_number);
     if (!Number.isInteger(tableNum)) {
@@ -2499,6 +2632,49 @@ export default async function handler(req, res) {
     if (postAction === 'claim_table') return await handleClaimTable(req, res);
     if (postAction === 'takeover_offline') return await handleTakeoverOfflineTable(req, res);
     if (postAction === 'replace_active') return await handleTakeoverOfflineTable(req, res, { allowActiveReplace: true });
+    if (postAction === 'rotate_table_qr') {
+      const manager = await guardManager(req, res);
+      if (!manager) return;
+      if (Object.hasOwn(body, 'venue_id') && denyCrossVenue(res, manager, body, 'Rotate Table QR')) return;
+      const tableNum = parseTableNumber(body.table_number);
+      if (!Number.isInteger(tableNum)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Valid Table Number Is Required To Rotate QR' },
+        });
+      }
+      const sb = getSupabase();
+      const updatedBy = manager.linked_user_id || manager.user_id || null;
+      await revokeTableDeviceCredentials(sb, manager.venue_id, tableNum, updatedBy);
+      const signed = signPairingCode({
+        venue_id: manager.venue_id,
+        table_number: tableNum,
+        kind: 'tablet',
+        issued_by: manager.id || null,
+      });
+      await audit('tablet_qr_rotated', manager, { table_number: tableNum }, req);
+      return res.status(200).json({
+        success: true,
+        data: {
+          table_number: tableNum,
+          pairing_code: signed.code,
+          expires_at: signed.expires_at,
+          rotated: true,
+        },
+      });
+    }
+    if (postAction === 'send_health_digest') {
+      const manager = await guardManager(req, res);
+      if (!manager) return;
+      if (Object.hasOwn(body, 'venue_id') && denyCrossVenue(res, manager, body, 'Fleet Health Digest')) return;
+      const summary = String(body.summary || '').trim().slice(0, 1500);
+      const counts = body.counts && typeof body.counts === 'object' ? body.counts : {};
+      await audit('tablet_health_digest', manager, { summary, counts }, req);
+      return res.status(200).json({
+        success: true,
+        data: { recorded: true, timestamp: new Date().toISOString(), counts },
+      });
+    }
 
     const staff = await guardStaff(req, res);
     if (!staff) return;

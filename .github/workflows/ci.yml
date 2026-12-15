@@ -335,21 +335,20 @@ jobs:
 
   # Browser shards: download the single verified production build uploaded by
   # `verify`, start it on :3199 with the same session secret the probe uses,
-  # and run shard N of 6 of both browser suites. Together the six shards run
+  # and run shard N of 8 of both browser suites. Together the eight shards run
   # every spec and every route; fail-fast is off so every shard reports.
-  # 2026-12-14: shard 6 completed all 102 Playwright tests in 13.6 minutes,
-  # then the 15-minute job ceiling canceled its mandatory API-resilience sweep.
-  # Allow both suites, startup and runner variance within a bounded 25 minutes.
+  # 2026-12-15: expanded from 6 to 8 shards so the heavy TV/tablet soak specs
+  # no longer crowd a single shard and trigger runner-load flakes.
   # The test matrix, assertions and required aggregate build remain unchanged.
   browser:
-    name: browser (${{ matrix.shard }}/6)
+    name: browser (${{ matrix.shard }}/8)
     needs: [verify]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -386,7 +385,7 @@ jobs:
           # The spec list lives in scripts/ci/browser-specs.txt, one per line, so parallel
           # pull requests add a line there instead of all editing this one line.
           mapfile -t SPECS < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' scripts/ci/browser-specs.txt)
-          CHROME_PATH="$CHROME_PATH" npx playwright test "${SPECS[@]}" --project=chromium --reporter=line,html --shard=${{ matrix.shard }}/6
+          CHROME_PATH="$CHROME_PATH" npx playwright test "${SPECS[@]}" --project=chromium --reporter=line,html --shard=${{ matrix.shard }}/8
       # 2026-11-28: no staff page white-screens on a bad API answer. The same
       # `next start` build (started in this shard above) opens every
       # route in the header registry with every /api answer replaced by an
@@ -399,7 +398,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           COMMANDER_ORIGIN: http://127.0.0.1:3199
-          RESILIENCE_SHARD: ${{ matrix.shard }}/6
+          RESILIENCE_SHARD: ${{ matrix.shard }}/8
         run: |
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
           if [ -z "$CHROME_PATH" ]; then echo "::error::no Chrome on the runner for the API resilience check"; exit 1; fi

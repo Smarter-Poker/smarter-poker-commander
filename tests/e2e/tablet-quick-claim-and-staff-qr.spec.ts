@@ -198,6 +198,8 @@ test('Table Tablet 1-Tap Claim, Fleet Tools, Glare Dimmer, Hands-Free Dealer Pus
             table_number: 1,
             clocked_in: false,
             staff_id: 'staff-dealer-7',
+            previous_dealer_ended: 'Pat Outgoing',
+            outgoing_next_assignment: { label: 'Table 2', tableNumber: 2 },
           },
         }),
       });
@@ -247,13 +249,20 @@ test('Table Tablet 1-Tap Claim, Fleet Tools, Glare Dimmer, Hands-Free Dealer Pus
   await page.getByTestId('fleet-resync-all-btn').click();
   await expect.poll(() => resyncCalled).toBe(true);
 
-  // 2. Fleet Tools -> Morning Roll Call, Recent Activity, and iPad Kiosk Profile
+  // 2. Fleet Tools -> Morning Roll Call, Pair Entire Pit, Dealer Audit, Recent Activity, and iPad Kiosk / Supervised MDM
   await page.getByTestId('fleet-tools-nav-btn').click();
   await expect(page.getByTestId('run-morning-roll-call-btn')).toBeVisible({ timeout: 10000 });
+  await expect(page.getByTestId('sleep-fleet-btn')).toBeVisible();
+  await expect(page.getByTestId('fleet-health-digest-preview')).toBeVisible();
+  await page.getByTestId('fleet-tools-tab-pair-pit').click();
+  await expect(page.getByTestId('pit-wizard-active-card')).toBeVisible();
+  await page.getByTestId('fleet-tools-tab-dealer-audit').click();
+  await expect(page.getByTestId('dealer-audit-clean')).toBeVisible();
   await page.getByTestId('fleet-tools-tab-activity').click();
   await expect(page.getByTestId('tablet-activity-list')).toContainText('Tablet Claimed · Table 1');
   await page.getByTestId('fleet-tools-tab-ipad-kiosk').click();
   await expect(page.getByTestId('download-ipad-mobileconfig-btn')).toBeVisible();
+  await expect(page.getByTestId('download-supervised-mdm-btn')).toBeVisible();
   await page.getByRole('button', { name: 'Close Tablet Fleet Tools' }).click();
 
   // 3. Assign This Tablet -> Pre-Mount Device Check + Test Chime + Table 1 open + Table 2 Take Over Offline
@@ -281,6 +290,8 @@ test('Table Tablet 1-Tap Claim, Fleet Tools, Glare Dimmer, Hands-Free Dealer Pus
     }));
   });
   await expect.poll(() => handsFreeDealerCode).toBe('STAFF-990088-DEALER7');
+  await expect(page.getByTestId('outgoing-dealer-next-banner')).toContainText('Outgoing: Pat Outgoing');
+  await expect(page.getByTestId('outgoing-dealer-next-banner')).toContainText('Table 2');
   await expect(page.getByTestId('unclocked-dealer-banner')).toBeVisible({ timeout: 10000 });
   await page.getByTestId('unclocked-dealer-clock-in-btn').click();
   await expect.poll(() => clockInCalled).toBe(true);
