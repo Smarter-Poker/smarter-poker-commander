@@ -13,6 +13,7 @@ import { logAudit } from '../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
+import { sweepSessionBonuses } from '../../src/lib/commander/loyaltyAwards';
 import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
 import { parseBreakMeta, encodeNotesWithBreak, computeNetHoursWorked } from './time-clock';
 import { releaseAllTableSeatsForVenue } from '../../src/lib/commander/tableSeatMirror';
@@ -1518,6 +1519,15 @@ async function closeDay(req, res, staff) {
       close = upsertedClose;
     }
 
+    // Loyalty catch-up: session bonuses for every member session that ended this
+    // business day by any route (stop, seat-hold, must-move, expiry). Idempotent.
+    try {
+      const loyaltyRange = businessDayRange(targetCloseDate, timeZone, rolloverHour);
+      if (loyaltyRange) await sweepSessionBonuses(supabase, venueId, { sinceIso: loyaltyRange.start, untilIso: loyaltyRange.end });
+    } catch (loyaltyErr) {
+      console.warn('[close-day] loyalty sweep skipped:', loyaltyErr?.message || loyaltyErr);
+    }
+
     // CD-P0-7: Mark the room closed in commander_venue_settings ONLY when closing today's live business day.
     // Closing an unlocked historical day (targetCloseDate < todayDateKey) must NEVER close today's live room.
     let resultingRoomOpen = venueSettingsRow?.room_open ?? false;
@@ -1567,6 +1577,24 @@ async function closeDay(req, res, staff) {
       console.warn('[close-day] scheduled reports failed:', reportErr?.message || reportErr);
     }
 
+    // Phase 6: Auto-refund expired unhonored kiosk vouchers (>24h) and archive
+    // the previous season if a cadence boundary rolled over (best-effort, never blocks close).
+    let rewardsMaintenance = null;
+    try {
+      if (typeof supabase.rpc === 'function') {
+        const [vRes, aRes] = await Promise.all([
+          supabase.rpc('commander_refund_expired_kiosk_vouchers', { p_venue: Number(venueId), p_max_age_hours: 24 }),
+          supabase.rpc('commander_archive_previous_season', { p_venue: Number(venueId) }),
+        ]);
+        rewardsMaintenance = {
+          expired_vouchers_refunded: vRes?.data?.refunded_count || 0,
+          season_archived: aRes?.data?.archived || 0,
+        };
+      }
+    } catch (maintErr) {
+      console.warn('[close-day] rewards maintenance warning:', maintErr?.message || maintErr);
+    }
+
     return res.status(200).json({
       success: true,
       data: {
@@ -1577,6 +1605,7 @@ async function closeDay(req, res, staff) {
         room_open: resultingRoomOpen,
         historical_close: isHistoricalClose,
         scheduled_reports: scheduledReports,
+        ...(rewardsMaintenance ? { rewards_maintenance: rewardsMaintenance } : {}),
       },
     });
   } catch (error) {

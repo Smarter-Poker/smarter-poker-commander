@@ -36,6 +36,9 @@ import { usePublicWaitlistDetails } from '../../../src/hooks/usePublicWaitlistAc
 import { apiData, readJson } from '../../../src/lib/commander/apiShape';
 import { isSamePlayer } from '../../../src/lib/commander/playerIdentity';
 import { averageWaitMinutes } from '../../../src/lib/commander/waitEstimateClient';
+import useEarnedTierBadges, { badgeForId } from '../../../src/lib/commander/useEarnedTierBadges';
+const HostAlertsBar = dynamic(() => import('../../../src/components/commander/shared/HostAlertsBar'), { ssr: false });
+import EarnedTierBadge from '../../../src/components/commander/shared/EarnedTierBadge';
 
 const WaitlistDeskBanners = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistDeskBanners'), { ssr: false });
 const WaitlistMustMoveColumns = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistMustMoveColumns'), { ssr: false });
@@ -560,6 +563,7 @@ export default function WaitlistDesk() {
   }, [fetchData]);
 
   const [venueId] = useState(() => getVenueId());
+  const tierBadges = useEarnedTierBadges(venueId, waitlists.map((w) => w?.player_id), updatedAt);
   const publicDetails = usePublicWaitlistDetails(venueId, venueProfile);
   const publicAccess = publicDetails.mode;
   const sync = useCommanderSync(venueId, () => fetchData(), { entities: ['waitlist', 'tables', 'games'] });
@@ -1460,6 +1464,7 @@ export default function WaitlistDesk() {
       <div className="wl-desk"
         style={{ minHeight: '100vh', background: c.bgColor, color: c.textColor, fontFamily: "var(--font-inter), 'Segoe UI', sans-serif", display: 'flex', flexDirection: 'column' }}>
 
+        <HostAlertsBar venueId={venueId} />
         {/* ═══ TOP BAR ═══ */}
         <PageHelp
           title="Waitlist Desk"
@@ -1655,6 +1660,7 @@ export default function WaitlistDesk() {
                                   {searchLower && /\d{4}$/.test(String(entry.player_phone || '').replace(/\D/g, '')) && (
                                     <small>Phone Ending {String(entry.player_phone).replace(/\D/g, '').slice(-4)}</small>
                                   )}
+                                  <EarnedTierBadge badge={badgeForId(tierBadges, entry.player_id)} />
                                   {isCheckedIn && <CheckCircle size={14} color="#F2F7FF" title="Arrived" />}
                                 </div>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>

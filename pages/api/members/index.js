@@ -56,6 +56,7 @@ function getSupabase() {
 }
 
 const VALID_STATUSES = ['active', 'suspended', 'expired', 'banned'];
+const EARNED_TIER_FILTERS = new Set(['Standard', 'Gold', 'Platinum', 'VIP', 'Tier5', 'almost_next']);
 const ALLOWED_ID_TYPES = new Set(['drivers_license', 'state_id', 'passport', 'id_card', 'military_id', 'tribal_id', 'other']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LINKED_PROFILE_SELECT = 'id, username, display_name, full_name, avatar_url';
@@ -132,6 +133,7 @@ async function handleList(req, res, staff) {
     vip,
     linked,
     filter,
+    earned_tier,
     sort = 'created_at',
     dir = 'desc',
     page = 1,
@@ -161,9 +163,21 @@ async function handleList(req, res, staff) {
   const sortCol = Object.hasOwn(SORT_COLUMNS, sort) ? SORT_COLUMNS[sort] : 'created_at';
   const ascending = String(dir).toLowerCase() === 'asc';
 
-  let query = getSupabase()
-    .from('commander_members')
-    .select('*', { count: 'exact' })
+  // Earned tier filter (2026-12-14): one SQL call evaluates every member's
+  // earned tier and returns commander_members rows, so the same filters, sort
+  // and paging below chain onto it. Never one request per row.
+  const earnedTier = String(earned_tier || '').trim();
+  if (earnedTier && !EARNED_TIER_FILTERS.has(earnedTier)) {
+    return res.status(400).json({ success: false, error: 'Choose A Valid Earned Tier' });
+  }
+  let query = earnedTier
+    ? getSupabase()
+      .rpc('commander_members_by_earned_tier', { p_venue: Number(venue_id), p_tier: earnedTier }, { count: 'exact' })
+      .select('*')
+    : getSupabase()
+      .from('commander_members')
+      .select('*', { count: 'exact' });
+  query = query
     .eq('venue_id', venue_id)
     .order(sortCol, { ascending, nullsFirst: false })
     .order('id', { ascending: true });
@@ -299,7 +313,7 @@ async function handleList(req, res, staff) {
 
   let { data: members, error, count } = await query;
 
-  if (error && String(error.code || '') === '42703' && String(needs_card) === 'true') {
+  if (error && String(error.code || '') === '42703' && String(needs_card) === 'true' && !earnedTier) {
     let fallbackQuery = getSupabase()
       .from('commander_members')
       .select('*', { count: 'exact' })

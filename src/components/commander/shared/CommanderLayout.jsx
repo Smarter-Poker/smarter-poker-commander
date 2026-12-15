@@ -8,6 +8,8 @@ import GlobalHeader from './GlobalHeader';
 // prompt (2026-12-11). Client only, and loaded after the page.
 const StaffTwoFactorPrompt = dynamic(() => import('../security/StaffTwoFactorPrompt'), { ssr: false });
 const GlobalFloorCallOverlay = dynamic(() => import('./GlobalFloorCallOverlay'), { ssr: false });
+// VIP arrival and tier-up alerts for Floor, Brush and Host staff (2026-12-14).
+const HostAlertsBar = dynamic(() => import('./HostAlertsBar'), { ssr: false });
 
 const renderGlobalHeader = (props) => <GlobalHeader {...props} />;
 
@@ -24,6 +26,7 @@ export default function CommanderLayout({ dashboardCardIds: _unusedIds, dashboar
   return (
     <>
       <GlobalFloorCallOverlay positionMode="sticky" />
+      <HostAlertsBar />
       <SharedCommanderLayout {...props} renderGlobalHeader={renderGlobalHeader} renderAccountMenu={renderAccountMenu} />
       <StaffTwoFactorPrompt openRequest={openRequest} />
     </>

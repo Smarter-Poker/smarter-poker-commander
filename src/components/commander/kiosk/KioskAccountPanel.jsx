@@ -7,6 +7,7 @@ import { KioskIcon } from './KioskChrome';
 import { SatinButton } from '../shared/Satin';
 import MemberLeagueBadges from '../leagues/MemberLeagueBadges';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
+import { rt } from '../../../lib/commander/playerRewardsI18n';
 
 const TABS = ['Overview', 'Visit History', 'Transactions', 'Personal Info'];
 const tabArt = { Overview: 'account-title', 'Visit History': 'history-companion', Transactions: 'transactions-companion', 'Personal Info': 'personal-companion' };
@@ -22,7 +23,7 @@ const money = value => value == null || String(value).trim() === '' || !Number.i
   ? null : Number(value).toLocaleString(undefined, { style: 'currency', currency: 'USD' });
 const day = value => value ? new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '–';
 const time = value => value ? new Date(value).toLocaleTimeString(undefined, { timeStyle: 'short' }) : '–';
-export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab, setTab, onFinish, onRescan }) {
+export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab, setTab, onFinish, onRescan, onOpenRewards, lang = 'en' }) {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
@@ -136,6 +137,11 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab
               {data.rewards.tier_perk && <p>{data.rewards.tier_perk}</p>}
               {data.rewards.next_tier_label && Number(data.rewards.points_to_next) > 0 && (
                 <p>{number(data.rewards.points_to_next)} Points To {data.rewards.next_tier_label}</p>
+              )}
+              {onOpenRewards && (
+                <SatinButton variant="secondary" size="lg" data-testid="kiosk-account-open-rewards" onClick={onOpenRewards}>
+                  {rt(lang, 'openRewards')}
+                </SatinButton>
               )}
             </div>
           )}

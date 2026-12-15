@@ -90,6 +90,8 @@ function buildPinOverrideHeaders(verifiedStaff) {
   return headers;
 }
 
+const MemberLoyaltyPanel = dynamic(() => import('../../../src/components/commander/members/MemberLoyaltyPanel'), { ssr: false });
+const MembershipLifecyclePanel = dynamic(() => import('../../../src/components/commander/members/MembershipLifecyclePanel'), { ssr: false });
 const MemberCard = dynamic(() => import('../../../src/components/commander/members/MemberCard'), { ssr: false });
 const LinkedPlayerAccountCard = dynamic(() => import('../../../src/components/commander/members/LinkedPlayerAccountCard'), { ssr: false });
 const PlayerAiInsightsCard = dynamic(() => import('../../../src/components/commander/members/PlayerAiInsightsCard'), { ssr: false });
@@ -2616,6 +2618,18 @@ function MemberProfileView({ id, staffSession }) {
                         />
                       )}
                     </div>
+
+                    <MembershipLifecyclePanel
+                      venueId={venueId}
+                      memberId={m.id}
+                      canManage={hasRole(staffSession, MANAGER_ROLES)}
+                      onChanged={() => fetchMember({ silent: true })}
+                    />
+                    <MemberLoyaltyPanel
+                      venueId={venueId}
+                      memberId={m.id}
+                      canDesk={hasRole(staffSession, CASHIER_VIEW_ROLES)}
+                    />
 
                     {(canViewClubIdImages || canCaptureClubIdImages) && (
                       <div

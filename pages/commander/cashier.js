@@ -28,7 +28,7 @@ import { HARDWARE_SCAN_EVENT, isHardwareWedgeBurstActive } from '../../src/lib/c
 import { busEmit } from '../../src/engine/EventBus';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
-import LoadError from '../../src/components/commander/shared/LoadError';
+const LoadError = dynamic(() => import('../../src/components/commander/shared/LoadError'), { ssr: false });
 import { SatinButton, SatinDialog, SatinPanel } from '../../src/components/commander/shared/Satin';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
@@ -268,6 +268,12 @@ export default function Cashier() {
   // Membership form
   const [selectedTier, setSelectedTier] = useState(null);
   const [memberPayMethod, setMemberPayMethod] = useState('cash');
+  // Server quote for the selected plan: early renewal, unused-term credit, promo code.
+  const [membershipPromoInput, setMembershipPromoInput] = useState('');
+  const [membershipPromo, setMembershipPromo] = useState('');
+  const [membershipQuote, setMembershipQuote] = useState(null);
+  const [membershipQuoteError, setMembershipQuoteError] = useState('');
+  const [membershipQuoteLoading, setMembershipQuoteLoading] = useState(false);
 
   // Dynamic pricing from Time Billing settings & Membership Plans
   const [timeBillingRate, setTimeBillingRate] = useState(0);
@@ -1471,6 +1477,33 @@ export default function Cashier() {
   };
 
   // Update Membership (C-P0-2 & C-P0-3)
+
+  const quoteMemberId = selectedPlayer?.id && !String(selectedPlayer.id).startsWith('wl-') ? selectedPlayer.id : null;
+  useEffect(() => {
+    if (!showMembership || !selectedTier || !quoteMemberId || !venueId) {
+      setMembershipQuote(null); setMembershipQuoteError(''); return undefined;
+    }
+    let alive = true;
+    setMembershipQuoteLoading(true);
+    const qs = new URLSearchParams({ venue_id: String(venueId), member_id: quoteMemberId, plan_id: selectedTier });
+    if (membershipPromo) qs.set('promo_code', membershipPromo);
+    commanderFetch(`/api/commander/memberships/lifecycle?${qs}`, {})
+      .then(readJson)
+      .then((json) => {
+        if (!alive) return;
+        const data = apiData(json);
+        setMembershipQuote(data?.quote || null);
+        setMembershipQuoteError(data?.quote_error || '');
+      })
+      .catch(() => { if (alive) { setMembershipQuote(null); setMembershipQuoteError(''); } })
+      .finally(() => { if (alive) setMembershipQuoteLoading(false); });
+    return () => { alive = false; };
+  }, [showMembership, selectedTier, quoteMemberId, venueId, membershipPromo]);
+
+  useEffect(() => {
+    if (!showMembership) { setMembershipPromoInput(''); setMembershipPromo(''); }
+  }, [showMembership]);
+
   const doUpdateMembership = async (staff) => {
     if (actionLoading) return;
     if (membershipPricingUnavailable) {
@@ -1491,17 +1524,23 @@ export default function Cashier() {
 
     const memberId = selectedPlayer.id;
     const slot = `commander.membership.${JSON.stringify([venueId, memberId])}`;
-    const intent = JSON.stringify([tierInfo.planId, memberPayMethod, staff?.id]);
+    if (membershipPromo && (!membershipQuote || membershipQuote.promo_code !== membershipPromo || membershipQuote.plan_id !== tierInfo.planId)) {
+      setMessage({ type: 'error', text: membershipQuoteError || 'Wait For The Promo Price Before Collecting' });
+      return;
+    }
+    // A quote for this plan means the desk shows the credit and promo it will charge.
+    const quoteUsable = Boolean(membershipQuote && membershipQuote.plan_id === tierInfo.planId);
+    const intent = JSON.stringify([tierInfo.planId, memberPayMethod, staff?.id, quoteUsable ? membershipPromo : '', quoteUsable]);
     let operation;
     let priceAtConfirmation;
     try {
       const pending = JSON.parse(sessionStorage.getItem(slot));
       if (pending && pending.intent !== intent) {
-        setMessage({ type: 'error', text: 'A Membership Receipt Is Unconfirmed. Retry With The Original Plan, Payment Method, And Staff PIN.' });
+        setMessage({ type: 'error', text: 'A Membership Receipt Is Unconfirmed. Retry With The Original Plan, Payment Method, Promo Code, And Staff PIN.' });
         return;
       }
       operation = pending?.operation || generateCashierUuid();
-      priceAtConfirmation = pending?.price ?? tierInfo.price;
+      priceAtConfirmation = pending?.price ?? (quoteUsable ? Number(membershipQuote.final_price) : tierInfo.price);
       sessionStorage.setItem(slot, JSON.stringify({ intent, operation, price: priceAtConfirmation }));
     } catch {
       setMessage({ type: 'error', text: 'The Cashier Cannot Save A Membership Receipt Key On This Device' });
@@ -1518,6 +1557,7 @@ export default function Cashier() {
           venue_id: venueId, player_name: selectedPlayer.player_name, type: 'membership',
           member_id: memberId, plan_id: tierInfo.planId, operation_id: operation,
           amount: priceAtConfirmation, payment_method: memberPayMethod,
+          ...(quoteUsable ? { apply_credit: true, ...(membershipPromo ? { promo_code: membershipPromo } : {}) } : {}),
           override_staff_session: staff?.sig ? staff : undefined,
         }),
       });
@@ -2119,6 +2159,14 @@ export default function Cashier() {
             setSelectedTier={setSelectedTier}
             memberPayMethod={memberPayMethod}
             setMemberPayMethod={setMemberPayMethod}
+            membershipQuote={membershipQuote}
+            membershipQuoteError={membershipQuoteError}
+            membershipQuoteLoading={membershipQuoteLoading}
+            membershipPromoInput={membershipPromoInput}
+            setMembershipPromoInput={setMembershipPromoInput}
+            membershipPromo={membershipPromo}
+            onApplyMembershipPromo={() => setMembershipPromo(membershipPromoInput.trim().toUpperCase())}
+            onClearMembershipPromo={() => { setMembershipPromo(''); setMembershipPromoInput(''); }}
             membershipPricingUnavailable={membershipPricingUnavailable}
             pricingLoading={pricingLoading}
             showRecentMembership={showRecentMembership}

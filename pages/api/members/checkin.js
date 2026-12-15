@@ -5,6 +5,9 @@
  * Enforces staff auth, venue_id ownership, and refuses banned/suspended members.
  */
 import { recordMemberVisit } from '../../../src/lib/commander/recordMemberVisit';
+import { checkBirthday } from '../../../src/lib/commander/loyaltyAwards';
+import { readMemberPlayRewards } from '../../../src/lib/commander/sisterClubs';
+import { raiseHostAlert, syncTierAndAlert } from '../../../src/lib/commander/hostAlerts';
 import { isPendingKioskMembership } from '../../../src/lib/commander/kioskMembership';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
@@ -189,7 +192,33 @@ export default async function handler(req, res) {
         console.warn('[members/checkin] milestone/winback evaluation warning:', rewardErr?.message || rewardErr);
       }
 
+      // VIP arrival / tier-up host alert for Floor, Brush and Host staff (never blocks the check-in).
+      let hostAlert = null;
+      try {
+        const { data: earned } = await readMemberPlayRewards(getSupabase(), member.venue_id, member_id, { userId: currentMember.user_id || null });
+        if (earned && typeof earned === 'object' && earned.enabled === true) {
+          const who = { ...member, id: member_id, first_name: currentMember.first_name, last_name: currentMember.last_name };
+          await syncTierAndAlert(getSupabase(), { venueId: member.venue_id, memberId: member_id, earned, member: who });
+          hostAlert = await raiseHostAlert(getSupabase(), { venueId: member.venue_id, member: who, earned, kind: 'arrival' });
+        }
+      } catch (hostErr) {
+        console.warn('[members/checkin] host alert warning:', hostErr?.message || hostErr);
+      }
+
       const memberName = [member.first_name, member.last_name].filter(Boolean).join(' ') || 'Member';
+      const birthday = member.date_of_birth ? await checkBirthday(getSupabase(), member.venue_id, member_id) : null;
+      let anniversary = null;
+      try {
+        const sb = getSupabase();
+        if (typeof sb.rpc === 'function') {
+          const { data: annData, error: annErr } = await sb.rpc('commander_reward_award_anniversary', {
+            p_venue: Number(member.venue_id),
+            p_member: member_id,
+          });
+          if (annErr) console.warn('[members/checkin] anniversary warning:', annErr.message || annErr);
+          else if (annData?.anniversary_week) anniversary = annData;
+        }
+      } catch { /* non-fatal */ }
 
       return res.status(200).json({
         success: true,
@@ -200,6 +229,11 @@ export default async function handler(req, res) {
           total_visits: member.total_visits,
           milestones_awarded: milestonesAwarded,
           winback_redeemed: winbackRedeemed,
+          birthday_week: Boolean(birthday?.birthday_week),
+          birthday_bonus_awarded: birthday?.awarded ? Number(birthday.points || 0) : 0,
+          anniversary_week: Boolean(anniversary?.anniversary_week),
+          anniversary_bonus_awarded: anniversary?.awarded ? Number(anniversary.points || 0) : 0,
+          host_alerted: Boolean(hostAlert),
         },
       });
     } catch (err) {

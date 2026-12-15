@@ -145,15 +145,46 @@ export default async function handler(req, res) {
       }
     }
 
+    // Phase 6: Enrich digital pass with earned tier, spendable points, expiry, and rewards URL.
+    let earnedRewards = null;
+    try {
+      if (passIsValid && member?.id && member?.venue_id) {
+        const sb = getSupabase();
+        const { data: ev, error: evErr } = await sb.rpc('commander_member_play_rewards', { p_venue: Number(member.venue_id), p_member: member.id });
+        if (evErr) console.warn('[public/member-pass] rewards warning:', evErr.message || evErr);
+        const row = Array.isArray(ev) ? ev[0] : ev;
+        if (!evErr && row && row.configured && row.enabled) {
+          const { data: sp, error: spErr } = await sb.rpc('commander_reward_spendable', { p_venue: Number(member.venue_id), p_member: member.id });
+          if (spErr) console.warn('[public/member-pass] spendable warning:', spErr.message || spErr);
+          earnedRewards = {
+            program_name: row.program_name || 'Earned Venue Rewards',
+            tier: row.tier || 'Standard',
+            tier_label: row.tier_label || row.tier || 'Standard',
+            tier_color: row.tier_color || '#1054AE',
+            tier_perk: row.tier_perk || '',
+            points: Number(row.points || 0),
+            spendable_points: Number(sp?.spendable ?? row.points ?? 0),
+            next_tier_label: row.next_tier_label || null,
+            points_to_next: Number(row.points_to_next || 0),
+            days_left_in_season: row.days_left_in_season ?? null,
+          };
+        }
+      }
+    } catch { /* non-fatal on legacy mocks */ }
+
     return res.status(200).json({
       success: true,
       data: {
         status: resolvedStatus,
         valid: passIsValid,
+        venue_id: Number(member.venue_id) || null,
         venue_name: venueName,
         member_name: fullName,
         member_number: member.member_number || '',
         membership_tier: member.membership_tier || 'standard',
+        membership_expires: member.membership_expires || null,
+        earned_rewards: earnedRewards,
+        rewards_url: member.venue_id ? `https://commander.smarter.poker/commander/rewards/${member.venue_id}` : null,
         card_version: liveVersion,
         card_theme: effectiveTheme,
         qr_code: qrPayload,

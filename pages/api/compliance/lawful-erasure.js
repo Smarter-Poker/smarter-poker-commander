@@ -434,6 +434,80 @@ export default async function handler(req, res) {
       }
     }
 
+    // Phase 6 GDPR/CCPA secondary-table redaction & suppression BEFORE member
+    // redaction and signed tombstone write (fail-closed on DB errors).
+    const secondaryRedactions = [
+      {
+        code: 'HOST_ALERT_ERASURE_FAILED',
+        message: 'Could Not Redact Host Alert Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_host_alerts')
+          .update({ member_name: 'REDACTED ERASURE' })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
+      {
+        code: 'HOLD_ERASURE_FAILED',
+        message: 'Could Not End Active Membership Holds; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_membership_holds')
+          .update({ ended_early_at: nowIso, reason: 'Lawful Erasure' })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id)
+          .is('ended_early_at', null),
+      },
+      {
+        code: 'GUEST_PASS_ERASURE_FAILED',
+        message: 'Could Not Redact Guest Pass Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_guest_pass_uses')
+          .update({ guest_name: 'REDACTED ERASURE' })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
+      {
+        code: 'MESSAGE_LOG_ERASURE_FAILED',
+        message: 'Could Not Purge Member Message Logs; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_member_message_log')
+          .delete()
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
+      {
+        code: 'GIFT_PASS_ERASURE_FAILED',
+        message: 'Could Not Redact Gift Pass Purchaser Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_membership_gift_passes')
+          .update({ purchaser_name: 'REDACTED ERASURE' })
+          .eq('venue_id', venueId)
+          .eq('purchaser_member_id', member.id),
+      },
+      {
+        code: 'GIFT_PASS_RECIPIENT_ERASURE_FAILED',
+        message: 'Could Not Redact Gift Pass Recipient Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_membership_gift_passes')
+          .update({ recipient_name: 'REDACTED ERASURE' })
+          .eq('venue_id', venueId)
+          .eq('redeemed_by_member_id', member.id),
+      },
+    ];
+    for (const step of secondaryRedactions) {
+      const stepRes = await step.run();
+      if (stepRes?.error) {
+        console.error(`[compliance/lawful-erasure] ${step.code}:`, {
+          venue_id: venueId,
+          member_id: member.id,
+          error: stepRes.error.message || stepRes.error,
+        });
+        return res.status(500).json({
+          success: false,
+          error: { code: step.code, message: step.message },
+        });
+      }
+    }
+
     const memberRedactionPatch = {
       first_name: 'REDACTED',
       last_name: 'ERASURE',
