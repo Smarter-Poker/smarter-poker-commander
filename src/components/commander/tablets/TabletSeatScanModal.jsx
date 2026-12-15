@@ -43,6 +43,7 @@ import {
   recordScanTelemetry,
   setPreferredTabletCameraFacing,
 } from '../../../lib/commander/scanFeedback';
+import { acquireTabletCameraStream, formatCameraError } from '../../../lib/commander/cameraErrors';
 import {
   isWebNfcSupported,
   parseCardPayload,
@@ -345,16 +346,7 @@ export default function TabletSeatScanModal({
       return;
     }
     try {
-      let stream = null;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: targetFacing }, width: { ideal: 640 }, height: { ideal: 480 } },
-        });
-      } catch {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 640 }, height: { ideal: 480 } },
-        });
-      }
+      const stream = await acquireTabletCameraStream(targetFacing);
       if (!mountedRef.current || !openRef.current || cameraSessionRef.current !== sessionId) {
         stream.getTracks().forEach((t) => t.stop());
         return;
@@ -383,10 +375,10 @@ export default function TabletSeatScanModal({
       decoderRef.current = decodeQrFromSource;
       streamRef.current = stream;
       setScanning(true);
-    } catch {
+    } catch (err) {
       if (cameraSessionRef.current === sessionId) {
         stopCamera();
-        setErrorMsg('Camera Access Denied. Allow Camera Access Or Enter Card Code Below.');
+        setErrorMsg(formatCameraError(err, { manualHint: 'Enter Card Code Below.' }));
       }
     }
   }, [facingMode, stopCamera, stopNfc]);

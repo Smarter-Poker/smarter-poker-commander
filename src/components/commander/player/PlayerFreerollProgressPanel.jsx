@@ -29,8 +29,12 @@ import {
   ChevronUp,
   ArrowRightCircle,
   Ticket,
+  QrCode,
+  Download,
+  Scale,
 } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
+import WaitlistQr from '../displays/WaitlistQr';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getToken } from '../../../lib/commander/clientAuth';
@@ -39,8 +43,68 @@ import {
   evaluateQualification,
   normalizeFreerollSettings,
 } from '../../../lib/commander/freerollTemplates';
-import { printFreerollSeatVoucherThermal } from '../../../lib/commander/freerollExports';
+import * as freerollExportsLib from '../../../lib/commander/freerollExports';
 import { formatClientDateTime } from '../../../hooks/useClientNow';
+
+const { printFreerollSeatVoucherThermal } = freerollExportsLib;
+
+function formatTodayVenueDateKey() {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date());
+  } catch {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+}
+
+function formatIcsUtcStamp(dateObj) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return (
+    `${dateObj.getUTCFullYear()}${pad(dateObj.getUTCMonth() + 1)}${pad(dateObj.getUTCDate())}` +
+    `T${pad(dateObj.getUTCHours())}${pad(dateObj.getUTCMinutes())}${pad(dateObj.getUTCSeconds())}Z`
+  );
+}
+
+function escapeIcsText(val) {
+  return String(val ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,')
+    .replace(/\r?\n/g, '\\n');
+}
+
+export function buildFreerollCalendarIcsContent(item, fallbackVenueName = '') {
+  const startRaw = item?.scheduledDate ? new Date(item.scheduledDate) : new Date(Date.now() + 86400000);
+  const start = Number.isNaN(startRaw.getTime()) ? new Date(Date.now() + 86400000) : startRaw;
+  const end = new Date(start.getTime() + 4 * 3600 * 1000);
+  const nowStamp = formatIcsUtcStamp(new Date());
+  const club = String(fallbackVenueName || item?.venueName || 'Club Commander Poker Room').trim();
+  const title = `${item?.name || 'Club Free Roll'} (${club})`;
+  const poolText =
+    Number(item?.effectivePrizePool) > 0
+      ? `$${Math.round(Number(item.effectivePrizePool)).toLocaleString('en-US')} GTD`
+      : 'Promotional Free Roll';
+  const desc = `${poolText} - Tier: ${item?.tierLabel || 'Qualifier'} (${formatChips(item?.totalChips || 0)} Chips). Check In At Podium With Club Card And Photo ID.`;
+
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Smarter.Poker//Club Commander Free Rolls//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'BEGIN:VEVENT',
+    `UID:freeroll-${String(item?.id || 'event').replace(/[^a-zA-Z0-9-]/g, '')}@commander.smarter.poker`,
+    `DTSTAMP:${nowStamp}`,
+    `DTSTART:${formatIcsUtcStamp(start)}`,
+    `DTEND:${formatIcsUtcStamp(end)}`,
+    `SUMMARY:${escapeIcsText(title)}`,
+    `LOCATION:${escapeIcsText(club)}`,
+    `DESCRIPTION:${escapeIcsText(desc)}`,
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n');
+}
 
 function formatMoney(val) {
   const n = Math.max(0, Number(val) || 0);
@@ -199,9 +263,13 @@ function normalizeMyFreerollItem(raw) {
     0,
     Number(qual.voucher_claimed_amount ?? raw.voucher_claimed_amount) || 0
   );
+  const initialDisputes = asArray(
+    raw.disputes ?? raw.my_disputes ?? qual.disputes ?? qual.my_disputes
+  );
 
   return {
     id: String(fr.id || raw.freeroll_id || fr.name),
+    qualificationId: qual.id ? String(qual.id) : null,
     venueId: fr.venue_id ?? raw.venue_id ?? null,
     venueName: fr.venue_name || raw.venue_name || '',
     name: String(fr.name || 'Club Free Roll'),
@@ -234,6 +302,7 @@ function normalizeMyFreerollItem(raw) {
     seatDrawSeat: qual.seat_draw_seat ?? raw.seat_draw_seat ?? null,
     raffleTickets: Math.max(0, Number(qual.raffle_tickets ?? raw.raffle_tickets ?? 0) || 0),
     sessionBreakdown: rawSessions,
+    initialDisputes,
     doubleQualifierPolicy,
     doubleQualCount: Math.max(1, Number(raw.double_qual_count ?? qual.double_qual_count) || 1),
     deferAllowed,
@@ -263,6 +332,11 @@ export default function PlayerFreerollProgressPanel({
   const [feedbackById, setFeedbackById] = useState({});
   const [rsvpTokenFeedback, setRsvpTokenFeedback] = useState(null);
   const [voucherOpenId, setVoucherOpenId] = useState('');
+  const [qrPassOpenId, setQrPassOpenId] = useState('');
+  const [disputeDrawerOpenIds, setDisputeDrawerOpenIds] = useState({});
+  const [disputesByFreerollId, setDisputesByFreerollId] = useState({});
+  const [disputesLoadingId, setDisputesLoadingId] = useState('');
+  const [disputeFormById, setDisputeFormById] = useState({});
   const [expandedBreakdownIds, setExpandedBreakdownIds] = useState({});
   const [selectedDeferTargetById, setSelectedDeferTargetById] = useState({});
   const rsvpTokenSubmittedRef = useRef(false);
@@ -345,6 +419,15 @@ export default function PlayerFreerollProgressPanel({
 
         const normalized = rawList.map(normalizeMyFreerollItem).filter(Boolean);
         setItems(normalized);
+        setDisputesByFreerollId((prev) => {
+          const next = { ...prev };
+          for (const it of normalized) {
+            if (Array.isArray(it.initialDisputes) && it.initialDisputes.length > 0 && !next[it.id]) {
+              next[it.id] = it.initialDisputes;
+            }
+          }
+          return next;
+        });
       } catch (err) {
         if (err?.name !== 'AbortError') {
           setItems([]);
@@ -779,6 +862,210 @@ export default function PlayerFreerollProgressPanel({
 
   const toggleSessionBreakdown = (id) => {
     setExpandedBreakdownIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const fetchPlayerDisputes = useCallback(
+    async (item) => {
+      if (!item?.id) return;
+      setDisputesLoadingId(item.id);
+      try {
+        const params = new URLSearchParams({ freeroll_id: String(item.id) });
+        if (item.venueId) params.set('venue_id', String(item.venueId));
+        else if (venueId && String(venueId) !== 'all') params.set('venue_id', String(venueId));
+        if (isKiosk && playerId) params.set('player_id', String(playerId));
+
+        const url = `/api/commander/freerolls/disputes?${params.toString()}`;
+        const headers = await getAuthHeaders();
+        const res = isKiosk
+          ? await commanderFetch(url, { headers })
+          : await fetch(url, { headers, credentials: 'same-origin' });
+        if (!res || !res.ok) return;
+        const json = await readJson(res);
+        if (!json || json.success === false) return;
+        const d = apiData(json);
+        const list =
+          asArray(d.disputes).length > 0
+            ? asArray(d.disputes)
+            : asArray(d.claims).length > 0
+              ? asArray(d.claims)
+              : asArray(json.data);
+        setDisputesByFreerollId((prev) => ({ ...prev, [item.id]: list }));
+      } catch {
+        // Keep existing cached disputes on transient network error
+      } finally {
+        setDisputesLoadingId((cur) => (cur === item.id ? '' : cur));
+      }
+    },
+    [venueId, isKiosk, playerId, getAuthHeaders]
+  );
+
+  const handleToggleDisputeDrawer = (item) => {
+    const willOpen = !disputeDrawerOpenIds[item.id];
+    setDisputeDrawerOpenIds((prev) => ({ ...prev, [item.id]: willOpen }));
+    if (willOpen) {
+      setDisputeFormById((prev) =>
+        prev[item.id]
+          ? prev
+          : {
+              ...prev,
+              [item.id]: {
+                session_date: formatTodayVenueDateKey(),
+                table_number: '',
+                claimed_minutes: '60',
+                player_notes: '',
+              },
+            }
+      );
+      fetchPlayerDisputes(item);
+    }
+  };
+
+  const updateDisputeForm = (freerollId, patch) => {
+    setDisputeFormById((prev) => ({
+      ...prev,
+      [freerollId]: {
+        session_date: formatTodayVenueDateKey(),
+        table_number: '',
+        claimed_minutes: '60',
+        player_notes: '',
+        ...(prev[freerollId] || {}),
+        ...patch,
+      },
+    }));
+  };
+
+  const handleSubmitMissingHours = async (item) => {
+    const form = disputeFormById[item.id] || {};
+    const mins = Math.round(Number(form.claimed_minutes) || 0);
+    if (!form.session_date) {
+      setFeedbackById((prev) => ({
+        ...prev,
+        [item.id]: { ok: false, text: 'Select The Session Date For Your Missing Hours Claim.' },
+      }));
+      return;
+    }
+    if (mins < 5 || mins > 720) {
+      setFeedbackById((prev) => ({
+        ...prev,
+        [item.id]: { ok: false, text: 'Enter Claimed Minutes Between 5 And 720 Minutes.' },
+      }));
+      return;
+    }
+    if (busyKey) return;
+    const key = `dispute:${item.id}`;
+    setBusyKey(key);
+    setFeedbackById((prev) => ({ ...prev, [item.id]: null }));
+    try {
+      const headers = {
+        'Content-Type': 'application/json',
+        ...(await getAuthHeaders()),
+      };
+      const body = {
+        action: 'submit',
+        freeroll_id: item.id,
+        ...(item.qualificationId ? { qualification_id: item.qualificationId } : {}),
+        ...(item.venueId
+          ? { venue_id: item.venueId }
+          : venueId && String(venueId) !== 'all'
+            ? { venue_id: venueId }
+            : {}),
+        ...(isKiosk && playerId ? { player_id: playerId } : {}),
+        ...(memberName ? { player_name: memberName } : {}),
+        session_date: form.session_date,
+        table_number: form.table_number ? Number(form.table_number) : null,
+        claimed_minutes: mins,
+        player_notes: String(form.player_notes || '').trim(),
+      };
+      const res = isKiosk
+        ? await commanderFetch('/api/commander/freerolls/disputes', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(body),
+          })
+        : await fetch('/api/commander/freerolls/disputes', {
+            method: 'POST',
+            headers,
+            credentials: 'same-origin',
+            body: JSON.stringify(body),
+          });
+      const json = await readJson(res);
+      if (!res?.ok || json?.success === false) {
+        setFeedbackById((prev) => ({
+          ...prev,
+          [item.id]: {
+            ok: false,
+            text: extractApiError(json, 'Could Not Submit Missing Hours Claim. Please See The Front Desk.'),
+          },
+        }));
+        return;
+      }
+      const d = apiData(json);
+      const created = d.dispute && typeof d.dispute === 'object' ? d.dispute : {
+        id: d.id || `claim-${Date.now()}`,
+        session_date: form.session_date,
+        table_number: form.table_number ? Number(form.table_number) : null,
+        claimed_minutes: mins,
+        player_notes: String(form.player_notes || '').trim(),
+        status: 'pending',
+      };
+      setDisputesByFreerollId((prev) => ({
+        ...prev,
+        [item.id]: [created, ...asArray(prev[item.id])],
+      }));
+      updateDisputeForm(item.id, { table_number: '', claimed_minutes: '60', player_notes: '' });
+      setFeedbackById((prev) => ({
+        ...prev,
+        [item.id]: {
+          ok: true,
+          text: `Missing Hours Claim Submitted (${mins} Min). Floor Management Will Review Shortly.`,
+        },
+      }));
+    } catch {
+      setFeedbackById((prev) => ({
+        ...prev,
+        [item.id]: {
+          ok: false,
+          text: 'Connection Issue. Could Not Submit Missing Hours Claim.',
+        },
+      }));
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const handleDownloadCalendarIcs = (item) => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    try {
+      if (typeof freerollExportsLib.downloadFreerollCalendarIcs === 'function') {
+        freerollExportsLib.downloadFreerollCalendarIcs(item, venueName || item.venueName);
+      } else {
+        const icsText = buildFreerollCalendarIcsContent(item, venueName || item.venueName);
+        const slug =
+          String(item.name || 'freeroll')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '')
+            .slice(0, 48) || 'freeroll';
+        const blob = new Blob([icsText], { type: 'text/calendar;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${slug}-freeroll.ics`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+      }
+      setFeedbackById((prev) => ({
+        ...prev,
+        [item.id]: { ok: true, text: 'Calendar Invite (.ics) Downloaded.' },
+      }));
+    } catch {
+      setFeedbackById((prev) => ({
+        ...prev,
+        [item.id]: { ok: false, text: 'Could Not Download Calendar Invite.' },
+      }));
+    }
   };
 
   const visibleItems = useMemo(() => {
@@ -1250,6 +1537,259 @@ export default function PlayerFreerollProgressPanel({
                       <span>Print Seat Voucher</span>
                     </SatinButton>
                   )}
+                </div>
+              )}
+
+              {/* Self-Service Tools: Qualifier QR Pass, Add To Calendar (.ics), & Report Missing Hours */}
+              <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#445E77]/40">
+                <SatinButton
+                  type="button"
+                  variant={qrPassOpenId === item.id ? 'primary' : 'secondary'}
+                  size="sm"
+                  onClick={() => setQrPassOpenId((cur) => (cur === item.id ? '' : item.id))}
+                  data-testid={`freeroll-qr-pass-btn-${item.id}`}
+                  className="min-h-[44px] px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <QrCode className="w-4 h-4" aria-hidden="true" />
+                  <span>Qualifier QR Pass</span>
+                </SatinButton>
+
+                <SatinButton
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => handleDownloadCalendarIcs(item)}
+                  data-testid={`freeroll-ics-btn-${item.id}`}
+                  className="min-h-[44px] px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Download className="w-4 h-4" aria-hidden="true" />
+                  <span>Add To Calendar (.ics)</span>
+                </SatinButton>
+
+                <SatinButton
+                  type="button"
+                  variant={disputeDrawerOpenIds[item.id] ? 'primary' : 'ghost'}
+                  size="sm"
+                  onClick={() => handleToggleDisputeDrawer(item)}
+                  data-testid={`freeroll-report-missing-hours-btn-${item.id}`}
+                  className="min-h-[44px] px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Scale className="w-4 h-4" aria-hidden="true" />
+                  <span>
+                    Report Missing Hours
+                    {asArray(disputesByFreerollId[item.id]).length > 0
+                      ? ` (${asArray(disputesByFreerollId[item.id]).length})`
+                      : ''}
+                  </span>
+                </SatinButton>
+              </div>
+
+              {/* Printable / Saveable Qualifier QR Pass Card */}
+              {qrPassOpenId === item.id && (
+                <div
+                  data-testid={`freeroll-qr-pass-card-${item.id}`}
+                  className="rounded-xl bg-[#0D192E] border-2 border-[#1054AE] p-4 flex flex-wrap items-center justify-between gap-4"
+                >
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#BDD0E2]">
+                      {venueName || item.venueName || 'Poker Room'} · Qualifier QR Pass
+                    </p>
+                    <h4 className="text-base font-black text-[#FFFFFF]">{item.name}</h4>
+                    <p className="text-xs font-semibold text-[#F2F7FF]">
+                      Member: {memberName || 'Verified Club Member'} · Tier: {item.tierLabel} (
+                      {formatChips(item.totalChips)} Chips)
+                    </p>
+                    {item.seatDrawTable && item.seatDrawSeat && (
+                      <p className="text-xs font-black text-[#FFFFFF] bg-[#1054AE] px-2.5 py-1 rounded inline-block">
+                        TABLE {item.seatDrawTable} · SEAT {item.seatDrawSeat}
+                      </p>
+                    )}
+                    <div className="pt-1.5">
+                      <SatinButton
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => handlePrintSeatVoucher(item)}
+                        className="min-h-[38px] px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Print / Save Pass</span>
+                      </SatinButton>
+                    </div>
+                  </div>
+                  <div className="shrink-0 rounded-xl bg-[#FFFFFF] p-2">
+                    <WaitlistQr
+                      target={
+                        playerId
+                          ? String(playerId)
+                          : item.qualificationId
+                            ? String(item.qualificationId)
+                            : `FREEROLL:${item.id}`
+                      }
+                      label={`Qualifier QR Pass For ${item.name}`}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Report Missing Hours Drawer + Player Dispute Tickets List */}
+              {disputeDrawerOpenIds[item.id] && (
+                <div
+                  data-testid={`freeroll-missing-hours-drawer-${item.id}`}
+                  className="rounded-xl bg-[#0D192E] border border-[#445E77] p-3.5 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
+                      Report Missing Cash Session Hours
+                    </h4>
+                    <span className="text-[11px] text-[#9FB3C8]">Supervisor Audit Queue</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#BDD0E2] mb-1">
+                        Session Date
+                      </label>
+                      <input
+                        type="date"
+                        aria-label="Session Date"
+                        value={disputeFormById[item.id]?.session_date || formatTodayVenueDateKey()}
+                        onChange={(e) =>
+                          updateDisputeForm(item.id, { session_date: e.target.value })
+                        }
+                        className="w-full min-h-[40px] px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs text-[#F2F7FF]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#BDD0E2] mb-1">
+                        Table Number
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="99"
+                        aria-label="Table Number"
+                        value={disputeFormById[item.id]?.table_number ?? ''}
+                        onChange={(e) =>
+                          updateDisputeForm(item.id, { table_number: e.target.value })
+                        }
+                        placeholder="e.g. 4"
+                        className="w-full min-h-[40px] px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs text-[#F2F7FF] placeholder-[#9FB3C8]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#BDD0E2] mb-1">
+                        Claimed Minutes
+                      </label>
+                      <input
+                        type="number"
+                        min="5"
+                        max="720"
+                        step="5"
+                        aria-label="Claimed Minutes"
+                        value={disputeFormById[item.id]?.claimed_minutes ?? '60'}
+                        onChange={(e) =>
+                          updateDisputeForm(item.id, { claimed_minutes: e.target.value })
+                        }
+                        placeholder="e.g. 90"
+                        className="w-full min-h-[40px] px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs text-[#F2F7FF] placeholder-[#9FB3C8]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#BDD0E2] mb-1">
+                      Session Notes (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      aria-label="Missing Hours Notes"
+                      value={disputeFormById[item.id]?.player_notes ?? ''}
+                      onChange={(e) =>
+                        updateDisputeForm(item.id, { player_notes: e.target.value })
+                      }
+                      placeholder="Approximate Check-In Time, Stakes ($1/$3 NLHE), Or Dealer..."
+                      className="w-full min-h-[40px] px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs text-[#F2F7FF] placeholder-[#9FB3C8]"
+                    />
+                  </div>
+
+                  <div className="flex justify-end">
+                    <SatinButton
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      disabled={Boolean(busyKey)}
+                      onClick={() => handleSubmitMissingHours(item)}
+                      data-testid={`freeroll-submit-dispute-btn-${item.id}`}
+                      className="min-h-[42px] px-4 py-2 text-xs font-bold flex items-center gap-1.5"
+                    >
+                      {busyKey === `dispute:${item.id}` ? (
+                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                      )}
+                      <span>Submit Missing Hours Claim</span>
+                    </SatinButton>
+                  </div>
+
+                  {/* Submitted Dispute Tickets Status List */}
+                  <div
+                    data-testid={`freeroll-player-disputes-list-${item.id}`}
+                    className="pt-2 border-t border-[#445E77]/50 space-y-1.5"
+                  >
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#9FB3C8]">
+                      Your Submitted Claims ({asArray(disputesByFreerollId[item.id]).length})
+                    </p>
+                    {disputesLoadingId === item.id && asArray(disputesByFreerollId[item.id]).length === 0 ? (
+                      <div className="py-2 flex items-center gap-2 text-xs text-[#BDD0E2]">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                        <span>Loading Claim History...</span>
+                      </div>
+                    ) : asArray(disputesByFreerollId[item.id]).length === 0 ? (
+                      <p className="text-xs text-[#9FB3C8]">
+                        No Missing-Hours Claims Submitted For This Event Yet.
+                      </p>
+                    ) : (
+                      asArray(disputesByFreerollId[item.id]).map((ticket, tIdx) => {
+                        const rawSt = String(ticket.status || 'pending').toLowerCase();
+                        const statusLabel =
+                          rawSt === 'approved' ? 'Approved' : rawSt === 'rejected' ? 'Rejected' : 'Pending';
+                        return (
+                          <div
+                            key={ticket.id || `${item.id}-ticket-${tIdx}`}
+                            className="rounded-lg bg-[#132A42] border border-[#445E77] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-semibold text-[#F2F7FF]">
+                                {ticket.session_date || 'Session'} ·{' '}
+                                {ticket.table_number ? `Table ${ticket.table_number}` : 'Cash Table'} ·{' '}
+                                {ticket.claimed_minutes || 0} Min Claimed
+                                {rawSt === 'approved' && Number(ticket.approved_minutes) > 0
+                                  ? ` (+${ticket.approved_minutes} Min Credited)`
+                                  : ''}
+                              </p>
+                              {(ticket.player_notes || ticket.notes) && (
+                                <p className="text-[11px] text-[#BDD0E2] truncate">
+                                  {ticket.player_notes || ticket.notes}
+                                </p>
+                              )}
+                            </div>
+                            <span
+                              className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
+                                rawSt === 'approved'
+                                  ? 'bg-[#1054AE] border-[#BDD0E2]/50 text-[#FFFFFF]'
+                                  : rawSt === 'rejected'
+                                    ? 'bg-[#EF4444]/15 border-[#EF4444]/50 text-[#F2F7FF]'
+                                    : 'bg-[#0D192E] border-[#445E77] text-[#BDD0E2]'
+                              }`}
+                            >
+                              {statusLabel}
+                            </span>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
               )}
 
