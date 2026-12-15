@@ -170,7 +170,8 @@ describe('Round 2B — Bundle Optimizations & Keyboard-First Desk Shortcuts', ()
     expect(src).toContain('playCommanderSuccess()');
     expect(src).toContain("else if (k === 'b')");
     expect(src).toContain("else if (k === 'o')");
-    expect(src).toContain("else if (k === 't')");
+    expect(src).toMatch(/else if \(k === 't' && showClubFeatures\) \{\s*e\.preventDefault\(\);\s*setShowAddTime\(true\);\s*\}/);
+    expect(src).not.toContain("else if (k === 't')");
   });
 
   it('pages/commander/waitlist/desk.js wires N and C desk shortcuts and soundEngine playSeatCall', () => {

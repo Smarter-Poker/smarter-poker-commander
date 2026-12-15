@@ -13,6 +13,8 @@ import {
   Download, Loader2, RefreshCw, X, RotateCcw, Search, ChevronRight,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace from '../../src/components/commander/shared/CobaltWorkspace';
+import cobaltStyles from '../../src/components/commander/reports/CobaltReports.module.css';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
@@ -760,6 +762,7 @@ export default function ExportsHub() {
 
   return (
     <CommanderLayout title="Data Exports" backHref="/commander/reports">
+      <CobaltWorkspace section="reports">
       <SEOHead
         title="Commander - Data Exports"
         description="Club Commander Poker Room Management Tool."
@@ -812,7 +815,7 @@ export default function ExportsHub() {
             <LoadError message={loadError} onRetry={() => fetchData()} />
           </div>
         ) : (
-          <div className={styles.page}>
+          <div className={`${styles.page} ${cobaltStyles.exportWorkspace}`}>
             {permissionDenied && (
               <div
                 role="alert"
@@ -1283,6 +1286,7 @@ export default function ExportsHub() {
           </SatinDialog>
         )}
       </main>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

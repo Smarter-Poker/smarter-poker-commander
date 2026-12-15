@@ -213,7 +213,8 @@ describe('5. Lazy-Loaded IdSecuritySettingsPanel.jsx & Settings Integration', ()
   it('lazy-loads IdSecuritySettingsPanel via next/dynamic (ssr: false) in pages/commander/settings.js', () => {
     expect(settingsSrc).toMatch(/const IdSecuritySettingsPanel = dynamic\(\s*\(\) => import\('\.\.\/\.\.\/src\/components\/commander\/settings\/IdSecuritySettingsPanel'\),\s*\{\s*ssr:\s*false\s*\}\s*\)/s);
     expect(settingsSrc).not.toMatch(/^import\s+IdSecuritySettingsPanel\b/m);
-    expect(settingsSrc).toContain('currentTab.id === \'security\' && canManageSettings');
+    expect(settingsSrc).toContain("<RetainedSettingsPanel active={currentTab.id === 'security'}>");
+    expect(readRepo('src/components/commander/settings/SettingsSecondarySections.jsx')).toMatch(/\{canManageSettings && \(\s*<IdSecuritySettingsPanel/);
   });
 
   it('saves desk_customization.id_security, executes PIN-verified retention purge, and renders ID Access Audit Trail', () => {

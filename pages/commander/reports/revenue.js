@@ -13,6 +13,7 @@ import {
   Loader2, RefreshCw, Download, Printer, Banknote, DollarSign,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace, { CobaltSection } from '../../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
@@ -373,6 +374,7 @@ export default function RevenueReport() {
 
   return (
     <CommanderLayout title="Revenue Report" backHref="/commander/reports">
+      <CobaltWorkspace section="reports">
       <SEOHead
         title="Commander - Revenue"
         description="Club Commander Poker Room Revenue Report."
@@ -420,7 +422,8 @@ export default function RevenueReport() {
           </div>
         </PageBar>
 
-        <div className="px-4 py-3 space-y-2">
+        <CobaltSection title="Reporting Period & Scope" className="mx-4 my-3" data-report-filters="">
+          <div className="space-y-3">
           <div className="flex gap-2 overflow-x-auto pb-1">
             {RANGES.map((r) => (
               <SatinChip
@@ -483,6 +486,7 @@ export default function RevenueReport() {
             boardPacketParams={{ range, start: customStart, end: customEnd, disabled: Boolean(rangeError) }}
           />
         </div>
+        </CobaltSection>
 
         {groupState.scope === 'group' ? (
           <div className="px-4 pb-8">
@@ -724,6 +728,7 @@ export default function RevenueReport() {
           />
         )}
       </main>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

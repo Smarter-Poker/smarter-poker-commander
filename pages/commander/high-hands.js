@@ -11,7 +11,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Plus, Loader2, RefreshCw, Tv, Download, Vault, ChevronDown, ChevronUp } from 'lucide-react';
+import { Plus, Loader2, RefreshCw, Tv, Download, Vault, ChevronDown, ChevronUp, Trophy, Coins, RotateCw } from 'lucide-react';
 import { readDisplayHighHand } from '../../src/lib/commander/displayHighHand';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
@@ -20,6 +20,8 @@ import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAut
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
+import CobaltWorkspace, { CobaltMetrics } from '../../src/components/commander/shared/CobaltWorkspace';
+import cobaltStyles from '../../src/components/commander/displays/CobaltDisplayControls.module.css';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
@@ -677,7 +679,7 @@ export default function HighHands() {
   return (
     <CommanderLayout title="High Hands" backHref="/commander/dashboard?card=displays">
       <SEOHead title="Commander - High Hands" description="Club Commander Poker Room Management Tool." noindex={true} />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
+      <CobaltWorkspace section="displays" className={cobaltStyles.workspace}>
         <PageBar title="High Hands" summary="Record A Hand, Verify It, And Review The Current Period Before Paying A Winner." status={`${todayHands.length} Today`} className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5">
           {venueId && <AutomationPauseBanner venueId={venueId} staff={staffRole} onNotify={setMessage} />}
           <a href="/commander/displays/promotions?preview=1&screen=high_hand" aria-label="Preview High Hand Display" target="_blank" rel="noopener noreferrer" className="px-3 min-h-[44px] rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-sm font-medium flex items-center gap-1.5 hover:text-white ml-auto">
@@ -686,9 +688,9 @@ export default function HighHands() {
           <SatinButton variant="secondary" size="sm" onClick={exportCsv} disabled={filteredHands.length === 0} title={filteredHands.length === 0 ? 'No Hands To Export' : undefined} className="px-3 min-h-[44px] text-sm font-medium flex items-center gap-1.5" aria-label="Export CSV">
             <Download className="w-4 h-4 text-[#F2F7FF]" /><span className="hidden sm:inline">Export CSV</span>
           </SatinButton>
-          <button type="button" onClick={() => fetchData()} className="min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center active:bg-[#132A42]" aria-label="Refresh High Hands">
+          <SatinButton onClick={() => fetchData()} className="min-w-[44px] min-h-[44px] flex items-center justify-center" aria-label="Refresh High Hands">
             <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
-          </button>
+          </SatinButton>
           <SatinButton variant="primary" size="sm" onClick={openForm} className="px-3.5 min-h-[44px] text-sm font-semibold flex items-center gap-1.5">
             <Plus className="w-4 h-4" /> Record Hand
           </SatinButton>
@@ -703,10 +705,13 @@ export default function HighHands() {
         {loading ? (
           <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" /></div>
         ) : (
-          <div className="px-4 py-4 space-y-4 max-w-5xl mx-auto">
+          <div className={`${cobaltStyles.content} space-y-4`}>
             {venueId && <PendingSyncBanner venueId={venueId} onSynced={() => fetchData()} onNotify={setMessage} />}
             {loadError && <LoadError message={loadError} onRetry={() => fetchData()} />}
 
+            <CobaltMetrics items={[{ label: 'Hands Today', value: loadError ? 'Unavailable' : todayHands.length, icon: Trophy },
+              { label: 'Current Period Prize', value: loadError ? 'Unavailable' : `$${activePrizePool.toLocaleString('en-US')}`, icon: Coins },
+              { label: 'Current Rollover', value: loadError ? 'Unavailable' : `$${currentRollover.toLocaleString('en-US')}`, icon: RotateCw }]} />
             <HighHandsLiveBoard ctx={panelCtx} />
             <HighHandsHistoryPanel ctx={panelCtx} />
 
@@ -734,7 +739,7 @@ export default function HighHands() {
         )}
 
         {showForm && <HighHandsPayoutModal ctx={panelCtx} />}
-      </div>
+      </CobaltWorkspace>
 
       {dualCustodyChallenge && (
         <PromoDualCustodyModal

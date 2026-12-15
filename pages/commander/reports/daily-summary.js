@@ -14,6 +14,7 @@ import {
   ChevronLeft, ChevronRight, Download, RefreshCw, Gift, Trophy, LayoutGrid,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace, { CobaltSection } from '../../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
@@ -459,6 +460,7 @@ export default function DailySummaryReport() {
 
   return (
     <CommanderLayout title="Daily Summary" backHref="/commander/reports">
+      <CobaltWorkspace section="reports">
       <SEOHead title="Commander - Daily Summary" description="Shift Z-Report With Cashier Reconciliation And Floor Operations." noindex={true} />
       <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
@@ -552,7 +554,8 @@ export default function DailySummaryReport() {
         </div>
 
         {/* Shift Filter Strip */}
-        <div className="px-4 py-3 flex gap-2 overflow-x-auto">
+        <CobaltSection title="Shift Summary" className="mx-4 my-3" data-report-filters="">
+          <div className="flex gap-2 overflow-x-auto" role="group" aria-label="Report Shift">
           {SHIFTS.map((s) => (
             <SatinChip
               key={s.value}
@@ -564,6 +567,7 @@ export default function DailySummaryReport() {
             </SatinChip>
           ))}
         </div>
+        </CobaltSection>
 
         {partialWarning && (
           <div className="mx-4 mb-3 px-3 py-2 rounded-lg bg-[#1054AE]/10 border border-[#1054AE]/30 text-xs text-[#F2F7FF] flex items-center gap-2">
@@ -797,6 +801,7 @@ export default function DailySummaryReport() {
           />
         )}
       </main>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

@@ -5,6 +5,7 @@
  * POST /api/commander/settings - Execute manager actions (e.g. action: 'test_sms')
  */
 import { tabletBackground } from '../../src/lib/commander/tabletBackground';
+import { isTabletTheme, tabletTheme } from '../../src/lib/commander/tabletTheme';
 import crypto from 'node:crypto';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../src/lib/commander/auth';
@@ -55,7 +56,9 @@ import {
 } from '../../src/lib/commander/posSettingsSchema';
 
 export { ALLOWED_VENUE_PROFILE_FIELDS };
-export const VENUE_PROFILE_SELECT = EDITABLE_PROFILE_SELECT + ', is_active, is_suppressed, canonical_venue_id, commander_tier';
+// The canonical venue type is read-only here. It controls the cashier's club
+// capabilities; commander_venue_settings.venue_type is the legacy billing mode.
+export const VENUE_PROFILE_SELECT = EDITABLE_PROFILE_SELECT + ', venue_type, is_active, is_suppressed, canonical_venue_id, commander_tier';
 
 function venueProfileForDesk(row, venueId) {
   const { is_active, is_suppressed, canonical_venue_id, commander_tier: _commanderTier, ...profile } = row || {};
@@ -230,6 +233,9 @@ export function validateTabletOps(raw) {
   }
   if (raw.table_background !== undefined && tabletBackground(raw.table_background) !== raw.table_background) {
     return 'Invalid Table Background';
+  }
+  if (raw.table_theme !== undefined && !isTabletTheme(raw.table_theme)) {
+    return 'Invalid Table Theme';
   }
   if (raw.default_tablet_language !== undefined) {
     if (typeof raw.default_tablet_language !== 'string') {
@@ -1274,6 +1280,9 @@ export default async function handler(req, res) {
                 ? currentDesk.tablet_ops
                 : {};
             const normalizedIncomingTabletOps = {};
+            if (incomingTabletOps.table_theme !== undefined) {
+              normalizedIncomingTabletOps.table_theme = tabletTheme(incomingTabletOps.table_theme);
+            }
             if (incomingTabletOps.table_background !== undefined) {
               normalizedIncomingTabletOps.table_background = tabletBackground(incomingTabletOps.table_background);
             }

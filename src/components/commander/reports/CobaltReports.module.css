@@ -1,0 +1,184 @@
+.catalog {
+  display: grid;
+  gap: 1rem;
+  padding: 1rem;
+}
+
+.catalogHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+}
+
+.catalogHeading h2 {
+  margin: 0;
+  color: var(--sd-text);
+  font-size: clamp(1rem, 1.25vw, 1.2rem);
+  font-weight: 750;
+}
+
+.resultCount {
+  color: var(--sd-silver);
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.discoveryControls {
+  display: grid;
+  gap: .75rem;
+}
+
+.searchField {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  min-width: 0;
+  padding: 0 .8rem;
+  border-radius: .65rem;
+  color: var(--sd-silver);
+  background: var(--sd-field-bg, var(--sd-ink));
+  box-shadow: var(--sd-field-depth);
+}
+
+.searchField input {
+  min-width: 0;
+  width: 100%;
+  min-height: 48px;
+  padding: .65rem 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--sd-text);
+  font: inherit;
+  font-size: .9rem;
+}
+
+.searchField input:focus-visible {
+  outline: 2px solid var(--sd-ice);
+  outline-offset: 2px;
+}
+
+.searchField input::-webkit-search-cancel-button { display: none; }
+
+.groupFilters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.groupFilters button { min-height: 44px; padding: .55rem .8rem; }
+
+.toolGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .85rem;
+}
+
+.toolCard {
+  display: flex;
+  align-items: center;
+  gap: .8rem;
+  width: 100%;
+  min-width: 0;
+  min-height: 110px;
+  padding: .9rem;
+  text-align: left;
+}
+
+.toolArtwork {
+  flex: 0 0 auto;
+  width: 58px;
+  height: 58px;
+  object-fit: contain;
+}
+
+.toolCopy {
+  display: grid;
+  gap: .3rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.toolName {
+  color: var(--sd-text);
+  font-size: 1rem;
+  font-weight: 750;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.toolDescription {
+  color: var(--sd-silver);
+  font-size: .78rem;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.toolArrow { flex: 0 0 auto; color: var(--sd-ice); }
+.shortcuts { display: flex; flex-wrap: wrap; gap: .6rem; }
+.shortcuts button { justify-content: space-between; min-height: 44px; padding: .6rem .85rem; gap: 1rem; }
+.noMatches { display: flex; flex-direction: column; align-items: center; gap: 1rem; padding: 2rem 1rem; text-align: center; }
+
+.reportControlPanel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .65rem 1rem;
+  padding: .75rem 1rem;
+}
+
+.reportControlMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem .7rem;
+  min-width: 0;
+  color: var(--sd-silver);
+  font-size: .75rem;
+}
+
+.reportControlMeta strong { color: var(--sd-text); font-weight: 650; }
+.reportControlActions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-left: auto; }
+.presetsPanel { display: grid; gap: .8rem; padding: .8rem 1rem; }
+.presetsHeader { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+.presetList { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.presetItem { display: flex; align-items: center; gap: .2rem; }
+
+@media (min-width: 42rem) {
+  .toolGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (min-width: 72rem) {
+  .toolGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .discoveryControls { grid-template-columns: minmax(15rem, 1fr) auto; align-items: center; }
+}
+
+@media (max-width: 30rem) {
+  .catalog { padding: .75rem; }
+  .toolArtwork { width: 48px; height: 48px; }
+  .toolCard { padding: .8rem; gap: .65rem; }
+  .shortcuts { flex-direction: column; }
+  .reportControlActions { margin-left: 0; }
+}
+
+@media print {
+  .discoveryControls, .shortcuts, .reportControlActions { display: none; }
+  .toolGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .toolArtwork { display: none; }
+  .toolCard { break-inside: avoid; min-height: 0; }
+}
+
+/* Keep data selection and finished files side by side at a full cashier screen. */
+.exportWorkspace { align-items: start; }
+.exportWorkspace > [role="alert"] { grid-column: 1 / -1; }
+@media (min-width: 80rem) {
+  .exportWorkspace { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+  .exportWorkspace > :global([data-tour="exp-accounting"]),
+  .exportWorkspace > :global([data-tour="exp-hendon"]) { grid-column: 1 / -1; }
+}
+@media print {
+  .exportWorkspace { display: block; }
+}

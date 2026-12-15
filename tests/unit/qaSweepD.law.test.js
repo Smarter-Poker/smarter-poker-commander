@@ -49,7 +49,7 @@ describe('front door links', () => {
   });
 
   it('no link points at the missing status site or support page', () => {
-    for (const f of ['pages/commander/docs/index.js', 'pages/commander/docs/troubleshooting.js', 'pages/commander/system-info.js']) {
+    for (const f of ['pages/commander/docs/index.js', 'pages/commander/docs/troubleshooting.js', 'pages/commander/system-info.js', 'src/components/commander/system/SystemInfoDetails.jsx']) {
       const src = fs.readFileSync(f, 'utf8');
       expect(src, f).not.toMatch(/href[=:]\s*["'{`]*https:\/\/status\.smarter\.poker/);
       expect(src, f).not.toContain('https://smarter.poker/support');

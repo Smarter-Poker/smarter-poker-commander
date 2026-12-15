@@ -240,11 +240,13 @@ describe('2. TabletFleetPanels Hardening (Shot Clock, Revoke Visibility, Safe Er
     expect(html).toContain('Copy Kiosk URL');
   });
 
-  it('FullscreenTableChrome tracks shot clock 1500ms timeout in a ref, clears on Stop/Reset/unmount, and uses apiError', () => {
+  it('FullscreenTableChrome uses the scoped deadline clock, explicit reset/stop, and safe API errors', () => {
     const src = read('src/components/commander/tablets/TabletFleetPanels.jsx');
-    expect(src).toContain('const shotClockResetTimeoutRef = useRef(null);');
-    expect(src).toContain('clearShotClockResetTimeout();');
-    expect(src).toContain('shotClockResetTimeoutRef.current = setTimeout(');
+    expect(src).toContain('useTabletCountdown(JSON.stringify([venueId, fullscreenTableNum, fullscreenTable?.tournament_id]))');
+    expect(src).toContain('shotClock.clear();');
+    expect(src).toContain('shotClock.start(scDuration);');
+    expect(src).not.toContain('shotClockResetTimeoutRef');
+    expect(src).toContain('Next Player ({scDuration}s)');
     expect(src).toContain("apiError(j, 'Floor Call Failed')");
     expect(src).toContain("apiError(j, 'Cancel Failed')");
     expect(src).not.toMatch(/text:\s*j\.error\b/);

@@ -34,6 +34,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import InlineStyle from './InlineStyle';
 import feltImage from '../../../../public/images/club-arena-table/ocean-blue-felt-landscape.webp';
 import roomImage from '../../../../public/images/club-arena-table/ocean-abyss-room.webp';
+import tabletFeltImage from '../../../../public/images/club-arena-table/tablet-cobalt-edge.webp';
 
 const srcOf = (mod) => (mod && typeof mod === 'object' ? mod.src : mod);
 
@@ -244,7 +245,7 @@ function useSeatBoxFallback(ref) {
  * The felt, drawn into the square seat box every view uses. Decorative: it
  * never takes a pointer event, so seat clicks and drags reach the seats.
  */
-export default function ClubArenaTableFelt({ zIndex = 0 }) {
+export default function ClubArenaTableFelt({ zIndex = 0, tabletTheme }) {
   const ref = useRef(null);
   useSeatBoxFallback(ref);
   return (
@@ -252,11 +253,12 @@ export default function ClubArenaTableFelt({ zIndex = 0 }) {
     <InlineStyle css={SEAT_CSS} data-club-arena-seat-css="" />
     <img
       ref={ref}
-      src={CLUB_ARENA_FELT_SRC}
+      src={tabletTheme ? srcOf(tabletFeltImage) : CLUB_ARENA_FELT_SRC}
       alt=""
       aria-hidden="true"
       draggable={false}
       data-club-arena-table="ocean_blue"
+      data-tablet-theme-art={tabletTheme || undefined}
       style={{
         position: 'absolute',
         top: '50%',

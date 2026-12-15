@@ -575,21 +575,37 @@ describe('3. End-to-End API Verification: Desk, Club Isolation, Cash Games & Tou
     expect(seated.body.data.table_number).toBe(1);
     expect(seated.body.data.seat_number).toBe(3);
 
-    // Dealer seat refuses expired-by-date and self-excluded players
+    // Charity admission does not require a paid membership or a billing clock.
     const expiredSeat = await call(dealerSeat, {
       method: 'POST',
       headers: headersA,
       body: { member_id: 'mem-a-expired', table_number: 1, seat_number: 4 },
     });
-    expect(expiredSeat.statusCode).toBe(400);
+    expect(expiredSeat.statusCode).toBe(200);
+    expect(expiredSeat.body.data).toMatchObject({
+      membership_required: false, membership_valid: null,
+      has_time_clock: false, time_minutes: 0,
+    });
 
     const excludedDirectSeat = await call(dealerSeat, {
       method: 'POST',
       headers: headersA,
-      body: { member_id: 'mem-a-excluded', table_number: 1, seat_number: 4 },
+      body: { member_id: 'mem-a-excluded', table_number: 1, seat_number: 5 },
     });
     expect(excludedDirectSeat.statusCode).toBe(403);
     expect(excludedDirectSeat.body.code).toBe('SELF_EXCLUDED');
+  });
+
+  it('Dealer seating still refuses an expired paid membership at a club before writing a seat', async () => {
+    harness.db.tables.poker_venues.find((venue) => venue.id === VENUE_A).venue_type = 'poker_club';
+    const response = await call(dealerSeat, {
+      method: 'POST',
+      headers: headersA,
+      body: { member_id: 'mem-a-expired', table_number: 1, seat_number: 4 },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.body.error).toBe('Membership Is Not Active Or Has Expired');
+    expect(harness.db.tables.commander_table_sessions.some((session) => session.member_id === 'mem-a-expired')).toBe(false);
   });
 
   it('Tournament registration (/api/tournaments/[id]/register) accepts direct qr_code for same club, rejects other clubs (403 CARD_OTHER_VENUE), and refuses banned members', async () => {

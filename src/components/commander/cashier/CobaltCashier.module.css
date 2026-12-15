@@ -1,0 +1,112 @@
+.workspace {
+  width: 100%;
+  max-width: 1600px;
+  margin: 0 auto;
+  padding: 16px var(--cmd-sd-gutter, 16px) 36px;
+  color: var(--sd-text, #f2f7ff);
+}
+.actions { display: grid; gap: 14px; }
+.scanHero {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 18px;
+  width: 100%;
+  min-height: 112px;
+  padding: 20px 24px;
+  text-align: left;
+}
+.scanNumber { font-size: 15px; font-weight: 800; opacity: .8; }
+.scanIcon { width: 42px; height: 42px; flex: 0 0 42px; }
+.scanText { display: grid; gap: 5px; min-width: 0; }
+.scanText strong { font: 700 clamp(24px, 2.4vw, 34px)/1.1 var(--font-rajdhani), sans-serif; }
+.scanText > span { font-size: 13px; font-weight: 500; line-height: 1.4; opacity: .9; }
+.scanArrow { width: 27px; height: 27px; margin-left: auto; flex-shrink: 0; }
+.priorityGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.priorityTile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 17px;
+  width: 100%;
+  min-height: 124px;
+  padding: 22px 46px 22px 20px;
+  text-align: left;
+}
+.actionIcon {
+  display: grid;
+  place-items: center;
+  width: 55px;
+  height: 55px;
+  flex: 0 0 55px;
+  border-radius: 50%;
+  background: var(--sd-control);
+  box-shadow: var(--sd-key-depth);
+  color: var(--sd-text, #f2f7ff);
+}
+.actionCopy { display: grid; gap: 6px; min-width: 0; }
+.actionCopy strong { font: 700 clamp(19px, 1.65vw, 25px)/1.15 var(--font-rajdhani), sans-serif; }
+.actionCopy > span { color: var(--sd-silver, #bdd0e2); font-size: 12px; font-weight: 500; line-height: 1.45; }
+.priorityNumber { position: absolute; right: 18px; top: 15px; font-size: 12px; font-weight: 800; color: var(--sd-silver, #bdd0e2); }
+.actionArrow { position: absolute; right: 17px; bottom: 20px; color: var(--sd-silver, #bdd0e2); }
+.player { padding: 14px 18px; }
+.playerRow { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; }
+.playerIdentity { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.playerAvatar { display: grid; place-items: center; width: 48px; height: 48px; overflow: hidden; flex: 0 0 48px; border-radius: 50%; background: var(--sd-control); box-shadow: var(--sd-row-depth); font-size: 20px; font-weight: 700; }
+.playerAvatar img { width: 100%; height: 100%; object-fit: cover; }
+.playerName { margin: 0; font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
+.playerDetails { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 15px; margin-top: 5px; font-size: 12px; color: var(--sd-silver, #bdd0e2); }
+.playerActions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.playerEmpty { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; color: var(--sd-silver, #bdd0e2); font-size: 13px; }
+.drawer { margin-top: 18px; }
+.moreTools { margin-top: 18px; overflow: hidden; }
+.moreToggle { display: flex; align-items: center; justify-content: flex-start; gap: 12px; width: 100%; padding: 15px 18px; font-size: 16px; font-weight: 700; text-align: left; }
+.moreToggle > svg:last-child { margin-left: auto; flex-shrink: 0; transition: transform .15s ease; }
+.expandedChevron { transform: rotate(180deg); }
+.alertCount { margin-left: auto; color: #ef4444; font-size: 12px; }
+.moreBody { padding: 16px; display: grid; gap: 14px; }
+.moreBody[hidden] { display: none; }
+.secondaryGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.secondaryAction { display: flex; align-items: center; justify-content: flex-start; gap: 10px; min-height: 58px; padding: 12px; text-align: left; font-size: 13px; font-weight: 600; }
+.secondaryAction > svg { flex-shrink: 0; }
+.deviceToolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.scanPreference { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px; font-size: 13px; }
+.configurationNotice { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 12px; font-size: 13px; color: var(--sd-silver, #bdd0e2); }
+.tournamentSheet { width: min(940px, calc(100vw - 28px)); max-width: 940px; max-height: 90dvh; padding: 20px; overflow-y: auto; }
+.sheetHeader { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+.sheetHeader h2 { margin: 0; font: 700 28px/1.2 var(--font-rajdhani), sans-serif; }
+.sheetHeader p { margin: 6px 0 0; color: var(--sd-silver, #bdd0e2); font-size: 13px; line-height: 1.5; }
+.eventField { display: grid; gap: 8px; font-size: 13px; font-weight: 600; margin-bottom: 16px; }
+.eventField select { min-height: 44px; width: 100%; padding: 8px 12px; }
+.sheetStatus { display: flex; align-items: center; gap: 10px; padding: 18px 0; font-size: 14px; }
+.sheetTools { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
+.sheetTools p { margin: 0; font-size: 13px; color: var(--sd-silver, #bdd0e2); }
+.sheetError { color: #ef4444; font-size: 14px; line-height: 1.5; }
+@media (max-width: 700px) {
+  .workspace { padding-top: 12px; }
+  .scanHero { min-height: 100px; padding: 18px 16px; gap: 12px; }
+  .scanNumber { display: none; }
+  .scanIcon { width: 34px; height: 34px; flex-basis: 34px; }
+  .scanText strong { font-size: 27px; }
+  .scanText > span { font-size: 12px; }
+  .priorityGrid { gap: 10px; }
+  .priorityTile { min-height: 124px; padding: 18px 34px 18px 14px; gap: 10px; }
+  .actionIcon { width: 42px; height: 42px; flex-basis: 42px; }
+  .actionIcon svg { width: 23px; }
+  .actionCopy strong { font-size: 20px; }
+  .actionCopy > span { font-size: 11px; }
+  .secondaryGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .moreBody { padding: 12px; }
+}
+@media (max-width: 520px) {
+  .priorityGrid { grid-template-columns: 1fr; }
+  .priorityTile { min-height: 96px; padding-left: 16px; }
+  .actionCopy strong { font-size: 23px; }
+  .actionCopy > span { font-size: 12px; }
+  .secondaryGrid { grid-template-columns: 1fr; }
+  .player { padding: 14px; }
+  .playerActions { width: 100%; }
+  .tournamentSheet { padding: 16px; }
+}
+@media (prefers-reduced-motion: reduce) { .moreToggle > svg:last-child { transition: none; } }

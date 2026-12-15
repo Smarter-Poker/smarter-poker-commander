@@ -41,6 +41,8 @@ const ALL_20_REPORTS_SYSTEMS_PAGES = [
 ];
 
 const KEY_R3_R4_COMPONENTS = [
+  'src/components/commander/system/SystemInfoDetails.jsx',
+  'src/components/commander/analytics/AnalyticsVisuals.jsx',
   'src/components/commander/system/SystemHealthOpsPanel.jsx',
   'src/components/commander/reports/ReportFreshnessBar.jsx',
   'src/components/commander/reports/KpiDrillDownDialog.jsx',

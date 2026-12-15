@@ -13,6 +13,7 @@ import {
   Trophy, ChevronDown, Loader2, RefreshCw, Download, Printer, Search,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace, { CobaltSection } from '../../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
@@ -382,6 +383,7 @@ export default function TournamentResultsReport() {
 
   return (
     <CommanderLayout title="Tournament Results" backHref="/commander/reports">
+      <CobaltWorkspace section="reports">
       <SEOHead
         title="Commander - Tournament Results"
         description="Club Commander Completed Tournament Results And Official Payout Sheets."
@@ -447,7 +449,8 @@ export default function TournamentResultsReport() {
         </div>
 
         {/* Filters */}
-        <div className="px-4 py-3 flex flex-wrap items-center gap-2">
+        <CobaltSection title="Find Tournament Results" className="mx-4 my-3" data-report-filters="">
+          <div className="flex flex-wrap items-center gap-3">
           <div className="relative flex-1 min-w-[200px]">
             <Search className="w-4 h-4 text-[#BDD0E2] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
             <input
@@ -477,6 +480,7 @@ export default function TournamentResultsReport() {
             </SatinButton>
           )}
         </div>
+        </CobaltSection>
 
         {rangeError && (
           <p role="alert" className="mx-4 mb-3 text-xs font-semibold text-[#FCA5A5]">{rangeError}</p>
@@ -704,6 +708,7 @@ export default function TournamentResultsReport() {
           />
         )}
       </main>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

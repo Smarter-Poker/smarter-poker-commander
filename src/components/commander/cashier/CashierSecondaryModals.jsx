@@ -471,6 +471,7 @@ export function CashierPinKeypad({ pinDigits, pinError, pinVerifying, onDigit, o
 }
 
 export function CashierPlayerSearchModal({
+  showClubFeatures = true,
   searchQuery,
   setSearchQuery,
   searchResults,
@@ -571,7 +572,7 @@ export function CashierPlayerSearchModal({
                         </span>
                       )}
                       {m.member_number && `Card #${m.member_number} • `}{m.phone || 'No Phone'}
-                      {m.membership_tier && ` • ${m.membership_tier.charAt(0).toUpperCase() + m.membership_tier.slice(1)} Member`}
+                      {showClubFeatures && m.membership_tier && ` • ${m.membership_tier.charAt(0).toUpperCase() + m.membership_tier.slice(1)} Member`}
                     </p>
                   </div>
                   <ChevronDown className="w-4 h-4 text-[#BDD0E2] -rotate-90 shrink-0" aria-hidden="true" />
@@ -930,6 +931,7 @@ export default function CashierSecondaryModals(props) {
       )}
       {props.showPlayerSearch && (
         <CashierPlayerSearchModal
+          showClubFeatures={props.showClubFeatures !== false}
           searchQuery={props.searchQuery}
           setSearchQuery={props.setSearchQuery}
           searchResults={props.searchResults}
@@ -960,7 +962,7 @@ export default function CashierSecondaryModals(props) {
           onRequestPin={props.onRequestPin}
         />
       )}
-      {props.showAddTime && (
+      {props.showClubFeatures !== false && props.showAddTime && (
         <CashierAddTimeModal
           selectedPlayer={props.selectedPlayer}
           timeOptions={props.timeOptions}
@@ -987,7 +989,7 @@ export default function CashierSecondaryModals(props) {
           retryPricingLabel={props.retryPricingLabel}
         />
       )}
-      {props.showMembership && (
+      {props.showClubFeatures !== false && props.showMembership && (
         <CashierMembershipModal
           selectedPlayer={props.selectedPlayer}
           membershipTiers={props.membershipTiers}

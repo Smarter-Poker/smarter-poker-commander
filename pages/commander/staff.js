@@ -1,3 +1,4 @@
+import CobaltWorkspace, { CobaltMetrics, CobaltSection } from '../../src/components/commander/shared/CobaltWorkspace';
 /**
  * Commander Staff Management Page
  * Dark industrial sci-fi gaming theme (#SMARTERDESIGN)
@@ -597,15 +598,19 @@ export default function CommanderStaffPage() {
   if (!currentStaff || loading) {
     return (
       <CommanderLayout title="Staff Management" backHref="/commander/dashboard?card=staff">
+      <CobaltWorkspace section="staff">
         <div className="cmd-page flex items-center justify-center min-h-[60vh]">
           <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
-      </CommanderLayout>
+
+      </CobaltWorkspace>
+    </CommanderLayout>
     );
   }
 
   return (
     <CommanderLayout title="Staff Management" backHref="/commander/dashboard?card=staff">
+      <CobaltWorkspace section="staff">
       <SEOHead
         title="Commander - Staff Management"
         description="Club Commander Poker Room Management Tool."
@@ -617,7 +622,7 @@ export default function CommanderStaffPage() {
           title="Staff Management"
           summary="Everyone Who Works At Your Venue, With Their Role, PIN Status, Permissions And Live Shift Status. Owners And Managers Can Add Staff, Reset PINs, Reprint QR Badges, And Reactivate Inactive Staff."
           status={venue?.name}
-          className="max-w-4xl mx-auto px-4 py-1.5"
+          className="max-w-7xl mx-auto px-4 py-1.5"
         >
           <div className="flex items-center gap-2 ml-auto">
             <SatinButton
@@ -642,7 +647,12 @@ export default function CommanderStaffPage() {
           </div>
         </PageBar>
 
-        <main className="max-w-4xl mx-auto px-4 py-6 space-y-4">
+        <main className="max-w-7xl mx-auto px-4 py-4 space-y-4">
+          {!loadError && <CobaltMetrics items={[
+            { label: 'Active Staff', value: activeCount, icon: User },
+            { label: 'On Shift Now', value: onShiftCount, icon: Clock },
+            { label: 'Inactive Staff', value: inactiveCount, icon: Shield },
+          ]} />}
           {!canManageStaff && (
             <div className="p-4 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl">
               <p className="text-sm text-[#F2F7FF]">
@@ -762,7 +772,7 @@ export default function CommanderStaffPage() {
               </div>
 
               {/* Staff List */}
-              <div className="cmd-panel divide-y divide-[#445E77]">
+              <CobaltSection title="Staff Directory" icon={User} data-cobalt-staff-directory="">
                 {paginatedStaff.length === 0 ? (
                   <div className="p-8 text-center text-sm text-[#BDD0E2]">
                     {statusTab === 'inactive' ? 'No Inactive Staff Members' : 'No Staff Matched Your Filters'}
@@ -959,7 +969,7 @@ export default function CommanderStaffPage() {
                     );
                   })
                 )}
-              </div>
+              </CobaltSection>
 
               <Pagination
                 className="mt-6"
@@ -1046,6 +1056,8 @@ export default function CommanderStaffPage() {
           </button>
         </div>
       )}
+
+      </CobaltWorkspace>
     </CommanderLayout>
   );
 }

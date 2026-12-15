@@ -149,6 +149,7 @@ describe('Hard Stop is Charity accounts only', () => {
 
     const settings = read('pages/commander/settings.js');
     expect(settings).toContain("hasFeature(currentTier, 'hard_stop')");
-    expect(settings).toContain('{canHardStop && (');
+    expect(settings).toContain('canHardStop,');
+    expect(read('src/components/commander/settings/SettingsSecondarySections.jsx')).toContain('{canHardStop && (');
   });
 });

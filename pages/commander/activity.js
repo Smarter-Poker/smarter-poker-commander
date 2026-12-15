@@ -20,6 +20,7 @@ import {
   Users, DollarSign, Bell, Play, Pause, Timer, XCircle, Search, Download, Radio, ClipboardList,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace, { CobaltSection } from '../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
@@ -476,6 +477,7 @@ export default function ActivityFeed() {
 
   return (
     <CommanderLayout title="Activity" backHref="/commander/reports">
+      <CobaltWorkspace section="reports">
       <SEOHead
         title="Commander - Activity Log"
         description="Club Commander Poker Room Management Tool."
@@ -541,8 +543,16 @@ export default function ActivityFeed() {
           />
         </div>
 
-        {/* Search & Table Filter Row */}
-        <div className="px-4 pt-3 flex flex-wrap items-center gap-2">
+        <CobaltSection
+          title="Filter Room Activity"
+          className="mx-4 my-3"
+          actions={(searchQuery || tableFilter !== 'all' || filter !== 'all') && (
+            <SatinButton variant="ghost" size="sm" onClick={() => { setFilter('all'); setTableFilter('all'); setSearchQuery(''); }}>
+              Clear Filters
+            </SatinButton>
+          )}
+        >
+        <div className="flex flex-wrap items-center gap-2">
           <div className="relative flex-1 min-w-[200px]">
             <Search className="w-4 h-4 text-[#93A9C0] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
             <input
@@ -568,7 +578,7 @@ export default function ActivityFeed() {
         </div>
 
         {/* Category Filter Tabs */}
-        <div className="px-4 py-3 flex gap-2 overflow-x-auto">
+        <div className="pt-3 flex gap-2 overflow-x-auto" role="group" aria-label="Activity Categories">
           {CATEGORY_TABS.map(f => (
             <SatinChip
               key={f.key}
@@ -583,6 +593,15 @@ export default function ActivityFeed() {
             </SatinChip>
           ))}
         </div>
+
+        </CobaltSection>
+
+        {!loading && !loadError && (
+          <div className="px-4 pb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-white">Room Events</h2>
+            <span className="text-xs text-[#BDD0E2]" role="status">{filteredEvents.length} Of {events.length} Events</span>
+          </div>
+        )}
 
         {!loading && !loadError && missingSources.length > 0 && (
           <div role="status" className="mx-4 mb-3 cmd-panel px-4 py-3 text-sm text-[#BDD0E2] flex flex-wrap items-center justify-between gap-2">
@@ -671,6 +690,7 @@ export default function ActivityFeed() {
           </div>
         )}
       </main>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

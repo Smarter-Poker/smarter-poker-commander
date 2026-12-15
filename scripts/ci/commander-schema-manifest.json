@@ -1776,8 +1776,11 @@
     "commander_table_seats": {
       "away_since": "string | null",
       "away_status": "string | null",
+      "current_chips": "number | null",
+      "last_chip_count_at": "string | null",
       "member_id": "string | null",
       "missed_blinds": "number",
+      "occupancy_id": "string",
       "player_name": "string | null",
       "seat_number": "number",
       "seated_at": "string | null",
@@ -1788,10 +1791,12 @@
     "commander_table_sessions": {
       "amount_paid": "number",
       "created_at": "string",
+      "current_chips": "number | null",
       "duration_minutes": "number | null",
       "ended_at": "string | null",
       "ended_by": "string | null",
       "id": "string",
+      "last_chip_count_at": "string | null",
       "member_id": "string | null",
       "member_number": "string | null",
       "membership_tier": "string | null",
@@ -2956,7 +2961,7 @@
         "p_plan",
         "p_venue"
       ],
-      "sourceMigration": "20261211033000_commander_atomic_table_break.sql"
+      "sourceMigration": "20261214194001_commander_cash_chip_moves.sql"
     },
     "commander_floor_close_cash": {
       "params": [
@@ -2980,7 +2985,7 @@
         "p_move",
         "p_venue"
       ],
-      "sourceMigration": "20261211000100_commander_floor_operations.sql"
+      "sourceMigration": "20261214194001_commander_cash_chip_moves.sql"
     },
     "commander_floor_open": {
       "params": [
@@ -3026,7 +3031,7 @@
         "p_key",
         "p_venue"
       ],
-      "sourceMigration": "20261212160626_commander_floor_wave3_atomic_rpcs.sql"
+      "sourceMigration": "20261214194001_commander_cash_chip_moves.sql"
     },
     "commander_floor_undo_push": {
       "params": [
@@ -3242,6 +3247,18 @@
       ],
       "sourceMigration": "20261210233000_commander_waitlist_deadlines.sql"
     },
+    "commander_set_cash_chip_count": {
+      "params": [
+        "p_chip_count",
+        "p_expected_chip_count",
+        "p_expected_occupancy_id",
+        "p_expected_session_id",
+        "p_seat_number",
+        "p_table_number",
+        "p_venue_id"
+      ],
+      "sourceMigration": "20261214194000_commander_cash_chip_counts.sql"
+    },
     "commander_tablet_end_cash_game": {
       "params": [
         "p_game",
@@ -3252,6 +3269,14 @@
         "p_venue"
       ],
       "sourceMigration": "20261213094002_commander_tablet_end_cash_game.sql"
+    },
+    "commander_tablet_move_untimed_seat": {
+      "params": [
+        "p_key",
+        "p_move",
+        "p_venue"
+      ],
+      "sourceMigration": "20261214202500_commander_atomic_untimed_tablet_move.sql"
     },
     "commander_test_batch_review": {
       "params": [
@@ -3664,5 +3689,5 @@
       ]
     }
   },
-  "rpcCount": 100
+  "rpcCount": 102
 }
