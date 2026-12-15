@@ -51,7 +51,7 @@ import {
     isNetworkInterruptionError,
 } from '../../src/lib/commander/floorReconnectRecovery';
 import { supabase } from '../../src/lib/supabase';
-import { HARDWARE_SCAN_EVENT } from '../../src/lib/commander/hardwareWedge';
+import { HARDWARE_SCAN_EVENT, isStaffBadgeScan } from '../../src/lib/commander/hardwareWedge';
 import { formatTableMoveSlip, autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
 import {
     DEVICE_CREDENTIAL_HEADER,
@@ -77,7 +77,7 @@ import {
 } from '../../src/lib/commander/tabletKioskGuards';
 import { startNfcBadgeListener } from '../../src/lib/commander/nfcBadgeReader';
 import TabletKioskErrorBoundary from '../../src/components/commander/tablets/TabletKioskErrorBoundary';
-import { listPendingActions } from '../../src/lib/commander/offlineActionQueue';
+import { listPendingActions, retryPendingAction } from '../../src/lib/commander/offlineActionQueue';
 import {
     acquireTabletCameraStream,
     computeAdaptiveScanDelayMs,
@@ -509,6 +509,7 @@ export default function TableTabletsPage() {
     const [offlineQueueCount, setOfflineQueueCount] = useState(0);
     const [offlineQueueDrawerOpen, setOfflineQueueDrawerOpen] = useState(false);
     const [offlineQueueItems, setOfflineQueueItems] = useState([]);
+    const [retryingOfflineQueue, setRetryingOfflineQueue] = useState(false);
     const [unclockedDealerPrompt, setUnclockedDealerPrompt] = useState(null);
     const [clockingInDealer, setClockingInDealer] = useState(false);
     const [outgoingNextFlash, setOutgoingNextFlash] = useState(null);
@@ -518,6 +519,19 @@ export default function TableTabletsPage() {
     const tabGuardRef = useRef(null);
     const prevChargingByTableRef = useRef({});
     const batterySamplesByTableRef = useRef({});
+    const outgoingFlashTimerRef = useRef(null);
+    const lastScheduledDimRef = useRef(null);
+    const showOutgoingNextFlash = useCallback((dealerName, nextLabel) => {
+        if (outgoingFlashTimerRef.current) clearTimeout(outgoingFlashTimerRef.current);
+        setOutgoingNextFlash({ dealerName, nextLabel });
+        outgoingFlashTimerRef.current = setTimeout(() => {
+            outgoingFlashTimerRef.current = null;
+            setOutgoingNextFlash(null);
+        }, 5000);
+    }, []);
+    useEffect(() => () => {
+        if (outgoingFlashTimerRef.current) clearTimeout(outgoingFlashTimerRef.current);
+    }, []);
     const [pinValue, setPinValue] = useState('');
     const [pinError, setPinError] = useState('');
     const [pinLoading, setPinLoading] = useState(false);
@@ -1115,7 +1129,10 @@ export default function TableTabletsPage() {
             if (tokenPayload?.dim_schedule && typeof tokenPayload.dim_schedule === 'object') {
                 setDimSchedule(tokenPayload.dim_schedule);
                 const scheduledLvl = computeScheduledDimLevel(tokenPayload.dim_schedule);
-                if (scheduledLvl) setDimLevel(scheduledLvl);
+                if (scheduledLvl && scheduledLvl !== lastScheduledDimRef.current) {
+                    lastScheduledDimRef.current = scheduledLvl;
+                    setDimLevel(scheduledLvl);
+                }
             }
             setRegistryError(false);
             setDisplayStatus(merged);
@@ -1703,6 +1720,7 @@ export default function TableTabletsPage() {
                         return;
                     }
                     if (payload?.reason === 'dim_schedule_updated') {
+                        lastScheduledDimRef.current = null;
                         fetchDisplayStatus();
                         return;
                     }
@@ -2475,11 +2493,7 @@ export default function TableTabletsPage() {
                     setUnclockedDealerPrompt(null);
                 }
                 if (scanPayload?.previous_dealer_ended && scanPayload?.outgoing_next_assignment?.label) {
-                    setOutgoingNextFlash({
-                        dealerName: scanPayload.previous_dealer_ended,
-                        nextLabel: scanPayload.outgoing_next_assignment.label,
-                    });
-                    setTimeout(() => setOutgoingNextFlash(null), 5000);
+                    showOutgoingNextFlash(scanPayload.previous_dealer_ended, scanPayload.outgoing_next_assignment.label);
                 }
                 setScanResult({
                     dealer_name: data.data?.dealer?.name || data.data?.dealer_name || 'Dealer',
@@ -3343,7 +3357,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
         if (anyModalOpen) return undefined;
         const onHardwareScan = async (event) => {
             const parsed = event?.detail;
-            if (!parsed || parsed.kind !== 'staff_badge') return;
+            if (!parsed || (!isStaffBadgeScan(parsed) && parsed.source !== 'web_nfc')) return;
             const code = String(parsed.code || parsed.raw || '').trim();
             if (!code || dealerScanSubmitRef.current) return;
             event.preventDefault();
@@ -3365,11 +3379,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                         setUnclockedDealerPrompt({ staff_id: scanPayload.staff_id, dealer_name: dName });
                     }
                     if (scanPayload?.previous_dealer_ended && scanPayload?.outgoing_next_assignment?.label) {
-                        setOutgoingNextFlash({
-                            dealerName: scanPayload.previous_dealer_ended,
-                            nextLabel: scanPayload.outgoing_next_assignment.label,
-                        });
-                        setTimeout(() => setOutgoingNextFlash(null), 5000);
+                        showOutgoingNextFlash(scanPayload.previous_dealer_ended, scanPayload.outgoing_next_assignment.label);
                     }
                     fetchAll();
                     broadcastChange('dealers');
@@ -3391,7 +3401,9 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
         startNfcBadgeListener({
             onScan: (code) => {
                 if (typeof window !== 'undefined' && code) {
-                    window.dispatchEvent(new CustomEvent(HARDWARE_SCAN_EVENT, { detail: { code, source: 'web_nfc' } }));
+                    window.dispatchEvent(new CustomEvent(HARDWARE_SCAN_EVENT, {
+                        detail: { kind: 'staff_badge', code, raw: code, source: 'web_nfc' },
+                    }));
                 }
             },
         }).then((handle) => {
@@ -4240,9 +4252,15 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                 variant="primary"
                                 size="sm"
                                 data-testid="locked-offline-queue-pill"
-                                onClick={async () => {
-                                    const items = await listPendingActions().catch(() => []);
-                                    setOfflineQueueItems(Array.isArray(items) ? items : []);
+                                onClick={() => {
+                                    let items = [];
+                                    try {
+                                        const listed = listPendingActions(venueId);
+                                        items = Array.isArray(listed) ? listed : [];
+                                    } catch {
+                                        items = [];
+                                    }
+                                    setOfflineQueueItems(items);
                                     setOfflineQueueDrawerOpen((v) => !v);
                                 }}
                                 style={{
@@ -4278,11 +4296,39 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                             boxShadow: '0 10px 28px rgba(0, 0, 0, 0.65)',
                         }}
                     >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 6 }}>
                             <span style={{ fontSize: 12, fontWeight: 800 }}>Offline Queue &amp; Sync Log ({offlineQueueItems.length})</span>
-                            <SatinButton variant="ghost" size="sm" onClick={() => setOfflineQueueDrawerOpen(false)} style={{ minHeight: 30, fontSize: 11 }}>
-                                Close
-                            </SatinButton>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                                {offlineQueueItems.length > 0 && (
+                                    <SatinButton
+                                        variant="primary"
+                                        size="sm"
+                                        disabled={retryingOfflineQueue}
+                                        data-testid="offline-queue-retry-now-btn"
+                                        onClick={async () => {
+                                            if (retryingOfflineQueue || !venueId) return;
+                                            setRetryingOfflineQueue(true);
+                                            try {
+                                                for (const item of offlineQueueItems) {
+                                                    if (item?.id) await retryPendingAction(venueId, item.id).catch(() => {});
+                                                }
+                                                const remaining = listPendingActions(venueId);
+                                                const safeList = Array.isArray(remaining) ? remaining : [];
+                                                setOfflineQueueItems(safeList);
+                                                setOfflineQueueCount(safeList.length);
+                                            } finally {
+                                                setRetryingOfflineQueue(false);
+                                            }
+                                        }}
+                                        style={{ minHeight: 30, fontSize: 11 }}
+                                    >
+                                        {retryingOfflineQueue ? 'Retrying...' : 'Retry Now'}
+                                    </SatinButton>
+                                )}
+                                <SatinButton variant="ghost" size="sm" onClick={() => setOfflineQueueDrawerOpen(false)} style={{ minHeight: 30, fontSize: 11 }}>
+                                    Close
+                                </SatinButton>
+                            </div>
                         </div>
                         {offlineQueueItems.length === 0 ? (
                             <div style={{ fontSize: 11, color: '#BDD0E2' }}>All Offline Actions Synced.</div>

@@ -4,7 +4,7 @@
  * controls + Staff Training Sandbox Scan Drill launcher.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Activity, AlertTriangle, CheckCircle2, Radio, RefreshCw, Shield, Volume2 } from 'lucide-react';
+import { Activity, AlertTriangle, BatteryCharging, CheckCircle2, Radio, RefreshCw, Shield, Volume2 } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import {
@@ -15,6 +15,7 @@ import {
 } from '../../../lib/commander/scanFeedback';
 import { getActiveDirectSerialScanners } from '../../../lib/commander/hardwareWedge';
 import { isSandboxMode, setSandboxMode, SANDBOX_SCAN_FIXTURES } from '../../../lib/commander/sandboxMode';
+import { isBleBatterySupported, connectBleScannerBattery } from '../../../lib/commander/bleScannerBattery';
 
 export default function VenueScannerHealthDashboard({ venueId }) {
   const [hours, setHours] = useState(24);
@@ -24,6 +25,27 @@ export default function VenueScannerHealthDashboard({ venueId }) {
   const [audioPrefs, setAudioPrefsState] = useState(() => getScanAudioPrefs());
   const [sandboxOn, setSandboxOn] = useState(() => isSandboxMode());
   const [serialScanners, setSerialScanners] = useState([]);
+  const [bleBattery, setBleBattery] = useState(null);
+  const [bleBusy, setBleBusy] = useState(false);
+
+  const handlePairBleBattery = async () => {
+    if (!isBleBatterySupported() || bleBusy) return;
+    setBleBusy(true);
+    setError('');
+    try {
+      const conn = await connectBleScannerBattery({
+        onBatteryLevel: (info) => setBleBattery(info),
+        onDisconnect: () => setBleBattery((prev) => prev ? { ...prev, disconnected: true } : null),
+      });
+      if (conn?.batteryPct != null) {
+        setBleBattery({ deviceName: conn.deviceName, batteryPct: conn.batteryPct, isLow: conn.isLow });
+      }
+    } catch (err) {
+      setError(err?.message || 'Bluetooth Battery Pairing Cancelled');
+    } finally {
+      setBleBusy(false);
+    }
+  };
 
   const loadHealth = useCallback(async (h = hours) => {
     setLoading(true);
@@ -101,6 +123,19 @@ export default function VenueScannerHealthDashboard({ venueId }) {
             <RefreshCw className={`w-3.5 h-3.5 mr-1 ${loading ? 'animate-spin' : ''}`} />
             Refresh
           </SatinButton>
+          {isBleBatterySupported() && (
+            <SatinButton
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={handlePairBleBattery}
+              disabled={bleBusy}
+              data-testid="pair-ble-scanner-battery-btn"
+            >
+              <BatteryCharging className="w-3.5 h-3.5 mr-1" />
+              {bleBattery ? `${bleBattery.deviceName}: ${bleBattery.batteryPct}%` : 'Pair S740 Battery'}
+            </SatinButton>
+          )}
         </div>
       </div>
 

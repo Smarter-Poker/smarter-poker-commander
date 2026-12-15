@@ -17,6 +17,7 @@ import { denyUnlessAnyPermission, WAITLIST_FLOOR_KEYS } from '../../../src/lib/c
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { signSeatReadyPassToken, resolveReceiptPublicOrigin } from '../../../src/lib/commander/receiptVerification';
 
 let _supabase = null;
 function getSupabase() {
@@ -203,11 +204,28 @@ export default async function handler(req, res) {
         });
       } catch { /* audit non-blocking */ }
 
+      let seatReadyPass = null;
+      try {
+        const srToken = signSeatReadyPassToken({
+          waitlistId: waitlist_id,
+          venueId: entry.venue_id,
+          tableNumber: Number(table_number || 0),
+          ttlSeconds: 900,
+        });
+        const origin = resolveReceiptPublicOrigin();
+        seatReadyPass = {
+          token: srToken,
+          url: `${origin}/commander/waitlist/status/${encodeURIComponent(String(waitlist_id))}?seat_ready=${encodeURIComponent(srToken)}`,
+          expires_at: new Date(Date.now() + 900_000).toISOString(),
+        };
+      } catch { /* non-fatal when signing secret unset in unit mocks */ }
+
       return res.status(200).json({
         success: true,
         data: {
           ...data,
           is_recall: isRecall,
+          ...(seatReadyPass ? { seat_ready_pass: seatReadyPass } : {}),
           sms_sent: smsStatus === 'sent',
           sms_status: smsStatus,
           push_sent: Boolean(pushResult?.success || (webPushResult?.sent || 0) > 0),

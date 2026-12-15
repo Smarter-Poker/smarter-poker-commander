@@ -2670,20 +2670,39 @@ export default async function handler(req, res) {
       }
       const sb = getSupabase();
       const updatedBy = manager.linked_user_id || manager.user_id || null;
-      await revokeTableDeviceCredentials(sb, manager.venue_id, tableNum, updatedBy);
-      const signed = signPairingCode({
+      const nowMs = Date.now();
+      const revState = await readDeviceRevocationState(sb, manager.venue_id, nowMs);
+      if (revState.error) {
+        return res.status(503).json({
+          success: false,
+          error: { code: 'DEVICE_CHECK_UNAVAILABLE', message: 'Could Not Verify Device Registry - Try Again' },
+        });
+      }
+      const revokeRes = await revokeTableDeviceCredentials(sb, manager.venue_id, tableNum, updatedBy);
+      if (revokeRes?.error) {
+        return res.status(500).json({
+          success: false,
+          error: { code: 'REVOKE_FAILED', message: 'Could Not Revoke Prior Table QR' },
+        });
+      }
+      const rotatedDeviceId = `tablet-${manager.venue_id}-table-${tableNum}-${crypto.randomBytes(4).toString('hex')}`;
+      const pairingCode = signPairingCode({
+        device_id: rotatedDeviceId,
         venue_id: manager.venue_id,
         table_number: tableNum,
-        kind: 'tablet',
-        issued_by: manager.id || null,
+        version: Number(revState.version) || 0,
+        now: nowMs,
       });
-      await audit('tablet_qr_rotated', manager, { table_number: tableNum }, req);
+      const expiresAt = new Date(nowMs + PAIRING_CODE_TTL_MS).toISOString();
+      await audit('tablet_qr_rotated', manager, { table_number: tableNum, device_id: rotatedDeviceId }, req);
       return res.status(200).json({
         success: true,
         data: {
           table_number: tableNum,
-          pairing_code: signed.code,
-          expires_at: signed.expires_at,
+          device_id: rotatedDeviceId,
+          pairing_code: pairingCode,
+          pairing_url: `/commander/tablet/${tableNum}?venue=${encodeURIComponent(String(manager.venue_id))}&pair=${encodeURIComponent(pairingCode)}`,
+          expires_at: expiresAt,
           rotated: true,
         },
       });

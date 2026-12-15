@@ -28,6 +28,7 @@ import {
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
+import { qrSymbol } from '../../../lib/commander/qrSymbol';
 import {
   DEFAULT_DIM_SCHEDULE,
   buildFleetHealthDigest,
@@ -206,6 +207,23 @@ export default function TabletKioskEnhancementsModal({
   }, [rollCallRows, pitStartTable, pitEndTable]);
 
   const activePitRow = pitTables[Math.min(pitIndex, Math.max(0, pitTables.length - 1))] || null;
+  const activePitQrPayload = useMemo(() => {
+    if (!activePitRow) return '';
+    const rotated = pitRotatedQr[activePitRow.tNum];
+    const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : 'https://smarter.poker';
+    if (rotated) {
+      return `${origin}/commander/tablet/${activePitRow.tNum}?venue=${encodeURIComponent(String(venueId || ''))}&pair=${encodeURIComponent(rotated)}`;
+    }
+    return `${origin}/commander/table-tablets?claim_table=${activePitRow.tNum}${venueId ? `&venue=${encodeURIComponent(String(venueId))}` : ''}`;
+  }, [activePitRow, pitRotatedQr, venueId]);
+  const activePitQrSvg = useMemo(() => {
+    if (!activePitQrPayload) return null;
+    try {
+      return qrSymbol(activePitQrPayload);
+    } catch {
+      return null;
+    }
+  }, [activePitQrPayload]);
 
   const handleRunRollCall = async () => {
     if (rollCallBusy) return;
@@ -706,6 +724,22 @@ export default function TabletKioskEnhancementsModal({
                   {activePitRow.paired ? (activePitRow.online ? 'Paired & Online' : 'Paired (Offline)') : 'Open For Pairing'}
                 </span>
               </div>
+              {activePitQrSvg && (
+                <div style={{ display: 'flex', justifyContent: 'center', padding: '8px 0' }}>
+                  <svg
+                    data-testid="pit-wizard-qr-svg"
+                    aria-label={`Table ${activePitRow.tNum} Pairing QR Code`}
+                    width={176}
+                    height={176}
+                    viewBox={`-4 -4 ${activePitQrSvg.width} ${activePitQrSvg.width}`}
+                    shapeRendering="crispEdges"
+                    style={{ borderRadius: 10, display: 'block' }}
+                  >
+                    <rect x="-4" y="-4" width={activePitQrSvg.width} height={activePitQrSvg.width} fill="#FFFFFF" />
+                    <path d={activePitQrSvg.path} fill="#040D18" />
+                  </svg>
+                </div>
+              )}
               <div style={{ fontSize: 12, color: '#BDD0E2', fontFamily: 'monospace', wordBreak: 'break-all' }}>
                 Active Pairing Code: {pitRotatedQr[activePitRow.tNum] || `CMD-TABLE-${activePitRow.tNum}`}
               </div>
