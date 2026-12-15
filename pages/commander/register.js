@@ -1122,7 +1122,7 @@ export default function RegisterPage() {
                     <>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
-                          <p className="text-xs font-semibold text-[#60A5FA]">
+                          <p className="text-xs font-semibold text-[#BDD0E2]">
                             Claiming Existing Poker Near Me Listing
                           </p>
                           <p className="text-sm font-bold text-[#F2F7FF]">
@@ -1132,16 +1132,18 @@ export default function RegisterPage() {
                               : ''}
                           </p>
                         </div>
-                        <button
+                        <SatinButton
                           type="button"
+                          variant="secondary"
+                          size="sm"
                           onClick={() => {
                             setLinkedVenueId(null);
                             setLinkedVenueMeta(null);
                           }}
-                          className="min-h-[44px] px-3 py-2 rounded-lg border border-[#445E77] bg-[#132A42] hover:bg-[#1054AE]/30 text-xs font-semibold text-[#F2F7FF]"
+                          className="min-h-[44px] px-3 text-xs font-semibold"
                         >
                           Register A Different Venue Instead
-                        </button>
+                        </SatinButton>
                       </div>
                       {linkedVenueMeta?.alreadyClaimed && (
                         <p className="text-xs text-[#FCA5A5]">
