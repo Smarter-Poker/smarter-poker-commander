@@ -516,9 +516,11 @@ describe('Wave A — Behavioral API Handlers (Title 31, Player Vault, Auto-Comp 
     await handler(call1.req, call1.res);
     expect(call1.res.statusCode).toBe(200);
     expect(call1.res.body.data.auto_comp_awarded).toBe(5);
-    expect(rpcCalls).toHaveLength(1);
-    expect(rpcCalls[0].name).toBe('commander_txn_award_comp');
-    expect(rpcCalls[0].args).toMatchObject({
+    // The stop also asks for the loyalty session bonus (2026-12-14); exactly one comp award.
+    const compCalls = rpcCalls.filter((c) => c.name === 'commander_txn_award_comp');
+    expect(compCalls).toHaveLength(1);
+    expect(rpcCalls.filter((c) => c.name === 'commander_reward_session_bonus')).toHaveLength(1);
+    expect(compCalls[0].args).toMatchObject({
       p_member_id: 'mem-7', p_venue_id: 77, p_comp_delta: 5, p_earned_delta: 5,
       p_type: 'auto_hourly', p_idempotency_key: 'auto-comp:sess-comp-1',
     });

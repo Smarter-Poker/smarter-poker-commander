@@ -20,6 +20,7 @@ import {
   buildMemberDigitalPassUrl,
 } from '../../../src/lib/commander/memberPassToken';
 import { checkMemberScanEligibility } from '../../../src/lib/commander/memberQrLookup';
+import { checkRgSuppression } from '../../../src/lib/commander/rgSuppression';
 import { resolveEffectiveCardTheme } from '@smarter-poker/commander-shared/components/commander/members/MemberCard';
 
 function isLawfullyErasedMember(member) {
@@ -152,6 +153,60 @@ export default async function handler(req, res) {
     const venueName = member.venue?.name || 'Club Commander';
     const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';
     const tierLabel = String(member.membership_tier || 'Member').replace(/_/g, ' ').toUpperCase();
+    const rewardsUrl = `${origin}/commander/rewards/${member.venue_id}`;
+
+    // Phase 6: Enrich Apple/Google Wallet pass with earned tier, spendable points,
+    // membership expiry, and RG-guarded venue geolocation (never push geo-fenced
+    // lock-screen nudges to self-excluded or limit-hit members).
+    let earned = null;
+    let spendable = null;
+    let rgSuppressed = true;
+    let venueCoords = null;
+    try {
+      const [evRes, spRes, rgRes, coordRes] = await Promise.all([
+        typeof sb.rpc === 'function'
+          ? sb.rpc('commander_member_play_rewards', { p_venue: Number(member.venue_id), p_member: member.id })
+          : Promise.resolve({ data: null }),
+        typeof sb.rpc === 'function'
+          ? sb.rpc('commander_reward_spendable', { p_venue: Number(member.venue_id), p_member: member.id })
+          : Promise.resolve({ data: null }),
+        checkRgSuppression(sb, { venueId: Number(member.venue_id), memberId: member.id, member }).catch(() => ({ suppressed: true })),
+        sb.from('poker_venues').select('latitude, longitude').eq('id', member.venue_id).maybeSingle(),
+      ]);
+      const evRow = Array.isArray(evRes?.data) ? evRes.data[0] : evRes?.data;
+      if (evRow && evRow.configured && evRow.enabled) {
+        earned = evRow;
+        spendable = Number(spRes?.data?.spendable ?? evRow.points ?? 0);
+      }
+      rgSuppressed = Boolean(rgRes?.suppressed);
+      const lat = Number(coordRes?.data?.latitude);
+      const lng = Number(coordRes?.data?.longitude);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
+        venueCoords = { latitude: lat, longitude: lng };
+      }
+    } catch { /* non-fatal on legacy mocks */ }
+
+    const secondaryFields = [
+      { key: 'tier', label: 'PLAN', value: tierLabel },
+      { key: 'number', label: 'MEMBER ID', value: member.member_number || qrPayload },
+    ];
+    if (earned) {
+      secondaryFields.push({ key: 'earned_tier', label: 'EARNED TIER', value: String(earned.tier_label || earned.tier || 'Standard').toUpperCase() });
+    }
+    const auxiliaryFields = [];
+    if (earned) {
+      auxiliaryFields.push({ key: 'points', label: 'POINTS', value: String(Number(earned.points || 0)) });
+      auxiliaryFields.push({ key: 'spendable', label: 'SPENDABLE', value: String(spendable ?? 0) });
+    }
+    if (member.membership_expires) {
+      auxiliaryFields.push({ key: 'expires', label: 'EXPIRES', value: String(member.membership_expires).slice(0, 10) });
+    }
+    const backFields = [
+      { key: 'rewards_link', label: 'CHECK MY REWARDS', value: rewardsUrl },
+    ];
+    if (earned?.tier_perk) {
+      backFields.push({ key: 'tier_perk', label: 'TIER PERKS', value: String(earned.tier_perk) });
+    }
 
     const walletPayload = {
       formatVersion: 1,
@@ -161,6 +216,10 @@ export default async function handler(req, res) {
       backgroundColor: effectiveTheme === 'dark' ? 'rgb(0, 0, 0)' : 'rgb(255, 255, 255)',
       foregroundColor: effectiveTheme === 'dark' ? 'rgb(255, 255, 255)' : 'rgb(0, 0, 0)',
       labelColor: effectiveTheme === 'dark' ? 'rgb(209, 213, 219)' : 'rgb(55, 65, 81)',
+      ...(earned?.tier_color ? { accentColor: earned.tier_color } : {}),
+      ...(!rgSuppressed && venueCoords
+        ? { locations: [{ latitude: venueCoords.latitude, longitude: venueCoords.longitude, relevantText: `Welcome To ${venueName}` }] }
+        : {}),
       barcode: {
         format: 'PKBarcodeFormatQR',
         message: qrPayload,
@@ -169,10 +228,9 @@ export default async function handler(req, res) {
       },
       generic: {
         primaryFields: [{ key: 'member', label: 'MEMBER', value: fullName }],
-        secondaryFields: [
-          { key: 'tier', label: 'TIER', value: tierLabel },
-          { key: 'number', label: 'MEMBER ID', value: member.member_number || qrPayload },
-        ],
+        secondaryFields,
+        ...(auxiliaryFields.length > 0 ? { auxiliaryFields } : {}),
+        backFields,
       },
     };
 

@@ -29,6 +29,7 @@ import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import {
   MIGRATION_VENDOR_PRESETS,
   applyVendorPresetMapping,
+  detectVendorPreset,
 } from '../../src/lib/commander/sandboxMode';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 
@@ -201,7 +202,11 @@ export default function MemberImport() {
         return;
       }
       setCsvData(data);
-      const presetMap = applyVendorPresetMapping(data.headers, vendorPreset);
+      // A PokerAtlas, Bravo or TableCaptain export picks its own preset on upload.
+      const detected = vendorPreset === 'generic_csv' ? detectVendorPreset(data.headers) : null;
+      const presetId = detected || vendorPreset;
+      if (detected) setVendorPreset(detected);
+      const presetMap = applyVendorPresetMapping(data.headers, presetId);
       const autoMap = { ...presetMap };
       data.headers.forEach((h, i) => {
         if (!autoMap[i]) {
@@ -453,7 +458,15 @@ export default function MemberImport() {
   const handleSelectVendorPreset = (presetId) => {
     setVendorPreset(presetId);
     if (csvData.headers.length > 0) {
-      setMapping(applyVendorPresetMapping(csvData.headers, presetId));
+      // Same fill-in as upload: preset columns first, then the generic guess.
+      const autoMap = applyVendorPresetMapping(csvData.headers, presetId);
+      csvData.headers.forEach((h, i) => {
+        if (!autoMap[i]) {
+          const guess = guessMapping(h);
+          if (guess && !Object.values(autoMap).includes(guess)) autoMap[i] = guess;
+        }
+      });
+      setMapping(autoMap);
     }
   };
 
@@ -520,7 +533,7 @@ export default function MemberImport() {
                     <p className="text-xs text-[#BDD0E2]">
                       Switching From Another System? Pick Your Export Format To Auto-Map Member Columns Instantly.
                     </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {VENDOR_PRESET_LIST.map((preset) => {
                         const active = vendorPreset === preset.id;
                         return (
@@ -630,12 +643,12 @@ export default function MemberImport() {
                       {VENDOR_PRESET_LIST.map((preset) => {
                         const active = vendorPreset === preset.id;
                         return (
-                          <SatinButton variant="primary"
+                          <SatinButton variant={active ? 'primary' : 'secondary'}
                             key={preset.id}
                             type="button"
                             onClick={() => handleSelectVendorPreset(preset.id)}
                             aria-pressed={active}
-                            className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                            className={`min-h-[44px] px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
                               active
                                 ? 'border-[#1054AE] text-[#F2F7FF]'
                                 : 'border-[#445E77] text-[#BDD0E2] hover:border-[#1054AE]'
