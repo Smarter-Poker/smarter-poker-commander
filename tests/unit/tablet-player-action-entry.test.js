@@ -22,10 +22,12 @@ vi.mock('next/dynamic', async () => {
     const { default: TabletActionModals } = await import('../../src/components/commander/tablets/TabletActionModals');
     const { default: TabletTournamentPanels } = await import('../../src/components/commander/tablets/TabletTournamentPanels');
     const { default: TabletSyncBridge } = await import('../../src/components/commander/tablets/TabletSyncBridge');
+    const { default: TabletFeedbackControls } = await import('../../src/components/commander/tablets/TabletFeedbackControls');
     return { default: (loader) => {
         if (loader.toString().includes('TabletActionModals')) return TabletActionModals;
         if (loader.toString().includes('TabletTournamentPanels')) return TabletTournamentPanels;
         if (loader.toString().includes('loadTabletSyncBridge')) return TabletSyncBridge;
+        if (loader.toString().includes('TabletFeedbackControls')) return TabletFeedbackControls;
         return () => null;
     } };
 });
@@ -85,7 +87,6 @@ const pageImports = {
     '../../../src/lib/commander/cashClockUrgent': await import('../../src/lib/commander/cashClockUrgent'),
     '../../../src/components/commander/tablets/SeatPortrait': await import('../../src/components/commander/tablets/SeatPortrait'),
     '../../../src/components/commander/tablets/TabletFeltIdentity': await import('../../src/components/commander/tablets/TabletFeltIdentity'),
-    '../../../src/components/commander/tablets/TabletFeedbackControls': await import('../../src/components/commander/tablets/TabletFeedbackControls'),
     '../../../src/hooks/useTabletPlayerPress': await import('../../src/hooks/useTabletPlayerPress'),
     '../../../src/components/commander/tablets/landscapeSeats': await import('../../src/components/commander/tablets/landscapeSeats'),
     '../../../src/components/commander/shared/ClubArenaTable': await import('../../src/components/commander/shared/ClubArenaTable'),

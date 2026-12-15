@@ -28,7 +28,6 @@ import { tabletControlFeedback } from '../../../src/lib/commander/tabletFeedback
 import { cashClockUrgent } from '../../../src/lib/commander/cashClockUrgent';
 import SeatPortrait from '../../../src/components/commander/tablets/SeatPortrait';
 import TabletFeltIdentity from '../../../src/components/commander/tablets/TabletFeltIdentity';
-import TabletFeedbackControls from '../../../src/components/commander/tablets/TabletFeedbackControls';
 import useTabletPlayerPress from '../../../src/hooks/useTabletPlayerPress';
 import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
@@ -74,6 +73,11 @@ const TABLET_SYNC_OPTIONS = {
     entities: ['tables', 'games', 'dealers', 'floor_calls', 'tournaments', 'sessions'],
 };
 const TabletSyncBridge = dynamic(() => loadTabletSyncBridge(), { ssr: false });
+// These preference buttons only read browser-local audio/haptic settings.
+const TabletFeedbackControls = dynamic(
+    () => import('../../../src/components/commander/tablets/TabletFeedbackControls'),
+    { ssr: false }
+);
 const TabletTournamentPanels = dynamic(
     () => import('../../../src/components/commander/tablets/TabletTournamentPanels'),
     { ssr: false }
