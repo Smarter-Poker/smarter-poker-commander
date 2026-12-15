@@ -1033,7 +1033,7 @@ test('club tablet design defaults to Cobalt Edge and saves scoped theme and back
   await designs.getByRole('button', {name:'Arctic Steel', exact:true}).click();
   const saveTheme = page.getByRole('button', {name:'Save Theme', exact:true});
   await expect(saveTheme).toBeEnabled();
-  // The scanner status may overlap this button visually, but must not capture its click.
+  // Scanner feedback keeps its own row and must not capture this control's click.
   const scannerStatus = page.getByTestId('commander-scanner-armed-pill');
   await expect(scannerStatus).toContainText('S740 Ready');
   await expect(scannerStatus).toHaveCSS('pointer-events', 'none');

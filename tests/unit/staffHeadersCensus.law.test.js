@@ -128,6 +128,7 @@ describe('staff header census', () => {
       'src/lib/commander/auth.js',
       'src/lib/probe/**',
       'tests/e2e/login-bridge.spec.ts',
+      'tests/e2e/staffMenuGeometry.ts',
     ]) {
       expect(wf, `login-bridge-probe.yml on.push.paths must include ${requiredPath}`).toContain(requiredPath);
     }

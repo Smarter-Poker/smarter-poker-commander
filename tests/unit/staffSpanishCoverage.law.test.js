@@ -14,7 +14,8 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { SPANISH_COVERED_FILES, SPANISH_COVERED_WHEN_PRESENT, missingSpanish, visibleStrings, templateKey } from '../../scripts/staff-spanish-coverage.mjs';
-import { translateString, translateTemplate } from '../../src/lib/commander/staffTranslate.js';
+import { translateString, translateTemplate, splitCore } from '../../src/lib/commander/staffTranslate.js';
+import { HARDWARE_CHECKUP_STEPS, evaluateHardwareCheckup } from '../../src/lib/commander/hardwareCheckup.js';
 
 const root = path.resolve(__dirname, '../..');
 const dict = JSON.parse(fs.readFileSync(path.join(root, 'src/lib/commander/i18n/staff-es.json'), 'utf8'));
@@ -60,6 +61,62 @@ describe('Spanish coverage of the Reports & Systems screens', () => {
     const texts = missingSpanish(without, ['pages/commander/reputation.js']).map((m) => m.text);
     expect(texts).toContain('Save Review');
     expect(texts).toContain('Add Review For {{1}}');
+  });
+});
+
+describe('hardware checkup Spanish', () => {
+  it('has complete entries for the changed guidance instead of generic partial translations', () => {
+    const panelCopy = visibleStrings('src/components/commander/system/SystemDiagnosticsPanels.jsx')
+      .map(({ text }) => text)
+      .filter(text => text === 'Checks Passed'
+        || text.startsWith('Observed Connections And Browser Capabilities')
+        || text.startsWith('Test Prints, Successful Scans, And Persistent Offline Writes'));
+    expect(panelCopy).toHaveLength(3);
+    const guidance = [
+      ...panelCopy,
+      ...HARDWARE_CHECKUP_STEPS.slice(2).map(step => step.description),
+      ...HARDWARE_CHECKUP_STEPS.slice(2, 4).map(step => step.remediation),
+    ];
+    for (const text of guidance) {
+      const { lead, core, trail } = splitCore(text);
+      expect(dict[core], text).toBeTypeOf('string');
+      expect(dict[core], text).not.toBe(core);
+      expect(translateString(text, dict), text).toBe(`${lead}${dict[core]}${trail}`);
+    }
+  });
+
+  it.each([
+    ['failed connection check', { probeError: true }, 'Falló La Comprobación De La Conexión De La Impresora; Conexión No Verificada'],
+    ['reported connection', { connected: true }, 'Conexión De Impresora Reportada; Impresión De Prueba No Realizada'],
+    ['WebUSB support', { webUsb: true }, 'Compatibilidad Con WebUSB; Conexión De Impresora No Verificada'],
+    ['WebSerial support', { webSerial: true }, 'Compatibilidad Con WebSerial; Conexión De Impresora No Verificada'],
+    ['both direct interfaces', { webUsb: true, webSerial: true }, 'Compatibilidad Con WebUSB & WebSerial; Conexión De Impresora No Verificada'],
+    ['browser print support', { browserPrint: true }, 'Impresión Del Navegador Disponible; Conexión De Impresora No Verificada'],
+  ])('fully translates printer evidence: %s', (_label, probe, expected) => {
+    const item = evaluateHardwareCheckup({ thermal_printer: probe }).items.find(step => step.id === 'thermal_printer');
+    expect(translateString(item.detail, dict)).toBe(expected);
+  });
+
+  it.each([
+    [{ webNfc: true }, 'Web NFC Compatible; Escáner No Verificado'],
+    [{ mediaDevices: true }, 'API De Cámara Compatible; Escáner No Verificado'],
+    [{ keyboardInput: true }, 'Entrada De Teclado Compatible; Escáner No Verificado'],
+    [{ webNfc: true, mediaDevices: true }, 'Web NFC + API De Cámara Compatibles; Escáner No Verificado'],
+    [{ webNfc: true, keyboardInput: true }, 'Web NFC + Entrada De Teclado Compatibles; Escáner No Verificado'],
+    [{ mediaDevices: true, keyboardInput: true }, 'API De Cámara + Entrada De Teclado Compatibles; Escáner No Verificado'],
+    [{ webNfc: true, mediaDevices: true, keyboardInput: true }, 'Web NFC + API De Cámara + Entrada De Teclado Compatibles; Escáner No Verificado'],
+  ])('fully translates scanner capability combinations: %j', (probe, expected) => {
+    const item = evaluateHardwareCheckup({ barcode_nfc_scanner: probe }).items.find(step => step.id === 'barcode_nfc_scanner');
+    expect(translateString(item.detail, dict)).toBe(expected);
+  });
+
+  it.each([
+    [{ probeError: true }, 'Falló La Comprobación De La Cola Sin Conexión; Escrituras Persistentes No Verificadas'],
+    [{ idbAvailable: true, pendingCount: 17 }, 'API De IndexedDB Disponible (17 En Cola); Escrituras Persistentes No Verificadas'],
+    [{ localStorageAvailable: true, pendingCount: 4 }, 'Alternativa LocalStorage Disponible (4 En Cola); Escrituras Persistentes No Verificadas'],
+  ])('fully translates storage evidence and preserves queue counts: %j', (probe, expected) => {
+    const item = evaluateHardwareCheckup({ offline_idb_storage: probe }).items.find(step => step.id === 'offline_idb_storage');
+    expect(translateString(item.detail, dict)).toBe(expected);
   });
 });
 
