@@ -36,6 +36,7 @@ const PUBLIC_FREEROLL_COLUMNS = [
   'qualification_end',
   'scheduled_date',
   'prize_pool',
+  'progressive_pool_accrued',
   'prize_description',
   'max_qualifiers',
   'status',
@@ -52,9 +53,11 @@ const PUBLIC_QUAL_COLUMNS = [
   'starting_chips',
   'bonus_chips',
   'is_qualified',
+  'qualified_at',
   'is_alternate',
   'seat_priority',
   'raffle_tickets',
+  'rsvp_status',
 ].join(',');
 
 let _supabase = null;
@@ -140,10 +143,11 @@ export default async function handler(req, res) {
 
     if (freerollIds.length > 0) {
       const pageSize = 500;
+      const qualSelect = `${PUBLIC_QUAL_COLUMNS},attendance:commander_freeroll_attendance(checked_in_at)`;
       for (let from = 0; from < 5000; from += pageSize) {
         const { data: page, error: qErr } = await supabase
           .from('commander_freeroll_qualifications')
-          .select(PUBLIC_QUAL_COLUMNS)
+          .select(qualSelect)
           .in('freeroll_id', freerollIds)
           .range(from, from + pageSize - 1);
         if (qErr) throw qErr;
@@ -157,6 +161,9 @@ export default async function handler(req, res) {
       }
     }
 
+    const nowMs = Date.now();
+    const recentWindowMs = 15 * 60 * 1000;
+
     const publicItems = list.map((fr) => {
       const settings = normalizeFreerollSettings(fr.settings);
       const rows = qualsByFreeroll.get(fr.id) || [];
@@ -164,20 +171,51 @@ export default async function handler(req, res) {
 
       const qualifiers = [];
       const bubble = [];
+      const alternates = [];
+      const recentQualifiers = [];
       let alternateCount = 0;
+      let checkedInCount = 0;
+      let unclaimedCount = 0;
 
       for (const r of rows) {
         const evaluated = evaluateQualification(fr, r);
         const maskedName = displayPlayerName(r.player_name || 'Player', false) || 'Player';
+        const att = Array.isArray(r.attendance) ? r.attendance[0] : r.attendance;
+        const isCheckedIn = Boolean(att?.checked_in_at);
         const totalChips =
           (Number(r.starting_chips) || evaluated.startingChips || 0) +
           (Number(r.bonus_chips) || 0);
 
+        if (isCheckedIn) {
+          checkedInCount += 1;
+        }
+
         if (r.is_alternate) {
           alternateCount += 1;
+          alternates.push({
+            seat_priority: Number(r.seat_priority) || 999999,
+            display_name: maskedName,
+            hours_logged: Number(r.hours_logged) || 0,
+            points_earned: Number(r.points_earned) || 0,
+          });
+        }
+
+        if (r.is_qualified && r.qualified_at) {
+          const qMs = new Date(r.qualified_at).getTime();
+          if (Number.isFinite(qMs) && nowMs - qMs >= 0 && nowMs - qMs <= recentWindowMs) {
+            recentQualifiers.push({
+              display_name: maskedName,
+              tier_label: r.tier_label || evaluated.tierLabel || null,
+              starting_chips: Number(r.starting_chips) || evaluated.startingChips || 0,
+              qualified_at: r.qualified_at,
+            });
+          }
         }
 
         if (r.is_qualified && !r.is_alternate) {
+          if (!isCheckedIn) {
+            unclaimedCount += 1;
+          }
           qualifiers.push({
             rank: r.seat_priority || null,
             display_name: maskedName,
@@ -215,6 +253,13 @@ export default async function handler(req, res) {
         }
         return b.hours_logged - a.hours_logged;
       });
+
+      alternates.sort((a, b) => a.seat_priority - b.seat_priority);
+      recentQualifiers.sort((a, b) => new Date(b.qualified_at).getTime() - new Date(a.qualified_at).getTime());
+
+      const progressivePoolAccrued = Math.max(0, Number(fr.progressive_pool_accrued) || 0);
+      const effectivePrizePool =
+        Math.round((Math.max(0, Number(fr.prize_pool) || 0) + progressivePoolAccrued) * 100) / 100;
 
       const sponsor = settings.sponsor?.enabled
         ? {
@@ -261,11 +306,15 @@ export default async function handler(req, res) {
         qualification_end: fr.qualification_end,
         scheduled_date: fr.scheduled_date,
         prize_pool: fr.prize_pool,
+        progressive_pool_accrued: progressivePoolAccrued,
+        effective_prize_pool: effectivePrizePool,
         prize_description: fr.prize_description,
         max_qualifiers: fr.max_qualifiers,
         status: fr.status,
         qualified_count: qualifiers.length,
         alternate_count: alternateCount,
+        checked_in_count: checkedInCount,
+        unclaimed_count: unclaimedCount,
         sponsor,
         stack_config: publicStackConfig,
         bonus_chips: publicBonusChips,
@@ -284,6 +333,14 @@ export default async function handler(req, res) {
           rank: q.rank || idx + 1,
         })),
         on_the_bubble: bubble.slice(0, 10),
+        standby_alternates: alternates.slice(0, 8).map((a, idx) => ({
+          rank: idx + 1,
+          display_name: a.display_name,
+          hours_logged: a.hours_logged,
+          points_earned: a.points_earned,
+          seat_priority: a.seat_priority === 999999 ? idx + 1 : a.seat_priority,
+        })),
+        recent_qualifiers: recentQualifiers.slice(0, 10),
       };
     });
 

@@ -38,6 +38,7 @@ function splitClubLines(venueName) {
 export default function PrintMemberCardModal({
   venueId,
   venueName = '',
+  showClubFeatures = true,
   staffRole = null,
   initialPlayer = null,
   onClose,
@@ -308,6 +309,7 @@ export default function PrintMemberCardModal({
     }
     setPrinting(true);
     try {
+      const earnedBadge = String(selectedMember.earned_tier_label || '').trim().replace(/_/g, ' ');
       const res = await autoPrintMemberCard(selectedMember, {
         venueName: venueName || 'Smarter.Poker',
         format: printPrefs.format,
@@ -316,6 +318,9 @@ export default function PrintMemberCardModal({
         density: printPrefs.density,
         copies: printPrefs.copies,
         includePhoto: includeCr80Photo,
+        // The shared dispatcher forwards this badge to HTML, thermal, native
+        // Brother and queued cards, keeping each output aligned with the preview.
+        ...(!showClubFeatures ? { badgeLabel: earnedBadge || 'PLAYER', earnedTierLabel: earnedBadge } : {}),
         queueFn: canQueuePrintStation && venueId ? async (receipt) => {
           const qRes = await commanderFetch('/api/commander/print-jobs', {
             method: 'POST',
@@ -541,7 +546,7 @@ export default function PrintMemberCardModal({
                         <p className="text-sm font-bold text-[#F2F7FF] truncate">{name || 'Unknown'}</p>
                         <p className="text-[10px] text-[#BDD0E2]">
                           {m.phone || 'No Phone'}
-                          {m.membership_tier && ` • ${m.membership_tier.charAt(0).toUpperCase() + m.membership_tier.slice(1)} Member`}
+                          {showClubFeatures && m.membership_tier && ` • ${m.membership_tier.charAt(0).toUpperCase() + m.membership_tier.slice(1)} Member`}
                         </p>
                       </div>
                       <Printer className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />
@@ -570,12 +575,11 @@ export default function PrintMemberCardModal({
           const stickerBg = isDarkSticker ? '#000000' : '#FFFFFF';
           const stickerFg = isDarkSticker ? '#FFFFFF' : '#000000';
           const clubLines = splitClubLines(venueName || 'Club Commander');
-          const baseTier = String(selectedMember.membership_tier || 'Member').replace(/_/g, ' ').toUpperCase();
-          const earnedUpper = selectedMember.earned_tier_label
-            ? String(selectedMember.earned_tier_label).trim().toUpperCase()
-            : '';
+          const baseTier = showClubFeatures ? String(selectedMember.membership_tier || 'Member').replace(/_/g, ' ').toUpperCase() : 'PLAYER';
+          const earnedLabel = String(selectedMember.earned_tier_label || '').trim();
+          const earnedUpper = (showClubFeatures ? earnedLabel : earnedLabel.replace(/_/g, ' ')).toUpperCase();
           const tierText = earnedUpper
-            ? (selectedMember.membership_tier && String(selectedMember.membership_tier).toLowerCase() !== 'standard' && baseTier !== earnedUpper
+            ? (showClubFeatures && selectedMember.membership_tier && String(selectedMember.membership_tier).toLowerCase() !== 'standard' && baseTier !== earnedUpper
               ? `${baseTier} · ${earnedUpper}`
               : earnedUpper)
             : baseTier;

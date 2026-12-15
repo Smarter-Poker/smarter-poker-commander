@@ -13,6 +13,8 @@ import {
   RefreshCw, AlertTriangle, Sparkles, Calendar, Bell, Wrench, Info, Volume2, VolumeX, Clock
 } from 'lucide-react';
 import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
+import CobaltDisplayPreviewTools from '../../../src/components/commander/displays/CobaltDisplayPreviewTools';
+import cobaltStyles from '../../../src/components/commander/displays/CobaltDisplayControls.module.css';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import { busEmit } from '../../../src/engine/EventBus';
@@ -563,7 +565,11 @@ export default function AnnouncementsDisplay() {
           backgroundColor: '#0A1829', borderBottom: '1px solid #2A4560', flexShrink: 0,
         }}>
           <div className="announcements-title" style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-            {showPreviewControls && <DisplayPreviewBackButton />}
+            {showPreviewControls && (
+              <CobaltDisplayPreviewTools title="Announcements Display" manageHref="/commander/notifications" manageLabel="Notifications & Announcements">
+                <DisplayPreviewBackButton />
+              </CobaltDisplayPreviewTools>
+            )}
             <Megaphone size={26} style={{ color: '#F2F7FF' }} />
             <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: 2, textTransform: 'uppercase', margin: 0, color: '#F2F7FF' }}>
               {tr('Announcements')}
@@ -736,16 +742,15 @@ export default function AnnouncementsDisplay() {
           {/* MANAGEMENT PANEL (closed by default on TV launch) */}
           {showPanel && showManageControls && (
             <div
-              className="mgmt-panel cmd-device-sheet"
+              className={`mgmt-panel cmd-device-sheet ${cobaltStyles.managementPanel}`}
               onClick={(e) => e.stopPropagation()}
               style={{
-                width: 'min(400px, 100%)', borderLeft: '1px solid #2A4560',
                 display: 'flex', flexDirection: 'column', overflow: 'hidden',
               }}
             >
-              <div style={{ padding: '16px 20px', borderBottom: '1px solid #2A4560', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div className={cobaltStyles.managementHeader}>
                 {manageError && <span role="status">Could Not Refresh</span>}
-                <h3 style={{ fontSize: 15, fontWeight: 700, color: '#F2F7FF', margin: 0 }}>
+                <h3>
                   Manage Announcements
                 </h3>
                 <div style={{ display: 'flex', gap: 8 }}>

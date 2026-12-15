@@ -17,6 +17,7 @@
  * Body: { qr_code, table_number, seat_number?, venue_id? }
  */
 import { recordMemberVisit } from '../../../src/lib/commander/recordMemberVisit';
+import { loadTableVenuePolicy, tableMembershipFields, tablePolicyErrorResponse } from '../../../src/lib/commander/tableVenuePolicy';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -1134,10 +1135,33 @@ export default async function handler(req, res) {
 
       const playerName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
 
+      // Resolve the table before the membership policy; regulatory exclusions
+      // still apply at every venue, while paid membership is club cash only.
+      const { data: tableRow, error: tableErr } = await supabase
+        .from('commander_tables')
+        .select('id, venue_id, max_seats, mode, table_purpose, tournament_id')
+        .eq('table_number', tableNum)
+        .eq('venue_id', resolvedVenueId)
+        .maybeSingle();
+      if (tableErr) throw tableErr;
+      if (!tableRow) {
+        outRes.status(404).json({ success: false, error: 'Table Not Found At This Venue' });
+        await finalizeIdem();
+        return;
+      }
+      if (denyCrossVenue(outRes, { venue_id: caller.venueId }, tableRow, 'Table')) {
+        await finalizeIdem();
+        return;
+      }
+      const policy = isTournamentTableRow(tableRow) ? null : await loadTableVenuePolicy(supabase, resolvedVenueId, {
+        settingsColumns: 'venue_type, time_billing_rate, desk_customization',
+      });
+
       // ── 1b. Fail-closed compliance gate (UNCONDITIONAL on ALL venue types & table modes) ──
       const elig = await checkMemberScanEligibility(supabase, {
         member,
         venueId: resolvedVenueId,
+        membershipRequired: policy?.membership_required !== false,
       });
       if (!elig.ok) {
         if (elig.code === 'MEMBER_BANNED' || elig.code === 'SELF_EXCLUDED') {
@@ -1156,24 +1180,6 @@ export default async function handler(req, res) {
           error: elig.error,
           member_name: playerName,
         });
-        await finalizeIdem();
-        return;
-      }
-
-      // ── 2. Verify table belongs to caller venue & load table mode/tournament_id ──
-      const { data: tableRow, error: tableErr } = await supabase
-        .from('commander_tables')
-        .select('id, venue_id, max_seats, mode, table_purpose, tournament_id')
-        .eq('table_number', tableNum)
-        .eq('venue_id', resolvedVenueId)
-        .maybeSingle();
-      if (tableErr) throw tableErr;
-      if (!tableRow) {
-        outRes.status(404).json({ success: false, error: 'Table Not Found At This Venue' });
-        await finalizeIdem();
-        return;
-      }
-      if (denyCrossVenue(outRes, { venue_id: caller.venueId }, tableRow, 'Table')) {
         await finalizeIdem();
         return;
       }
@@ -1200,41 +1206,23 @@ export default async function handler(req, res) {
       }
 
       // ── 3. CASH TABLE PATH ──
-      let venueType = 'texas'; // default
-      const { data: settings, error: settingsErr } = await supabase
-        .from('commander_venue_settings')
-        .select('venue_type, time_billing_rate, desk_customization')
-        .eq('venue_id', resolvedVenueId)
-        .maybeSingle();
-      if (settingsErr) throw settingsErr;
-
-      if (settings?.venue_type) {
-        venueType = settings.venue_type;
-      }
-
-      const isTimeBilled = venueType === 'texas';
+      const venueType = policy.venue_type;
+      const settings = policy.settings;
+      const isTimeBilled = policy.cash_time_billing_required;
+      const membership = tableMembershipFields(member, policy);
 
       // Check membership status first (Texas cash mode only); time balance is checked
       // AFTER checking whether the member already has an active table session so an
       // already-seated player (whose card time was already claimed onto their session)
       // receives ALREADY_SEATED / 1-tap transfer instead of a false NO_TIME error.
-      if (isTimeBilled) {
-        const membershipActive =
-          member.membership_status !== 'suspended' &&
-          member.membership_status !== 'banned' &&
-          member.membership_status !== 'expired' &&
-          member.membership_status !== 'inactive';
-
-        const isExpiredByDate =
-          member.membership_expires && new Date(member.membership_expires) < new Date();
-
-        if (!membershipActive || isExpiredByDate) {
-          return res.status(400).json({
+      if (policy.membership_required && membership.membership_valid !== true) {
+          outRes.status(400).json({
             success: false,
             error: 'Membership Is Not Active Or Has Expired.',
             member_name: playerName,
           });
-        }
+          await finalizeIdem();
+          return;
       }
 
       // ── 4. Check if already seated (venue-scoped, fail-closed on DB errors) ──
@@ -1361,6 +1349,8 @@ export default async function handler(req, res) {
               time_allocated_minutes: existingSession.time_allocated_minutes || 0,
               time_minutes: existingSession.time_allocated_minutes || 0,
               venue_type: venueType,
+              has_time_clock: isTimeBilled,
+              ...membership,
               membership_tier: member.membership_tier || 'standard',
               photo_url: member.photo_url || null,
               started_at: existingSession.started_at || null,
@@ -1504,6 +1494,8 @@ export default async function handler(req, res) {
             time_allocated_minutes: movedSession.time_allocated_minutes || 0,
             time_minutes: movedSession.time_allocated_minutes || 0,
             venue_type: venueType,
+            has_time_clock: isTimeBilled,
+            ...membership,
             membership_tier: member.membership_tier || null,
             photo_url: member.photo_url || null,
             started_at: movedSession.started_at || null,
@@ -1675,6 +1667,8 @@ export default async function handler(req, res) {
           time_minutes: timeToAllocate,
           waitlist_cleared: waitlistCleared,
           venue_type: venueType,
+          has_time_clock: isTimeBilled,
+          ...membership,
           membership_tier: member.membership_tier || 'standard',
           photo_url: member.photo_url || null,
           started_at: session.started_at,
@@ -1683,6 +1677,12 @@ export default async function handler(req, res) {
       await finalizeIdem();
       return;
     } catch (err) {
+      const policyError = tablePolicyErrorResponse(err);
+      if (policyError && !res.headersSent) {
+        outRes.status(policyError.status).json(policyError.body);
+        await finalizeIdem();
+        return;
+      }
       await finalizeIdem();
       console.warn('Player scan-in error:', err);
       if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });

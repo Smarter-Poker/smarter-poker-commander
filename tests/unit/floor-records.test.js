@@ -5,6 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { REPORT_SHORTCUTS, reportToolHref } from '../../src/components/commander/reports/reportTools';
 import {
   percentile, median, floorCallStats, dealerPushStats, mustMoveFillStats, occupancyByHour,
   resolveReportWindow, resolveDayRange, buildCloseoutChecklist, buildTableTimeline, activeHeldSeats,
@@ -289,7 +290,13 @@ describe('the screens are wired to the floor records', () => {
   it('every table tool row opens Table History, and the Reports hub opens the floor report', () => {
     expect(read('src/components/commander/tables/TableToolLinks.jsx')).toContain("import('./TableHistoryPanel')");
     expect(read('src/components/commander/tables/TableHistoryPanel.jsx')).toContain('/api/commander/tables/timeline');
-    expect(read('pages/commander/reports/index.js')).toContain("href: '/commander/reports/staff-activity?tab=floor'");
+    const floorShortcut = REPORT_SHORTCUTS.find((tool) => tool.label === 'End-Of-Shift Floor Report');
+    expect(floorShortcut?.href).toBe('/commander/reports/staff-activity?tab=floor');
+    expect(reportToolHref(floorShortcut, { range: 'month' })).toBe('/commander/reports/staff-activity?tab=floor');
+    expect(read('pages/commander/reports/index.js')).toContain('<ReportToolCatalog onNavigate={navigateToReport} />');
+    const catalog = read('src/components/commander/reports/ReportToolCatalog.jsx');
+    expect(catalog).toContain('REPORT_SHORTCUTS.map');
+    expect(catalog).toContain('onClick={() => onNavigate(tool)}');
     const staff = read('pages/commander/reports/staff-activity.js');
     expect(staff).toContain("router.query.tab === 'floor'");
     expect(staff).toContain('<FloorShiftReport');

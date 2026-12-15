@@ -1,3 +1,4 @@
+import CobaltWorkspace, { CobaltMetrics, CobaltSection } from '../../src/components/commander/shared/CobaltWorkspace';
 /**
  * Shift Handoff
  * /commander/shift-handoff
@@ -546,6 +547,7 @@ export default function ShiftHandoff() {
 
   return (
     <CommanderLayout title="Shift Handoff" backHref="/commander/dashboard?card=staff">
+      <CobaltWorkspace section="staff">
       <SEOHead
         title="Commander - Shift Handoff"
         description="Club Commander Poker Room Management Tool."
@@ -586,7 +588,7 @@ export default function ShiftHandoff() {
           </div>
         )}
 
-        <div className="p-4 max-w-2xl mx-auto space-y-3">
+        <div className="p-4 max-w-6xl mx-auto space-y-4">
           {/* SH-P0-3: LoadError visible in ALL modes (menu, create, history)! */}
           {loadError && (
             <LoadError message={loadError} onRetry={() => fetchHandoffs()} />
@@ -602,11 +604,16 @@ export default function ShiftHandoff() {
             </button>
           )}
 
+          {mode === 'menu' && !loading && !loadError && <CobaltMetrics items={[
+            { label: 'Pending Handoffs', value: pendingHandoffs.length, icon: Clock, tone: pendingHandoffs.length > 0 ? 'danger' : undefined },
+            { label: 'Recorded Handoffs', value: handoffs.length, icon: FileText },
+            { label: 'Acknowledged', value: handoffs.filter((handoff) => handoff.status === 'acknowledged').length, icon: CheckCircle2 },
+          ]} />}
           {mode === 'menu' && <FloorAttention staff={staff} tier={tier} handoff />}
 
           {/* Menu Mode */}
           {mode === 'menu' && (
-            <div className="flex flex-col gap-3">
+            <CobaltSection title="Shift Desk" icon={ListChecks} data-cobalt-shift-desk="">
               {loading && (
                 <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex items-center gap-3 text-sm text-[#BDD0E2]">
                   <Loader2 size={18} className="text-[#F2F7FF] animate-spin" />
@@ -670,7 +677,7 @@ export default function ShiftHandoff() {
                   <div className="text-[#BDD0E2] text-sm">Review, Counter-Sign, And Print Past Shift Handoffs</div>
                 </div>
               </SatinButton>
-            </div>
+            </CobaltSection>
           )}
 
           {/* Create Mode */}
@@ -1482,6 +1489,8 @@ export default function ShiftHandoff() {
           </div>
         </SatinDialog>
       )}
+
+      </CobaltWorkspace>
     </CommanderLayout>
   );
 }

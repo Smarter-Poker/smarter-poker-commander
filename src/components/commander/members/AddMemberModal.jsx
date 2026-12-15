@@ -57,7 +57,7 @@ import {
   encodeWaiverSignatureCanvas,
   isValidIdImagePayload,
 } from '@smarter-poker/commander-shared/lib/idscan/ephemeralIdImage.mjs';
-import { compareFrontAndBackId } from '@smarter-poker/commander-shared/lib/idscan/crossCheck.mjs';
+import { compareFrontAndBackId, missingIdScanFields } from '@smarter-poker/commander-shared/lib/idscan/crossCheck.mjs';
 import { suggestEmailCorrection } from '@smarter-poker/commander-shared/lib/commander/emailTypoCheck.mjs';
 import {
   DEFAULT_ID_SECURITY,
@@ -1002,6 +1002,9 @@ export default function AddMemberModal({
       ? options.portraitPhotoUrl
       : null;
     const authoritativeBarcode = Boolean(options.isBarcode);
+    // Missing fields recovered from the printed face remain OCR, even when
+    // the back barcode supplied other authoritative values.
+    const frontSupplementedFields = new Set(Array.isArray(meta?.frontSupplementedFields) ? meta.frontSupplementedFields : []);
     const scannedSide = options.flatbedSide || null;
 
     if (options.portraitQuality && typeof options.portraitQuality === 'object') {
@@ -1019,7 +1022,7 @@ export default function AddMemberModal({
       frontOcrFieldsRef.current = fields;
     }
     if (authoritativeBarcode && fields && Object.keys(fields).length > 0) {
-      backBarcodeFieldsRef.current = fields;
+      backBarcodeFieldsRef.current = Object.fromEntries(Object.entries(fields).filter(([key]) => !frontSupplementedFields.has(key)));
     }
     const isPassportResult = fields?.id_type === 'passport' || (meta?.source === 'mrz' && fields?.id_type !== 'id_card' && formRef.current?.id_type === 'passport');
     if (!isPassportResult && frontOcrFieldsRef.current && backBarcodeFieldsRef.current) {
@@ -1050,7 +1053,7 @@ export default function AddMemberModal({
         const current = String(next[key] || '').trim();
         const untouched = !current || current === FIELD_DEFAULTS[key];
         // Upgrade OCR fields with authoritative AAMVA barcode values across all ID fields
-        if (untouched || (authoritativeBarcode && AUTHORITATIVE_BARCODE_FIELDS.has(key))) {
+        if (untouched || (authoritativeBarcode && AUTHORITATIVE_BARCODE_FIELDS.has(key) && !frontSupplementedFields.has(key))) {
           next[key] = value;
         }
       }
@@ -1065,7 +1068,7 @@ export default function AddMemberModal({
     for (const [key] of incomingEntries) {
       const current = String(currentForm[key] || '').trim();
       const untouched = !current || current === FIELD_DEFAULTS[key];
-      if (untouched || (authoritativeBarcode && AUTHORITATIVE_BARCODE_FIELDS.has(key))) populatedCount += 1;
+      if (untouched || (authoritativeBarcode && AUTHORITATIVE_BARCODE_FIELDS.has(key) && !frontSupplementedFields.has(key))) populatedCount += 1;
       else keptCount += 1;
     }
     setIdSource(source);
@@ -1074,6 +1077,9 @@ export default function AddMemberModal({
     const age = ageOn(fields.date_of_birth);
     const expired = isExpired(fields.id_expiry);
     const flags = [];
+    if (source === 'camera' && missingIdScanFields(fields).length) {
+      flags.push('Some ID Details Could Not Be Read. Check The Card And Fill In The Missing Fields');
+    }
     if (expired) flags.push(`This ID Expired On ${fields.id_expiry}`);
     if (age != null && age < minAgeYearsRef.current) flags.push(`Member Is ${age} Years Old`);
     if (meta && meta.truncatedNames && meta.truncatedNames.length) {
@@ -4267,11 +4273,13 @@ export default function AddMemberModal({
           if (idImages?.back) playBackCaptureChime();
           else if (idImages?.front) playFrontCaptureChime();
           const hasReadFields = readIdFieldEntries(fields).some(([key]) => key !== 'id_type');
+          const hasCompleteIdentity = missingIdScanFields(fields).length === 0;
           recordScannerTelemetryEvent({
-            success: hasReadFields,
+            success: hasReadFields && hasCompleteIdentity,
             method: meta?.source === 'mrz' ? 'mrz' : (meta?.source === 'face' ? 'ocr' : 'barcode'),
             scanner_type: source === 'camera' ? 'camera' : 'hid_wedge',
             ...(!hasReadFields ? { error_code: 'no_fields_read' } : {}),
+            ...(hasReadFields && !hasCompleteIdentity ? { error_code: 'partial_id_read' } : {}),
           });
           applyIdFields(
             fields,

@@ -11,6 +11,7 @@ import {
   Check, Tablet, Copy, ExternalLink, Download, ShieldCheck, RefreshCw, Loader2,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace from '../../src/components/commander/shared/CobaltWorkspace';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { busEmit } from '../../src/engine/EventBus';
 import {
@@ -197,6 +198,7 @@ export default function DownloadsPage() {
 
   return (
     <CommanderLayout title="Download Club Commander - Desktop App" backHref="/commander/dashboard?card=reports">
+      <CobaltWorkspace section="reports">
       <main className="min-h-screen bg-[#040D18] font-sans">
         <SEOHead
           title="Commander - Downloads"
@@ -526,6 +528,7 @@ export default function DownloadsPage() {
           </div>
         </div>
       </main>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

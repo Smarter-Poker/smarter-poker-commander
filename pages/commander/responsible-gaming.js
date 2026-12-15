@@ -14,6 +14,7 @@ import {
   CalendarClock, Sliders, ExternalLink, RotateCcw, ShieldAlert, Radio, Send,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace, { CobaltSection } from '../../src/components/commander/shared/CobaltWorkspace';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import useDebounce from '../../src/hooks/useDebounce';
@@ -883,6 +884,7 @@ export default function ResponsibleGaming() {
 
   return (
     <CommanderLayout title="Responsible Gaming" backHref="/commander/dashboard?card=reports">
+      <CobaltWorkspace section="reports">
       <SEOHead
         title="Commander - Responsible Gaming"
         description="Club Commander Poker Room Management Tool."
@@ -977,8 +979,7 @@ export default function ResponsibleGaming() {
               {/* TAB 1: PLAYER STATUS CHECK */}
               {activeTab === 'check' && (
                 <div className="space-y-4">
-                  <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
-                    <h2 className="text-sm font-bold text-white mb-3">Check Player Status</h2>
+                  <CobaltSection title="Check Player Status" icon={Shield}>
                     <div className="flex gap-2">
                       <div className="relative flex-1">
                         <input
@@ -1176,7 +1177,7 @@ export default function ResponsibleGaming() {
                         )}
                       </div>
                     )}
-                  </div>
+                  </CobaltSection>
 
                   {!loading && summary.total_members === 0 && exclusions.length === 0 && !searchResult && (
                     <ReportEmptyState
@@ -1939,6 +1940,7 @@ export default function ResponsibleGaming() {
           </div>
         )}
       </main>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

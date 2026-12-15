@@ -17,7 +17,7 @@ import {
 import { SatinButton, SatinChip, SatinPanel } from '../../shared/Satin';
 import { asNumber } from '../../../../lib/commander/apiShape';
 import { EXPIRY_DAY_PRESETS } from './compsShared';
-import { StatCard } from './CompsSharedWidgets';
+import { CobaltMetrics } from '../../shared/CobaltWorkspace';
 
 export default function CompsDashboardTab({ ctx }) {
   const {
@@ -46,12 +46,12 @@ export default function CompsDashboardTab({ ctx }) {
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <StatCard label="Awarded Today" value={`$${stats.today.toFixed(2)}`} icon={Clock} color="#1054AE" />
-        <StatCard label="This Week" value={`$${stats.week.toFixed(2)}`} icon={TrendingUp} color="#1054AE" />
-        <StatCard label="All-Time Awarded" value={`$${stats.allTime.toFixed(2)}`} icon={Award} color="#1054AE" />
-        <StatCard label="Total Redeemed" value={`$${stats.totalRedeemed.toFixed(2)}`} icon={Receipt} color="#1054AE" />
-      </div>
+      <CobaltMetrics items={[
+        { label: 'Awarded Today', value: loading ? 'Loading...' : `$${stats.today.toFixed(2)}`, icon: Clock },
+        { label: 'This Week', value: loading ? 'Loading...' : `$${stats.week.toFixed(2)}`, icon: TrendingUp },
+        { label: 'All-Time Awarded', value: loading ? 'Loading...' : `$${stats.allTime.toFixed(2)}`, icon: Award },
+        { label: 'Total Redeemed', value: loading ? 'Loading...' : `$${stats.totalRedeemed.toFixed(2)}`, icon: Receipt },
+      ]} />
 
       <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3">

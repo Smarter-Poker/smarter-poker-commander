@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
+import { Clock } from 'lucide-react';
 import { SatinButton, SatinDialog } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { membershipPlanStatus } from '../../../lib/commander/memberDefaults';
 import { playClockWarning } from '../../../lib/commander/soundEngine';
+import useTabletCountdown from '../../../hooks/useTabletCountdown';
+import TabletClockDial, { useTabletClockFeedback } from './TabletClockDial';
+import TabletFeedbackControls from './TabletFeedbackControls';
+import { tabletControlFeedback } from '../../../lib/commander/tabletFeedback';
 
 const UUID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
@@ -30,67 +35,62 @@ function playerLabel(p) {
 // Keep the table and player fixed for a decision, independent of the hand
 // timer and tournament level. Use elapsed wall time across a suspended tab.
 export function CallClock({ players, tableNumber }) {
+  const fieldId = useId();
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState('');
   const [duration, setDuration] = useState(60);
   const [decision, setDecision] = useState(null);
-  const [seconds, setSeconds] = useState(0);
+  const clock = useTabletCountdown(`call:${tableNumber}`);
+  const seconds = clock.remaining ?? 0;
+  useTabletClockFeedback(clock.remaining, clock.phase === 'running' || clock.phase === 'expired', clock.cycle);
   const choices = players.filter(p => p.seat_number && !p.pending_verification && p.verified !== false)
     .sort((a, b) => a.seat_number - b.seat_number);
   const selected = choices.find(p => playerKey(p) === target);
 
-  useEffect(() => {
-    if (!decision) return;
-    const tick = () => {
-      const left = Math.max(0, Math.ceil((decision.end - Date.now()) / 1000));
-      setSeconds(left);
-      if (!left) {
-        clearInterval(timer);
-        playClockWarning();
-      }
-    };
-    const timer = setInterval(tick, 200);
-    return () => clearInterval(timer);
-  }, [decision]);
+  useEffect(() => { setOpen(false); setDecision(null); }, [tableNumber]);
 
   function close() {
     setOpen(false);
     setDecision(null);
     setTarget('');
     setDuration(60);
+    clock.clear();
   }
 
   return <>
-    <SatinButton variant="primary" size="md" style={{ minHeight: 44 }} onClick={() => setOpen(true)}>Call Clock</SatinButton>
+    <SatinButton variant="primary" size="md" style={{ minHeight: 44 }} onClick={() => setOpen(true)}><Clock size={20} aria-hidden="true" /><span>Call Clock</span></SatinButton>
     {open && createPortal(
       <SatinDialog id="tablet-decision" label="Call Clock" onDismiss={decision ? undefined : close}
-        className={decision ? 'tt-counting' : ''} sheetClassName="tt-decision">
+        className={decision ? 'tt-counting tt-premium-clock' : 'tt-premium-clock'} sheetClassName="tt-decision" onClickCapture={tabletControlFeedback}>
         <p className="tt-eyebrow">Table {tableNumber} · Call Clock</p>
+        <TabletFeedbackControls />
         {decision ? <>
           <h2>{decision.label}</h2>
-          <div role="timer" className="tt-dial" data-urgent={seconds <= 10}
-            style={{ '--remaining': (seconds / duration * 360) + 'deg' }}>
-            <b>{seconds}</b><span>{seconds ? 'Seconds' : "Time’s Up"}</span>
+          <TabletClockDial seconds={seconds} duration={clock.totalSeconds} paused={clock.phase === 'paused'} label="Call Clock" />
+          <div className="tt-decision-buttons">
+            {seconds > 0 && <SatinButton variant="secondary" size="lg" onClick={clock.phase === 'paused' ? clock.resume : clock.pause}>{clock.phase === 'paused' ? 'Resume' : 'Pause'}</SatinButton>}
+            <SatinButton variant="primary" size="lg" onClick={close}>{seconds ? 'End Clock' : 'Back To Table'}</SatinButton>
           </div>
-          <SatinButton variant="primary" size="lg" onClick={close}>{seconds ? 'End Clock' : 'Back To Table'}</SatinButton>
         </> : <>
-          <label>Player
-            <select value={target} onChange={e => setTarget(e.target.value)}>
+          <div className="grid min-w-0 gap-1.5">
+            <label htmlFor={`${fieldId}-player`}>Player</label>
+            <select id={`${fieldId}-player`} value={target} onChange={e => setTarget(e.target.value)}>
               <option value="">Entire Table</option>
               {choices.map(p => <option key={playerKey(p)} value={playerKey(p)}>{playerLabel(p)}</option>)}
               {target && !selected && <option value={target} disabled>Seat Changed</option>}
             </select>
-          </label>
-          <label>Duration
-            <select value={duration} onChange={e => setDuration(Number(e.target.value))}>
+          </div>
+          <div className="grid min-w-0 gap-1.5">
+            <label htmlFor={`${fieldId}-duration`}>Duration</label>
+            <select id={`${fieldId}-duration`} value={duration} onChange={e => setDuration(Number(e.target.value))}>
               {[30, 60, 90, 120].map(s => <option key={s} value={s}>{s} Seconds</option>)}
             </select>
-          </label>
+          </div>
           <div className="tt-decision-buttons">
             <SatinButton variant="secondary" size="lg" onClick={close}>Cancel</SatinButton>
             <SatinButton variant="primary" size="lg" disabled={Boolean(target && !selected)} onClick={() => {
-              setSeconds(duration);
-              setDecision({ label: selected ? playerLabel(selected) : 'Table Decision', end: Date.now() + duration * 1000 });
+              clock.start(duration);
+              setDecision({ label: selected ? playerLabel(selected) : 'Table Decision' });
             }}>Start Clock</SatinButton>
           </div>
         </>}
@@ -103,19 +103,35 @@ export function CashAlerts({ players, adjustTime }) {
   for (const p of players) {
     const status = p.session_status || p.status;
     const paused = status === 'paused' || status === 'meal_break';
-    const left = !paused && adjustTime ? adjustTime(p.time_remaining) : p.time_remaining;
-    const expired = p.membership_expired === true || membershipPlanStatus(p) === 'expired';
-    const low = Number.isFinite(left) && left <= 900;
-    if (!expired && !low) continue;
-    const time = Math.max(0, Math.ceil(left));
+    // Membership and billable cash time are explicit venue policies. A stale
+    // member/session record must not create either requirement at other venues.
+    const membershipRequired = p.membership_required === true;
+    const membershipChecked = p.membership_check_status === 'checked' && typeof p.membership_valid === 'boolean';
+    const membershipUnavailable = membershipRequired && !membershipChecked;
+    const membershipInvalid = membershipRequired && membershipChecked && p.membership_valid === false;
+    let membershipLabel = null;
+    if (membershipUnavailable) membershipLabel = 'Membership Check Unavailable';
+    else if (membershipInvalid) {
+      if (p.membership_status === 'expired' || p.membership_expired === true) membershipLabel = 'Membership Expired';
+      else if (p.membership_status === 'missing') membershipLabel = 'Membership Required';
+      else membershipLabel = 'Membership Not Active';
+    }
+    const clockValueKnown = p.has_time_clock === true && Number.isFinite(p.time_remaining);
+    const left = clockValueKnown
+      ? (!paused && typeof adjustTime === 'function' ? adjustTime(p.time_remaining) : p.time_remaining)
+      : null;
+    const low = p.has_time_clock === true && Number.isFinite(left) && left <= 900;
+    if (!membershipLabel && !low) continue;
+    const time = low ? Math.max(0, Math.ceil(left)) : Infinity;
     const label = time ? (paused ? 'Paused ' : 'Low Time ') + Math.floor(time / 60) + ':' + String(time % 60).padStart(2, '0') : 'Time Expired';
-    alerts.push({ key: playerKey(p), name: playerLabel(p), expired, low, time, label });
+    alerts.push({ key: playerKey(p), name: playerLabel(p), membershipLabel, membershipInvalid, membershipUnavailable, low, time, label });
   }
   if (!alerts.length) return null;
-  alerts.sort((a, b) => Number(b.expired) - Number(a.expired) || (a.time - b.time));
+  alerts.sort((a, b) => Number(b.membershipInvalid) - Number(a.membershipInvalid)
+    || Number(b.membershipUnavailable) - Number(a.membershipUnavailable) || (a.time - b.time));
   return <div className="tt-alerts" role="region" aria-label="Player Alerts" tabIndex={0}>
-    {alerts.map(a => <div key={a.key} data-urgent={a.expired || a.time <= 300}>
-      <span>{a.name}</span>{a.expired && <b>Membership Expired</b>}{a.low && <b>{a.label}</b>}
+    {alerts.map(a => <div key={a.key} data-urgent={a.membershipInvalid || (a.low && a.time <= 300)}>
+      <span>{a.name}</span>{a.membershipLabel && <b data-membership-check={a.membershipUnavailable ? 'unavailable' : 'checked'}>{a.membershipLabel}</b>}{a.low && <b>{a.label}</b>}
     </div>)}
   </div>;
 }

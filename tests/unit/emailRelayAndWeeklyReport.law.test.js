@@ -126,6 +126,7 @@ describe('weekly owner report', () => {
     const src = read('pages/api/internal/weekly-owner-report.js');
     expect(src).toMatch(/const staff = await guardManager\(req, res\);/);
     expect(src).toMatch(/\.eq\('id', staff\.venue_id\)/);
-    expect(read('pages/commander/settings.js')).toMatch(/Send Last Week's Report Now/);
+    expect(read('pages/commander/settings.js')).toContain('sendWeeklyReportNow,');
+    expect(read('src/components/commander/settings/SettingsSecondarySections.jsx')).toMatch(/Send Last Week's Report Now/);
   });
 });

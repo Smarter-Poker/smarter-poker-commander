@@ -17,6 +17,12 @@
  */
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { CallClock, CashAlerts, StackButton } from './DealerTools';
+import { tabletTheme } from '../../../lib/commander/tabletTheme';
+import useTabletCountdown from '../../../hooks/useTabletCountdown';
+import TabletClockDial, { useTabletClockFeedback } from './TabletClockDial';
+import TabletFeedbackControls from './TabletFeedbackControls';
+import { tabletControlFeedback } from '../../../lib/commander/tabletFeedback';
+import { tabletTournamentTitle } from '../../../lib/commander/tabletTournamentTitle';
 import { qrSymbol } from '../../../lib/commander/qrSymbol';
 import {
   AlertTriangle,
@@ -737,6 +743,8 @@ function extractGlobalTimeBankBonus(settings) {
  * pages/commander/table-tablets.js to keep initial page hydration slim.
  */
 export function FullscreenTableChrome({
+  theme,
+  venueName,
   fullscreenTable,
   lockedTable,
   isTournamentTable,
@@ -761,7 +769,6 @@ export function FullscreenTableChrome({
   trayBusy,
   sendTrayFloorCall,
   sendTrayFoodRequest,
-  handleTrayDealerBreak,
   setHhPlayerName,
   setHhDescription,
   setHighHandModal,
@@ -772,26 +779,14 @@ export function FullscreenTableChrome({
   adjustTime,
   onStacksSaved,
   roomStyle,
-  shotClockSeconds,
-  setShotClockSeconds,
   shotClockCollapsed,
   setShotClockCollapsed,
-  shotClockRef,
-  shotClockVoiceFired,
   toast,
   onPrintMoveSlip,
   movingPlayer,
   setMovingPlayer,
   renderTableVisual,
 }) {
-  const shotClockResetTimeoutRef = useRef(null);
-  const clearShotClockResetTimeout = useCallback(() => {
-    if (shotClockResetTimeoutRef.current) {
-      clearTimeout(shotClockResetTimeoutRef.current);
-      shotClockResetTimeoutRef.current = null;
-    }
-  }, []);
-
   const fullscreenTableNum = fullscreenTable ? (fullscreenTable.table_number || fullscreenTable.number) : null;
   const tournamentData = fullscreenTable?._tournamentData || {};
   const tournamentSettings = tournamentData.settings && typeof tournamentData.settings === 'object'
@@ -810,7 +805,13 @@ export function FullscreenTableChrome({
     () => extractGlobalTimeBankBonus(tournamentSettings),
     [tournamentSettings]
   );
-  const effectiveShotClockEnabled = Boolean(shotClockCfg.enabled || fleetShotClockActive);
+  const effectiveShotClockEnabled = Boolean(shotClockCfg.enabled);
+  const shotClock = useTabletCountdown(JSON.stringify([venueId, fullscreenTableNum, fullscreenTable?.tournament_id]));
+  const shotClockSeconds = shotClock.remaining;
+  useTabletClockFeedback(shotClockSeconds, shotClock.phase === 'running' || shotClock.phase === 'expired', shotClock.cycle);
+  useEffect(() => {
+    if (!effectiveShotClockEnabled) { shotClock.clear(); setShotClockCollapsed(false); }
+  }, [effectiveShotClockEnabled, shotClock.clear, setShotClockCollapsed]);
   const baseTimeBankChips = shotClockCfg.time_bank_chips + globalTimeBankBonus;
   const [seatTimeBanks, setSeatTimeBanks] = useState({});
   const [selectedTimeBankSeat, setSelectedTimeBankSeat] = useState(null);
@@ -932,14 +933,13 @@ export function FullscreenTableChrome({
       : baseTimeBankChips;
     if (current <= 0) return;
     haptic?.();
-    clearShotClockResetTimeout();
-    shotClockVoiceFired.current = false;
     const addSecs = shotClockCfg.time_bank_seconds || 30;
     setSeatTimeBanks((prev) => ({ ...prev, [key]: Math.max(0, current - 1) }));
     setSelectedTimeBankSeat(seatNum);
-    setShotClockSeconds((prev) => (prev === null ? (shotClockCfg.seconds + addSecs) : (prev + addSecs)));
+    if (shotClock.remaining === null) shotClock.start(shotClockCfg.seconds + addSecs);
+    else shotClock.extend(addSecs);
     setToast?.({ type: 'success', text: `Seat ${seatNum} Used +${addSecs}s Time Bank (${current - 1} Left)` });
-  }, [seatTimeBanks, baseTimeBankChips, shotClockCfg, haptic, clearShotClockResetTimeout, shotClockVoiceFired, setShotClockSeconds, setToast]);
+  }, [seatTimeBanks, baseTimeBankChips, shotClockCfg, haptic, shotClock.remaining, shotClock.start, shotClock.extend, setToast]);
 
   const handleToggleFullscreenH4h = useCallback(async () => {
     const tid = fullscreenTable?.tournament_id;
@@ -1016,10 +1016,6 @@ export function FullscreenTableChrome({
     }
   }, [fullscreenTable?.tournament_id, fullscreenTableNum, breakReadyBusy, breakReady, haptic, commanderFetchFn, parseApiResponse, broadcastChange, setToast]);
 
-  useEffect(() => () => {
-    clearShotClockResetTimeout();
-  }, [fullscreenTableNum, clearShotClockResetTimeout]);
-
   if (!fullscreenTable) return null;
 
   const n = fullscreenTable.table_number || fullscreenTable.number;
@@ -1048,9 +1044,10 @@ export function FullscreenTableChrome({
   const allBreakReady = Boolean(breakReady.dealer_seated && breakReady.color_up_verified && breakReady.bags_unbagged);
 
   return (
-    <div data-dark-surface="true" className="tt-fullscreen" style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#1a1f22', display: 'flex', flexDirection: 'column', animation: 'fullscreenIn 0.2s ease-out', overscrollBehavior: 'none', touchAction: 'manipulation', overflow: 'hidden', height: '100vh', width: '100vw' }}>
-      <header className="tt-header"><strong>Table {String(n).padStart(2, '0')}</strong>
-        <span>{isTournamentTable(fullscreenTable) ? fullscreenTable._tournamentData?.name || fullscreenTable.tournament?.name || 'Tournament' : fullscreenTable.stakes || 'Cash Game'}</span>
+    <div data-dark-surface="true" onClickCapture={tabletControlFeedback} className="tt-fullscreen tt-premium" data-tablet-theme={tabletTheme(theme)} style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#1a1f22', display: 'flex', flexDirection: 'column', animation: 'fullscreenIn 0.2s ease-out', overscrollBehavior: 'none', touchAction: 'manipulation', overflow: 'hidden', height: '100vh', width: '100vw' }}>
+      <header className="tt-header"><TabletFeedbackControls /><strong>Table {String(n).padStart(2, '0')}</strong>
+        <span>{isTournamentTable(fullscreenTable) ? tabletTournamentTitle(fullscreenTable._tournamentData || fullscreenTable.tournament) : fullscreenTable.stakes || 'Cash Game'}<small>{venueName}</small></span>
+        <span className="tt-occupancy">{fullscreenSeats.length} / {fullscreenTable.max_seats || 9} Seated</span>
       </header>
       {isNextToBreak && (
         <div
@@ -1239,10 +1236,6 @@ export function FullscreenTableChrome({
               <Coins size={16} color="#F2F7FF" aria-hidden="true" /> Chip Runner
             </SatinButton>
 
-            <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'table_change', 'Brush'); }}>
-              <Users size={16} color="#F2F7FF" aria-hidden="true" /> Brush
-            </SatinButton>
-
             <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFoodRequest(n); }}>
               <UtensilsCrossed size={16} color="#F2F7FF" aria-hidden="true" /> Food / Drink
             </SatinButton>
@@ -1251,15 +1244,12 @@ export function FullscreenTableChrome({
               <Sparkles size={16} color="#F2F7FF" aria-hidden="true" /> High Hand
             </SatinButton>
 
-            {!isTournamentTable(fullscreenTable) && (
+            {!isTournamentTable(fullscreenTable) && fullscreenSeats.some((player) => player.has_time_clock === true) && (
               <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'time_collection', 'Time Collection'); }}>
                 <Clock size={16} color="#F2F7FF" aria-hidden="true" /> Time Collect
               </SatinButton>
             )}
 
-            <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); handleTrayDealerBreak(n); }}>
-              <Coffee size={16} aria-hidden="true" /> Dealer Break
-            </SatinButton>
           </div>
 
           <div>
@@ -1281,16 +1271,7 @@ export function FullscreenTableChrome({
               </SatinButton>
             )}
 
-            <CallClock key={toolScope} players={fullscreenSeats} tableNumber={n} />
-            {!lockedTable && isTournamentTable(fullscreenTable) && (
-              <StackButton key={'counts' + toolScope} tournamentId={fullscreenTable.tournament_id} tableNumber={n}
-                players={fullscreenSeats} stats={fullscreenTable._tournamentStats}
-                fetchFn={commanderFetchFn} onSaved={onStacksSaved} />
-            )}
-          </div>
-        </div>
-
-        {/* Shot Clock Button (Table-Tablet Live Action Clock via normalizeShotClockConfig + TD fleet_shot_clock_active) */}
+        {/* Shot Clock Button (Table-Tablet Live Action Clock Enabled Per Tournament) */}
         {isTournamentTable(fullscreenTable) && effectiveShotClockEnabled && (() => {
           const scDuration = shotClockCfg.seconds || 30;
           const scActive = shotClockSeconds !== null;
@@ -1300,45 +1281,11 @@ export function FullscreenTableChrome({
               size="md"
               onClick={() => {
                 haptic();
-                setShotClockSeconds(scDuration);
+                if (shotClockSeconds === null) shotClock.start(scDuration);
                 setShotClockCollapsed(false);
-                shotClockVoiceFired.current = false;
-                clearShotClockResetTimeout();
-                if (shotClockRef.current) clearInterval(shotClockRef.current);
-                shotClockRef.current = setInterval(() => {
-                  setShotClockSeconds((p) => {
-                    if (p <= 0) return p;
-                    if (p <= 1) {
-                      const dur = scDuration;
-                      clearShotClockResetTimeout();
-                      shotClockResetTimeoutRef.current = setTimeout(() => {
-                        shotClockResetTimeoutRef.current = null;
-                        shotClockVoiceFired.current = false;
-                        setShotClockSeconds(dur);
-                      }, 1500);
-                      return 0;
-                    }
-                    if (p === 6 && !shotClockVoiceFired.current) {
-                      shotClockVoiceFired.current = true;
-                      try {
-                        const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
-                        const UtterCtor = typeof window !== 'undefined' ? window.SpeechSynthesisUtterance : null;
-                        const mutedLocally = typeof window !== 'undefined' && window.localStorage?.getItem('commander_audio_muted') === '1';
-                        if (!mutedLocally && synth && typeof synth.speak === 'function' && typeof UtterCtor === 'function') {
-                          if (typeof synth.cancel === 'function') synth.cancel();
-                          const u = new UtterCtor('5 seconds');
-                          u.rate = 1.1; u.pitch = 1.0; u.volume = 1.0;
-                          synth.speak(u);
-                        }
-                      } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-                    }
-                    return p - 1;
-                  });
-                }, 1000);
               }}
               style={{
-                position: 'fixed', top: 6, left: '50%', transform: 'translateX(-50%)',
-                zIndex: 60, minWidth: 86, minHeight: 48,
+                minHeight: 46,
               }}
             >
               <Timer size={18} aria-hidden="true" />
@@ -1353,6 +1300,16 @@ export function FullscreenTableChrome({
             </SatinButton>
           );
         })()}
+
+            <CallClock key={toolScope} players={fullscreenSeats} tableNumber={n} />
+            {!lockedTable && isTournamentTable(fullscreenTable) && (
+              <StackButton key={'counts' + toolScope} tournamentId={fullscreenTable.tournament_id} tableNumber={n}
+                players={fullscreenSeats} stats={fullscreenTable._tournamentStats}
+                fetchFn={commanderFetchFn} onSaved={onStacksSaved} />
+            )}
+          </div>
+        </div>
+
       </div>
 
       {/* Tournament Clock Overlay */}
@@ -1380,16 +1337,12 @@ export function FullscreenTableChrome({
         )}
 
       {/* Shot Clock Overlay (Table-Tablet Only, With Per-Seat Time-Bank Chips & PKO Bounty Values) */}
-      {shotClockSeconds !== null && (() => {
+      {effectiveShotClockEnabled && shotClockSeconds !== null && (() => {
         const secs = shotClockSeconds;
         const scDuration = shotClockCfg.seconds || 30;
         const tbSeconds = shotClockCfg.time_bank_seconds || 30;
-        const isUrgent = secs <= 5;
+        const isUrgent = shotClock.phase !== 'paused' && secs <= 10;
         const isExpired = secs <= 0;
-        const pct = Math.max(0, Math.min(1, secs / Math.max(scDuration, secs || 1)));
-        const radius = 104;
-        const circumference = 2 * Math.PI * radius;
-        const dashOffset = circumference * (1 - pct);
         const maxSeatsCount = Number(fullscreenTable?.max_seats || fullscreenTable?._tournamentData?.settings?.table_max || 9);
         const seatEntries = fullscreenSeats.length > 0
           ? fullscreenSeats
@@ -1408,7 +1361,7 @@ export function FullscreenTableChrome({
                 borderRadius: 14, display: 'flex', alignItems: 'center', justifyContent: 'center',
                 cursor: 'pointer', border: `2px solid ${isUrgent ? '#EF4444' : '#1054AE'}`,
                 boxShadow: '0 4px 20px rgba(0,0,0,0.5)',
-                animation: isUrgent ? 'pulse 0.5s infinite alternate' : 'none',
+                animation: isUrgent && secs > 0 ? 'tt-clock-warning 1s ease-in-out infinite' : 'none',
               }}
             >
               <span style={{ fontSize: 26, fontWeight: 900, color: '#FFFFFF', fontVariantNumeric: 'tabular-nums' }}>{secs}</span>
@@ -1420,36 +1373,16 @@ export function FullscreenTableChrome({
         return (
           <div data-scrollable="true" style={{
             position: 'absolute', inset: 0, zIndex: 9999,
-            background: isExpired ? 'rgba(239,68,68,0.94)' : isUrgent ? 'rgba(30,10,10,0.96)' : 'rgba(10,24,41,0.96)',
+            background: 'rgba(4,13,24,0.97)',
             display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
             padding: 16, overflowY: 'auto', transition: 'background 0.5s',
-            animation: isUrgent && !isExpired ? 'pulse 0.5s infinite alternate' : 'none',
           }}>
             <div style={{ fontSize: 18, fontWeight: 800, color: '#FFFFFF', letterSpacing: 3, textTransform: 'uppercase', marginBottom: 14, opacity: 0.92 }}>
               {isExpired ? "TIME'S UP" : `TABLE ${n} SHOT CLOCK`}
             </div>
-            <div style={{ position: 'relative', width: 236, height: 236, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              <svg width="236" height="236" style={{ position: 'absolute', transform: 'rotate(-90deg)' }}>
-                <circle cx="118" cy="118" r={radius} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="8" />
-                <circle
-                  cx="118" cy="118" r={radius} fill="none"
-                  stroke={isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#1054AE'}
-                  strokeWidth="8" strokeLinecap="round"
-                  strokeDasharray={circumference} strokeDashoffset={dashOffset}
-                  style={{ transition: 'stroke-dashoffset 1s linear, stroke 0.5s' }}
-                />
-              </svg>
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                <span style={{
-                  fontSize: isExpired ? 58 : 82, fontWeight: 900, fontVariantNumeric: 'tabular-nums',
-                  color: isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#FFFFFF',
-                  textShadow: isUrgent ? '0 0 40px rgba(239,68,68,0.6)' : '0 0 20px rgba(16, 84, 174,0.3)',
-                  lineHeight: 1, transition: 'color 0.5s',
-                }}>{secs}</span>
-                <span style={{ fontSize: 14, fontWeight: 700, color: '#9FB3C8', marginTop: 4, letterSpacing: 2 }}>SECONDS</span>
-              </div>
-            </div>
+            <TabletClockDial seconds={secs} duration={shotClock.totalSeconds} paused={shotClock.phase === 'paused'} label="Shot Clock" />
             <div style={{ marginTop: 18, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
+              {secs > 0 && <SatinButton variant="secondary" size="md" onClick={shotClock.phase === 'paused' ? shotClock.resume : shotClock.pause}>{shotClock.phase === 'paused' ? 'Resume' : 'Pause'}</SatinButton>}
               <SatinButton variant="secondary" size="md" style={{ minHeight: 44 }} onClick={(e) => { e.stopPropagation(); haptic('light'); setShotClockCollapsed(true); }}>
                 Minimize
               </SatinButton>
@@ -1459,12 +1392,10 @@ export function FullscreenTableChrome({
                 style={{ minHeight: 44 }}
                 onClick={(e) => {
                   e.stopPropagation(); haptic();
-                  clearShotClockResetTimeout();
-                  shotClockVoiceFired.current = false;
-                  setShotClockSeconds(scDuration);
+                  shotClock.start(scDuration);
                 }}
               >
-                Reset ({scDuration}s)
+                Next Player ({scDuration}s)
               </SatinButton>
               <SatinButton
                 variant="danger"
@@ -1472,10 +1403,7 @@ export function FullscreenTableChrome({
                 style={{ minHeight: 44 }}
                 onClick={(e) => {
                   e.stopPropagation(); haptic('light');
-                  clearShotClockResetTimeout();
-                  clearInterval(shotClockRef.current); shotClockRef.current = null;
-                  setShotClockSeconds(null); setShotClockCollapsed(false);
-                  shotClockVoiceFired.current = false;
+                  shotClock.clear(); setShotClockCollapsed(false);
                 }}
               >
                 Stop

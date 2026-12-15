@@ -9,6 +9,8 @@
 const MUTE_KEY = 'commander_audio_muted';
 
 let sharedCtx = null;
+let lastKnownMuted = false;
+let unsavedMuted = null;
 
 function getAudioContext() {
   if (typeof window === 'undefined') return null;
@@ -29,22 +31,27 @@ function getAudioContext() {
 
 export function isAudioMuted() {
   if (typeof window === 'undefined') return false;
+  // A rejected write must not let an older stored value undo this page's choice.
+  if (unsavedMuted !== null) return unsavedMuted;
   try {
-    return window.localStorage.getItem(MUTE_KEY) === '1';
+    lastKnownMuted = window.localStorage.getItem(MUTE_KEY) === '1';
   } catch {
-    return false;
+    // Keep the last readable or explicitly chosen value while storage is blocked.
   }
+  return lastKnownMuted;
 }
 
 export function setAudioMuted(muted) {
   if (typeof window === 'undefined') return false;
   const next = Boolean(muted);
+  lastKnownMuted = next;
   try {
     window.localStorage.setItem(MUTE_KEY, next ? '1' : '0');
-    window.dispatchEvent(new CustomEvent('commander-audio-mute-change', { detail: { muted: next } }));
+    unsavedMuted = null;
   } catch {
-    // ignore storage quota errors
+    unsavedMuted = next;
   }
+  window.dispatchEvent(new CustomEvent('commander-audio-mute-change', { detail: { muted: next } }));
   return next;
 }
 

@@ -10,6 +10,7 @@ import { Fragment, useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { Trophy, Crown, Award, Loader2, DollarSign } from 'lucide-react';
 import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
+import CobaltDisplayPreviewTools from '../../../src/components/commander/displays/CobaltDisplayPreviewTools';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import useWakeLock from '../../../src/hooks/useWakeLock';
@@ -630,7 +631,11 @@ export default function LeaderboardDisplay() {
         <div className="cmd-device-band bg-[#0C55C0] px-4 sm:px-8 cmd-tv-desktop-px-8 py-4 flex flex-wrap items-center justify-between flex-shrink-0 gap-4">
           <div className="min-w-[min(100%,12rem)] flex-1">
             <div className="flex items-center gap-3">
-              {isPreview && <DisplayPreviewBackButton />}
+              {isPreview && (
+              <CobaltDisplayPreviewTools title="Leaderboard Display" manageHref="/commander/leaderboard-builder" manageLabel="Build Leaderboards">
+                <DisplayPreviewBackButton />
+              </CobaltDisplayPreviewTools>
+            )}
               <Trophy className="w-8 h-8 text-[#F2F7FF] shrink-0" />
               <h1 className="text-3xl font-extrabold truncate">{board?.title ? tr(board.title) : tr('Leaderboard')}</h1>
               {bilingual.badgeLabel && (

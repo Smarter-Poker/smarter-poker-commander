@@ -1,3 +1,4 @@
+import CobaltWorkspace, { CobaltSection, CobaltDisclosure } from '../../src/components/commander/shared/CobaltWorkspace';
 /**
  * Texas Time Billing
  * /commander/time-billing
@@ -908,15 +909,19 @@ export default function TimeBilling() {
   if (loading) {
     return (
       <CommanderLayout title="Time Billing" backHref="/commander/dashboard">
+      <CobaltWorkspace section="staff">
         <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
           <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
         </div>
-      </CommanderLayout>
+
+      </CobaltWorkspace>
+    </CommanderLayout>
     );
   }
 
   return (
     <CommanderLayout title="Time Billing" backHref="/commander/dashboard">
+      <CobaltWorkspace section="staff">
       <SEOHead
         title="Commander - Time Billing"
         description="Club Commander Poker Room Management Tool."
@@ -977,15 +982,10 @@ export default function TimeBilling() {
         )}
 
         {/* Session management: start, filter, active/completed list */}
-        <div className="px-4 py-3 space-y-3 max-w-4xl mx-auto">
+        <div className="px-4 py-3 space-y-3 max-w-6xl mx-auto">
           {/* Start a new session with Live Table/Seat Picker + Searchable Member Picker */}
-          <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
-            <div className="flex items-center gap-2 mb-3">
-              <Play className="w-5 h-5 text-[#F2F7FF]" />
-              <h3 className="text-sm font-bold text-white">Start Session</h3>
-              <div className="flex-1" />
-              <span className="text-xs text-[#F2F7FF] font-mono">{formatMoney(pricing.time_billing_rate)}/hr</span>
-            </div>
+          <CobaltSection title="Start Session" icon={Play} data-cobalt-session-start=""
+            actions={<span className="text-sm text-[#F2F7FF] font-mono">{formatMoney(pricing.time_billing_rate)}/hr</span>}>
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
               {/* Searchable Member / Walk-In Input */}
@@ -1149,7 +1149,7 @@ export default function TimeBilling() {
                 </div>
               </div>
             )}
-          </div>
+          </CobaltSection>
 
           {/* 2-Second Exit Checkout & Quick Top-Up Bar on QR Scan */}
           {scannedTimeMember && (
@@ -1380,8 +1380,10 @@ export default function TimeBilling() {
           )}
         </div>
 
+        <div className="px-4 py-3 max-w-6xl mx-auto">
+          <CobaltDisclosure title="Rates, Packages & Membership Plans" defaultOpen>
         {/* Pricing & Packages */}
-        <div className="px-4 py-3 space-y-3 max-w-4xl mx-auto">
+        <div className="px-4 py-3 space-y-3 max-w-6xl mx-auto">
           {/* Hourly Rate + Auto-Comp */}
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
             <div className="flex items-center gap-2 mb-4">
@@ -1572,7 +1574,7 @@ export default function TimeBilling() {
         </div>
 
         {/* Membership Pricing Section */}
-        <div className="px-4 py-3 max-w-4xl mx-auto">
+        <div className="px-4 py-3 max-w-6xl mx-auto">
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
             <div className="flex items-center gap-2 mb-4">
               <Clock className="w-5 h-5 text-[#F2F7FF]" />
@@ -1644,6 +1646,8 @@ export default function TimeBilling() {
               </div>
             )}
           </div>
+        </div>
+          </CobaltDisclosure>
         </div>
       </div>
 
@@ -1754,6 +1758,8 @@ export default function TimeBilling() {
           </button>
         </div>
       )}
+
+      </CobaltWorkspace>
     </CommanderLayout>
   );
 }
