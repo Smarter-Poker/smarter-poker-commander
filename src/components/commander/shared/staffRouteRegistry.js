@@ -148,6 +148,7 @@ export const SATIN_DIALOG_IDS = {
   'quick-comp-spend-dialog': 'src/components/commander/comps/QuickCompSpendModal.jsx',
   'signed-promo-pass-dialog': 'src/components/commander/promotions/SignedPromoPassModal.jsx',
   'tablet-quick-pair-modal': 'src/components/commander/tablets/TabletQuickPairModal.jsx',
+  'tablet-kiosk-enhancements-modal': 'src/components/commander/tablets/TabletKioskEnhancementsModal.jsx',
   'stream-configure': 'src/components/commander/streaming/StreamConfigureModal.jsx',
   'churn-winback-offer': 'src/components/commander/churn/WinBackOfferDialog.jsx',
   'add-member-modal': 'src/components/commander/members/AddMemberModal.jsx',

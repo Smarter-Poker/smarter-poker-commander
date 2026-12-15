@@ -1573,6 +1573,7 @@ for (const size of [{width:1920,height:1080},{width:1280,height:720}]) {
 test.describe('low-DPR premium waiting list QR', () => {
 test.use({ deviceScaleFactor: 1 });
 test('ten waiting names use the approved readable type and keep hold and call metadata inside their rows', async ({ page, context, baseURL }) => {
+  await page.evaluate(() => (document.fullscreenElement ? document.exitFullscreen().catch(() => {}) : null));
   await page.setViewportSize({ width: 960, height: 540 });
   const labels = ['NLH 1/2', 'NLH 2/5', 'PLO 1/2'];
   const entries = Array.from({ length: 10 }, (_, index) => ({
@@ -1666,9 +1667,11 @@ test('three cash queues retain four equal tracks and a top QR '+palette,async ({
   await expect(qr.locator('path')).toHaveAttribute('d',/M/);
   const codes=await readBarcodes(await qr.screenshot(),{formats:['QRCode']});
   expect(codes.map(code=>code.text)).toContain('https://smarter.poker/hub/commander/waitlist/'+venueId);
+  await page.evaluate(() => (document.fullscreenElement ? document.exitFullscreen().catch(() => {}) : null));
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect.poll(() => qr.evaluate(el => el.getBoundingClientRect().width * devicePixelRatio / el.viewBox.baseVal.width)).toBeGreaterThanOrEqual(1.999);
   expect((await readBarcodes(await qr.screenshot(), { formats: ['QRCode'] })).map(code => code.text)).toContain('https://smarter.poker/hub/commander/waitlist/'+venueId);
+  await page.evaluate(() => (document.fullscreenElement ? document.exitFullscreen().catch(() => {}) : null));
   await page.setViewportSize({ width: 960, height: 540 });
   await expect.poll(() => qr.evaluate(el => el.getBoundingClientRect().width * devicePixelRatio / el.viewBox.baseVal.width)).toBeGreaterThanOrEqual(1.999);
   expect((await readBarcodes(await qr.screenshot(), { formats: ['QRCode'] })).map(code => code.text)).toContain('https://smarter.poker/hub/commander/waitlist/'+venueId);
@@ -1755,6 +1758,7 @@ for (const rotation of [0, 90]) {
 
 
 test('paired native waitlist reads its scoped display feed without staff APIs and clears a revoked device', async ({ page, context, baseURL }) => {
+  await page.evaluate(() => (document.fullscreenElement ? document.exitFullscreen().catch(() => {}) : null));
   await page.setViewportSize({ width: 960, height: 540 });
   await room(page, context, baseURL);
   await context.addInitScript(({ venueId }) => {
