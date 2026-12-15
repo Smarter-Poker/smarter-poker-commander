@@ -20,7 +20,6 @@ import { useRouter } from 'next/router';
 import Head from 'next/head';
 import { Lock, Trophy, Users, UtensilsCrossed, Printer, Bell, QrCode, Wifi, WifiOff } from 'lucide-react';
 import { getVenueId, getStaffSession, getToken } from '../../../src/lib/commander/clientAuth';
-import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import EarnedTierBadge from '../../../src/components/commander/shared/EarnedTierBadge';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow from '../../../src/hooks/useClientNow';
