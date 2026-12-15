@@ -1,0 +1,185 @@
+/* Measured original reference-material crops. The cached atlas holds no live names, player portraits, chips, timers or event labels. */
+.tt-premium {--tt-reference-atlas:url('../public/images/tablet-designs/tablet-reference-atlas.webp')}
+.tt-premium[data-tablet-theme="cobalt-edge"] {
+ --tt-art-board:var(--tt-reference-atlas) 0.000000% 0.000000% / 100.000000% 788.760807% no-repeat;
+ --tt-art-header:var(--tt-reference-atlas) 0.000000% 12.875696% / 100.000000% 6516.666667% no-repeat;
+ --tt-art-frame:var(--tt-reference-atlas) 0.000000% 14.615818% / 650.847458% 3625.165563% no-repeat;
+ --tt-art-dealer:var(--tt-reference-atlas) 20.539600% 14.673708% / 396.899225% 3182.558140% no-repeat;
+ --tt-art-brand:var(--tt-reference-atlas) 55.625000% 14.580210% / 369.230769% 3966.666667% no-repeat;
+ --tt-art-button:var(--tt-reference-atlas) 76.678967% 14.582943% / 848.618785% 3938.129496% no-repeat;
+ --tt-art-floor:var(--tt-reference-atlas) 91.112771% 14.582943% / 779.695431% 3938.129496% no-repeat;
+ --tt-art-clock:var(--tt-reference-atlas) 0.000000% 17.806935% / 843.956044% 3938.129496% no-repeat;
+ --tt-art-icon-floor:var(--tt-reference-atlas) 12.638889% 17.664559% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-chips:var(--tt-reference-atlas) 19.305556% 17.664559% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-food:var(--tt-reference-atlas) 25.972222% 17.664559% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-high-hand:var(--tt-reference-atlas) 32.638889% 17.664559% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-tournament-clock:var(--tt-reference-atlas) 39.305556% 17.664559% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-call-clock:var(--tt-reference-atlas) 45.972222% 17.664559% / 1600.000000% 5702.083333% no-repeat;
+ --tt-brand-w:27.0833cqw;--tt-brand-h:8.9844cqw;--tt-header-h:5.4688vw;
+}
+.tt-premium[data-tablet-theme="midnight-reserve"] {
+ --tt-art-board:var(--tt-reference-atlas) 0.000000% 22.772898% / 100.000000% 791.040462% no-repeat;
+ --tt-art-header:var(--tt-reference-atlas) 0.000000% 33.067211% / 100.000000% 6220.454545% no-repeat;
+ --tt-art-frame:var(--tt-reference-atlas) 0.000000% 34.908480% / 493.890675% 4561.666667% no-repeat;
+ --tt-art-dealer:var(--tt-reference-atlas) 27.497790% 35.224274% / 379.259259% 3258.333333% no-repeat;
+ --tt-art-brand:var(--tt-reference-atlas) 63.250883% 34.521611% / 380.198020% 9123.333333% no-repeat;
+ --tt-art-button:var(--tt-reference-atlas) 82.474227% 35.013114% / 862.921348% 4025.000000% no-repeat;
+ --tt-art-floor:var(--tt-reference-atlas) 97.740964% 35.026237% / 738.461538% 3966.666667% no-repeat;
+ --tt-art-clock:var(--tt-reference-atlas) 0.000000% 38.167510% / 898.245614% 3995.620438% no-repeat;
+ --tt-art-icon-floor:var(--tt-reference-atlas) 11.875000% 37.876534% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-chips:var(--tt-reference-atlas) 18.541667% 37.876534% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-food:var(--tt-reference-atlas) 25.208333% 37.876534% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-high-hand:var(--tt-reference-atlas) 31.875000% 37.876534% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-tournament-clock:var(--tt-reference-atlas) 38.541667% 37.876534% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-call-clock:var(--tt-reference-atlas) 45.208333% 37.876534% / 1600.000000% 5702.083333% no-repeat;
+ --tt-brand-w:26.3021cqw;--tt-brand-h:3.9063cqw;--tt-header-h:5.7292vw;
+}
+.tt-premium[data-tablet-theme="arena-command"] {
+ --tt-art-board:var(--tt-reference-atlas) 0.000000% 45.443144% / 100.000000% 793.333333% no-repeat;
+ --tt-art-header:var(--tt-reference-atlas) 0.000000% 53.373090% / 100.000000% 5068.518519% no-repeat;
+ --tt-art-frame:var(--tt-reference-atlas) 0.000000% 56.075472% / 577.443609% 3145.977011% no-repeat;
+ --tt-art-dealer:var(--tt-reference-atlas) 24.181818% 56.416097% / 352.293578% 2657.281553% no-repeat;
+ --tt-art-brand:var(--tt-reference-atlas) 68.823529% 55.026847% / 297.674419% 7498.630137% no-repeat;
+ --tt-art-button:var(--tt-reference-atlas) 89.889299% 55.499533% / 848.618785% 4600.000000% no-repeat;
+ --tt-art-floor:var(--tt-reference-atlas) 0.000000% 59.379671% / 764.179104% 4486.885246% no-repeat;
+ --tt-art-clock:var(--tt-reference-atlas) 14.844904% 59.379671% / 843.956044% 4486.885246% no-repeat;
+ --tt-art-icon-floor:var(--tt-reference-atlas) 26.597222% 59.092599% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-chips:var(--tt-reference-atlas) 33.263889% 59.092599% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-food:var(--tt-reference-atlas) 39.930556% 59.092599% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-high-hand:var(--tt-reference-atlas) 46.597222% 59.092599% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-tournament-clock:var(--tt-reference-atlas) 53.263889% 59.092599% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-call-clock:var(--tt-reference-atlas) 59.930556% 59.092599% / 1600.000000% 5702.083333% no-repeat;
+ --tt-brand-w:33.5938cqw;--tt-brand-h:4.7526cqw;--tt-header-h:7.0313vw;
+}
+.tt-premium[data-tablet-theme="arctic-steel"] {
+ --tt-art-board:var(--tt-reference-atlas) 0.000000% 69.138906% / 100.000000% 780.884451% no-repeat;
+ --tt-art-header:var(--tt-reference-atlas) 0.000000% 74.506518% / 100.000000% 5263.461538% no-repeat;
+ --tt-art-frame:var(--tt-reference-atlas) 0.000000% 76.772022% / 642.677824% 4310.236220% no-repeat;
+ --tt-art-dealer:var(--tt-reference-atlas) 20.497427% 77.263316% / 415.135135% 3400.000000% no-repeat;
+ --tt-art-brand:var(--tt-reference-atlas) 57.129456% 75.835950% / 326.808511% 8973.770492% no-repeat;
+ --tt-art-button:var(--tt-reference-atlas) 79.279941% 76.714633% / 877.714286% 4450.406504% no-repeat;
+ --tt-art-floor:var(--tt-reference-atlas) 93.792072% 76.743317% / 771.859296% 4379.200000% no-repeat;
+ --tt-art-clock:var(--tt-reference-atlas) 0.000000% 79.723416% / 936.585366% 4450.406504% no-repeat;
+ --tt-art-icon-floor:var(--tt-reference-atlas) 11.388889% 79.323168% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-chips:var(--tt-reference-atlas) 18.055556% 79.323168% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-food:var(--tt-reference-atlas) 24.722222% 79.323168% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-high-hand:var(--tt-reference-atlas) 31.388889% 79.323168% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-tournament-clock:var(--tt-reference-atlas) 38.055556% 79.323168% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-call-clock:var(--tt-reference-atlas) 44.722222% 79.323168% / 1600.000000% 5702.083333% no-repeat;
+ --tt-brand-w:30.5990cqw;--tt-brand-h:3.9714cqw;--tt-header-h:6.7708vw;
+}
+.tt-premium[data-tablet-theme="emerald-club"] {
+ --tt-art-board:var(--tt-reference-atlas) 0.000000% 91.781681% / 100.000000% 791.040462% no-repeat;
+ --tt-art-header:var(--tt-reference-atlas) 0.000000% 94.337170% / 100.000000% 6220.454545% no-repeat;
+ --tt-art-frame:var(--tt-reference-atlas) 0.000000% 96.544640% / 493.890675% 4561.666667% no-repeat;
+ --tt-art-dealer:var(--tt-reference-atlas) 27.497790% 97.418017% / 379.259259% 3258.333333% no-repeat;
+ --tt-art-brand:var(--tt-reference-atlas) 63.250883% 95.474695% / 380.198020% 9123.333333% no-repeat;
+ --tt-art-button:var(--tt-reference-atlas) 82.474227% 96.834020% / 862.921348% 4025.000000% no-repeat;
+ --tt-art-floor:var(--tt-reference-atlas) 97.740964% 96.870315% / 738.461538% 3966.666667% no-repeat;
+ --tt-art-clock:var(--tt-reference-atlas) 0.000000% 100.000000% / 898.245614% 3995.620438% no-repeat;
+ --tt-art-icon-floor:var(--tt-reference-atlas) 11.875000% 99.237635% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-chips:var(--tt-reference-atlas) 18.541667% 99.237635% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-food:var(--tt-reference-atlas) 25.208333% 99.237635% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-high-hand:var(--tt-reference-atlas) 31.875000% 99.237635% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-tournament-clock:var(--tt-reference-atlas) 38.541667% 99.237635% / 1600.000000% 5702.083333% no-repeat;
+ --tt-art-icon-call-clock:var(--tt-reference-atlas) 45.208333% 99.237635% / 1600.000000% 5702.083333% no-repeat;
+ --tt-brand-w:26.3021cqw;--tt-brand-h:3.9063cqw;--tt-header-h:5.7292vw;
+}
+
+/* Clean table art is independent of seat population and room settings. */
+.tt-premium [data-tablet-theme-art] {display:block;background:var(--tt-art-board)!important;filter:none!important;width:100%!important;height:auto!important;aspect-ratio:1536 / 694;pointer-events:none!important}
+.tt-premium :is(.ca-seat-box:not(.tt-mini .ca-seat-box),.tt-dealer-board,.tt-preview-board):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-tablet-theme-art] {width:100%!important;height:100%!important;top:50%!important;left:50%!important}
+.tt-premium .tt-viewport .tt-landscape:has([data-seat="9"]):not(:has([data-seat="10"])) {aspect-ratio:1536 / 694}
+.tt-premium :is(.ca-seat-box,.tt-dealer-board,.tt-preview-board) > [data-seat] {background:var(--tt-art-frame)!important;border:0!important;box-shadow:none!important;clip-path:none}
+.tt-premium :is(.ca-seat-box,.tt-dealer-board,.tt-preview-board) > [data-seat]:focus-visible {outline:3px solid #F2F7FF!important;outline-offset:2px}
+.tt-premium :is(.ca-seat-box,.tt-dealer-board,.tt-preview-board) > [data-seat] .tt-seat-number {color:#111923;background:linear-gradient(155deg,#F2F7FF,#BDD0E2 55%,#8795A4);box-shadow:0 2px 3px #0009,inset 0 1px 1px #fff}
+.tt-premium[data-tablet-theme="arena-command"] [data-seat] .tt-seat-number {color:#F2F7FF;background:linear-gradient(#1054AE,#07377E);border-color:#BDD0E2}
+.tt-premium:is([data-tablet-theme="midnight-reserve"],[data-tablet-theme="emerald-club"]) [data-seat] .tt-seat-number {background:linear-gradient(#26313D,#08090A);color:#F2F7FF;border:2px solid #B8A286}
+.tt-premium [data-seat][data-empty="true"] :is(.tt-open-plus,.ca-seat__avatar) {color:#F2F7FF!important}
+.tt-premium [data-seat][data-empty="true"] .ca-seat__avatar {border-color:#1054AE!important;box-shadow:inset 0 0 .28cqw #1054AE,0 .12cqw .2cqw #0009!important}
+/* The portrait/name and scanner remain independent on the actual handlers. */
+.tt-premium .ca-seat--dealer .ca-seat__card,.tt-premium .tt-dealer-person,.tt-premium .ca-seat--dealer:not(:has(.ca-seat__card)) {background:var(--tt-art-dealer)!important;border:0!important;box-shadow:none!important;border-radius:0!important}
+.tt-premium .ca-seat--dealer .ca-seat__card {min-height:8.8cqw;padding:1cqw 1.4cqw!important}
+.tt-premium .ca-seat--dealer .ca-seat__avatar {width:6.8cqw!important;height:6.8cqw!important}
+.tt-premium .ca-seat--dealer .ca-seat__text {text-align:left!important}
+.tt-premium .ca-seat--dealer .tt-dealer-label {font-size:clamp(9px,1.2cqw,18px);letter-spacing:.10em}
+.tt-premium .ca-seat--dealer .ca-seat__meta {text-transform:none!important;font-size:clamp(9px,1.25cqw,20px)!important}
+.tt-premium[data-tablet-theme="arena-command"] .ca-seat--dealer .tt-dealer-label {visibility:hidden}
+.tt-premium[data-tablet-theme="arctic-steel"] .ca-seat--dealer .tt-dealer-label {background:linear-gradient(#F2F7FF,#A9BDD1)!important;color:#111923!important}
+/* Real metallic wordmark, with live accessible venue and tournament identity. */
+.tt-premium .tt-felt-identity {display:flex;flex-direction:column;align-items:center;gap:.45cqw;max-width:100%}
+.tt-premium .tt-felt-wordmark {display:block!important;flex:none;width:var(--tt-brand-w);height:var(--tt-brand-h);max-width:100%;background:var(--tt-art-brand)!important;text-shadow:none!important;margin:0;line-height:1}
+.tt-premium .tt-felt-wordmark > span {visibility:hidden}
+.tt-premium .tt-felt-venue {margin:0;line-height:1.25;font-size:clamp(10px,1.68cqw,26px);letter-spacing:.24em;text-shadow:0 2px 3px #000a}
+.tt-premium .tt-felt-event {margin:0;font-size:clamp(10px,1.65cqw,26px);line-height:1.2;text-shadow:0 2px 3px #000a}
+.tt-premium:not([data-tablet-theme="cobalt-edge"]) .tt-felt-venue {order:-1}
+.tt-premium .ca-seat-center {width:46%!important;max-height:none}
+/* Reference header and individually extracted service-key faces. */
+.tt-premium :is(.tt-header,.tt-preview-header) {background:var(--tt-art-header)!important;border:0!important;box-shadow:none!important;border-radius:0!important;clip-path:none!important}
+.tt-premium .tt-header {height:clamp(58px,var(--tt-header-h),110px);padding-left:0;grid-template-columns:34.6% 33.2% 32.2%}
+.tt-premium .tt-header-identity {padding-left:2.8vw;border:0;box-shadow:none}
+.tt-premium .tt-header-identity strong {font-size:clamp(17px,2.7vw,45px);font-weight:900;letter-spacing:.015em}
+.tt-premium .tt-header-venue {font-size:clamp(10px,1.5vw,24px)}
+.tt-premium .tt-header-game {font-size:clamp(12px,1.9vw,32px)}
+.tt-premium .tt-header-status {border:0;min-width:0;justify-content:flex-start;padding-left:1.1vw}
+.tt-premium .tt-header-status .tt-occupancy {font-size:clamp(11px,1.75vw,28px);white-space:nowrap}
+.tt-premium .tt-header-status .tt-feedback-controls {margin-left:.25vw}
+.tt-premium .tt-header-status .tt-feedback-controls button {min-width:30px;min-height:30px}
+.tt-premium[data-tablet-theme="midnight-reserve"] .tt-header,.tt-premium[data-tablet-theme="emerald-club"] .tt-header {grid-template-columns:42% 27% 31%}
+.tt-premium[data-tablet-theme="midnight-reserve"] .tt-header-identity strong,.tt-premium[data-tablet-theme="midnight-reserve"] .tt-header-venue {font-family:Georgia,serif;color:#E9CDA7}
+.tt-premium[data-tablet-theme="arena-command"] .tt-header {grid-template-columns:41.3% 29% 29.7%}
+.tt-premium[data-tablet-theme="arena-command"] .tt-header-identity {padding-left:5.6vw}
+.tt-premium[data-tablet-theme="arctic-steel"] .tt-header {grid-template-columns:30.6% 38.8% 30.6%}
+.tt-premium[data-tablet-theme="arctic-steel"] .tt-header-identity {padding-left:3.4vw;gap:.8vw}
+.tt-premium :is(.tt-tray,.tt-preview-dock) {border:2px solid #778C9D;box-shadow:inset 0 2px 3px #fff3,inset 0 -3px 5px #000a;padding:clamp(5px,.95vw,16px);gap:clamp(4px,.65vw,12px)}
+.tt-premium .tt-tray button,.tt-premium .tt-preview-key {background:var(--tt-art-button)!important;border:0!important;border-radius:0!important;box-shadow:none!important;clip-path:none!important;min-height:clamp(62px,9.1vw,144px)!important;font-size:clamp(11px,1.5vw,24px)!important;font-weight:800;line-height:1.05;text-shadow:0 2px 2px #000b;gap:.22em}
+.tt-premium .tt-tray button[data-tablet-action="floor"],.tt-premium .tt-preview-key[data-tablet-action="floor"] {background:var(--tt-art-floor)!important}
+.tt-premium .tt-tray button[data-tablet-action="call-clock"],.tt-premium .tt-preview-key[data-tablet-action="call-clock"] {background:var(--tt-art-clock)!important}
+.tt-premium .tt-tray button[data-variant="danger"] {background:linear-gradient(#7F3139,#351118)!important;outline:2px solid #EF4444;outline-offset:-4px}
+.tt-premium .tt-tray button:active {transform:translateY(2px)}
+.tt-premium [data-tablet-action="floor"] {--tt-control-icon:var(--tt-art-icon-floor)}
+.tt-premium [data-tablet-action="chips"] {--tt-control-icon:var(--tt-art-icon-chips)}
+.tt-premium [data-tablet-action="food"] {--tt-control-icon:var(--tt-art-icon-food)}
+.tt-premium [data-tablet-action="high-hand"] {--tt-control-icon:var(--tt-art-icon-high-hand)}
+.tt-premium [data-tablet-action="tournament-clock"] {--tt-control-icon:var(--tt-art-icon-tournament-clock)}
+.tt-premium [data-tablet-action="call-clock"] {--tt-control-icon:var(--tt-art-icon-call-clock)}
+
+.tt-premium :is(button,.tt-preview-key)[data-tablet-action]::before {display:inline-block;content:"";width:clamp(23px,4.55vw,72px);height:clamp(23px,4.55vw,72px);background:var(--tt-control-icon)!important;flex:none;filter:none}
+.tt-premium button[data-tablet-action] > svg {display:none!important}
+.tt-premium button[data-tablet-action]:not(.tt-tray button) {display:inline-flex;align-items:center;gap:.45rem;background:var(--tt-art-button)!important;border:0!important}
+.tt-premium button[data-tablet-action]:not(.tt-tray button)::before {width:26px;height:26px}
+.tt-premium button[data-tablet-action]:focus-visible {outline:3px solid #F2F7FF!important;outline-offset:-3px}
+.tt-design-preview .tt-preview-header {height:9%;font-size:1.9cqw}
+.tt-design-preview .tt-preview-board .tt-felt-wordmark {width:var(--tt-brand-w);height:var(--tt-brand-h)}
+.tt-design-preview .tt-preview-board .tt-felt-venue,.tt-design-preview .tt-preview-board .tt-felt-event {font-size:1.48cqw!important}
+.tt-design-preview .tt-preview-key {min-height:0!important;font-size:1.35cqw!important;gap:.1cqw}
+.tt-design-preview .tt-preview-key[data-tablet-action]::before {width:4.4cqw;height:4.4cqw}
+.tt-design-preview .tt-preview-dock {height:18%;padding:.65cqw;gap:.5cqw;border-width:.15cqw}
+.tt-design-preview .tt-preview-board .ca-seat__avatar {overflow:visible}
+.tt-design-preview .tt-preview-board .ca-seat__avatar .tt-portrait {width:100%;height:100%}
+.tt-design-preview .tt-preview-board .ca-seat--dealer .ca-seat__card {min-height:8.8cqw}
+/* The additional photographed silver concept supplies Arctic's own artwork.
+   Emerald uses the newly authored green private-club material. */
+.tt-premium[data-tablet-theme="arctic-steel"] {--tt-seat-w:15.2%;--tt-seat-h:18%;--tt-dealer-w:24%;--tt-portrait-size:6.4cqw;--tt-name-size:1.48cqw}
+.tt-premium[data-tablet-theme="arctic-steel"] :is(.ca-seat-box,.tt-preview-board) > [data-seat]:not([data-empty="true"]) > .ca-seat__avatar {margin-top:-2.1cqw}
+.tt-premium[data-tablet-theme="arctic-steel"] [data-seat] .tt-seat-number {right:auto;left:.65cqw;top:.2cqw}
+.tt-premium[data-tablet-theme="emerald-club"] {--tt-seat-w:20%;--tt-seat-h:17%;--tt-dealer-w:25%;--tt-portrait-size:6.3cqw;--tt-name-size:1.48cqw}
+.tt-premium[data-tablet-theme="emerald-club"] :is(.ca-seat-box,.tt-preview-board) > [data-seat] {flex-direction:row!important;align-items:center!important;justify-content:flex-start!important;padding:.6cqw .7cqw .6cqw 2.6cqw!important;gap:.7cqw!important}
+.tt-premium[data-tablet-theme="emerald-club"] [data-seat] :is(.ca-seat__text,.ca-seat__name) {text-align:left}
+.tt-premium[data-tablet-theme="emerald-club"] [data-seat] .tt-seat-number {left:.2cqw;right:auto;top:50%;transform:translateY(-50%)}
+.tt-premium[data-tablet-theme="emerald-club"] [data-seat="1"] {--seat-x:25%;--seat-y:84%}
+.tt-premium[data-tablet-theme="emerald-club"] [data-seat="9"] {--seat-x:75%;--seat-y:84%}
+.tt-premium[data-tablet-theme="emerald-club"] :is([data-seat="2"],[data-seat="3"]) {--seat-x:14%}
+.tt-premium[data-tablet-theme="emerald-club"] :is([data-seat="7"],[data-seat="8"]) {--seat-x:86%}
+.tt-premium[data-tablet-theme="emerald-club"] [data-seat="4"] {--seat-x:27.8%}
+.tt-premium[data-tablet-theme="emerald-club"] [data-seat="6"] {--seat-x:72.2%}
+@media(max-width:760px) {
+ .tt-premium .tt-header {height:58px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;padding-right:82px}
+ .tt-premium .tt-header-identity {padding-left:10px}
+ .tt-premium .tt-header-status {position:absolute;top:100%;right:3px;padding:0;height:auto}
+ .tt-premium .tt-header-identity strong{font-size:16px}
+ .tt-premium .tt-header-venue{font-size:10px}
+ .tt-premium .tt-tray button{min-height:46px!important;font-size:10px!important;padding:3px!important}
+ .tt-premium .tt-tray button[data-tablet-action]::before{width:23px;height:23px}
+ .tt-premium .tt-tray{padding:4px;gap:3px}
+}

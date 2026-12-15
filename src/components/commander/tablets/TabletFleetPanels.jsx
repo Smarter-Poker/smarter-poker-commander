@@ -1047,7 +1047,7 @@ export function FullscreenTableChrome({
     <div data-dark-surface="true" onClickCapture={tabletControlFeedback} className="tt-fullscreen tt-premium" data-tablet-theme={tabletTheme(theme)} style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#1a1f22', display: 'flex', flexDirection: 'column', animation: 'fullscreenIn 0.2s ease-out', overscrollBehavior: 'none', touchAction: 'manipulation', overflow: 'hidden', height: '100vh', width: '100vw' }}>
       <header className="tt-header">
         <div className="tt-header-identity"><strong>Table {String(n).padStart(2, '0')}</strong><span className="tt-header-venue">{venueName}</span></div>
-        <span className="tt-header-game">{isTournamentTable(fullscreenTable) ? tabletTournamentTitle(fullscreenTable._tournamentData || fullscreenTable.tournament) : fullscreenTable.stakes || 'Cash Game'}<small>{isTournamentTable(fullscreenTable) ? 'Tournament' : 'Cash Game'}</small></span>
+        <span className="tt-header-game">{isTournamentTable(fullscreenTable) ? ((fullscreenTable._tournamentData || fullscreenTable.tournament)?.name || tabletTournamentTitle(fullscreenTable._tournamentData || fullscreenTable.tournament)) : fullscreenTable.stakes || 'Cash Game'}<small>{isTournamentTable(fullscreenTable) ? 'Tournament' : 'Cash Game'}</small></span>
         <div className="tt-header-status"><span className="tt-occupancy">{fullscreenSeats.length} / {fullscreenTable.max_seats || 9} Seated</span><TabletFeedbackControls /></div>
       </header>
       {isNextToBreak && (

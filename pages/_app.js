@@ -12,6 +12,7 @@ import '../styles/commander-staff-relief.css';
 import '../styles/commander-device-materials.css';
 import '../styles/commander-tablet-themes.css';
 import '../styles/commander-tablet-reference.css';
+import '../styles/commander-tablet-reference-art.css';
 import '../styles/commander-satin-primitives.css';
 import '../styles/commander-player-kiosk.css';
 import '../styles/commander-kiosk-outcomes.css';

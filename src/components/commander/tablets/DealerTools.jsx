@@ -138,7 +138,7 @@ export function TournamentClockButton({ tournamentId }) {
   const [viewing, setViewing] = useState(null);
   if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(tournamentId)) return null;
   return <>
-    <SatinButton size="md" variant="secondary" style={{ minHeight: 44 }} onClick={() => setViewing(tournamentId)}>
+    <SatinButton data-tablet-action="tournament-clock" size="md" variant="secondary" style={{ minHeight: 44 }} onClick={() => setViewing(tournamentId)}>
       Tournament Clock
     </SatinButton>
     {viewing === tournamentId && createPortal(

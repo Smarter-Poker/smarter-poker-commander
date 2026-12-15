@@ -4476,15 +4476,15 @@ export default function DealerTablet() {
 
           {/* Table Captain Dealer Quick-Action Tray */}
           <div className="grid grid-cols-3 gap-2">
-            <SatinButton variant="secondary" onClick={() => sendQuickFloorCall('chip_fill')} disabled={quickCallBusy !== ''}
+            <SatinButton data-tablet-action="chips" variant="secondary" onClick={() => sendQuickFloorCall('chip_fill')} disabled={quickCallBusy !== ''}
               className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
               <Coins className="w-4 h-4 text-[#F2F7FF]" /> Chip Runner
             </SatinButton>
-            <SatinButton variant="secondary" onClick={sendFoodDrinkRequest} disabled={quickCallBusy !== ''}
+            <SatinButton data-tablet-action="food" variant="secondary" onClick={sendFoodDrinkRequest} disabled={quickCallBusy !== ''}
               className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
               <UtensilsCrossed className="w-4 h-4 text-[#F2F7FF]" /> Food / Drink
             </SatinButton>
-            <SatinButton variant="primary" onClick={() => { setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}
+            <SatinButton data-tablet-action="high-hand" variant="primary" onClick={() => { setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}
               className="py-3 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753]">
               <Sparkles className="w-4 h-4" /> High Hand
             </SatinButton>

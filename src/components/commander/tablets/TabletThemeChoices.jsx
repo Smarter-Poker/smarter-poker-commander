@@ -2,6 +2,7 @@ import { DEFAULT_TABLET_THEME, TABLET_THEMES, tabletTheme } from '../../../lib/c
 import { SatinButton } from '../shared/Satin';
 import s from './TabletThemeChoices.module.css';
 import { tabletTableArt } from '../shared/ClubArenaTable';
+import SeatPortrait from './SeatPortrait';
 
 /** The same five venue designs in Settings and any contextual design picker. */
 export default function TabletThemeChoices({ value, onChange, disabled = false }) {
@@ -42,12 +43,12 @@ function TabletDesignPreview({ theme }) {
     <span className="tt-premium tt-design-preview" data-tablet-theme={theme} aria-hidden="true">
       <span className="tt-preview-header"><strong>TABLE 04</strong><span>POKER ROOM</span><span>Nightly Bounty</span><span>7 / 9 Seated</span><span>Unlock</span></span>
       <span className="tt-preview-board">
-        <img src={tabletTableArt(theme)} alt="" draggable={false} data-tablet-theme-art={theme} style={{position:'absolute',top:'51%',left:'50%',width:'94%',height:'97%',transform:'translate(-50%,-50%)'}} />
+        <span data-tablet-theme-art={theme} style={{position:'absolute',top:'50%',left:'50%',width:'100%',height:'100%',transform:'translate(-50%,-50%)',backgroundImage:`url(${tabletTableArt(theme)})`}} />
         {Array.from({ length: 9 }, (_,i) => {
           const player = EXAMPLE_PLAYERS[i];
           return <span key={i} className="ca-seat" data-seat={i+1} data-empty={player ? undefined : 'true'}>
             <span className="tt-seat-number">{i+1}</span>
-            <span className="ca-seat__avatar">{player ? <span aria-hidden="true">{i+1}</span> : <span className="tt-open-plus">+</span>}</span>
+            <span className="ca-seat__avatar">{player ? <SeatPortrait player={{}} seat={i+1} /> : <span className="tt-open-plus">+</span>}</span>
             <span className="ca-seat__text">
               <span className="ca-seat__name">{player || 'Open Seat'}</span>
               <span className="ca-seat__meta">{player ? '15,000 Chips' : 'Tap To Seat'}</span>
@@ -56,13 +57,13 @@ function TabletDesignPreview({ theme }) {
         })}
         <span className="ca-seat-center">
           <span className="tt-felt-identity">
-            <span className="tt-felt-wordmark"><span className="tt-brand-spade">♠</span>Smarter.Poker</span>
+            <span className="tt-felt-wordmark"><span>Smarter.Poker</span></span>
             <span className="tt-felt-venue">POKER ROOM</span>
             <span className="tt-felt-event">$400 Nightly Bounty</span>
           </span>
         </span>
         <span className="ca-seat--dealer"><span className="ca-seat__card">
-          <span className="ca-seat__avatar" style={{borderRadius:'50%',background:'#243c53',display:'grid',placeItems:'center',fontWeight:900}}>D</span>
+          <span className="ca-seat__avatar" style={{borderRadius:'50%',display:'grid',placeItems:'center'}}><SeatPortrait player={{}} /></span>
           <span className="ca-seat__text"><span className="tt-dealer-label">DEALER</span><span className="ca-seat__name">Dealer Name</span><span className="ca-seat__meta">Tap To Scan</span></span>
         </span></span>
       </span>
