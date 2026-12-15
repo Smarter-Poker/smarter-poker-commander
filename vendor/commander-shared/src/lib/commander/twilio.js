@@ -6,14 +6,32 @@
  * SETUP REQUIRED (Antigravity):
  * 1. Create Twilio account at https://www.twilio.com
  * 2. Get Account SID and Auth Token
- * 3. Buy a phone number
+ * 3. Configure a sender phone number or Messaging Service
  * 4. Add to environment variables:
  *    - TWILIO_ACCOUNT_SID
  *    - TWILIO_AUTH_TOKEN
- *    - TWILIO_PHONE_NUMBER
+ *    - TWILIO_MESSAGING_SERVICE_SID or TWILIO_PHONE_NUMBER
  */
 
 let twilioClient = null;
+
+/**
+ * One sender contract for SDK and REST callers. Explicit sender overrides win;
+ * otherwise prefer the configured Messaging Service and retain the phone
+ * number fallback. Never send both fields or an empty sender to the provider.
+ */
+export function twilioSenderOptions(options = {}) {
+  const env = options.env || process.env;
+  const clean = value => typeof value === 'string' ? value.trim() : '';
+  const explicitService = clean(options.messagingServiceSid);
+  if (explicitService) return { messagingServiceSid: explicitService };
+  const explicitFrom = clean(options.from);
+  if (explicitFrom) return { from: explicitFrom };
+  const service = clean(env.TWILIO_MESSAGING_SERVICE_SID);
+  if (service) return { messagingServiceSid: service };
+  const from = clean(env.TWILIO_PHONE_NUMBER);
+  return from ? { from } : null;
+}
 
 // Initialize Twilio client
 async function getClient() {
@@ -120,6 +138,11 @@ export async function sendSMS(to, body, options = {}) {
     };
   }
 
+  const sender = twilioSenderOptions(options);
+  if (!sender) {
+    return { success: false, reason: 'Twilio Sender Not Configured' };
+  }
+
   const client = options.client || (await getClient());
   if (!client) {
     console.debug('[SMS MOCK]', to, body);
@@ -129,7 +152,7 @@ export async function sendSMS(to, body, options = {}) {
   try {
     const message = await client.messages.create({
       body,
-      from: options.from || process.env.TWILIO_PHONE_NUMBER,
+      ...sender,
       to: formattedPhone,
       statusCallback: options.statusCallback || smsStatusCallbackUrl(),
     });
@@ -296,5 +319,5 @@ export async function notifyWaitlistForGame(venueId, gameType, stakes, message) 
 
 // Export config check for API use
 export function isTwilioConfigured() {
-  return !!(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_PHONE_NUMBER);
+  return !!(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && twilioSenderOptions());
 }

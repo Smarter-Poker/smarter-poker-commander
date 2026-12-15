@@ -28,7 +28,8 @@ vi.mock('../../src/lib/commander/errorMonitoring', () => ({ captureException: vi
 vi.mock('../../src/lib/commander/pushNotifications', () => ({ notifySeatReady: vi.fn(async () => ({ success: true })) }));
 vi.mock('../../src/lib/commander/webPushSender', () => ({ sendWebPushToPlayer: vi.fn(async () => ({ sent: 0 })) }));
 const sentSms = [];
-vi.mock('../../src/lib/commander/twilio', () => ({
+vi.mock('../../src/lib/commander/twilio', async (importOriginal) => ({
+  ...await importOriginal(),
   isTwilioConfigured: () => false,
   sendSMS: vi.fn(async (to, body) => { sentSms.push({ to, body }); return { success: true }; }),
 }));
