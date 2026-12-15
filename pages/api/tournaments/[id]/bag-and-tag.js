@@ -366,9 +366,39 @@ export default async function handler(req, res) {
     const chipCounts = normalizeChipCounts(tournament.day_end_chip_counts);
     const bagged = [];
     const errors = [];
+    const {
+      bag_photo_ref: topBagPhotoRef,
+      dealer_verified_by: topDealerVerifiedBy,
+      player_confirmed: topPlayerConfirmed,
+      bag_proofs: perEntryBagProofs,
+    } = req.body || {};
 
     const bagOutcomes = await runInBatches(toBag, 10, async (e) => {
       const chips = Number(e.current_chips) || 0;
+      const entryProofOverride = (perEntryBagProofs && typeof perEntryBagProofs === 'object' && perEntryBagProofs[e.id])
+        ? perEntryBagProofs[e.id]
+        : null;
+      const resolvedPhotoRef = entryProofOverride?.bag_photo_ref !== undefined
+        ? entryProofOverride.bag_photo_ref
+        : topBagPhotoRef;
+      const resolvedDealerVerifier = entryProofOverride?.dealer_verified_by !== undefined
+        ? entryProofOverride.dealer_verified_by
+        : topDealerVerifiedBy;
+      const resolvedPlayerConfirmed = entryProofOverride?.player_confirmed !== undefined
+        ? entryProofOverride.player_confirmed
+        : topPlayerConfirmed;
+      const hasBagPhotoProof = resolvedPhotoRef !== undefined
+        || resolvedDealerVerifier !== undefined
+        || resolvedPlayerConfirmed !== undefined;
+      const bagPhotoProof = hasBagPhotoProof
+        ? {
+            bag_photo_ref: resolvedPhotoRef ? String(resolvedPhotoRef).trim() : null,
+            dealer_verified_by: resolvedDealerVerifier ? String(resolvedDealerVerifier).trim() : null,
+            player_confirmed: Boolean(resolvedPlayerConfirmed),
+            captured_at: baggedAt,
+          }
+        : null;
+
       const { error: uErr } = await getSupabase()
         .from('commander_tournament_entries')
         .update({
@@ -383,7 +413,8 @@ export default async function handler(req, res) {
             bagged_at: baggedAt,
             bagged_day: currentDay,
             bagged_chips: chips,
-            bagged_from: { table: e.table_number, seat: e.seat_number }
+            bagged_from: { table: e.table_number, seat: e.seat_number },
+            ...(bagPhotoProof ? { bag_photo_proof: bagPhotoProof } : {}),
           }
         })
         .eq('id', e.id)
@@ -418,14 +449,16 @@ export default async function handler(req, res) {
           day: currentDay,
           table_number: e.table_number ?? null,
           seat_number: e.seat_number ?? null,
-          bagged_at: baggedAt
+          bagged_at: baggedAt,
+          ...(bagPhotoProof ? { bag_photo_proof: bagPhotoProof } : {}),
         },
         baggedEntry: {
           entry_id: e.id,
           player_name: e.player_name,
           table_number: e.table_number,
           seat_number: e.seat_number,
-          chips
+          chips,
+          ...(bagPhotoProof ? { bag_photo_proof: bagPhotoProof } : {}),
         }
       };
     });

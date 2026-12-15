@@ -9,6 +9,7 @@ import { readActiveReceiptVenueBrand } from '../../../../src/lib/commander/recei
  */
 import CommanderMetricCard from '../../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -38,6 +39,12 @@ import {
 } from '../../../../src/lib/commander/receiptTemplates';
 import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
 import { buildAccountingGlJournalCsv } from '../../../../src/lib/commander/tournamentOperationsWave3';
+import { computePostEventStructureAutoTune } from '../../../../src/lib/commander/tournamentAnalytics';
+
+const Wave4TdOperationsPanels = dynamic(
+    () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
+    { ssr: false }
+);
 
 const NAV_ITEMS = [
     { key: 'control', label: 'Control', path: '' },
@@ -1141,6 +1148,19 @@ export default function TDResults() {
                                 </div>
                             ))}
                         </div>
+                    </div>
+
+                    {/* Wave 4: Post-Event Structure Auto-Tuner Debrief */}
+                    <div className="no-print">
+                        <Wave4TdOperationsPanels
+                            mode="results"
+                            tournamentId={tournamentId}
+                            tournament={tournament}
+                            entries={liveEntries}
+                            autoTuneEngine={computePostEventStructureAutoTune}
+                            autoTuneAction="auto_tune_template"
+                            onToast={setToast}
+                        />
                     </div>
 
                     {/* Post-Tournament Closeout Checklist */}

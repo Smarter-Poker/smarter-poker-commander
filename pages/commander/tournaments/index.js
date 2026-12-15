@@ -36,9 +36,17 @@ const TournamentScheduleDialog = dynamic(() => import('../../../src/components/c
 
 import { isBountyFormat } from '../../../src/lib/commander/tournamentFormat';
 import { estimateTournamentFinishTime } from '../../../src/lib/commander/tournamentOperationsWave3';
+import {
+  summarizeFestivalSeries,
+  detectFestivalTableCapacityConflicts,
+} from '../../../src/lib/commander/tournamentAnalytics';
 
 const UnfinishedEventsBanner = dynamic(() => import('../../../src/components/commander/tournaments/UnfinishedEventsBanner'), { ssr: false });
 const CopyDayModal = dynamic(() => import('../../../src/components/commander/tournaments/CopyDayModal'), { ssr: false });
+const Wave4FestivalComplianceModals = dynamic(
+  () => import('../../../src/components/commander/tournaments/Wave4FestivalComplianceModals'),
+  { ssr: false }
+);
 
 const STATUS = {
   scheduled: 'Scheduled', registration: 'Registration Open', registering: 'Registration Open',
@@ -631,6 +639,27 @@ export default function CommanderTournamentsPage() {
 
         {loadError && <LoadError message={loadError} onRetry={() => fetchTournaments(true)} />}
         {!loadError && <UnfinishedEventsBanner tournaments={tournaments} nowMs={now} onOpen={id => router.push('/commander/td/' + id)} />}
+        {!loadError && (
+          <Wave4FestivalComplianceModals
+            mode="festival-hub"
+            tournaments={tournaments}
+            venueId={venueId}
+            venueName={venue?.name || 'Club Commander'}
+            venueTz={venueTz}
+            festivalRollup={summarizeFestivalSeries(tournaments)}
+            tableConflicts={detectFestivalTableCapacityConflicts({ events: tournaments })}
+            drillAction="launch_sandbox_drill"
+            onToast={setToast}
+            onDrillLaunched={(created) => {
+              broadcastChange('tournaments');
+              if (created?.id) {
+                router.push('/commander/td/' + created.id);
+                return;
+              }
+              fetchTournaments(true);
+            }}
+          />
+        )}
 
         {!loadError && multiFlightSeries.length > 0 && (
           <section

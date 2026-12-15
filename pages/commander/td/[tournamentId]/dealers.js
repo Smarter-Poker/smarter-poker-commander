@@ -8,6 +8,7 @@
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets.
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -24,7 +25,15 @@ import { getVenueId } from '../../../../src/lib/commander/clientAuth';
 import { useCommanderSync, broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
-import { formatTournamentCurrency } from '../../../../src/lib/commander/tournamentAnalytics';
+import {
+  formatTournamentCurrency,
+  computeDealerStringRotationAndTokes,
+} from '../../../../src/lib/commander/tournamentAnalytics';
+
+const Wave4TdOperationsPanels = dynamic(
+  () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
+  { ssr: false }
+);
 
 function computeNextBreakSync(clockData) {
   if (!clockData) return null;
@@ -424,6 +433,23 @@ export default function TDDealers() {
               No Dealers Are Down On This Tournament Yet. Bring One In From A Table Below.
             </p>
           )}
+        </div>
+
+        {/* ===== WAVE 4: AUTOMATED STRING ROTATION & DOWN-WEIGHTED TOKE SETTLEMENT ===== */}
+        <div className="px-4 pt-3">
+          <Wave4TdOperationsPanels
+            mode="dealers"
+            tournamentId={tournamentId}
+            tables={tables}
+            availableDealers={data.available_dealers}
+            onBreakDealers={data.on_break_dealers}
+            defaultTokePool={tokePoolSummary.totalTokePool}
+            rotationMinutes={limit}
+            rotationEngine={computeDealerStringRotationAndTokes}
+            stringActions={['advance_dealer_string', 'settle_dealer_tokes']}
+            onRefresh={async () => { await fetchDealers(); broadcastChange('dealers'); }}
+            onToast={setToast}
+          />
         </div>
 
         {/* ===== TABLES ===== */}

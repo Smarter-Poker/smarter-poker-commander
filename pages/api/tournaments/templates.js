@@ -16,6 +16,10 @@ import {
   STARTER_ROOM_PACKS,
   parseImportedBlindStructure,
   validateStructurePreflight,
+  computePostEventStructureAutoTune,
+  generateCrossVenueSatelliteVoucher,
+  applyJurisdictionCompliancePreset,
+  JURISDICTION_COMPLIANCE_PRESETS,
 } from '../../../src/lib/commander/tournamentAnalytics';
 import { TOURNAMENT_TEMPLATES } from '../../../src/components/commander/tournaments/tournamentTemplates';
 
@@ -278,6 +282,284 @@ async function createTemplate(req, res, staff) {
         res.setHeader('Cache-Control', 'private, no-store');
         if (!staff || staff === true) {
             return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Staff Authentication Required' } });
+        }
+
+        // Wave 4.9: Post-Event Structure Debrief & 1-Click Auto-Tuner
+        if (req.body?.action === 'auto_tune_template') {
+            const resolvedVenueId = req.body.venue_id || staff.venue_id;
+            if (!resolvedVenueId) {
+                return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Venue ID Required' } });
+            }
+            if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Templates')) return;
+
+            const templateId = req.body?.template_id ? String(req.body.template_id).trim() : '';
+            let existingTpl = null;
+            if (templateId) {
+                const { data: tplRow, error: tplErr } = await getSupabase()
+                    .from('commander_tournament_templates')
+                    .select('*')
+                    .eq('id', templateId)
+                    .maybeSingle();
+                if (tplErr) throw tplErr;
+                if (!tplRow) {
+                    return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Template Not Found' } });
+                }
+                if (denyCrossVenue(res, staff, tplRow, 'Template')) return;
+                existingTpl = tplRow;
+            }
+
+            const baseStructure = Array.isArray(req.body?.blind_structure)
+                ? req.body.blind_structure
+                : (Array.isArray(existingTpl?.blind_structure) ? existingTpl.blind_structure : []);
+            const autoTune = computePostEventStructureAutoTune({
+                plannedMinutes: req.body?.planned_minutes,
+                actualMinutes: req.body?.actual_minutes,
+                finalTableAvgBb: req.body?.final_table_avg_bb,
+                targetFtAvgBb: req.body?.target_ft_avg_bb,
+                blindStructure: baseStructure,
+            });
+
+            let updatedTemplate = null;
+            if (existingTpl && req.body?.preview_only !== true) {
+                const tunedLevels = autoTune.tunedStructure.length > 0
+                    ? normalizeStructure(autoTune.tunedStructure)
+                    : (existingTpl.blind_structure || []);
+                const prevSettings = (existingTpl.settings && typeof existingTpl.settings === 'object' && !Array.isArray(existingTpl.settings))
+                    ? existingTpl.settings
+                    : {};
+                const nextVersion = (Number(prevSettings.template_version) || 1) + 1;
+                const nextHistory = [
+                    ...(Array.isArray(prevSettings.version_history) ? prevSettings.version_history : []).slice(-19),
+                    {
+                        version: Number(prevSettings.template_version) || 1,
+                        tuned_at: new Date().toISOString(),
+                        drift_minutes: autoTune.driftMinutes,
+                    },
+                ];
+                const { data: savedTpl, error: updErr } = await getSupabase()
+                    .from('commander_tournament_templates')
+                    .update({
+                        blind_structure: tunedLevels,
+                        settings: {
+                            ...prevSettings,
+                            template_version: nextVersion,
+                            version_history: nextHistory,
+                            last_auto_tuned_at: new Date().toISOString(),
+                            last_auto_tune_recommendations: autoTune.recommendations,
+                        },
+                    })
+                    .eq('id', existingTpl.id)
+                    .eq('venue_id', existingTpl.venue_id)
+                    .select('*')
+                    .maybeSingle();
+                if (updErr) throw updErr;
+                updatedTemplate = savedTpl ? hydrateTemplate(savedTpl) : null;
+            }
+
+            return res.status(200).json({
+                success: true,
+                data: {
+                    auto_tune: autoTune,
+                    ...(updatedTemplate ? { template: updatedTemplate } : {}),
+                },
+            });
+        }
+
+        // Wave 4.3: Issue Cross-Venue Satellite Seat Voucher & Log Source Venue Payable
+        if (req.body?.action === 'issue_cross_venue_voucher') {
+            const sourceVenueId = req.body.source_venue_id || req.body.venue_id || staff.venue_id;
+            if (!sourceVenueId) {
+                return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Source Venue ID Required' } });
+            }
+            if (denyCrossVenue(res, staff, { venue_id: sourceVenueId }, 'Templates')) return;
+
+            const voucher = generateCrossVenueSatelliteVoucher({
+                sourceVenueId,
+                targetVenueId: req.body?.target_venue_id ?? sourceVenueId,
+                sourceTournamentId: req.body?.source_tournament_id || null,
+                targetEventName: req.body?.target_event_name || 'Championship Main Event',
+                playerName: req.body?.player_name || 'Player',
+                playerId: req.body?.player_id || null,
+                seatValue: req.body?.seat_value ?? 1100,
+                ...(req.body?.issued_at ? { issuedAt: req.body.issued_at } : {}),
+            });
+
+            const logRecord = {
+                ...voucher,
+                issued_by: staff.id || null,
+            };
+
+            let loggedTo = null;
+            if (req.body?.template_id) {
+                const { data: srcTpl, error: srcTplErr } = await getSupabase()
+                    .from('commander_tournament_templates')
+                    .select('id, venue_id, settings')
+                    .eq('id', String(req.body.template_id).trim())
+                    .maybeSingle();
+                if (srcTplErr) throw srcTplErr;
+                if (!srcTpl) {
+                    return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Template Not Found' } });
+                }
+                if (denyCrossVenue(res, staff, srcTpl, 'Template')) return;
+                const prevS = (srcTpl.settings && typeof srcTpl.settings === 'object' && !Array.isArray(srcTpl.settings)) ? srcTpl.settings : {};
+                const nextLog = [...(Array.isArray(prevS.issued_cross_venue_vouchers) ? prevS.issued_cross_venue_vouchers : []), logRecord].slice(-200);
+                const { error: tplLogErr } = await getSupabase()
+                    .from('commander_tournament_templates')
+                    .update({ settings: { ...prevS, issued_cross_venue_vouchers: nextLog } })
+                    .eq('id', srcTpl.id)
+                    .eq('venue_id', srcTpl.venue_id);
+                if (tplLogErr) throw tplLogErr;
+                loggedTo = 'template';
+            } else if (req.body?.source_tournament_id) {
+                const { data: srcTourney, error: srcTErr } = await getSupabase()
+                    .from('commander_tournaments')
+                    .select('id, venue_id, settings')
+                    .eq('id', String(req.body.source_tournament_id).trim())
+                    .maybeSingle();
+                if (srcTErr) throw srcTErr;
+                if (srcTourney) {
+                    if (denyCrossVenue(res, staff, srcTourney, 'Tournament')) return;
+                    const prevTS = (srcTourney.settings && typeof srcTourney.settings === 'object' && !Array.isArray(srcTourney.settings))
+                        ? srcTourney.settings
+                        : {};
+                    const nextTLog = [...(Array.isArray(prevTS.issued_cross_venue_vouchers) ? prevTS.issued_cross_venue_vouchers : []), logRecord].slice(-200);
+                    const { error: tLogErr } = await getSupabase()
+                        .from('commander_tournaments')
+                        .update({ settings: { ...prevTS, issued_cross_venue_vouchers: nextTLog } })
+                        .eq('id', srcTourney.id)
+                        .eq('venue_id', srcTourney.venue_id);
+                    if (tLogErr) {
+                        console.warn('[templates] source tournament voucher log warning:', tLogErr.message || tLogErr);
+                    } else {
+                        loggedTo = 'tournament';
+                    }
+                }
+            }
+
+            if (!loggedTo) {
+                const { data: vsRow, error: vsErr } = await getSupabase()
+                    .from('commander_venue_settings')
+                    .select('venue_id, desk_customization')
+                    .eq('venue_id', sourceVenueId)
+                    .maybeSingle();
+                if (vsErr) {
+                    console.warn('[templates] venue settings voucher log lookup warning:', vsErr.message || vsErr);
+                } else if (vsRow) {
+                    const prevDesk = (vsRow.desk_customization && typeof vsRow.desk_customization === 'object' && !Array.isArray(vsRow.desk_customization))
+                        ? vsRow.desk_customization
+                        : {};
+                    const nextVLog = [...(Array.isArray(prevDesk.issued_cross_venue_vouchers) ? prevDesk.issued_cross_venue_vouchers : []), logRecord].slice(-200);
+                    const { error: vsUpdErr } = await getSupabase()
+                        .from('commander_venue_settings')
+                        .update({ desk_customization: { ...prevDesk, issued_cross_venue_vouchers: nextVLog } })
+                        .eq('venue_id', sourceVenueId);
+                    if (vsUpdErr) {
+                        console.warn('[templates] venue settings voucher log update warning:', vsUpdErr.message || vsUpdErr);
+                    } else {
+                        loggedTo = 'venue_settings';
+                    }
+                }
+            }
+
+            return res.status(201).json({
+                success: true,
+                data: {
+                    voucher,
+                    logged_to: loggedTo,
+                },
+            });
+        }
+
+        // Wave 4.12: State / Jurisdiction Regulatory Compliance Presets
+        if (req.body?.action === 'apply_jurisdiction_preset') {
+            const resolvedVenueId = req.body.venue_id || staff.venue_id;
+            if (!resolvedVenueId) {
+                return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Venue ID Required' } });
+            }
+            if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Templates')) return;
+
+            const presetId = String(req.body?.preset_id || '').trim();
+            const matchedPreset = JURISDICTION_COMPLIANCE_PRESETS.find((p) => p.id === presetId) || null;
+            if (!matchedPreset) {
+                return res.status(400).json({
+                    success: false,
+                    error: {
+                        code: 'INVALID_JURISDICTION_PRESET',
+                        message: `Unknown Jurisdiction Preset. Supported: ${JURISDICTION_COMPLIANCE_PRESETS.map((p) => p.id).join(', ')}`,
+                    },
+                });
+            }
+
+            const baseCurrentSettings = (req.body?.current_settings && typeof req.body.current_settings === 'object' && !Array.isArray(req.body.current_settings))
+                ? req.body.current_settings
+                : {};
+            let appliedSettings = applyJurisdictionCompliancePreset(presetId, baseCurrentSettings);
+            let updatedTemplate = null;
+            let updatedTournament = null;
+
+            if (req.body?.template_id) {
+                const { data: tplRow, error: tplErr } = await getSupabase()
+                    .from('commander_tournament_templates')
+                    .select('*')
+                    .eq('id', String(req.body.template_id).trim())
+                    .maybeSingle();
+                if (tplErr) throw tplErr;
+                if (!tplRow) {
+                    return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Template Not Found' } });
+                }
+                if (denyCrossVenue(res, staff, tplRow, 'Template')) return;
+                appliedSettings = applyJurisdictionCompliancePreset(
+                    presetId,
+                    (tplRow.settings && typeof tplRow.settings === 'object' && !Array.isArray(tplRow.settings)) ? tplRow.settings : {}
+                );
+                const { data: savedTpl, error: saveTplErr } = await getSupabase()
+                    .from('commander_tournament_templates')
+                    .update({ settings: appliedSettings })
+                    .eq('id', tplRow.id)
+                    .eq('venue_id', tplRow.venue_id)
+                    .select('*')
+                    .maybeSingle();
+                if (saveTplErr) throw saveTplErr;
+                updatedTemplate = savedTpl ? hydrateTemplate(savedTpl) : null;
+            }
+
+            if (req.body?.tournament_id) {
+                const { data: tRow, error: tErr } = await getSupabase()
+                    .from('commander_tournaments')
+                    .select('id, venue_id, name, settings')
+                    .eq('id', String(req.body.tournament_id).trim())
+                    .maybeSingle();
+                if (tErr) throw tErr;
+                if (!tRow) {
+                    return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+                }
+                if (denyCrossVenue(res, staff, tRow, 'Tournament')) return;
+                const nextTSettings = applyJurisdictionCompliancePreset(
+                    presetId,
+                    (tRow.settings && typeof tRow.settings === 'object' && !Array.isArray(tRow.settings)) ? tRow.settings : {}
+                );
+                const { data: savedTourney, error: saveTErr } = await getSupabase()
+                    .from('commander_tournaments')
+                    .update({ settings: nextTSettings })
+                    .eq('id', tRow.id)
+                    .eq('venue_id', tRow.venue_id)
+                    .select('id, venue_id, name, settings')
+                    .maybeSingle();
+                if (saveTErr) throw saveTErr;
+                updatedTournament = savedTourney || null;
+                appliedSettings = nextTSettings;
+            }
+
+            return res.status(200).json({
+                success: true,
+                data: {
+                    preset: matchedPreset,
+                    settings: appliedSettings,
+                    presets: JURISDICTION_COMPLIANCE_PRESETS,
+                    ...(updatedTemplate ? { template: updatedTemplate } : {}),
+                    ...(updatedTournament ? { tournament: updatedTournament } : {}),
+                },
+            });
         }
 
         // Wave 3: Import & preflight-validate blind structure (CSV / TSV / Excel-paste / JSON)
