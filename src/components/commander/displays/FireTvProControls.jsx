@@ -235,6 +235,7 @@ export function PairTvByCodeBar({
   venueId,
   initialCode = '',
   initialDeviceId = '',
+  devices = [],
   onPaired,
   onCommission,
   onToast,
@@ -246,8 +247,28 @@ export function PairTvByCodeBar({
   const [displayMode, setDisplayMode] = useState('waitlist');
   const [rotationDeg, setRotationDeg] = useState(0);
   const [overscanPct, setOverscanPct] = useState(0);
+  const [replaceDeviceId, setReplaceDeviceId] = useState('');
   const [busy, setBusy] = useState(false);
   const [lastPairedDevice, setLastPairedDevice] = useState(null);
+
+  const offlineTvs = (Array.isArray(devices) ? devices : []).filter(
+    (d) => d && !d.is_online && ['tv', 'monitor', 'projector'].includes(String(d.device_type || '').toLowerCase())
+  );
+  const normalizedTypedName = deviceName.trim().toLowerCase();
+  const duplicateOfflineMatch = !replaceDeviceId && normalizedTypedName.length >= 2
+    ? offlineTvs.find((d) => String(d.device_name || '').trim().toLowerCase() === normalizedTypedName)
+    : null;
+
+  const selectReplacementTv = (targetId) => {
+    setReplaceDeviceId(targetId);
+    const match = offlineTvs.find((d) => d.device_id === targetId);
+    if (match) {
+      if (!deviceName.trim() && match.device_name) setDeviceName(match.device_name);
+      if (match.display_mode) setDisplayMode(match.display_mode);
+      if (Number.isFinite(Number(match.config?.rotation_deg))) setRotationDeg(Number(match.config.rotation_deg));
+      if (Number.isFinite(Number(match.config?.overscan_pct))) setOverscanPct(Number(match.config.overscan_pct));
+    }
+  };
 
   useEffect(() => {
     const clean = String(initialCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
@@ -278,6 +299,7 @@ export function PairTvByCodeBar({
           display_mode: displayMode,
           rotation_deg: Number(rotationDeg) || 0,
           overscan_pct: Number(overscanPct) || 0,
+          ...(replaceDeviceId ? { replace_device_id: replaceDeviceId, inherit_replaced_settings: true } : {}),
         }),
       });
       const json = await res.json().catch(() => null);
@@ -294,10 +316,16 @@ export function PairTvByCodeBar({
           device_name: pairedLabel,
           config: { overscan_pct: Number(overscanPct) || 0 },
         });
-        onToast?.({ type: 'success', text: `Wall TV Paired (${cleanCode}). Launching Display Automatically.` });
+        onToast?.({
+          type: 'success',
+          text: replaceDeviceId
+            ? `Wall TV Paired (${cleanCode}) And Replaced Offline TV.`
+            : `Wall TV Paired (${cleanCode}). Launching Display Automatically.`,
+        });
         setCode('');
         setDeviceId('');
         setDeviceName('');
+        setReplaceDeviceId('');
         broadcastChange('displays');
         broadcastTvSignal(venueId, 'config', { pair_code: cleanCode });
         broadcastPairClaimed(cleanCode);
@@ -422,6 +450,54 @@ export function PairTvByCodeBar({
         </SatinButton>
       </form>
 
+      {offlineTvs.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#445E77]/40">
+          <label htmlFor="claim-tv-replace-device" className="text-xs font-semibold text-[#BDD0E2]">
+            Replace Offline TV (Optional):
+          </label>
+          <select
+            id="claim-tv-replace-device"
+            data-testid="claim-tv-replace-select"
+            value={replaceDeviceId}
+            onChange={(e) => selectReplacementTv(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-[#FFFFFF]"
+          >
+            <option value="">Add As New TV</option>
+            {offlineTvs.map((d) => (
+              <option key={d.device_id} value={d.device_id}>
+                Replace {d.device_name || d.device_id} ({d.device_id})
+              </option>
+            ))}
+          </select>
+          {replaceDeviceId && (
+            <span className="text-[11px] font-semibold text-[#F2F7FF]">
+              Migrates Saved Zone, Schedule, Audio, And Retires Old Offline Stick.
+            </span>
+          )}
+        </div>
+      )}
+
+      {duplicateOfflineMatch && (
+        <div
+          role="status"
+          data-testid="pair-duplicate-offline-warning"
+          className="rounded-lg bg-[#040D18] border border-[#1054AE]/70 px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+        >
+          <span className="text-xs font-semibold text-[#F2F7FF]">
+            Offline TV Named {duplicateOfflineMatch.device_name} Already Exists. Replace It Instead Of Creating A Duplicate?
+          </span>
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            data-testid="pair-use-replace-btn"
+            onClick={() => selectReplacementTv(duplicateOfflineMatch.device_id)}
+            className="min-h-[32px] px-3 text-xs font-semibold"
+          >
+            Replace Existing TV
+          </SatinButton>
+        </div>
+      )}
+
       {lastPairedDevice && onCommission && (
         <div
           data-testid="post-pair-commission-prompt"
@@ -516,7 +592,7 @@ export function FireTvSetupAndQuickStartPanel({ onCopy, devices = [], venueId = 
   };
 
   return (
-    <div className="px-4 pb-4">
+    <div id="firetv-kiosk-setup" className="px-4 pb-4 scroll-mt-24">
       <details className="cmd-hub-group bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-4">
         <summary className="cursor-pointer font-bold text-[#F2F7FF] flex items-center gap-2">
           <Sparkles className="w-4 h-4 text-[#1054AE] inline-block" aria-hidden="true" />

@@ -638,7 +638,7 @@ describe('Item #8: Per-TV Telemetry (Screen + Build SHA), Reload Timestamp & Liv
     expect(sanitized.rendered_screen).toBe('/commander/displays/dealers');
     expect(typeof resolveBuildShaFromEnv()).toBe('string');
 
-    const idxSrc = read('pages/commander/displays/index.js');
+    const idxSrc = `${read('pages/commander/displays/index.js')}\n${read('src/components/commander/displays/TvDeviceCard.jsx')}`;
     expect(idxSrc).toContain('data-testid="tv-screen-sha-badge"');
     expect(idxSrc).toContain('data-testid="live-alert-banner-preview"');
     expect(idxSrc).toContain('data-testid="live-emergency-banner-preview"');
