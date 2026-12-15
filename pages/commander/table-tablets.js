@@ -4194,8 +4194,9 @@ const headers = { 'Content-Type': 'application/json' };
                             </span>
                         )}
                         {offlineQueueCount > 0 && (
-                            <button
-                                type="button"
+                            <SatinButton
+                                variant="primary"
+                                size="sm"
                                 data-testid="locked-offline-queue-pill"
                                 onClick={async () => {
                                     const items = await listPendingActions().catch(() => []);
@@ -4203,18 +4204,14 @@ const headers = { 'Content-Type': 'application/json' };
                                     setOfflineQueueDrawerOpen((v) => !v);
                                 }}
                                 style={{
-                                    padding: '6px 10px',
+                                    minHeight: 34,
                                     borderRadius: 999,
                                     fontSize: 11,
                                     fontWeight: 800,
-                                    background: 'rgba(16, 84, 174, 0.9)',
-                                    border: '1px solid #445E77',
-                                    color: '#F2F7FF',
-                                    cursor: 'pointer',
                                 }}
                             >
                                 {offlineQueueCount} Queued Offline
-                            </button>
+                            </SatinButton>
                         )}
                     </div>
                 )}

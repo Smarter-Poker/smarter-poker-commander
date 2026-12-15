@@ -612,7 +612,7 @@ async function handlePatch(req, res) {
     const nextQr = `STAFF-${venueId}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
     const { data: updated, error: updErr } = await getSupabase()
       .from('commander_staff')
-      .update({ qr_code: nextQr, updated_at: new Date().toISOString() })
+      .update({ qr_code: nextQr })
       .eq('id', existing.id)
       .eq('venue_id', venueId)
       .select('id, display_name, qr_code')
