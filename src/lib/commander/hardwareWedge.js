@@ -47,7 +47,7 @@ const STRUCTURED_SCAN_KINDS = new Set([
 ]);
 
 const MODIFIER_BRIDGE_KEYS = new Set(['Shift', 'CapsLock', 'Dead']);
-const STAFF_BADGE_PREFIX_RE = /^(?:STAFF|DLR|EMP)-[A-Za-z0-9-]{2,}$/i;
+const STAFF_BADGE_PREFIX_RE = /^(?:(?:STAFF|DLR|EMP)-[A-Za-z0-9-]{2,}|GUEST-DEALER\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i;
 
 /**
  * True when a parsed hardware scan represents a member card / QR / RFID code.

@@ -18,6 +18,7 @@ import {
   isDealerEligibleRole,
   matchActiveDealerRow,
 } from '../../../src/lib/commander/staffQrResolver';
+import { isGuestDealerPassToken, verifyGuestDealerPass } from '../../../src/lib/commander/guestDealerPass';
 import {
   resolveTableTabletCaller,
   denyWrongDeviceTable,
@@ -87,24 +88,48 @@ export default async function handler(req, res) {
               table_number = caller.tableNumber;
           }
 
-          // Resolve scanned QR / club number to an active staff member at this venue
-          // (supports STAFF- badges AND employee player cards linked by member_id, user_id, email, or phone)
-          const resolvedStaff = await resolveStaffByQrScan(getSupabase(), {
-              venueId: venue_id,
-              rawInput: qr_code,
-          });
-          if (!resolvedStaff.ok) {
-              if (resolvedStaff.status === 400 || resolvedStaff.status === 403 || resolvedStaff.status === 503 || (resolvedStaff.status === 409 && (resolvedStaff.code === 'CARD_REPLACED' || resolvedStaff.code === 'AMBIGUOUS_CARD'))) {
-                  return res.status(resolvedStaff.status).json({
+          // Support signed, time-boxed Guest / Tournament Series Dealer Passes
+          let staff = null;
+          let matchedMember = null;
+          let guestPass = null;
+          if (isGuestDealerPassToken(qr_code)) {
+              const verifiedGuest = verifyGuestDealerPass(qr_code, venue_id);
+              if (!verifiedGuest.ok) {
+                  return res.status(verifiedGuest.status).json({
                       success: false,
-                      ...(resolvedStaff.code ? { code: resolvedStaff.code } : {}),
-                      error: resolvedStaff.error,
+                      code: verifiedGuest.code,
+                      error: verifiedGuest.error,
                   });
               }
-              return res.status(404).json({ success: false, error: 'Staff Member Not Found For This QR Code' });
+              guestPass = verifiedGuest.pass;
+              staff = {
+                  id: null,
+                  display_name: guestPass.dealerName,
+                  role: 'dealer',
+                  venue_id,
+                  is_active: true,
+                  _is_guest_pass: true,
+              };
+          } else {
+              // Resolve scanned QR / club number to an active staff member at this venue
+              // (supports STAFF- badges AND employee player cards linked by member_id, user_id, email, or phone)
+              const resolvedStaff = await resolveStaffByQrScan(getSupabase(), {
+                  venueId: venue_id,
+                  rawInput: qr_code,
+              });
+              if (!resolvedStaff.ok) {
+                  if (resolvedStaff.status === 400 || resolvedStaff.status === 403 || resolvedStaff.status === 503 || (resolvedStaff.status === 409 && (resolvedStaff.code === 'CARD_REPLACED' || resolvedStaff.code === 'AMBIGUOUS_CARD'))) {
+                      return res.status(resolvedStaff.status).json({
+                          success: false,
+                          ...(resolvedStaff.code ? { code: resolvedStaff.code } : {}),
+                          error: resolvedStaff.error,
+                      });
+                  }
+                  return res.status(404).json({ success: false, error: 'Staff Member Not Found For This QR Code' });
+              }
+              staff = resolvedStaff.staff;
+              matchedMember = resolvedStaff.member;
           }
-          const staff = resolvedStaff.staff;
-          const matchedMember = resolvedStaff.member;
 
           if (!staff) {
               return res.status(404).json({ success: false, error: 'Staff Member Not Found For This QR Code' });

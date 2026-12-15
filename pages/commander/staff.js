@@ -45,6 +45,7 @@ import { playScanTone } from '../../src/lib/commander/scanFeedback';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
+import { qrSymbol } from '../../src/lib/commander/qrSymbol';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import PinLockoutBanner from '../../src/components/commander/staff/PinLockoutBanner';
 import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
@@ -863,28 +864,48 @@ export default function CommanderStaffPage() {
                   {guestPassBusy ? 'Issuing...' : 'Issue Pass'}
                 </SatinButton>
               </div>
-              {guestPassResult?.token && (
-                <div
-                  data-testid="guest-series-dealer-pass-result"
-                  className="px-3 py-2 rounded-lg bg-[#1054AE]/20 border border-[#1054AE]/60 text-xs text-[#F2F7FF] flex flex-wrap items-center justify-between gap-2"
-                >
-                  <span className="font-mono break-all">
-                    {guestPassResult.dealer_name} ({guestPassResult.series_name}) · {guestPassResult.token}
-                  </span>
-                  <SatinButton
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-                        navigator.clipboard.writeText(guestPassResult.token).catch(() => {});
-                      }
-                      setToast({ type: 'success', text: 'Guest Dealer Pass Token Copied' });
-                    }}
+              {guestPassResult?.token && (() => {
+                let passQr = null;
+                try { passQr = qrSymbol(guestPassResult.token); } catch { passQr = null; }
+                return (
+                  <div
+                    data-testid="guest-series-dealer-pass-result"
+                    className="px-3 py-3 rounded-lg bg-[#1054AE]/20 border border-[#1054AE]/60 text-xs text-[#F2F7FF] flex flex-wrap items-center justify-between gap-3"
                   >
-                    Copy Token
-                  </SatinButton>
-                </div>
-              )}
+                    <div className="flex items-center gap-3 flex-1 min-w-[220px]">
+                      {passQr && (
+                        <svg
+                          data-testid="guest-dealer-pass-qr-svg"
+                          aria-label="Guest Series Dealer Pass QR Code"
+                          width={96}
+                          height={96}
+                          viewBox={`-4 -4 ${passQr.width} ${passQr.width}`}
+                          shapeRendering="crispEdges"
+                          className="rounded-lg shrink-0"
+                        >
+                          <rect x="-4" y="-4" width={passQr.width} height={passQr.width} fill="#FFFFFF" />
+                          <path d={passQr.path} fill="#040D18" />
+                        </svg>
+                      )}
+                      <span className="font-mono break-all">
+                        {guestPassResult.dealer_name} ({guestPassResult.series_name}) · {guestPassResult.token}
+                      </span>
+                    </div>
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                          navigator.clipboard.writeText(guestPassResult.token).catch(() => {});
+                        }
+                        setToast({ type: 'success', text: 'Guest Dealer Pass Token Copied' });
+                      }}
+                    >
+                      Copy Token
+                    </SatinButton>
+                  </div>
+                );
+              })()}
             </div>
           )}
 
