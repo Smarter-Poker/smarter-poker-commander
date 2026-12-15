@@ -288,7 +288,7 @@ const FloorTableNode = memo(function FloorTableNode({
         cursor: editMode ? (isDragging ? 'grabbing' : 'grab') : 'pointer',
         zIndex: isDragging ? 100 : hasCall ? 20 : (heatmapStyle.active && heatmapStyle.opacity === 1) ? 16 : isSelected ? 15 : isActive ? 2 : 1,
         opacity: heatmapStyle.opacity,
-        transition: isDragging ? 'none' : 'box-shadow 0.2s, transform 0.25s, opacity 0.2s',
+        contain: 'layout style',
         userSelect: 'none',
         WebkitUserSelect: 'none',
       }}
@@ -324,15 +324,6 @@ const FloorTableNode = memo(function FloorTableNode({
           overflow: 'hidden',
         }}
       >
-        {/* Inner rail accent */}
-        {isActive && (
-          <div style={{
-            position: 'absolute', inset: 4, borderRadius: '50%',
-            border: '1px solid rgba(16, 84, 174, 0.3)',
-            pointerEvents: 'none',
-          }} />
-        )}
-
         {/* Table number */}
         <div style={{ fontSize: Math.max(11, 16 * zoom), fontWeight: 800, color: '#F2F7FF', lineHeight: 1.05, textShadow: '0 1px 3px rgba(0,0,0,0.5)' }}>
           T{tNum}
@@ -1122,14 +1113,18 @@ export default function FloorMap() {
 
   useEffect(() => {
     if (!selectedTableId) return;
-    const node = document.getElementById(`floor-table-${selectedTableId}`);
-    const canvas = canvasRef.current;
-    if (canvas && node) {
-      canvas.scrollTo({
-        left: node.offsetLeft - (canvas.clientWidth - node.offsetWidth) / 2,
-        top: node.offsetTop - (canvas.clientHeight - node.offsetHeight) / 2,
-      });
-    }
+    let rafId = requestAnimationFrame(() => {
+      const node = document.getElementById(`floor-table-${selectedTableId}`);
+      const canvas = canvasRef.current;
+      if (canvas && node) {
+        const targetLeft = node.offsetLeft - (canvas.clientWidth - node.offsetWidth) / 2;
+        const targetTop = node.offsetTop - (canvas.clientHeight - node.offsetHeight) / 2;
+        if (Math.abs(canvas.scrollLeft - targetLeft) > 2 || Math.abs(canvas.scrollTop - targetTop) > 2) {
+          canvas.scrollTo({ left: targetLeft, top: targetTop });
+        }
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
   }, [selectedTableId, zoom]);
 
   const getElapsed = (startedAt) => {
@@ -1633,20 +1628,22 @@ function SeatMark({ dot, zoom = 1, legend = false }) {
         zIndex: 6,
         pointerEvents: 'none',
         boxSizing: 'border-box',
+        fontSize: showMark ? Math.round(size * 0.6) : undefined,
+        fontWeight: 800,
+        lineHeight: 1,
+        color: filled ? '#040D18' : dot.color,
         ...shapeStyle,
       }}
     >
-      {showMark && (
-        <span aria-hidden="true" style={{
-          fontSize: Math.round(size * 0.6),
-          fontWeight: 800,
-          lineHeight: 1,
-          color: filled ? '#040D18' : dot.color,
-          transform: turn ? 'rotate(-45deg)' : undefined,
-        }}>
-          {dot.mark}
-        </span>
-      )}
+      {showMark ? (
+        turn ? (
+          <span aria-hidden="true" style={{ transform: 'rotate(-45deg)' }}>
+            {dot.mark}
+          </span>
+        ) : (
+          dot.mark
+        )
+      ) : null}
     </span>
   );
 }
