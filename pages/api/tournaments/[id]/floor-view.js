@@ -31,6 +31,9 @@ import {
   resolveTableTabletCaller,
   extractEntryVerificationFields,
 } from '../../../../src/lib/commander/tableTabletAuth';
+import {
+  evaluateTdaPenaltyAndRuling,
+} from '../../../../src/lib/commander/tournamentOperationsWave8';
 
 let _supabase = null;
 function getSupabase() {
@@ -964,6 +967,21 @@ export default async function handler(req, res) {
         if (presetRes.row !== undefined) data.preset = presetRes.row;
         if (presetRes.rule) data.preset_rule = { source: presetRes.rule.source, next_change_ms: presetRes.rule.next_change_ms };
       }
+
+      // Wave 8 telemetry: live TDA penalty orbit countdown for both staff and paired table tablets
+      const wave8State = (tournamentSettings.wave8_state && typeof tournamentSettings.wave8_state === 'object' && !Array.isArray(tournamentSettings.wave8_state))
+        ? tournamentSettings.wave8_state
+        : {};
+      const rawTdaPenalties = Array.isArray(wave8State.tda_penalties) ? wave8State.tda_penalties : [];
+      const scopedTdaPenalties = isDeviceCaller
+        ? rawTdaPenalties.filter((p) => p && Number(p.table_number) === Number(caller.tableNumber))
+        : rawTdaPenalties;
+      const tdaTablePlayers = isDeviceCaller
+        ? (Number(tableConfigs[caller.tableNumber]) || Number(tournamentSettings.table_max) || 9)
+        : (Number(tournamentSettings.table_max) || 9);
+      data.wave8_telemetry = {
+        tda_rulings: evaluateTdaPenaltyAndRuling(scopedTdaPenalties, { table_players: tdaTablePlayers }),
+      };
 
       const responseBody = { success: true, data };
       return res.status(200).json(responseBody);
