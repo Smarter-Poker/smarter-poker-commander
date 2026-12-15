@@ -17493,6 +17493,10 @@
   "Dealer Badge Code": "Código De Credencial De Crupier",
   "Ready For Table Tablets": "Listo Para Tabletas De Mesa",
   "Dealer Inactive In Roster": "Crupier Inactivo En La Lista",
-  "Not Matched In Active Dealer Roster — Run Sync Staff Roster First": "No Coincide Con La Lista Activa — Sincroniza El Personal Primero",
-  "Certified: {{1}}": "Certificado: {{1}}"
+  "Certified: {{1}}": "Certificado: {{1}}",
+  "Not Matched In Active Dealer Roster - Run Sync Staff Roster First": "No Coincide Con La Lista Activa - Sincroniza El Personal Primero",
+  "STAFF-VENUE-CODE": "STAFF-SALA-CODIGO",
+  "Avg Decode {{1}}ms · Errors {{2}}": "Decodificación Prom. {{1}}ms · Errores {{2}}",
+  "({{1}}ms)": "({{1}}ms)",
+  "Slow Camera · {{1}}ms": "Cámara Lenta · {{1}}ms"
 }

@@ -539,6 +539,7 @@ export default function TabletSeatScanModal({
             qr_code: normalized,
             table_number: parseInt(tableNumber, 10),
             ...(venueId ? { venue_id: venueId } : {}),
+            guard_recent_swap: true,
             ...(confirmReplace ? { confirm_replace: true } : {}),
             ...(scanSource ? { scan_source: scanSource } : {}),
           }),
@@ -1548,9 +1549,9 @@ export default function TabletSeatScanModal({
           role="alert"
           aria-live="polite"
           data-testid="tablet-quick-replace-prompt"
-          className="mb-4 p-4 rounded-xl bg-[#F59E0B]/15 border-2 border-[#F59E0B] text-center space-y-3"
+          className="mb-4 p-4 rounded-xl bg-[#1054AE]/20 border-2 border-[#1054AE] text-center space-y-3"
         >
-          <AlertTriangle className="w-9 h-9 text-[#F59E0B] mx-auto" aria-hidden="true" />
+          <AlertTriangle className="w-9 h-9 text-[#F2F7FF] mx-auto" aria-hidden="true" />
           <div>
             <p className="text-base font-extrabold text-[#F2F7FF]">
               Replace {quickReplacePrompt.currentDealerName}?

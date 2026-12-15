@@ -672,12 +672,12 @@ export default function FloorReadinessDiagnosticModal({
                             borderRadius: 999,
                             fontSize: 11,
                             fontWeight: 700,
-                            background: 'rgba(245, 158, 11, 0.2)',
-                            border: '1px solid rgba(251, 191, 36, 0.65)',
-                            color: '#FDE68A',
+                            background: 'rgba(16, 84, 174, 0.2)',
+                            border: '1px solid rgba(16, 84, 174, 0.65)',
+                            color: '#F2F7FF',
                           }}
                         >
-                          Slow Camera{t.camera_metrics?.avg_decode_ms ? ` (${t.camera_metrics.avg_decode_ms}ms)` : ''}
+                          {t.camera_metrics?.avg_decode_ms ? `Slow Camera · ${t.camera_metrics.avg_decode_ms}ms` : 'Slow Camera'}
                         </span>
                       )}
 

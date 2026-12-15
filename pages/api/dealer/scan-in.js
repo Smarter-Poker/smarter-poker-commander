@@ -68,7 +68,7 @@ export default async function handler(req, res) {
       if (!caller.ok) return;
 
       const body = req.body && typeof req.body === 'object' ? req.body : {};
-      const { qr_code, table_number, venue_id, confirm_replace, scan_source: rawScanSource } = body;
+      const { qr_code, table_number, venue_id, confirm_replace, guard_recent_swap, scan_source: rawScanSource } = body;
       const VALID_SCAN_SOURCES = new Set(['camera_native', 'camera_zxing', 'hardware_wedge', 'nfc', 'manual_code', 'offline_replay']);
       const scanSource = VALID_SCAN_SOURCES.has(String(rawScanSource || '').trim().toLowerCase())
           ? String(rawScanSource).trim().toLowerCase()
@@ -280,6 +280,7 @@ export default async function handler(req, res) {
               }
               const RECENT_SWAP_GUARD_MS = 15_000;
               if (
+                  guard_recent_swap === true &&
                   !sameDealer &&
                   confirm_replace !== true &&
                   Number.isFinite(activeStartedMs) &&

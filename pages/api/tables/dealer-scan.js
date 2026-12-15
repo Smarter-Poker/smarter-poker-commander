@@ -65,7 +65,7 @@ export default async function handler(req, res) {
       if (!caller.ok) return;
 
       try {
-          const { venue_id: bodyVenueId, qr_code, game_id, confirm_replace, scan_source: rawScanSource } = req.body || {};
+          const { venue_id: bodyVenueId, qr_code, game_id, confirm_replace, guard_recent_swap, scan_source: rawScanSource } = req.body || {};
           const VALID_SCAN_SOURCES = new Set(['camera_native', 'camera_zxing', 'hardware_wedge', 'nfc', 'manual_code', 'offline_replay']);
           const scanSource = VALID_SCAN_SOURCES.has(String(rawScanSource || '').trim().toLowerCase())
               ? String(rawScanSource).trim().toLowerCase()
@@ -350,6 +350,7 @@ export default async function handler(req, res) {
                       });
                   }
                   if (
+                      guard_recent_swap === true &&
                       !sameDealerActive &&
                       confirm_replace !== true &&
                       Number.isFinite(activeStartMs) &&
