@@ -72,6 +72,10 @@ const Wave5TdOperationsPanels = dynamic(
   () => import('../../../../src/components/commander/td/Wave5TdOperationsPanels'),
   { ssr: false }
 );
+const Wave6TdOperationsPanels = dynamic(
+  () => import('../../../../src/components/commander/td/Wave6TdOperationsPanels'),
+  { ssr: false }
+);
 
 const TdWave2OperationsDrawer = dynamic(
   () => import('../../../../src/components/commander/td/TdWave2OperationsDrawer'),
@@ -598,6 +602,8 @@ export default function TDClock() {
           customPaClips: asArray(cData.customPaClips),
           wave4_telemetry: cData.wave4_telemetry || null,
           wave5_telemetry: cData.wave5_telemetry || null,
+          wave6_telemetry: cData.wave6_telemetry || null,
+          wave7_telemetry: cData.wave7_telemetry || null,
           lastClockUndo: cData.lastClockUndo || cData.clock?.lastClockUndo || cData.last_clock_undo || null,
           clockAuditLog: asArray(cData.clockAuditLog || cData.clock_audit_log),
           colorUpDetails: cData.colorUpDetails || cData.color_up_details || cData.clock?.colorUpDetails || null,
@@ -2157,6 +2163,19 @@ export default function TDClock() {
               onToggleHandForHand={() => toggleH4H()}
               onOpenAnnouncement={() => setShowMessage(true)}
               onToast={setToast}
+            />
+
+            {/* Wave 6: Live Seat Meter, Integrity Detector, Sub-250ms Realtime Channel & IndexedDB Auto-Sync */}
+            <Wave6TdOperationsPanels
+              mode="clock"
+              tournamentId={tournamentId}
+              tournament={tournament}
+              floor={floor}
+              wave6Telemetry={clockMeta?.wave6_telemetry || null}
+              wave7Telemetry={clockMeta?.wave7_telemetry || null}
+              isOnline={isOnline}
+              onToast={setToast}
+              onRefresh={() => fetchFloor()}
             />
 
             {/* Final Table Blind Rollback / Heads-Up Level Halving 1-Tap Banner */}

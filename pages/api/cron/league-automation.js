@@ -72,7 +72,11 @@ export default async function handler(req, res) {
       if (!auto.auto_reminders_hours && !auto.auto_social_recap) continue;
       results.checked += 1;
 
-      if (auto.auto_reminders_hours > 0 && league.venue_id) {
+      const primaryVenueId = Number(league.venue_id)
+        || (Array.isArray(league.venues) ? league.venues.map(Number).find(Number.isFinite) : null)
+        || null;
+
+      if (auto.auto_reminders_hours > 0 && primaryVenueId) {
         if (isInsideQuietHours(now, '22:00', '08:00')) {
           results.skipped_quiet_hours += 1;
         } else {
@@ -80,7 +84,7 @@ export default async function handler(req, res) {
           const { data: upcoming, error: upErr } = await sb
             .from('commander_tournaments')
             .select('id, name, scheduled_start, status, settings, venue_id')
-            .eq('venue_id', league.venue_id)
+            .eq('venue_id', primaryVenueId)
             .in('status', ['scheduled', 'registration'])
             .gte('scheduled_start', now.toISOString())
             .lte('scheduled_start', horizonIso)
@@ -100,12 +104,12 @@ export default async function handler(req, res) {
         }
       }
 
-      if (auto.auto_social_recap && league.venue_id) {
+      if (auto.auto_social_recap && primaryVenueId) {
         const board = await loadLeagueBoard(sb, league, { sync: false, limit: 25, includeIntegrity: false });
         if (board && (board.summary?.total_events || 0) > 0) {
           const pub = await publishVenueSocialEvent({
             supabase: sb,
-            venueId: Number(league.venue_id),
+            venueId: primaryVenueId,
             eventType: 'league_recap',
             payload: {
               league_id: league.id,

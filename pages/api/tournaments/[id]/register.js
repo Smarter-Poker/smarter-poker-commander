@@ -46,6 +46,10 @@ import {
   evaluateTagTeamRosterState,
   findPlayerSeatAssignment,
 } from '../../../../src/lib/commander/tournamentOperationsWave5';
+import {
+  computeLiveSeatAvailabilityMeter,
+  detectTournamentIntegrityAnomalies,
+} from '../../../../src/lib/commander/tournamentOperationsWave6';
 import { applyTournamentSettingsPatch } from '../../../../src/lib/commander/tournamentSettingsPatch';
 
 
@@ -150,7 +154,7 @@ async function handleFindMySeat(req, res, tournamentId, staff) {
   }
   const { data: tournament, error: tErr } = await getSupabase()
     .from('commander_tournaments')
-    .select('id, venue_id, name, settings')
+    .select('id, venue_id, name, max_entries, tables_remaining, players_remaining, settings')
     .eq('id', tournamentId)
     .maybeSingle();
   if (tErr) {
@@ -165,7 +169,7 @@ async function handleFindMySeat(req, res, tournamentId, staff) {
     .from('commander_tournament_entries')
     .select('id, player_id, player_name, table_number, seat_number, current_chips, status')
     .eq('tournament_id', tournamentId)
-    .in('status', LIVE_SEAT_STATUSES)
+    .in('status', [...LIVE_SEAT_STATUSES, 'alternate'])
     .limit(1000);
   if (sErr) {
     return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Load Seat Assignments' } });
@@ -176,7 +180,9 @@ async function handleFindMySeat(req, res, tournamentId, staff) {
   const zoneNameById = new Map(zones.map((z) => [String(z.id), z.name || String(z.id)]));
   const tableZones = (tSettings.table_zones && typeof tSettings.table_zones === 'object') ? tSettings.table_zones : {};
 
-  const seats = (seatedRows || [])
+  const liveSeatedRows = (seatedRows || []).filter((e) => LIVE_SEAT_STATUSES.includes(e.status));
+  const alternatesWaiting = (seatedRows || []).filter((e) => e.status === 'alternate').length;
+  const seats = liveSeatedRows
     .filter((e) => Number(e.table_number) > 0)
     .map((e) => {
       const zId = tableZones[String(e.table_number)] || 'main';
@@ -191,6 +197,17 @@ async function handleFindMySeat(req, res, tournamentId, staff) {
       };
     });
 
+  const tableMax = Math.max(2, Number(tSettings.table_max) || 9);
+  const totalSeatsConfigured = Number(tSettings.wave6_total_seats_configured)
+    || Number(tournament.max_entries)
+    || (Math.max(1, Number(tournament.tables_remaining) || Math.ceil(Math.max(1, seats.length) / tableMax)) * tableMax);
+  const wave6SeatAvailability = computeLiveSeatAvailabilityMeter({
+    totalSeatsConfigured,
+    seatedPlayers: seats.length,
+    alternatesWaiting,
+    avgBustsPerHour: Number(tSettings.wave6_avg_busts_per_hour) || 12,
+  });
+
   const query = String(req.query.find_my_seat ?? req.query.q ?? req.query.query ?? '').trim();
   const matches = findPlayerSeatAssignment(seats, query);
   return res.status(200).json({
@@ -200,6 +217,7 @@ async function handleFindMySeat(req, res, tournamentId, staff) {
       query,
       matches,
       count: matches.length,
+      wave6_seat_availability: wave6SeatAvailability,
     },
   });
 }
@@ -1614,6 +1632,40 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       }
     );
 
+    // Wave 6: Integrity check for active duplicate seat on the same player (non-blocking warning)
+    let integrityWarning = null;
+    if (entry && (player_id || pName)) {
+      try {
+        let dupQuery = getSupabase()
+          .from('commander_tournament_entries')
+          .select('id, player_id, player_name, status, table_number, seat_number')
+          .eq('tournament_id', tournamentId)
+          .in('status', ['active', 'seated'])
+          .limit(50);
+        if (player_id) {
+          dupQuery = dupQuery.eq('player_id', player_id);
+        } else {
+          dupQuery = dupQuery.eq('player_name', pName);
+        }
+        const { data: activePlayerSeats, error: dupErr } = await dupQuery;
+        if (!dupErr && Array.isArray(activePlayerSeats) && activePlayerSeats.length > 0) {
+          const candidateEntries = activePlayerSeats.some((r) => r && r.id === entry.id)
+            ? activePlayerSeats
+            : [...activePlayerSeats, entry];
+          const anomalyCheck = detectTournamentIntegrityAnomalies({ entries: candidateEntries });
+          const dupAlert = (anomalyCheck.alerts || []).find((a) => a.code === 'DOUBLE_SEATED_ACTIVE_PLAYER');
+          if (dupAlert) {
+            integrityWarning = {
+              ...dupAlert,
+              anomaly_count: anomalyCheck.anomaly_count,
+            };
+          }
+        }
+      } catch (intErr) {
+        console.warn('[register.js] Wave 6 integrity check skipped:', intErr?.message || intErr);
+      }
+    }
+
     const registeredWord = priorEntry ? 'Re-Entered' : 'Registered';
 
     broadcastTableSync({
@@ -1636,6 +1688,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         reentry_of: priorEntry ? priorEntry.id : undefined,
         original_finish_position: priorEntry ? (priorEntry.finish_position ?? null) : undefined,
         ...(crossEventWarning ? { cross_event_warning: crossEventWarning } : {}),
+        ...(integrityWarning ? { integrity_warning: integrityWarning } : {}),
         ...(freerollQualification ? { freeroll_qualification: freerollQualification } : {}),
         ...(splitTenderSettlement ? { split_tender_settlement: splitTenderSettlement } : {}),
         ...(crossVenueSettlement ? { cross_venue_settlement: crossVenueSettlement } : {}),
