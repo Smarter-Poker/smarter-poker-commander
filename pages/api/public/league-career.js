@@ -42,24 +42,18 @@ export default async function handler(req, res) {
     const limit = Math.min(200, Math.max(5, Number(req.query.limit) || 50));
     const sb = getSupabase();
 
-    // Support both venue_id column and legacy venues[] array (e.g. venue_id = null, venues = [1996])
-    const [{ data: byVenue, error: vErr }, { data: byArray, error: aErr }] = await Promise.all([
-      sb.from('commander_leagues')
-        .select('id, name, season, status, venue_id, venues, scoring_system')
-        .eq('venue_id', venueId)
-        .neq('status', 'cancelled')
-        .limit(200),
-      sb.from('commander_leagues')
-        .select('id, name, season, status, venue_id, venues, scoring_system')
-        .contains('venues', [venueId])
-        .neq('status', 'cancelled')
-        .limit(200),
-    ]);
-    if (vErr) throw vErr;
-    if (aErr) throw aErr;
+    // Support both venue_id column and legacy jsonb venues[] array (e.g. venue_id = null, venues = [1996])
+    const venueFilter = `venue_id.eq.${Number(venueId)},venues.cs.[${Number(venueId)}]`;
+    const { data: leagues, error: lErr } = await sb
+      .from('commander_leagues')
+      .select('id, name, season, status, venue_id, venues, scoring_system')
+      .or(venueFilter)
+      .neq('status', 'cancelled')
+      .limit(200);
+    if (lErr) throw lErr;
 
     const leagueMap = new Map();
-    for (const l of [...(byVenue || []), ...(byArray || [])]) {
+    for (const l of leagues || []) {
       const cfg = parseLeagueConfig(l.scoring_system);
       if (cfg.practice || !cfg.public_standings) continue;
       leagueMap.set(l.id, l);
