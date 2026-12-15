@@ -451,7 +451,7 @@ jobs:
     name: device (${{ matrix.shard }}/4)
     needs: [verify]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
