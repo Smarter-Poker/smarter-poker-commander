@@ -7,9 +7,11 @@
 import { isStandalonePwaMode, hasBrowserFullscreen } from './tabletQuickPair';
 
 export const IPAD_PWA_HINT_DISMISSED_KEY = 'commander_ipad_pwa_hint_dismissed';
+export const TABLET_DIM_LEVEL_KEY = 'commander_tablet_dim_level';
 export const LOW_BATTERY_THRESHOLD_PCT = 20;
 export const OFFLINE_ALERT_MS = 2 * 60 * 1000;
 export const OFFLINE_TAKEOVER_MS = 5 * 60 * 1000;
+export const DEALER_DOWN_OVERDUE_MINUTES = 30;
 
 /**
  * Detect whether to show the dismissible "Install To Home Screen" banner on
@@ -170,9 +172,15 @@ export async function runTabletPreMountCheck(
  * Compute proactive low-battery (<20%, not charging) and offline (>2 min)
  * fleet alerts from `displayStatus` map for the top alert banner on /table-tablets.
  */
-export function computeFleetHealthAlerts(displayStatus, nowMs = Date.now()) {
+export function computeFleetHealthAlerts(
+  displayStatus,
+  nowMs = Date.now(),
+  { prevChargingByTable = null, liveAppVersion = null } = {}
+) {
   const lowBattery = [];
   const offline = [];
+  const unplugged = [];
+  const staleVersion = [];
   const entries = displayStatus && typeof displayStatus === 'object'
     ? Object.entries(displayStatus)
     : [];
@@ -206,16 +214,135 @@ export function computeFleetHealthAlerts(displayStatus, nowMs = Date.now()) {
     }
 
     const batteryPct = entry.telemetry?.battery_pct ?? entry.battery_pct ?? null;
-    const charging = entry.telemetry?.battery_charging ?? entry.battery_charging ?? false;
+    const charging = entry.telemetry?.battery_charging ?? entry.battery_charging ?? null;
     if (batteryPct !== null && Number.isFinite(Number(batteryPct)) && Number(batteryPct) < LOW_BATTERY_THRESHOLD_PCT && !charging) {
       lowBattery.push({
         tableNumber: tNum,
         batteryPct: Math.round(Number(batteryPct)),
       });
     }
+
+    if (prevChargingByTable && prevChargingByTable[tNum] === true && charging === false) {
+      unplugged.push({
+        tableNumber: tNum,
+        batteryPct: batteryPct !== null && Number.isFinite(Number(batteryPct)) ? Math.round(Number(batteryPct)) : null,
+      });
+    }
+
+    const reportedVer = String(entry.telemetry?.app_version || entry.app_version || '').trim();
+    const cleanLiveVer = String(liveAppVersion || '').trim();
+    if (cleanLiveVer && reportedVer && reportedVer !== cleanLiveVer) {
+      staleVersion.push({
+        tableNumber: tNum,
+        version: reportedVer,
+      });
+    }
   }
 
   lowBattery.sort((a, b) => a.batteryPct - b.batteryPct || a.tableNumber - b.tableNumber);
   offline.sort((a, b) => a.tableNumber - b.tableNumber);
-  return { lowBattery, offline };
+  unplugged.sort((a, b) => a.tableNumber - b.tableNumber);
+  staleVersion.sort((a, b) => a.tableNumber - b.tableNumber);
+  return { lowBattery, offline, unplugged, staleVersion };
+}
+
+/**
+ * Local glare dimmer level (100 | 75 | 50) persisted per tablet.
+ */
+export function readTabletDimLevel(win = typeof window !== 'undefined' ? window : null) {
+  try {
+    const raw = Number(win?.localStorage?.getItem(TABLET_DIM_LEVEL_KEY));
+    if (raw === 50 || raw === 75 || raw === 100) return raw;
+  } catch { /* ignore storage errors */ }
+  return 100;
+}
+
+export function writeTabletDimLevel(level, win = typeof window !== 'undefined' ? window : null) {
+  const safe = level === 50 || level === 75 ? level : 100;
+  try {
+    win?.localStorage?.setItem(TABLET_DIM_LEVEL_KEY, String(safe));
+  } catch { /* ignore storage errors */ }
+  return safe;
+}
+
+/**
+ * Format dealer's active down duration in minutes and flag overdue pushes (>30m).
+ */
+export function formatDealerDownMinutes(startedAt, nowMs = Date.now()) {
+  if (!startedAt) return null;
+  const startMs = new Date(startedAt).getTime();
+  if (!Number.isFinite(startMs)) return null;
+  const minutes = Math.max(0, Math.floor((nowMs - startMs) / 60000));
+  return {
+    minutes,
+    label: `${minutes}m`,
+    overdue: minutes >= DEALER_DOWN_OVERDUE_MINUTES,
+  };
+}
+
+/**
+ * Capability-checked rear camera flashlight/torch toggle for dim poker rooms.
+ */
+export async function toggleCameraTorch(stream, enabled) {
+  try {
+    const track = stream?.getVideoTracks?.()?.[0];
+    if (!track || typeof track.getCapabilities !== 'function' || typeof track.applyConstraints !== 'function') {
+      return { supported: false, enabled: false };
+    }
+    const caps = track.getCapabilities();
+    if (!caps || !caps.torch) {
+      return { supported: false, enabled: false };
+    }
+    await track.applyConstraints({ advanced: [{ torch: Boolean(enabled) }] });
+    return { supported: true, enabled: Boolean(enabled) };
+  } catch {
+    return { supported: false, enabled: false };
+  }
+}
+
+/**
+ * Generate an Apple iPadOS/iOS Web Clip (.mobileconfig) profile XML that installs
+ * Club Commander Table Tablets as a full-screen Home Screen app (zero Safari bar).
+ */
+export function generateIpadKioskMobileConfig({
+  venueName = 'Club Commander',
+  url = 'https://smarter.poker/commander/table-tablets',
+} = {}) {
+  const esc = (s) => String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+  const label = `${String(venueName || 'Club Commander').trim().slice(0, 32)} Tablets`;
+  const safeUrl = /^https:\/\//i.test(String(url || '')) ? String(url) : 'https://smarter.poker/commander/table-tablets';
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0">',
+    '<dict>',
+    '  <key>PayloadContent</key>',
+    '  <array>',
+    '    <dict>',
+    '      <key>FullScreen</key><true/>',
+    '      <key>IsRemovable</key><true/>',
+    `      <key>Label</key><string>${esc(label)}</string>`,
+    '      <key>PayloadDescription</key><string>Launches Club Commander Table Tablets In Full Screen Without Safari Chrome.</string>',
+    '      <key>PayloadDisplayName</key><string>Club Commander Table Tablets</string>',
+    '      <key>PayloadIdentifier</key><string>poker.smarter.commander.tablets.webclip</string>',
+    '      <key>PayloadType</key><string>com.apple.webClip.managed</string>',
+    '      <key>PayloadUUID</key><string>8E4B2F90-7C1D-4A5E-9A21-1054AE000001</string>',
+    '      <key>PayloadVersion</key><integer>1</integer>',
+    '      <key>Precomposed</key><true/>',
+    `      <key>URL</key><string>${esc(safeUrl)}</string>`,
+    '    </dict>',
+    '  </array>',
+    '  <key>PayloadDisplayName</key><string>Club Commander Kiosk Profile</string>',
+    '  <key>PayloadIdentifier</key><string>poker.smarter.commander.tablets.profile</string>',
+    '  <key>PayloadOrganization</key><string>Smarter.Poker</string>',
+    '  <key>PayloadType</key><string>Configuration</string>',
+    '  <key>PayloadUUID</key><string>8E4B2F90-7C1D-4A5E-9A21-1054AE000000</string>',
+    '  <key>PayloadVersion</key><integer>1</integer>',
+    '</dict>',
+    '</plist>',
+  ].join('\n');
 }

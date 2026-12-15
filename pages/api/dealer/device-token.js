@@ -79,6 +79,8 @@ function broadcastReassignedDeviceRevoke({
   fromTable = null,
   toTable,
   deviceId = null,
+  reason = 'device_revoked',
+  reloadIdle = false,
 } = {}) {
   try {
     if (venueId === undefined || venueId === null || venueId === '') return;
@@ -106,10 +108,11 @@ function broadcastReassignedDeviceRevoke({
       venue_id: parsedVenueId,
       tournament_id: null,
       table_number: Number.isFinite(parsedFromTable) ? parsedFromTable : null,
-      reason: 'device_revoked',
-      event_type: 'device_revoked',
+      reason: String(reason || 'device_revoked'),
+      event_type: String(reason || 'device_revoked'),
       ts: Date.now(),
       scope: safeDeviceId ? 'device' : 'table',
+      ...(reloadIdle ? { reload_idle: true } : {}),
     };
     if (safeDeviceId) payload.device_id = safeDeviceId;
     if (Number.isFinite(parsedToTable)) {
@@ -575,6 +578,30 @@ async function handleGet(req, res) {
   const venueId = staff.venue_id;
   const sb = getSupabase();
   const now = Date.now();
+
+  if (String(req.query?.action || '').trim().toLowerCase() === 'audit_log') {
+    if (denyUnlessRole(res, staff, ['owner', 'manager', 'admin'], 'Tablet Activity Log')) return;
+    const { data: logs, error: logErr } = await sb
+      .from('commander_audit_logs')
+      .select('id, action, actor_name, actor_role, details, created_at')
+      .eq('venue_id', venueId)
+      .in('action', [
+        'tablet_claimed',
+        'tablet_offline_takeover',
+        'tablet_active_replaced',
+        'tablet_fleet_resynced',
+        'device_credentials_revoked',
+        'device_credential_revoked',
+        'device_paired_via_qr',
+      ])
+      .order('created_at', { ascending: false })
+      .limit(20);
+    if (logErr) {
+      console.warn('[dealer/device-token] GET audit_log error:', logErr.message || logErr);
+      return res.status(200).json({ success: true, data: { events: [] } });
+    }
+    return res.status(200).json({ success: true, data: { events: Array.isArray(logs) ? logs : [] } });
+  }
 
   const [revocationState, displaysRes] = await Promise.all([
     readDeviceRevocationState(sb, venueId, now),
@@ -1657,13 +1684,13 @@ async function handleClaimTable(req, res) {
 
 const OFFLINE_TAKEOVER_STALE_MS = 5 * 60 * 1000;
 
-async function handleTakeoverOfflineTable(req, res) {
+async function handleTakeoverOfflineTable(req, res, { allowActiveReplace = false } = {}) {
   const manager = await guardManager(req, res);
   if (!manager) return;
 
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   if (body.venue_id !== undefined && body.venue_id !== null && String(body.venue_id).trim() !== '') {
-    if (denyCrossVenue(res, manager, { venue_id: body.venue_id }, 'Take Over Offline Tablet')) return;
+    if (denyCrossVenue(res, manager, { venue_id: body.venue_id }, allowActiveReplace ? 'Replace Active Tablet' : 'Take Over Offline Tablet')) return;
   }
 
   const tableNumber = parseTableNumber(body.table_number);
@@ -1704,7 +1731,7 @@ async function handleTakeoverOfflineTable(req, res) {
     return Number.isFinite(hbMs) && (nowMs - hbMs) < OFFLINE_TAKEOVER_STALE_MS;
   });
 
-  if (recentlyOnline && body.force !== true) {
+  if (recentlyOnline && body.force !== true && !allowActiveReplace) {
     return res.status(409).json({
       success: false,
       error: {
@@ -1721,7 +1748,7 @@ async function handleTakeoverOfflineTable(req, res) {
     console.warn('[dealer/device-token] takeover_offline revoke failed:', revoked.error?.message || revoked.error);
     return res.status(500).json({
       success: false,
-      error: { code: 'DB_ERROR', message: 'Could Not Release Offline Tablet - Try Again' },
+      error: { code: 'DB_ERROR', message: 'Could Not Release Existing Tablet - Try Again' },
     });
   }
   await syncRevokedRegistries(sb, manager.venue_id, { tableNumber, cutoff: revoked.revoked_before_ms }, updatedBy);
@@ -1733,7 +1760,12 @@ async function handleTakeoverOfflineTable(req, res) {
     event_type: 'device_revoked',
     scope: 'table',
   });
-  await audit('tablet_offline_takeover', manager, { table_number: tableNumber }, req);
+  await audit(
+    allowActiveReplace ? 'tablet_active_replaced' : 'tablet_offline_takeover',
+    manager,
+    { table_number: tableNumber, active_replace: allowActiveReplace },
+    req
+  );
 
   return await handleClaimTable(req, res);
 }
@@ -2095,16 +2127,17 @@ async function handlePatch(req, res) {
         error: { code: 'VALIDATION_ERROR', message: 'Valid Table Number Is Required' },
       });
     }
+    const reloadIdle = body.reload_idle === true;
     broadcastTableSync({
       venueId: staff.venue_id,
       tableNumber: optTable,
       reason: 'fleet_resync',
-      event_type: 'fleet_resync',
+      reloadIdle,
     });
-    await audit('tablet_fleet_resynced', staff, { table_number: optTable }, req);
+    await audit('tablet_fleet_resynced', staff, { table_number: optTable, reload_idle: reloadIdle }, req);
     return res.status(200).json({
       success: true,
-      data: { resynced: true, table_number: optTable, timestamp: new Date().toISOString() },
+      data: { resynced: true, table_number: optTable, reload_idle: reloadIdle, timestamp: new Date().toISOString() },
     });
   }
 
@@ -2465,6 +2498,7 @@ export default async function handler(req, res) {
     if (postAction === 'fleet_power_mode') return await handleFleetPowerMode(req, res);
     if (postAction === 'claim_table') return await handleClaimTable(req, res);
     if (postAction === 'takeover_offline') return await handleTakeoverOfflineTable(req, res);
+    if (postAction === 'replace_active') return await handleTakeoverOfflineTable(req, res, { allowActiveReplace: true });
 
     const staff = await guardStaff(req, res);
     if (!staff) return;

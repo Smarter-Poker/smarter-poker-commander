@@ -158,6 +158,9 @@ export default function CommanderStaffPage() {
   const [statusTab, setStatusTab] = useState('active'); // 'active' | 'inactive' | 'all'
   const [roleFilter, setRoleFilter] = useState('all');
   const [syncingDealers, setSyncingDealers] = useState(false);
+  const [testQrInput, setTestQrInput] = useState('');
+  const [testQrBusy, setTestQrBusy] = useState(false);
+  const [testQrResult, setTestQrResult] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const debouncedSearchQuery = useDebounce(searchTerm, 300);
 
@@ -705,6 +708,86 @@ export default function CommanderStaffPage() {
             staffSession={currentStaff}
             onCleared={(msg) => setToast({ type: 'success', text: msg })}
           />
+
+          {/* Desk Badge / Card Verifier */}
+          {canManageStaff && venueId && (
+            <div
+              data-testid="staff-desk-badge-verifier"
+              className="p-3 bg-[#0A1829] border border-[#2A4560] rounded-xl space-y-2"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold text-[#F2F7FF]">Test Any Badge Or Player Card:</span>
+                <input
+                  type="text"
+                  value={testQrInput}
+                  onChange={(e) => setTestQrInput(e.target.value)}
+                  onKeyDown={async (e) => {
+                    if (e.key !== 'Enter' || !testQrInput.trim() || testQrBusy) return;
+                    setTestQrBusy(true);
+                    setTestQrResult(null);
+                    try {
+                      const res = await commanderFetch('/api/commander/staff/verify-pin', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ venue_id: venueId, qr_code: testQrInput.trim(), purpose: 'desk_test' }),
+                      });
+                      const json = await res.json().catch(() => null);
+                      setTestQrResult(json?.data || { valid: false, error: extractApiError(json, 'Could Not Verify Card') });
+                    } catch {
+                      setTestQrResult({ valid: false, error: 'Network Error Testing Card' });
+                    } finally {
+                      setTestQrBusy(false);
+                    }
+                  }}
+                  placeholder="Scan Or Paste STAFF- / CMD- / Club Number..."
+                  aria-label="Test Any Badge Or Player Card"
+                  data-testid="staff-desk-badge-input"
+                  className="flex-1 min-w-[220px] px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-xs text-[#F2F7FF]"
+                />
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={testQrBusy || !testQrInput.trim()}
+                  data-testid="staff-desk-badge-test-btn"
+                  onClick={async () => {
+                    if (!testQrInput.trim() || testQrBusy) return;
+                    setTestQrBusy(true);
+                    setTestQrResult(null);
+                    try {
+                      const res = await commanderFetch('/api/commander/staff/verify-pin', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ venue_id: venueId, qr_code: testQrInput.trim(), purpose: 'desk_test' }),
+                      });
+                      const json = await res.json().catch(() => null);
+                      setTestQrResult(json?.data || { valid: false, error: extractApiError(json, 'Could Not Verify Card') });
+                    } catch {
+                      setTestQrResult({ valid: false, error: 'Network Error Testing Card' });
+                    } finally {
+                      setTestQrBusy(false);
+                    }
+                  }}
+                >
+                  {testQrBusy ? 'Checking...' : 'Test Card'}
+                </SatinButton>
+              </div>
+              {testQrResult && (
+                <div
+                  role="status"
+                  data-testid="staff-desk-badge-result"
+                  className={`px-3 py-2 rounded-lg text-xs font-semibold ${
+                    testQrResult.valid
+                      ? 'bg-[#1054AE]/20 border border-[#1054AE]/60 text-[#F2F7FF]'
+                      : 'bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#FCA5A5]'
+                  }`}
+                >
+                  {testQrResult.valid
+                    ? `Recognized As ${testQrResult.staff?.display_name || 'Staff'} (${testQrResult.staff?.role || 'staff'})${testQrResult.linked_member_number ? ` · Card: ${testQrResult.linked_member_number}` : ''} · Ready For Table Tablets`
+                    : (testQrResult.error || 'Card Not Recognized As Active Staff')}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Visible Error Banner */}
           {error && (

@@ -102,6 +102,25 @@ export default async function handler(req, res) {
               allowLegacyEmployeeMember: true,
           });
           if (!resolved.ok) {
+              // If a STAFF- badge wasn't found in this room, check whether it belongs to another venue
+              const rawTrim = String(qr_code || '').trim();
+              if (resolved.status === 404 && /^STAFF-/i.test(rawTrim)) {
+                  const { data: otherVenueStaff, error: otherVenueErr } = await getSupabase()
+                      .from('commander_staff')
+                      .select('venue_id, poker_venues ( name )')
+                      .ilike('qr_code', rawTrim)
+                      .neq('venue_id', resolvedVenueId)
+                      .limit(1)
+                      .maybeSingle();
+                  if (!otherVenueErr && otherVenueStaff) {
+                      const otherName = otherVenueStaff.poker_venues?.name || `Venue #${otherVenueStaff.venue_id}`;
+                      return res.status(403).json({
+                          success: false,
+                          code: 'CROSS_VENUE_BADGE',
+                          error: `This Badge Is Registered To ${otherName}, Not This Room.`,
+                      });
+                  }
+              }
               return res.status(resolved.status).json({
                   success: false,
                   ...(resolved.code ? { code: resolved.code } : {}),
@@ -339,6 +358,22 @@ export default async function handler(req, res) {
                   .eq('venue_id', venueId), 'dealer/scan-in:commander_members.update');
           }
 
+          // Non-fatal time-clock check: let the tablet prompt 1-tap Clock In if dealer forgot
+          let clockedIn = true;
+          if (staffBadge?.id) {
+              const { data: openShift, error: shiftErr } = await getSupabase()
+                  .from('commander_time_clock')
+                  .select('id')
+                  .eq('venue_id', venueId)
+                  .eq('staff_id', staffBadge.id)
+                  .is('clock_out', null)
+                  .limit(1)
+                  .maybeSingle();
+              if (!shiftErr) {
+                  clockedIn = Boolean(openShift?.id);
+              }
+          }
+
           broadcastTableSync({
               venueId,
               tableNumber: tableNum,
@@ -360,6 +395,8 @@ export default async function handler(req, res) {
                   table_number: tableNum,
                   started_at: rotation.started_at,
                   rotation_completed: true,
+                  clocked_in: clockedIn,
+                  ...(staffBadge?.id ? { staff_id: staffBadge.id } : {}),
                   previous_dealer_ended: previousDealerEnded,
                   ...(pushStringWarning ? { push_string_warning: pushStringWarning } : {}),
                   message: previousDealerEnded
