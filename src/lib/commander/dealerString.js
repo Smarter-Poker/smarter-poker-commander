@@ -74,3 +74,29 @@ export function computePushStringMismatch({
   if (expectedTable === targetNum) return null;
   return `Push String Expected ${String(dealerName || 'Dealer').trim()} At Table ${expectedTable}`;
 }
+
+/**
+ * Compute where the outgoing dealer goes next after being pushed off
+ * `outgoingTableNumber` on the ordered active string `[T_1, ..., T_n]`.
+ * Returns `{ label: 'Table X', tableNumber: X }` for the next table, or
+ * `{ label: 'Break', tableNumber: null }` when leaving the last table in string.
+ */
+export function computeOutgoingDealerNextAssignment({ outgoingTableNumber, inUseTables = [] } = {}) {
+  const outNum = Number(outgoingTableNumber);
+  if (!Number.isFinite(outNum) || outNum < 1) return null;
+  const orderedNums = Array.from(
+    new Set(
+      (Array.isArray(inUseTables) ? inUseTables : [])
+        .map((t) => Number(typeof t === 'object' ? t?.table_number : t))
+        .filter((n) => Number.isFinite(n) && n > 0)
+    )
+  ).sort((a, b) => a - b);
+  if (orderedNums.length === 0) return null;
+  const idx = orderedNums.indexOf(outNum);
+  if (idx === -1) return null;
+  if (idx + 1 < orderedNums.length) {
+    const nextTable = orderedNums[idx + 1];
+    return { label: `Table ${nextTable}`, tableNumber: nextTable };
+  }
+  return { label: 'Break', tableNumber: null };
+}

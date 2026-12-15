@@ -305,7 +305,7 @@
 .tt-premium .tt-header-game,.tt-premium .tt-header-venue {overflow:hidden;text-overflow:ellipsis}
 .tt-premium .tt-header-identity strong {white-space:nowrap}
 .tt-premium .tt-tournament-tools {
- bottom:auto;max-height:calc(100dvh - clamp(58px,var(--tt-header-h),110px) - 12px);
+ bottom:auto;max-height:calc(100% - clamp(58px,var(--tt-header-h),110px) - 12px);
  overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;
 }
 .tt-premium .tt-floor-tools {display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
@@ -331,7 +331,7 @@
  .tt-premium .tt-header {height:106px;grid-template-rows:58px 48px;position:relative;padding:0!important;background-image:none!important;background-color:#0D192E!important}
  .tt-premium .tt-header .tt-header-status {position:static;grid-column:1/-1;justify-content:flex-end;padding:0 6px;background:var(--tt-panel)}
  .tt-premium .tt-header .tt-occupancy {display:block;margin-right:auto}
- .tt-premium .tt-tournament-tools {max-height:calc(100dvh - 114px)}
+ .tt-premium .tt-tournament-tools {max-height:calc(100% - 114px)}
 }
 
 /* Keep five-digit, comma-separated chip values readable on the two

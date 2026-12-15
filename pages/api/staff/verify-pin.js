@@ -234,7 +234,8 @@ export default async function handler(req, res) {
       // 'override': a manager PIN (or supervisor badge QR from an active staff session)
       // used at a lower-role terminal to authorize one action/page. The session it
       // returns is signed to expire OVERRIDE_TTL_MS from now.
-      const isOverride = body.purpose === 'override';
+      const isOverride = body.purpose === 'override' || body.purpose === 'unlock_tablet';
+      const isDeskTest = body.purpose === 'desk_test';
       const hasBadgeQr = Boolean(qr_code && typeof qr_code === 'string' && qr_code.trim());
       if (!venue_id || (!pin_code && !hasBadgeQr)) {
         return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Venue ID And PIN Code Are Required' } });
@@ -255,6 +256,80 @@ export default async function handler(req, res) {
       }
 
       const caller = await classifyCaller(req, String(venue_id));
+      // Desk Badge / Card Verifier (read-only, manager/staff session required, never mints a session)
+      if (isDeskTest && hasBadgeQr) {
+        if (caller.kind !== 'staff') {
+          return res.status(403).json({
+            success: false,
+            error: { code: 'STAFF_SESSION_REQUIRED', message: 'Staff Session Required To Test Badges' },
+          });
+        }
+        const resolved = await resolveStaffByQrScan(getSupabase(), {
+          venueId: String(venue_id),
+          rawInput: qr_code,
+          allowLegacyEmployeeMember: true,
+        });
+        if (resolved.ok && resolved.staff) {
+          let linkedMemberNumber = resolved.member?.member_number || null;
+          if (!linkedMemberNumber && (resolved.staff.member_id || resolved.staff.linked_user_id || resolved.staff.user_id)) {
+            const { data: memRows, error: memErr } = await getSupabase()
+              .from('commander_members')
+              .select('id, user_id, member_number')
+              .eq('venue_id', String(venue_id))
+              .limit(250);
+            if (!memErr && Array.isArray(memRows)) {
+              const uid = resolved.staff.linked_user_id || resolved.staff.user_id || null;
+              const match = memRows.find((m) => (
+                (resolved.staff.member_id && String(m.id) === String(resolved.staff.member_id))
+                || (uid && m.user_id && String(m.user_id) === String(uid))
+              ));
+              linkedMemberNumber = match?.member_number || null;
+            }
+          }
+          return res.status(200).json({
+            success: true,
+            data: {
+              valid: true,
+              ready_for_tablets: resolved.staff.is_active !== false,
+              matched_via: resolved.matchedVia || 'staff_qr',
+              linked_member_number: linkedMemberNumber,
+              staff: {
+                id: resolved.staff.id,
+                display_name: resolved.staff.display_name,
+                role: resolved.staff.role,
+                is_active: resolved.staff.is_active !== false,
+              },
+            },
+          });
+        }
+        // Check if this STAFF- badge belongs to a different venue
+        const cleanBadge = parseScanPayload(qr_code);
+        let crossVenueName = null;
+        if (cleanBadge && /^STAFF-/i.test(cleanBadge)) {
+          const { data: otherRow, error: otherErr } = await getSupabase()
+            .from('commander_staff')
+            .select('venue_id, poker_venues ( name )')
+            .ilike('qr_code', escapeIlikeExact(cleanBadge))
+            .neq('venue_id', String(venue_id))
+            .limit(1)
+            .maybeSingle();
+          if (!otherErr && otherRow) {
+            crossVenueName = otherRow.poker_venues?.name || `Venue #${otherRow.venue_id}`;
+          }
+        }
+        return res.status(200).json({
+          success: true,
+          data: {
+            valid: false,
+            ready_for_tablets: false,
+            cross_venue_name: crossVenueName,
+            code: crossVenueName ? 'CROSS_VENUE_BADGE' : (resolved.code || 'NOT_RECOGNIZED'),
+            error: crossVenueName
+              ? `This Badge Is Registered To ${crossVenueName}, Not This Room`
+              : (resolved.error || 'Card Or Badge Not Recognized As Active Staff'),
+          },
+        });
+      }
       // Fail-closed: Supervisor Badge QR override is ONLY allowed from an already
       // authenticated staff terminal requesting a short-lived override session.
       if (hasBadgeQr && (!isOverride || caller.kind !== 'staff')) {
