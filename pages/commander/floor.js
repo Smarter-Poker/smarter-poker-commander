@@ -182,6 +182,7 @@ export default function FloorMap() {
   const [waitlistBridge, setWaitlistBridge] = useState(null); // { table, seatNumber, openSeatNumbers }
   const [floorQrArmed, setFloorQrArmed] = useState(false);
   const [pendingFloorScan, setPendingFloorScan] = useState(null);
+  const [conciergeOpen, setConciergeOpen] = useState(false);
 
   // Lazy-arm FloorQrSpotlightBar only on the first hardware scan so /commander/floor pays 0 chunk overhead on idle load
   useEffect(() => {
@@ -1417,10 +1418,22 @@ export default function FloorMap() {
           />
         )}
 
-        {/* Lazy-Loaded Live Seat-Plaque Concierge Queue (Chip Runner / Table Change / Floor Call) */}
+        {/* Lazy-Loaded Live Seat-Plaque Concierge Queue (mounted on demand to preserve 4x-CPU tablet latency) */}
         {venueId && !editMode && (
-          <div style={{ maxWidth: 1200, margin: '12px auto 0', padding: '0 16px' }}>
-            <TableConciergeQueuePanel venueId={venueId} />
+          <div style={{ maxWidth: 1200, margin: '8px auto 0', padding: '0 16px' }}>
+            <button
+              type="button"
+              onClick={() => setConciergeOpen((prev) => !prev)}
+              data-testid="floor-toggle-concierge-queue"
+              className="px-3 py-1.5 rounded-lg border border-[#2A4560] bg-[#0D1E31] text-xs font-semibold text-[#F2F7FF]"
+            >
+              {conciergeOpen ? 'Hide Seat-Plaque Requests' : 'Seat-Plaque Requests'}
+            </button>
+            {conciergeOpen && (
+              <div className="mt-2">
+                <TableConciergeQueuePanel venueId={venueId} />
+              </div>
+            )}
           </div>
         )}
 
