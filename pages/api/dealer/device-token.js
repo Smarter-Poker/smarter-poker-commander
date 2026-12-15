@@ -1655,6 +1655,89 @@ async function handleClaimTable(req, res) {
   });
 }
 
+const OFFLINE_TAKEOVER_STALE_MS = 5 * 60 * 1000;
+
+async function handleTakeoverOfflineTable(req, res) {
+  const manager = await guardManager(req, res);
+  if (!manager) return;
+
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  if (body.venue_id !== undefined && body.venue_id !== null && String(body.venue_id).trim() !== '') {
+    if (denyCrossVenue(res, manager, { venue_id: body.venue_id }, 'Take Over Offline Tablet')) return;
+  }
+
+  const tableNumber = parseTableNumber(body.table_number);
+  if (!Number.isInteger(tableNumber)) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Valid Table Number Is Required' },
+    });
+  }
+
+  const sb = getSupabase();
+  const nowMs = Date.now();
+  const { data: displayRows, error: dispErr } = await sb
+    .from('commander_table_displays')
+    .select('id, device_id, is_online, last_heartbeat, config')
+    .eq('venue_id', manager.venue_id)
+    .eq('device_type', 'tablet')
+    .limit(500);
+
+  if (dispErr) {
+    console.warn('[dealer/device-token] takeover_offline display check error:', dispErr.message || dispErr);
+    return res.status(503).json({
+      success: false,
+      error: { code: 'DEVICE_CHECK_UNAVAILABLE', message: 'Could Not Verify Tablet Status - Try Again' },
+    });
+  }
+
+  const matchingRows = (Array.isArray(displayRows) ? displayRows : []).filter((row) => {
+    const cfgTable = Number(row?.config?.table_number);
+    const parsed = parseHeartbeatDeviceId(row?.device_id);
+    const tNum = Number.isInteger(cfgTable) && cfgTable > 0 ? cfgTable : parsed?.table_number;
+    return Number(tNum) === tableNumber;
+  });
+
+  const recentlyOnline = matchingRows.find((row) => {
+    if (row?.is_online === false) return false;
+    const hbMs = row?.last_heartbeat ? new Date(row.last_heartbeat).getTime() : NaN;
+    return Number.isFinite(hbMs) && (nowMs - hbMs) < OFFLINE_TAKEOVER_STALE_MS;
+  });
+
+  if (recentlyOnline && body.force !== true) {
+    return res.status(409).json({
+      success: false,
+      error: {
+        code: 'TABLE_ONLINE_ACTIVE',
+        message: `Table ${tableNumber} Tablet Is Still Online - Unlock Or Unpair It First`,
+        table_number: tableNumber,
+      },
+    });
+  }
+
+  const updatedBy = manager.linked_user_id || manager.user_id || null;
+  const revoked = await revokeTableDeviceCredentials(sb, manager.venue_id, tableNumber, { updatedBy });
+  if (revoked.error) {
+    console.warn('[dealer/device-token] takeover_offline revoke failed:', revoked.error?.message || revoked.error);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'DB_ERROR', message: 'Could Not Release Offline Tablet - Try Again' },
+    });
+  }
+  await syncRevokedRegistries(sb, manager.venue_id, { tableNumber, cutoff: revoked.revoked_before_ms }, updatedBy);
+  await cleanupDisplayRows(sb, manager.venue_id, { tableNumber, cutoff: revoked.revoked_before_ms });
+  broadcastTableSync({
+    venueId: manager.venue_id,
+    tableNumber,
+    reason: 'device_revoked',
+    event_type: 'device_revoked',
+    scope: 'table',
+  });
+  await audit('tablet_offline_takeover', manager, { table_number: tableNumber }, req);
+
+  return await handleClaimTable(req, res);
+}
+
 async function handleFleetPowerMode(req, res) {
   const sb = getSupabase();
   const caller = await resolveTableTabletCaller(req, res, sb, { allowDevice: false });
@@ -2000,6 +2083,30 @@ async function handlePatch(req, res) {
 
   const updatedBy = staff.linked_user_id || staff.user_id || null;
   const sb = getSupabase();
+
+  if (action === 'resync_fleet') {
+    const rawTable = body.table_number;
+    const optTable = (rawTable !== undefined && rawTable !== null && String(rawTable).trim() !== '')
+      ? parseTableNumber(rawTable)
+      : null;
+    if (optTable !== null && !Number.isInteger(optTable)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Table Number Is Required' },
+      });
+    }
+    broadcastTableSync({
+      venueId: staff.venue_id,
+      tableNumber: optTable,
+      reason: 'fleet_resync',
+      event_type: 'fleet_resync',
+    });
+    await audit('tablet_fleet_resynced', staff, { table_number: optTable }, req);
+    return res.status(200).json({
+      success: true,
+      data: { resynced: true, table_number: optTable, timestamp: new Date().toISOString() },
+    });
+  }
 
   if (action === 'ping') {
     const tableNum = parseTableNumber(body.table_number);
@@ -2357,6 +2464,7 @@ export default async function handler(req, res) {
     if (postAction === 'redeem_pairing_code') return await handleRedeemPairingCode(req, res);
     if (postAction === 'fleet_power_mode') return await handleFleetPowerMode(req, res);
     if (postAction === 'claim_table') return await handleClaimTable(req, res);
+    if (postAction === 'takeover_offline') return await handleTakeoverOfflineTable(req, res);
 
     const staff = await guardStaff(req, res);
     if (!staff) return;

@@ -441,6 +441,28 @@ export default function DealerTablet() {
   const [unlockPin, setUnlockPin] = useState('');
   const [unlockPinError, setUnlockPinError] = useState('');
   const [unlockPinBusy, setUnlockPinBusy] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(true);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return undefined;
+    const syncFs = () => {
+      const active = Boolean(
+        document.fullscreenElement
+        || document.webkitFullscreenElement
+        || window.navigator?.standalone === true
+        || window.matchMedia?.('(display-mode: standalone)')?.matches
+        || window.matchMedia?.('(display-mode: fullscreen)')?.matches
+      );
+      setIsFullscreen(active);
+    };
+    syncFs();
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFs);
+      document.removeEventListener('webkitfullscreenchange', syncFs);
+    };
+  }, []);
   const [auditDrawerOpen, setAuditDrawerOpen] = useState(false);
   const [auditStaffSession, setAuditStaffSession] = useState(null);
   const [dealerHandoffBanner, setDealerHandoffBanner] = useState(null);
@@ -3942,6 +3964,23 @@ export default function DealerTablet() {
             </p>
           </div>
           <div className="flex items-center gap-2"><TabletFeedbackControls />
+            {!isPreview && !isFullscreen && (
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                data-testid="dealer-enter-fullscreen-btn"
+                onClick={() => {
+                  const root = document.documentElement;
+                  const fn = root?.requestFullscreen || root?.webkitRequestFullscreen;
+                  if (typeof fn === 'function') {
+                    Promise.resolve(fn.call(root)).catch(() => {});
+                  }
+                }}
+                style={{ minHeight: 36, fontSize: 11, fontWeight: 700 }}
+              >
+                Full Screen
+              </SatinButton>
+            )}
             {effectiveVenueId && <ActiveFreerollTicker venueId={effectiveVenueId} variant="dealer" />}
             {dealerFreerollCutoffAlert && (
               <div
@@ -4777,7 +4816,7 @@ export default function DealerTablet() {
               <b>{currentDealer?.name || 'Dealer'}</b><span className="tt-dealer-label">Dealer</span>
             </div>
             {/* Dealer Position - center of table */}
-            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center flex flex-col items-center gap-2">
+            <div className="tt-dealer-center absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center flex flex-col items-center gap-2">
               <TabletFeltIdentity venueName={clubName} tournament={tournamentDetails || tournamentMode} tournamentName={tournamentMode?.name} isTournament={Boolean(tournamentMode)} gameName={table?.game_type} stakes={table?.stakes} />
               {breakTimer && <p className="text-sm font-mono font-bold text-[#F2F7FF]">Break {Math.floor(breakSeconds / 60)}:{(breakSeconds % 60).toString().padStart(2, '0')}</p>}
               {/* Dealer Scan Button - unified Pointer Events (zero touch+mouse double-fire) */}
@@ -5301,15 +5340,15 @@ export default function DealerTablet() {
 
           {/* Table Captain Dealer Quick-Action Tray */}
           <div className="grid grid-cols-3 gap-2">
-            <SatinButton variant="secondary" onClick={() => sendQuickFloorCall('chip_fill')} disabled={quickCallBusy !== ''}
+            <SatinButton data-tablet-action="chips" variant="secondary" onClick={() => sendQuickFloorCall('chip_fill')} disabled={quickCallBusy !== ''}
               className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
               <Coins className="w-4 h-4 text-[#F2F7FF]" /> Chip Runner
             </SatinButton>
-            <SatinButton variant="secondary" onClick={sendFoodDrinkRequest} disabled={quickCallBusy !== ''}
+            <SatinButton data-tablet-action="food" variant="secondary" onClick={sendFoodDrinkRequest} disabled={quickCallBusy !== ''}
               className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
               <UtensilsCrossed className="w-4 h-4 text-[#F2F7FF]" /> Food / Drink
             </SatinButton>
-            <SatinButton variant="primary" onClick={() => { setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}
+            <SatinButton data-tablet-action="high-hand" variant="primary" onClick={() => { setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}
               className="py-3 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753]">
               <Sparkles className="w-4 h-4" /> High Hand
             </SatinButton>

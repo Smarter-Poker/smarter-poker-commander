@@ -58,7 +58,7 @@ export function CallClock({ players, tableNumber }) {
   }
 
   return <>
-    <SatinButton variant="primary" size="md" style={{ minHeight: 44 }} onClick={() => setOpen(true)}><Clock size={20} aria-hidden="true" /><span>Call Clock</span></SatinButton>
+    <SatinButton data-tablet-action="call-clock" variant="primary" size="md" style={{ minHeight: 44 }} onClick={() => setOpen(true)}><Clock size={20} aria-hidden="true" /><span>Call Clock</span></SatinButton>
     {open && createPortal(
       <SatinDialog id="tablet-decision" label="Call Clock" onDismiss={decision ? undefined : close}
         className={decision ? 'tt-counting tt-premium-clock' : 'tt-premium-clock'} sheetClassName="tt-decision" onClickCapture={tabletControlFeedback}>
@@ -141,7 +141,7 @@ export function StackButton({ tournamentId, tableNumber, players, fetchFn, onSav
   const seated = players.filter(p => p.entry_id && p.seat_number && (!p.tournament_id || p.tournament_id === tournamentId));
   if (!tournamentId || !seated.length) return null;
   return <>
-    <SatinButton variant="secondary" size="md" style={{ minHeight: 44 }} onClick={() => setOpen(true)}>Update Stacks</SatinButton>
+    <SatinButton data-tablet-action="update-stacks" variant="secondary" size="md" style={{ minHeight: 44 }} onClick={() => setOpen(true)}>Update Stacks</SatinButton>
     {open && createPortal(<ChipCount open onClose={() => setOpen(false)} tournamentId={tournamentId}
       tableNumber={tableNumber} players={seated} averageStack={stats?.average_stack}
       totalChipsInPlay={stats?.total_chips_in_play} fetchFn={fetchFn} onSaved={onSaved} />, document.body)}
@@ -152,13 +152,13 @@ export function TournamentClockButton({ tournamentId }) {
   const [viewing, setViewing] = useState(null);
   if (!UUID_RE.test(tournamentId)) return null;
   return <>
-    <SatinButton size="md" variant="secondary" style={{ minHeight: 44 }} onClick={() => setViewing(tournamentId)}>
+    <SatinButton data-tablet-action="tournament-clock" size="md" variant="secondary" style={{ minHeight: 44 }} onClick={() => setViewing(tournamentId)}>
       Tournament Clock
     </SatinButton>
     {viewing === tournamentId && createPortal(
       <SatinDialog id="tablet-clock" label="Tournament Clock" className="tt-clock-view" onDismiss={() => setViewing(null)}>
         <SatinButton size="lg" onClick={() => setViewing(null)}>Back To Table</SatinButton>
-        <iframe title="Tournament Clock" src={'/commander/tournaments/' + viewing + '/clock-display?view=dealer' + '&muted=1'} allow="autoplay; fullscreen" />
+        <iframe title="Tournament Clock" src={'/commander/tournaments/' + viewing + '/clock-display?view=dealer' + '&muted=1'} allow="autoplay; fullscreen 'none'" />
       </SatinDialog>, document.body)}
   </>;
 }

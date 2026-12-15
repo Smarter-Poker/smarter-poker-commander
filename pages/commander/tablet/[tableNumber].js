@@ -32,7 +32,6 @@ import { tabletControlFeedback } from '../../../src/lib/commander/tabletFeedback
 import { cashClockUrgent } from '../../../src/lib/commander/cashClockUrgent';
 import SeatPortrait from '../../../src/components/commander/tablets/SeatPortrait';
 import TabletFeltIdentity from '../../../src/components/commander/tablets/TabletFeltIdentity';
-import TabletFeedbackControls from '../../../src/components/commander/tablets/TabletFeedbackControls';
 import useTabletPlayerPress from '../../../src/hooks/useTabletPlayerPress';
 import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
@@ -78,6 +77,11 @@ const TABLET_SYNC_OPTIONS = {
     entities: ['tables', 'games', 'dealers', 'floor_calls', 'tournaments', 'sessions'],
 };
 const TabletSyncBridge = dynamic(() => loadTabletSyncBridge(), { ssr: false });
+// These preference buttons only read browser-local audio/haptic settings.
+const TabletFeedbackControls = dynamic(
+    () => import('../../../src/components/commander/tablets/TabletFeedbackControls'),
+    { ssr: false }
+);
 const TabletTournamentPanels = dynamic(
     () => import('../../../src/components/commander/tablets/TabletTournamentPanels'),
     { ssr: false }
@@ -2154,6 +2158,16 @@ export default function TabletDisplay() {
                         style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #1054AE', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
                     >
                         <QrCode size={14} color="currentColor" /> {copy.sitPlayer}
+                    </SatinButton>
+                    <SatinButton variant="secondary"
+                        type="button"
+                        disabled={preview}
+                        data-testid="tablet-dealer-scan-in-btn"
+                        onClick={() => { setSeatScanTarget(null); setSeatScanInitialCode(''); setSeatScanIntent('dealer'); setSeatScanOpen(true); }}
+                        aria-label="Dealer Scan-In"
+                        style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #445E77', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                    >
+                        <QrCode size={14} color="#1054AE" /> Dealer Scan-In
                     </SatinButton>
                     {canUseDealerTools && (
                         <TabletDealerActions key={toolScope} players={players} tableNumber={tableNumber}
