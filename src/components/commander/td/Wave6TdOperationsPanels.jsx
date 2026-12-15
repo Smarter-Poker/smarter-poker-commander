@@ -14,6 +14,7 @@
  * Loaded lazily via next/dynamic({ ssr: false }) across TD pages.
  */
 import { useState, useMemo, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import {
   Activity,
   AlertTriangle,
@@ -1415,14 +1416,34 @@ export function Wave6ResultsAuditBinderPanel({
   );
 }
 
+const Wave8TdOperationsPanels = dynamic(
+  () => import('./Wave8TdOperationsPanels'),
+  { ssr: false }
+);
+
 export default function Wave6TdOperationsPanels(props) {
   switch (props.mode) {
     case 'clock':
-      return <Wave6ClockLiveTelemetryBar {...props} />;
+      return (
+        <>
+          <Wave6ClockLiveTelemetryBar {...props} />
+          <Wave8TdOperationsPanels {...props} />
+        </>
+      );
     case 'reports':
-      return <Wave6ReportsIntegrityAndPulsePanel {...props} />;
+      return (
+        <>
+          <Wave6ReportsIntegrityAndPulsePanel {...props} />
+          <Wave8TdOperationsPanels {...props} />
+        </>
+      );
     case 'results':
-      return <Wave6ResultsAuditBinderPanel {...props} />;
+      return (
+        <>
+          <Wave6ResultsAuditBinderPanel {...props} />
+          <Wave8TdOperationsPanels {...props} />
+        </>
+      );
     default:
       return null;
   }

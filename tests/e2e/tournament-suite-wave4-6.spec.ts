@@ -155,6 +155,37 @@ async function installWave4To6ApiMocks(page: Page, opts: MockClockOptions = {}) 
                 },
               ],
             },
+            wave8_telemetry: {
+              alternates_queue: {
+                waiting_count: 4,
+                called_active_count: 1,
+                open_seats: 0,
+              },
+              media_updates: [
+                {
+                  id: 'media-w8-1',
+                  category: 'notable_hand',
+                  headline: 'Maya Chen Scoops Massive 180k Pot With Pocket Aces',
+                  body: 'All-in preflop on Table 4 against pocket kings to take the chip lead.',
+                  reporter_name: 'Club Media Desk',
+                  level: 4,
+                  public_visible: true,
+                },
+              ],
+              mystery_bounty_podium: {
+                envelopes: [
+                  { id: 'env-1', amount: 25000, claimed: false },
+                  { id: 'env-2', amount: 10000, claimed: false },
+                  { id: 'env-3', amount: 10000, claimed: false },
+                  { id: 'env-4', amount: 5000, claimed: true, claimed_by: 'Carlos Vega' },
+                ],
+                active_reveal: {
+                  player_name: 'Maya Chen',
+                  amount: 25000,
+                  revealed_at: '2026-12-15T20:10:00.000Z',
+                },
+              },
+            },
           },
         },
       });
@@ -279,6 +310,27 @@ test.describe('Tournament Suite Wave 4-6 Interactive Hub & OBS Stream Overlays',
     await expect(langToggle).toHaveText('EN / ES');
     await langToggle.click();
     await expect(langToggle).toHaveText('ES / EN');
+
+    // 7. Wave 8 Alternates Queue badge, Live Media Updates Feed, Wallet Pass & Shareable Finisher Card
+    const altBadge = page.getByTestId('public-alternates-queue-badge');
+    await expect(altBadge).toBeVisible();
+    await expect(altBadge).toContainText('Alternates Queue: 4 Waiting');
+
+    const mediaFeed = page.getByTestId('public-live-media-feed');
+    await expect(mediaFeed).toBeVisible();
+    await expect(mediaFeed).toContainText('Maya Chen Scoops Massive 180k Pot With Pocket Aces');
+    await expect(mediaFeed).toContainText('notable hand');
+
+    const walletCard = page.getByTestId('public-wallet-pass-card');
+    await expect(walletCard).toBeVisible();
+    await expect(walletCard).toContainText('CMD-');
+    await expect(page.getByTestId('public-wallet-pass-download-btn')).toBeVisible();
+
+    const finisherCard = page.getByTestId('public-finisher-card');
+    await expect(finisherCard).toBeVisible();
+    await expect(finisherCard).toContainText('CHAMPION');
+    await expect(finisherCard).toContainText('VER-');
+    await expect(page.getByTestId('public-finisher-copy-btn')).toBeVisible();
   });
 
   test('OBS Stream Overlay renders ?widget=mixed-game and ?widget=pots-leaderboard', async ({ page }) => {
@@ -335,5 +387,29 @@ test.describe('Tournament Suite Wave 4-6 Interactive Hub & OBS Stream Overlays',
     await expect(sponsorWidget).toContainText('Smarter.Poker High Stakes Lounge');
     await expect(sponsorWidget).toContainText('Championship Series Dinner Break Special');
     await expect(sponsorWidget).toContainText('Break Timer');
+  });
+
+  test('OBS Stream Overlay renders Wave 8 ?widget=mystery-bounty podium with zero shot clocks', async ({ page }) => {
+    await installWave4To6ApiMocks(page, { onBreak: false });
+    await page.goto(
+      `/commander/displays/stream-overlay?tournamentId=${DEMO_TOURNAMENT_ID}&venueId=${DEMO_VENUE_ID}&widget=mystery-bounty`,
+      { waitUntil: 'domcontentloaded' }
+    );
+
+    const mbWidget = page.getByTestId('stream-mystery-bounty-widget');
+    await expect(mbWidget).toBeVisible();
+    await expect(mbWidget).toContainText('Mystery Bounty Podium');
+    await expect(mbWidget).toContainText('1x $25,000');
+    await expect(mbWidget).toContainText('2x $10,000');
+    await expect(mbWidget).toContainText('$45,000');
+
+    const revealBanner = page.getByTestId('stream-mystery-bounty-reveal');
+    await expect(revealBanner).toBeVisible();
+    await expect(revealBanner).toContainText('Live Podium Reveal');
+    await expect(revealBanner).toContainText('Maya C.');
+    await expect(revealBanner).toContainText('$25,000');
+
+    // Shot clocks must NEVER appear on wall TVs / stream overlays
+    await expect(mbWidget).not.toContainText('Shot Clock');
   });
 });

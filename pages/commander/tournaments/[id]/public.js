@@ -51,6 +51,11 @@ import {
   computeLiveSeatAvailabilityMeter,
   summarizePlayerSatisfactionPulse,
 } from '../../../../src/lib/commander/tournamentOperationsWave6';
+import {
+  buildMobileWalletPassPayload,
+  buildShareableFinisherCard,
+  buildLiveMediaUpdateEntry,
+} from '../../../../src/lib/commander/tournamentOperationsWave8';
 import { qrSymbol } from '../../../../src/lib/commander/qrSymbol';
 
 const parseBlinds = (raw) => {
@@ -244,6 +249,8 @@ export default function TournamentPublic() {
 
   // Wave 6: Live Seat-Availability Meter & 1-Tap Player Satisfaction Pulse
   const [wave6Telemetry, setWave6Telemetry] = useState(null);
+  const [wave8Telemetry, setWave8Telemetry] = useState(null);
+  const [finisherCopied, setFinisherCopied] = useState(false);
   const [pulseStructure, setPulseStructure] = useState(5);
   const [pulseDealers, setPulseDealers] = useState(5);
   const [pulseRoom, setPulseRoom] = useState(5);
@@ -337,6 +344,8 @@ export default function TournamentPublic() {
         setServerLateRegLastCall(wave5Tel.late_reg_last_call || null);
         const wave6Tel = asObject(cd.wave6_telemetry || ctSettings.wave6_telemetry || tSettings.wave6_telemetry);
         setWave6Telemetry(Object.keys(wave6Tel).length > 0 ? wave6Tel : null);
+        const wave8Tel = asObject(cd.wave8_telemetry || ctSettings.wave8_telemetry || tSettings.wave8_telemetry);
+        setWave8Telemetry(Object.keys(wave8Tel).length > 0 ? wave8Tel : null);
         const existingPulse = asArray(wave6Tel.satisfaction_responses || ctSettings.satisfaction_responses || tSettings.satisfaction_responses);
         if (existingPulse.length > 0) setPulseResponses(existingPulse);
       } else {
@@ -349,6 +358,8 @@ export default function TournamentPublic() {
         setServerLateRegLastCall(wave5Tel.late_reg_last_call || null);
         const wave6Tel = asObject(tSettings.wave6_telemetry);
         setWave6Telemetry(Object.keys(wave6Tel).length > 0 ? wave6Tel : null);
+        const wave8Tel = asObject(tSettings.wave8_telemetry);
+        setWave8Telemetry(Object.keys(wave8Tel).length > 0 ? wave8Tel : null);
       }
 
       const rawTelBreak = wave5Tel.break_chip_counts;
@@ -1010,6 +1021,90 @@ export default function TournamentPublic() {
     ? `/api/commander/tournaments?venue_id=${encodeURIComponent(String(t.venue_id))}&format=ics`
     : '/api/commander/tournaments?format=ics';
 
+  // Wave 8: Alternates Queue badge, Live Media Updates Feed, Digital Wallet Pass & Shareable Finisher Card
+  const wave8AlternatesWaiting = Math.max(0, Number(wave8Telemetry?.alternates_queue?.waiting_count) || 0);
+  const wave8MediaUpdates = asArray(wave8Telemetry?.media_updates)
+    .map((item) => buildLiveMediaUpdateEntry(item))
+    .filter((item) => item.public_visible !== false);
+
+  const walletTargetEntry = (() => {
+    const matched = seatCardMatches[0]
+      || (findMySeatMatches[0]
+        ? livePlayersSorted.find((e) => String(e.player_id || e.id) === String(findMySeatMatches[0].player_id))
+        : null)
+      || livePlayersSorted[0]
+      || entries[0]
+      || null;
+    if (!matched) {
+      return { id: 'guest', player_name: 'Registered Player', current_chips: Number(t.starting_chips) || 0 };
+    }
+    return {
+      id: matched.id || matched.entry_id || 'entry-1',
+      player_name: getName(matched),
+      table_number: matched.table_number ?? 0,
+      seat_number: matched.seat_number ?? 0,
+      current_chips: Number(matched.current_chips) || 0,
+      bag_chips: matched.status === 'bagged' ? (Number(matched.current_chips) || 0) : undefined,
+    };
+  })();
+  const walletPassPayload = buildMobileWalletPassPayload(
+    walletTargetEntry,
+    { id: id || t.id, name: t.name, venue_name: t.venue_name, starting_chips: t.starting_chips },
+    { venue_name: t.venue_name, qr_url: pageUrl || undefined }
+  );
+
+  const handleDownloadWalletPass = () => {
+    try {
+      const blob = new Blob([JSON.stringify(walletPassPayload, null, 2)], { type: 'application/json;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `wallet-pass-${walletPassPayload.serial_number}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setToast({ type: 'success', text: `Downloaded Wallet Pass Manifest (${walletPassPayload.serial_number}).` });
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Download Wallet Pass Manifest.' });
+    }
+  };
+
+  const finisherTargetEntry = (() => {
+    const cashers = finalStandings.length > 0
+      ? finalStandings
+      : entries.filter((e) => Number(e?.payout_amount) > 0);
+    const searchedCasher = trimmedQuery
+      ? cashers.find((e) => getName(e).toLowerCase().includes(trimmedQuery))
+      : null;
+    const chosen = searchedCasher || cashers[0] || livePlayersSorted[0] || entries[0] || null;
+    const topPayout = payoutStructure.length > 0 ? computePublicPayoutAmount(payoutStructure[0], prizePool) : 0;
+    if (!chosen) {
+      return { player_name: 'Event Leader', finish_position: 1, payout_amount: topPayout };
+    }
+    return {
+      player_name: getName(chosen),
+      finish_position: Number(chosen.finish_position) || 1,
+      payout_amount: Number(chosen.payout_amount) > 0 ? Number(chosen.payout_amount) : topPayout,
+    };
+  })();
+  const finisherCard = buildShareableFinisherCard(
+    finisherTargetEntry,
+    { id: id || t.id, name: t.name, venue_name: t.venue_name, total_entries: allEntries, currency: publicCurrency },
+    { venue_name: t.venue_name, currency: publicCurrency }
+  );
+
+  const handleCopyFinisherShare = async () => {
+    try {
+      await navigator.clipboard.writeText(finisherCard.share_text);
+      setFinisherCopied(true);
+      setToast({ type: 'success', text: 'Finisher Share Text Copied To Clipboard.' });
+      setTimeout(() => setFinisherCopied(false), 2000);
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Copy Finisher Share Text.' });
+    }
+  };
+
   const pageTitle = t.name ? `${t.name} - ${isCompleted ? 'Results' : isLive ? 'Live' : 'Tournament'}` : 'Tournament';
   const pageDesc = `${t.name || 'Tournament'} - $${t.buyin_amount ?? 0} Buy-In | ${allEntries} Entries | $${prizePool.toLocaleString()} Prize Pool`;
 
@@ -1212,6 +1307,14 @@ export default function TournamentPublic() {
                 {paidPlaces > 0 && (
                   <span className="text-xs text-[#A9BDD1]">
                     {paidPlaces} Paid {paidPlaces === 1 ? 'Place' : 'Places'}
+                  </span>
+                )}
+                {wave8AlternatesWaiting > 0 && (
+                  <span
+                    data-testid="public-alternates-queue-badge"
+                    className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#0D192E] border border-[#1054AE] text-[11px] font-extrabold text-[#F2F7FF] tabular-nums"
+                  >
+                    Alternates Queue: {wave8AlternatesWaiting} Waiting
                   </span>
                 )}
               </div>
@@ -1987,6 +2090,144 @@ export default function TournamentPublic() {
               className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#F2F7FF]"
             >
               Download Annual Win/Loss CSV
+            </SatinButton>
+          </div>
+        </div>
+
+        {/* Wave 8: Live Media Updates Feed, Digital Wallet Pass & Shareable Finisher Card */}
+        <div className="px-4 mt-3 space-y-3">
+          {/* 1. Live Media Updates Feed */}
+          <div
+            data-testid="public-live-media-feed"
+            className="bg-[#0A1829] border border-[#1054AE]/60 rounded-2xl p-4 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h2 className="text-sm font-extrabold text-[#FFFFFF]">Live Media Updates Feed</h2>
+                <p className="text-xs text-[#9FB3C8]">Official Live Reporter Chip Counts, Notable Hands &amp; Bustouts</p>
+              </div>
+              <span className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#445E77] text-[11px] font-bold text-[#F2F7FF] tabular-nums">
+                {wave8MediaUpdates.length} {wave8MediaUpdates.length === 1 ? 'Update' : 'Updates'}
+              </span>
+            </div>
+            {wave8MediaUpdates.length === 0 ? (
+              <p className="text-xs text-[#9FB3C8]">
+                Live Reporter Chip Counts, Notable Hands &amp; Bustouts Appear Here Automatically.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-64 overflow-y-auto">
+                {wave8MediaUpdates.slice(0, 10).map((item) => {
+                  const catLabel = String(item.category || 'chip_count').replace(/_/g, ' ');
+                  const isBust = item.category === 'bustout';
+                  return (
+                    <div
+                      key={item.id}
+                      className={`rounded-xl bg-[#0D192E] border p-3 space-y-1 ${
+                        isBust ? 'border-[#EF4444]' : 'border-[#1E3A5F]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-wider text-[#FFFFFF] ${
+                            isBust ? 'bg-[#EF4444]' : 'bg-[#0C55C0]'
+                          }`}
+                        >
+                          {catLabel}
+                        </span>
+                        <span className="text-[11px] font-semibold text-[#9FB3C8]">
+                          {item.reporter_name}{item.level > 0 ? ` · Level ${item.level}` : ''}
+                        </span>
+                      </div>
+                      <p className="text-xs sm:text-sm font-extrabold text-[#FFFFFF]">{item.headline}</p>
+                      {item.body && (
+                        <p className="text-xs text-[#BDD0E2] leading-relaxed">{item.body}</p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* 2. Digital Seat & Day-2 Wallet Pass */}
+          <div
+            data-testid="public-wallet-pass-card"
+            className="bg-[#0A1829] border border-[#1054AE]/60 rounded-2xl p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h2 className="text-sm font-extrabold text-[#FFFFFF]">Digital Seat &amp; Day-2 Wallet Pass</h2>
+                <p className="text-xs text-[#9FB3C8]">
+                  Apple Wallet &amp; Google Wallet Compatible Pass With Live Push Seat Updates.
+                </p>
+              </div>
+              <span className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#1054AE] text-[10px] font-mono font-extrabold text-[#F2F7FF]">
+                {walletPassPayload.serial_number}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-2.5">
+                <p className="text-[10px] font-bold uppercase text-[#9FB3C8]">Player</p>
+                <p className="text-xs font-extrabold text-[#FFFFFF] truncate">{walletPassPayload.player_name}</p>
+              </div>
+              <div className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-2.5">
+                <p className="text-[10px] font-bold uppercase text-[#9FB3C8]">Assignment</p>
+                <p className="text-xs font-extrabold text-[#F2F7FF] truncate">{walletPassPayload.table_seat_label}</p>
+              </div>
+              <div className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-2.5">
+                <p className="text-[10px] font-bold uppercase text-[#9FB3C8]">Chips</p>
+                <p className="text-xs font-extrabold text-[#F2F7FF] tabular-nums">{walletPassPayload.chip_count_label}</p>
+              </div>
+            </div>
+            <SatinButton
+              variant="primary"
+              size="sm"
+              type="button"
+              data-testid="public-wallet-pass-download-btn"
+              onClick={handleDownloadWalletPass}
+              className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
+            >
+              Download Apple / Google Wallet Pass (.json)
+            </SatinButton>
+          </div>
+
+          {/* 3. Shareable Winner / Cash Finisher Card */}
+          <div
+            data-testid="public-finisher-card"
+            className="bg-[#0A1829] border border-[#1054AE]/60 rounded-2xl p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h2 className="text-sm font-extrabold text-[#FFFFFF]">Shareable Winner / Cash Finisher Card</h2>
+                <p className="text-xs text-[#9FB3C8]">Verified Official Result Badge Ready For Instant Social Sharing.</p>
+              </div>
+              <span className="px-2.5 py-0.5 rounded-full bg-[#0C55C0] text-[10px] font-extrabold uppercase tracking-wider text-[#FFFFFF]">
+                {finisherCard.badge}
+              </span>
+            </div>
+            <div className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <p className="text-base font-black text-[#FFFFFF]">{finisherCard.player_name}</p>
+                  <p className="text-xs font-semibold text-[#A9BDD1]">
+                    {finisherCard.place_ordinal} Of {finisherCard.total_entries} · {finisherCard.event_name}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-lg font-black text-[#F2F7FF] tabular-nums">{finisherCard.payout_formatted}</p>
+                  <p className="text-[10px] font-mono font-bold text-[#9FB3C8]">{finisherCard.verification_code}</p>
+                </div>
+              </div>
+            </div>
+            <SatinButton
+              variant="primary"
+              size="sm"
+              type="button"
+              data-testid="public-finisher-copy-btn"
+              onClick={handleCopyFinisherShare}
+              className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
+            >
+              {finisherCopied ? 'Share Text Copied!' : 'Copy Share Text'}
             </SatinButton>
           </div>
         </div>

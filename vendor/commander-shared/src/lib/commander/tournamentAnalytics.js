@@ -1841,4 +1841,30 @@ export {
   buildFloorWalkQuickQueue,
 } from './tournamentOperationsWave7.js';
 
+export {
+  TOURNAMENT_WEBHOOK_EVENTS,
+  WAVE8_FX_CURRENCIES,
+  buildHendonMobResultsExport,
+  buildTournamentWebhookEvent,
+  computeForm5754StakingSplit,
+  computeGuaranteeOverlayVelocity,
+  evaluatePrinterFleetHealth,
+  evaluateAlternatesQueue,
+  buildRoomFloorplanTableState,
+  buildMobileWalletPassPayload,
+  generateCryptographicTableRedraw,
+  computeMysteryBountyPodiumState,
+  evaluateTdaPenaltyAndRuling,
+  computeTournamentStaffTokePool,
+  cloneTournamentSeriesWithOffset,
+  evaluateEarlyBirdAndBubbleProtection,
+  buildLiveMediaUpdateEntry,
+  formatTournamentCurrencyAndFx,
+  evaluateSatelliteSeatBridge,
+  evaluateLastLongerSidePromo,
+  computeOfflineClockContinuity,
+  buildShareableFinisherCard,
+  evaluateTournamentPreflightReadiness,
+} from './tournamentOperationsWave8.js';
+
 
