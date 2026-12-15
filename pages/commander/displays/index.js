@@ -1281,12 +1281,13 @@ export default function DisplayManagement() {
     }
   };
 
-  const handleRemoveDevice = async (deviceId, deviceName) => {
+  const handleRemoveDevice = async (deviceId, deviceName, isTv = true) => {
     const ok = await requestConfirm({
       title: 'Remove TV Device',
-      message: `Remove ${deviceName || deviceId}? Its Playlist And Assignment Are Deleted. The TV Keeps Showing Its Current Screen Until It Is Paired Again.`,
-      confirmLabel: 'Remove Device',
+      message: `Permanently Remove ${deviceName || deviceId} From This Room? Its Saved Settings, Playlist, And Signed Access Are Deleted Immediately.`,
+      confirmLabel: isTv ? 'Remove TV' : 'Remove Device',
       destructive: true,
+      timeoutMs: 30000,
     });
     if (!ok) return;
     setUpdatingDeviceId(deviceId);
@@ -1297,7 +1298,31 @@ export default function DisplayManagement() {
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) {
         setToast({ type: 'error', text: extractError(json, 'Failed To Remove TV Device') });
+        if (res.status === 404) {
+          setDevices((prev) => prev.filter((d) => d.device_id !== deviceId));
+          await fetchData();
+        }
       } else {
+        setDevices((prev) => {
+          const remaining = prev.filter((d) => d.device_id !== deviceId);
+          if (selectedZoneFilter) {
+            const hasRemainingInZone = remaining.some((d) => {
+              const z = deviceZoneOf(d);
+              return selectedZoneFilter === '__unassigned__' ? !z : z === selectedZoneFilter;
+            });
+            if (!hasRemainingInZone) setSelectedZoneFilter('');
+          }
+          return remaining;
+        });
+        if (diagnosticsDeviceId === deviceId) setDiagnosticsDeviceId('');
+        if (commissioningDevice?.device_id === deviceId) setCommissioningDevice(null);
+        if (pairTargetDevice?.device_id === deviceId) {
+          setPairTargetDevice(null);
+          setShowPairForm(false);
+        }
+        if (highlightedDeviceId === deviceId) setHighlightedDeviceId('');
+        broadcastChange('displays');
+        if (venueId) broadcastTvSignal(venueId, 'config', { device_id: deviceId, removed: true, unpaired: true });
         setToast({ type: 'success', text: `${deviceName || 'Display'} Removed` });
         await fetchData();
       }
@@ -2246,6 +2271,7 @@ export default function DisplayManagement() {
               onSelectZone={setSelectedZoneFilter}
               onIdentify={handleIdentifyTv}
               onFocusDevice={focusDeviceCard}
+              onRemove={(dev) => handleRemoveDevice(dev.device_id, dev.device_name, true)}
               onReloadCanary={() => handleRemoteReloadAll({ canaryOnly: true })}
               onStaggeredReload={() => handleRemoteReloadAll({ staggerSeconds: 3 })}
               canOperateReloads={canOperateTakeovers}
@@ -2583,13 +2609,20 @@ export default function DisplayManagement() {
                             Unpair Stick
                           </SatinButton>
                         )}
-                        <SatinButton variant="danger"
-                          onClick={() => handleRemoveDevice(dev.device_id, dev.device_name)}
+                        <SatinButton
+                          variant="danger"
+                          size="sm"
+                          onClick={() => handleRemoveDevice(dev.device_id, dev.device_name, isTv)}
                           disabled={isBusy}
-                          className="p-2 rounded-lg text-[#EF4444] active:bg-[#EF4444]/25 disabled:opacity-50"
+                          data-testid={`remove-device-btn-${dev.device_id}`}
+                          title={`Remove ${dev.device_name || dev.device_id}`}
                           aria-label={`Remove ${dev.device_name || dev.device_id}`}
+                          className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          {updatingDeviceId === dev.device_id
+                            ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                            : <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                          {updatingDeviceId === dev.device_id ? 'Removing...' : (isTv ? 'Remove TV' : 'Remove Device')}
                         </SatinButton>
                       </div>
                     </div>
@@ -3004,6 +3037,18 @@ export default function DisplayManagement() {
                     {d.display_mode === 'clock' && d.clock_tournament_id && (
                       <SatinButton size="sm" onClick={() => copyUrl(getBaseUrl() + path)}>{copied === getBaseUrl() + path ? 'Copied' : 'Copy TV Link'}</SatinButton>
                     )}
+                    <SatinButton
+                      variant="danger"
+                      size="sm"
+                      disabled={Boolean(updatingDeviceId)}
+                      data-testid={`clock-remove-tv-btn-${d.device_id}`}
+                      aria-label={`Remove ${name}`}
+                      onClick={() => handleRemoveDevice(d.device_id, d.device_name, true)}
+                      className="min-h-[36px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      Remove TV
+                    </SatinButton>
                   </div>
                 </SatinPanel>
               );
@@ -3465,6 +3510,7 @@ export default function DisplayManagement() {
           onCaptureProof={handleRequestLiveProof}
           onHardRepair={handleHardRepairTv}
           onReplaceStick={handleReplaceStick}
+          onRemove={(dev) => handleRemoveDevice(dev.device_id, dev.device_name, true)}
         />
       )}
       <ConfirmDialog />
