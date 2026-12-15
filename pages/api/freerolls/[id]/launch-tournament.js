@@ -14,6 +14,8 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { normalizeFreerollSettings } from '../../../../src/lib/commander/freerollTemplates';
+import { buildTournamentBlindAndPayoutPayload } from '../../../../src/lib/commander/freerollOperations';
+import { recordStaffAction } from '../../../../src/lib/commander/staffAudit';
 
 // Allowed values for public.commander_tournaments.tournament_type CHECK constraint
 const TOURNAMENT_TYPE_BY_FORMAT = {
@@ -73,12 +75,25 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, guard, freeroll, 'Freeroll')) return;
 
     const settings = normalizeFreerollSettings(freeroll.settings);
-    if (settings.linked_tournament_id) {
-      return res.status(200).json({
-        success: true,
-        already_launched: true,
-        data: { tournament_id: settings.linked_tournament_id },
-      });
+    if (settings.linked_tournament_id && !req.body?.force_new) {
+      const { data: existingTournament, error: existErr } = await supabase
+        .from('commander_tournaments')
+        .select('id, venue_id, name, scheduled_start, status, blind_structure, payout_structure')
+        .eq('id', settings.linked_tournament_id)
+        .eq('venue_id', freeroll.venue_id)
+        .maybeSingle();
+      if (existErr) throw existErr;
+      if (existingTournament && existingTournament.status !== 'cancelled') {
+        return res.status(200).json({
+          success: true,
+          already_launched: true,
+          data: {
+            tournament: existingTournament,
+            tournament_id: existingTournament.id,
+            already_launched: true,
+          },
+        });
+      }
     }
 
     const tc = settings.tournament_config;
@@ -132,33 +147,54 @@ export default async function handler(req, res) {
     }
 
     const tournamentType = TOURNAMENT_TYPE_BY_FORMAT[tc.format] || 'freezeout';
+    const { blind_structure, payout_structure, paying_places } = buildTournamentBlindAndPayoutPayload(
+      freeroll,
+      settings
+    );
 
-    const { data: tournament, error: tErr } = await supabase
+    const baseTournamentRow = {
+      venue_id: freeroll.venue_id,
+      name: freeroll.name,
+      description: freeroll.description || freeroll.qualification_rules_text || null,
+      tournament_type: tournamentType,
+      buyin_amount: 0,
+      buyin_fee: 0,
+      bounty_amount: bountyAmount.value,
+      starting_chips: startingChips.value,
+      scheduled_start: scheduledStart,
+      guaranteed_pool: guaranteedPool.value,
+      max_entries: maxEntries.value,
+      late_registration_levels: lateRegLevels.value,
+      allows_rebuys: Boolean(tc.rebuy_allowed),
+      rebuy_amount: rebuyAmount.value,
+      rebuy_chips: rebuyChips.value,
+      allows_addon: addonEnabled,
+      addon_amount: addonAmount.value,
+      addon_chips: addonChips.value,
+      status: 'scheduled',
+      created_by: guard.id || null,
+    };
+
+    let { data: tournament, error: tErr } = await supabase
       .from('commander_tournaments')
       .insert({
-        venue_id: freeroll.venue_id,
-        name: freeroll.name,
-        description: freeroll.description || freeroll.qualification_rules_text || null,
-        tournament_type: tournamentType,
-        buyin_amount: 0,
-        buyin_fee: 0,
-        bounty_amount: bountyAmount.value,
-        starting_chips: startingChips.value,
-        scheduled_start: scheduledStart,
-        guaranteed_pool: guaranteedPool.value,
-        max_entries: maxEntries.value,
-        late_registration_levels: lateRegLevels.value,
-        allows_rebuys: Boolean(tc.rebuy_allowed),
-        rebuy_amount: rebuyAmount.value,
-        rebuy_chips: rebuyChips.value,
-        allows_addon: addonEnabled,
-        addon_amount: addonAmount.value,
-        addon_chips: addonChips.value,
-        status: 'scheduled',
-        created_by: guard.id || null,
+        ...baseTournamentRow,
+        blind_structure,
+        payout_structure,
+        paying_places: paying_places > 0 ? paying_places : null,
       })
-      .select('id, name, scheduled_start, status')
+      .select('id, name, scheduled_start, status, blind_structure, payout_structure')
       .maybeSingle();
+
+    if (tErr && (String(tErr.code || '') === '42703' || String(tErr.code || '') === 'PGRST204')) {
+      const retry = await supabase
+        .from('commander_tournaments')
+        .insert(baseTournamentRow)
+        .select('id, name, scheduled_start, status')
+        .maybeSingle();
+      tournament = retry.data;
+      tErr = retry.error;
+    }
 
     if (tErr) throw tErr;
 
@@ -175,11 +211,34 @@ export default async function handler(req, res) {
 
     if (linkErr) throw linkErr;
 
+    try {
+      await recordStaffAction({
+        staff: guard,
+        req,
+        category: 'promotion',
+        action: 'freeroll_launch_tournament',
+        targetType: 'commander_freerolls',
+        targetId: freerollId,
+        targetName: freeroll.name || 'Freeroll',
+        message: `Launched Linked Tournament For ${freeroll.name || 'Freeroll'}`,
+        metadata: {
+          freeroll_id: freerollId,
+          tournament_id: tournament?.id || null,
+          blind_levels: blind_structure.length,
+          paying_places,
+        },
+      });
+    } catch {
+      /* best-effort staff audit */
+    }
+
     return res.status(201).json({
       success: true,
       data: {
         tournament,
         tournament_id: tournament?.id || null,
+        blind_structure,
+        payout_structure,
       },
     });
   } catch (err) {

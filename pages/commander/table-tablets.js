@@ -51,6 +51,7 @@ import {
 import { supabase } from '../../src/lib/supabase';
 import { HARDWARE_SCAN_EVENT } from '../../src/lib/commander/hardwareWedge';
 import { formatTableMoveSlip, autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
+import { acquireTabletCameraStream, formatCameraError } from '../../src/lib/commander/cameraErrors';
 
 const TableTabletModals = dynamic(
     () => import('../../src/components/commander/tablets/TableTabletModals'),
@@ -371,8 +372,22 @@ export default function TableTabletsPage() {
     const [scanError, setScanError] = useState('');
     const [dealerScanSubmitting, setDealerScanSubmitting] = useState(false);
     const [manualDealerCode, setManualDealerCode] = useState('');
+    const [dealerCameraFacing, setDealerCameraFacing] = useState('user');
     const [manualSeatCode, setManualSeatCode] = useState('');
     const [seatCameraFacing, setSeatCameraFacing] = useState('environment');
+    const dealerCameraSessionRef = useRef(0);
+    const dealerModalOpenRef = useRef(false);
+    dealerModalOpenRef.current = Boolean(scanningTable);
+    const dealerMountedRef = useRef(true);
+    useEffect(() => {
+        dealerMountedRef.current = true;
+        return () => {
+            dealerMountedRef.current = false;
+            dealerCameraSessionRef.current += 1;
+            if (scanIntervalRef.current) { clearTimeout(scanIntervalRef.current); scanIntervalRef.current = null; }
+            if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
+        };
+    }, []);
     const [addTimeModal, setAddTimeModal] = useState(null); // { tableNumber, seatNumber, playerName }
     const [addTimeMinutes, setAddTimeMinutes] = useState('60');
     const [crossTableMoveFor, setCrossTableMoveFor] = useState(null); // { seat, player_name, tableNumber, isTourn, entryId, tournId }
@@ -1663,61 +1678,91 @@ export default function TableTabletsPage() {
         setManualDealerCode('');
     };
 
-    const startDealerCamera = async () => {
+    const startDealerCamera = async (preferredFacing) => {
+        const targetFacing = typeof preferredFacing === 'string' && preferredFacing ? preferredFacing : dealerCameraFacing;
+        stopDealerCamera();
+        const sessionId = ++dealerCameraSessionRef.current;
         dealerScanSubmitRef.current = false; // fresh scan session
         setScanError('');
-        // Mount the video element FIRST by setting camera active before acquiring stream
-        setScanCameraActive(true);
         try {
-            const stream = await navigator.mediaDevices.getUserMedia({
-                video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
-            });
+            const stream = await acquireTabletCameraStream(targetFacing);
+            if (!dealerMountedRef.current || !dealerModalOpenRef.current || dealerCameraSessionRef.current !== sessionId) {
+                try { stream.getTracks().forEach(t => t.stop()); } catch { /* ignore */ }
+                return;
+            }
             streamRef.current = stream;
-            // Wait for video element to mount (callback ref will attach stream)
-            // Poll for up to 2 seconds
-            let attempts = 0;
-            const waitForVideo = () => {
-                if (videoRef.current) {
-                    videoRef.current.srcObject = stream;
-                    videoRef.current.play().catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
-                } else if (attempts < 20) {
-                    attempts++;
-                    setTimeout(waitForVideo, 100);
-                    return;
-                }
-                // Start cross-browser QR detection (native BarcodeDetector + lazy zxing-wasm fallback for iPad Safari)
-                Promise.all([
+
+            // Load cross-browser QR decoder (native BarcodeDetector + lazy zxing-wasm fallback for iPad Safari)
+            let decodeQrFromSource = null;
+            try {
+                const [{ ensureQrFallbackInstalled }, qrMod] = await Promise.all([
                     import('../../src/lib/commander/registerQrFallback'),
                     import('../../src/lib/commander/qrDecode'),
-                ]).then(([{ ensureQrFallbackInstalled }, { decodeQrFromSource }]) => {
-                    ensureQrFallbackInstalled();
-                    const interval = setInterval(async () => {
-                        if (!videoRef.current || videoRef.current.readyState < 2) return;
+                ]);
+                if (!dealerMountedRef.current || !dealerModalOpenRef.current || dealerCameraSessionRef.current !== sessionId) {
+                    try { stream.getTracks().forEach(t => t.stop()); } catch { /* ignore */ }
+                    if (streamRef.current === stream) streamRef.current = null;
+                    return;
+                }
+                ensureQrFallbackInstalled();
+                decodeQrFromSource = qrMod.decodeQrFromSource;
+            } catch {
+                if (dealerMountedRef.current && dealerCameraSessionRef.current === sessionId) {
+                    setScanError('Camera QR Auto-Detect Is Unsupported On This Browser. Enter Employee Code Or QR Manually Below.');
+                }
+            }
+
+            setScanCameraActive(true);
+
+            if (typeof decodeQrFromSource === 'function') {
+                const scheduleDealerDetect = () => {
+                    if (!dealerMountedRef.current || !streamRef.current || dealerCameraSessionRef.current !== sessionId) return;
+                    scanIntervalRef.current = setTimeout(async () => {
+                        if (!dealerMountedRef.current || !streamRef.current || dealerCameraSessionRef.current !== sessionId) return;
+                        const videoEl = videoRef.current;
+                        if (!videoEl || videoEl.readyState < 2) {
+                            scheduleDealerDetect();
+                            return;
+                        }
                         try {
-                            const decoded = await decodeQrFromSource(videoRef.current);
+                            const decoded = await decodeQrFromSource(videoEl);
+                            if (!dealerMountedRef.current || !streamRef.current || dealerCameraSessionRef.current !== sessionId) return;
                             if (decoded?.ok && decoded.value) {
                                 if (dealerScanSubmitRef.current) return;
                                 dealerScanSubmitRef.current = true;
                                 stopDealerCamera();
                                 handleDealerScan(decoded.value, { fromCamera: true });
+                                return;
                             }
                         } catch (e) { console.warn('[table-tablets.js]', e); }
-                    }, 260);
-                    scanIntervalRef.current = interval;
-                }).catch(() => {
-                    setScanError('Camera QR Auto-Detect Is Unsupported On This Browser. Enter Employee Code Or QR Manually Below.');
-                });
-            };
-            waitForVideo();
-        } catch {
-            setScanCameraActive(false);
-            setScanError('Camera Access Denied. Please Check Permissions.');
+                        scheduleDealerDetect();
+                    }, 220);
+                };
+                scheduleDealerDetect();
+            }
+        } catch (err) {
+            if (dealerMountedRef.current && dealerCameraSessionRef.current === sessionId) {
+                setScanCameraActive(false);
+                setScanError(formatCameraError(err, { manualHint: 'Enter Employee Code Or QR Manually Below.' }));
+            }
+        }
+    };
+
+    const toggleDealerCamera = () => {
+        const nextFacing = dealerCameraFacing === 'user' ? 'environment' : 'user';
+        setDealerCameraFacing(nextFacing);
+        if (scanCameraActive) {
+            startDealerCamera(nextFacing);
         }
     };
 
     const stopDealerCamera = () => {
-        if (scanIntervalRef.current) { clearInterval(scanIntervalRef.current); scanIntervalRef.current = null; }
+        dealerCameraSessionRef.current += 1;
+        if (scanIntervalRef.current) { clearTimeout(scanIntervalRef.current); scanIntervalRef.current = null; }
         if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
+        if (videoRef.current) {
+            try { videoRef.current.srcObject = null; } catch { /* ignore */ }
+        }
         setScanCameraActive(false);
     };
 
@@ -3446,6 +3491,8 @@ const headers = { 'Content-Type': 'application/json' };
                     streamRef={streamRef}
                     stopDealerCamera={stopDealerCamera}
                     startDealerCamera={startDealerCamera}
+                    dealerCameraFacing={dealerCameraFacing}
+                    onToggleDealerCamera={toggleDealerCamera}
                     manualDealerCode={manualDealerCode}
                     setManualDealerCode={setManualDealerCode}
                     handleDealerScan={handleDealerScan}

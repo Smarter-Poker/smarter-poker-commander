@@ -26,7 +26,8 @@ import {
   VOUCHER_CONFIG_ROLES,
 } from '../../../../src/lib/commander/freerollSecurity';
 import { QUALIFICATION_COLUMNS } from '../../../../src/lib/commander/rewardPointsRetirement';
-import { freerollFieldError } from '../index';
+import { recordStaffAction } from '../../../../src/lib/commander/staffAudit';
+import { freerollFieldError, buildRecurrenceRuleFromSettings } from '../index';
 
 let _supabase = null;
 function getSupabase() {
@@ -81,7 +82,7 @@ export default async function handler(req, res) {
 
     if (req.method === 'DELETE') {
       if (denyUnlessRole(res, guard, SUPERVISOR_ROLES, 'Deleting A Freeroll')) return;
-      return deleteFreeroll(req, res, existing);
+      return deleteFreeroll(req, res, existing, guard);
     }
 
     return res.status(405).json({
@@ -99,13 +100,61 @@ export default async function handler(req, res) {
   }
 }
 
-async function deleteFreeroll(req, res, existing) {
+export function computeFreerollAuditDiff(beforeRow = {}, afterRow = {}) {
+  const beforeSettings = normalizeFreerollSettings(beforeRow?.settings);
+  const afterSettings = normalizeFreerollSettings(afterRow?.settings);
+
+  const extractTracked = (row, settings) => ({
+    name: row?.name ?? null,
+    status: row?.status ?? null,
+    prize_pool: Number(row?.prize_pool) || 0,
+    qualification_type: row?.qualification_type ?? null,
+    qualification_threshold: Number(row?.qualification_threshold) || 0,
+    scheduled_date: row?.scheduled_date ?? null,
+    double_qualifier_voucher_value: Number(settings?.double_qualifier_voucher_value) || 0,
+    promo_fund_pool_key:
+      row?.promo_fund_pool_key || settings?.progressive_pool?.promo_fund_pool_key || null,
+  });
+
+  const prev = extractTracked(beforeRow, beforeSettings);
+  const next = extractTracked(afterRow, afterSettings);
+  const diff = {};
+  for (const key of Object.keys(prev)) {
+    if (prev[key] !== next[key]) {
+      diff[key] = { before: prev[key], after: next[key] };
+    }
+  }
+  return diff;
+}
+
+async function deleteFreeroll(req, res, existing, guard) {
   const { error: delErr } = await getSupabase()
     .from('commander_freerolls')
     .delete()
     .eq('id', existing.id)
     .eq('venue_id', existing.venue_id);
   if (delErr) throw delErr;
+
+  try {
+    await recordStaffAction({
+      staff: guard,
+      req,
+      category: 'promotion',
+      action: 'freeroll_cancelled',
+      targetType: 'commander_freerolls',
+      targetId: existing.id,
+      targetName: existing.name || 'Freeroll',
+      message: `Deleted / Cancelled Freeroll "${existing.name || existing.id}"`,
+      metadata: {
+        freeroll_id: existing.id,
+        previous_status: existing.status || null,
+        prize_pool: Number(existing.prize_pool) || 0,
+      },
+    });
+  } catch {
+    /* best-effort staff audit */
+  }
+
   return res.status(200).json({ success: true, data: { deleted_id: existing.id } });
 }
 
@@ -171,6 +220,9 @@ async function updateFreeroll(req, res, existing, guard) {
   if (body.frozen_at !== undefined) patch.frozen_at = body.frozen_at || null;
   if (body.rsvp_sent_at !== undefined) patch.rsvp_sent_at = body.rsvp_sent_at || null;
   if (body.parent_series_id !== undefined) patch.parent_series_id = body.parent_series_id || null;
+  if (body.promo_fund_pool_key !== undefined) {
+    patch.promo_fund_pool_key = body.promo_fund_pool_key ? String(body.promo_fund_pool_key).trim() : null;
+  }
   if (body.settings !== undefined) {
     const merged = req.method === 'PATCH'
       ? deepMergeSettings(normalizeFreerollSettings(existing.settings), body.settings)
@@ -181,6 +233,19 @@ async function updateFreeroll(req, res, existing, guard) {
       denyUnlessRole(res, guard, VOUCHER_CONFIG_ROLES, 'Setting A Club Voucher Value')
     ) {
       return;
+    }
+  }
+  if (
+    body.recurrence_rule !== undefined ||
+    (body.settings !== undefined && (req.method === 'PUT' || body.settings?.recurring !== undefined))
+  ) {
+    const nextRecurrence = buildRecurrenceRuleFromSettings(
+      body.recurrence_rule,
+      patch.settings || normalizeFreerollSettings(existing.settings),
+      { settings: { recurring: body.settings?.recurring ?? (patch.settings || existing.settings)?.recurring } }
+    );
+    if (nextRecurrence !== undefined) {
+      patch.recurrence_rule = nextRecurrence;
     }
   }
 
@@ -273,7 +338,15 @@ async function updateFreeroll(req, res, existing, guard) {
     if (snapErr) throw snapErr;
   }
 
-  const { data: updated, error } = await getSupabase()
+  const beforeSnapshot = {
+    ...existing,
+    settings:
+      existing?.settings && typeof existing.settings === 'object'
+        ? JSON.parse(JSON.stringify(existing.settings))
+        : existing?.settings ?? null,
+  };
+
+  let { data: updated, error } = await getSupabase()
     .from('commander_freerolls')
     .update(patch)
     .eq('id', existing.id)
@@ -281,7 +354,54 @@ async function updateFreeroll(req, res, existing, guard) {
     .select()
     .maybeSingle();
 
+  if (
+    error &&
+    patch.recurrence_rule !== undefined &&
+    (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')
+  ) {
+    const { recurrence_rule: _omit, ...fallbackPatch } = patch;
+    const retry = await getSupabase()
+      .from('commander_freerolls')
+      .update(fallbackPatch)
+      .eq('id', existing.id)
+      .eq('venue_id', existing.venue_id)
+      .select()
+      .maybeSingle();
+    updated = retry.data;
+    error = retry.error;
+  }
+
   if (error) throw error;
+
+  const afterRow = updated || { ...beforeSnapshot, ...patch };
+  const diff = computeFreerollAuditDiff(beforeSnapshot, afterRow);
+  const auditAction = patch.status === 'cancelled' && existing.status !== 'cancelled'
+    ? 'freeroll_cancelled'
+    : 'freeroll_updated';
+
+  try {
+    await recordStaffAction({
+      staff: guard,
+      req,
+      category: 'promotion',
+      action: auditAction,
+      targetType: 'commander_freerolls',
+      targetId: existing.id,
+      targetName: afterRow.name || existing.name || 'Freeroll',
+      changes: diff,
+      message:
+        auditAction === 'freeroll_cancelled'
+          ? `Cancelled Freeroll "${afterRow.name || existing.name}"`
+          : `Updated Freeroll "${afterRow.name || existing.name}"`,
+      metadata: {
+        freeroll_id: existing.id,
+        changed_fields: Object.keys(diff),
+        diff,
+      },
+    });
+  } catch {
+    /* best-effort staff audit */
+  }
 
   return res.status(200).json({
     success: true,

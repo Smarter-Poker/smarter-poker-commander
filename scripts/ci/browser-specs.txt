@@ -71,4 +71,5 @@ tests/e2e/freerolls-phase2-workflow.spec.ts
 tests/e2e/cobalt-staff-operations.spec.ts
 tests/e2e/cobalt-promotions-displays.spec.ts
 tests/e2e/cobalt-cashier.spec.ts
+tests/e2e/freerolls-phase4-interactive.spec.ts
 tests/e2e/commander-leagues-lifecycle.spec.ts

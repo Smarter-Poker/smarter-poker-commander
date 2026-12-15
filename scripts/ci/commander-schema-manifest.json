@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 133,
+  "tableCount": 136,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -544,7 +544,10 @@
       "voucher_claimed_amount": "number",
       "session_breakdown": "Json | null",
       "bagged_chips": "number | null",
-      "source_flight_id": "string | null"
+      "source_flight_id": "string | null",
+      "integrity_score": "number",
+      "integrity_flags": "Json",
+      "dispute_adjusted_minutes": "number"
     },
     "commander_freeroll_snapshots": {
       "alternate_count": "number",
@@ -608,7 +611,10 @@
       "completed_payout_total": "number | null",
       "completed_winners": "Json | null",
       "last_auto_sync_at": "string | null",
-      "bubble_nudged_at": "string | null"
+      "bubble_nudged_at": "string | null",
+      "recurrence_rule": "Json | null",
+      "chop_agreement": "Json | null",
+      "last_full_sync_at": "string | null"
     },
     "commander_game_types": {
       "color": "string | null",
@@ -2768,6 +2774,46 @@
       "updated_at": "string | null",
       "voluntary_straddle": "boolean | null",
       "wait_for_big_blind": "boolean"
+    },
+    "commander_freeroll_hour_disputes": {
+      "id": "string",
+      "venue_id": "number",
+      "freeroll_id": "string",
+      "player_id": "string",
+      "player_name": "string | null",
+      "session_date": "string",
+      "table_number": "number | null",
+      "claimed_minutes": "number",
+      "player_notes": "string | null",
+      "status": "string",
+      "approved_minutes": "number | null",
+      "reviewed_by": "string | null",
+      "reviewed_at": "string | null",
+      "reviewer_notes": "string | null",
+      "created_at": "string",
+      "updated_at": "string"
+    },
+    "commander_freeroll_rsvp_nonces": {
+      "jti": "string",
+      "freeroll_id": "string",
+      "venue_id": "number",
+      "player_id": "string",
+      "action_status": "string",
+      "consumed_at": "string",
+      "expires_at": "string"
+    },
+    "commander_freeroll_club_templates": {
+      "id": "string",
+      "venue_id": "number",
+      "operator_group_key": "string | null",
+      "name": "string",
+      "subtitle": "string | null",
+      "category": "string",
+      "qualification_type": "string",
+      "template_payload": "Json",
+      "created_by": "string | null",
+      "created_at": "string",
+      "updated_at": "string"
     }
   },
   "rpcs": {
@@ -3041,6 +3087,15 @@
       ],
       "sourceMigration": "20261212160626_commander_floor_wave3_atomic_rpcs.sql"
     },
+    "commander_freeroll_aggregate_sessions": {
+      "params": [
+        "p_as_of",
+        "p_venue_ids",
+        "p_window_end",
+        "p_window_start"
+      ],
+      "sourceMigration": "20261214183836_commander_freerolls_phase4_master_suite.sql"
+    },
     "commander_freeroll_award_bonus": {
       "params": [
         "p_amount",
@@ -3071,6 +3126,17 @@
         "p_venue_id"
       ],
       "sourceMigration": "20261210235510_commander_freeroll_attendance.sql"
+    },
+    "commander_freeroll_podium_autoseat": {
+      "params": [
+        "p_default_chips",
+        "p_freeroll_id",
+        "p_max_seats_per_table",
+        "p_qualification_id",
+        "p_tournament_id",
+        "p_venue_id"
+      ],
+      "sourceMigration": "20261214183836_commander_freerolls_phase4_master_suite.sql"
     },
     "commander_freeroll_redeem_points": {
       "params": [
@@ -3689,5 +3755,5 @@
       ]
     }
   },
-  "rpcCount": 102
+  "rpcCount": 104
 }
