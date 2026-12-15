@@ -21,6 +21,7 @@ export default function DistributionHealthCard() {
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [copiedEmbed, setCopiedEmbed] = useState(false);
+  const [copiedCalendar, setCopiedCalendar] = useState(false);
   const [notice, setNotice] = useState(null);
 
   // Fill-This-Table quick composer
@@ -361,6 +362,26 @@ export default function DistributionHealthCard() {
               </div>
               <Users className="w-4 h-4 text-[#F2F7FF]" />
             </div>
+
+            <div className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] flex items-center justify-between">
+              <div>
+                <p className="text-xs font-semibold text-white">Broadcast Tournaments</p>
+                <p className="text-sm font-bold text-[#F2F7FF]">
+                  {(data.floor?.tournaments_broadcast_count ?? 0).toLocaleString()}
+                </p>
+              </div>
+              <Calendar className="w-4 h-4 text-[#F2F7FF]" />
+            </div>
+
+            <div className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] flex items-center justify-between">
+              <div>
+                <p className="text-xs font-semibold text-white">Active Promotions</p>
+                <p className="text-sm font-bold text-[#F2F7FF]">
+                  {(data.floor?.active_promotions_count ?? 0).toLocaleString()}
+                </p>
+              </div>
+              <Megaphone className="w-4 h-4 text-[#F2F7FF]" />
+            </div>
           </div>
         )}
 
@@ -382,6 +403,34 @@ export default function DistributionHealthCard() {
             </div>
             <pre className="text-[11px] font-mono text-[#BDD0E2] overflow-x-auto whitespace-pre-wrap break-all bg-[#0A1829] p-2.5 rounded-lg border border-[#2A4560]">
               {data.embed.html}
+            </pre>
+          </div>
+        )}
+
+        {/* Subscribeable Tournament Calendar Feed */}
+        {data?.embed?.calendar_feed_url && (
+          <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                <Calendar className="w-4 h-4 text-[#F2F7FF]" /> Tournament Calendar Feed
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    navigator.clipboard.writeText(data.embed.calendar_feed_url);
+                    setCopiedCalendar(true);
+                    setTimeout(() => setCopiedCalendar(false), 2000);
+                  } catch { /* clipboard unavailable */ }
+                }}
+                className="min-h-[44px] px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1054AE]/30 border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
+              >
+                {copiedCalendar ? <Check className="w-3.5 h-3.5 text-[#F2F7FF]" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedCalendar ? 'Copied' : 'Copy Calendar URL'}
+              </button>
+            </div>
+            <pre className="text-xs font-mono text-[#BDD0E2] overflow-x-auto whitespace-pre-wrap break-all bg-[#0A1829] p-2.5 rounded-lg border border-[#2A4560]">
+              {data.embed.calendar_feed_url}
             </pre>
           </div>
         )}

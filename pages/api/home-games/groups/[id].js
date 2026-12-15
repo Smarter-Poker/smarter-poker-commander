@@ -286,22 +286,36 @@ async function updateGroup(req, res, id) {
     }
 
     // Keep linked social_pages.is_public in atomic lockstep with commander_home_groups.is_private
+    let socialPageSynced = null;
     if (updates.is_private !== undefined) {
       try {
         const { error: syncError } = await getSupabase()
           .from('social_pages')
-          .update({ is_public: !updated.is_private })
+          .update({
+            is_public: !updated.is_private,
+            updated_at: new Date().toISOString(),
+          })
           .eq('linked_entity_type', 'home_group')
           .eq('linked_entity_id', String(id));
         if (syncError) {
+          socialPageSynced = false;
+          try { reportApiError(syncError, req); } catch { /* ignore telemetry failure */ }
           console.warn('[home-games/groups/[id]] social_pages visibility sync warning:', syncError.message || syncError);
+        } else {
+          socialPageSynced = true;
         }
       } catch (syncErr) {
+        socialPageSynced = false;
+        try { reportApiError(syncErr, req); } catch { /* ignore telemetry failure */ }
         console.warn('[home-games/groups/[id]] social_pages visibility sync warning:', syncErr?.message || syncErr);
       }
     }
 
-    return res.status(200).json({ success: true, group: toStaffGroup(updated) });
+    return res.status(200).json({
+      success: true,
+      group: toStaffGroup(updated),
+      ...(socialPageSynced !== null ? { social_page_synced: socialPageSynced } : {}),
+    });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.error('[home-games/groups/[id]] Update group error:', error);

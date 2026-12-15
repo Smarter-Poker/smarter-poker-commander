@@ -134,14 +134,15 @@ export default async function handler(req, res) {
           .limit(500),
         supabase
           .from('commander_tournaments')
-          .select('id, status')
+          .select('id, status, scheduled_start')
           .eq('venue_id', venueId)
-          .eq('broadcast_to_smarter', true)
+          .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
+          .is('settings->>test_batch', null)
           .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table'])
           .limit(200),
         supabase
           .from('commander_promotions')
-          .select('id')
+          .select('id, status, end_date')
           .eq('venue_id', venueId)
           .eq('is_active', true)
           .limit(100),
@@ -169,14 +170,27 @@ export default async function handler(req, res) {
     if (gamesRes.error) console.warn('[distribution/health] Games lookup warning:', gamesRes.error.message || gamesRes.error);
     if (tablesRes.error) console.warn('[distribution/health] Tables lookup warning:', tablesRes.error.message || tablesRes.error);
     if (waitlistRes.error) console.warn('[distribution/health] Waitlist lookup warning:', waitlistRes.error.message || waitlistRes.error);
+    if (tournamentsRes.error) console.warn('[distribution/health] Tournaments lookup warning:', tournamentsRes.error.message || tournamentsRes.error);
+    if (promosRes.error) console.warn('[distribution/health] Promotions lookup warning:', promosRes.error.message || promosRes.error);
 
     const venue = venueRes.data;
     const socialPage = Array.isArray(socialRes.data) ? (socialRes.data[0] || null) : null;
     const activeGames = Array.isArray(gamesRes.data) ? gamesRes.data : [];
     const tables = Array.isArray(tablesRes.data) ? tablesRes.data : [];
     const activeWaitlist = Array.isArray(waitlistRes.data) ? waitlistRes.data : [];
-    const broadcastTournaments = Array.isArray(tournamentsRes?.data) ? tournamentsRes.data : [];
-    const activePromotions = Array.isArray(promosRes?.data) ? promosRes.data : [];
+    const staleCutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+    const broadcastTournaments = (Array.isArray(tournamentsRes?.data) ? tournamentsRes.data : []).filter((t) => {
+      if (t.status === 'running' || t.status === 'paused' || t.status === 'final_table') return true;
+      if (!t.scheduled_start) return true;
+      const ms = Date.parse(t.scheduled_start);
+      return !Number.isFinite(ms) || ms >= staleCutoffMs;
+    });
+    const nowIso = new Date().toISOString();
+    const activePromotions = (Array.isArray(promosRes?.data) ? promosRes.data : []).filter((p) => {
+      if (p.status && p.status !== 'active') return false;
+      if (p.end_date && String(p.end_date) < nowIso.slice(0, 10)) return false;
+      return true;
+    });
 
     const health = evaluateDistributionHealth({
       venue,

@@ -121,6 +121,7 @@ export default function RegisterPage() {
   const lockedTier = queryTier && TIERS[queryTier] ? queryTier : null;
   const isHomeGameFlow = lockedTier === 'home_game';
   const [linkedVenueId, setLinkedVenueId] = useState(null);
+  const [linkedVenueMeta, setLinkedVenueMeta] = useState(null);
 
   const [step, setStep] = useState(1);
   const formCardRef = useRef(null);
@@ -167,26 +168,51 @@ export default function RegisterPage() {
   });
 
   // Pre-fill existing Poker Near Me listing when arriving via ?venue_id=<id>
+  // Uses same-origin /api/commander/venues/:id (zero cross-origin CORS dependency).
   useEffect(() => {
     if (!router.isReady || !queryVenueId) return;
     let cancelled = false;
     setLinkedVenueId(queryVenueId);
     (async () => {
       try {
-        const res = await fetch(`https://smarter.poker/api/poker/venues?id=${encodeURIComponent(String(queryVenueId))}`, { cache: 'no-store' });
+        const res = await fetch(`/api/commander/venues/${encodeURIComponent(String(queryVenueId))}`, { cache: 'no-store' });
+        if (res.status === 404) {
+          if (!cancelled) {
+            setLinkedVenueId(null);
+            setLinkedVenueMeta({ id: queryVenueId, notFound: true });
+          }
+          return;
+        }
         if (!res.ok) return;
         const json = await res.json();
-        const found = json?.venue || (Array.isArray(json?.data) ? json.data[0] : json?.data);
+        const found = json?.data?.venue || json?.venue || null;
         if (!cancelled && found && found.id) {
+          const ineligible = found.is_suppressed === true || found.is_active === false || found.canonical_venue_id != null;
+          const alreadyClaimed = Boolean(found.is_claimed || found.commander_enabled);
+          setLinkedVenueMeta({
+            id: found.id,
+            name: found.name || '',
+            city: found.city || '',
+            state: found.state ? String(found.state).trim().toUpperCase() : '',
+            ineligible,
+            alreadyClaimed,
+            notFound: false,
+          });
+          if (ineligible) {
+            setLinkedVenueId(null);
+            return;
+          }
+          const normalizedState = found.state ? String(found.state).trim().toUpperCase() : '';
           setClubInfo((prev) => ({
             ...prev,
             name: prev.name || found.name || '',
             address: prev.address || found.address || '',
             city: prev.city || found.city || '',
-            state: prev.state || found.state || '',
-            zip: prev.zip || found.zip_code || found.zip || '',
+            state: prev.state || normalizedState,
+            zip: prev.zip || found.zip || found.zip_code || '',
             phone: prev.phone || found.phone || '',
             website: prev.website || found.website || '',
+            tables: prev.tables || (found.poker_tables ? String(found.poker_tables) : ''),
           }));
         }
       } catch {
@@ -661,7 +687,7 @@ export default function RegisterPage() {
           ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
         },
         body: JSON.stringify({
-          venue_id: linkedVenueId || queryVenueId || null,
+          venue_id: linkedVenueId || null,
           clubInfo: {
             ...clubInfo,
             email: ownerEmail,
@@ -1078,6 +1104,54 @@ export default function RegisterPage() {
                   ? 'Tell Us About Your Home Game. Only Name, City, And State Are Required.'
                   : 'Tell Us About Your Poker Room. Street Address Is Optional For Home Games And Charity Events.'}
               </p>
+
+              {(linkedVenueId || linkedVenueMeta) && (
+                <div
+                  data-testid="register-claim-listing-banner"
+                  className="rounded-xl p-3.5 border border-[#1054AE]/50 bg-[#0A1829] space-y-2"
+                >
+                  {linkedVenueMeta?.notFound ? (
+                    <p className="text-sm text-[#FCA5A5] font-medium">
+                      That Poker Near Me Listing Was Not Found. Enter Your Venue Details Below To Create A New Listing.
+                    </p>
+                  ) : linkedVenueMeta?.ineligible ? (
+                    <p className="text-sm text-[#FCA5A5] font-medium">
+                      This Poker Near Me Listing ({linkedVenueMeta.name || `#${linkedVenueMeta.id}`}) Is Inactive Or Merged And Cannot Be Claimed. Enter Your Venue Details Below To Register A New Listing.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-semibold text-[#60A5FA]">
+                            Claiming Existing Poker Near Me Listing
+                          </p>
+                          <p className="text-sm font-bold text-[#F2F7FF]">
+                            {linkedVenueMeta?.name || clubInfo.name || `Venue #${linkedVenueId}`}
+                            {linkedVenueMeta?.city || linkedVenueMeta?.state
+                              ? ` · ${[linkedVenueMeta.city, linkedVenueMeta.state].filter(Boolean).join(', ')}`
+                              : ''}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLinkedVenueId(null);
+                            setLinkedVenueMeta(null);
+                          }}
+                          className="min-h-[44px] px-3 py-2 rounded-lg border border-[#445E77] bg-[#132A42] hover:bg-[#1054AE]/30 text-xs font-semibold text-[#F2F7FF]"
+                        >
+                          Register A Different Venue Instead
+                        </button>
+                      </div>
+                      {linkedVenueMeta?.alreadyClaimed && (
+                        <p className="text-xs text-[#FCA5A5]">
+                          This Room Is Already Managed On Club Commander. Sign In With The Room Owner Account Or Register A Different Venue Instead.
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
 
               <div>
                 <label htmlFor="reg-club-name" className="block text-sm text-[#BDD0E2] mb-1.5">

@@ -34,7 +34,7 @@ function makeMockSb({ venues = [], subs = [], staff = [] }) {
 describe('Club Commander <-> Poker Near Me Claim & Sync Bridge Laws', () => {
   it('resolveVenueClaim accepts explicit venueId for unclaimed PNM listings and blocks hijacking of claimed rooms', async () => {
     const sbUnclaimed = makeMockSb({
-      venues: [{ id: 1828, name: 'Lodge Card Club', address: '100 Main St', claimed_by: null, is_claimed: false }],
+      venues: [{ id: 1828, name: 'Lodge Card Club', address: '100 Main St', claimed_by: null, is_claimed: false, is_active: true, is_suppressed: false, canonical_venue_id: null }],
     });
     const resUnclaimed = await resolveVenueClaim(sbUnclaimed, {
       name: 'Different Draft Name',
@@ -46,7 +46,7 @@ describe('Club Commander <-> Poker Near Me Claim & Sync Bridge Laws', () => {
     expect(resUnclaimed.owned).toBe(false);
 
     const sbClaimedOther = makeMockSb({
-      venues: [{ id: 1828, name: 'Lodge Card Club', address: '100 Main St', claimed_by: 'owner-other', is_claimed: true }],
+      venues: [{ id: 1828, name: 'Lodge Card Club', address: '100 Main St', claimed_by: 'owner-other', is_claimed: true, is_active: true, is_suppressed: false, canonical_venue_id: null }],
     });
     const resHijack = await resolveVenueClaim(sbClaimedOther, {
       name: 'Lodge Card Club',
@@ -67,22 +67,92 @@ describe('Club Commander <-> Poker Near Me Claim & Sync Bridge Laws', () => {
     expect(resSameOwner.owned).toBe(true);
   });
 
-  it('wires ?venue_id= handoff in register.js, social_pages sync in home-games/groups/[id].js, PNM/calendar QR modes, and distribution health counts', () => {
+  it('resolveVenueClaim fails closed on malformed, missing, suppressed, inactive, or aliased explicit venueId', async () => {
+    const sbEmpty = makeMockSb({ venues: [] });
+
+    const resMalformed = await resolveVenueClaim(sbEmpty, {
+      name: 'Draft Room',
+      address: null,
+      callerId: 'user-1',
+      venueId: 'not-a-number',
+    });
+    expect(resMalformed.refuse?.status).toBe(400);
+    expect(resMalformed.refuse?.body?.code).toBe('INVALID_VENUE_ID');
+
+    const resMissing = await resolveVenueClaim(sbEmpty, {
+      name: 'Draft Room',
+      address: null,
+      callerId: 'user-1',
+      venueId: 999999,
+    });
+    expect(resMissing.refuse?.status).toBe(404);
+    expect(resMissing.refuse?.body?.code).toBe('VENUE_NOT_FOUND');
+
+    const sbSuppressed = makeMockSb({
+      venues: [{ id: 1829, name: 'Closed Room', claimed_by: null, is_claimed: false, is_active: true, is_suppressed: true, canonical_venue_id: null }],
+    });
+    const resSuppressed = await resolveVenueClaim(sbSuppressed, {
+      name: 'Closed Room',
+      address: null,
+      callerId: 'user-1',
+      venueId: 1829,
+    });
+    expect(resSuppressed.refuse?.status).toBe(409);
+    expect(resSuppressed.refuse?.body?.code).toBe('VENUE_INELIGIBLE');
+
+    const sbAliased = makeMockSb({
+      venues: [{ id: 1830, name: 'Alias Room', claimed_by: null, is_claimed: false, is_active: true, is_suppressed: false, canonical_venue_id: 1828 }],
+    });
+    const resAliased = await resolveVenueClaim(sbAliased, {
+      name: 'Alias Room',
+      address: null,
+      callerId: 'user-1',
+      venueId: 1830,
+    });
+    expect(resAliased.refuse?.status).toBe(409);
+    expect(resAliased.refuse?.body?.code).toBe('VENUE_INELIGIBLE');
+  });
+
+  it('hardens register.js (same-origin venue prefill + claim banner), create-subscription.js (rollback + non-clobber), distribution health + UI, home-group sync, and QR modes', () => {
     const registerSrc = read('pages/commander/register.js');
+    const createSubSrc = read('pages/api/create-subscription.js');
     const homeGroupApiSrc = read('pages/api/home-games/groups/[id].js');
     const distHealthSrc = read('pages/api/distribution/health.js');
+    const distCardSrc = read('src/components/commander/DistributionHealthCard.jsx');
     const qrSrc = read('pages/commander/qr-code.js');
     const settingsMoreSrc = read('src/components/commander/settings/SettingsMorePanel.jsx');
 
+    // Same-origin fetch (zero CORS dependency on smarter.poker) + unlinkable claim banner
     expect(registerSrc).toContain('router.query.venue_id');
-    expect(registerSrc).toContain('venue_id: linkedVenueId || queryVenueId || null');
+    expect(registerSrc).toContain('/api/commander/venues/${encodeURIComponent(String(queryVenueId))}');
+    expect(registerSrc).not.toContain('https://smarter.poker/api/poker/venues?id=');
+    expect(registerSrc).toContain('venue_id: linkedVenueId || null');
+    expect(registerSrc).toContain('register-claim-listing-banner');
+    expect(registerSrc).toContain('Register A Different Venue Instead');
+
+    // Rollback of claimed existing venue + non-clobbering venuePatch + owner re-registration gate
+    expect(createSubSrc).toContain('claimedExistingVenue');
+    expect(createSubSrc).toContain('create-subscription:poker_venues.unclaim');
+    expect(createSubSrc).toContain('isOwnerReclaimingSameVenue');
+
+    // Home group social_pages lockstep sync with updated_at + error reporting + response flag
     expect(homeGroupApiSrc).toContain("from('social_pages')");
     expect(homeGroupApiSrc).toContain('is_public: !updated.is_private');
+    expect(homeGroupApiSrc).toContain('social_page_synced');
+
+    // Distribution health API excludes test_batch, stale scheduled rows, and expired promos; UI renders all 3
     expect(distHealthSrc).toContain('tournaments_broadcast_count');
     expect(distHealthSrc).toContain('active_promotions_count');
     expect(distHealthSrc).toContain('calendar_feed_url');
+    expect(distHealthSrc).toContain("settings->>test_batch");
+    expect(distCardSrc).toContain('tournaments_broadcast_count');
+    expect(distCardSrc).toContain('active_promotions_count');
+    expect(distCardSrc).toContain('calendar_feed_url');
+
+    // QR modes guard empty vid and wrap print poster URLs cleanly
     expect(qrSrc).toContain("id: 'pnm_listing'");
     expect(qrSrc).toContain("id: 'calendar_feed'");
+    expect(qrSrc).toContain("wordBreak: 'break-all'");
     expect(settingsMoreSrc).toContain('DistributionHealthCard');
     expect(settingsMoreSrc).toContain('/commander/qr-code');
   });

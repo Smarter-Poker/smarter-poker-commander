@@ -95,7 +95,7 @@ const QR_MODES = [
     headline: 'Scan For Room Profile',
     subtitle: 'View Hours, Reviews, Live Games And Tournaments On Poker Near Me',
     icon: Globe,
-    buildUrl: (vid) => `https://smarter.poker/hub/venues/${encodeURIComponent(String(vid || ''))}?ref=qr_${encodeURIComponent(String(vid || ''))}`,
+    buildUrl: (vid) => (vid ? `https://smarter.poker/hub/venues/${encodeURIComponent(String(vid))}?ref=qr_${encodeURIComponent(String(vid))}` : ''),
     fileSuffix: 'poker-near-me-qr',
   },
   {
@@ -104,7 +104,7 @@ const QR_MODES = [
     headline: 'Subscribe To Schedule',
     subtitle: 'Sync Live Daily Tournaments Directly To Apple, Google Or Outlook Calendar',
     icon: Calendar,
-    buildUrl: (vid) => `https://smarter.poker/api/poker/calendar-feed?venue_id=${encodeURIComponent(String(vid || ''))}`,
+    buildUrl: (vid) => (vid ? `https://smarter.poker/api/poker/calendar-feed?venue_id=${encodeURIComponent(String(vid))}` : ''),
     fileSuffix: 'calendar-feed-qr',
   },
   {
@@ -733,7 +733,7 @@ export default function VenueQRCodePage() {
             <div style={{ border: '4px solid #040D18', borderRadius: 20, padding: 20, background: '#FFFFFF', marginBottom: 24 }}>
               {qrUrl && <img src={qrImage} alt={`${activeMode.label} Poster QR`} style={{ width: 380, height: 380, display: 'block' }} />}
             </div>
-            <p style={{ fontSize: 14, fontFamily: 'monospace', color: '#334155', margin: '0 0 12px', textAlign: 'center' }}>
+            <p style={{ fontSize: 14, fontFamily: 'monospace', color: '#334155', margin: '0 0 12px', textAlign: 'center', wordBreak: 'break-all', maxWidth: '100%' }}>
               {qrUrl}
             </p>
             <p style={{ fontSize: 12, fontWeight: 700, color: '#475569', letterSpacing: 2, textTransform: 'uppercase', margin: 0 }}>
