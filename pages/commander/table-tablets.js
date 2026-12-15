@@ -654,14 +654,23 @@ export default function TableTabletsPage() {
     }, [fullscreenTable, lockedTable]);
 
     // ── Cleanup camera streams on unmount - prevents tablet camera resource leaks ──
+    const dealerCloseTimerRef = useRef(null);
+    const handleDealerScanRef = useRef(null);
     useEffect(() => {
         return () => {
             scannerGenRef.current += 1;
+            if (dealerCloseTimerRef.current) { clearTimeout(dealerCloseTimerRef.current); dealerCloseTimerRef.current = null; }
             if (seatScannerTimeoutRef.current) { clearTimeout(seatScannerTimeoutRef.current); seatScannerTimeoutRef.current = null; }
-            if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
-            if (seatScannerStreamRef.current) { seatScannerStreamRef.current.getTracks().forEach(t => t.stop()); seatScannerStreamRef.current = null; }
-            if (scanIntervalRef.current) { clearInterval(scanIntervalRef.current); scanIntervalRef.current = null; }
-            if (typeof seatScanIntervalRef !== 'undefined' && seatScanIntervalRef?.current) { clearInterval(seatScanIntervalRef.current); seatScanIntervalRef.current = null; }
+            if (streamRef.current) {
+                streamRef.current.getTracks().forEach((t) => { try { t.onended = null; } catch { /* ignore */ } try { t.stop(); } catch { /* ignore */ } });
+                streamRef.current = null;
+            }
+            if (seatScannerStreamRef.current) {
+                seatScannerStreamRef.current.getTracks().forEach((t) => { try { t.onended = null; } catch { /* ignore */ } try { t.stop(); } catch { /* ignore */ } });
+                seatScannerStreamRef.current = null;
+            }
+            if (scanIntervalRef.current) { clearTimeout(scanIntervalRef.current); scanIntervalRef.current = null; }
+            if (typeof seatScanIntervalRef !== 'undefined' && seatScanIntervalRef?.current) { clearTimeout(seatScanIntervalRef.current); seatScanIntervalRef.current = null; }
         };
     }, []);
 
@@ -1941,7 +1950,15 @@ export default function TableTabletsPage() {
     );
 
     // Dealer scan functions
+    const clearDealerCloseTimer = () => {
+        if (dealerCloseTimerRef.current) {
+            clearTimeout(dealerCloseTimerRef.current);
+            dealerCloseTimerRef.current = null;
+        }
+    };
+
     const openDealerScan = (tableNumber) => {
+        clearDealerCloseTimer();
         setScanningTable(tableNumber);
         setScanResult(null);
         setScanError('');
@@ -1949,6 +1966,7 @@ export default function TableTabletsPage() {
     };
 
     const closeDealerScan = () => {
+        clearDealerCloseTimer();
         stopDealerCamera();
         setScanningTable(null);
         setScanResult(null);
@@ -2072,7 +2090,13 @@ export default function TableTabletsPage() {
     const stopDealerCamera = () => {
         dealerCameraSessionRef.current += 1;
         if (scanIntervalRef.current) { clearTimeout(scanIntervalRef.current); scanIntervalRef.current = null; }
-        if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
+        if (streamRef.current) {
+            streamRef.current.getTracks().forEach((t) => {
+                try { t.onended = null; } catch { /* ignore */ }
+                try { t.stop(); } catch { /* ignore */ }
+            });
+            streamRef.current = null;
+        }
         if (videoRef.current) {
             try { videoRef.current.srcObject = null; } catch { /* ignore */ }
         }
@@ -2084,6 +2108,7 @@ export default function TableTabletsPage() {
 
     const handleDealerScan = async (qrCode, { fromCamera = false } = {}) => {
         if (!fromCamera && dealerScanSubmitRef.current) return;
+        clearDealerCloseTimer();
         dealerScanSubmitRef.current = true;
         setDealerScanSubmitting(true);
         setScanError('');
@@ -2108,7 +2133,10 @@ export default function TableTabletsPage() {
                 fetchAll();
                 broadcastChange('dealers');
                 broadcastChange('tables');
-                setTimeout(() => closeDealerScan(), data.data?.push_string_warning ? 6000 : 4000);
+                dealerCloseTimerRef.current = setTimeout(() => {
+                    dealerCloseTimerRef.current = null;
+                    closeDealerScan();
+                }, data.data?.push_string_warning ? 6000 : 4000);
             } else {
                 playScanTone('error');
                 setScanError(apiError(data, 'Failed To Assign Dealer'));
@@ -2127,7 +2155,10 @@ export default function TableTabletsPage() {
                     table_number: scanningTable,
                     queued: true,
                 });
-                setTimeout(() => closeDealerScan(), 3500);
+                dealerCloseTimerRef.current = setTimeout(() => {
+                    dealerCloseTimerRef.current = null;
+                    closeDealerScan();
+                }, 3500);
             } else {
                 playScanTone('error');
                 setScanError('Network Error');
@@ -2137,10 +2168,13 @@ export default function TableTabletsPage() {
             setDealerScanSubmitting(false);
         }
     };
+    handleDealerScanRef.current = handleDealerScan;
 
     const handleUndoDealerPush = async () => {
         if (undoingDealerPush || !venueId) return;
+        clearDealerCloseTimer();
         setUndoingDealerPush(true);
+        setScanError('');
         try {
             const res = await commanderFetch('/api/commander/dealers/undo-push', {
                 method: 'POST',
@@ -2155,10 +2189,13 @@ export default function TableTabletsPage() {
                 broadcastChange('tables');
                 closeDealerScan();
             } else {
-                setScanError(apiError(data, 'Unable To Undo Dealer Push'));
+                const msg = apiError(data, 'Unable To Undo Dealer Push');
+                setScanError(msg);
+                setToast({ type: 'error', text: msg });
             }
         } catch {
             setScanError('Network Error');
+            setToast({ type: 'error', text: 'Network Error' });
         } finally {
             setUndoingDealerPush(false);
         }
@@ -2718,12 +2755,18 @@ const headers = { 'Content-Type': 'application/json' };
             seatScannerTimeoutRef.current = null;
         }
         if (seatScanIntervalRef.current) {
-            clearInterval(seatScanIntervalRef.current);
+            clearTimeout(seatScanIntervalRef.current);
             seatScanIntervalRef.current = null;
         }
         if (seatScannerStreamRef.current) {
-            seatScannerStreamRef.current.getTracks().forEach(t => t.stop());
+            seatScannerStreamRef.current.getTracks().forEach((t) => {
+                try { t.onended = null; } catch { /* ignore */ }
+                try { t.stop(); } catch { /* ignore */ }
+            });
             seatScannerStreamRef.current = null;
+        }
+        if (seatScannerVideoRef.current) {
+            try { seatScannerVideoRef.current.srcObject = null; } catch { /* ignore */ }
         }
     }, []);
 
@@ -2778,21 +2821,20 @@ const headers = { 'Content-Type': 'application/json' };
             seatScannerTimeoutRef.current = null;
             if (scannerGenRef.current !== gen) return;
             try {
-                const stream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode, width: { ideal: 640 }, height: { ideal: 480 } }
-                });
+                const { stream } = await acquireTabletCameraStream(facingMode);
                 // If scanner was closed or flipped while getUserMedia was pending, release tracks immediately
                 if (scannerGenRef.current !== gen) {
-                    stream.getTracks().forEach(t => t.stop());
+                    stream.getTracks().forEach((t) => { try { t.onended = null; } catch { /* ignore */ } t.stop(); });
                     return;
                 }
                 seatScannerStreamRef.current = stream;
+                const seatScanStartMs = Date.now();
                 // Poll for video element mount (up to 2s)
                 let attempts = 0;
                 const waitForVideo = () => {
                     if (scannerGenRef.current !== gen) {
                         if (seatScannerStreamRef.current === stream) {
-                            stream.getTracks().forEach(t => t.stop());
+                            stream.getTracks().forEach((t) => { try { t.onended = null; } catch { /* ignore */ } t.stop(); });
                             seatScannerStreamRef.current = null;
                         }
                         return;
@@ -2812,26 +2854,39 @@ const headers = { 'Content-Type': 'application/json' };
                     ]).then(([{ ensureQrFallbackInstalled }, { decodeQrFromSource }]) => {
                         if (scannerGenRef.current !== gen) return;
                         ensureQrFallbackInstalled();
-                        seatScanIntervalRef.current = setInterval(async () => {
+                        const scheduleSeatDetect = async () => {
                             if (scannerGenRef.current !== gen) return;
                             if (!seatScannerStreamRef.current || !seatScannerVideoRef.current) return;
-                            if (seatScannerVideoRef.current.readyState < 2) return;
-                            try {
-                                const decoded = await decodeQrFromSource(seatScannerVideoRef.current);
-                                if (scannerGenRef.current !== gen) return;
-                                if (decoded?.ok && decoded.value) {
-                                    if (seatSubmitRef.current) return;
-                                    seatSubmitRef.current = true;
-                                    handleSeatScanRef.current?.(decoded.value, tableNumber, seatNumber);
-                                }
-                            } catch (e) { console.warn('[table-tablets.js]', e); }
-                        }, 260);
+                            const delay = computeAdaptiveScanDelayMs(Date.now() - seatScanStartMs, {
+                                hidden: typeof document !== 'undefined' && document.hidden,
+                            });
+                            if (delay === null) {
+                                seatScanIntervalRef.current = setTimeout(scheduleSeatDetect, 600);
+                                return;
+                            }
+                            if (seatScannerVideoRef.current.readyState >= 2) {
+                                try {
+                                    const decoded = await decodeQrFromSource(seatScannerVideoRef.current);
+                                    if (scannerGenRef.current !== gen) return;
+                                    if (decoded?.ok && decoded.value) {
+                                        if (seatSubmitRef.current) return;
+                                        seatSubmitRef.current = true;
+                                        handleSeatScanRef.current?.(decoded.value, tableNumber, seatNumber);
+                                        return;
+                                    }
+                                } catch (e) { console.warn('[table-tablets.js]', e); }
+                            }
+                            if (scannerGenRef.current === gen && seatScannerStreamRef.current) {
+                                seatScanIntervalRef.current = setTimeout(scheduleSeatDetect, delay);
+                            }
+                        };
+                        seatScanIntervalRef.current = setTimeout(scheduleSeatDetect, 180);
                     }).catch(() => {});
                 };
                 waitForVideo();
-            } catch {
+            } catch (err) {
                 if (scannerGenRef.current !== gen) return;
-                setToast({ type: 'error', text: 'Camera Unavailable - Enter Member Number Or QR Below' });
+                setToast({ type: 'error', text: formatCameraError(err, { manualHint: 'Enter Member Number Or QR Below.' }) });
             }
         }, 300);
     }, [stopSeatScannerMedia]);
@@ -2882,7 +2937,7 @@ const headers = { 'Content-Type': 'application/json' };
             const code = String(parsed.code || parsed.raw || '').trim();
             if (!code || dealerScanSubmitRef.current) return;
             event.preventDefault();
-            handleDealerScan(code, { fromCamera: false });
+            handleDealerScanRef.current?.(code, { fromCamera: false });
         };
         window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
         return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);

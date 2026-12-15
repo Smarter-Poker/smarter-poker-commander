@@ -163,7 +163,8 @@ export default async function handler(req, res) {
               .from('commander_dealers')
               .select('id, user_id, name, employee_id, is_active')
               .eq('venue_id', venueId)
-              .limit(200);
+              .eq('is_active', true)
+              .limit(500);
           if (venueDealersErr) throw venueDealersErr;
 
           const activeDealers = (venueDealers || []).filter((d) => d.is_active !== false);
@@ -193,55 +194,78 @@ export default async function handler(req, res) {
           const nowIso = new Date(nowMs).toISOString();
           let previousDealerEnded = null;
           let outgoingDealerId = null;
-          try {
-              const { data: prevRot, error: prevRotErr } = await getSupabase()
-                  .from('commander_dealer_rotations')
-                  .select('id, dealer_id, dealer_name, started_at')
-                  .eq('venue_id', venueId)
-                  .eq('table_number', tableNum)
-                  .is('ended_at', null)
-                  .limit(5);
-              if (prevRotErr) {
-                  console.warn('[dealer/scan-in] previous rotation read warning:', prevRotErr.message || prevRotErr);
-              } else if (Array.isArray(prevRot) && prevRot.length > 0) {
-                  const activeRow = prevRot[0];
-                  const activeStartedMs = activeRow.started_at ? Date.parse(activeRow.started_at) : NaN;
-                  const sameDealer = activeRow.dealer_id && String(activeRow.dealer_id) === String(dealerId);
-                  if (sameDealer && Number.isFinite(activeStartedMs) && (nowMs - activeStartedMs) < SAME_DEALER_RESCAN_COOLDOWN_MS) {
-                      return res.status(200).json({
-                          success: true,
-                          data: {
-                              dealer: {
-                                  name: dealerName,
-                                  photo_url: member.photo_url,
-                                  started_at: activeRow.started_at,
-                              },
-                              rotation_id: activeRow.id,
-                              table_number: tableNum,
+          const { data: prevRot, error: prevRotErr } = await getSupabase()
+              .from('commander_dealer_rotations')
+              .select('id, dealer_id, dealer_name, started_at')
+              .eq('venue_id', venueId)
+              .eq('table_number', tableNum)
+              .is('ended_at', null)
+              .order('started_at', { ascending: false })
+              .limit(10);
+          if (prevRotErr) {
+              console.warn('[dealer/scan-in] previous rotation read warning:', prevRotErr.message || prevRotErr);
+          } else if (Array.isArray(prevRot) && prevRot.length > 0) {
+              const activeRow = prevRot[0];
+              const activeStartedMs = activeRow.started_at ? Date.parse(activeRow.started_at) : NaN;
+              const sameDealer = activeRow.dealer_id && String(activeRow.dealer_id) === String(dealerId);
+              if (sameDealer && Number.isFinite(activeStartedMs) && (nowMs - activeStartedMs) < SAME_DEALER_RESCAN_COOLDOWN_MS) {
+                  return res.status(200).json({
+                      success: true,
+                      data: {
+                          dealer: {
+                              name: dealerName,
+                              photo_url: staffBadge?.photo_url || member?.photo_url || null,
                               started_at: activeRow.started_at,
-                              already_active: true,
-                              rotation_completed: false,
-                              message: `${dealerName} Is Already Dealing At Table ${tableNum}`,
                           },
-                      });
-                  }
-                  for (const row of prevRot) {
-                      const startedMs = row.started_at ? new Date(row.started_at).getTime() : NaN;
-                      const durMins = Number.isFinite(startedMs) ? Math.max(0, Math.round((nowMs - startedMs) / 60000)) : null;
-                      noteWrite(await getSupabase()
-                          .from('commander_dealer_rotations')
-                          .update({ ended_at: nowIso, ...(durMins !== null ? { duration_minutes: durMins } : {}) })
-                          .eq('id', row.id)
-                          .eq('venue_id', venueId), 'dealer/scan-in:commander_dealer_rotations.update');
-                      if (row.dealer_name && row.dealer_name !== dealerName && !previousDealerEnded) {
-                          previousDealerEnded = row.dealer_name;
-                          outgoingDealerId = row.dealer_id || null;
-                      }
+                          rotation_id: activeRow.id,
+                          table_number: tableNum,
+                          started_at: activeRow.started_at,
+                          already_active: true,
+                          rotation_completed: false,
+                          message: `${dealerName} Is Already Dealing At Table ${tableNum}`,
+                      },
+                  });
+              }
+              for (const row of prevRot) {
+                  const startedMs = row.started_at ? new Date(row.started_at).getTime() : NaN;
+                  const durMins = Number.isFinite(startedMs) ? Math.max(0, Math.round((nowMs - startedMs) / 60000)) : null;
+                  noteWrite(await getSupabase()
+                      .from('commander_dealer_rotations')
+                      .update({ ended_at: nowIso, ...(durMins !== null ? { duration_minutes: durMins } : {}) })
+                      .eq('id', row.id)
+                      .eq('venue_id', venueId), 'dealer/scan-in:commander_dealer_rotations.update');
+                  const isDifferentDealer = row.dealer_id
+                      ? String(row.dealer_id) !== String(dealerId)
+                      : (row.dealer_name && row.dealer_name !== dealerName);
+                  if (isDifferentDealer && !previousDealerEnded) {
+                      previousDealerEnded = row.dealer_name || null;
+                      outgoingDealerId = row.dealer_id || null;
                   }
               }
-          } catch { /* non-fatal */ }
+          }
 
-          // End any remaining open rotation for this table or for this dealer at another table
+          // End any remaining open rotation for this table or for this dealer at another table (with duration_minutes)
+          const { data: dealerPriorRots, error: dealerPriorErr } = await getSupabase()
+              .from('commander_dealer_rotations')
+              .select('id, started_at')
+              .eq('venue_id', venueId)
+              .eq('dealer_id', dealerId)
+              .is('ended_at', null)
+              .limit(10);
+          if (dealerPriorErr) {
+              console.warn('[dealer/scan-in] prior dealer rotation read warning:', dealerPriorErr.message || dealerPriorErr);
+          } else if (Array.isArray(dealerPriorRots) && dealerPriorRots.length > 0) {
+              for (const priorRow of dealerPriorRots) {
+                  const pStartMs = priorRow.started_at ? Date.parse(priorRow.started_at) : NaN;
+                  const pDurMins = Number.isFinite(pStartMs) ? Math.max(0, Math.round((nowMs - pStartMs) / 60000)) : null;
+                  noteWrite(await getSupabase()
+                      .from('commander_dealer_rotations')
+                      .update({ ended_at: nowIso, ...(pDurMins !== null ? { duration_minutes: pDurMins } : {}) })
+                      .eq('id', priorRow.id)
+                      .eq('venue_id', venueId), 'dealer/scan-in:commander_dealer_rotations.prior');
+              }
+          }
+
           noteWrite(await getSupabase()
               .from('commander_dealer_rotations')
               .update({ ended_at: nowIso })
@@ -249,43 +273,9 @@ export default async function handler(req, res) {
               .eq('table_number', tableNum)
               .is('ended_at', null), 'dealer/scan-in:commander_dealer_rotations.update');
 
-          noteWrite(await getSupabase()
-              .from('commander_dealer_rotations')
-              .update({ ended_at: nowIso })
-              .eq('venue_id', venueId)
-              .eq('dealer_id', dealerId)
-              .is('ended_at', null), 'dealer/scan-in:commander_dealer_rotations.update');
-
-          // Optional push-string verification: warn if active push string expected this dealer at a different table
-          let pushStringWarning = null;
-          try {
-              const { data: settingsRow, error: settingsErr } = await getSupabase()
-                  .from('commander_venue_settings')
-                  .select('desk_customization')
-                  .eq('venue_id', venueId)
-                  .maybeSingle();
-              if (settingsErr) {
-                  console.warn('[dealer/scan-in] push-string read warning:', settingsErr.message || settingsErr);
-              } else {
-                  const slots = settingsRow?.desk_customization?.push_string?.slots
-                      || settingsRow?.desk_customization?.dealer_push_string?.slots
-                      || [];
-                  if (Array.isArray(slots) && slots.length > 0) {
-                      const expectedSlot = slots.find(
-                          (sl) =>
-                              (sl?.dealer_id && String(sl.dealer_id) === String(dealerId)) ||
-                              (sl?.dealer_name && String(sl.dealer_name).trim().toLowerCase() === dealerName.toLowerCase()),
-                      );
-                      const expectedTable = Number(expectedSlot?.table_number || expectedSlot?.next_table_number || 0);
-                      if (expectedTable > 0 && expectedTable !== tableNum) {
-                          pushStringWarning = `Push String Expected ${dealerName} At Table ${expectedTable}`;
-                      }
-                  }
-              }
-          } catch { /* non-fatal */ }
-
           // Create new rotation assignment. rotation_date is the venue's
           // business date (honoring both venue timezone and rollover hour).
+          const pushStringWarning = null;
           const { timeZone: rotationTimeZone, rolloverHour: rotationRolloverHour } = await fetchVenueBusinessContext(getSupabase(), venueId);
           const { data: rotation, error: rotationError } = await getSupabase()
               .from('commander_dealer_rotations')
@@ -294,6 +284,7 @@ export default async function handler(req, res) {
                   dealer_id: dealerId,
                   dealer_name: dealerName,
                   table_number: tableNum,
+                  ...(tableRow?.id ? { table_id: tableRow.id } : {}),
                   rotation_date: businessDateKey(new Date(), rotationTimeZone, rotationRolloverHour),
                   started_at: nowIso
               })
@@ -302,21 +293,32 @@ export default async function handler(req, res) {
 
           if (rotationError) throw rotationError;
 
-          // Sync active game dealer_staff_id and dealer current_status (matching tables/dealer-scan.js)
-          if (tableRow?.id) {
+          // Sync active game dealer_staff_id (only when we have a real staff id) and dealer current_status
+          if (tableRow?.id && staffBadge?.id) {
               noteWrite(await getSupabase()
                   .from('commander_games')
-                  .update({ dealer_staff_id: staffBadge?.id || dealerId })
+                  .update({ dealer_staff_id: staffBadge.id })
                   .eq('venue_id', venueId)
                   .eq('table_id', tableRow.id)
                   .in('status', ['waiting', 'running']), 'dealer/scan-in:commander_games.update');
           }
           if (outgoingDealerId && String(outgoingDealerId) !== String(dealerId)) {
-              noteWrite(await getSupabase()
-                  .from('commander_dealers')
-                  .update({ current_status: 'available' })
-                  .eq('id', outgoingDealerId)
-                  .eq('venue_id', venueId), 'dealer/scan-in:commander_dealers.outgoing');
+              const { data: stillOpenOut, error: stillOpenOutErr } = await getSupabase()
+                  .from('commander_dealer_rotations')
+                  .select('id')
+                  .eq('venue_id', venueId)
+                  .eq('dealer_id', outgoingDealerId)
+                  .is('ended_at', null)
+                  .limit(1);
+              if (stillOpenOutErr) {
+                  console.warn('[dealer/scan-in] outgoing open check warning:', stillOpenOutErr.message || stillOpenOutErr);
+              } else if (!Array.isArray(stillOpenOut) || stillOpenOut.length === 0) {
+                  noteWrite(await getSupabase()
+                      .from('commander_dealers')
+                      .update({ current_status: 'available' })
+                      .eq('id', outgoingDealerId)
+                      .eq('venue_id', venueId), 'dealer/scan-in:commander_dealers.outgoing');
+              }
           }
           noteWrite(await getSupabase()
               .from('commander_dealers')

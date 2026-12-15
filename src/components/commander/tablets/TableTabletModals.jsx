@@ -583,7 +583,7 @@ export default function TableTabletModals({
                             </p>
                         </div>
                         <div style={{ width: '100%', maxWidth: 400, aspectRatio: '4/3', borderRadius: 16, overflow: 'hidden', border: '3px solid #1054AE', position: 'relative', background: '#040D18' }}>
-                            <video ref={seatScannerVideoRef} style={{ width: '100%', height: '100%', objectFit: 'cover' }} playsInline muted />
+                            <video ref={seatScannerVideoRef} style={{ width: '100%', height: '100%', objectFit: 'cover' }} autoPlay playsInline muted />
                         </div>
                         {typeof onToggleSeatCamera === 'function' && (
                             <div style={{ width: '100%', maxWidth: 400, marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
@@ -848,6 +848,12 @@ export default function TableTabletModals({
                             </button>
                         </div>
 
+                        {scanError && (
+                            <div style={{ padding: '8px 12px', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 8, marginBottom: 12, fontSize: 12, color: '#EF4444' }}>
+                                {scanError}
+                            </div>
+                        )}
+
                         {scanResult ? (
                             <div style={{ textAlign: 'center', padding: '20px 0' }}>
                                 <CheckCircle size={48} color="#1054AE" style={{ margin: '0 auto 12px' }} />
@@ -877,11 +883,6 @@ export default function TableTabletModals({
                             </div>
                         ) : (
                             <>
-                                {scanError && (
-                                    <div style={{ padding: '8px 12px', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 8, marginBottom: 12, fontSize: 12, color: '#EF4444' }}>
-                                        {scanError}
-                                    </div>
-                                )}
 
                                 {scanCameraActive ? (
                                     <div style={{ textAlign: 'center' }}>
@@ -926,7 +927,7 @@ export default function TableTabletModals({
                                                     onClick={() => { haptic('light'); onToggleDealerTorch(); }}
                                                     style={{ padding: '8px 14px', background: dealerTorchOn ? '#1054AE' : '#132A42', color: '#F2F7FF', border: '1px solid #445E77', borderRadius: 8, cursor: 'pointer', fontWeight: 600, fontSize: 12 }}
                                                 >
-                                                    {dealerTorchOn ? 'Light On' : 'Light'}
+                                                    {dealerTorchOn ? 'Light On' : 'Torch'}
                                                 </button>
                                             )}
                                             <button
@@ -946,7 +947,7 @@ export default function TableTabletModals({
                                         <p style={{ fontSize: 13, color: '#BDD0E2', marginBottom: 16 }}>Scan Dealer QR Code To Assign</p>
                                         <button
                                             type="button"
-                                            onClick={startDealerCamera}
+                                            onClick={() => startDealerCamera()}
                                             style={{ padding: '10px 24px', background: '#1054AE', color: '#F2F7FF', border: 'none', borderRadius: 10, cursor: 'pointer', fontWeight: 700, fontSize: 14, display: 'inline-flex', alignItems: 'center', gap: 6 }}
                                         >
                                             <Camera size={16} /> Open Scanner

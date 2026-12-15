@@ -64,7 +64,7 @@ const FLEET_POWER_MAX_TABLES = 200;
 const POWER_BROADCAST_BATCH_SIZE = 64; // broadcastTableSync caps a single table_numbers payload at 64.
 const FLEET_PAIRING_SHEET_TTL_MS = PAIRING_CODE_TTL_MS;
 const ONLINE_HEARTBEAT_TTL_MS = 2 * 60 * 1000;
-const VALID_CAMERA_PERMISSIONS = new Set(['granted', 'denied', 'prompt', 'unknown']);
+const VALID_CAMERA_PERMISSIONS = new Set(['granted', 'denied', 'prompt', 'unavailable', 'unknown']);
 const VALID_SYNC_MODES = new Set(['live', 'polling', 'offline']);
 const VALID_POWER_MODES = new Set(['dim', 'wake']);
 const REASSIGN_BROADCAST_TIMEOUT_MS = 2000;
@@ -206,7 +206,7 @@ export function validateDeviceTelemetry(raw, nowIso = new Date().toISOString()) 
   if (raw.camera_permission !== undefined && raw.camera_permission !== null && raw.camera_permission !== '') {
     const cam = String(raw.camera_permission).trim().toLowerCase();
     if (!VALID_CAMERA_PERMISSIONS.has(cam)) {
-      return { ok: false, error: 'Camera Permission Must Be Granted, Denied, Prompt, Or Unknown' };
+      return { ok: false, error: 'Camera Permission Must Be Granted, Denied, Prompt, Unavailable, Or Unknown' };
     }
     cameraPermission = cam;
   }
@@ -764,15 +764,18 @@ async function handleHeartbeat(req, res) {
     ? existingDisplay.config
     : {};
   const telemetry = validated.telemetry;
+  const resolvedCameraPermission = telemetry?.camera_permission && telemetry.camera_permission !== 'unknown'
+    ? telemetry.camera_permission
+    : (baseConfig.camera_permission || baseConfig.telemetry?.camera_permission || telemetry?.camera_permission || 'unknown');
   const mergedConfig = telemetry
     ? {
         ...baseConfig,
-        telemetry,
+        telemetry: { ...telemetry, camera_permission: resolvedCameraPermission },
         ...(telemetry.battery_pct !== null ? { battery_pct: telemetry.battery_pct, battery_level: telemetry.battery_pct } : {}),
         ...(telemetry.battery_charging !== null ? { battery_charging: telemetry.battery_charging, is_charging: telemetry.battery_charging } : {}),
         battery_reported_at: nowIso,
         wake_lock: telemetry.wake_lock,
-        camera_permission: telemetry.camera_permission,
+        camera_permission: resolvedCameraPermission,
         sync_mode: telemetry.sync_mode,
         app_version: telemetry.app_version,
         telemetry_at: nowIso,

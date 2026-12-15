@@ -157,10 +157,14 @@ export default async function handler(req, res) {
                   .from('commander_tables')
                   .select('id, table_number, game_type, stakes, mode, table_purpose, tournament_id')
                   .eq('id', game.table_id)
+                  .eq('venue_id', venue_id)
                   .maybeSingle();
               if (gameTableErr) console.error('[tables/dealer-scan] table number lookup failed:', gameTableErr.message || gameTableErr);
               tableRow = gameTable || null;
               if (resolvedTableNumber == null) resolvedTableNumber = gameTable?.table_number ?? null;
+          }
+          if (resolvedTableNumber == null) {
+              return res.status(404).json({ success: false, error: 'Table Not Found For This Game' });
           }
 
           // Resolve incoming dealer record in commander_dealers BEFORE closing any outgoing rotation
@@ -172,7 +176,7 @@ export default async function handler(req, res) {
               .select('id, user_id, name, employee_id')
               .eq('venue_id', venue_id)
               .eq('is_active', true)
-              .limit(200);
+              .limit(500);
           if (dealerRowsErr) {
               console.warn('[tables/dealer-scan] commander_dealers query error:', dealerRowsErr.message || dealerRowsErr);
               return res.status(500).json({ success: false, error: 'Failed To Verify Active Dealer Roster' });
@@ -237,12 +241,12 @@ export default async function handler(req, res) {
 
               const outgoingRows = Array.isArray(activeOnTable) ? activeOnTable : [];
               // Guard against accidental same-dealer double-scan within 60 seconds
-              if (outgoingRows.length === 1) {
-                  const onlyActive = outgoingRows[0];
-                  const activeStartMs = onlyActive?.started_at ? Date.parse(onlyActive.started_at) : NaN;
+              if (outgoingRows.length > 0) {
+                  const latestActive = outgoingRows[0];
+                  const activeStartMs = latestActive?.started_at ? Date.parse(latestActive.started_at) : NaN;
                   if (
-                      onlyActive?.dealer_id &&
-                      String(onlyActive.dealer_id) === String(resolvedDealerId) &&
+                      latestActive?.dealer_id &&
+                      String(latestActive.dealer_id) === String(resolvedDealerId) &&
                       Number.isFinite(activeStartMs) &&
                       (nowMs - activeStartMs) < 60_000
                   ) {
@@ -254,8 +258,8 @@ export default async function handler(req, res) {
                               table_number: resolvedTableNumber,
                               game_type: game?.game_type || tableRow?.game_type || null,
                               stakes: game?.stakes || tableRow?.stakes || null,
-                              rotation_id: onlyActive.id,
-                              started_at: onlyActive.started_at,
+                              rotation_id: latestActive.id,
+                              started_at: latestActive.started_at,
                               already_active: true,
                               outgoing_down_minutes: null,
                           },
@@ -428,7 +432,8 @@ export default async function handler(req, res) {
               const { error: updateError } = await sb
                   .from('commander_games')
                   .update({ dealer_staff_id: staff.id })
-                  .eq('id', game.id);
+                  .eq('id', game.id)
+                  .eq('venue_id', venue_id);
 
               if (updateError) throw updateError;
           }

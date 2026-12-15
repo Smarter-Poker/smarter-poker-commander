@@ -8,7 +8,7 @@
  */
 
 const VALID_SYNC_MODES = new Set(['live', 'polling', 'offline']);
-const VALID_CAMERA_PERMS = new Set(['granted', 'denied', 'prompt', 'unknown']);
+const VALID_CAMERA_PERMS = new Set(['granted', 'denied', 'prompt', 'unavailable', 'unknown']);
 
 export function resolveDefaultAppVersion() {
   const raw = (
@@ -63,7 +63,9 @@ export async function collectTabletTelemetry({
   }
 
   let camera_permission = 'unknown';
-  if (nav?.permissions && typeof nav.permissions.query === 'function') {
+  if (nav && (!nav.mediaDevices || typeof nav.mediaDevices.getUserMedia !== 'function')) {
+    camera_permission = 'unavailable';
+  } else if (nav?.permissions && typeof nav.permissions.query === 'function') {
     try {
       const perm = await nav.permissions.query({ name: 'camera' });
       const st = String(perm?.state || '').trim().toLowerCase();
@@ -140,7 +142,7 @@ export function buildTelemetryHeaders(telemetry = null) {
   if (typeof telemetry.wake_lock === 'boolean') {
     headers['x-tablet-wake-lock'] = telemetry.wake_lock ? '1' : '0';
   }
-  if (telemetry.camera_permission) {
+  if (telemetry.camera_permission && telemetry.camera_permission !== 'unknown') {
     headers['x-tablet-camera-permission'] = String(telemetry.camera_permission);
   }
   if (telemetry.sync_mode) {

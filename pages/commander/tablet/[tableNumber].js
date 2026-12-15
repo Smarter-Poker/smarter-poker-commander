@@ -629,6 +629,7 @@ export default function TabletDisplay() {
         setSeatScanOpen(false);
         setSeatScanTarget(null);
         setSeatScanInitialCode('');
+        setSeatScanIntent('auto');
         setServiceOpen(false);
         setConciergeOpen(false);
         setPinOpen(false);
@@ -842,7 +843,7 @@ export default function TabletDisplay() {
         [pingActive, dismissPing],
         [auditDrawerOpen, () => { setAuditDrawerOpen(false); setAuditStaffSession(null); }],
         [batchVerifyOpen, () => setBatchVerifyOpen(false)],
-        [seatScanOpen, () => { setSeatScanOpen(false); setSeatScanTarget(null); setSeatScanInitialCode(''); }],
+        [seatScanOpen, () => { setSeatScanOpen(false); setSeatScanTarget(null); setSeatScanInitialCode(''); setSeatScanIntent('auto'); }],
         [conciergeOpen, () => setConciergeOpen(false)],
         [serviceOpen, () => setServiceOpen(false)],
         [activeSeatModal, () => setActiveSeatModal(null)],
@@ -963,16 +964,22 @@ export default function TabletDisplay() {
                 sentStoredCredential = Boolean(getDeviceCredential(credentialVenue, tableNumber));
                 const tMod = telemetryModRef.current;
                 const liveTelemetry = telemetryRef.current;
-                const url = (tMod && liveTelemetry)
-                    ? tMod.appendTelemetryQueryParams(baseUrl, {
+                const mergedTelemetry = liveTelemetry
+                    ? {
                         ...liveTelemetry,
                         battery_pct: batteryRef.current.batteryPct ?? liveTelemetry.battery_pct,
                         battery_charging: batteryRef.current.isCharging ?? liveTelemetry.battery_charging,
-                    })
+                        camera_permission: batteryRef.current.cameraPermission !== 'unknown'
+                            ? batteryRef.current.cameraPermission
+                            : liveTelemetry.camera_permission,
+                    }
+                    : null;
+                const url = (tMod && mergedTelemetry)
+                    ? tMod.appendTelemetryQueryParams(baseUrl, mergedTelemetry)
                     : appendBatteryQueryParams(baseUrl, batteryRef.current);
                 const telemetryHeaders = {
                     ...buildBatteryHeaders(batteryRef.current),
-                    ...(tMod && liveTelemetry ? tMod.buildTelemetryHeaders(liveTelemetry) : {}),
+                    ...(tMod && mergedTelemetry ? tMod.buildTelemetryHeaders(mergedTelemetry) : {}),
                 };
                 const guardedFetch = createGuardedTabletFetch({
                     venueId: credentialVenue,
@@ -2091,6 +2098,7 @@ export default function TabletDisplay() {
                             }
                             setSeatScanTarget(firstOpenSeat);
                             setSeatScanInitialCode(scan.value);
+                            setSeatScanIntent('auto');
                             setSeatScanOpen(true);
                         }}
                         onSessionUpdated={() => {
@@ -2141,7 +2149,7 @@ export default function TabletDisplay() {
                     <SatinButton variant="primary"
                         type="button"
                         disabled={preview}
-                        onClick={() => { setSeatScanInitialCode(''); setSeatScanTarget(firstOpenSeat); setSeatScanOpen(true); }}
+                        onClick={() => { setSeatScanInitialCode(''); setSeatScanTarget(firstOpenSeat); setSeatScanIntent('auto'); setSeatScanOpen(true); }}
                         aria-label="Sit Player By QR Camera"
                         style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #1054AE', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
                     >
@@ -2430,6 +2438,7 @@ export default function TabletDisplay() {
                                             setActiveSeatModal(seat);
                                         } else if (!preview && !incomingHold) {
                                             setSeatScanInitialCode('');
+                                            setSeatScanIntent('auto');
                                             setSeatScanOpen(true);
                                         }
                                     };
@@ -2787,7 +2796,7 @@ export default function TabletDisplay() {
                         <SatinButton
                             variant="primary"
                             size="sm"
-                            onClick={() => setSeatScanOpen(true)}
+                            onClick={() => { setSeatScanIntent('auto'); setSeatScanOpen(true); }}
                             style={{ fontSize: 11, padding: '4px 10px' }}
                         >
                             Tap To Replay

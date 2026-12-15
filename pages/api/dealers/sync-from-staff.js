@@ -50,15 +50,15 @@ export default async function handler(req, res) {
     const [staffRes, dealersRes] = await Promise.all([
       sb
         .from('commander_staff')
-        .select('id, venue_id, user_id, display_name, role, is_active, qr_code, phone, email')
+        .select('id, venue_id, user_id, linked_user_id, display_name, role, is_active, qr_code')
         .eq('venue_id', venueId)
         .eq('is_active', true)
-        .limit(300),
+        .limit(500),
       sb
         .from('commander_dealers')
-        .select('id, user_id, name, is_active')
+        .select('id, employee_id, user_id, name, is_active')
         .eq('venue_id', venueId)
-        .limit(300),
+        .limit(500),
     ]);
     if (staffRes.error) throw staffRes.error;
     if (dealersRes.error) throw dealersRes.error;
