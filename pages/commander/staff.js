@@ -887,7 +887,7 @@ export default function CommanderStaffPage() {
                               {staff.linked_member_number && (
                                 <span
                                   data-testid={`staff-linked-card-${staff.id}`}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono font-semibold rounded-full bg-[#1054AE]/15 text-[#BAE6FD] border border-[#1054AE]/35"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono font-semibold rounded-full bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/35"
                                 >
                                   Card: {staff.linked_member_number}
                                 </span>

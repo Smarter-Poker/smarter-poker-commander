@@ -113,13 +113,13 @@ export function triggerTabletScanFeedback(tone = 'success') {
     el.setAttribute('data-testid', 'tablet-scan-flash');
     el.setAttribute('data-scan-flash', isError ? 'error' : 'success');
     el.setAttribute('aria-hidden', 'true');
-    const color = isError ? '#EF4444' : '#22C55E';
+    const color = isError ? '#EF4444' : '#1054AE';
     el.style.cssText = [
       'position:fixed',
       'inset:0',
       'z-index:2147483640',
       'pointer-events:none',
-      `box-shadow:inset 0 0 0 8px ${color}, inset 0 0 42px ${isError ? 'rgba(239,68,68,0.45)' : 'rgba(34,197,94,0.4)'}`,
+      `box-shadow:inset 0 0 0 8px ${color}, inset 0 0 42px ${isError ? 'rgba(239,68,68,0.45)' : 'rgba(16,84,174,0.45)'}`,
       'transition:opacity 0.35s ease-out',
       'opacity:1',
     ].join(';');

@@ -4141,7 +4141,7 @@
   "Dealer Rotations": "Rotaciones De Crupieres",
   "Dealer Sam, Seat 4": "Crupier Sam, Asiento 4",
   "Dealer Scan Failed": "Falló El Escaneo Del Crupier",
-  "Dealer Scan-In": "Escaneo De Entrada Del Crupier",
+  "Dealer Scan-In": "Registro De Crupier",
   "Dealer Schedule": "Horario De Crupieres",
   "Dealer Seat Change": "Cambio De Asiento Del Crupier",
   "Dealer Station & Time Clocks": "Estación De Crupier Y Relojes De Tiempo",
@@ -17336,6 +17336,5 @@
   "Rail Labels (Compact)": "Etiquetas De Riel (Compactas)",
   "Print Rail Labels": "Imprimir Etiquetas De Riel",
   "Take Over Offline Table {{1}}": "Tomar Control De Mesa {{1}} Desconectada",
-  "Taking Over Table {{1}}...": "Tomando Control De Mesa {{1}}...",
-  "Dealer Scan-In": "Registro De Crupier"
+  "Taking Over Table {{1}}...": "Tomando Control De Mesa {{1}}..."
 }

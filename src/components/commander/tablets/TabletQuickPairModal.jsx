@@ -422,19 +422,19 @@ export default function TabletQuickPairModal({
           <span style={{ color: '#9FB3C8', marginRight: 2 }}>Device Check:</span>
           <span style={{
             padding: '2px 8px', borderRadius: 999,
-            background: preMountCheck.kioskReady ? 'rgba(34, 197, 94, 0.16)' : 'rgba(245, 158, 11, 0.16)',
-            border: `1px solid ${preMountCheck.kioskReady ? 'rgba(34, 197, 94, 0.5)' : 'rgba(245, 158, 11, 0.5)'}`,
-            color: preMountCheck.kioskReady ? '#86EFAC' : '#FDE68A',
+            background: preMountCheck.kioskReady ? 'rgba(16, 84, 174, 0.22)' : 'rgba(148, 163, 184, 0.16)',
+            border: `1px solid ${preMountCheck.kioskReady ? 'rgba(16, 84, 174, 0.6)' : 'rgba(148, 163, 184, 0.4)'}`,
+            color: preMountCheck.kioskReady ? '#F2F7FF' : '#BDD0E2',
           }}>
             {preMountCheck.standalone ? 'Home Screen App' : preMountCheck.fullscreen ? 'Full Screen Ready' : 'Browser Tab Mode'}
           </span>
           <span style={{
             padding: '2px 8px', borderRadius: 999,
             background: preMountCheck.camera === 'denied' || preMountCheck.camera === 'unsupported'
-              ? 'rgba(239, 68, 68, 0.16)' : 'rgba(34, 197, 94, 0.16)',
+              ? 'rgba(239, 68, 68, 0.16)' : 'rgba(16, 84, 174, 0.22)',
             border: `1px solid ${preMountCheck.camera === 'denied' || preMountCheck.camera === 'unsupported'
-              ? 'rgba(239, 68, 68, 0.5)' : 'rgba(34, 197, 94, 0.5)'}`,
-            color: preMountCheck.camera === 'denied' || preMountCheck.camera === 'unsupported' ? '#FCA5A5' : '#86EFAC',
+              ? 'rgba(239, 68, 68, 0.5)' : 'rgba(16, 84, 174, 0.6)'}`,
+            color: preMountCheck.camera === 'denied' || preMountCheck.camera === 'unsupported' ? '#FCA5A5' : '#F2F7FF',
           }}>
             {preMountCheck.camera === 'denied'
               ? 'Camera Denied'
@@ -444,9 +444,9 @@ export default function TabletQuickPairModal({
           </span>
           <span style={{
             padding: '2px 8px', borderRadius: 999,
-            background: preMountCheck.online ? 'rgba(34, 197, 94, 0.16)' : 'rgba(239, 68, 68, 0.16)',
-            border: `1px solid ${preMountCheck.online ? 'rgba(34, 197, 94, 0.5)' : 'rgba(239, 68, 68, 0.5)'}`,
-            color: preMountCheck.online ? '#86EFAC' : '#FCA5A5',
+            background: preMountCheck.online ? 'rgba(16, 84, 174, 0.22)' : 'rgba(239, 68, 68, 0.16)',
+            border: `1px solid ${preMountCheck.online ? 'rgba(16, 84, 174, 0.6)' : 'rgba(239, 68, 68, 0.5)'}`,
+            color: preMountCheck.online ? '#F2F7FF' : '#FCA5A5',
           }}>
             {preMountCheck.online ? 'Network Online' : 'Network Offline'}
           </span>
@@ -454,7 +454,7 @@ export default function TabletQuickPairModal({
             padding: '2px 8px', borderRadius: 999,
             background: preMountCheck.wakeLock ? 'rgba(16, 84, 174, 0.22)' : 'rgba(148, 163, 184, 0.14)',
             border: `1px solid ${preMountCheck.wakeLock ? 'rgba(16, 84, 174, 0.55)' : 'rgba(148, 163, 184, 0.35)'}`,
-            color: preMountCheck.wakeLock ? '#BAE6FD' : '#BDD0E2',
+            color: preMountCheck.wakeLock ? '#F2F7FF' : '#BDD0E2',
           }}>
             {preMountCheck.wakeLock ? 'Wake Lock Supported' : 'Standard Screen Timer'}
           </span>
