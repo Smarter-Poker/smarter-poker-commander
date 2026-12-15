@@ -16842,5 +16842,11 @@
   "Your Registration Changed. Please Refresh And Try Again": "Su Inscripción Cambió. Actualice E Intente De Nuevo",
   "Check-In Codes Are Not Available Right Now": "Los Códigos De Registro No Están Disponibles En Este Momento",
   "Could Not Load Your Check-In Code": "No Se Pudo Cargar Su Código De Registro",
-  "Failed To Attach The Voucher To The Existing Entry": "No Se Pudo Asociar El Vale A La Inscripción Existente"
+  "Failed To Attach The Voucher To The Existing Entry": "No Se Pudo Asociar El Vale A La Inscripción Existente",
+  "Scan Pairing QR": "Escanear QR De Vinculación",
+  "Assign This Tablet": "Asignar Esta Tableta",
+  "Position Taken": "Posición Ocupada",
+  "Full Screen": "Pantalla Completa",
+  "Exit Full Screen": "Salir De Pantalla Completa",
+  "Tap An Open Table Or Scan A Pairing QR": "Toca Una Mesa Libre O Escanea Un QR De Vinculación"
 }

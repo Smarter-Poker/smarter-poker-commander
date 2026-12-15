@@ -15,7 +15,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Loader2, Battery, BatteryCharging, BatteryLow, Wifi, WifiOff, Camera, CameraOff, Printer } from 'lucide-react';
+import { Loader2, Battery, BatteryCharging, BatteryLow, Wifi, WifiOff, Camera, CameraOff, Printer, Tablet, ScanLine } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
@@ -45,6 +45,16 @@ import {
 import { supabase } from '../../src/lib/supabase';
 import { HARDWARE_SCAN_EVENT } from '../../src/lib/commander/hardwareWedge';
 import { formatTableMoveSlip, autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
+import {
+    DEVICE_CREDENTIAL_HEADER,
+    clearDeviceCredential,
+    getDeviceCredential,
+    storeDeviceCredential,
+} from '../../src/lib/commander/tabletCredentialClient';
+import {
+    exitTabletFullscreen,
+    requestTabletFullscreen,
+} from '../../src/lib/commander/tabletQuickPair';
 
 const TableTabletModals = dynamic(
     () => import('../../src/components/commander/tablets/TableTabletModals'),
@@ -72,6 +82,10 @@ const TableDirectiveModal = dynamic(
 );
 const FleetPairingQrSheetModal = dynamic(
     () => import('../../src/components/commander/tablets/FleetPairingQrSheetModal'),
+    { ssr: false }
+);
+const TabletQuickPairModal = dynamic(
+    () => import('../../src/components/commander/tablets/TabletQuickPairModal'),
     { ssr: false }
 );
 
@@ -404,6 +418,8 @@ export default function TableTabletsPage() {
     const [showAssignPanel, setShowAssignPanel] = useState(false);
     const [showReadinessModal, setShowReadinessModal] = useState(false);
     const [showPairingQrSheet, setShowPairingQrSheet] = useState(false);
+    const [quickPairMode, setQuickPairMode] = useState(null); // null | 'pick' | 'qr'
+    const [claimingTable, setClaimingTable] = useState(null);
     const [powerModeBusy, setPowerModeBusy] = useState('');
     const [runnerRequestsByTable, setRunnerRequestsByTable] = useState({});
     const [runnerActionId, setRunnerActionId] = useState(null);
@@ -621,29 +637,104 @@ export default function TableTabletsPage() {
         };
     }, []);
 
-    // Browser back/navigation prevention when locked
+    // Browser back/navigation prevention + kiosk lock marker when locked
     useEffect(() => {
-        if (!lockedTable) return;
+        if (typeof document !== 'undefined') {
+            if (lockedTable) {
+                document.documentElement.dataset.tabletKioskLocked = '1';
+            } else {
+                delete document.documentElement.dataset.tabletKioskLocked;
+            }
+            if (typeof window !== 'undefined') {
+                window.dispatchEvent(new Event('commander:tablet-lock-change'));
+            }
+        }
+        if (!lockedTable) return undefined;
+        try {
+            if (typeof window !== 'undefined' && window.location?.search && window.history?.replaceState) {
+                window.history.replaceState(null, '', window.location.pathname);
+            }
+        } catch { /* ignore history API errors */ }
         const handleBeforeUnload = (e) => { e.preventDefault(); e.returnValue = ''; };
-        const handlePopState = (e) => { window.history.pushState(null, '', window.location.href); };
+        const handlePopState = () => { window.history.pushState(null, '', window.location.href); };
         window.addEventListener('beforeunload', handleBeforeUnload);
         window.addEventListener('popstate', handlePopState);
         window.history.pushState(null, '', window.location.href);
         return () => {
             window.removeEventListener('beforeunload', handleBeforeUnload);
             window.removeEventListener('popstate', handlePopState);
+            if (typeof document !== 'undefined') {
+                delete document.documentElement.dataset.tabletKioskLocked;
+            }
+            if (typeof window !== 'undefined') {
+                window.dispatchEvent(new Event('commander:tablet-lock-change'));
+            }
         };
     }, [lockedTable]);
 
-    // Lock a table
-    const lockToTable = (tableNumber) => {
-        const lock = { table_number: tableNumber, venue_id: venueId, id: fullscreenTable?.id };
+    const applyLocalTableLock = useCallback((tableNumber, pairingMeta = null) => {
+        const matched = tables.find((t) => Number(t.table_number ?? t.number) === Number(tableNumber)) || fullscreenTable;
+        const lock = {
+            table_number: Number(tableNumber),
+            venue_id: venueId,
+            id: matched?.id ?? fullscreenTable?.id ?? null,
+            ...(pairingMeta?.pairing_id ? { pairing_id: pairingMeta.pairing_id } : {}),
+            ...(pairingMeta?.device_id ? { device_id: pairingMeta.device_id } : {}),
+        };
         try {
             localStorage.setItem('tablet_locked_table', JSON.stringify(lock));
             setTableLock(lock);
+            if (matched) setFullscreenTable(matched);
+            requestTabletFullscreen().catch(() => {});
+            return true;
         } catch {
             setToast({ type: 'error', text: 'Could Not Lock Tablet' });
+            return false;
         }
+    }, [tables, fullscreenTable, venueId]);
+
+    const openTableFullscreen = useCallback((table) => {
+        requestTabletFullscreen().catch(() => {});
+        setFullscreenTable(table);
+    }, []);
+
+    // Keep paired tablet marked Online in the Fleet Registry while locked
+    useEffect(() => {
+        if (!lockedTable || !venueId) return undefined;
+        const sendHeartbeat = async () => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            const token = getDeviceCredential(venueId, lockedTable);
+            if (!token) return;
+            try {
+                const res = await fetch('/api/commander/dealer/device-token', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        [DEVICE_CREDENTIAL_HEADER]: token,
+                    },
+                    body: JSON.stringify({
+                        action: 'heartbeat',
+                        table_number: Number(lockedTable),
+                        telemetry: { sync_mode: 'live', wake_lock: true },
+                    }),
+                });
+                if (res.status === 401) {
+                    const j = await res.json().catch(() => null);
+                    const code = j?.error?.code;
+                    if (code === 'DEVICE_CREDENTIAL_REVOKED' || code === 'DEVICE_CREDENTIAL_INVALID') {
+                        clearDeviceCredential(venueId, lockedTable);
+                    }
+                }
+            } catch { /* non-fatal periodic heartbeat */ }
+        };
+        sendHeartbeat();
+        const timer = setInterval(sendHeartbeat, 45000);
+        return () => clearInterval(timer);
+    }, [lockedTable, venueId]);
+
+    const onUnlockCleanupRef = useRef(null);
+    const onUnlockCleanup = (verifiedManagerStaff) => {
+        onUnlockCleanupRef.current?.(verifiedManagerStaff);
     };
 
     // Unlock with PIN
@@ -674,6 +765,7 @@ export default function TableTabletsPage() {
                     setFullscreenTable(null);
                     setShowPinModal(false);
                     setPinValue('');
+                    if (typeof onUnlockCleanup === 'function') onUnlockCleanup(apiData(json).staff);
                 } else {
                     setPinError('Owner, Manager, Or Admin PIN Required');
                 }
@@ -1496,8 +1588,150 @@ export default function TableTabletsPage() {
     const closeReadinessModal = useCallback(() => setShowReadinessModal(false), []);
     const closeDirectiveModal = useCallback(() => setDirectiveModalTarget(null), []);
     const closePairingQrSheet = useCallback(() => setShowPairingQrSheet(false), []);
+    const closeQuickPairModal = useCallback(() => setQuickPairMode(null), []);
+    const openQrScannerModal = useCallback(() => setQuickPairMode('qr'), []);
     const refreshDisplayStatus = useCallback(() => fetchDisplayStatus(), [fetchDisplayStatus]);
     const openDirectiveForTable = useCallback((tNum) => setDirectiveModalTarget(tNum), []);
+
+    // One-tap open-table claim: atomically verifies table is open, pairs this device,
+    // enters native fullscreen, and immediately PIN-locks this tablet to that table.
+    const claimTableForThisDevice = useCallback(async (tableNumber) => {
+        const parsedNum = Number(tableNumber);
+        if (!venueId || !Number.isInteger(parsedNum) || parsedNum < 1) return false;
+        setClaimingTable(parsedNum);
+        try {
+            const existingToken = getDeviceCredential(venueId, parsedNum);
+            const headers = { 'Content-Type': 'application/json' };
+            if (existingToken) headers[DEVICE_CREDENTIAL_HEADER] = existingToken;
+            const res = await commanderFetch('/api/commander/dealer/device-token', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                    action: 'claim_table',
+                    table_number: parsedNum,
+                    venue_id: venueId,
+                }),
+            });
+            const json = await parseApiResponse(res);
+            if (res.ok && json.success) {
+                const payload = apiData(json);
+                const mintedToken = String(payload?.token || payload?.device_token || '').trim();
+                if (mintedToken) {
+                    storeDeviceCredential(venueId, mintedToken, payload?.expires_at || null, parsedNum);
+                }
+                applyLocalTableLock(parsedNum, {
+                    pairing_id: payload?.pairing_id || null,
+                    device_id: payload?.device_id || null,
+                });
+                setQuickPairMode(null);
+                setShowAssignPanel(false);
+                playSuccess();
+                setToast({ type: 'success', text: `This Device Is Now Locked To Table ${parsedNum}` });
+                fetchDisplayStatus();
+                return true;
+            }
+            setToast({
+                type: 'error',
+                text: apiError(json, `Could Not Assign This Device To Table ${parsedNum}`),
+            });
+            fetchDisplayStatus();
+            return false;
+        } catch {
+            setToast({ type: 'error', text: 'Network Error Assigning Tablet - Try Again' });
+            return false;
+        } finally {
+            setClaimingTable(null);
+        }
+    }, [venueId, applyLocalTableLock, fetchDisplayStatus]);
+
+    // In-app Pairing QR scan: redeems signed 15-minute pairing code exclusively for this tablet,
+    // enters fullscreen, and immediately PIN-locks to that table without leaving the web app.
+    const redeemQrPairingForThisDevice = useCallback(async ({ tableNumber, pairingCode, scannedVenueId } = {}) => {
+        const parsedNum = Number(tableNumber);
+        if (!pairingCode || !Number.isInteger(parsedNum) || parsedNum < 1) return false;
+        setClaimingTable(parsedNum);
+        try {
+            const targetVenue = venueId || scannedVenueId || undefined;
+            const existingToken = targetVenue ? getDeviceCredential(targetVenue, parsedNum) : '';
+            const headers = { 'Content-Type': 'application/json' };
+            if (existingToken) headers[DEVICE_CREDENTIAL_HEADER] = existingToken;
+            const res = await fetch('/api/commander/dealer/device-token', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                    action: 'redeem_pairing_code',
+                    pairing_code: pairingCode,
+                    table_number: parsedNum,
+                    exclusive: true,
+                    ...(targetVenue ? { venue_id: targetVenue } : {}),
+                }),
+            });
+            const json = await parseApiResponse(res);
+            if (res.ok && json.success) {
+                const payload = apiData(json);
+                const mintedToken = String(payload?.device_token || payload?.token || payload?.credential || '').trim();
+                const resolvedVenue = payload?.venue_id || targetVenue;
+                if (mintedToken && resolvedVenue) {
+                    storeDeviceCredential(resolvedVenue, mintedToken, payload?.expires_at || null, parsedNum);
+                }
+                applyLocalTableLock(parsedNum, {
+                    pairing_id: payload?.pairing_id || null,
+                    device_id: payload?.device_id || null,
+                });
+                setQuickPairMode(null);
+                setShowAssignPanel(false);
+                playSuccess();
+                setToast({ type: 'success', text: `Tablet Paired & Locked To Table ${parsedNum}` });
+                fetchDisplayStatus();
+                return true;
+            }
+            setToast({
+                type: 'error',
+                text: apiError(json, `Could Not Pair Table ${parsedNum}`),
+            });
+            fetchDisplayStatus();
+            return false;
+        } catch {
+            setToast({ type: 'error', text: 'Network Error Pairing Tablet - Try Again' });
+            return false;
+        } finally {
+            setClaimingTable(null);
+        }
+    }, [venueId, applyLocalTableLock, fetchDisplayStatus]);
+
+    // Lock from inside FullscreenTableChrome: claim exclusively on server & PIN-lock
+    const lockToTable = useCallback((tableNumber) => {
+        claimTableForThisDevice(tableNumber);
+    }, [claimTableForThisDevice]);
+
+    // Release this device's pairing when a manager unlocks the tablet with their PIN
+    onUnlockCleanupRef.current = (verifiedManagerStaff) => {
+        const prevLock = tableLock;
+        exitTabletFullscreen().catch(() => {});
+        if (!prevLock?.table_number || !venueId) return;
+        const unlockedTable = Number(prevLock.table_number);
+        clearDeviceCredential(venueId, unlockedTable);
+        const revokeBody = prevLock.device_id
+            ? { device_id: prevLock.device_id, table_number: unlockedTable, venue_id: venueId }
+            : prevLock.pairing_id
+                ? { device_id: prevLock.pairing_id, table_number: unlockedTable, venue_id: venueId }
+                : null;
+        if (revokeBody) {
+            const headers = { 'Content-Type': 'application/json' };
+            if (verifiedManagerStaff?.sig) {
+                headers['x-staff-session'] = JSON.stringify(verifiedManagerStaff);
+            }
+            commanderFetch('/api/commander/dealer/device-token', {
+                method: 'DELETE',
+                headers,
+                body: JSON.stringify(revokeBody),
+            })
+                .then(() => fetchDisplayStatus())
+                .catch(() => {});
+        } else {
+            fetchDisplayStatus();
+        }
+    };
 
     // 1-second tick for live countdown display.
     // 2026-08-19: the tick now pauses while the page is hidden (tablet screen off
@@ -2875,32 +3109,258 @@ const headers = { 'Content-Type': 'application/json' };
         );
     };
 
-    return (
-        <CommanderLayout title="Table Tablets | Commander" backHref="/commander/dashboard?card=floor">
-            <SEOHead title="Commander - Table Tablets" description="Dealer tablet view for all tables." noindex={true} />
-            {lockedTable ? (
-                <div data-dark-surface="true" style={{ position: 'fixed', inset: 0, zIndex: 9998, display: 'grid', placeItems: 'center', background: '#061321', color: '#F2F7FF' }}>
-                    {!fullscreenTable && (
+    const isTableScreenActive = Boolean(lockedTable || fullscreenTable);
+
+    const sharedOverlays = (
+        <>
+            <InlineStyle css={`
+        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        button:hover { border-color: rgba(16, 84, 174,0.4) !important; }
+        @keyframes fullscreenIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
+        @keyframes pulse { from { transform: scale(1); opacity: 1; } to { transform: scale(1.08); opacity: 0.85; } }
+      `} />
+
+            {/* ── FULLSCREEN TABLE POPUP (lazy-loaded via TabletFleetPanels) ── */}
+            {fullscreenTable && (
+                <FullscreenTableChrome
+                    key={JSON.stringify([venueId, fullscreenTable.id, fullscreenTable.table_number, fullscreenTable.tournament_id])}
+                    roomStyle={tabletRoomStyle(background.current)}
+                    fullscreenTable={fullscreenTable}
+                    lockedTable={lockedTable}
+                    isTournamentTable={isTournamentTable}
+                    haptic={haptic}
+                    lockToTable={lockToTable}
+                    setFullscreenTable={setFullscreenTable}
+                    setShowPinModal={setShowPinModal}
+                    setPinValue={setPinValue}
+                    setPinError={setPinError}
+                    callFloorId={callFloorId}
+                    callFloorStatus={callFloorStatus}
+                    callFloorSending={callFloorSending}
+                    setCallFloorSending={setCallFloorSending}
+                    setCallFloorStatus={setCallFloorStatus}
+                    setCallFloorId={setCallFloorId}
+                    prevTableNumRef={prevTableNumRef}
+                    venueId={venueId}
+                    commanderFetchFn={commanderFetch}
+                    parseApiResponse={parseApiResponse}
+                    broadcastChange={broadcastChange}
+                    setToast={setToast}
+                    trayBusy={trayBusy}
+                    sendTrayFloorCall={sendTrayFloorCall}
+                    sendTrayFoodRequest={sendTrayFoodRequest}
+                    handleTrayDealerBreak={handleTrayDealerBreak}
+                    setHhPlayerName={setHhPlayerName}
+                    setHhDescription={setHhDescription}
+                    setHighHandModal={setHighHandModal}
+                    showTournamentClock={showTournamentClock}
+                    lockedTournamentId={lockedTournamentId}
+                    setLockedTournamentId={setLockedTournamentId}
+                    setShowTournamentClock={setShowTournamentClock}
+                    shotClockSeconds={shotClockSeconds}
+                    setShotClockSeconds={setShotClockSeconds}
+                    shotClockCollapsed={shotClockCollapsed}
+                    setShotClockCollapsed={setShotClockCollapsed}
+                    shotClockRef={shotClockRef}
+                    shotClockVoiceFired={shotClockVoiceFired}
+                    toast={toast}
+                    onPrintMoveSlip={handlePrintMoveSlip}
+                    movingPlayer={movingPlayer}
+                    setMovingPlayer={setMovingPlayer}
+                    adjustTime={adjustTime}
+                    onStacksSaved={() => {
+                        broadcastChange('tournaments');
+                        broadcastChange('tables');
+                        fetchAll();
+                    }}
+                    renderTableVisual={renderTableVisual}
+                />
+            )}
+
+            {quickPairMode !== null && (
+                <TabletQuickPairModal
+                    open={quickPairMode !== null}
+                    initialMode={quickPairMode}
+                    tables={tables}
+                    venueId={venueId}
+                    venueName={venueName}
+                    displayStatus={displayStatus}
+                    registryError={registryError}
+                    claimingTable={claimingTable}
+                    onClaimTable={claimTableForThisDevice}
+                    onRedeemQrPairing={redeemQrPairingForThisDevice}
+                    onRefreshStatus={refreshDisplayStatus}
+                    onClose={closeQuickPairModal}
+                />
+            )}
+
+            {showReadinessModal && (
+                <FloorReadinessDiagnosticModal
+                    open={showReadinessModal}
+                    onClose={closeReadinessModal}
+                    venueId={venueId}
+                    onPingTable={canManageFleet ? pingTableTablet : null}
+                />
+            )}
+
+            {showPairingQrSheet && (
+                <FleetPairingQrSheetModal
+                    open={showPairingQrSheet}
+                    tables={tables}
+                    venueId={venueId}
+                    venueName={venueName}
+                    onClose={closePairingQrSheet}
+                    setToast={setToast}
+                />
+            )}
+
+            {directiveModalTarget !== null && (
+                <TableDirectiveModal
+                    open={directiveModalTarget !== null}
+                    initialTargetTable={directiveModalTarget === 'all' ? null : directiveModalTarget}
+                    tables={tables}
+                    activeDirectives={activeDirectives}
+                    sending={sendingDirective}
+                    dismissingId={dismissingDirectiveId}
+                    onSendDirective={sendFloorDirective}
+                    onDismissDirective={dismissFloorDirective}
+                    onClose={closeDirectiveModal}
+                />
+            )}
+
+            {(showPlayerMenu || tournamentNotice || restoreConfirm || seatScanner || addTimeModal || crossTableMoveFor || highHandModal || scanningTable || showPinModal) && (
+                <TableTabletModals
+                    haptic={haptic}
+                    tables={tables}
+                    showPlayerMenu={showPlayerMenu}
+                    setShowPlayerMenu={setShowPlayerMenu}
+                    playerActionLoading={playerActionLoading}
+                    setMovingPlayer={setMovingPlayer}
+                    setCrossTableMoveFor={setCrossTableMoveFor}
+                    requestConfirm={requestConfirm}
+                    bustTournamentPlayer={bustTournamentPlayer}
+                    rebuyTournamentPlayer={rebuyTournamentPlayer}
+                    addonTournamentPlayer={addonTournamentPlayer}
+                    restoreTournamentEntry={restoreTournamentEntry}
+                    updateTournamentChipCount={updateTournamentChipCount}
+                    onVerifyTournamentPlayer={handleVerifyFromPlayerMenu}
+                    onMarkAbsentTournamentPlayer={handleMarkAbsentFromPlayerMenu}
+                    runnerRequests={runnerRequestsByTable[activeModalTableNum] || []}
+                    onCompleteRunnerRequest={handleCompleteRunnerRequest}
+                    runnerActionId={runnerActionId}
+                    removePlayer={removePlayer}
+                    callSessionAction={callSessionAction}
+                    fetchAll={fetchAll}
+                    setToast={setToast}
+                    lastBustedEntry={lastBustedEntry}
+                    chipCountInput={chipCountInput}
+                    setChipCountInput={setChipCountInput}
+                    setAddTimeMinutes={setAddTimeMinutes}
+                    setAddTimeModal={setAddTimeModal}
+                    tournamentNotice={tournamentNotice}
+                    setTournamentNotice={setTournamentNotice}
+                    restoreConfirm={restoreConfirm}
+                    setRestoreConfirm={setRestoreConfirm}
+                    seatScanner={seatScanner}
+                    seatScannerVideoRef={seatScannerVideoRef}
+                    seatCameraFacing={seatCameraFacing}
+                    onToggleSeatCamera={toggleSeatCamera}
+                    manualSeatCode={manualSeatCode}
+                    setManualSeatCode={setManualSeatCode}
+                    handleSeatScan={handleSeatScan}
+                    seatSubmitRef={seatSubmitRef}
+                    closeSeatScanner={closeSeatScanner}
+                    addTimeModal={addTimeModal}
+                    addTimeMinutes={addTimeMinutes}
+                    submitAddTimeModal={submitAddTimeModal}
+                    crossTableMoveFor={crossTableMoveFor}
+                    moveTournamentPlayer={moveTournamentPlayer}
+                    highHandModal={highHandModal}
+                    setHighHandModal={setHighHandModal}
+                    hhPlayerName={hhPlayerName}
+                    setHhPlayerName={setHhPlayerName}
+                    hhDescription={hhDescription}
+                    setHhDescription={setHhDescription}
+                    hhBusy={hhBusy}
+                    submitTrayHighHand={submitTrayHighHand}
+                    scanningTable={scanningTable}
+                    closeDealerScan={closeDealerScan}
+                    scanResult={scanResult}
+                    scanError={scanError}
+                    scanCameraActive={scanCameraActive}
+                    videoRef={videoRef}
+                    streamRef={streamRef}
+                    stopDealerCamera={stopDealerCamera}
+                    startDealerCamera={startDealerCamera}
+                    manualDealerCode={manualDealerCode}
+                    setManualDealerCode={setManualDealerCode}
+                    handleDealerScan={handleDealerScan}
+                    dealerScanSubmitting={dealerScanSubmitting}
+                    showPinModal={showPinModal}
+                    setShowPinModal={setShowPinModal}
+                    pinValue={pinValue}
+                    setPinValue={setPinValue}
+                    pinError={pinError}
+                    setPinError={setPinError}
+                    pinLoading={pinLoading}
+                    handleUnlockAttempt={handleUnlockAttempt}
+                />
+            )}
+            <ConfirmDialog />
+        </>
+    );
+
+    if (isTableScreenActive) {
+        return (
+            <>
+                <SEOHead title="Commander - Table Tablets" description="Dealer tablet view for all tables." noindex={true} />
+                {lockedTable && !fullscreenTable && (
+                    <div data-dark-surface="true" style={{ position: 'fixed', inset: 0, zIndex: 9998, display: 'grid', placeItems: 'center', background: '#061321', color: '#F2F7FF' }}>
                         <div>
                             {loading ? <p role="status">Loading Tables</p> : (
                                 <LoadError message={loadError || 'Table Is Unavailable In This Room'} onRetry={() => fetchAll()} />
                             )}
                             <SatinButton variant="secondary" size="lg" onClick={() => { setPinValue(''); setPinError(''); setShowPinModal(true); }}>Unlock</SatinButton>
                         </div>
-                    )}
-                </div>
-            ) : (
+                    </div>
+                )}
+                {sharedOverlays}
+            </>
+        );
+    }
+
+    return (
+        <CommanderLayout title="Table Tablets | Commander" backHref="/commander/dashboard?card=floor">
+            <SEOHead title="Commander - Table Tablets" description="Dealer tablet view for all tables." noindex={true} />
             <div style={{ minHeight: '100vh', background: '#061321', color: '#F2F7FF', fontFamily: 'var(--sd-type, system-ui, -apple-system, sans-serif)' }}>
                 <div style={{ maxWidth: 1200, margin: '0 auto', padding: '16px' }}>
 
                     {/* Header */}
                     <PageBar
                         title="Table Tablets"
-                        summary="The Dealer Tablet For Every Table. Tap A Table To Expand Its Controls. Tablet Assignment Gives Each Table A Unique URL: Open It In The Tablet Browser And That Table Shows Fullscreen. Tablets Register Themselves And Show As Online While The Page Is Open."
+                        summary="Assign This Tablet To An Open Table With One Tap Or Scan Its Pairing QR Code. Once Assigned, This Device Enters Full Screen And Locks With Manager PIN."
                         status={loading ? 'Loading Tables' : loadError ? 'Tables Unavailable' : `${tables.length} Tables · ${activeTables.length} Active`}
                         style={{ marginBottom: 16 }}
                     >
                         <nav aria-label="Tablet Management" className="tt-menu">
+                            <SatinButton
+                                variant="primary"
+                                size="lg"
+                                onClick={() => setQuickPairMode('pick')}
+                                data-testid="open-quick-pair-btn"
+                                style={{ minHeight: 44 }}
+                            >
+                                <Tablet size={16} aria-hidden="true" /> Assign This Tablet
+                            </SatinButton>
+                            <SatinButton
+                                variant="secondary"
+                                size="lg"
+                                onClick={() => setQuickPairMode('qr')}
+                                data-testid="open-qr-scanner-btn"
+                                style={{ minHeight: 44 }}
+                            >
+                                <ScanLine size={16} aria-hidden="true" /> Scan Pairing QR
+                            </SatinButton>
                             <SatinButton variant={showAssignPanel ? 'secondary' : 'primary'} size="lg"
                                 pressed={!showAssignPanel} onClick={() => setShowAssignPanel(false)}>Live Tables</SatinButton>
                             <SatinButton variant={showAssignPanel ? 'primary' : 'secondary'} size="lg"
@@ -3034,6 +3494,9 @@ const headers = { 'Content-Type': 'application/json' };
                                 pingTimestamps={pingTimestamps}
                                 pingingTable={pingingTable}
                                 activeDirectives={activeDirectives}
+                                claimingTable={claimingTable}
+                                onClaimTable={claimTableForThisDevice}
+                                onOpenQrScanner={openQrScannerModal}
                                 onCopyUrl={copyTabletUrl}
                                 onRefreshStatus={refreshDisplayStatus}
                                 onRevokeDevice={revokeDeviceTablet}
@@ -3082,7 +3545,7 @@ const headers = { 'Content-Type': 'application/json' };
                                             return (
                                                 <div key={table.id || tNum}
                                                     data-dark-surface="true"
-                                                    onClick={() => setFullscreenTable(table)}
+                                                    onClick={() => openTableFullscreen(table)}
                                                     style={{
                                                         background: 'var(--sd-navy)', boxShadow: 'var(--sd-panel-depth)', border: '1px solid #527698', borderRadius: 16,
                                                         cursor: 'pointer', overflow: 'hidden', transition: 'border-color 0.2s, transform 0.2s' }}>
@@ -3146,7 +3609,7 @@ const headers = { 'Content-Type': 'application/json' };
                                             return (
                                                 <div key={table.id || tNum}
                                                     data-dark-surface="true"
-                                                    onClick={() => setFullscreenTable(table)}
+                                                    onClick={() => openTableFullscreen(table)}
                                                     style={{
                                                         background: 'var(--sd-navy)', boxShadow: 'var(--sd-panel-depth)', border: '1px solid #527698', borderRadius: 16,
                                                         cursor: 'pointer', overflow: 'hidden', transition: 'border-color 0.2s, transform 0.2s' }}>
@@ -3215,7 +3678,7 @@ const headers = { 'Content-Type': 'application/json' };
                                                 <SatinButton
                                                     variant="card"
                                                     key={table.id || tNum}
-                                                    onClick={() => setFullscreenTable(table)}
+                                                    onClick={() => openTableFullscreen(table)}
                                                     style={{
                                                         width: '100%', minHeight: 44, padding: '14px 12px', textAlign: 'left',
                                                         display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'stretch',
@@ -3267,187 +3730,9 @@ const headers = { 'Content-Type': 'application/json' };
                     )}
                 </div>
             </div>
-            )}
 
-            <InlineStyle css={`
-        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-        button:hover { border-color: rgba(16, 84, 174,0.4) !important; }
-        @keyframes fullscreenIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
-        @keyframes pulse { from { transform: scale(1); opacity: 1; } to { transform: scale(1.08); opacity: 0.85; } }
-      `} />
-
-            {/* ── FULLSCREEN TABLE POPUP (lazy-loaded via TabletFleetPanels) ── */}
-            {fullscreenTable && (
-                <FullscreenTableChrome
-                    key={JSON.stringify([venueId, fullscreenTable.id, fullscreenTable.table_number, fullscreenTable.tournament_id])}
-                    roomStyle={tabletRoomStyle(background.current)}
-                    fullscreenTable={fullscreenTable}
-                    lockedTable={lockedTable}
-                    isTournamentTable={isTournamentTable}
-                    haptic={haptic}
-                    lockToTable={lockToTable}
-                    setFullscreenTable={setFullscreenTable}
-                    setShowPinModal={setShowPinModal}
-                    setPinValue={setPinValue}
-                    setPinError={setPinError}
-                    callFloorId={callFloorId}
-                    callFloorStatus={callFloorStatus}
-                    callFloorSending={callFloorSending}
-                    setCallFloorSending={setCallFloorSending}
-                    setCallFloorStatus={setCallFloorStatus}
-                    setCallFloorId={setCallFloorId}
-                    prevTableNumRef={prevTableNumRef}
-                    venueId={venueId}
-                    commanderFetchFn={commanderFetch}
-                    parseApiResponse={parseApiResponse}
-                    broadcastChange={broadcastChange}
-                    setToast={setToast}
-                    trayBusy={trayBusy}
-                    sendTrayFloorCall={sendTrayFloorCall}
-                    sendTrayFoodRequest={sendTrayFoodRequest}
-                    handleTrayDealerBreak={handleTrayDealerBreak}
-                    setHhPlayerName={setHhPlayerName}
-                    setHhDescription={setHhDescription}
-                    setHighHandModal={setHighHandModal}
-                    showTournamentClock={showTournamentClock}
-                    lockedTournamentId={lockedTournamentId}
-                    setLockedTournamentId={setLockedTournamentId}
-                    setShowTournamentClock={setShowTournamentClock}
-                    shotClockSeconds={shotClockSeconds}
-                    setShotClockSeconds={setShotClockSeconds}
-                    shotClockCollapsed={shotClockCollapsed}
-                    setShotClockCollapsed={setShotClockCollapsed}
-                    shotClockRef={shotClockRef}
-                    shotClockVoiceFired={shotClockVoiceFired}
-                    toast={toast}
-                    onPrintMoveSlip={handlePrintMoveSlip}
-                    movingPlayer={movingPlayer}
-                    setMovingPlayer={setMovingPlayer}
-                    adjustTime={adjustTime}
-                    onStacksSaved={() => {
-                        broadcastChange('tournaments');
-                        broadcastChange('tables');
-                        fetchAll();
-                    }}
-                    renderTableVisual={renderTableVisual}
-                />
-            )}
-
-            {showReadinessModal && (
-                <FloorReadinessDiagnosticModal
-                    open={showReadinessModal}
-                    onClose={closeReadinessModal}
-                    venueId={venueId}
-                    onPingTable={canManageFleet ? pingTableTablet : null}
-                />
-            )}
-
-            {showPairingQrSheet && (
-                <FleetPairingQrSheetModal
-                    open={showPairingQrSheet}
-                    tables={tables}
-                    venueId={venueId}
-                    venueName={venueName}
-                    onClose={closePairingQrSheet}
-                    setToast={setToast}
-                />
-            )}
-
-            {directiveModalTarget !== null && (
-                <TableDirectiveModal
-                    open={directiveModalTarget !== null}
-                    initialTargetTable={directiveModalTarget === 'all' ? null : directiveModalTarget}
-                    tables={tables}
-                    activeDirectives={activeDirectives}
-                    sending={sendingDirective}
-                    dismissingId={dismissingDirectiveId}
-                    onSendDirective={sendFloorDirective}
-                    onDismissDirective={dismissFloorDirective}
-                    onClose={closeDirectiveModal}
-                />
-            )}
-
-            {(showPlayerMenu || tournamentNotice || restoreConfirm || seatScanner || addTimeModal || crossTableMoveFor || highHandModal || scanningTable || showPinModal) && (
-                <TableTabletModals
-                    haptic={haptic}
-                    tables={tables}
-                    showPlayerMenu={showPlayerMenu}
-                    setShowPlayerMenu={setShowPlayerMenu}
-                    playerActionLoading={playerActionLoading}
-                    setMovingPlayer={setMovingPlayer}
-                    setCrossTableMoveFor={setCrossTableMoveFor}
-                    requestConfirm={requestConfirm}
-                    bustTournamentPlayer={bustTournamentPlayer}
-                    rebuyTournamentPlayer={rebuyTournamentPlayer}
-                    addonTournamentPlayer={addonTournamentPlayer}
-                    restoreTournamentEntry={restoreTournamentEntry}
-                    updateTournamentChipCount={updateTournamentChipCount}
-                    onVerifyTournamentPlayer={handleVerifyFromPlayerMenu}
-                    onMarkAbsentTournamentPlayer={handleMarkAbsentFromPlayerMenu}
-                    runnerRequests={runnerRequestsByTable[activeModalTableNum] || []}
-                    onCompleteRunnerRequest={handleCompleteRunnerRequest}
-                    runnerActionId={runnerActionId}
-                    removePlayer={removePlayer}
-                    callSessionAction={callSessionAction}
-                    fetchAll={fetchAll}
-                    setToast={setToast}
-                    lastBustedEntry={lastBustedEntry}
-                    chipCountInput={chipCountInput}
-                    setChipCountInput={setChipCountInput}
-                    setAddTimeMinutes={setAddTimeMinutes}
-                    setAddTimeModal={setAddTimeModal}
-                    tournamentNotice={tournamentNotice}
-                    setTournamentNotice={setTournamentNotice}
-                    restoreConfirm={restoreConfirm}
-                    setRestoreConfirm={setRestoreConfirm}
-                    seatScanner={seatScanner}
-                    seatScannerVideoRef={seatScannerVideoRef}
-                    seatCameraFacing={seatCameraFacing}
-                    onToggleSeatCamera={toggleSeatCamera}
-                    manualSeatCode={manualSeatCode}
-                    setManualSeatCode={setManualSeatCode}
-                    handleSeatScan={handleSeatScan}
-                    seatSubmitRef={seatSubmitRef}
-                    closeSeatScanner={closeSeatScanner}
-                    addTimeModal={addTimeModal}
-                    addTimeMinutes={addTimeMinutes}
-                    submitAddTimeModal={submitAddTimeModal}
-                    crossTableMoveFor={crossTableMoveFor}
-                    moveTournamentPlayer={moveTournamentPlayer}
-                    highHandModal={highHandModal}
-                    setHighHandModal={setHighHandModal}
-                    hhPlayerName={hhPlayerName}
-                    setHhPlayerName={setHhPlayerName}
-                    hhDescription={hhDescription}
-                    setHhDescription={setHhDescription}
-                    hhBusy={hhBusy}
-                    submitTrayHighHand={submitTrayHighHand}
-                    scanningTable={scanningTable}
-                    closeDealerScan={closeDealerScan}
-                    scanResult={scanResult}
-                    scanError={scanError}
-                    scanCameraActive={scanCameraActive}
-                    videoRef={videoRef}
-                    streamRef={streamRef}
-                    stopDealerCamera={stopDealerCamera}
-                    startDealerCamera={startDealerCamera}
-                    manualDealerCode={manualDealerCode}
-                    setManualDealerCode={setManualDealerCode}
-                    handleDealerScan={handleDealerScan}
-                    dealerScanSubmitting={dealerScanSubmitting}
-                    showPinModal={showPinModal}
-                    setShowPinModal={setShowPinModal}
-                    pinValue={pinValue}
-                    setPinValue={setPinValue}
-                    pinError={pinError}
-                    setPinError={setPinError}
-                    pinLoading={pinLoading}
-                    handleUnlockAttempt={handleUnlockAttempt}
-                />
-            )}
-
-      {!lockedTable && <FloorQuickJumpBar tables={tables} />}
-      <ConfirmDialog />
+            {sharedOverlays}
+            <FloorQuickJumpBar tables={tables} />
     </CommanderLayout>
     );
 }
