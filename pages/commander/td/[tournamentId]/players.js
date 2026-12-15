@@ -40,6 +40,7 @@ import { apiData, asArray, apiError, readJson } from '../../../../src/lib/comman
 import { ticketNumber, assignmentLabel, registrationAttempt } from '../../../../src/lib/commander/tournamentTicket';
 import { SatinPanel, SatinButton, SatinChip } from '../../../../src/components/commander/shared/Satin';
 import { detectMilestoneQualifiers } from '../../../../src/lib/commander/tournamentOperationsWave3';
+import { buildBustToCashConversionOffer } from '../../../../src/lib/commander/tournamentAnalytics';
 import { openPrintReport } from '../../../../src/lib/commander/reportExport';
 import { getVenueId } from '../../../../src/lib/commander/clientAuth';
 import {
@@ -49,6 +50,13 @@ import {
 } from '../../../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
+const Wave4TdOperationsPanels = dynamic(
+  () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
+  { ssr: false }
+);
+
+const WINDOW_CHUNK_SIZE = 80;
+const WINDOW_ACTIVATION_THRESHOLD = 100;
 
 const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
   typeof err === 'string' ? err : err?.message || fallback;
@@ -164,6 +172,14 @@ export default function TDPlayers() {
   // whenever an elimination frees a seat without server auto-promotion.
   const [bustoutAlternatePrompt, setBustoutAlternatePrompt] = useState(null);
   const [claimingMilestoneId, setClaimingMilestoneId] = useState(null);
+  const [bustBridgeState, setBustBridgeState] = useState(null);
+  const [windowOffset, setWindowOffset] = useState(0);
+  const [visibleLimit, setVisibleLimit] = useState(WINDOW_CHUNK_SIZE);
+
+  useEffect(() => {
+    setWindowOffset(0);
+    setVisibleLimit(WINDOW_CHUNK_SIZE);
+  }, [filter, search]);
 
   // ── Toast notification state ──
   const [toast, setToast] = useState(null);
@@ -995,6 +1011,14 @@ export default function TDPlayers() {
           } else if (elimData.payout_receipt || elimData.winner_payout_receipt) {
             setToast({ type: 'success', text: 'Payout Due Slip Queued At The Print Station.' });
           }
+          setBustBridgeState({
+            player: {
+              ...player,
+              finish_position: elimData.finish_position ?? floor?.stats?.players_remaining ?? player.finish_position,
+              payout_amount: elimData.payoutAmount ?? elimData.payout_amount ?? player.payout_amount ?? 0,
+            },
+            serverOffer: elimData.bust_conversion_offer || null,
+          });
         } else {
           setToast({ type: 'error', text: extractErrorMessage(res.error, 'Elimination Failed.') });
         }
@@ -1552,9 +1576,76 @@ export default function TDPlayers() {
           </div>
         )}
 
+        {/* Wave 4: 1,500-Entry High-Speed Windowed Pagination (activates when filtered > 100 entries) */}
+        {filtered.length > WINDOW_ACTIVATION_THRESHOLD && (
+          <div
+            data-testid="td-players-virtual-window-bar"
+            className="mx-4 mb-2 p-2.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] flex items-center justify-between gap-2 flex-wrap"
+          >
+            <div className="text-xs text-[#F2F7FF]">
+              <span className="font-bold">High-Speed Virtual Window:</span>{' '}
+              <span className="text-[#A9BDD1]">
+                Showing {Math.min(filtered.length, windowOffset + 1).toLocaleString()}-{Math.min(filtered.length, windowOffset + visibleLimit).toLocaleString()} Of {filtered.length.toLocaleString()} Entries
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <SatinButton
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={windowOffset <= 0}
+                onClick={() => {
+                  setWindowOffset((prev) => Math.max(0, prev - WINDOW_CHUNK_SIZE));
+                  setVisibleLimit(WINDOW_CHUNK_SIZE);
+                }}
+              >
+                Previous {WINDOW_CHUNK_SIZE}
+              </SatinButton>
+              <SatinButton
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={windowOffset + visibleLimit >= filtered.length}
+                onClick={() => {
+                  setWindowOffset((prev) => Math.min(Math.max(0, filtered.length - WINDOW_CHUNK_SIZE), prev + WINDOW_CHUNK_SIZE));
+                  setVisibleLimit(WINDOW_CHUNK_SIZE);
+                }}
+              >
+                Next {WINDOW_CHUNK_SIZE}
+              </SatinButton>
+              {windowOffset + visibleLimit < filtered.length && (
+                <SatinButton
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  onClick={() => setVisibleLimit((prev) => prev + WINDOW_CHUNK_SIZE)}
+                >
+                  Show More (+{WINDOW_CHUNK_SIZE})
+                </SatinButton>
+              )}
+              {(windowOffset > 0 || visibleLimit > WINDOW_CHUNK_SIZE) && (
+                <SatinButton
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setWindowOffset(0);
+                    setVisibleLimit(WINDOW_CHUNK_SIZE);
+                  }}
+                >
+                  Top Of List
+                </SatinButton>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Player List */}
         <div className={styles.roster}>
-          {filtered.map(player => (
+          {(filtered.length > WINDOW_ACTIVATION_THRESHOLD
+            ? filtered.slice(windowOffset, windowOffset + visibleLimit)
+            : filtered
+          ).map(player => (
             <SatinButton variant="secondary"
               key={player.entry_id}
               onClick={() => { setTicketName(null); setSelectedPlayer(player); }}
@@ -1635,6 +1726,19 @@ export default function TDPlayers() {
             </div>
           )}
         </div>
+
+        {filtered.length > WINDOW_ACTIVATION_THRESHOLD && windowOffset + visibleLimit < filtered.length && (
+          <div className="px-4 pt-2 pb-3 flex items-center justify-center gap-2">
+            <SatinButton
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={() => setVisibleLimit((prev) => prev + WINDOW_CHUNK_SIZE)}
+            >
+              Show More Entries ({(filtered.length - (windowOffset + visibleLimit)).toLocaleString()} Remaining)
+            </SatinButton>
+          </div>
+        )}
 
         {/* ===== PLAYER ACTION SHEET ===== */}
         {selectedPlayer && !chipModal && !moveModal && (
@@ -1743,6 +1847,12 @@ export default function TDPlayers() {
                 )}
                 {selectedPlayer.status === 'eliminated' && (
                   <>
+                    <ActionBtn icon={ArrowRightLeft} label="Bust-To-Cash Waitlist & Express QR" color="#F2F7FF"
+                      onClick={() => {
+                        const targetPlayer = selectedPlayer;
+                        setSelectedPlayer(null);
+                        setBustBridgeState({ player: targetPlayer, serverOffer: null });
+                      }} />
                     <ActionBtn icon={RotateCcw} label="Quick Re-Enter Now" color="#F2F7FF"
                       loading={actionLoading === 'reentry'}
                       onClick={() => performQuickReentry(selectedPlayer)} />
@@ -1973,6 +2083,21 @@ export default function TDPlayers() {
               </div>
           </DirectorActionSheet>
         )}
+
+        {/* Wave 4: 1-Tap Busted -> Cash Game Waitlist & Express Re-Entry QR Modal */}
+        <Wave4TdOperationsPanels
+          mode="players-bust-bridge"
+          open={Boolean(bustBridgeState)}
+          onClose={() => setBustBridgeState(null)}
+          tournament={floor?.tournament}
+          bustedPlayer={bustBridgeState?.player}
+          serverOffer={bustBridgeState?.serverOffer}
+          lateRegOpen={Boolean(floor?.stats?.late_reg_open)}
+          venueId={floor?.tournament?.venue_id}
+          offerBuilder={buildBustToCashConversionOffer}
+          onQuickReentry={performQuickReentry}
+          onToast={setToast}
+        />
 
       </div>
 

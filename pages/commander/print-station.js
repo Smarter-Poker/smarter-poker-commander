@@ -86,7 +86,15 @@ import useEscapeToClose from '../../src/hooks/useEscapeToClose';
 import {
   buildPrintableSatelliteVoucherHtml,
   buildPrintableVaultBagManifestHtml,
+  buildPrintableStructureSheetHtml,
+  buildPrintableTaxForms5754Html,
+  buildPrintableWristbandSlipHtml,
+  buildPrintableExpressPayoutPassHtml,
 } from '../../src/lib/commander/printStructureSheet';
+import {
+  buildTaxComplianceFormsSummary,
+  translatePublicTournamentLabel,
+} from '../../src/lib/commander/tournamentAnalytics';
 import { generateQrSvg } from '../../src/lib/commander/qrSvg';
 
 const PrintStationPosControls = dynamic(
@@ -576,6 +584,30 @@ function buildHtmlForAnyJob(job) {
       { venueName: r.venue_name || 'Club Commander', directorName: r.director_name || '' }
     );
   }
+  if (firstKind === 'wristband_slip') {
+    const r = receipts[0] || {};
+    return buildPrintableWristbandSlipHtml(
+      { id: r.tournament_id, name: r.tournament_name || 'Championship Event', flight_label: r.flight_label },
+      r,
+      { venueName: r.venue_name || 'Club Commander' }
+    );
+  }
+  if (firstKind === 'express_payout_pass') {
+    const r = receipts[0] || {};
+    return buildPrintableExpressPayoutPassHtml(
+      { id: r.tournament_id, name: r.tournament_name || 'Tournament' },
+      r,
+      { venueName: r.venue_name || 'Club Commander' }
+    );
+  }
+  if (firstKind === 'tax_forms_5754') {
+    const r = receipts[0] || {};
+    return buildPrintableTaxForms5754Html(
+      { id: r.tournament_id, name: r.tournament_name || 'Tournament' },
+      r.tax_summary || r,
+      { venueName: r.venue_name || 'Club Commander', directorName: r.director_name || '' }
+    );
+  }
   if (firstKind === 'test_slip') return buildTestReceiptHtml(receipts[0]);
   if (firstKind === 'cashier_receipt') {
     const copies = job.source === 'reprint' ? receipts.map((receipt) => ({ ...receipt, isReprint: true })) : receipts;
@@ -645,6 +677,11 @@ export default function PrintStation() {
   const [payoutSlipForm, setPayoutSlipForm] = useState({ tournament_name: 'Main Event', player_name: '', finish_position: '1', gross_payout: '6500', buyin_amount: '500', federal_withheld: '0' });
   const [satVoucherForm, setSatVoucherForm] = useState({ tournament_name: 'Mega Satellite', target_event_name: 'Championship Main Event', player_name: '', finish_position: '1', seat_value: '1100', odd_chip_cash: '0', voucher_code: '', expiration_label: 'End Of Series' });
   const [vaultManifestForm, setVaultManifestForm] = useState({ tournament_name: 'Championship Main Event', flight_label: 'Day 1A', director_name: '', expected_chips: '', bags_text: '' });
+  const [wristbandForm, setWristbandForm] = useState({ tournament_name: 'Festival Main Event', flight_label: 'Day 1A', player_name: '', table_number: '1', seat_number: '4', starting_chips: '30000', wristband_code: '' });
+  const [expressPassForm, setExpressPassForm] = useState({ tournament_name: 'Main Event', player_name: '', finish_position: '9', gross_payout: '1850', buyin_amount: '400', pass_code: '' });
+  const [tax5754Form, setTax5754Form] = useState({ tournament_name: 'Championship Main Event', director_name: '', gross_payout: '18000', buyin_cost: '1000', recipients_text: '' });
+  const [structurePrintLang, setStructurePrintLang] = useState('en');
+  const [structurePrintForm, setStructurePrintForm] = useState({ tournament_name: 'Evening Deepstack Championship', buyin_amount: '300', buyin_fee: '50', starting_chips: '25000', late_registration_levels: '8', expected_entries: '60' });
   const [membersList, setMembersList] = useState([]);
   const [memberSearch, setMemberSearch] = useState('');
   const [taxEvents, setTaxEvents] = useState([]);
@@ -1866,6 +1903,103 @@ export default function PrintStation() {
         { expectedTotalChips: expected, variance: totalBagged - expected },
         { venueName: shared.venue_name, directorName: vaultManifestForm.director_name || '', flightLabel: vaultManifestForm.flight_label }
       );
+    } else if (slipKind === 'wristband_slip') {
+      if (!wristbandForm.player_name.trim()) {
+        setToast({ type: 'error', text: 'Player Name Is Required.' });
+        return;
+      }
+      playerName = wristbandForm.player_name.trim();
+      title = 'Festival Entry Wristband (Thermal + QR)';
+      const resolvedCode = wristbandForm.wristband_code.trim() || `WB-${String(Date.now()).slice(-6)}`;
+      html = buildPrintableWristbandSlipHtml(
+        { name: wristbandForm.tournament_name || 'Festival Event', flight_label: wristbandForm.flight_label },
+        {
+          ...wristbandForm,
+          player_name: playerName,
+          wristband_code: resolvedCode,
+          starting_chips: Number(wristbandForm.starting_chips || 0),
+        },
+        { venueName: shared.venue_name }
+      );
+    } else if (slipKind === 'express_payout_pass') {
+      if (!expressPassForm.player_name.trim()) {
+        setToast({ type: 'error', text: 'Player Name Is Required.' });
+        return;
+      }
+      playerName = expressPassForm.player_name.trim();
+      title = 'ITM Express Payout Pass (80mm + QR)';
+      role = 'cage';
+      const resolvedCode = expressPassForm.pass_code.trim() || `PAY-${String(Date.now()).slice(-6)}`;
+      html = buildPrintableExpressPayoutPassHtml(
+        { name: expressPassForm.tournament_name || 'Tournament', buyin_amount: Number(expressPassForm.buyin_amount || 0) },
+        {
+          ...expressPassForm,
+          player_name: playerName,
+          pass_code: resolvedCode,
+          gross_payout: Number(expressPassForm.gross_payout || 0),
+          buyin_amount: Number(expressPassForm.buyin_amount || 0),
+        },
+        { venueName: shared.venue_name }
+      );
+    } else if (slipKind === 'tax_forms_5754') {
+      const parsedRecipients = String(tax5754Form.recipients_text || '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .map((line, idx) => {
+          const parts = line.split(',').map((s) => s.trim());
+          return {
+            recipient_name: parts[0] || `Recipient ${idx + 1}`,
+            share_pct: Number(parts[1] || 0) || 0,
+            tin_provided: !/^(no|false|0|missing)$/i.test(String(parts[2] || 'yes')),
+            is_foreign: /^(yes|true|1|foreign)$/i.test(String(parts[3] || 'no')),
+          };
+        });
+      if (parsedRecipients.length === 0) {
+        setToast({ type: 'error', text: 'Add At Least One Recipient Line.' });
+        return;
+      }
+      const taxSummary = buildTaxComplianceFormsSummary({
+        grossPayout: Number(tax5754Form.gross_payout || 0),
+        buyinCost: Number(tax5754Form.buyin_cost || 0),
+        splitRecipients: parsedRecipients,
+      });
+      playerName = `${parsedRecipients.length} Recipient(s)`;
+      title = 'IRS W-2G / 1042-S / Form 5754 Tax Sheet';
+      role = 'cage';
+      html = buildPrintableTaxForms5754Html(
+        { name: tax5754Form.tournament_name || 'Tournament' },
+        taxSummary,
+        { venueName: shared.venue_name, directorName: tax5754Form.director_name || '' }
+      );
+    } else if (slipKind === 'bilingual_structure') {
+      playerName = structurePrintLang === 'es' ? 'Espanol (ES)' : 'English (EN)';
+      title = `${translatePublicTournamentLabel('Official Structure Sheet', structurePrintLang)} (${structurePrintLang.toUpperCase()})`;
+      html = buildPrintableStructureSheetHtml(
+        {
+          name: structurePrintForm.tournament_name || 'Tournament Structure',
+          buyin_amount: Number(structurePrintForm.buyin_amount || 0),
+          buyin_fee: Number(structurePrintForm.buyin_fee || 0),
+          starting_chips: Number(structurePrintForm.starting_chips || 25000),
+          late_registration_levels: Number(structurePrintForm.late_registration_levels || 8),
+          blind_structure: [
+            { level: 1, small_blind: 100, big_blind: 200, ante: 200, duration: 20 },
+            { level: 2, small_blind: 200, big_blind: 400, ante: 400, duration: 20 },
+            { level: 3, small_blind: 300, big_blind: 600, ante: 600, duration: 20 },
+            { level: 4, small_blind: 400, big_blind: 800, ante: 800, duration: 20 },
+            { is_break: true, duration: 15, label: translatePublicTournamentLabel('Break', structurePrintLang) },
+            { level: 5, small_blind: 500, big_blind: 1000, ante: 1000, duration: 20 },
+            { level: 6, small_blind: 600, big_blind: 1200, ante: 1200, duration: 20 },
+            { level: 7, small_blind: 800, big_blind: 1600, ante: 1600, duration: 20 },
+            { level: 8, small_blind: 1000, big_blind: 2000, ante: 2000, duration: 20 },
+          ],
+        },
+        {
+          venueName: shared.venue_name,
+          expectedEntries: Number(structurePrintForm.expected_entries || 60),
+          lang: structurePrintLang,
+        }
+      );
     } else {
       return;
     }
@@ -2314,6 +2448,34 @@ export default function PrintStation() {
                     className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
                   >
                     <FileText className="w-4 h-4 shrink-0" /> Vault Bag Manifest
+                  </SatinButton>
+                  <SatinButton variant="secondary"
+                    data-testid="quick-print-wristband-btn"
+                    onClick={() => setQuickModal('wristband_slip')}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <CreditCard className="w-4 h-4 shrink-0" /> Festival Entry Wristband
+                  </SatinButton>
+                  <SatinButton variant="secondary"
+                    data-testid="quick-print-express-payout-btn"
+                    onClick={() => setQuickModal('express_payout_pass')}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <Printer className="w-4 h-4 shrink-0" /> ITM Express Payout Pass
+                  </SatinButton>
+                  <SatinButton variant="secondary"
+                    data-testid="quick-print-tax-5754-btn"
+                    onClick={() => setQuickModal('tax_forms_5754')}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <FileText className="w-4 h-4 shrink-0" /> W-2G / 1042-S / 5754
+                  </SatinButton>
+                  <SatinButton variant="secondary"
+                    data-testid="quick-print-bilingual-structure-btn"
+                    onClick={() => setQuickModal('bilingual_structure')}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <FileText className="w-4 h-4 shrink-0" /> Structure Sheet (EN / ES)
                   </SatinButton>
                 </div>
               </div>
@@ -2939,11 +3101,43 @@ export default function PrintStation() {
 
         <SatinDialog
           id="print-station-tournament-slip"
-          open={['tournament_seat_addon', 'bag_and_tag', 'bounty_reentry_voucher', 'payout_w2g_slip', 'satellite_voucher', 'vault_bag_manifest'].includes(quickModal)}
+          open={['tournament_seat_addon', 'bag_and_tag', 'bounty_reentry_voucher', 'payout_w2g_slip', 'satellite_voucher', 'vault_bag_manifest', 'wristband_slip', 'express_payout_pass', 'tax_forms_5754', 'bilingual_structure'].includes(quickModal)}
           onDismiss={() => setQuickModal(null)}
           onClose={() => setQuickModal(null)}
           className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto"
         >
+        <div
+          data-testid="print-station-bilingual-toggle-bar"
+          className="flex items-center justify-between gap-2 flex-wrap rounded-xl bg-[#0D192E] border border-[#1E3A5F] px-3 py-2"
+        >
+          <span className="text-xs font-bold text-[#A9BDD1]">
+            Bilingual Print Language ({translatePublicTournamentLabel('Official Structure Sheet', structurePrintLang)})
+          </span>
+          <div className="flex items-center gap-1.5">
+            <SatinButton
+              variant={structurePrintLang === 'en' ? 'primary' : 'secondary'}
+              size="sm"
+              type="button"
+              pressed={structurePrintLang === 'en'}
+              data-testid="print-station-lang-en-btn"
+              onClick={() => setStructurePrintLang('en')}
+              className="min-h-[36px] px-3 text-xs font-extrabold"
+            >
+              EN
+            </SatinButton>
+            <SatinButton
+              variant={structurePrintLang === 'es' ? 'primary' : 'secondary'}
+              size="sm"
+              type="button"
+              pressed={structurePrintLang === 'es'}
+              data-testid="print-station-lang-es-btn"
+              onClick={() => setStructurePrintLang('es')}
+              className="min-h-[36px] px-3 text-xs font-extrabold"
+            >
+              ES
+            </SatinButton>
+          </div>
+        </div>
         {quickModal === 'tournament_seat_addon' && (
             <form onSubmit={(e) => handlePrintTournamentThermalSlip('tournament_seat_addon', e)} className="space-y-4">
               <div className="flex items-center justify-between">
@@ -3410,6 +3604,319 @@ export default function PrintStation() {
             </form>
           );
         })()}
+
+        {quickModal === 'wristband_slip' && (() => {
+          const previewCode = wristbandForm.wristband_code.trim() || 'WB-PREVIEW';
+          let previewQrUrl = '';
+          try {
+            const svg = generateQrSvg(`CMD-WB:${previewCode}:${wristbandForm.table_number || '1'}-${wristbandForm.seat_number || '1'}`, {
+              size: 108,
+              quietZone: 3,
+              fg: '#0A1829',
+              bg: '#FFFFFF',
+              title: 'Festival Wristband QR',
+            });
+            previewQrUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+          } catch {
+            previewQrUrl = '';
+          }
+          return (
+            <form onSubmit={(e) => handlePrintTournamentThermalSlip('wristband_slip', e)} className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-white">Festival Entry Wristband (Thermal + QR)</h2>
+                <SatinButton variant="ghost" size="sm" type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="p-1.5 text-[#A9BDD1]">
+                  <X className="w-5 h-5" />
+                </SatinButton>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Player Name</label>
+                    <input type="text" value={wristbandForm.player_name} onChange={(e) => setWristbandForm((f) => ({ ...f, player_name: e.target.value }))} placeholder="Player Name" className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Festival Event</label>
+                      <input type="text" value={wristbandForm.tournament_name} onChange={(e) => setWristbandForm((f) => ({ ...f, tournament_name: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Flight</label>
+                      <input type="text" value={wristbandForm.flight_label} onChange={(e) => setWristbandForm((f) => ({ ...f, flight_label: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Table #</label>
+                      <input type="text" value={wristbandForm.table_number} onChange={(e) => setWristbandForm((f) => ({ ...f, table_number: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Seat #</label>
+                      <input type="text" value={wristbandForm.seat_number} onChange={(e) => setWristbandForm((f) => ({ ...f, seat_number: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Starting Chips</label>
+                      <input type="number" value={wristbandForm.starting_chips} onChange={(e) => setWristbandForm((f) => ({ ...f, starting_chips: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Wristband Code (Opt.)</label>
+                      <input type="text" value={wristbandForm.wristband_code} onChange={(e) => setWristbandForm((f) => ({ ...f, wristband_code: e.target.value }))} placeholder="Auto-Generated" className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                </div>
+                <div className="bg-white text-black rounded-xl p-4 font-sans text-xs space-y-2 border-2 border-[#445E77]">
+                  <p className="text-center font-black uppercase text-sm">{venueName || 'Poker Room'}</p>
+                  <p className="text-center font-extrabold uppercase border-y-2 border-black py-1">Festival Entry Wristband</p>
+                  <p className="text-center font-bold">{wristbandForm.tournament_name}{wristbandForm.flight_label ? ` · ${wristbandForm.flight_label}` : ''}</p>
+                  <p className="text-center font-black text-base uppercase">{wristbandForm.player_name || 'PLAYER NAME'}</p>
+                  <div className="grid grid-cols-2 gap-3 px-4">
+                    <div className="border-2 border-black text-center py-1"><div className="text-[10px] font-bold uppercase">Table</div><div className="text-xl font-black">{wristbandForm.table_number || '--'}</div></div>
+                    <div className="border-2 border-black text-center py-1"><div className="text-[10px] font-bold uppercase">Seat</div><div className="text-xl font-black">{wristbandForm.seat_number || '--'}</div></div>
+                  </div>
+                  {previewQrUrl && (
+                    <img src={previewQrUrl} alt="Wristband QR Preview" width={100} height={100} className="mx-auto block" />
+                  )}
+                  <p className="text-center font-mono font-bold text-[11px]">{previewCode}</p>
+                </div>
+              </div>
+              <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
+                Print Festival Entry Wristband (Thermal + QR)
+              </SatinButton>
+            </form>
+          );
+        })()}
+
+        {quickModal === 'express_payout_pass' && (() => {
+          const grossVal = Number(expressPassForm.gross_payout || 0);
+          const buyinVal = Number(expressPassForm.buyin_amount || 0);
+          const netVal = Math.max(0, grossVal - buyinVal);
+          const w2gFlag = netVal > 5000;
+          const previewCode = expressPassForm.pass_code.trim() || 'PAY-PREVIEW';
+          let previewQrUrl = '';
+          try {
+            const svg = generateQrSvg(`CMD-PAY:${previewCode}:${grossVal}`, {
+              size: 108,
+              quietZone: 3,
+              fg: '#0A1829',
+              bg: '#FFFFFF',
+              title: 'ITM Express Payout Pass QR',
+            });
+            previewQrUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+          } catch {
+            previewQrUrl = '';
+          }
+          return (
+            <form onSubmit={(e) => handlePrintTournamentThermalSlip('express_payout_pass', e)} className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-white">ITM Express Payout Pass (80mm + QR)</h2>
+                <SatinButton variant="ghost" size="sm" type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="p-1.5 text-[#A9BDD1]">
+                  <X className="w-5 h-5" />
+                </SatinButton>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Player Name</label>
+                    <input type="text" value={expressPassForm.player_name} onChange={(e) => setExpressPassForm((f) => ({ ...f, player_name: e.target.value }))} placeholder="Finisher Name" className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="col-span-2">
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Tournament</label>
+                      <input type="text" value={expressPassForm.tournament_name} onChange={(e) => setExpressPassForm((f) => ({ ...f, tournament_name: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Finish #</label>
+                      <input type="number" min="1" value={expressPassForm.finish_position} onChange={(e) => setExpressPassForm((f) => ({ ...f, finish_position: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Gross Payout ($)</label>
+                      <input type="number" value={expressPassForm.gross_payout} onChange={(e) => setExpressPassForm((f) => ({ ...f, gross_payout: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Buy-In Basis ($)</label>
+                      <input type="number" value={expressPassForm.buyin_amount} onChange={(e) => setExpressPassForm((f) => ({ ...f, buyin_amount: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Express Pass Code (Opt.)</label>
+                    <input type="text" value={expressPassForm.pass_code} onChange={(e) => setExpressPassForm((f) => ({ ...f, pass_code: e.target.value }))} placeholder="Auto-Generated" className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                  </div>
+                </div>
+                <div className="bg-white text-black rounded-xl p-4 font-sans text-xs space-y-2 border-2 border-[#445E77]">
+                  <p className="text-center font-black uppercase text-sm">{venueName || 'Poker Room'}</p>
+                  <p className="text-center font-extrabold uppercase border-y-2 border-black py-1">ITM Express Cage Payout Pass</p>
+                  <p className="text-center font-bold">{expressPassForm.tournament_name} · #{expressPassForm.finish_position || 'ITM'}</p>
+                  <p className="text-center font-black text-base uppercase">{expressPassForm.player_name || 'FINISHER NAME'}</p>
+                  <div className="border-2 border-black p-2 text-center">
+                    <div className="text-[10px] font-bold uppercase">Verified Gross Payout</div>
+                    <div className="text-xl font-black">${grossVal.toLocaleString()}</div>
+                  </div>
+                  <p className="text-center font-bold text-[10px] uppercase">
+                    {w2gFlag ? 'IRS Form W-2G Required · Bring Photo ID & TIN' : 'Express Cage Lane Eligible · Bring Photo ID'}
+                  </p>
+                  {previewQrUrl && (
+                    <img src={previewQrUrl} alt="Express Payout Pass QR Preview" width={100} height={100} className="mx-auto block" />
+                  )}
+                  <p className="text-center font-mono font-bold text-[11px]">{previewCode}</p>
+                </div>
+              </div>
+              <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
+                Print 80mm ITM Express Payout Pass (+ QR)
+              </SatinButton>
+            </form>
+          );
+        })()}
+
+        {quickModal === 'tax_forms_5754' && (() => {
+          const parsedRecipients = String(tax5754Form.recipients_text || '')
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean)
+            .map((line, idx) => {
+              const parts = line.split(',').map((s) => s.trim());
+              return {
+                recipient_name: parts[0] || `Recipient ${idx + 1}`,
+                share_pct: Number(parts[1] || 0) || 0,
+                tin_provided: !/^(no|false|0|missing)$/i.test(String(parts[2] || 'yes')),
+                is_foreign: /^(yes|true|1|foreign)$/i.test(String(parts[3] || 'no')),
+              };
+            });
+          const previewTax = buildTaxComplianceFormsSummary({
+            grossPayout: Number(tax5754Form.gross_payout || 0),
+            buyinCost: Number(tax5754Form.buyin_cost || 0),
+            splitRecipients: parsedRecipients,
+          });
+          return (
+            <form onSubmit={(e) => handlePrintTournamentThermalSlip('tax_forms_5754', e)} className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-white">IRS W-2G / 1042-S / Form 5754 Tax Sheet</h2>
+                <SatinButton variant="ghost" size="sm" type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="p-1.5 text-[#A9BDD1]">
+                  <X className="w-5 h-5" />
+                </SatinButton>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Tournament</label>
+                      <input type="text" value={tax5754Form.tournament_name} onChange={(e) => setTax5754Form((f) => ({ ...f, tournament_name: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Director Name</label>
+                      <input type="text" value={tax5754Form.director_name} onChange={(e) => setTax5754Form((f) => ({ ...f, director_name: e.target.value }))} placeholder="Director" className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Gross Payout ($)</label>
+                      <input type="number" value={tax5754Form.gross_payout} onChange={(e) => setTax5754Form((f) => ({ ...f, gross_payout: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Buy-In Basis ($)</label>
+                      <input type="number" value={tax5754Form.buyin_cost} onChange={(e) => setTax5754Form((f) => ({ ...f, buyin_cost: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#A9BDD1] mb-1">
+                      Split Recipients (Name, Share %, TIN Yes/No, Foreign Yes/No)
+                    </label>
+                    <textarea
+                      rows={4}
+                      placeholder="Player One, 60, Yes, No"
+                      value={tax5754Form.recipients_text}
+                      onChange={(e) => setTax5754Form((f) => ({ ...f, recipients_text: e.target.value }))}
+                      className="w-full rounded-xl bg-[#0D192E] border border-[#445E77] p-2.5 text-xs font-mono text-white"
+                    />
+                  </div>
+                </div>
+                <div className="bg-white text-black rounded-xl p-4 font-sans text-xs space-y-2 border-2 border-[#445E77]">
+                  <p className="text-center font-black uppercase text-sm">{venueName || 'Poker Room'}</p>
+                  <p className="text-center font-extrabold uppercase border-y-2 border-black py-1">
+                    IRS W-2G / 1042-S / Form 5754
+                  </p>
+                  <div className="flex justify-between font-bold">
+                    <span>Net Taxable: ${previewTax.totalNetWinnings.toLocaleString()}</span>
+                    <span>{previewTax.requiresForm5754 ? 'Form 5754 Required' : 'Single Recipient'}</span>
+                  </div>
+                  <div className="space-y-1 max-h-32 overflow-y-auto border-t border-black pt-1.5">
+                    {previewTax.recipients.map((r, i) => (
+                      <div key={i} className="flex justify-between gap-2 border-b border-dashed border-black/30 pb-0.5">
+                        <span className="font-bold truncate">{r.recipient_name} ({r.share_pct}%)</span>
+                        <span className="font-mono font-bold">{r.form_type} · ${r.net_disbursement_to_player.toLocaleString()}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex justify-between font-black border-t border-black pt-1">
+                    <span>Withheld: ${previewTax.totalWithholding.toLocaleString()}</span>
+                    <span>Disbursed: ${previewTax.totalNetDisbursed.toLocaleString()}</span>
+                  </div>
+                </div>
+              </div>
+              <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
+                Print IRS W-2G / 1042-S / Form 5754 Tax Sheet
+              </SatinButton>
+            </form>
+          );
+        })()}
+
+        {quickModal === 'bilingual_structure' && (
+            <form onSubmit={(e) => handlePrintTournamentThermalSlip('bilingual_structure', e)} className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-white">
+                  {translatePublicTournamentLabel('Official Structure Sheet', structurePrintLang)} ({structurePrintLang.toUpperCase()})
+                </h2>
+                <SatinButton variant="ghost" size="sm" type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="p-1.5 text-[#A9BDD1]">
+                  <X className="w-5 h-5" />
+                </SatinButton>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Tournament Name</label>
+                    <input type="text" value={structurePrintForm.tournament_name} onChange={(e) => setStructurePrintForm((f) => ({ ...f, tournament_name: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Buy-In ($)</label>
+                      <input type="number" value={structurePrintForm.buyin_amount} onChange={(e) => setStructurePrintForm((f) => ({ ...f, buyin_amount: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Fee ($)</label>
+                      <input type="number" value={structurePrintForm.buyin_fee} onChange={(e) => setStructurePrintForm((f) => ({ ...f, buyin_fee: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">{translatePublicTournamentLabel('Starting Stack', structurePrintLang)}</label>
+                      <input type="number" value={structurePrintForm.starting_chips} onChange={(e) => setStructurePrintForm((f) => ({ ...f, starting_chips: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#A9BDD1] mb-1">{translatePublicTournamentLabel('Late Registration', structurePrintLang)} (Lvl)</label>
+                      <input type="number" value={structurePrintForm.late_registration_levels} onChange={(e) => setStructurePrintForm((f) => ({ ...f, late_registration_levels: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+                    </div>
+                  </div>
+                </div>
+                <div className="bg-white text-black rounded-xl p-4 font-sans text-xs space-y-2 border-2 border-[#445E77]">
+                  <p className="text-center font-black uppercase text-sm">{venueName || 'Poker Room'}</p>
+                  <p className="text-center font-extrabold uppercase border-y-2 border-black py-1">
+                    {translatePublicTournamentLabel('Official Structure Sheet', structurePrintLang)}
+                  </p>
+                  <p className="text-center font-bold">{structurePrintForm.tournament_name}</p>
+                  <div className="space-y-1 border-t border-black pt-1.5">
+                    <div className="flex justify-between"><span>{translatePublicTournamentLabel('Starting Stack', structurePrintLang)}:</span><span className="font-bold">{Number(structurePrintForm.starting_chips || 0).toLocaleString()}</span></div>
+                    <div className="flex justify-between"><span>{translatePublicTournamentLabel('Late Registration', structurePrintLang)}:</span><span className="font-bold">L{structurePrintForm.late_registration_levels || 0}</span></div>
+                    <div className="flex justify-between"><span>{translatePublicTournamentLabel('Blind Structure', structurePrintLang)}:</span><span className="font-bold">{structurePrintLang.toUpperCase()}</span></div>
+                  </div>
+                </div>
+              </div>
+              <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
+                Print {translatePublicTournamentLabel('Official Structure Sheet', structurePrintLang)} ({structurePrintLang.toUpperCase()})
+              </SatinButton>
+            </form>
+        )}
         </SatinDialog>
 
         {quickModal === 'w2g' && (

@@ -8,6 +8,7 @@
 import useTournamentToolSwitches from '../../../../src/hooks/useTournamentToolSwitches';
 import { useToolShown } from '../../../../src/hooks/useToolShown';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
@@ -50,8 +51,15 @@ import {
   summarizeMysteryBountyVault,
   normalizeShotClockConfig,
   PRESET_FLOOR_ANNOUNCEMENTS,
+  computeLivePaceDriftAndOverflow,
+  evaluateBubbleProtectionAndVipAlerts,
 } from '../../../../src/lib/commander/tournamentAnalytics';
 import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
+
+const Wave4TdOperationsPanels = dynamic(
+  () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
+  { ssr: false }
+);
 
 const SCHEDULE_PUSH_ACTIONS = [
   { type: 'late_reg_closing', label: 'Late Reg Closing' },
@@ -516,6 +524,7 @@ export default function TDClock() {
           next_color_up: cData.next_color_up || null,
           currentBlind: cData.currentBlind || null,
           meta: cData.meta || null,
+          wave4_telemetry: cData.wave4_telemetry || null,
         });
       }
 
@@ -1793,6 +1802,25 @@ export default function TDClock() {
                 </div>
               )}
             </div>
+
+            {/* Wave 4: Live Pace-Drift & Overflow Table Forecaster, VIP Late-Reg Nudge & ISP-Blackout Floor Packet */}
+            <Wave4TdOperationsPanels
+              mode="clock"
+              tournamentId={tournamentId}
+              tournament={tournament}
+              floor={floor}
+              clockMeta={clockMeta}
+              isOnline={isOnline}
+              elapsedMinutes={elapsedMinutes}
+              lateRegRemainingMinutes={lateRegRemainingMinutes}
+              paceForecaster={computeLivePaceDriftAndOverflow}
+              vipEvaluator={evaluateBubbleProtectionAndVipAlerts}
+              onSendVipNudge={(nudges) => sendSchedulePush(
+                'late_reg_closing',
+                `VIP Late-Reg Alert: ${Array.isArray(nudges) ? nudges.length : 1} Seated Cash Regular(s) Invited Before Cutoff.`
+              )}
+              onToast={setToast}
+            />
 
             {/* Final Table Blind Rollback / Heads-Up Level Halving 1-Tap Banner */}
             {toolSwitches.isOn('final_table_rollback') && (ftAdjustment.rollbackRecommended || ftAdjustment.headsUpHalvingRecommended) && (
