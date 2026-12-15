@@ -1421,6 +1421,7 @@ for (const { mode, theme } of referenceThemeCases) {
     await expect(fullscreen.getByRole('button', { name: 'Open Camera', exact: true })).toHaveCount(0);
     await expect(fullscreen.getByRole('button', { name: 'Update Stacks', exact: true })).toHaveCount(0);
     if (mode === 'tournament') await expect(fullscreen.locator('.tt-tray button')).toHaveCount(6);
+    await expect(fullscreen.getByRole('img', { name: 'Smarter.Poker', exact: true })).toBeVisible();
     await expect(fullscreen.locator('[data-tablet-theme-art]').first()).toHaveCSS('background-image', /tablet-reference-atlas/);
     await expect(fullscreen.locator('[data-seat="1"]')).toHaveCSS('background-image', /tablet-reference-atlas/);
     const lockedScreenshot = testInfo.outputPath(`${mode}-${theme || 'cobalt-edge'}-locked-reference.png`);
