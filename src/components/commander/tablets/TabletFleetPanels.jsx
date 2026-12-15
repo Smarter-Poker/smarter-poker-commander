@@ -1416,16 +1416,7 @@ export function FullscreenTableChrome({
               </SatinButton>
             )}
 
-            <CallClock key={toolScope} players={fullscreenSeats} tableNumber={n} />
-            {!lockedTable && isTournamentTable(fullscreenTable) && (
-              <StackButton key={'counts' + toolScope} tournamentId={fullscreenTable.tournament_id} tableNumber={n}
-                players={fullscreenSeats} stats={fullscreenTable._tournamentStats}
-                fetchFn={commanderFetchFn} onSaved={onStacksSaved} />
-            )}
-          </div>
-        </div>
-
-        {/* Shot Clock Button (Table-Tablet Live Action Clock via normalizeShotClockConfig + TD fleet_shot_clock_active) */}
+            {/* Shot Clock Button (Table-Tablet Live Action Clock via normalizeShotClockConfig + TD fleet_shot_clock_active) */}
         {isTournamentTable(fullscreenTable) && effectiveShotClockEnabled && (() => {
           const scDuration = shotClockCfg.seconds || 30;
           const scActive = shotClockSeconds !== null;
