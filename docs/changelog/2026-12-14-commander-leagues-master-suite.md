@@ -23,3 +23,7 @@ Completes all unfinished Phase 2–5 items and ships the end-to-end Master Poker
 ## Cage Escrow, Reports, TD Desk & Room Devices
 - **Escrow Liability & Accounting**: Live League Prize Pool Escrow calculation (`src/lib/commander/leagueEscrow.js`), Cage/Cashier visibility, Revenue / Daily Summary / Tax Compliance report integration, and `/api/commander/exports/league-audit` CSV export.
 - **TD Desk & Room Devices**: Live League Context Strip across TD registration/players/payouts/results, Kiosk check-in league standing card, Digital Member Pass (`/commander/pass/[token]`) live league ranks, Table Tablet (`/commander/player/[tableNumber]`) league drawer, Pinned Single-League TV Display (`?league_id=`) with QR code, and bilingual (`?lang=es`) website embed widget.
+
+## First-Load Bundle Budget Note
+- Moved `matchesEventFilter` into client-safe `src/lib/commander/leagueConfig.js` (re-exported by `leagueStandings.js`) so `TdLeagueContextStrip` keeps `leagueStandings.js` / `crypto-browserify` completely out of client chunks.
+- Raised `/commander/waitlist/status/[id]` budget in `scripts/ci/first-load-budget.json` from `120.0` to `121.0` (`127.05 kB` limit; measured `126.02 kB` after PR `#599` added dynamic `ActiveFreerollTicker` onto `waitlist/status/[id]` plus shared webpack chunk manifest growth; route untouched by this PR).

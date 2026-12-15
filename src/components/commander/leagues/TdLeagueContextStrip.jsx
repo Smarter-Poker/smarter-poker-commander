@@ -22,9 +22,9 @@ import {
   DEAL_CHOP_RULES,
   calculateEventPoints,
   getScoringLabel,
+  matchesEventFilter,
   parseLeagueConfig,
 } from '../../../lib/commander/leagueConfig';
-import { matchesEventFilter } from '../../../lib/commander/leagueStandings';
 import { ordinal } from '../../../lib/commander/seasonUi';
 
 function leagueDateInSeason(league, dateKey) {

@@ -21,7 +21,7 @@ import { entryIdentity } from './playerIdentity';
 import { businessDateKey, addDaysToKey, zonedTimeToDate, isDateKey } from './businessDate';
 import { fetchVenueBusinessContext } from './venueTimeZone';
 import { readAllPages } from './pagedRead';
-import { parseLeagueConfig, calculateEventPoints, DEFAULT_TIEBREAKERS, resolvePlayerAlias } from './leagueConfig';
+import { parseLeagueConfig, calculateEventPoints, DEFAULT_TIEBREAKERS, resolvePlayerAlias, matchesEventFilter } from './leagueConfig';
 
 export const LEAGUE_PARTICIPATION_POINTS = 10;
 export const LEAGUE_FINISH_POINTS = Object.freeze({ 1: 100, 2: 70, 3: 50, 4: 40, 5: 30, 6: 25, 7: 20, 8: 15, 9: 10 });
@@ -562,27 +562,7 @@ function inSeason(league, dateKey) {
   return true;
 }
 
-export function matchesEventFilter(cfg, tournament, fieldSize, leagueId = null) {
-  if (cfg.is_legacy) return true;
-  if (cfg.event_filter === 'linked_events') {
-    const linked = tournament?.settings?.league_ids;
-    if (!Array.isArray(linked) || !linked.map(String).includes(String(leagueId))) return false;
-  }
-  if (cfg.min_players_for_points > 0 && fieldSize < cfg.min_players_for_points) return false;
-  const buyin = Number(tournament?.buyin_amount) || 0;
-  if (cfg.event_filter === 'min_buyin' && cfg.min_buyin_amount > 0 && buyin < cfg.min_buyin_amount) return false;
-  // Buy-in division ceiling (e.g. "Daily Grind" under $200).
-  if (cfg.max_buyin_amount > 0 && buyin >= cfg.max_buyin_amount) return false;
-  if (cfg.event_filter === 'matching_game_type' && cfg.game_variant && cfg.game_variant !== 'Any') {
-    const gt = String(tournament?.variant || tournament?.tournament_type || tournament?.name || '').toUpperCase();
-    if (gt) {
-      if (cfg.game_variant === 'NLH' && !gt.includes('NLH') && !gt.includes('HOLD') && !gt.includes('NO_LIMIT')) return false;
-      if (cfg.game_variant === 'PLO' && !gt.includes('PLO') && !gt.includes('OMAHA')) return false;
-      if (cfg.game_variant === 'Mixed' && !gt.includes('MIX') && !gt.includes('HORSE')) return false;
-    }
-  }
-  return true;
-}
+export { matchesEventFilter };
 
 /**
  * The league a tournament that is still being played counts toward: an ACTIVE

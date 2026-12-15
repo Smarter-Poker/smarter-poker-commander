@@ -1007,3 +1007,31 @@ export function computeLockedRulesDigest(league) {
   return `LG-${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}`;
 }
 
+/**
+ * Pure filter checking whether a tournament qualifies for a league under its
+ * configured event_filter, min_players_for_points, buy-in band, and game variant.
+ * Lives in leagueConfig.js so client components (e.g. TdLeagueContextStrip)
+ * never pull server-only leagueStandings.js / leagueAlerts.js into the browser.
+ */
+export function matchesEventFilter(cfg, tournament, fieldSize, leagueId = null) {
+  if (cfg.is_legacy) return true;
+  if (cfg.event_filter === 'linked_events') {
+    const linked = tournament?.settings?.league_ids;
+    if (!Array.isArray(linked) || !linked.map(String).includes(String(leagueId))) return false;
+  }
+  if (cfg.min_players_for_points > 0 && fieldSize < cfg.min_players_for_points) return false;
+  const buyin = Number(tournament?.buyin_amount) || 0;
+  if (cfg.event_filter === 'min_buyin' && cfg.min_buyin_amount > 0 && buyin < cfg.min_buyin_amount) return false;
+  // Buy-in division ceiling (e.g. "Daily Grind" under $200).
+  if (cfg.max_buyin_amount > 0 && buyin >= cfg.max_buyin_amount) return false;
+  if (cfg.event_filter === 'matching_game_type' && cfg.game_variant && cfg.game_variant !== 'Any') {
+    const gt = String(tournament?.variant || tournament?.tournament_type || tournament?.name || '').toUpperCase();
+    if (gt) {
+      if (cfg.game_variant === 'NLH' && !gt.includes('NLH') && !gt.includes('HOLD') && !gt.includes('NO_LIMIT')) return false;
+      if (cfg.game_variant === 'PLO' && !gt.includes('PLO') && !gt.includes('OMAHA')) return false;
+      if (cfg.game_variant === 'Mixed' && !gt.includes('MIX') && !gt.includes('HORSE')) return false;
+    }
+  }
+  return true;
+}
+
