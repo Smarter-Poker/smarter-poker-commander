@@ -1,19 +1,28 @@
 /**
  * Club Commander Room PA Voice Announcer
  *
- * Pre-recorded studio human announcer voices (Gideon, Helena, Fraser) for
+ * Pre-recorded studio human announcer voices (Gideon, Helena, Fraser, Mateo) for
  * standard tournament clock & room announcements, with Web Speech API
  * Text-to-Speech fallback for personalized seat calls and custom floor text.
- * Persists enable state in `localStorage` (`commander_pa_enabled`, default false)
+ * Persists enable state in `localStorage` (`commander_pa_enabled`, default false),
+ * coordinates through `paQueueArbiter` for priority ducking & closed captions,
  * and pairs with Web Audio chime pre-roll via `soundEngine.playSeatCall()`.
  */
 import { playSeatCall } from './soundEngine.js';
 import {
+  PA_PRIORITY,
+  emitPaCaption,
+  setPaDucking,
+  enqueuePaTask,
+} from './paQueueArbiter.js';
+import {
   DEFAULT_CHIME_PREROLL_MS,
   getSelectedAnnouncerVoice,
   isAnnouncementDuplicate,
+  isValidCustomPaClipUrl,
   matchAnnouncementClip,
   playAnnouncementClipDetailed,
+  playCustomVenueAudioUrl,
   stopAnnouncementClip,
 } from './announcementVoices.js';
 
@@ -65,20 +74,35 @@ function speakWithSynthesis(cleanText, options = {}) {
     return false;
   }
 
+  const priority = Number.isFinite(Number(options?.priority))
+    ? Number(options.priority)
+    : PA_PRIORITY.WAITLIST;
+  const voiceHint = String(options?.voiceId || '').trim().toLowerCase();
+
   const runSpeak = () => {
     try {
       if (typeof synth.cancel === 'function') {
         synth.cancel();
       }
       const utterance = new UtteranceCtor(cleanText);
-      utterance.lang = options?.lang || 'en-US';
+      utterance.lang = options?.lang || (voiceHint === 'mateo' ? 'es-MX' : 'en-US');
       utterance.rate = Number.isFinite(Number(options?.rate)) ? Math.min(1.5, Math.max(0.5, Number(options.rate))) : 0.96;
       utterance.pitch = Number.isFinite(Number(options?.pitch)) ? Math.min(2, Math.max(0.5, Number(options.pitch))) : 1.0;
       const rawVol = typeof options?.volume === 'number' ? options.volume : 1.0;
       utterance.volume = Number.isFinite(rawVol) ? Math.min(1, Math.max(0, rawVol)) : 1.0;
+      utterance.onend = () => { setPaDucking(false); };
+      utterance.onerror = () => { setPaDucking(false); };
       synth.speak(utterance);
+      setPaDucking(true);
+      emitPaCaption({
+        text: cleanText,
+        clipKey: null,
+        voiceId: voiceHint || null,
+        priority,
+      });
       return true;
     } catch {
+      setPaDucking(false);
       return false;
     }
   };
@@ -103,7 +127,10 @@ function speakWithSynthesis(cleanText, options = {}) {
 function speakText(text, options = {}) {
   const cleanText = String(text || '').trim();
   const explicitClip = options?.clipKey ? matchAnnouncementClip(options.clipKey) : null;
-  if (!cleanText && !explicitClip) return false;
+  const customClipUrl = options?.customClipUrl && isValidCustomPaClipUrl(options.customClipUrl)
+    ? String(options.customClipUrl).trim()
+    : null;
+  if (!cleanText && !explicitClip && !customClipUrl) return false;
   if (typeof window === 'undefined') return false;
 
   const force = Boolean(options?.force);
@@ -117,47 +144,72 @@ function speakText(text, options = {}) {
     return false;
   }
 
-  const shouldChime = options?.playChime !== false;
-  if (shouldChime) {
-    try {
-      playSeatCall({ force });
-    } catch {
-      // ignore audio errors
+  const priority = Number.isFinite(Number(options?.priority))
+    ? Number(options.priority)
+    : (options?.preferClip === false ? PA_PRIORITY.WAITLIST : PA_PRIORITY.CLOCK_LEVEL);
+
+  return enqueuePaTask(() => {
+    const shouldChime = options?.playChime !== false;
+    if (shouldChime) {
+      try {
+        playSeatCall({ force });
+      } catch {
+        // ignore audio errors
+      }
     }
-  }
 
-  const effectiveDelayMs = Number.isFinite(Number(options?.delayMs)) && Number(options.delayMs) >= 0
-    ? Math.round(Number(options.delayMs))
-    : (shouldChime
-      ? (typeof options?.chimeDelayMs === 'number' ? options.chimeDelayMs : DEFAULT_CHIME_PREROLL_MS)
-      : 0);
+    const effectiveDelayMs = Number.isFinite(Number(options?.delayMs)) && Number(options.delayMs) >= 0
+      ? Math.round(Number(options.delayMs))
+      : (shouldChime
+        ? (typeof options?.chimeDelayMs === 'number' ? options.chimeDelayMs : DEFAULT_CHIME_PREROLL_MS)
+        : 0);
 
-  const clipKey = explicitClip || (options?.preferClip !== false ? matchAnnouncementClip(cleanText) : null);
-  if (clipKey && options?.disablePreRecorded !== true) {
-    cancelPendingTts();
-    const synth = window.speechSynthesis;
-    if (synth && typeof synth.cancel === 'function') {
-      try { synth.cancel(); } catch { /* ignore */ }
+    if (customClipUrl) {
+      cancelPendingTts();
+      const synth = window.speechSynthesis;
+      if (synth && typeof synth.cancel === 'function') {
+        try { synth.cancel(); } catch { /* ignore */ }
+      }
+      const playedCustom = playCustomVenueAudioUrl(customClipUrl, {
+        volume: safeVolume,
+        title: cleanText || 'Floor Announcement',
+        delayMs: effectiveDelayMs,
+        priority,
+        onError: cleanText ? () => speakWithSynthesis(cleanText, { ...options, priority, volume: safeVolume, delayMs: 0 }) : undefined,
+      });
+      if (playedCustom) return true;
     }
-    const result = playAnnouncementClipDetailed(clipKey, {
-      voiceId: options?.voiceId || getSelectedAnnouncerVoice(),
-      volume: safeVolume,
-      delayMs: effectiveDelayMs,
-      dedupeKey: options?.dedupeKey,
-      dedupeMs: options?.dedupeMs,
-      onError: cleanText ? () => speakWithSynthesis(cleanText, { ...options, volume: safeVolume, delayMs: 0 }) : undefined,
-    });
-    if (result.suppressed) return false;
-    if (result.played) return true;
-  } else {
-    stopAnnouncementClip();
-  }
 
-  if (!cleanText) return false;
-  const ttsDelayMs = Number.isFinite(Number(options?.delayMs)) && Number(options.delayMs) > 0
-    ? Math.round(Number(options.delayMs))
-    : 0;
-  return speakWithSynthesis(cleanText, { ...options, volume: safeVolume, delayMs: ttsDelayMs });
+    const clipKey = explicitClip || (options?.preferClip !== false ? matchAnnouncementClip(cleanText) : null);
+    if (clipKey && options?.disablePreRecorded !== true) {
+      cancelPendingTts();
+      const synth = window.speechSynthesis;
+      if (synth && typeof synth.cancel === 'function') {
+        try { synth.cancel(); } catch { /* ignore */ }
+      }
+      const result = playAnnouncementClipDetailed(clipKey, {
+        voiceId: options?.voiceId || getSelectedAnnouncerVoice(),
+        volume: safeVolume,
+        delayMs: effectiveDelayMs,
+        dedupeKey: options?.dedupeKey,
+        dedupeMs: options?.dedupeMs,
+        bilingualEs: options?.bilingualEs === true,
+        captionText: options?.captionText,
+        priority,
+        onError: cleanText ? () => speakWithSynthesis(cleanText, { ...options, priority, volume: safeVolume, delayMs: 0 }) : undefined,
+      });
+      if (result.suppressed) return false;
+      if (result.played) return true;
+    } else {
+      stopAnnouncementClip();
+    }
+
+    if (!cleanText) return false;
+    const ttsDelayMs = Number.isFinite(Number(options?.delayMs)) && Number(options.delayMs) > 0
+      ? Math.round(Number(options.delayMs))
+      : 0;
+    return speakWithSynthesis(cleanText, { ...options, priority, volume: safeVolume, delayMs: ttsDelayMs });
+  }, { priority, label: cleanText.slice(0, 48) });
 }
 
 export function announceCustom(text, options = {}) {
@@ -202,6 +254,7 @@ export function announceSeatReady(params = {}, options = {}) {
   return speakText(message, {
     ...options,
     preferClip: false,
+    priority: options?.priority ?? PA_PRIORITY.WAITLIST,
     force,
   });
 }

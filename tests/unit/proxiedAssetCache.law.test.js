@@ -24,6 +24,8 @@ describe('proxied-origin asset caching and CORS contract', () => {
     expect(headerVal('/images/global-header/:path*', 'cache-control')).toContain('immutable');
     expect(headerVal('/zxing/:path*', 'cache-control')).toContain('immutable');
     expect(headerVal('/tesseract/:path*', 'cache-control')).toContain('immutable');
+    expect(headerVal('/audio/announcements/:path*', 'cache-control')).toBe('public, max-age=31536000, immutable');
+    expect(headerVal('/audio/announcements/:path*', 'access-control-allow-origin')).toBe('https://smarter.poker');
     expect(headerVal('/images/smarterdesign/headers/:path*', 'cache-control')).toContain('stale-while-revalidate');
     expect(headerVal('/images/commander/:path*', 'cache-control')).toContain('stale-while-revalidate');
   });
