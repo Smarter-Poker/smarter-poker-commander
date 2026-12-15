@@ -360,7 +360,7 @@ async function handleView(req, res, league, staff) {
     }
     const { data: liveEntries, error: entErr } = await sb
       .from('commander_tournament_entries')
-      .select('id, player_id, member_id, player_name, status, current_chips, knockouts')
+      .select('id, player_id, player_name, status, current_chips, bounties_collected, metadata')
       .eq('tournament_id', activeTournament.id)
       .limit(1000);
     if (entErr) throw entErr;
@@ -2049,11 +2049,11 @@ async function actLaunchTocFinale(req, res, league, staff, body) {
   const entryRows = qualifiers.map((q) => ({
     tournament_id: tournament.id,
     player_id: q.player_id || null,
-    member_id: q.member_id || null,
     player_name: q.player_name || 'Qualifier',
     status: 'registered',
     current_chips: Number(q.championship_chips) || Number(cfg.championship_base_stack) || 20000,
     metadata: {
+      member_id: q.member_id || null,
       league_rank: q.rank,
       league_points: q.points,
       division: q.division || 'championship',

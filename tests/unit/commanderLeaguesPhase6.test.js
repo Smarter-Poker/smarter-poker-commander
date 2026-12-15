@@ -110,7 +110,7 @@ describe('Commander Poker Leagues Phase 6 Core Suite', () => {
       config: parseLeagueConfig({ formula_type: 'placement_table', participation: 10 }),
       standings: [
         { rank: 1, player_key: 'p:1', player_name: 'Elena Vance', points: 200 },
-        { rank: 2, player_key: 'p:2', player_name: 'Marcus Sterling', points: 160 },
+        { rank: 2, player_key: 'p:2', player_name: 'Marcus Sterling', points: 180 },
       ],
     };
     const proj = computeLiveProjectedStandings({

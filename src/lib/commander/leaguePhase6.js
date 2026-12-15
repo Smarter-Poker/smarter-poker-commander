@@ -198,16 +198,17 @@ export function computeLiveProjectedStandings({ board, activeTournament, liveEnt
 
   remaining.forEach((entry, idx) => {
     const projectedFinish = idx + 1;
+    const memberId = entry.member_id || entry.metadata?.member_id || null;
     const key = entry.player_id
       ? `p:${entry.player_id}`
-      : entry.member_id
-        ? `m:${entry.member_id}`
+      : memberId
+        ? `m:${memberId}`
         : `n:${normalizeLooseName(entry.player_name)}`;
     const resolvedKey = resolvePlayerAlias(key, cfg.player_aliases);
     const pts = calculateEventPoints(
       {
         finish_position: projectedFinish,
-        knockouts: Number(entry.knockouts) || 0,
+        knockouts: Number(entry.bounties_collected ?? entry.knockouts) || 0,
         cashed: projectedFinish <= Math.max(1, Math.ceil(fieldSize * 0.15)),
         early_bird: false,
       },
