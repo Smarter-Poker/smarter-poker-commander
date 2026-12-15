@@ -21,6 +21,9 @@ import {
 import { PROMO_PAYOUT_PREFIX } from '../../src/lib/commander/cageTags';
 import { refuseIfDayClosed, transactionDayIsClosed, CLOSED_DAY_VOID_MESSAGE } from '../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { normalizePromoCode } from '../../src/lib/commander/membershipLifecycle';
+import { awardReferral } from '../../src/lib/commander/loyaltyAwards';
+import { emitMemberEvent } from '../../src/lib/commander/memberEvents';
 import {
   DEFAULT_DUAL_CUSTODY_THRESHOLD,
   refuseWithoutDualCustody as sharedRefuseWithoutDualCustody,
@@ -522,17 +525,23 @@ export async function handlePost(req, res, staff, operation) {
     };
 
     if (membershipSale) {
-      const { member_id, plan_id, operation_id } = req.body || {};
+      const { member_id, plan_id, operation_id, promo_code, apply_credit } = req.body || {};
+      const promoCode = normalizePromoCode(promo_code);
       if (session_id || !UUID_PATTERN.test(member_id) || !UUID_PATTERN.test(plan_id) ||
           !UUID_PATTERN.test(operation_id) || clientIdempotencyKey !== `membership_${operation_id}` ||
-          !amountProvided || parsedAmount !== baseRow.amount || !isCashTxPaymentMethod(payment_method)) {
+          !amountProvided || parsedAmount !== baseRow.amount || !isCashTxPaymentMethod(payment_method) ||
+          promoCode === null || (apply_credit !== undefined && typeof apply_credit !== 'boolean')) {
         return res.status(400).json({ success: false, error: 'Invalid Membership Purchase' });
       }
       const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
+      // Promo and unused-term credit are sent only when the desk used the quote,
+      // so the older desk screen keeps its exact original call.
       const result = await getSupabase().rpc('commander_purchase_membership', {
         p_venue: venue_id, p_member: member_id, p_plan: plan_id, p_price: parsedAmount, p_method: normalizedMethod,
         p_actor: actorStaff.id, p_actor_name: actorStaff.display_name || 'Staff', p_operation: operation_id,
         p_day: businessDateKey(new Date(), timeZone, rolloverHour), p_timezone: timeZone,
+        ...(promoCode ? { p_promo_code: promoCode } : {}),
+        ...(apply_credit === true ? { p_apply_credit: true } : {}),
       });
       return respondMembership(req, res, result, actorStaff, 'cashier_membership');
     }
@@ -809,6 +818,8 @@ async function respondMembership(req, res, { data, error }, actor, action) {
     return res.status(500).json({ success: false, error: 'Membership Transaction Unconfirmed. Retry The Same Request.' });
   }
   const saved = normalizeRow(data.transaction);
+  if (action === 'cashier_membership' && data.member_id) await awardReferral(getSupabase(), saved.venue_id, data.member_id);
+  if (action === 'cashier_membership' && data.member_id) await emitMembershipSaleEvent(saved, data);
   if (!data.replayed) await logAction({ action, category: 'cashier' }, {
     venueId: saved.venue_id, staffId: actor.id, targetId: saved.id, targetType: 'commander_cash_transactions',
     targetName: saved.player_name, metadata: { amount: saved.amount, method: saved.payment_method, memberId: data.member_id }, req,
@@ -818,7 +829,25 @@ async function respondMembership(req, res, { data, error }, actor, action) {
   return res.status(action === 'cashier_membership' && !data.replayed ? 201 : 200).json({
     success: true, data: receipt, membership_settled: true, membership_member_id: data.member_id,
     membership: data.membership, membership_plan_name: data.plan_name, membership_expires_at: data.expires_at,
+    membership_upgrade_credit: data.upgrade_credit ?? 0, membership_promo_discount: data.promo_discount ?? 0,
+    membership_sale_kind: data.sale_kind || null,
     replayed: data.replayed,
+  });
+}
+
+// A renewal or a plan upgrade is announced on the member event stream
+// (src/lib/commander/memberEvents.js). Best effort; the sale's transaction id
+// is the dedupe key, so a replayed sale announces nothing twice.
+async function emitMembershipSaleEvent(saved, data) {
+  const type = data.sale_kind === 'renewal' ? 'membership.renewed' : data.sale_kind === 'upgrade' ? 'member.tier_upgraded' : null;
+  if (!type || !saved?.id) return;
+  await emitMemberEvent(getSupabase(), {
+    venueId: saved.venue_id, type, memberId: data.member_id, subjectId: saved.id, dedupeKey: `${type}:${saved.id}`,
+    payload: {
+      source: 'plan', plan_name: data.plan_name || null, tier: data.membership?.membership_tier || null,
+      amount: Number(saved.amount) || 0, expires_at: data.expires_at || null,
+      upgrade_credit: Number(data.upgrade_credit) || 0, promo_discount: Number(data.promo_discount) || 0,
+    },
   });
 }
 

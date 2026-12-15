@@ -5,7 +5,10 @@
  *   v1.<payload_b64url>.<sig_b64url>
  *
  * Payload schema:
- *   { k: 'hh' | 'award' | 'comp' | 'drawing' | 'jackpot', id: string, v: number | string, a: number }
+ *   { k: 'hh' | 'award' | 'comp' | 'drawing' | 'jackpot' | 'perk', id: string, v: number | string, a: number }
+ *
+ * For 'perk' (a rewards store voucher, commander_reward_redemptions) `a` is the
+ * points cost, not cents.
  *
  * The HMAC signing key is derived from the server's staff-session secret via
  * `deriveSessionSubkey('receipt-verification-v1')` (never hardcoded, never
@@ -17,7 +20,7 @@ import { deriveSessionSubkey } from './auth';
 
 export const RECEIPT_TOKEN_VERSION = 'v1';
 export const RECEIPT_SUBKEY_LABEL = 'receipt-verification-v1';
-export const RECEIPT_KINDS = Object.freeze(['hh', 'award', 'comp', 'drawing', 'jackpot', 'cashier']);
+export const RECEIPT_KINDS = Object.freeze(['hh', 'award', 'comp', 'drawing', 'jackpot', 'perk', 'cashier']);
 export const SATELLITE_VOUCHER_VERSION = 'SAT1';
 export const SATELLITE_VOUCHER_SUBKEY_LABEL = 'satellite-voucher-v1';
 export const BOUNTY_ENVELOPE_VERSION = 'BOUNTY1';
@@ -50,6 +53,9 @@ const KIND_ALIASES = Object.freeze({
   jackpot_pool: 'jackpot',
   jackpot_payout: 'jackpot',
   jackpot_ledger: 'jackpot',
+  perk: 'perk',
+  perk_voucher: 'perk',
+  reward_store: 'perk',
   cashier: 'cashier',
   cage: 'cashier',
   cash_transaction: 'cashier',

@@ -1228,8 +1228,6 @@ export default function TDResults() {
                             tournamentId={tournamentId}
                             tournament={tournament}
                             entries={liveEntries}
-                            autoTuneEngine={computePostEventStructureAutoTune}
-                            autoTuneAction="auto_tune_template"
                             onToast={setToast}
                         />
                     </div>

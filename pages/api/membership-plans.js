@@ -51,6 +51,7 @@ const PLAN_UPDATE_ALLOWLIST = [
   'guest_passes_per_month',
   'reserved_seating',
   'tournament_discount_pct',
+  'duo_discount_pct',
   'custom_perks',
   'max_members',
   'is_active',
@@ -82,7 +83,7 @@ export const PLAN_FIELD_RULES = Object.freeze({
 });
 const MAX_PERK_LENGTH = 120;
 
-const PCT_FIELDS = new Set(['seat_fee_discount_pct', 'tournament_discount_pct']);
+const PCT_FIELDS = new Set(['seat_fee_discount_pct', 'tournament_discount_pct', 'duo_discount_pct']);
 const BOOL_FIELDS = new Set([
   'priority_waitlist',
   'free_food_drinks',
@@ -330,6 +331,8 @@ export default async function handler(req, res) {
       const seatOverride = parseNullableNumber(body.seat_fee_override, { min: 0 });
       const seatDisc = parseNullableNumber(body.seat_fee_discount_pct ?? 0, { min: 0, max: 100 });
       const tourneyDisc = parseNullableNumber(body.tournament_discount_pct ?? 0, { min: 0, max: 100 });
+      const duoDisc = parseNullableNumber(body.duo_discount_pct ?? 0, { min: 0, max: 100 });
+      if (duoDisc.error) return res.status(400).json({ success: false, error: 'Duo Discount Must Be Between 0 And 100%' });
       const compMult = parseNullableNumber(body.comp_multiplier ?? 1.0, { min: 0, max: 100 });
       const guestPasses = parseNullableNumber(body.guest_passes_per_month ?? 0, { min: 0, integer: true });
       const maxMembers = parseNullableNumber(body.max_members, { min: 1, integer: true });
@@ -380,6 +383,7 @@ export default async function handler(req, res) {
         guest_passes_per_month: guestPasses.value ?? 0,
         reserved_seating: Boolean(body.reserved_seating),
         tournament_discount_pct: tourneyDisc.value ?? 0,
+        duo_discount_pct: duoDisc.value ?? 0,
         custom_perks: sanitizeCustomPerks(body.custom_perks),
         max_members: maxMembers.value ?? null,
         is_active: body.is_active !== false,

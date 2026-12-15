@@ -46,6 +46,7 @@ import {
   evaluateTagTeamRosterState,
   findPlayerSeatAssignment,
 } from '../../../../src/lib/commander/tournamentOperationsWave5';
+import { applyTournamentSettingsPatch } from '../../../../src/lib/commander/tournamentSettingsPatch';
 
 
 
@@ -231,21 +232,27 @@ async function handleRegister(req, res, tournamentId, staff) {
       buyinAmount: req.body.buyin_amount ?? ((Number(tournament.buyin_amount) || 0) + (Number(tournament.buyin_fee) || 0)),
     });
 
-    const prevSettings = (tournament.settings && typeof tournament.settings === 'object' && !Array.isArray(tournament.settings))
-      ? tournament.settings
-      : {};
-    const existingTokens = Array.isArray(prevSettings.wave5_pre_reg_tokens) ? prevSettings.wave5_pre_reg_tokens : [];
-    const nextTokens = [
-      ...existingTokens.filter((t) => t?.token_code !== token.token_code),
-      { ...token, issued_at: new Date().toISOString(), issued_by: staff.id || null },
-    ].slice(-500);
-    const { error: updErr } = await getSupabase()
-      .from('commander_tournaments')
-      .update({ settings: { ...prevSettings, wave5_pre_reg_tokens: nextTokens } })
-      .eq('id', tournament.id)
-      .eq('venue_id', tournament.venue_id);
-    if (updErr) {
-      console.warn('[tournaments/register] pre-reg token persist warning:', updErr.message || updErr);
+    const patched = await applyTournamentSettingsPatch(getSupabase(), {
+      tournamentId: tournament.id,
+      venueId: tournament.venue_id,
+      computePatch: (fresh) => {
+        const existingTokens = Array.isArray(fresh.wave5_pre_reg_tokens) ? fresh.wave5_pre_reg_tokens : [];
+        const nextTokens = [
+          ...existingTokens.filter((t) => t?.token_code !== token.token_code),
+          { ...token, issued_at: new Date().toISOString(), issued_by: staff.id || null },
+        ].slice(-500);
+        return { wave5_pre_reg_tokens: nextTokens };
+      },
+    });
+    if (patched.notFound) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+    }
+    if (patched.conflict) {
+      return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+    }
+    if (patched.error) {
+      console.error('[tournaments/register] pre-reg token persist failed:', patched.error.message || patched.error);
+      return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Persist Pre-Registration Token' } });
     }
 
     return res.status(201).json({
@@ -981,11 +988,19 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     // Wave 4.3: Cross-Venue Satellite Seat Voucher Verification & Redemption
     let crossVenueSettlement = null;
     const rawCrossVoucher = body?.cross_venue_voucher;
+    const rawVoucherCodeInput = body?.voucher_code;
     const redeemedVouchersList = Array.isArray(tournament.settings?.redeemed_cross_venue_vouchers)
       ? tournament.settings.redeemed_cross_venue_vouchers
       : [];
-    if (rawCrossVoucher !== undefined && rawCrossVoucher !== null) {
-      const voucherVerdict = verifyCrossVenueSatelliteVoucher(rawCrossVoucher, tournament.venue_id);
+    const effectiveVoucherObject = (rawCrossVoucher && typeof rawCrossVoucher === 'object' && !Array.isArray(rawCrossVoucher))
+      ? rawCrossVoucher
+      : null;
+    const effectiveVoucherCode = typeof rawCrossVoucher === 'string' && rawCrossVoucher.trim()
+      ? rawCrossVoucher.trim()
+      : (typeof rawVoucherCodeInput === 'string' && rawVoucherCodeInput.trim() ? rawVoucherCodeInput.trim() : '');
+
+    if (effectiveVoucherObject) {
+      const voucherVerdict = verifyCrossVenueSatelliteVoucher(effectiveVoucherObject, tournament.venue_id);
       if (!voucherVerdict.valid) {
         return _result(400, {
           success: false,
@@ -996,7 +1011,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         });
       }
       const alreadyUsed = redeemedVouchersList.some(
-        (v) => v && String(v.voucher_code) === String(rawCrossVoucher.voucher_code)
+        (v) => v && String(v.voucher_code) === String(effectiveVoucherObject.voucher_code)
       );
       if (alreadyUsed) {
         return _result(400, {
@@ -1008,18 +1023,139 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         });
       }
       crossVenueSettlement = {
-        voucher_code: rawCrossVoucher.voucher_code,
-        checksum: rawCrossVoucher.checksum,
+        voucher_code: effectiveVoucherObject.voucher_code,
+        checksum: effectiveVoucherObject.checksum,
         source_venue_id: voucherVerdict.source_venue_id,
         target_venue_id: voucherVerdict.target_venue_id,
-        source_tournament_id: rawCrossVoucher.source_tournament_id || null,
+        source_tournament_id: effectiveVoucherObject.source_tournament_id || null,
         seat_value: voucherVerdict.seat_value,
         inter_venue_receivable: voucherVerdict.inter_venue_receivable,
-        player_id: player_id || rawCrossVoucher.player_id || null,
-        player_name: trimmedName || rawCrossVoucher.player_name || null,
+        player_id: player_id || effectiveVoucherObject.player_id || null,
+        player_name: trimmedName || effectiveVoucherObject.player_name || null,
         redeemed_at: new Date().toISOString(),
         redeemed_by: staff?.id || null,
       };
+    } else if (effectiveVoucherCode || (rawVoucherCodeInput !== undefined && rawVoucherCodeInput !== null && rawVoucherCodeInput !== '')) {
+      if (!effectiveVoucherCode) {
+        return _result(400, {
+          success: false,
+          error: {
+            code: 'INVALID_CROSS_VENUE_VOUCHER',
+            message: 'Invalid Cross-Venue Satellite Voucher Code',
+          },
+        });
+      }
+      const alreadyUsed = redeemedVouchersList.some(
+        (v) => v && String(v.voucher_code) === effectiveVoucherCode
+      );
+      if (alreadyUsed) {
+        return _result(400, {
+          success: false,
+          error: {
+            code: 'VOUCHER_ALREADY_REDEEMED',
+            message: 'Cross-Venue Satellite Voucher Has Already Been Redeemed',
+          },
+        });
+      }
+      const issuedPool = [
+        ...(Array.isArray(tournament.settings?.issued_vouchers) ? tournament.settings.issued_vouchers : []),
+        ...(Array.isArray(tournament.settings?.issued_cross_venue_vouchers) ? tournament.settings.issued_cross_venue_vouchers : []),
+      ];
+      const matchedIssued = issuedPool.find(
+        (v) => v && typeof v === 'object' && String(v.voucher_code || v.code || '').trim() === effectiveVoucherCode
+      ) || null;
+
+      if (matchedIssued) {
+        if (matchedIssued.checksum && matchedIssued.voucher_code) {
+          const voucherVerdict = verifyCrossVenueSatelliteVoucher(matchedIssued, tournament.venue_id);
+          if (!voucherVerdict.valid) {
+            return _result(400, {
+              success: false,
+              error: {
+                code: 'INVALID_CROSS_VENUE_VOUCHER',
+                message: voucherVerdict.reason || 'Invalid Cross-Venue Satellite Voucher',
+              },
+            });
+          }
+          crossVenueSettlement = {
+            voucher_code: matchedIssued.voucher_code,
+            checksum: matchedIssued.checksum,
+            source_venue_id: voucherVerdict.source_venue_id,
+            target_venue_id: voucherVerdict.target_venue_id,
+            source_tournament_id: matchedIssued.source_tournament_id || null,
+            seat_value: voucherVerdict.seat_value,
+            inter_venue_receivable: voucherVerdict.inter_venue_receivable,
+            player_id: player_id || matchedIssued.player_id || null,
+            player_name: trimmedName || matchedIssued.player_name || null,
+            redeemed_at: new Date().toISOString(),
+            redeemed_by: staff?.id || null,
+          };
+        } else {
+          const targetV = String(matchedIssued.target_venue_id ?? '').trim();
+          const redeemV = String(tournament.venue_id ?? '').trim();
+          if (targetV && redeemV && targetV !== redeemV) {
+            return _result(400, {
+              success: false,
+              error: {
+                code: 'INVALID_CROSS_VENUE_VOUCHER',
+                message: `Voucher Is Designated For Venue ${targetV}, Not ${redeemV}.`,
+              },
+            });
+          }
+          const seatVal = Math.max(0, Number(matchedIssued.seat_value ?? ((Number(tournament.buyin_amount) || 0) + (Number(tournament.buyin_fee) || 0))) || 0);
+          const srcV = matchedIssued.source_venue_id != null ? String(matchedIssued.source_venue_id) : null;
+          crossVenueSettlement = {
+            voucher_code: effectiveVoucherCode,
+            checksum: matchedIssued.checksum || null,
+            source_venue_id: srcV,
+            target_venue_id: redeemV || targetV || null,
+            source_tournament_id: matchedIssued.source_tournament_id || null,
+            seat_value: seatVal,
+            inter_venue_receivable: srcV && redeemV && srcV !== redeemV ? seatVal : 0,
+            player_id: player_id || matchedIssued.player_id || null,
+            player_name: trimmedName || matchedIssued.player_name || null,
+            redeemed_at: new Date().toISOString(),
+            redeemed_by: staff?.id || null,
+          };
+        }
+      } else {
+        const xvsatMatch = /^XVSAT-([A-Za-z0-9]+)-([A-Za-z0-9]+)-([0-9A-Fa-f]{6,16})$/.exec(effectiveVoucherCode);
+        if (!xvsatMatch) {
+          return _result(400, {
+            success: false,
+            error: {
+              code: 'INVALID_CROSS_VENUE_VOUCHER',
+              message: 'Invalid Cross-Venue Satellite Voucher Format (Expected XVSAT-<SourceVenue>-<TargetVenue>-<Checksum>)',
+            },
+          });
+        }
+        const [, srcV, tgtV, sig] = xvsatMatch;
+        const redeemV = String(tournament.venue_id ?? '').trim();
+        if (tgtV && tgtV !== '0' && redeemV && tgtV !== redeemV) {
+          return _result(400, {
+            success: false,
+            error: {
+              code: 'INVALID_CROSS_VENUE_VOUCHER',
+              message: `Voucher Is Designated For Venue ${tgtV}, Not ${redeemV}.`,
+            },
+          });
+        }
+        const seatVal = Math.max(0, Number(body?.voucher_seat_value ?? ((Number(tournament.buyin_amount) || 0) + (Number(tournament.buyin_fee) || 0))) || 0);
+        const normalizedSrc = srcV === '0' ? null : srcV;
+        crossVenueSettlement = {
+          voucher_code: effectiveVoucherCode,
+          checksum: sig.toUpperCase(),
+          source_venue_id: normalizedSrc,
+          target_venue_id: redeemV || (tgtV === '0' ? null : tgtV),
+          source_tournament_id: null,
+          seat_value: seatVal,
+          inter_venue_receivable: normalizedSrc && redeemV && normalizedSrc !== redeemV ? seatVal : 0,
+          player_id: player_id || null,
+          player_name: trimmedName || null,
+          redeemed_at: new Date().toISOString(),
+          redeemed_by: staff?.id || null,
+        };
+      }
     }
 
     // 2026-07-28: cashier attribution comes ONLY from the verified staff session

@@ -501,8 +501,6 @@ export default function TDDealers() {
             onBreakDealers={data.on_break_dealers}
             defaultTokePool={tokePoolSummary.totalTokePool}
             rotationMinutes={limit}
-            rotationEngine={computeDealerStringRotationAndTokes}
-            stringActions={['advance_dealer_string', 'settle_dealer_tokes']}
             onRefresh={async () => { await fetchDealers(); broadcastChange('dealers'); }}
             onToast={setToast}
           />

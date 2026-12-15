@@ -2102,7 +2102,6 @@ export default function TDPlayers() {
           serverOffer={bustBridgeState?.serverOffer}
           lateRegOpen={Boolean(floor?.stats?.late_reg_open)}
           venueId={floor?.tournament?.venue_id}
-          offerBuilder={buildBustToCashConversionOffer}
           onQuickReentry={performQuickReentry}
           onToast={setToast}
         />

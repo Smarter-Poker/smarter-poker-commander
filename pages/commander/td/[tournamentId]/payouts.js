@@ -996,9 +996,6 @@ export default function TDPayouts() {
                         tournamentId={tournamentId}
                         tournament={tournamentInfo}
                         cageRows={cageRows}
-                        splitEngine={reconcileSplitTenderSettlement}
-                        taxEngine={buildTaxComplianceFormsSummary}
-                        expressEngine={buildBustToCashConversionOffer}
                         onFocusEntry={(eid) => setScannedPayoutEntryId({ id: String(eid), nonce: Date.now() })}
                         onRefresh={async () => { await fetchPayouts(); broadcastChange('tournaments'); }}
                         onToast={setToast}
@@ -1007,9 +1004,11 @@ export default function TDPayouts() {
                     {/* Wave 5: Final-Table Deal / Chop Negotiation Suite & Form 5754 Action-Swap Registry */}
                     <Wave5TdOperationsPanels
                         mode="payouts"
+                        tournamentId={tournamentId}
                         tournament={tournamentInfo}
                         entries={entries}
                         remainingPayouts={calcData?.payouts || []}
+                        wave5DealData={calcData}
                         onToast={setToast}
                     />
 

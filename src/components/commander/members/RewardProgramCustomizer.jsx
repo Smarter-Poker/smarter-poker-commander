@@ -11,6 +11,7 @@ import {
   getRewardTemplate,
 } from '../../../lib/commander/venueRewards';
 import { normalizeSdColor } from '../../../lib/commander/sdPalette';
+import PlayerPersonaSimulator from './PlayerPersonaSimulator';
 import { SatinButton } from '../shared/Satin';
 import SdSwatchPicker from '../shared/SdSwatchPicker';
 
@@ -564,6 +565,8 @@ export default function RewardProgramCustomizer({
           </div>
         </div>
       </div>
+
+      <PlayerPersonaSimulator rules={active} />
     </div>
   );
 }

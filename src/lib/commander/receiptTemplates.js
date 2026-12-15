@@ -3353,3 +3353,66 @@ export function formatTableMoveSlip({
     thermalReceipts: [thermal],
   };
 }
+
+/**
+ * Phase 6: Bilingual (EN / ES) thermal perk voucher & member check-in slip.
+ * Pure black-on-white HTML safe for 80mm thermal printers.
+ */
+export function buildBilingualRewardVoucherHtml(voucher = {}, options = {}) {
+  const lang = String(options.lang || voucher.lang || 'en').toLowerCase() === 'es' ? 'es' : 'en';
+  const copy = lang === 'es'
+    ? {
+        heading: 'VALE DE RECOMPENSA',
+        member: 'Miembro',
+        reward: 'Recompensa',
+        points: 'Puntos Usados',
+        tier: 'Nivel',
+        voucherId: 'Codigo De Vale',
+        footer: 'Presentar En Caja O Recepcion. Un Solo Uso.',
+      }
+    : {
+        heading: 'REWARD PERK VOUCHER',
+        member: 'Member',
+        reward: 'Reward',
+        points: 'Points Redeemed',
+        tier: 'Tier',
+        voucherId: 'Voucher Code',
+        footer: 'Present At Cashier Or Front Desk. Single Use Only.',
+      };
+  const venue = escapeHtml(voucher.venueName || voucher.venue_name || 'Poker Club');
+  const memberName = escapeHtml(voucher.memberName || voucher.member_name || 'Member');
+  const itemName = escapeHtml(voucher.itemName || voucher.item_name || 'Reward');
+  const pts = escapeHtml(String(voucher.costPoints ?? voucher.cost_points ?? 0));
+  const tierLabel = escapeHtml(voucher.tierLabel || voucher.tier_label || 'Member');
+  const code = escapeHtml(voucher.voucherCode || voucher.id || '');
+  const body = `
+    <div style="font-family:monospace;color:#000;background:#fff;max-width:72mm;margin:0 auto;padding:4mm;border:1px solid #000">
+      <div style="text-align:center;font-weight:700;font-size:14px;border-bottom:1px dashed #000;padding-bottom:2mm;margin-bottom:2mm">${venue}</div>
+      <div style="text-align:center;font-weight:700;font-size:13px;margin-bottom:3mm">${copy.heading}</div>
+      <div style="font-size:12px;line-height:1.5">
+        <div><strong>${copy.member}:</strong> ${memberName}</div>
+        <div><strong>${copy.tier}:</strong> ${tierLabel}</div>
+        <div><strong>${copy.reward}:</strong> ${itemName}</div>
+        <div><strong>${copy.points}:</strong> ${pts}</div>
+        ${code ? `<div><strong>${copy.voucherId}:</strong> ${code}</div>` : ''}
+      </div>
+      <div style="text-align:center;font-size:11px;border-top:1px dashed #000;margin-top:3mm;padding-top:2mm">${copy.footer}</div>
+    </div>`;
+  return `<!DOCTYPE html><html lang="${lang}"><head><meta charset="utf-8"><title>${copy.heading}</title></head><body style="margin:0;background:#fff;color:#000">${body}</body></html>`;
+}
+
+/**
+ * Phase 6: 1-Click Printable Lobby & Table-Tent QR Sign for Earned Venue Rewards.
+ * Strictly plain black-on-white print CSS (zero colored ink fills).
+ */
+export function buildLobbyRewardsQrPosterHtml({ venueName = 'Poker Club', programName = 'Earned Venue Rewards', rewardsUrl = '', tiers = [] } = {}) {
+  const safeVenue = escapeHtml(venueName);
+  const safeProgram = escapeHtml(programName);
+  const safeUrl = escapeHtml(rewardsUrl);
+  const qrMarkup = rewardsUrl ? renderQrSvgFromModules(QRCode.create(rewardsUrl, { errorCorrectionLevel: 'M' }).modules) : '';
+  const tierRows = (Array.isArray(tiers) ? tiers : [])
+    .slice(0, 5)
+    .map((t) => `<tr><td style="padding:6px 10px;border:1px solid #000;font-weight:700">${escapeHtml(t.label || t.tier || '')}</td><td style="padding:6px 10px;border:1px solid #000;text-align:right">${escapeHtml(String(t.points ?? 0))} pts</td><td style="padding:6px 10px;border:1px solid #000">${escapeHtml(t.perk || '')}</td></tr>`)
+    .join('');
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${safeProgram} - ${safeVenue}</title><style>@page{margin:12mm}body{font-family:Arial,Helvetica,sans-serif;color:#000;background:#fff;margin:0;padding:16px}table{width:100%;border-collapse:collapse;margin-top:14px}</style></head><body><div style="max-width:680px;margin:0 auto;border:2px solid #000;padding:24px;text-align:center"><div style="font-size:14px;letter-spacing:1px;text-transform:uppercase">${safeVenue}</div><h1 style="margin:6px 0 12px;font-size:28px">${safeProgram}</h1><p style="margin:0 0 16px;font-size:15px">Scan With Your Phone Camera To Check Your Points, Tier Progress, And Self-Serve Renewal</p><div style="display:inline-block;padding:10px;border:1px solid #000">${qrMarkup}</div><div style="margin-top:8px;font-size:12px;word-break:break-all">${safeUrl}</div>${tierRows ? `<table><thead><tr><th style="padding:6px 10px;border:1px solid #000;text-align:left">Tier</th><th style="padding:6px 10px;border:1px solid #000;text-align:right">Threshold</th><th style="padding:6px 10px;border:1px solid #000;text-align:left">Perks</th></tr></thead><tbody>${tierRows}</tbody></table>` : ''}</div></body></html>`;
+}

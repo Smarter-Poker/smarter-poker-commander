@@ -89,6 +89,7 @@ const pageImports = {
     '../../../src/hooks/useTabletPlayerPress': await import('../../src/hooks/useTabletPlayerPress'),
     '../../../src/components/commander/tablets/landscapeSeats': await import('../../src/components/commander/tablets/landscapeSeats'),
     '../../../src/components/commander/shared/ClubArenaTable': await import('../../src/components/commander/shared/ClubArenaTable'),
+    '../../../src/components/commander/shared/EarnedTierBadge': await import('../../src/components/commander/shared/EarnedTierBadge'),
     '../../../src/lib/commander/apiShape': await import('../../src/lib/commander/apiShape'),
     '../../../src/hooks/useAppHeaderOffset': await import('../../src/hooks/useAppHeaderOffset'),
     '../../../src/hooks/useEscapeToClose': await import('../../src/hooks/useEscapeToClose'),

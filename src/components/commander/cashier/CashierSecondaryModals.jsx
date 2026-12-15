@@ -1,4 +1,5 @@
 import { useConfirmationClub } from '../../../lib/commander/clubConfirmation';
+import { SatinButton } from '../shared/Satin';
 /**
  * Lazy-Loaded Secondary Modals & Panels for /commander/cashier
  *
@@ -708,6 +709,14 @@ export function CashierMembershipModal({
   setSelectedTier,
   memberPayMethod,
   setMemberPayMethod,
+  membershipQuote = null,
+  membershipQuoteError = '',
+  membershipQuoteLoading = false,
+  membershipPromoInput = '',
+  setMembershipPromoInput = () => {},
+  membershipPromo = '',
+  onApplyMembershipPromo = () => {},
+  onClearMembershipPromo = () => {},
   membershipPricingUnavailable,
   pricingLoading,
   recentMembershipTxs,
@@ -728,6 +737,11 @@ export function CashierMembershipModal({
   onRequestPin,
 }) {
   const activeTier = selectedTier ? membershipTiers.find((t) => t.planId === selectedTier) : null;
+  const quote = membershipQuote && activeTier && membershipQuote.plan_id === activeTier.planId ? membershipQuote : null;
+  const dueAmount = quote ? Number(quote.final_price) : (activeTier?.price || 0);
+  const credit = quote ? Number(quote.upgrade_credit || 0) : 0;
+  const promoOff = quote ? Number(quote.promo_discount || 0) : 0;
+  const promoBlocked = Boolean(membershipPromo) && !quote;
   return (
     <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={onClose}>
       <div className="bg-[#040D18] w-full h-full overflow-y-auto p-5" onClick={(e) => e.stopPropagation()}>
@@ -791,10 +805,67 @@ export function CashierMembershipModal({
           })}
         </div>
 
-        {activeTier && !membershipPricingUnavailable && activeTier.price > 0 && (
-          <div className="rounded-xl p-4 mb-4 flex items-center justify-between bg-[#0C55C0]/10 border border-[#1054AE]/30">
-            <span className="text-sm font-semibold text-[#F2F7FF]">Total Due</span>
-            <span className="text-2xl font-black text-[#F2F7FF]">{formatCurrency(activeTier.price)}</span>
+        {activeTier && !membershipPricingUnavailable && selectedPlayer?.id && (
+          <div className="mb-4">
+            <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Promo Code</p>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={membershipPromoInput}
+                onChange={(e) => setMembershipPromoInput(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24))}
+                onKeyDown={(e) => { if (e.key === 'Enter' && membershipPromoInput) onApplyMembershipPromo(); }}
+                placeholder="Enter Code"
+                aria-label="Membership Promo Code"
+                autoCapitalize="characters"
+                className="flex-1 min-h-[44px] rounded-lg px-3 text-sm font-bold tracking-wider text-[#F2F7FF] placeholder:text-[#5D7690]"
+              />
+              {membershipPromo ? (
+                <SatinButton variant="secondary" onClick={onClearMembershipPromo} className="min-h-[44px] px-4 text-xs font-bold">
+                  Remove
+                </SatinButton>
+              ) : (
+                <SatinButton variant="primary" onClick={onApplyMembershipPromo} disabled={!membershipPromoInput}
+                  className="min-h-[44px] px-4 text-xs font-bold">
+                  Apply
+                </SatinButton>
+              )}
+            </div>
+            {membershipQuoteError && (
+              <p role="alert" className="mt-1.5 text-xs font-semibold text-[#EF4444]">{membershipQuoteError}</p>
+            )}
+          </div>
+        )}
+
+        {activeTier && !membershipPricingUnavailable && (dueAmount > 0 || credit > 0 || promoOff > 0) && (
+          <div data-testid="membership-price-breakdown" className="rounded-xl p-4 mb-4 bg-[#0C55C0]/10 border border-[#1054AE]/30 space-y-1.5">
+            {(credit > 0 || promoOff > 0) && (
+              <div className="flex items-center justify-between text-sm text-[#BDD0E2]">
+                <span>{activeTier.label}</span>
+                <span>{formatCurrency(Number(quote?.list_price ?? activeTier.price))}</span>
+              </div>
+            )}
+            {credit > 0 && (
+              <div className="flex items-center justify-between text-sm text-[#F2F7FF]">
+                <span>Unused Time Credit</span>
+                <span>-{formatCurrency(credit)}</span>
+              </div>
+            )}
+            {promoOff > 0 && (
+              <div className="flex items-center justify-between text-sm text-[#F2F7FF]">
+                <span>{quote?.promo_label || `Promo ${quote?.promo_code}`}</span>
+                <span>-{formatCurrency(promoOff)}</span>
+              </div>
+            )}
+            <div className="flex items-center justify-between pt-1">
+              <span className="text-sm font-semibold text-[#F2F7FF]">Total Due</span>
+              <span className="text-2xl font-black text-[#F2F7FF]">{membershipQuoteLoading ? '...' : formatCurrency(dueAmount)}</span>
+            </div>
+            {quote?.expires_at && (
+              <div className="flex items-center justify-between text-xs text-[#BDD0E2]">
+                <span>{quote.kind === 'renewal' ? 'Early Renewal, New Expiry' : 'New Expiry'}</span>
+                <span>{new Date(quote.expires_at).toLocaleDateString()}</span>
+              </div>
+            )}
           </div>
         )}
 
@@ -838,9 +909,9 @@ export function CashierMembershipModal({
             label={
               membershipPricingUnavailable
                 ? 'Pricing Unavailable'
-                : `Collect ${formatCurrency(activeTier?.price || 0)} - ${activeTier?.label || '...'}`
+                : `Collect ${formatCurrency(dueAmount)} - ${activeTier?.label || '...'}`
             }
-            disabled={membershipPricingUnavailable || !selectedTier || !selectedPlayer?.id}
+            disabled={membershipPricingUnavailable || !selectedTier || !selectedPlayer?.id || membershipQuoteLoading || promoBlocked}
             pinCached={pinCached}
             verifiedStaff={verifiedStaff}
             actionLoading={actionLoading}
@@ -997,6 +1068,14 @@ export default function CashierSecondaryModals(props) {
           setSelectedTier={props.setSelectedTier}
           memberPayMethod={props.memberPayMethod}
           setMemberPayMethod={props.setMemberPayMethod}
+          membershipQuote={props.membershipQuote}
+          membershipQuoteError={props.membershipQuoteError}
+          membershipQuoteLoading={props.membershipQuoteLoading}
+          membershipPromoInput={props.membershipPromoInput}
+          setMembershipPromoInput={props.setMembershipPromoInput}
+          membershipPromo={props.membershipPromo}
+          onApplyMembershipPromo={props.onApplyMembershipPromo}
+          onClearMembershipPromo={props.onClearMembershipPromo}
           membershipPricingUnavailable={props.membershipPricingUnavailable}
           pricingLoading={props.pricingLoading}
           recentMembershipTxs={recentMembershipTxs}

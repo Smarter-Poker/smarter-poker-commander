@@ -41,6 +41,7 @@ import {
   buildFinalTableDealComparison,
   buildPreFinalTableActionSwaps,
 } from '../../../../src/lib/commander/tournamentOperationsWave5';
+import { applyTournamentSettingsPatch } from '../../../../src/lib/commander/tournamentSettingsPatch';
 
 // 2026-12-10 route audit (CMD-B). Recording what a place is paid, saving a
 // deal and clearing one were open to every staff session: a dealer, brush or
@@ -1744,10 +1745,6 @@ async function handleWave5ActionSwaps(req, res, tournamentId, staff) {
     }
 
     if (req.body?.persist !== false && (req.body?.entry_id || req.body?.player_id || req.body?.player_name)) {
-      const prevSettings = (tournament.settings && typeof tournament.settings === 'object' && !Array.isArray(tournament.settings))
-        ? tournament.settings
-        : {};
-      const existing = Array.isArray(prevSettings.wave5_action_swaps) ? prevSettings.wave5_action_swaps : [];
       const key = String(req.body.entry_id || req.body.player_id || req.body.player_name);
       const record = {
         key,
@@ -1759,14 +1756,18 @@ async function handleWave5ActionSwaps(req, res, tournamentId, staff) {
         recorded_by: staff.id || null,
         recorded_at: new Date().toISOString(),
       };
-      const filtered = existing.filter((r) => String(r?.key || r?.entry_id || r?.player_id || '') !== key);
-      const nextSwaps = [...filtered, record].slice(-200);
-      const { error: updErr } = await getSupabase()
-        .from('commander_tournaments')
-        .update({ settings: { ...prevSettings, wave5_action_swaps: nextSwaps } })
-        .eq('id', tournament.id)
-        .eq('venue_id', tournament.venue_id);
-      if (updErr) throw updErr;
+      const patched = await applyTournamentSettingsPatch(getSupabase(), {
+        tournamentId: tournament.id,
+        venueId: tournament.venue_id,
+        computePatch: (fresh) => {
+          const existing = Array.isArray(fresh.wave5_action_swaps) ? fresh.wave5_action_swaps : [];
+          const filtered = existing.filter((r) => String(r?.key || r?.entry_id || r?.player_id || '') !== key);
+          return { wave5_action_swaps: [...filtered, record].slice(-200) };
+        },
+      });
+      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+      if (patched.error) throw patched.error;
     }
 
     return res.status(200).json({
@@ -1792,21 +1793,140 @@ async function handleWave5DealComparison(req, res, tournamentId, staff) {
     }
     if (denyCrossVenue(res, staff, tournament, 'Tournament')) return;
 
+    const leftToPlayPct = Number.isFinite(Number(req.body?.left_to_play_pct)) ? Number(req.body.left_to_play_pct) : 10;
+    const saverAmountEach = Number.isFinite(Number(req.body?.saver_amount_each)) ? Number(req.body.saver_amount_each) : 0;
+    const saverCount = Number.isFinite(Number(req.body?.saver_count)) ? Math.max(0, Math.round(Number(req.body.saver_count))) : 0;
+
     const comparison = buildFinalTableDealComparison({
       players: Array.isArray(req.body?.players) ? req.body.players : [],
       remainingPayouts: Array.isArray(req.body?.remaining_payouts) ? req.body.remaining_payouts : [],
-      leftToPlayPct: req.body?.left_to_play_pct ?? 10,
-      saverAmountEach: req.body?.saver_amount_each ?? 0,
-      saverCount: req.body?.saver_count ?? 0,
+      leftToPlayPct,
+      saverAmountEach,
+      saverCount,
     });
+
+    const dealConfig = {
+      left_to_play_pct: leftToPlayPct,
+      saver_amount_each: saverAmountEach,
+      saver_count: saverCount,
+      updated_at: new Date().toISOString(),
+      updated_by: staff?.id || null,
+    };
+
+    if (req.body?.persist !== false) {
+      const patched = await applyTournamentSettingsPatch(getSupabase(), {
+        tournamentId: tournament.id,
+        venueId: tournament.venue_id,
+        patch: { wave5_deal_config: dealConfig },
+      });
+      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+      if (patched.error) throw patched.error;
+    }
 
     return res.status(200).json({
       success: true,
-      data: { wave5_deal_comparison: comparison },
+      data: {
+        wave5_deal_comparison: comparison,
+        wave5_deal_config: dealConfig,
+      },
     });
   } catch (error) {
     console.warn('Wave 5 deal comparison error:', error);
     return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Compute Deal Comparison' } });
+  }
+}
+
+async function handleRecordSplitTenderPayout(req, res, tournamentId, staff) {
+  try {
+    const entryId = req.body?.entry_id ? String(req.body.entry_id).trim() : null;
+    const playerId = req.body?.player_id ? String(req.body.player_id).trim() : null;
+    if (!entryId && !playerId) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'entry_id Or player_id Is Required' },
+      });
+    }
+    const totalDue = Number(req.body?.total_due ?? req.body?.amount);
+    if (!Number.isFinite(totalDue) || totalDue < 0) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'A Valid Non-Negative total_due Is Required' },
+      });
+    }
+    const rawTenders = Array.isArray(req.body?.tenders)
+      ? req.body.tenders
+      : (Array.isArray(req.body?.split_tenders) ? req.body.split_tenders : null);
+    if (!rawTenders || rawTenders.length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'At Least One Tender Line Is Required' },
+      });
+    }
+
+    const { data: tournament, error: tErr } = await getSupabase()
+      .from('commander_tournaments')
+      .select('id, venue_id, settings')
+      .eq('id', tournamentId)
+      .maybeSingle();
+    if (tErr) throw tErr;
+    if (!tournament) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+    }
+    if (denyCrossVenue(res, staff, tournament, 'Tournament')) return;
+
+    const settlement = reconcileSplitTenderSettlement({
+      totalDue,
+      tenders: rawTenders,
+    });
+    if (!settlement.balanced || settlement.shortfall > 0) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'UNBALANCED_SPLIT_TENDER',
+          message: 'Split Tender Payout Breakdown Must Equal total_due',
+          settlement,
+        },
+      });
+    }
+
+    const key = entryId || playerId;
+    const record = {
+      key,
+      entry_id: entryId,
+      player_id: playerId,
+      total_due: settlement.totalDue,
+      total_tendered: settlement.totalTendered,
+      tenders: settlement.tenders,
+      by_type: settlement.byType,
+      balanced: settlement.balanced,
+      recorded_by: staff?.id || null,
+      recorded_at: new Date().toISOString(),
+    };
+
+    const patched = await applyTournamentSettingsPatch(getSupabase(), {
+      tournamentId: tournament.id,
+      venueId: tournament.venue_id,
+      computePatch: (fresh) => {
+        const prev = Array.isArray(fresh.wave4_split_tender_payouts) ? fresh.wave4_split_tender_payouts : [];
+        const filtered = prev.filter((r) => String(r?.key || r?.entry_id || r?.player_id || '') !== key);
+        return { wave4_split_tender_payouts: [...filtered, record].slice(-200) };
+      },
+    });
+    if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+    if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+    if (patched.error) throw patched.error;
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        split_tender_payout: record,
+        split_tender_settlement: settlement,
+      },
+    });
+  } catch (error) {
+    console.warn('Record split tender payout error:', error);
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Record Split Tender Payout' } });
   }
 }
 
@@ -1835,6 +1955,9 @@ async function handlePayout(req, res, tournamentId, staff) {
   }
   if (action === 'deal_comparison') {
     return handleWave5DealComparison(req, res, tournamentId, staff);
+  }
+  if (action === 'record_split_tender_payout') {
+    return handleRecordSplitTenderPayout(req, res, tournamentId, staff);
   }
 
   const { player_id, place } = req.body || {};

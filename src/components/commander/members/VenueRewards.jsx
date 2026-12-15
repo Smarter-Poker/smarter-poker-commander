@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { AlertTriangle, Award, Copy, Printer, Sparkles, TrendingUp, Users } from 'lucide-react';
+import { AlertTriangle, Award, Copy, History, Printer, Sparkles, TrendingUp, Users } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, readJson } from '../../../lib/commander/apiShape';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
@@ -22,6 +22,10 @@ const RewardsPosterDialog = dynamic(
 );
 const RewardsImpactPreviewDialog = dynamic(
   () => import('./VenueRewardsModals').then((m) => m.RewardsImpactPreviewDialog),
+  { ssr: false }
+);
+const RewardRuleHistoryDrawer = dynamic(
+  () => import('./RewardRuleHistoryDrawer'),
   { ssr: false }
 );
 const MemberRewardAdjustmentDialog = dynamic(
@@ -84,6 +88,7 @@ export function VenueRewardRules({
   const [analytics, setAnalytics] = useState(null);
   const [showPoster, setShowPoster] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [copiedLookup, setCopiedLookup] = useState(false);
   const copyTimerRef = useRef(null);
 
@@ -229,6 +234,19 @@ export function VenueRewardRules({
             </span>
           )}
         </div>
+        {configured && (
+          <SatinButton
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => setShowHistory(true)}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold"
+            data-testid="rewards-history-open"
+          >
+            <History className="h-3.5 w-3.5" aria-hidden="true" />
+            History
+          </SatinButton>
+        )}
         {configured && active?.enabled && (
           <div className="flex flex-wrap items-center gap-2">
             <SatinButton
@@ -389,6 +407,21 @@ export function VenueRewardRules({
           venueId={venueId}
           venueName={venueName}
           rules={active}
+        />
+      )}
+
+      {showHistory && (
+        <RewardRuleHistoryDrawer
+          venueId={venueId}
+          expectedRevision={data?.rules?.revision || null}
+          onClose={() => setShowHistory(false)}
+          onRestored={(rules) => {
+            if (rules) setData((prev) => ({ ...(prev || {}), configured: true, rules }));
+            setDraft(null);
+            setSettingUp(false);
+            setFeedback({ message: 'Rewards Rules Restored' });
+            broadcastChange('settings');
+          }}
         />
       )}
 

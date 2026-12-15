@@ -7,6 +7,8 @@ import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaffSecondFactor, verifyManagerSession } from '../../../src/lib/commander/auth';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
+import { isDealerEligibleRole } from '../../../src/lib/commander/staffQrResolver';
+import { escapeIlikeExact } from '../../../src/lib/commander/memberQrLookup';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { validateNewStaffPin } from '../../../src/lib/commander/staffPinRules';
@@ -306,43 +308,75 @@ async function handlePost(req, res) {
 
     let memberId = null;
     try {
-      const prefix = (venue?.name || 'CLUB').replace(/[^A-Za-z]/g, '').substring(0, 4).toUpperCase();
-      const { count, error: countErr } = await getSupabase()
-        .from('commander_members')
-        .select('id', { count: 'exact', head: true })
-        .eq('venue_id', venue_id);
-      if (countErr) console.error('[staff] member count lookup failed:', countErr.message || countErr);
-      const memberNumber = `${prefix}-${String((count || 0) + 1).padStart(5, '0')}`;
+      // Reuse an existing club member row for this user_id or unique email before
+      // creating a second employee-only member_number.
+      if (user_id) {
+        const { data: existingByUser, error: byUserErr } = await getSupabase()
+          .from('commander_members')
+          .select('id')
+          .eq('venue_id', venue_id)
+          .eq('user_id', user_id)
+          .limit(1);
+        if (byUserErr) {
+          console.warn('[staff] existing member user_id check warning:', byUserErr.message || byUserErr);
+        } else if (existingByUser?.[0]?.id) {
+          memberId = existingByUser[0].id;
+        }
+      }
+      if (!memberId && email && email.trim().includes('@')) {
+        const { data: existingByEmail, error: byEmailErr } = await getSupabase()
+          .from('commander_members')
+          .select('id')
+          .eq('venue_id', venue_id)
+          .ilike('email', escapeIlikeExact(email.trim()))
+          .limit(2);
+        if (byEmailErr) {
+          console.warn('[staff] existing member email check warning:', byEmailErr.message || byEmailErr);
+        } else if (existingByEmail?.length === 1 && existingByEmail[0]?.id) {
+          memberId = existingByEmail[0].id;
+        }
+      }
 
-      const nameParts = display_name.split(' ');
-      const firstName = nameParts[0] || '';
-      const lastName = nameParts.slice(1).join(' ') || '';
+      if (!memberId) {
+        const prefix = (venue?.name || 'CLUB').replace(/[^A-Za-z]/g, '').substring(0, 4).toUpperCase();
+        const { count, error: countErr } = await getSupabase()
+          .from('commander_members')
+          .select('id', { count: 'exact', head: true })
+          .eq('venue_id', venue_id);
+        if (countErr) console.error('[staff] member count lookup failed:', countErr.message || countErr);
+        const memberNumber = `${prefix}-${String((count || 0) + 1).padStart(5, '0')}`;
 
-      const { data: member, error: memberErr } = await getSupabase()
-        .from('commander_members')
-        .insert({
-          venue_id,
-          member_number: memberNumber,
-          qr_code: qrCode,
-          first_name: firstName,
-          last_name: lastName,
-          email: email?.trim() || null,
-          phone: phone?.trim() || null,
-          date_of_birth: date_of_birth || null,
-          id_type: id_type || null,
-          id_number: id_number?.trim() || null,
-          id_state: id_state || null,
-          id_expiry: id_expiry || null,
-          photo_url: photo_url || null,
-          membership_tier: 'standard',
-          member_type: 'employee',
-          membership_status: 'active',
-          notes: `Staff member - ${role}`,
-        })
-        .select('id')
-        .maybeSingle();
-      if (memberErr) console.error('[staff] auto-create member insert failed:', memberErr.message || memberErr);
-      if (member) memberId = member.id;
+        const nameParts = display_name.split(' ');
+        const firstName = nameParts[0] || '';
+        const lastName = nameParts.slice(1).join(' ') || '';
+
+        const { data: member, error: memberErr } = await getSupabase()
+          .from('commander_members')
+          .insert({
+            venue_id,
+            ...(user_id ? { user_id } : {}),
+            member_number: memberNumber,
+            qr_code: qrCode,
+            first_name: firstName,
+            last_name: lastName,
+            email: email?.trim() || null,
+            phone: phone?.trim() || null,
+            date_of_birth: date_of_birth || null,
+            id_type: id_type || null,
+            id_number: id_number?.trim() || null,
+            id_state: id_state || null,
+            id_expiry: id_expiry || null,
+            photo_url: photo_url || null,
+            membership_tier: 'standard',
+            member_type: 'employee',
+            membership_status: 'active',
+            notes: `Staff member - ${role}`,
+          })
+          .select('id')
+          .maybeSingle();
+        if (memberErr) console.error('[staff] auto-create member insert failed:', memberErr.message || memberErr);
+        if (member) memberId = member.id;
+      }
     } catch (err) {
       console.warn('Auto-create member failed (non-critical):', err.message);
     }
@@ -384,15 +418,16 @@ async function handlePost(req, res) {
       });
     }
 
-    // Ensure dealers & dualrate staff immediately exist in commander_dealers so
-    // dealer badge / player-card table scan-in never fails with missing roster row.
-    if (staff && ['dealer', 'dualrate'].includes(String(role || '').toLowerCase()) && display_name) {
+    // Ensure all dealer-eligible staff (dealer, dualrate, floor, manager, owner, admin)
+    // immediately exist in commander_dealers so dealer badge / player-card table scan-in
+    // never fails with 422 DEALER_RECORD_NOT_FOUND.
+    if (staff && isDealerEligibleRole(role) && display_name) {
       try {
         const { data: existingDealer, error: existingDealerErr } = await getSupabase()
           .from('commander_dealers')
           .select('id')
           .eq('venue_id', venue_id)
-          .ilike('name', display_name.trim())
+          .ilike('name', escapeIlikeExact(display_name.trim()))
           .eq('is_active', true)
           .limit(1);
         if (existingDealerErr) {
