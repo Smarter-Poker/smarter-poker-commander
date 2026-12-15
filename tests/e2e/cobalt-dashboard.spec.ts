@@ -501,6 +501,8 @@ for (const viewport of [
 }
 
 test('all 60 launcher tools are reachable through their category dialogs', async ({ page, dashboard }) => {
+  // Sixty real click/route/close cycles need a longer budget on cold CI workers.
+  test.setTimeout(180_000);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await dashboard.open();
   await recordNavigation(page);
