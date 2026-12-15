@@ -28,7 +28,7 @@
 .searchFeature { min-height: 48px; border: 1px solid var(--sd-border, #203b50); border-radius: 8px; background: var(--sd-navy); box-shadow: var(--sd-panel-depth); }
 .empty { grid-column: 1 / -1; padding: 24px; border: 1px solid var(--sd-border, #203b50); border-radius: 9px; color: var(--sd-silver, #bad0e1); }
 .dashboard button:focus-visible { outline: 2px solid var(--sd-focus-ring, #f2f7ff); outline-offset: -3px; }
-@media (max-width: 359px) { .cards { grid-template-columns: 1fr; } .dashboard .cardTitle { padding: 8px 6px; font-size: clamp(15px, 5vw, 18px); } }
+@media (max-width: 374px) { .cards { grid-template-columns: 1fr; } .dashboard .cardTitle { padding: 8px 6px; font-size: clamp(15px, 5vw, 18px); } }
 @media (min-width: 768px) { .dashboard { padding: 18px 24px 70px; } .pageHeading { margin-bottom: 18px; } .cards { gap: 16px; } .sectionHeading { margin-bottom: 14px; font-size: 27px; } .dashboard .cardTitle { min-height: 42px; padding: 6px 8px; font-size: clamp(19px, 2.4vw, 26px); } .featurePreview { display: grid; gap: 4px; padding: 6px 8px 8px; } .featurePreview .feature { background: var(--sd-navy); box-shadow: inset 0 1px 0 #789db14d, inset 0 -1px 2px #010917, 0 2px 3px #010812ba; } :global(html[data-sd-theme="light"]) .featurePreview .feature { box-shadow: var(--sd-row-depth); } .allTools { display: flex; } .searchResults { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (min-width: 1100px) { .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } .dashboard .cardTitle { font-size: clamp(19px, 1.8vw, 26px); } .searchResults { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (prefers-reduced-motion: reduce) { .card { transition: none; } }
@@ -57,10 +57,10 @@
 .dashboard .cardTitle { min-height: 40px; padding: 7px 3px; background: linear-gradient(#23547b,#051a32 48%,#061221); color: #f6faff; box-shadow: inset 0 1px #9abbd3,inset 0 -1px #5d98c4; font-size: clamp(10px, 2.6vw, 19px); }
 .allTools { display: flex; align-self: center; width: calc(100% - 14px); min-height: 38px; margin: 8px 7px 7px; padding: 5px; border: 1px solid #F2F7FF; border-radius: 9px; background: linear-gradient(#1054AE,#0d3970 35%,#051c3b 66%,#1476bf); color: #fff; box-shadow: inset 0 1px 3px #F2F7FF,inset 0 -1px 3px #0c71ff,0 0 6px #146cb9; font: 700 clamp(13px,1.5vw,19px)/1.2 var(--font-rajdhani), sans-serif; }
 .allTools:hover { background: linear-gradient(#1054AE,#15518e 40%,#092748 70%,#1054AE); color: #fff; }
-@media (max-width:359px) { .dashboard .cardTitle { font-size: 17px; } }
+@media (max-width:374px) { .dashboard .cardTitle { font-size: 17px; } }
 /* Preserve the full, centered title even while the condensed webfont swaps in.
    All six cards retain the same typography; no title is ellipsized. */
-@media (min-width:360px) and (max-width:430px) { .dashboard .cardTitle { font-size: clamp(9.5px,2.5vw,10.75px); letter-spacing: -.055em; } }
+@media (min-width:375px) and (max-width:430px) { .dashboard .cardTitle { font-size: clamp(9.5px,2.5vw,10.75px); letter-spacing: -.055em; } }
 @media (min-width:768px) { .dashboard .cardTitle { font-size: clamp(17px, 2vw,22px); } }
 @media (min-width:1100px) {
  .dashboard { display: grid; grid-template-columns: clamp(180px,15.2vw,255px) minmax(0,1fr); min-height: calc(100dvh - 68px); }

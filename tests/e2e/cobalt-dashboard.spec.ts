@@ -399,7 +399,7 @@ for (const width of [320, 360, 375, 393, 430, 768, 1024, 1440]) {
     });
     expect(layout.overflow, 'the whole page must fit the viewport horizontally').toBeLessThanOrEqual(1);
     expect(layout.pulseBottom, 'Live Room Pulse must precede the room cards').toBeLessThan(layout.firstCardTop);
-    expect(layout.columns).toBe(width === 320 ? 1 : width === 1440 ? 3 : 2);
+    expect(layout.columns).toBe(width < 375 ? 1 : width === 1440 ? 3 : 2);
     for (const title of layout.titles) {
       expect(title.lines, `${title.title} must stay on one line`).toBe(1);
       expect(title.leftOverflow, `${title.title} left edge must be fully visible`).toBeLessThanOrEqual(0.5);
@@ -410,7 +410,7 @@ for (const width of [320, 360, 375, 393, 430, 768, 1024, 1440]) {
     expect(new Set(layout.titles.map(title => title.fontSize)).size, 'all six titles use the same readable size').toBe(1);
     await page.screenshot({ path: info.outputPath(`cobalt-dashboard-${width}.png`), fullPage: true });
     if (width >= 360 && width <= 430) {
-      // Font swap must never temporarily crop a title on a narrow two-column card.
+      // Font swap must never temporarily crop a title on a narrow phone.
       await page.addStyleTag({ content: '[data-room-card-title] { font-family: Arial, sans-serif !important; }' });
       const fallback = await page.locator('[data-room-card-title]').evaluateAll(titles => titles.map(title => {
         const range = document.createRange();
