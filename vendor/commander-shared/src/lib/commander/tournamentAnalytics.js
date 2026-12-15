@@ -1814,4 +1814,31 @@ export {
   computeOwnerEventPnlScorecard,
 } from './tournamentOperationsWave5.js';
 
+export {
+  PRINTER_JOB_ROLE_MAP,
+  routeThermalPrintJobWithFailover,
+  computeChipRaceAudit,
+  detectTournamentIntegrityAnomalies,
+  evaluateBestStackForwardForfeiture,
+  selectBreakSponsorSlideAndLogAirtime,
+  buildTournamentSeriesIcsFeed,
+  buildClubScheduleEmbedSnippet,
+  summarizePlayerSatisfactionPulse,
+  computeLiveSeatAvailabilityMeter,
+  buildFestivalAuditBinderManifest,
+  evaluateIndexedDbSyncBatch,
+  evaluatePlayerSelfServiceSession,
+  buildRealtimeFloorBroadcastPayload,
+} from './tournamentOperationsWave6.js';
+
+export {
+  LIFECYCLE_CADENCE_TEMPLATES,
+  buildTournamentLifecycleCadencePlan,
+  normalizeRfidFeatureTableSnapshot,
+  computeTournamentCompAccrual,
+  buildTabletKioskProvisioningProfile,
+  buildRollingSngSatellitePlan,
+  buildFloorWalkQuickQueue,
+} from './tournamentOperationsWave7.js';
+
 

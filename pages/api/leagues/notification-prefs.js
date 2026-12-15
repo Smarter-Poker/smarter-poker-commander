@@ -55,7 +55,7 @@ export default async function handler(req, res) {
     const sb = getSupabase();
     const { data: league, error: lErr } = await sb
       .from('commander_leagues')
-      .select('id, venue_id, scoring_system')
+      .select('id, venue_id, venues, scoring_system')
       .eq('id', leagueId)
       .maybeSingle();
     if (lErr) throw lErr;
@@ -70,13 +70,22 @@ export default async function handler(req, res) {
     }
 
     // Fail-closed RG self-exclusion check before enabling promotional/reminder alerts
-    let excludedIds;
+    const venueIds = [...new Set([league.venue_id, ...(Array.isArray(league.venues) ? league.venues : [])]
+      .filter((v) => v !== null && v !== undefined)
+      .map(Number)
+      .filter(Number.isFinite))];
+    let isExcluded = false;
     try {
-      excludedIds = await getExcludedPlayerIdsForVenue(sb, Number(league.venue_id));
+      for (const vid of venueIds) {
+        const excludedIds = await getExcludedPlayerIdsForVenue(sb, vid);
+        if (excludedIds instanceof Set && excludedIds.has(String(user.id))) {
+          isExcluded = true;
+          break;
+        }
+      }
     } catch {
       return res.status(503).json({ success: false, error: { code: 'RG_CHECK_UNAVAILABLE', message: 'Unable To Verify Eligibility Right Now' } });
     }
-    const isExcluded = excludedIds instanceof Set && excludedIds.has(String(user.id));
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const nextPref = {

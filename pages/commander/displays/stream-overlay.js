@@ -41,6 +41,10 @@ import {
   computeSeriesLeaderboardPoints,
   reconcileBreakChipCounts,
 } from '../../../src/lib/commander/tournamentOperationsWave5';
+import {
+  selectBreakSponsorSlideAndLogAirtime,
+  computeLiveSeatAvailabilityMeter,
+} from '../../../src/lib/commander/tournamentOperationsWave6';
 
 export { formatPublicPlayerAlias, formatCashFeatureTableSummary };
 
@@ -177,7 +181,17 @@ function ClassicStreamOverlay() {
   const normalizedWidget = rawWidget === 'heads-up'
     ? 'headsup'
     : (rawWidget === 'pots' || rawWidget === 'poy-leaderboard' ? 'pots-leaderboard' : rawWidget);
-  const widgetMode = ['blinds', 'top10', 'payouts', 'mystery-vault', 'headsup', 'mixed-game', 'pots-leaderboard'].includes(normalizedWidget)
+  const widgetMode = [
+    'blinds',
+    'top10',
+    'payouts',
+    'mystery-vault',
+    'headsup',
+    'mixed-game',
+    'pots-leaderboard',
+    'sponsor-break',
+    'seat-availability',
+  ].includes(normalizedWidget)
     ? normalizedWidget
     : '';
   const isCashTableMode = Boolean(!widgetMode && !queryTournamentId && queryTableNumber && queryVenueId);
@@ -187,6 +201,7 @@ function ClassicStreamOverlay() {
   const [overlayData, setOverlayData] = useState(null);
   const [cashOverlay, setCashOverlay] = useState(null);
   const [livePotsStandings, setLivePotsStandings] = useState([]);
+  const [sponsorSlideIndex, setSponsorSlideIndex] = useState(0);
   const [remainingSeconds, setRemainingSeconds] = useState(null);
   const [bufferingSecondsLeft, setBufferingSecondsLeft] = useState(0);
   const [loadError, setLoadError] = useState('');
@@ -363,6 +378,7 @@ function ClassicStreamOverlay() {
       const chipsInfo = asObject(cData.chips);
       const chipPlayers = asArray(chipsInfo.players);
       const wave5Telemetry = asObject(cData.wave5_telemetry || settingsObj.wave5_telemetry);
+      const wave6Telemetry = asObject(cData.wave6_telemetry || settingsObj.wave6_telemetry);
       const wave5Obj = asObject(cData.wave5 || settingsObj.wave5 || settingsObj.wave5_state);
       const telBreakObj = wave5Telemetry.break_chip_counts && !Array.isArray(wave5Telemetry.break_chip_counts)
         ? asObject(wave5Telemetry.break_chip_counts)
@@ -528,6 +544,24 @@ function ClassicStreamOverlay() {
       const rawRemaining = asNumber(clockInfo.timeRemaining, 0);
       const adjustedSec = running ? Math.max(0, Math.round(rawRemaining - oneWaySec)) : rawRemaining;
 
+      const rawBreakSponsorSlides = asArray(
+        wave6Telemetry.break_sponsor_slides
+        || wave6Telemetry.sponsor_slides
+        || settingsObj.break_sponsor_slides
+        || settingsObj.sponsor_slides
+      );
+      const rawSeatAvail = asObject(wave6Telemetry.seat_availability_meter || settingsObj.seat_availability_meter);
+      const totalSeatsConfigured = asNumber(
+        rawSeatAvail.total_seats_configured ?? rawSeatAvail.totalSeatsConfigured ?? mergedTournament.max_entries,
+        Math.max(asNumber(mergedTournament.players_remaining, 0), 90)
+      );
+      const seatAvailabilityMeter = computeLiveSeatAvailabilityMeter({
+        totalSeatsConfigured,
+        seatedPlayers: asNumber(rawSeatAvail.seated_players ?? rawSeatAvail.seatedPlayers, remPlayers),
+        alternatesWaiting: asNumber(rawSeatAvail.alternates_waiting ?? rawSeatAvail.alternatesWaiting, 0),
+        avgBustsPerHour: asNumber(rawSeatAvail.avg_busts_per_hour ?? rawSeatAvail.avgBustsPerHour, 12) || 12,
+      });
+
       const nextOverlayPayload = {
         tournament: mergedTournament,
         clock: clockInfo,
@@ -550,6 +584,8 @@ function ClassicStreamOverlay() {
         mixedGameState,
         potsLeaderboard: computedPots,
         breakChipSummary,
+        breakSponsorSlides: rawBreakSponsorSlides,
+        seatAvailabilityMeter,
       };
 
       if (delaySec > 0) {
@@ -729,6 +765,14 @@ function ClassicStreamOverlay() {
   const isPaused = Boolean(overlayData?.clock?.isPaused || tournament.status === 'paused');
   const onBreak = Boolean(currentBlind?.isBreak || overlayData?.clock?.onBreak || tournament.status === 'break');
   const pauseReason = isPaused && !onBreak ? (overlayData?.clock?.pauseReason || null) : null;
+
+  useEffect(() => {
+    if (widgetMode !== 'sponsor-break' || !onBreak) return undefined;
+    const t = setInterval(() => {
+      setSponsorSlideIndex((idx) => idx + 1);
+    }, 20000);
+    return () => clearInterval(t);
+  }, [widgetMode, onBreak]);
   const handForHand = Boolean(overlayData?.handForHand);
 
   const totalEntries = asNumber(tournament.current_entries, 0);
@@ -850,6 +894,30 @@ function ClassicStreamOverlay() {
           }
         : overlayPots);
     const breakChipSummary = overlayData?.breakChipSummary || null;
+    const configuredSlides = asArray(overlayData?.breakSponsorSlides);
+    const effectiveBreakSlides = configuredSlides.length > 0
+      ? configuredSlides
+      : [
+          {
+            id: 'club-promo-default',
+            sponsor_name: tournament.venue_name || 'Club Commander Poker Room',
+            headline: tournament.name || 'Scheduled Tournament Break',
+            tagline: 'Play Resumes When The Break Clock Expires',
+            active: true,
+          },
+        ];
+    const breakSponsorState = selectBreakSponsorSlideAndLogAirtime({
+      slides: effectiveBreakSlides,
+      isBreak: onBreak,
+      rotationIndex: sponsorSlideIndex,
+      slotSeconds: 20,
+    });
+    const seatAvail = overlayData?.seatAvailabilityMeter || computeLiveSeatAvailabilityMeter({
+      totalSeatsConfigured: asNumber(tournament.max_entries, 90),
+      seatedPlayers: playersRemaining,
+      alternatesWaiting: 0,
+      avgBustsPerHour: 12,
+    });
     const huOne = topStacks[0] || { alias: 'Player 1', chips: 0 };
     const huTwo = topStacks[1] || { alias: 'Player 2', chips: 0 };
     const huTotal = Math.max(1, huOne.chips + huTwo.chips);
@@ -1194,6 +1262,93 @@ function ClassicStreamOverlay() {
                     </span>
                   </div>
                 ))}
+              </div>
+            </aside>
+          )}
+
+          {widgetMode === 'sponsor-break' && (
+            breakSponsorState.should_display && breakSponsorState.active_slide ? (
+              <section
+                aria-label="Broadcast Break-Time Sponsor Promo Widget"
+                data-testid="stream-sponsor-break-widget"
+                className={`fixed left-6 right-6 z-20 ${isTopBar ? 'top-6' : 'bottom-6'}`}
+              >
+                <div className="max-w-4xl mx-auto rounded-xl border border-[#1054AE] bg-[#040D18]/94 shadow-2xl backdrop-blur-md overflow-hidden">
+                  <div className="h-1 w-full bg-gradient-to-r from-[#0C55C0] via-[#1054AE] to-[#0A1829]" />
+                  <div className="px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#1054AE] text-[10px] font-extrabold uppercase tracking-wider text-[#F2F7FF]">
+                          Break Sponsor Spotlight
+                        </span>
+                        <span className="text-xs font-bold text-[#A9BDD1]">
+                          {breakSponsorState.active_slide.sponsor_name}
+                        </span>
+                      </div>
+                      <h2 className="text-xl font-black text-[#FFFFFF] truncate">
+                        {breakSponsorState.active_slide.headline || breakSponsorState.active_slide.sponsor_name}
+                      </h2>
+                      {breakSponsorState.active_slide.tagline && (
+                        <p className="text-sm font-semibold text-[#BDD0E2] truncate">
+                          {breakSponsorState.active_slide.tagline}
+                        </p>
+                      )}
+                    </div>
+                    <div className="px-4 py-2 rounded-lg bg-[#0D192E] border border-[#1054AE] shrink-0 text-right">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8]">
+                        Break Timer
+                      </p>
+                      <p className="text-2xl font-black text-[#FFFFFF] tabular-nums leading-tight">
+                        {formatOverlayClock(remainingSeconds)}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            ) : (
+              <div data-testid="stream-sponsor-break-standby" aria-hidden="true" />
+            )
+          )}
+
+          {widgetMode === 'seat-availability' && (
+            <aside
+              aria-label="Broadcast Live Seat Availability Widget"
+              data-testid="stream-seat-availability-widget"
+              className="fixed top-6 right-6 z-20 w-[350px] rounded-xl border border-[#1054AE] bg-[#040D18]/94 shadow-2xl backdrop-blur-md overflow-hidden"
+            >
+              <div className="px-4 py-2.5 bg-gradient-to-r from-[#0C55C0] via-[#1054AE] to-[#0A1829] flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-[#FFFFFF] flex items-center gap-1.5">
+                  <Users className="w-4 h-4 text-[#F2F7FF]" />
+                  Live Seat Availability
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-[#0D192E] border border-[#445E77] text-[10px] font-bold text-[#F2F7FF]">
+                  {seatAvail.status === 'immediate_seating' ? 'Open' : 'Queue'}
+                </span>
+              </div>
+              <div className="p-3.5 space-y-3">
+                <p className="text-sm font-extrabold text-[#FFFFFF]">
+                  {seatAvail.label}
+                </p>
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-lg bg-[#0D192E] border border-[#1E3A5F] p-2">
+                    <p className="text-[9px] font-bold uppercase text-[#9FB3C8]">Open</p>
+                    <p className="text-base font-black text-[#FFFFFF] tabular-nums">
+                      {seatAvail.open_seats_now}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-[#0D192E] border border-[#1E3A5F] p-2">
+                    <p className="text-[9px] font-bold uppercase text-[#9FB3C8]">Alternates</p>
+                    <p className="text-base font-black text-[#F2F7FF] tabular-nums">
+                      {seatAvail.alternates_waiting}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-[#0D192E] border border-[#1E3A5F] p-2">
+                    <p className="text-[9px] font-bold uppercase text-[#9FB3C8]">Est. Wait</p>
+                    <p className="text-base font-black text-[#F2F7FF] tabular-nums">
+                      {seatAvail.est_wait_minutes === 0 ? 'Now' : `~${seatAvail.est_wait_minutes}m`}
+                    </p>
+                  </div>
+                </div>
               </div>
             </aside>
           )}

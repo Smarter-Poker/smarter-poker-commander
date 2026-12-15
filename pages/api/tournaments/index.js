@@ -34,6 +34,13 @@ import { weeklyOccurrences, skipDateSet, localDateKey } from '../../../src/lib/c
 import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import {
+  buildTournamentSeriesIcsFeed,
+  buildClubScheduleEmbedSnippet,
+} from '../../../src/lib/commander/tournamentOperationsWave6';
+import {
+  buildRollingSngSatellitePlan,
+} from '../../../src/lib/commander/tournamentOperationsWave7';
 
 let _supabase = null;
 function getSupabase() {
@@ -79,6 +86,9 @@ async function listTournaments(req, res) {
   try {
     const { venue_id, status, from_date, to_date, sort, limit: rawLimit = '50' } = req.query;
     const limit = Math.min(parseInt(rawLimit, 10) || 50, 500);
+    const wantsIcs = String(req.query.format || '').trim().toLowerCase() === 'ics';
+    const wantsScheduleEmbed = String(req.query.schedule_embed || '') === '1';
+    const publicBaseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://commander.smarter.poker';
 
     const manager = req.query.view === 'manager';
     if (manager && !venue_id) {
@@ -111,8 +121,23 @@ async function listTournaments(req, res) {
       if (error) throw error;
 
       const crossRows = data || [];
+      if (wantsIcs) {
+        const ics = buildTournamentSeriesIcsFeed({
+          venueName: 'Club Commander Poker Room',
+          tournaments: crossRows,
+          baseUrl: publicBaseUrl,
+        });
+        res.setHeader('Content-Type', ics.content_type);
+        res.setHeader('Content-Disposition', 'inline; filename="tournaments.ics"');
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        return res.status(200).send(ics.ics_body);
+      }
+
       const crossFestival = String(req.query.festival_summary || '') === '1'
         ? await buildFestivalOverlay(crossRows, null, req.query)
+        : null;
+      const crossEmbed = wantsScheduleEmbed
+        ? { schedule_embed: buildClubScheduleEmbedSnippet({ venueId: '', baseUrl: publicBaseUrl, height: req.query.embed_height }) }
         : null;
 
       return res.status(200).json({
@@ -120,6 +145,7 @@ async function listTournaments(req, res) {
         data: {
           tournaments: crossRows,
           ...(crossFestival || {}),
+          ...(crossEmbed || {}),
         },
       });
     }
@@ -237,6 +263,26 @@ async function listTournaments(req, res) {
 
     if (error) throw error;
 
+    if (wantsIcs) {
+      const venueRows = data || [];
+      const venueName = venueRows.find((r) => r?.poker_venues?.name)?.poker_venues?.name || 'Club Commander Poker Room';
+      const ics = buildTournamentSeriesIcsFeed({
+        venueName,
+        tournaments: venueRows,
+        baseUrl: publicBaseUrl,
+      });
+      res.setHeader('Content-Type', ics.content_type);
+      res.setHeader('Content-Disposition', 'inline; filename="tournaments.ics"');
+      if (!isVenueStaff) {
+        res.setHeader('Cache-Control', 'public, max-age=300');
+      }
+      return res.status(200).send(ics.ics_body);
+    }
+
+    const venueEmbed = wantsScheduleEmbed
+      ? { schedule_embed: buildClubScheduleEmbedSnippet({ venueId: venue_id, baseUrl: publicBaseUrl, height: req.query.embed_height }) }
+      : null;
+
     if (manager) {
       const rows = (data || []).slice(0, pageSize);
       const hydratedManagerRows = await withPrizePools(rows);
@@ -247,6 +293,7 @@ async function listTournaments(req, res) {
         tournaments: hydratedManagerRows,
         next_cursor: data?.length > pageSize ? rows[pageSize - 1].id : null,
         ...(managerFestival || {}),
+        ...(venueEmbed || {}),
       } });
     }
     if (String(req.query.festival_summary || '') === '1') {
@@ -257,6 +304,16 @@ async function listTournaments(req, res) {
         data: {
           tournaments: hydratedVenueRows,
           ...(venueFestival || {}),
+          ...(venueEmbed || {}),
+        },
+      });
+    }
+    if (wantsScheduleEmbed) {
+      return res.status(200).json({
+        success: true,
+        data: {
+          tournaments: await withPrizePools(data || []),
+          ...(venueEmbed || {}),
         },
       });
     }
@@ -506,6 +563,59 @@ async function createTournament(req, res, staff) {
           entries: createdEntries,
           tables_needed: fixture.tablesNeeded,
           test_batch: batchTag,
+        },
+      });
+    }
+
+    // Wave 7: 1-Click Rolling Sit & Go Satellite Spawner
+    if (req.body?.action === 'spawn_rolling_sng_satellite') {
+      const sngVenueId = req.body?.venue_id ?? staff.venue_id;
+      if (!sngVenueId) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Venue ID Required For Rolling SNG Satellite Spawner' },
+        });
+      }
+      if (denyCrossVenue(res, staff, { venue_id: sngVenueId }, 'Tournament')) return;
+
+      const sngPlan = buildRollingSngSatellitePlan({
+        waitlist: req.body?.waitlist,
+        seatsPerSng: req.body?.seats_per_sng ?? req.body?.seatsPerSng,
+        buyinAmount: req.body?.buyin_amount ?? req.body?.buyinAmount,
+        houseFee: req.body?.house_fee ?? req.body?.houseFee,
+        targetSeatValue: req.body?.target_seat_value ?? req.body?.targetSeatValue,
+        nextOpenTable: req.body?.next_open_table ?? req.body?.nextOpenTable,
+        targetEventName: req.body?.target_event_name ?? req.body?.targetEventName,
+      });
+
+      await logAction({ action: 'spawn_rolling_sng_satellite', category: 'tournament' }, {
+        venueId: sngVenueId,
+        staffId: staff.id,
+        targetId: sngPlan.sng_code,
+        targetType: 'commander_tournaments',
+        targetName: sngPlan.target_event_name,
+        metadata: {
+          sng_code: sngPlan.sng_code,
+          table_number: sngPlan.table_number,
+          seats_per_sng: sngPlan.seats_per_sng,
+          seats_awarded: sngPlan.seats_awarded,
+          ready_to_spawn: sngPlan.ready_to_spawn,
+        },
+        req,
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          sng_plan: sngPlan,
+          seat_assignments: sngPlan.seat_assignments,
+          voucher_payouts: {
+            seats_awarded: sngPlan.seats_awarded,
+            target_event_name: sngPlan.target_event_name,
+            odd_chip_cash_payout: sngPlan.odd_chip_cash_payout,
+            total_prize_pool: sngPlan.total_prize_pool,
+            house_fees_total: sngPlan.house_fees_total,
+          },
         },
       });
     }

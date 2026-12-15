@@ -64,6 +64,11 @@ import {
   forecastGuaranteeOverlayAndFeeders,
   computeOwnerEventPnlScorecard,
 } from '../../../../src/lib/commander/tournamentOperationsWave5';
+import {
+  buildFestivalAuditBinderManifest,
+  detectTournamentIntegrityAnomalies,
+  summarizePlayerSatisfactionPulse,
+} from '../../../../src/lib/commander/tournamentOperationsWave6';
 
 let _supabase = null;
 function getSupabase() {
@@ -724,6 +729,36 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
     totalTableHours: estTableHours,
   });
 
+  // ── Wave 6: Festival Audit Binder, BSF Forfeitures, Integrity Anomalies & Satisfaction Pulse ──
+  const wave6BsfForfeitures = Array.isArray(tSettings.wave6_bsf_forfeitures) ? tSettings.wave6_bsf_forfeitures : [];
+  const wave6IntegrityAnomalies = detectTournamentIntegrityAnomalies({
+    entries: live,
+    eliminations: Array.isArray(tSettings.wave6_eliminations) ? tSettings.wave6_eliminations : [],
+    manualEdits: Array.isArray(tSettings.wave6_manual_chip_edits) ? tSettings.wave6_manual_chip_edits : [],
+    bountyClaims: Array.isArray(tSettings.wave6_bounty_claims) ? tSettings.wave6_bounty_claims : [],
+  });
+  const wave6SatisfactionPulse = summarizePlayerSatisfactionPulse({
+    responses: Array.isArray(tSettings.wave6_satisfaction_pulse) ? tSettings.wave6_satisfaction_pulse : [],
+  });
+  const wave6AuditBinder = buildFestivalAuditBinderManifest({
+    festivalName: tSettings.festival_name || tournament.name || 'Tournament Festival',
+    venueName: tournament.poker_venues?.name || 'Poker Room',
+    events: [
+      {
+        id: tournament.id,
+        name: tournament.name || 'Tournament',
+        total_entries: totalEntries,
+        prize_pool: prizePool,
+        tax_forms_count: w2gFlaggedPayouts.length,
+        tda_rulings_count: (Array.isArray(tSettings.wave5_floor_dispatch)
+          ? tSettings.wave5_floor_dispatch.filter((t) => t?.ruling_code || t?.ruling_summary).length
+          : 0) + (Array.isArray(tSettings.wave5_penalties) ? tSettings.wave5_penalties.length : 0),
+        cage_handoffs_count: tSettings.wave5_cage_shift ? 1 : 0,
+        closeout_verified: Boolean(balanced && tournament.status === 'completed'),
+      },
+    ],
+  });
+
   return {
     data: {
       tournament: {
@@ -810,6 +845,10 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
       wave5_chip_inventory: wave5ChipInventory,
       wave5_overlay_forecast: wave5OverlayForecast,
       wave5_owner_pnl: wave5OwnerPnl,
+      wave6_audit_binder: wave6AuditBinder,
+      wave6_bsf_forfeitures: wave6BsfForfeitures,
+      wave6_integrity_anomalies: wave6IntegrityAnomalies,
+      wave6_satisfaction_pulse: wave6SatisfactionPulse,
       transactions: transactions.map(t => ({
         id: t.id,
         type: t.type,
