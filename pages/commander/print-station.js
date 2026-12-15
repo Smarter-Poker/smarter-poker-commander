@@ -2921,7 +2921,8 @@ export default function PrintStation() {
                     <span
                       className="px-2 py-0.5 rounded text-[10px] font-bold uppercase"
                       style={{
-                        background: wave8PrinterFleet.fleet_status === 'healthy' ? '#1054AE' : '#EF4444',
+                        background: wave8PrinterFleet.fleet_status === 'healthy' ? '#1054AE' : '#0A1829',
+                        border: wave8PrinterFleet.fleet_status === 'healthy' ? '1px solid #1054AE' : '1px solid #EF4444',
                         color: '#F2F7FF',
                       }}
                     >
@@ -2995,7 +2996,8 @@ export default function PrintStation() {
                         <span
                           className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase"
                           style={{
-                            background: p.healthy ? '#1054AE' : '#EF4444',
+                            background: p.healthy ? '#1054AE' : '#0A1829',
+                            border: p.healthy ? '1px solid #1054AE' : '1px solid #EF4444',
                             color: '#F2F7FF',
                           }}
                         >
