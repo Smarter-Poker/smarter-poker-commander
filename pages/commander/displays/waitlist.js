@@ -101,6 +101,57 @@ function gameLabel(type, stakes) {
   return [String(type || 'Open').trim().toUpperCase(), normalizeWaitStakes(stakes)].filter(Boolean).join(' ');
 }
 
+function resolveWaitlistFreerollBadge(gameHeading, freerolls) {
+  if (!gameHeading || !Array.isArray(freerolls) || freerolls.length === 0) return '';
+  const headingNorm = String(gameHeading).trim().toLowerCase();
+  const headingCompact = headingNorm.replace(/\$/g, '').replace(/\s+/g, ' ');
+  let bestMult = 1;
+  let bestUnit = 'Hours Active';
+
+  for (const fr of freerolls) {
+    if (!fr || typeof fr !== 'object') continue;
+    const status = String(fr.status || 'qualifying').toLowerCase();
+    if (status === 'completed' || status === 'cancelled') continue;
+
+    const eligibleTypes = Array.isArray(fr.qualification_game_types) ? fr.qualification_game_types : [];
+    if (eligibleTypes.length > 0) {
+      const matchesType = eligibleTypes.some((gt) => headingNorm.includes(String(gt || '').trim().toLowerCase()));
+      if (!matchesType) continue;
+    }
+
+    const qType = String(fr.qualification_type || 'cash_hours').toLowerCase();
+    const unitText = qType === 'tournament_points' ? 'Points' : 'Hours Active';
+
+    const stakeMults = fr.stake_multipliers || fr.settings?.stake_multipliers;
+    if (stakeMults && typeof stakeMults === 'object' && !Array.isArray(stakeMults)) {
+      for (const [k, v] of Object.entries(stakeMults)) {
+        const mult = Number(v) || 0;
+        if (mult <= 1) continue;
+        const keyCompact = String(k || '').trim().toLowerCase().replace(/\$/g, '').replace(/\s+/g, ' ');
+        if (keyCompact && headingCompact.includes(keyCompact) && mult > bestMult) {
+          bestMult = mult;
+          bestUnit = unitText;
+        }
+      }
+    }
+
+    const offPeakMult = Math.max(
+      Number(fr.off_peak_multiplier) || 0,
+      Number(fr.settings?.off_peak_multiplier) || 0,
+      fr.off_peak_bonus?.enabled ? Number(fr.off_peak_bonus?.multiplier) || 0 : 0,
+      fr.settings?.off_peak_bonus?.enabled ? Number(fr.settings?.off_peak_bonus?.multiplier) || 0 : 0
+    );
+    if (offPeakMult > bestMult) {
+      bestMult = offPeakMult;
+      bestUnit = unitText;
+    }
+  }
+
+  if (bestMult <= 1) return '';
+  const formattedMult = Number.isInteger(bestMult) ? String(bestMult) : String(Number(bestMult.toFixed(2)));
+  return `${formattedMult}x Freeroll ${bestUnit}`;
+}
+
 function queuePages(entries, columns, rows) {
   const result = [];
   for (let i = 0; i < entries.length; i += columns) {
@@ -194,6 +245,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const [badBeatJackpot, setBadBeatJackpot] = useState(null);
   const [announcements, setAnnouncements] = useState([]);
   const [promotions, setPromotions] = useState([]);
+  const [activeFreerolls, setActiveFreerolls] = useState([]);
   const [loading, setLoading] = useState(Boolean(venueId && !prefetchedInit));
   const latestBoardRequest = useRef(0);
   const [fetchError, setFetchError] = useState(venueId ? '' : 'Open The Waitlist Display From Your Venue');
@@ -622,6 +674,44 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     fetchSettings();
   }, { entities: ['settings'] });
 
+  // Lightweight fail-silent freeroll multiplier summary for Earn Faster cash-game badges
+  useEffect(() => {
+    if (!venueId) {
+      setActiveFreerolls([]);
+      return undefined;
+    }
+    let alive = true;
+    const controller = new AbortController();
+    const loadFreerollMultipliers = async () => {
+      try {
+        const res = await commanderFetch(
+          `/api/commander/freerolls/public?venue_id=${encodeURIComponent(String(venueId))}`,
+          { signal: controller.signal }
+        );
+        if (!alive || !res?.ok) return;
+        const json = await res.json().catch(() => null);
+        if (!alive || !json || json.success === false) return;
+        const d = apiData(json);
+        const list = asArray(d.freerolls).length > 0
+          ? asArray(d.freerolls)
+          : (d.freeroll && typeof d.freeroll === 'object' ? [d.freeroll] : asArray(json.data));
+        setActiveFreerolls(list.filter((item) => item && typeof item === 'object'));
+      } catch {
+        // Fail-silent by contract
+      }
+    };
+    loadFreerollMultipliers();
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      loadFreerollMultipliers();
+    }, 60000);
+    return () => {
+      alive = false;
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [venueId]);
+
   const cashBoard = useMemo(() => cashWaitlistProjection({ tables, waitlist: waitlists, gameTypes: custom.gameTypes, excludedGameKeys: cashExcludedKeys }), [tables, waitlists, custom.gameTypes, cashExcludedKeys]);
 
   // Group & Sort Waitlist
@@ -970,12 +1060,21 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
             const waiting = entries.filter(e => e.status === 'waiting');
             const estWaitMin = groupWaitMinutes(waiting);
             const tableNums = getTableNums(label);
+            const freerollBadge = resolveWaitlistFreerollBadge(label, activeFreerolls);
             const firstRow = Math.min(offset, Math.max(0, (Math.ceil(entries.length / capacity.rows) - 1) * capacity.rows));
             const visible = entries.slice(firstRow, firstRow + capacity.rows);
             return <article key={label} aria-label={label} className={styles.card}>
               <div className={styles.cardHeader}><h2 style={{ fontSize: `max(22px, min(var(--game-heading-size), calc((100cqw - 16px) / ${Math.max(1, label.length * .62)})))` }}>{label}</h2><span>{tr(`${waiting.length} Waiting`)}</span></div>
               <div className={styles.tableLine}>
                 <span>{tableNums.length ? tr(tableNums.length === 1 ? 'Table' : 'Tables') + ' ' + tableNums.join(' · ') : tr('Interest List')}</span>
+                {freerollBadge && (
+                  <span
+                    data-testid="waitlist-freeroll-multiplier-badge"
+                    className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#1054AE] border border-[#BDD0E2]/50 text-[#FFFFFF] text-[11px] font-extrabold whitespace-nowrap"
+                  >
+                    {freerollBadge}
+                  </span>
+                )}
                 {estWaitMin > 0 && <span>Est. {estWaitMin} Min</span>}
               </div>
               <div className={styles.columnLabels}><span>#</span><span>{tr('Player')}</span></div>

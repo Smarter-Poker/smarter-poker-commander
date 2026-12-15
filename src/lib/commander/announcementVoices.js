@@ -1,44 +1,60 @@
 /**
  * Pre-Recorded Human Announcer Voices for Tournament Clocks & Room PA
  *
- * Provides 3 distinct studio-recorded human voices (Gideon, Helena, Fraser)
+ * Provides 4 distinct studio-recorded human voices (Gideon, Helena, Fraser, Mateo)
  * served as static normalized MP3 clips under `/audio/announcements/<voice>/<clip>.mp3`.
  *
  * Features:
- *   - 14 standard tournament & room announcement clips per voice (42 MP3s)
+ *   - 22 standard tournament & room announcement clips per voice (88 MP3s, EN + ES)
+ *   - Bilingual English-to-Spanish (`mateo`) clip chaining (`bilingualEs: true`)
  *   - Offline Cache Storage + in-memory Blob URL preloading (`preloadAnnouncerVoice`)
  *   - Browser autoplay lock detection & one-tap arming (`getAudioUnlockState`, `armRoomAudio`)
  *   - Chime-to-voice pre-roll sequencing (`delayMs`) with overlap cancellation
+ *   - PA closed-caption bus emission & ambient audio ducking (`paQueueArbiter`)
+ *   - Validated custom venue audio clip playback (`isValidCustomPaClipUrl`, `playCustomVenueAudioUrl`)
  *   - Event deduplication (`dedupeKey`) to prevent Realtime + poll double-fire
  *   - Shared `localStorage` persistence (`commander_announcer_voice`) & cross-tab sync
  */
+import { PA_PRIORITY, emitPaCaption, setPaDucking } from './paQueueArbiter.js';
 
 export const ANNOUNCER_VOICE_STORAGE_KEY = 'commander_announcer_voice';
 export const ANNOUNCER_VOICE_EVENT = 'commander-announcer-voice-change';
 export const AUDIO_LOCK_EVENT = 'commander-audio-lock-change';
-export const VOICE_CACHE_NAME = 'commander-announcer-voices-v1';
+export const ANNOUNCER_AUDIO_VERSION = '20261214v2';
+export const VOICE_CACHE_NAME = 'commander-announcer-voices-v2';
 export const DEFAULT_ANNOUNCER_VOICE = 'gideon';
 export const DEFAULT_CHIME_PREROLL_MS = 350;
 export const DEFAULT_DEDUPE_MS = 6000;
+export const BILINGUAL_CHAIN_GAP_MS = 320;
 
 export const ANNOUNCER_VOICES = Object.freeze([
   Object.freeze({
     id: 'gideon',
     label: 'Gideon',
     tagline: 'Commanding Broadcast Voice',
+    lang: 'en',
     description: 'Deep, Authoritative Casino Tournament Announcer.',
   }),
   Object.freeze({
     id: 'helena',
     label: 'Helena',
     tagline: 'Polished Casino Announcer',
+    lang: 'en',
     description: 'Crisp, Poised Poker Room Floor Announcer.',
   }),
   Object.freeze({
     id: 'fraser',
     label: 'Fraser',
     tagline: 'Energetic Floor Host',
+    lang: 'en',
     description: 'Warm, High-Energy Tournament Host Voice.',
+  }),
+  Object.freeze({
+    id: 'mateo',
+    label: 'Mateo',
+    tagline: 'Spanish Tournament Voice',
+    lang: 'es',
+    description: 'Authoritative Spanish Casino Tournament Announcer.',
   }),
 ]);
 
@@ -57,6 +73,39 @@ export const ANNOUNCEMENT_CLIPS = Object.freeze({
   final_table: 'Congratulations Players, We Have Reached The Final Table. Please Take Your Assigned Seats.',
   last_hand: 'Attention Dealers, Please Finish The Current Hand And Deal Three More Hands.',
   seats_open: 'Attention Poker Players, Seats Are Now Open. Please Check In With The Brush Desk.',
+  in_the_money: 'Congratulations Players, The Bubble Has Burst. You Are Now In The Money.',
+  dinner_break: 'Attention Players, Dinner Break Has Started. Please Leave Your Chips Visible On The Table.',
+  bag_and_tag: 'Attention Players, Play Has Concluded For Tonight. Please Bag And Tag Your Chips At Your Table.',
+  color_up_now: 'Attention Dealers And Floor, Please Complete The Chip Race Now Before Play Resumes.',
+  final_hands: 'Attention Players And Dealers, The Clock Is Stopped For The Final Hands Of The Night.',
+  ten_seconds_warning: 'Ten Seconds Remaining In The Current Level.',
+  seat_open: 'Seat Open. Floor, Please Assist With Table Balancing.',
+  deal_discussion: 'Attention Players, The Tournament Clock Is Paused For A Final Table Deal Discussion.',
+});
+
+export const ANNOUNCEMENT_CLIPS_ES = Object.freeze({
+  tournament_starting: 'Atención Jugadores, Bienvenidos Al Torneo. Barajen Y Repartan.',
+  level_up: 'Atención Jugadores, Las Ciegas Han Subido. Nuevo Nivel En Curso.',
+  one_minute_warning: 'Queda Un Minuto En El Nivel Actual.',
+  clock_paused: 'Atención Jugadores, El Reloj Del Torneo Está En Pausa.',
+  clock_resumed: 'Atención Jugadores, El Reloj Del Torneo Se Ha Reanudado. Barajen Y Repartan.',
+  break_started: 'Atención Jugadores, Comienza El Descanso Del Torneo. Dejen Sus Fichas Visibles En La Mesa.',
+  break_ending: 'Atención Jugadores, Quedan Dos Minutos De Descanso. Por Favor Regresen A Sus Asientos.',
+  break_one_minute: 'Queda Un Minuto De Descanso. Jugadores, Por Favor Tomen Sus Asientos.',
+  registration_closing: 'Atención Jugadores, El Registro Tardío Cierra Pronto. Última Llamada Para Entrar O Reingresar.',
+  color_up: 'Atención Jugadores, Cambio De Denominación En Progreso. Apilen Sus Fichas Para El Cambio.',
+  hand_for_hand: 'Atención Jugadores, Estamos Mano Por Mano. Dealers, Esperen Al Terminar La Mano Actual.',
+  final_table: 'Felicidades Jugadores, Hemos Llegado A La Mesa Final. Por Favor Tomen Sus Asientos Asignados.',
+  last_hand: 'Atención Dealers, Terminen La Mano Actual Y Repartan Tres Manos Más.',
+  seats_open: 'Atención Jugadores De Póker, Hay Asientos Disponibles. Regístrense En El Mostrador Principal.',
+  in_the_money: 'Felicidades Jugadores, La Burbuja Ha Estallado. Ya Están En Premios.',
+  dinner_break: 'Atención Jugadores, Comienza El Descanso Para La Cena. Dejen Sus Fichas Visibles En La Mesa.',
+  bag_and_tag: 'Atención Jugadores, El Juego Ha Concluido Por Esta Noche. Embolsen Y Etiqueten Sus Fichas En Su Mesa.',
+  color_up_now: 'Atención Dealers Y Piso, Completen Ahora La Carrera De Fichas Antes De Reanudar El Juego.',
+  final_hands: 'Atención Jugadores Y Dealers, El Reloj Se Ha Detenido Para Las Últimas Manos De La Noche.',
+  ten_seconds_warning: 'Quedan Diez Segundos En El Nivel Actual.',
+  seat_open: 'Asiento Libre. Personal De Piso, Por Favor Asistan Con El Balanceo De Mesas.',
+  deal_discussion: 'Atención Jugadores, El Reloj Del Torneo Está En Pausa Para Discusión De Acuerdo En Mesa Final.',
 });
 
 export const PAUSE_REASON_PRESETS = Object.freeze([
@@ -69,10 +118,12 @@ export const PAUSE_REASON_PRESETS = Object.freeze([
 const VOICE_IDS = new Set(ANNOUNCER_VOICES.map((v) => v.id));
 
 let activeAudio = null;
+let activeEndedListener = null;
 let pendingTimer = null;
 let playSeq = 0;
 let audioLockState = 'unknown'; // 'unknown' | 'armed' | 'locked'
 let lastAnnouncementPlayedAt = null;
+let duckingOwned = false;
 const recentDedupeMap = new Map();
 const preloadedBlobUrls = new Map();
 const preloadedVoices = new Set();
@@ -137,12 +188,94 @@ export function setSelectedAnnouncerVoice(voiceId) {
   return next;
 }
 
+export function resolveEffectiveAnnouncerVoice({
+  urlVoice,
+  zoneVoice,
+  presetVoice,
+  tournamentType,
+  voiceByTournamentType,
+  voiceByZone,
+  tvZone,
+  venueDefaultVoice,
+  locale,
+} = {}) {
+  const pickValid = (v) => {
+    const clean = String(v || '').trim().toLowerCase();
+    return VOICE_IDS.has(clean) ? clean : null;
+  };
+  const lookupMap = (mapObj, key) => {
+    if (!mapObj || typeof mapObj !== 'object' || key === undefined || key === null) return null;
+    const rawKey = String(key).trim();
+    if (!rawKey) return null;
+    return pickValid(mapObj[rawKey] ?? mapObj[rawKey.toLowerCase()]);
+  };
+
+  const cleanLocale = String(locale || '').trim().toLowerCase();
+  const localeVoice = (cleanLocale === 'es' || cleanLocale.startsWith('es-')) ? 'mateo' : null;
+
+  return (
+    pickValid(urlVoice)
+    || pickValid(zoneVoice)
+    || lookupMap(voiceByZone, tvZone)
+    || pickValid(presetVoice)
+    || lookupMap(voiceByTournamentType, tournamentType)
+    || localeVoice
+    || pickValid(venueDefaultVoice)
+    || getSelectedAnnouncerVoice()
+  );
+}
+
+export function getAnnouncementCaptionText(clipKey, voiceId) {
+  const resolved = Object.prototype.hasOwnProperty.call(ANNOUNCEMENT_CLIPS, clipKey)
+    ? clipKey
+    : matchAnnouncementClip(clipKey);
+  if (!resolved) return '';
+  const cleanVoice = String(voiceId || '').trim().toLowerCase();
+  if (cleanVoice === 'mateo') {
+    return ANNOUNCEMENT_CLIPS_ES[resolved] || ANNOUNCEMENT_CLIPS[resolved] || '';
+  }
+  return ANNOUNCEMENT_CLIPS[resolved] || '';
+}
+
 export function getAnnouncementClipUrl(voiceId, clipKey) {
   const safeVoice = normalizeAnnouncerVoice(voiceId);
   const safeClip = Object.prototype.hasOwnProperty.call(ANNOUNCEMENT_CLIPS, clipKey) ? clipKey : null;
   if (!safeClip) return null;
   const prefix = (typeof process !== 'undefined' && process.env && process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX) || '';
-  return `${prefix}/audio/announcements/${safeVoice}/${safeClip}.mp3`;
+  return `${prefix}/audio/announcements/${safeVoice}/${safeClip}.mp3?v=${ANNOUNCER_AUDIO_VERSION}`;
+}
+
+export function isValidCustomPaClipUrl(url) {
+  if (typeof url !== 'string') return false;
+  const clean = url.trim();
+  if (!clean || clean.length > 512) return false;
+  if (/[\u0000-\u001F\u007F\\]/.test(clean) || clean.includes('..')) return false;
+
+  if (clean.startsWith('/audio/') && !clean.startsWith('//')) {
+    try {
+      const parsed = new URL(clean, 'https://commander.smarter.poker');
+      if (parsed.origin !== 'https://commander.smarter.poker') return false;
+      if (!parsed.pathname.startsWith('/audio/') || parsed.pathname.includes('..')) return false;
+      return /\.(mp3|wav|ogg|m4a)$/i.test(parsed.pathname);
+    } catch {
+      return false;
+    }
+  }
+
+  if (/^https:\/\//i.test(clean)) {
+    try {
+      const parsed = new URL(clean);
+      if (parsed.protocol !== 'https:') return false;
+      if (parsed.username || parsed.password) return false;
+      if (!parsed.hostname || !parsed.hostname.includes('.')) return false;
+      if (parsed.pathname.includes('..')) return false;
+      return /\.(mp3|wav|ogg|m4a)$/i.test(parsed.pathname);
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
 }
 
 export function getAudioUnlockState() {
@@ -195,6 +328,29 @@ function recordAnnouncementPlayed(voiceId, clipKey) {
     }
   }
   return ts;
+}
+
+function attachAudioEndedHandler(audio, fn) {
+  if (!audio) return;
+  if (activeEndedListener && typeof audio.removeEventListener === 'function') {
+    try { audio.removeEventListener('ended', activeEndedListener); } catch { /* ignore */ }
+  }
+  activeEndedListener = fn;
+  audio.onended = fn;
+  if (typeof audio.addEventListener === 'function' && fn) {
+    try { audio.addEventListener('ended', fn, { once: true }); } catch { /* ignore */ }
+  }
+}
+
+function engageDucking() {
+  duckingOwned = true;
+  setPaDucking(true);
+}
+
+function releaseDucking() {
+  if (!duckingOwned) return;
+  duckingOwned = false;
+  setPaDucking(false);
 }
 
 /**
@@ -259,7 +415,7 @@ export function armRoomAudio(voiceId) {
 }
 
 /**
- * Preload all 14 MP3 clips for the selected voice into Cache Storage (and
+ * Preload all 22 MP3 clips for the selected voice into Cache Storage (and
  * in-memory Blob URLs) so playback starts with 0 ms network latency and
  * continues working even if room Wi-Fi drops mid-tournament.
  */
@@ -331,7 +487,7 @@ export function revokePreloadedVoiceUrls() {
 
 /**
  * Resolve either an explicit clip key or a standard pre-recorded tournament /
- * room announcement phrase to one of the 14 recorded clips. Returns `null`
+ * room announcement phrase to one of the 22 recorded clips. Returns `null`
  * for arbitrary custom free-text or personalized player-name seat calls so
  * callers can fall back to live SpeechSynthesis when needed.
  */
@@ -341,12 +497,25 @@ export function matchAnnouncementClip(textOrKey) {
   if (Object.prototype.hasOwnProperty.call(ANNOUNCEMENT_CLIPS, raw)) {
     return raw;
   }
+  const lowerRaw = raw.toLowerCase();
+  for (const [key, esText] of Object.entries(ANNOUNCEMENT_CLIPS_ES)) {
+    if (esText.toLowerCase() === lowerRaw) return key;
+  }
 
+  if (/\bdeal\s+discussion\b|\bicm\s+discussion\b|\bchop\s+discussion\b/i.test(raw)) {
+    return 'deal_discussion';
+  }
+  if (/\b(?:ten|10)\s+seconds\s+(?:remaining|left)\b/i.test(raw)) {
+    return 'ten_seconds_warning';
+  }
   if (/\bone\s+minute\b.*\bbreak\b|\b1\s+min(?:ute)?\b.*\bbreak\b/i.test(raw)) {
     return 'break_one_minute';
   }
   if (/\bone\s+minute\s+(?:remaining|left)\b|\b1\s+minute\s+(?:remaining|left)\b/i.test(raw)) {
     return 'one_minute_warning';
+  }
+  if (/\bdinner\s+break\b/i.test(raw)) {
+    return 'dinner_break';
   }
   if (/\bbreak\s+ending\b|\btwo\s+minutes\b.*\bbreak\b|\b2\s+minutes\b.*\bbreak\b|\breturn\s+to\s+your\s+seats\b/i.test(raw)) {
     return 'break_ending';
@@ -354,14 +523,26 @@ export function matchAnnouncementClip(textOrKey) {
   if (/\bbreak\s+has\s+started\b|\bbreak\s+time\b|\bscheduled\s+break\b|\bminute\s+break\b|\bon\s+break\b/i.test(raw)) {
     return 'break_started';
   }
-  if (/\bregistration\s+(?:is\s+)?(?:closing|closed)\b|\blast\s+call\s+to\s+enter\b|\blate\s+reg(?:istration)?\b.*\b(?:closing|closed)\b/i.test(raw)) {
-    return 'registration_closing';
+  if (/\bin\s+the\s+money\b|\bbubble\s+has\s+burst\b/i.test(raw)) {
+    return 'in_the_money';
+  }
+  if (/\bbag\s+and\s+tag\b|\bplay\s+has\s+concluded\s+for\s+tonight\b/i.test(raw)) {
+    return 'bag_and_tag';
+  }
+  if (/\bchip\s+race\s+now\b|\bcomplete\s+the\s+chip\s+race\b/i.test(raw)) {
+    return 'color_up_now';
   }
   if (/\bcolor[\s-]*up\b/i.test(raw)) {
     return 'color_up';
   }
+  if (/\bregistration\s+(?:is\s+)?(?:closing|closed)\b|\blast\s+call\s+to\s+enter\b|\blate\s+reg(?:istration)?\b.*\b(?:closing|closed)\b/i.test(raw)) {
+    return 'registration_closing';
+  }
   if (/\bhand[\s-]*for[\s-]*hand\b/i.test(raw)) {
     return 'hand_for_hand';
+  }
+  if (/\bfinal\s+hands\s+of\s+the\s+night\b|\bclock\s+is\s+stopped\s+for\s+the\s+final\s+hands\b/i.test(raw)) {
+    return 'final_hands';
   }
   if (/\bfinal\s+table\b/i.test(raw)) {
     return 'final_table';
@@ -377,6 +558,9 @@ export function matchAnnouncementClip(textOrKey) {
   }
   if (/\blast\s+hand\b|\bthree\s+more\s+hands\b|\bfinal\s+hands?\b/i.test(raw)) {
     return 'last_hand';
+  }
+  if (/^seat\s+open\b.*\btable\s+balancing\b/i.test(raw)) {
+    return 'seat_open';
   }
   if (/\bseats?\s+(?:are\s+)?(?:now\s+)?open\b|\broom\s+paging\s+is\s+online\b|\bcheck\s+in\s+with\s+the\s+brush\b/i.test(raw)) {
     return 'seats_open';
@@ -403,8 +587,11 @@ export function stopAnnouncementClip() {
     clearTimeout(pendingTimer);
     pendingTimer = null;
   }
+  releaseDucking();
   if (!activeAudio) return;
   try {
+    attachAudioEndedHandler(activeAudio, null);
+    activeAudio.onerror = null;
     activeAudio.pause();
     activeAudio.currentTime = 0;
   } catch {
@@ -412,12 +599,15 @@ export function stopAnnouncementClip() {
   }
 }
 
+export const stopAnnouncementPlayback = stopAnnouncementClip;
+
 export function resetAnnouncementDedupe() {
   stopAnnouncementClip();
   recentDedupeMap.clear();
   audioLockState = 'unknown';
   lastAnnouncementPlayedAt = null;
   activeAudio = null;
+  activeEndedListener = null;
   preloadedVoices.clear();
 }
 
@@ -464,9 +654,63 @@ export function playAnnouncementClipDetailed(clipKey, options = {}) {
   const delayMs = Number.isFinite(Number(options?.delayMs)) && Number(options.delayMs) > 0
     ? Math.min(2000, Math.round(Number(options.delayMs)))
     : 0;
+  const priority = Number.isFinite(Number(options?.priority))
+    ? Number(options.priority)
+    : PA_PRIORITY.CLOCK_LEVEL;
+  const shouldChainSpanish = options?.bilingualEs === true && voiceId !== 'mateo';
 
   stopAnnouncementClip();
   const seq = playSeq;
+
+  const startSpanishChainedPlayback = (safeVol) => {
+    if (seq !== playSeq) return;
+    const esUrl = getAnnouncementClipUrl('mateo', resolvedClip);
+    if (!esUrl || !activeAudio) {
+      releaseDucking();
+      return;
+    }
+    const audio = activeAudio;
+    let esEnded = false;
+    const onEsEnded = () => {
+      if (esEnded || seq !== playSeq) return;
+      esEnded = true;
+      releaseDucking();
+    };
+    try {
+      audio.muted = false;
+      audio.volume = safeVol;
+      audio.src = preloadedBlobUrls.get(esUrl) || esUrl;
+      if (!audio.readyState || audio.readyState > 0) {
+        try { audio.currentTime = 0; } catch { /* Safari InvalidStateError */ }
+      }
+      attachAudioEndedHandler(audio, onEsEnded);
+      audio.onerror = () => {
+        if (seq !== playSeq) return;
+        releaseDucking();
+      };
+      const onEsStarted = () => {
+        if (seq !== playSeq) return;
+        recordAnnouncementPlayed('mateo', resolvedClip);
+        engageDucking();
+        emitPaCaption({
+          text: getAnnouncementCaptionText(resolvedClip, 'mateo'),
+          clipKey: resolvedClip,
+          voiceId: 'mateo',
+          priority,
+        });
+      };
+      const esPlay = audio.play();
+      if (esPlay && typeof esPlay.then === 'function') {
+        esPlay.then(onEsStarted).catch(() => {
+          if (seq === playSeq) releaseDucking();
+        });
+      } else {
+        onEsStarted();
+      }
+    } catch {
+      releaseDucking();
+    }
+  };
 
   const startPlayback = () => {
     if (seq !== playSeq) return { played: false, suppressed: false, reason: 'superseded' };
@@ -474,6 +718,7 @@ export function playAnnouncementClipDetailed(clipKey, options = {}) {
     const fireErrorOnce = () => {
       if (errored || seq !== playSeq) return;
       errored = true;
+      releaseDucking();
       if (typeof options?.onError === 'function') {
         try { options.onError(); } catch { /* ignore */ }
       }
@@ -484,23 +729,48 @@ export function playAnnouncementClipDetailed(clipKey, options = {}) {
       }
       const audio = activeAudio;
       const rawVol = typeof options?.volume === 'number' ? options.volume : 1.0;
+      const safeVol = Number.isFinite(rawVol) ? Math.min(1, Math.max(0, rawVol)) : 1.0;
       audio.muted = false;
-      audio.volume = Number.isFinite(rawVol) ? Math.min(1, Math.max(0, rawVol)) : 1.0;
+      audio.volume = safeVol;
       audio.src = preloadedBlobUrls.get(url) || url;
       if (!audio.readyState || audio.readyState > 0) {
         try { audio.currentTime = 0; } catch { /* Safari InvalidStateError when readyState === 0 */ }
       }
 
-      audio.onerror = typeof options?.onError === 'function' ? () => fireErrorOnce() : null;
+      let primaryEnded = false;
+      const onPrimaryEnded = () => {
+        if (primaryEnded || seq !== playSeq) return;
+        primaryEnded = true;
+        if (shouldChainSpanish) {
+          pendingTimer = setTimeout(() => {
+            pendingTimer = null;
+            startSpanishChainedPlayback(safeVol);
+          }, BILINGUAL_CHAIN_GAP_MS);
+        } else {
+          releaseDucking();
+        }
+      };
+
+      attachAudioEndedHandler(audio, onPrimaryEnded);
+      audio.onerror = () => fireErrorOnce();
+
+      const onPrimaryStarted = () => {
+        if (seq !== playSeq) return;
+        recordAnnouncementPlayed(voiceId, resolvedClip);
+        setAudioLockState('armed');
+        engageDucking();
+        emitPaCaption({
+          text: options?.captionText || getAnnouncementCaptionText(resolvedClip, voiceId),
+          clipKey: resolvedClip,
+          voiceId,
+          priority,
+        });
+      };
 
       const playResult = audio.play();
       if (playResult && typeof playResult.then === 'function') {
         playResult
-          .then(() => {
-            if (seq !== playSeq) return;
-            recordAnnouncementPlayed(voiceId, resolvedClip);
-            setAudioLockState('armed');
-          })
+          .then(onPrimaryStarted)
           .catch((err) => {
             if (seq !== playSeq) return;
             if (err && err.name === 'AbortError') return;
@@ -510,8 +780,7 @@ export function playAnnouncementClipDetailed(clipKey, options = {}) {
             fireErrorOnce();
           });
       } else {
-        recordAnnouncementPlayed(voiceId, resolvedClip);
-        setAudioLockState('armed');
+        onPrimaryStarted();
       }
       return { played: true, suppressed: false, reason: 'ok' };
     } catch {
@@ -535,6 +804,108 @@ export function playAnnouncementClip(clipKey, options = {}) {
   return playAnnouncementClipDetailed(clipKey, options).played;
 }
 
+export function playCustomVenueAudioUrl(
+  url,
+  {
+    volume = 1,
+    title = 'Floor Announcement',
+    delayMs = 0,
+    priority = PA_PRIORITY.CLOCK_LEVEL,
+    onError,
+  } = {}
+) {
+  if (!isValidCustomPaClipUrl(url)) return false;
+  if (typeof window === 'undefined') return false;
+  const AudioCtor = window.Audio;
+  if (typeof AudioCtor !== 'function') return false;
+
+  const cleanUrl = String(url).trim();
+  const rawVol = Number(volume);
+  const safeVol = Number.isFinite(rawVol) ? Math.min(1, Math.max(0, rawVol)) : 1.0;
+  if (safeVol <= 0) return false;
+
+  const safeDelay = Number.isFinite(Number(delayMs)) && Number(delayMs) > 0
+    ? Math.min(2000, Math.round(Number(delayMs)))
+    : 0;
+  const captionTitle = String(title || 'Floor Announcement').replace(/\s+/g, ' ').trim() || 'Floor Announcement';
+
+  stopAnnouncementClip();
+  const seq = playSeq;
+
+  const startCustom = () => {
+    if (seq !== playSeq) return false;
+    let errored = false;
+    const handleErr = () => {
+      if (errored || seq !== playSeq) return;
+      errored = true;
+      releaseDucking();
+      if (typeof onError === 'function') {
+        try { onError(); } catch { /* ignore */ }
+      }
+    };
+    try {
+      if (!activeAudio) {
+        activeAudio = new AudioCtor();
+      }
+      const audio = activeAudio;
+      audio.muted = false;
+      audio.volume = safeVol;
+      audio.src = cleanUrl;
+      if (!audio.readyState || audio.readyState > 0) {
+        try { audio.currentTime = 0; } catch { /* Safari InvalidStateError */ }
+      }
+      let ended = false;
+      attachAudioEndedHandler(audio, () => {
+        if (ended || seq !== playSeq) return;
+        ended = true;
+        releaseDucking();
+      });
+      audio.onerror = handleErr;
+
+      const onStarted = () => {
+        if (seq !== playSeq) return;
+        recordAnnouncementPlayed('custom', 'custom_clip');
+        setAudioLockState('armed');
+        engageDucking();
+        emitPaCaption({
+          text: captionTitle,
+          clipKey: 'custom_clip',
+          voiceId: null,
+          priority,
+        });
+      };
+
+      const res = audio.play();
+      if (res && typeof res.then === 'function') {
+        res.then(onStarted).catch((err) => {
+          if (seq !== playSeq) return;
+          if (err && err.name === 'AbortError') return;
+          if (err && (err.name === 'NotAllowedError' || /not allowed|user didn't interact/i.test(String(err.message || '')))) {
+            setAudioLockState('locked');
+          }
+          handleErr();
+        });
+      } else {
+        onStarted();
+      }
+      return true;
+    } catch {
+      handleErr();
+      return false;
+    }
+  };
+
+  if (safeDelay > 0) {
+    pendingTimer = setTimeout(() => {
+      pendingTimer = null;
+      startCustom();
+    }, safeDelay);
+    return true;
+  }
+
+  return startCustom();
+}
+
 export function previewAnnouncerVoice(voiceId, clipKey = 'tournament_starting') {
   const safeVoice = normalizeAnnouncerVoice(voiceId);
   setAudioLockState('armed');
@@ -547,12 +918,15 @@ const announcementVoices = {
   ANNOUNCER_VOICE_EVENT,
   AUDIO_LOCK_EVENT,
   ANNOUNCEMENT_PLAYED_EVENT,
+  ANNOUNCER_AUDIO_VERSION,
   VOICE_CACHE_NAME,
   DEFAULT_ANNOUNCER_VOICE,
   DEFAULT_CHIME_PREROLL_MS,
   DEFAULT_DEDUPE_MS,
+  BILINGUAL_CHAIN_GAP_MS,
   ANNOUNCER_VOICES,
   ANNOUNCEMENT_CLIPS,
+  ANNOUNCEMENT_CLIPS_ES,
   PAUSE_REASON_PRESETS,
   sanitizePauseReason,
   normalizeAnnouncerVoice,
@@ -561,7 +935,10 @@ const announcementVoices = {
   getSelectedAnnouncerVoice,
   hasSavedLocalAnnouncerVoice,
   setSelectedAnnouncerVoice,
+  resolveEffectiveAnnouncerVoice,
+  getAnnouncementCaptionText,
   getAnnouncementClipUrl,
+  isValidCustomPaClipUrl,
   getAudioUnlockState,
   getLastAnnouncementPlayedAt,
   armRoomAudio,
@@ -572,7 +949,9 @@ const announcementVoices = {
   buildBlindAnnouncementClips,
   playAnnouncementClipDetailed,
   playAnnouncementClip,
+  playCustomVenueAudioUrl,
   stopAnnouncementClip,
+  stopAnnouncementPlayback,
   resetAnnouncementDedupe,
   previewAnnouncerVoice,
 };

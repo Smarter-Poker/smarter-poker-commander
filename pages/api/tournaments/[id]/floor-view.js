@@ -19,7 +19,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { collectedPrizePool, collectedBountyPool, bountyPortionPerEntry } from './payout';
 import { entryBountyValue, entryBountyWinnings } from '../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
-import { advanceOverdueLevel, endOverdueBreak, computeTotalPausedMs } from './clock';
+import { advanceOverdueLevel, endOverdueBreak, computeTotalPausedMs, getVenueAnnouncerConfig } from './clock';
 import { isLiveEntry } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
@@ -425,7 +425,7 @@ export default async function handler(req, res) {
         ? [...new Set(entries.map(e => e.player_id).filter(Boolean))]
         : [];
       const wantsPreset = include?.has('preset');
-      const [profilesRes, dbTablesRes, presetRes] = await Promise.all([
+      const [profilesRes, dbTablesRes, presetRes, announcerConfig] = await Promise.all([
         playerIds.length > 0
           ? getSupabase()
               .from('profiles')
@@ -445,6 +445,7 @@ export default async function handler(req, res) {
         wantsPreset
           ? loadScreenClockPreset(getSupabase(), tournament, { columns: 'id,theme,display_options', tvPresetId: typeof req.query.tv_preset === 'string' ? req.query.tv_preset : null })
           : Promise.resolve({ row: undefined }),
+        getVenueAnnouncerConfig(tournament.venue_id, getSupabase()),
       ]);
 
       if (dbTablesRes.error) return res.status(503).json({ success: false, error: 'Table Configuration Unavailable' });
@@ -757,7 +758,11 @@ export default async function handler(req, res) {
       // Each section is attached only when the caller asked for it. A caller
       // that passed no ?include gets every section, byte for byte what this
       // route has always returned.
-      const data = {};
+      const data = {
+        defaultAnnouncerVoice: announcerConfig.defaultAnnouncerVoice,
+        voiceRouting: announcerConfig.voiceRouting,
+        customPaClips: announcerConfig.customPaClips,
+      };
 
       data.tournament = {
             id: tournament.id,
@@ -910,6 +915,8 @@ export default async function handler(req, res) {
             on_break: clockState?.on_break || false,
             // B-30: manual break countdown (null for a structure break row).
             break_ends_at: clockState?.on_break ? (clockState.break_ends_at || null) : null,
+            estimated_resume_at: tournament.status === 'paused' ? (clockState?.estimated_resume_at || null) : null,
+            final_hands: clockState?.final_hands || null,
             final_table: tournament.status === 'final_table' || clockState?.final_table === true || clockState?.pre_break_status === 'final_table',
             seat_conflicts: isDeviceCaller
               ? seatConflicts.filter((c) => Number(c.table_number) === Number(caller.tableNumber))

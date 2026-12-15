@@ -3,6 +3,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../seo/SEOHead';
 import TvDisplayShell from './TvDisplayShell';
 import CompactClock from './CompactClock';
+import { SatinButton } from '../shared/Satin';
 import useDisplayHeartbeat from '../../../hooks/useDisplayHeartbeat';
 import { useCommanderSync } from '../../../lib/commander/useCommanderSync';
 import { useVenueBilingualMode } from '../../../lib/commander/tvBilingual';
@@ -10,11 +11,13 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getStaffData, getVenueId } from '../../../lib/commander/clientAuth';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 import {
-  compactClockFromFeed, compactSecondsAt, compactStatusText, formatCompactCountdown, pickSplitTournaments,
+  compactClockFromFeed, compactEtaSecondsAt, compactSecondsAt, compactStatusText, formatCompactCountdown, pickSplitTournaments,
 } from '../../../lib/commander/compactClock';
 import sc from '../../../../styles/ClockCompact.module.css';
 
 const POLL_MS = 5000;
+const SPLIT_STAFF_ROLES = new Set(['owner', 'manager', 'td', 'floor']);
+const SPLIT_PAUSE_REASONS = Object.freeze(['Floor Ruling', 'Table Redraw', 'Chip Color-Up']);
 
 async function readFeed(url, signal) {
   const opts = signal ? { signal } : {};
@@ -41,11 +44,25 @@ export default function SplitClockDisplay() {
   const [clocks, setClocks] = useState({});
   const [failed, setFailed] = useState({});
   const [now, setNow] = useState(0);
+  const [canControlStaff, setCanControlStaff] = useState(false);
+  const [busyClockId, setBusyClockId] = useState('');
   const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'combined', tournamentId: ids[0] || null });
   const bilingual = useVenueBilingualMode(venueId, router.query.bilingual || router.query.lang);
   const tr = bilingual.tr;
   const idsRef = useRef(ids);
   idsRef.current = ids;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const raw = window.localStorage.getItem('commander_staff');
+      const parsed = raw ? JSON.parse(raw) : getStaffData();
+      const role = String(parsed?.role || '').trim().toLowerCase();
+      setCanControlStaff(SPLIT_STAFF_ROLES.has(role));
+    } catch {
+      setCanControlStaff(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!router.isReady) return;
@@ -109,6 +126,28 @@ export default function SplitClockDisplay() {
     return () => clearInterval(timer);
   }, []);
 
+  const runSplitAction = useCallback(async (id, action, reason = null) => {
+    if (!id || busyClockId) return;
+    setBusyClockId(id);
+    try {
+      const idempotencyKey = `split-${id}-${action}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(id)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          ...(reason ? { reason, pause_reason: reason } : {}),
+          client_paused_at: new Date().toISOString(),
+          idempotency_key: idempotencyKey,
+        }),
+      });
+      await fetchAll();
+    } catch { /* next poll reconciles */ }
+    finally { setBusyClockId(''); }
+  }, [busyClockId, fetchAll]);
+
+  const showControls = Boolean(canControlStaff && !isPreview);
+
   return <>
     <SEOHead title="Commander - Split Clock" description="Club Commander Poker Room Management Tool." noindex={true} />
     <TvDisplayShell screenName="Split Clock" venueId={venueId} deviceId={deviceId} deviceConfig={deviceConfig}
@@ -121,8 +160,64 @@ export default function SplitClockDisplay() {
             {failed[id] ? tr('Clock Unavailable') : tr('Loading Tournament Clock')}
           </section>;
           const seconds = compactSecondsAt(clock, now);
+          const etaSeconds = clock.paused ? compactEtaSecondsAt(clock, now) : null;
+          const busy = busyClockId === id;
+          const controls = showControls ? (
+            <>
+              {clock.isBreak ? (
+                <SatinButton
+                  variant="primary"
+                  size="sm"
+                  disabled={busy}
+                  data-testid={`split-end-break-${id}`}
+                  onClick={() => runSplitAction(id, 'end_break')}
+                  style={{ minHeight: 34, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
+                >
+                  {tr('End Break')}
+                </SatinButton>
+              ) : clock.paused ? (
+                <SatinButton
+                  variant="primary"
+                  size="sm"
+                  disabled={busy}
+                  data-testid={`split-resume-${id}`}
+                  onClick={() => runSplitAction(id, 'resume')}
+                  style={{ minHeight: 34, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
+                >
+                  {tr('Resume')}
+                </SatinButton>
+              ) : (
+                <>
+                  <SatinButton
+                    variant="danger"
+                    size="sm"
+                    disabled={busy}
+                    data-testid={`split-pause-${id}`}
+                    onClick={() => runSplitAction(id, 'pause')}
+                    style={{ minHeight: 34, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
+                  >
+                    {tr('Pause')}
+                  </SatinButton>
+                  {SPLIT_PAUSE_REASONS.map(reason => (
+                    <SatinButton
+                      key={reason}
+                      variant="secondary"
+                      size="sm"
+                      disabled={busy}
+                      data-testid={`split-pause-${id}-${reason.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+                      onClick={() => runSplitAction(id, 'pause', reason)}
+                      style={{ minHeight: 34, padding: '4px 8px', fontSize: 11, fontWeight: 700 }}
+                    >
+                      {tr(reason)}
+                    </SatinButton>
+                  ))}
+                </>
+              )}
+            </>
+          ) : null;
           return <CompactClock key={id} variant="split" testId={`split-clock-${id}`} theme={clock.theme} title={clock.title}
             level={clock.level} countdown={formatCompactCountdown(seconds)} status={compactStatusText(clock)}
+            pauseReason={clock.pauseReason} etaSecondsLeft={etaSeconds} finalHands={clock.finalHands} controls={controls}
             blinds={clock.blinds} ante={clock.ante} next={clock.next} nextTitle={clock.nextIsBreak ? 'Next Round' : 'Next Level'}
             progress={clock.levelSeconds > 0 ? 100 * (1 - seconds / clock.levelSeconds) : 0} stats={clock.stats} tr={tr} />;
         })}

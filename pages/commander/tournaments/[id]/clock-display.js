@@ -64,6 +64,7 @@ import {
   summarizeMysteryBountyVault,
   estimateTournamentFinishTime,
 } from '../../../../src/lib/commander/tournamentAnalytics';
+import * as announcementVoicesLib from '../../../../src/lib/commander/announcementVoices';
 import {
   DEFAULT_ANNOUNCER_VOICE,
   ANNOUNCER_VOICE_EVENT,
@@ -306,6 +307,72 @@ const ROTATABLE_SCREENS = [
   { key: SCREENS.SCHEDULE, label: 'Schedule' },
 ];
 const CLOCK_SYNC_FAST_MS = 3000;
+const KNOWN_VOICE_IDS = new Set(['gideon', 'helena', 'fraser', 'mateo']);
+
+function cleanKnownVoice(raw) {
+  if (typeof raw !== 'string') return null;
+  const clean = raw.trim().toLowerCase();
+  if (!clean || ['1', '0', 'true', 'false'].includes(clean)) return null;
+  if (KNOWN_VOICE_IDS.has(clean)) return clean;
+  if (Array.isArray(announcementVoicesLib.ANNOUNCER_VOICES) && announcementVoicesLib.ANNOUNCER_VOICES.some(v => v?.id === clean)) {
+    return clean;
+  }
+  return null;
+}
+
+function safeNormalizeVoiceId(raw) {
+  const known = cleanKnownVoice(raw);
+  if (known === 'mateo') return 'mateo';
+  return normalizeAnnouncerVoice(known || raw);
+}
+
+function resolveEffectiveDisplayVoice({
+  overrideVoice,
+  queryVoice,
+  queryVoiceId,
+  voiceRouting,
+  deviceConfig,
+  presetVoice,
+  tournamentType,
+  isSpanishLocale,
+  dataDefaultVoice,
+  venueDefaultVoice,
+  localVoice,
+}) {
+  if (typeof announcementVoicesLib.resolveEffectiveAnnouncerVoice === 'function') {
+    const routed = announcementVoicesLib.resolveEffectiveAnnouncerVoice({
+      overrideVoice,
+      queryVoice: cleanKnownVoice(queryVoiceId) || cleanKnownVoice(queryVoice),
+      zone: deviceConfig?.config?.wall_zone || deviceConfig?.config?.zone || null,
+      voiceRouting,
+      presetVoice,
+      tournamentType,
+      locale: isSpanishLocale ? 'es' : 'en',
+      defaultVoice: dataDefaultVoice || venueDefaultVoice || null,
+      savedVoice: hasSavedLocalAnnouncerVoice() ? localVoice : null,
+    });
+    if (cleanKnownVoice(routed)) return cleanKnownVoice(routed);
+  }
+  const zoneKey = deviceConfig?.config?.wall_zone || deviceConfig?.config?.zone || '';
+  const zoneVoice = zoneKey && voiceRouting?.byZone ? cleanKnownVoice(voiceRouting.byZone[zoneKey]) : null;
+  const typeKey = tournamentType ? String(tournamentType).trim().toLowerCase() : '';
+  const typeVoice = typeKey && voiceRouting?.byTournamentType
+    ? cleanKnownVoice(voiceRouting.byTournamentType[typeKey] || voiceRouting.byTournamentType[tournamentType])
+    : null;
+  const picked = cleanKnownVoice(overrideVoice)
+    || cleanKnownVoice(queryVoiceId)
+    || cleanKnownVoice(queryVoice)
+    || zoneVoice
+    || cleanKnownVoice(presetVoice)
+    || typeVoice
+    || (isSpanishLocale ? 'mateo' : null)
+    || cleanKnownVoice(dataDefaultVoice)
+    || cleanKnownVoice(venueDefaultVoice)
+    || (hasSavedLocalAnnouncerVoice() ? cleanKnownVoice(localVoice) : null)
+    || cleanKnownVoice(localVoice)
+    || DEFAULT_ANNOUNCER_VOICE;
+  return safeNormalizeVoiceId(picked);
+}
 
 export default function ClockDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-tournaments-id-clock-display'); }, []);
@@ -369,6 +436,7 @@ export default function ClockDisplay() {
   const [announcerVoiceOverride, setAnnouncerVoiceOverride] = useState(null);
   const [localAnnouncerVoice, setLocalAnnouncerVoice] = useState(DEFAULT_ANNOUNCER_VOICE);
   const [venueDefaultVoice, setVenueDefaultVoice] = useState('');
+  const [venueVoiceRouting, setVenueVoiceRouting] = useState(null);
   const [audioLockState, setAudioLockState] = useState('unknown');
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
   const [showQr, setShowQr] = useState(true);
@@ -413,6 +481,14 @@ export default function ClockDisplay() {
   }, []);
   const bilingual = useVenueBilingualMode(resolvedVenueId, router.query.bilingual || router.query.lang);
   const tr = bilingual.tr;
+  const isBilingualAudio = Boolean(bilingual?.mode === 'bilingual' || bilingual?.enabled);
+  const isSpanishLocale = Boolean(
+    bilingual?.locale === 'es'
+    || bilingual?.lang === 'es'
+    || String(router.query.lang || '').trim().toLowerCase() === 'es'
+  );
+  const bilingualEsRef = useRef(false);
+  bilingualEsRef.current = isBilingualAudio;
   const nextRead = useRef(0);
   const appliedRead = useRef(0);
 
@@ -445,6 +521,7 @@ export default function ClockDisplay() {
   const prevFinalTableRef = useRef(false);
   const prevHandForHandRef = useRef(false);
   const prevBubbleRef = useRef(false);
+  const prevFinalHandsRef = useRef(false);
   const prevClockStatusRef = useRef(null);
   const mutedRef = useRef(false);
   const voiceEnabledRef = useRef(false);
@@ -499,13 +576,19 @@ export default function ClockDisplay() {
       : (voiceParam || Boolean(preset?.display_options?.voice_announcements));
     const voicePolicy = resolveTvVoicePolicy(deviceConfig);
     voiceEnabledRef.current = Boolean(!effectivelyMuted && wantsVoice && voicePolicy.allowed);
-    const voiceFromQuery = typeof router.query.voice_id === 'string' ? router.query.voice_id : null;
-    const inheritedLocalOrVenue = hasSavedLocalAnnouncerVoice()
-      ? localAnnouncerVoice
-      : (venueDefaultVoice || localAnnouncerVoice);
-    const resolvedVoice = normalizeAnnouncerVoice(
-      announcerVoiceOverride || voiceFromQuery || preset?.display_options?.announcer_voice || inheritedLocalOrVenue
-    );
+    const resolvedVoice = resolveEffectiveDisplayVoice({
+      overrideVoice: announcerVoiceOverride,
+      queryVoice: typeof router.query.voice === 'string' ? router.query.voice : null,
+      queryVoiceId: typeof router.query.voice_id === 'string' ? router.query.voice_id : null,
+      voiceRouting: data?.voiceRouting || data?.voice_routing || venueVoiceRouting,
+      deviceConfig,
+      presetVoice: preset?.display_options?.announcer_voice,
+      tournamentType: data?.tournament?.tournament_type || data?.tournament?.settings?.tournament_type,
+      isSpanishLocale,
+      dataDefaultVoice: data?.defaultAnnouncerVoice || data?.default_announcer_voice,
+      venueDefaultVoice,
+      localVoice: localAnnouncerVoice,
+    });
     announcerVoiceRef.current = resolvedVoice;
     if (voiceEnabledRef.current) {
       preloadAnnouncerVoice(resolvedVoice).catch(() => {});
@@ -520,7 +603,7 @@ export default function ClockDisplay() {
         ...(getLastAnnouncementPlayedAt() ? { last_announcement_at: getLastAnnouncementPlayedAt() } : {}),
       };
     }
-  }, [isMuted, mutedParam, previewParam, voiceParam, voiceOverride, preset, announcerVoiceOverride, localAnnouncerVoice, venueDefaultVoice, router.query.voice_id, deviceConfig, audioLockState]);
+  }, [isMuted, mutedParam, previewParam, voiceParam, voiceOverride, preset, announcerVoiceOverride, localAnnouncerVoice, venueDefaultVoice, venueVoiceRouting, data?.voiceRouting, data?.voice_routing, data?.defaultAnnouncerVoice, data?.default_announcer_voice, data?.tournament?.tournament_type, data?.tournament?.settings?.tournament_type, router.query.voice, router.query.voice_id, isSpanishLocale, deviceConfig, audioLockState]);
 
   // Inherit venue default announcer voice when authenticated/paired (non-fatal 401 on public view)
   useEffect(() => {
@@ -532,7 +615,11 @@ export default function ClockDisplay() {
         if (cancelled) return;
         const v = json?.data?.default_announcer_voice;
         if (typeof v === 'string' && v.trim()) {
-          setVenueDefaultVoice(normalizeAnnouncerVoice(v));
+          setVenueDefaultVoice(safeNormalizeVoiceId(v));
+        }
+        const routing = json?.data?.voice_routing || json?.data?.announcer_voice_routing;
+        if (routing && typeof routing === 'object') {
+          setVenueVoiceRouting(routing);
         }
       })
       .catch(() => {});
@@ -770,11 +857,14 @@ export default function ClockDisplay() {
             : (clockInfo.isPaused ? 'paused' : 'not_started');
 
           if (typeof cData.defaultAnnouncerVoice === 'string' && cData.defaultAnnouncerVoice.trim()) {
-            setVenueDefaultVoice(normalizeAnnouncerVoice(cData.defaultAnnouncerVoice));
+            setVenueDefaultVoice(safeNormalizeVoiceId(cData.defaultAnnouncerVoice));
           }
           payload = {
             server_now_ms: cData.server_now_ms ?? clockInfo.server_now_ms ?? null,
             _fallbackStartMs: fallbackStartMs,
+            defaultAnnouncerVoice: cData.defaultAnnouncerVoice || null,
+            voiceRouting: cData.voiceRouting || null,
+            customPaClips: asArray(cData.customPaClips),
             tournament: mergedTourney,
             clock: {
               current_level: mergedTourney.current_level ?? 0,
@@ -782,6 +872,11 @@ export default function ClockDisplay() {
               server_now_ms: cData.server_now_ms ?? clockInfo.server_now_ms ?? null,
               next_color_up: cData.next_color_up ?? clockInfo.next_color_up ?? null,
               late_registration: clockInfo.lateRegistration ?? undefined,
+              pauseReason: clockInfo.pauseReason || null,
+              estimatedResumeAt: clockInfo.estimatedResumeAt || null,
+              estimatedResumeSecondsLeft: clockInfo.estimatedResumeSecondsLeft ?? null,
+              pauseEtaReady: Boolean(clockInfo.pauseEtaReady),
+              finalHands: clockInfo.finalHands || null,
               current_blinds: curBlind ? {
                 small_blind: curBlind.smallBlind,
                 big_blind: curBlind.bigBlind,
@@ -831,6 +926,9 @@ export default function ClockDisplay() {
               break_ends_at: clockInfo.breakEndsAt || null,
               hand_for_hand: Boolean(clockInfo.handForHand || mergedTourney.status === 'hand_for_hand'),
               final_table: mergedTourney.status === 'final_table',
+              pause_reason: clockInfo.pauseReason || null,
+              estimated_resume_at: clockInfo.estimatedResumeAt || null,
+              final_hands: clockInfo.finalHands || null,
             },
             currentMessage: cData.currentMessage || null,
             clock_meta: cData.clock_meta || cData.meta || (cData.mystery_bounty_reveal ? { mystery_bounty_reveal: cData.mystery_bounty_reveal } : null),
@@ -983,6 +1081,7 @@ export default function ClockDisplay() {
             clipKey: 'level_up',
             voiceId: announcerVoiceRef.current,
             volume: voicePolicy.volume,
+            bilingualEs: bilingualEsRef.current,
             dedupeKey: `clock:${id}:level:${currentLevel}`,
           });
         }
@@ -1006,6 +1105,7 @@ export default function ClockDisplay() {
               clipKey: 'break_started',
               voiceId: announcerVoiceRef.current,
               volume: voicePolicy.volume,
+              bilingualEs: bilingualEsRef.current,
               dedupeKey: `clock:${id}:break:${breakKey}`,
             });
           }
@@ -1028,6 +1128,7 @@ export default function ClockDisplay() {
             clipKey: 'hand_for_hand',
             voiceId: announcerVoiceRef.current,
             volume: voicePolicy.volume,
+            bilingualEs: bilingualEsRef.current,
             dedupeKey: `clock:${id}:hand_for_hand`,
           });
         }
@@ -1057,6 +1158,7 @@ export default function ClockDisplay() {
             clipKey: 'final_table',
             voiceId: announcerVoiceRef.current,
             volume: voicePolicy.volume,
+            bilingualEs: bilingualEsRef.current,
             dedupeKey: `clock:${id}:final_table`,
           });
         }
@@ -1097,8 +1199,35 @@ export default function ClockDisplay() {
         });
         const play = stepClockMoments(momentLedgerRef.current.ledger, momentSnapRef.current, snap, clockMomentSettings(displayOpts));
         momentSnapRef.current = snap;
-        if (play.length) setMomentQueue(queue => [...queue, ...play].slice(-2));
+        if (play.length) {
+          setMomentQueue(queue => [...queue, ...play].slice(-2));
+          if (play.some(m => m.kind === 'in_money') && canSpeakNow) {
+            announceCustom('Congratulations Players, You Are Now In The Money.', {
+              force: true,
+              playChime: true,
+              clipKey: 'in_the_money',
+              voiceId: announcerVoiceRef.current,
+              volume: voicePolicy.volume,
+              bilingualEs: bilingualEsRef.current,
+              dedupeKey: `clock:${id}:in_the_money`,
+            });
+          }
+        }
       }
+      const finalHandsNow = alertsObj.final_hands || clockObj.finalHands || cs.final_hands || asObject(tourney.settings).clock_state?.final_hands || null;
+      const isFinalHandsActiveNow = Boolean(finalHandsNow?.active);
+      if (isFinalHandsActiveNow && !prevFinalHandsRef.current && prevLevelRef.current !== null && canSpeakNow) {
+        announceCustom(`Attention Players, Final ${finalHandsNow.total} Hands Of The Night.`, {
+          force: true,
+          playChime: true,
+          clipKey: 'final_hands',
+          voiceId: announcerVoiceRef.current,
+          volume: voicePolicy.volume,
+          bilingualEs: bilingualEsRef.current,
+          dedupeKey: `clock:${id}:final_hands:${finalHandsNow.total}`,
+        });
+      }
+      prevFinalHandsRef.current = isFinalHandsActiveNow;
       prevHandForHandRef.current = isH4hNow;
       prevBubbleRef.current = isBubbleNow;
       const nextClockStatus = cs.status || tourney.status || null;
@@ -1253,6 +1382,7 @@ export default function ClockDisplay() {
                     clipKey: onBrk ? 'break_one_minute' : 'one_minute_warning',
                     voiceId: announcerVoiceRef.current,
                     volume: vPolicy.volume,
+                    bilingualEs: onBrk ? bilingualEsRef.current : false,
                     dedupeKey: `clock:${id}:1min:${lvlKey}`,
                   }
                 );
@@ -1265,6 +1395,18 @@ export default function ClockDisplay() {
             if (prevSec > 10 && computed <= 10 && computed > 0 && warned10Ref.current !== lvlKey) {
               warned10Ref.current = lvlKey;
               playTone({ freq: 1174.66, duration: 0.18, gain: 0.2, force: true });
+              const vPolicy10 = resolveTvVoicePolicy(cfg, { now: new Date(), timeZone: cfg?.time_zone });
+              if (voiceEnabledRef.current && vPolicy10.allowed) {
+                announceCustom('Ten Seconds Remaining.', {
+                  force: true,
+                  playChime: false,
+                  delayMs: 220,
+                  clipKey: 'ten_seconds_warning',
+                  voiceId: announcerVoiceRef.current,
+                  volume: vPolicy10.volume,
+                  dedupeKey: `clock:${id}:10sec:${lvlKey}`,
+                });
+              }
             }
           }
           prevTickSecRef.current = computed;
@@ -1442,18 +1584,30 @@ export default function ClockDisplay() {
     const cueKey = `${lvlIdx}:${cue.type}`;
     if (lastSpokenCueRef.current === cueKey) return;
     lastSpokenCueRef.current = cueKey;
-    const voiceFromQ = typeof router.query.voice_id === 'string' ? router.query.voice_id : null;
-    const voiceIdNow = normalizeAnnouncerVoice(
-      announcerVoiceOverride || voiceFromQ || preset?.display_options?.announcer_voice || localAnnouncerVoice
-    );
+    const voiceIdNow = resolveEffectiveDisplayVoice({
+      overrideVoice: announcerVoiceOverride,
+      queryVoice: typeof router.query.voice === 'string' ? router.query.voice : null,
+      queryVoiceId: typeof router.query.voice_id === 'string' ? router.query.voice_id : null,
+      voiceRouting: data?.voiceRouting || data?.voice_routing || venueVoiceRouting,
+      deviceConfig,
+      presetVoice: preset?.display_options?.announcer_voice,
+      tournamentType: tObj.tournament_type || tObj.settings?.tournament_type,
+      isSpanishLocale,
+      dataDefaultVoice: data?.defaultAnnouncerVoice || data?.default_announcer_voice,
+      venueDefaultVoice,
+      localVoice: localAnnouncerVoice,
+    });
+    const isRegClosingCue = /registration|late\s+reg/i.test(String(cue.type || cue.spokenText || ''));
     announceCustom(cue.spokenText, {
       voiceEnabled: true,
       muted: mutedNow,
       voiceId: voiceIdNow,
+      ...(isRegClosingCue ? { clipKey: 'registration_closing', bilingualEs: isBilingualAudio } : {}),
     });
   }, [
     data, id, seconds, isMuted, mutedParam, previewParam, deviceConfig,
-    voiceOverride, voiceParam, preset, announcerVoiceOverride, router.query.voice_id, localAnnouncerVoice,
+    voiceOverride, voiceParam, preset, announcerVoiceOverride, router.query.voice, router.query.voice_id,
+    localAnnouncerVoice, venueDefaultVoice, venueVoiceRouting, isSpanishLocale, isBilingualAudio,
   ]);
 
   // Clock action handler - returns true on success/409, false on failure
@@ -1462,10 +1616,16 @@ export default function ClockDisplay() {
     setActionLoading(true);
     setActionError(null);
     try {
+      const pausePayload = action === 'pause'
+        ? {
+            client_paused_at: extraBody.client_paused_at || new Date(Date.now() + serverOffsetRef.current).toISOString(),
+            idempotency_key: extraBody.idempotency_key || `display-${id}-pause-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          }
+        : {};
       const res = await commanderFetch(`/api/commander/tournaments/${id}/clock`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, ...extraBody })
+        body: JSON.stringify({ action, ...pausePayload, ...extraBody })
       });
       if (res.status === 409) {
         fetchData();
@@ -1753,18 +1913,47 @@ export default function ClockDisplay() {
   const effectiveVoiceOn = Boolean(
     !effectiveMuted && currentVoicePolicy.allowed && (voiceOverride !== null ? voiceOverride : (voiceParam || displayOpts.voice_announcements))
   );
-  const voiceFromQuery = typeof router.query.voice_id === 'string' ? router.query.voice_id : null;
-  const inheritedVoice = hasSavedLocalAnnouncerVoice()
-    ? localAnnouncerVoice
-    : (venueDefaultVoice || localAnnouncerVoice);
-  const effectiveAnnouncerVoice = normalizeAnnouncerVoice(
-    announcerVoiceOverride || voiceFromQuery || displayOpts.announcer_voice || inheritedVoice
-  );
-  const activeVoiceMeta = getAnnouncerVoiceMeta(effectiveAnnouncerVoice);
+  const effectiveAnnouncerVoice = resolveEffectiveDisplayVoice({
+    overrideVoice: announcerVoiceOverride,
+    queryVoice: typeof router.query.voice === 'string' ? router.query.voice : null,
+    queryVoiceId: typeof router.query.voice_id === 'string' ? router.query.voice_id : null,
+    voiceRouting: data?.voiceRouting || data?.voice_routing || venueVoiceRouting,
+    deviceConfig,
+    presetVoice: displayOpts.announcer_voice,
+    tournamentType: t.tournament_type || t.settings?.tournament_type,
+    isSpanishLocale,
+    dataDefaultVoice: data?.defaultAnnouncerVoice || data?.default_announcer_voice,
+    venueDefaultVoice,
+    localVoice: localAnnouncerVoice,
+  });
+  const baseVoiceMeta = getAnnouncerVoiceMeta(effectiveAnnouncerVoice);
+  const activeVoiceMeta = effectiveAnnouncerVoice === 'mateo' && baseVoiceMeta?.id !== 'mateo'
+    ? { id: 'mateo', label: 'Mateo' }
+    : baseVoiceMeta;
   const isClockPausedNow = (clockState.status === 'paused' || t.status === 'paused') && !isBreak && !['scheduled', 'registration', 'registering'].includes(t.status);
   const pauseReasonDisplay = isClockPausedNow
-    ? (clockState.pause_reason || clock.pauseReason || null)
+    ? (alerts.pause_reason || clockState.pause_reason || clock.pauseReason || null)
     : null;
+  const rawFinalHands = alerts.final_hands || clock.finalHands || clockState.final_hands || t.settings?.clock_state?.final_hands || null;
+  const activeFinalHands = rawFinalHands?.active ? rawFinalHands : null;
+  const rawEstimatedResumeAt = alerts.estimated_resume_at || clock.estimatedResumeAt || clockState.estimated_resume_at || t.settings?.clock_state?.estimated_resume_at || null;
+  const estimatedResumeMs = rawEstimatedResumeAt ? new Date(rawEstimatedResumeAt).getTime() : NaN;
+  const pauseEtaSecondsLeft = isClockPausedNow
+    ? (Number.isFinite(estimatedResumeMs) && effectiveNowMs
+      ? Math.max(0, Math.floor((estimatedResumeMs - effectiveNowMs) / 1000))
+      : (clock.estimatedResumeSecondsLeft !== null && clock.estimatedResumeSecondsLeft !== undefined && Number.isFinite(Number(clock.estimatedResumeSecondsLeft))
+        ? Math.max(0, Math.floor(Number(clock.estimatedResumeSecondsLeft)))
+        : null))
+    : null;
+  const pauseEtaDisplay = isClockPausedNow
+    ? (pauseEtaSecondsLeft !== null && pauseEtaSecondsLeft > 0
+      ? `${tr('Resumes In')} ${formatClock(pauseEtaSecondsLeft)}`
+      : tr('Awaiting TD Resume'))
+    : null;
+  const finalHandsDisplay = activeFinalHands
+    ? `FINAL ${activeFinalHands.total} HANDS OF THE NIGHT · HAND ${activeFinalHands.current} OF ${activeFinalHands.total}`
+    : null;
+  const boardStatusDetail = [finalHandsDisplay, pauseReasonDisplay, pauseEtaDisplay].filter(Boolean).join(' · ') || null;
 
   const tSettings = asObject(t.settings);
   const clockMeta = asObject(data.clock_meta || clock.meta || clockState);
@@ -1898,6 +2087,32 @@ export default function ClockDisplay() {
   if (dealerView) {
     const levelSeconds = (currentRow?.duration || currentRow?.duration_minutes || 0) * 60;
     const nextKnown = Object.keys(nextBlinds).length > 0;
+    const dealerControls = showDirectClockActions ? (
+      <>
+        <SatinButton
+          variant={playAction === 'pause' ? 'danger' : 'primary'}
+          size="sm"
+          disabled={actionLoading}
+          data-testid="dealer-view-clock-toggle"
+          onClick={() => clockAction(playAction)}
+          style={{ minHeight: 36, padding: '4px 12px', fontSize: 12, fontWeight: 800 }}
+        >
+          {actionLoading ? tr('Updating...') : tr(headerPlayLabel)}
+        </SatinButton>
+        {Boolean(alerts.on_break) && (
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            disabled={actionLoading}
+            data-testid="dealer-view-end-break"
+            onClick={() => clockAction('end_break')}
+            style={{ minHeight: 36, padding: '4px 12px', fontSize: 12, fontWeight: 800 }}
+          >
+            {tr('End Break')}
+          </SatinButton>
+        )}
+      </>
+    ) : null;
     return (
       <>
         <SEOHead title="Commander - Dealer Clock" description="Club Commander Poker Room Management Tool." noindex={true} />
@@ -1907,6 +2122,8 @@ export default function ClockDisplay() {
             <CompactClock variant="dealer" testId="dealer-clock" theme={preset?.theme} title={t.name || tr('Tournament')}
               level={currentLevel} countdown={formatClock(displaySeconds)}
               status={isBreak || currentRow?.is_break ? 'Break' : isClockPausedNow ? (isH4H ? 'Paused · Hand For Hand' : 'Paused') : isH4H ? 'Hand For Hand' : null}
+              pauseReason={pauseReasonDisplay} etaSecondsLeft={isClockPausedNow ? pauseEtaSecondsLeft : null}
+              finalHands={activeFinalHands} controls={dealerControls}
               blinds={isBreak || currentRow?.is_break ? (currentRow?.label || tr('Break')) : compactBlindsText(blinds)}
               ante={isBreak || currentRow?.is_break ? '' : compactAnteText(blinds)}
               next={nextKnown ? compactNextText(nextBlinds) : ''} nextTitle={nextBlinds.is_break ? 'Next Round' : 'Next Level'}
@@ -2519,7 +2736,7 @@ export default function ClockDisplay() {
               : isClockPausedNow
                 ? (isH4H ? `${tr('PAUSED')} · ${tr('HAND FOR HAND')}` : tr('PAUSED'))
                 : isH4H ? tr('HAND FOR HAND') : null}
-            statusDetail={pauseReasonDisplay}
+            statusDetail={boardStatusDetail}
             registration={['scheduled', 'registration', 'registering'].includes(t.status) && clockState.status !== 'running'
               ? tr('Registration Open') : t.late_registration_levels > 0 ? (stats.late_reg_open ? tr('Late Reg Open') : tr('Late Reg Closed')) : null}
             totalEntries={totalEntries} playersRemaining={playersIn} averageStack={avgStack} totalChips={totalChips}
