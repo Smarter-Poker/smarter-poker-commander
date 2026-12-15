@@ -311,6 +311,96 @@ export function isWorldHubProfileScan(parsed) {
   return Boolean(parsed && parsed.kind === 'world_hub_profile' && (parsed.profileRef || parsed.code));
 }
 
+const COMPACT_SEAT_PLAQUE_RE = /^SEAT-([A-Za-z0-9_-]{1,36})-(\d{1,3})-(\d{1,2})$/i;
+
+/**
+ * Parse a Seat Plaque QR payload into `{ venueId, tableNumber, seatNumber, code }`.
+ * Supports both full URLs (`/commander/player/{table}?venue={v}&seat={s}`) and
+ * compact tokens (`SEAT-{venueId}-{table}-{seat}`).
+ */
+export function parseSeatPlaqueScan(raw) {
+  const value = String(raw || '').replace(/[\x00-\x1F\x7F]+/g, '').trim();
+  if (!value) return null;
+  const compact = value.match(COMPACT_SEAT_PLAQUE_RE);
+  if (compact) {
+    const tableNumber = Number(compact[2]);
+    const seatNumber = Number(compact[3]);
+    if (Number.isInteger(tableNumber) && tableNumber > 0 && Number.isInteger(seatNumber) && seatNumber > 0 && seatNumber <= 12) {
+      return {
+        venueId: compact[1],
+        tableNumber,
+        seatNumber,
+        code: `SEAT-${compact[1]}-${tableNumber}-${seatNumber}`.toUpperCase(),
+      };
+    }
+  }
+  const pathMatch = value.match(/\/commander\/player\/(\d{1,3})(?:[/?#]|$)/i);
+  if (pathMatch) {
+    const tableNumber = Number(pathMatch[1]);
+    let seatRaw = '';
+    let venueRaw = '';
+    if (/^https?:\/\//i.test(value)) {
+      try {
+        const u = new URL(value);
+        seatRaw = String(u.searchParams.get('seat') || '').trim();
+        venueRaw = String(u.searchParams.get('venue') || u.searchParams.get('venue_id') || '').trim();
+      } catch { /* ignore */ }
+    } else {
+      const sMatch = value.match(/[?&]seat=(\d{1,2})(?:[&#]|$)/i);
+      const vMatch = value.match(/[?&](?:venue|venue_id)=([A-Za-z0-9_-]{1,36})(?:[&#]|$)/i);
+      seatRaw = sMatch ? sMatch[1] : '';
+      venueRaw = vMatch ? vMatch[1] : '';
+    }
+    const seatNumber = Number(seatRaw);
+    if (Number.isInteger(tableNumber) && tableNumber > 0 && Number.isInteger(seatNumber) && seatNumber > 0 && seatNumber <= 12) {
+      return {
+        venueId: venueRaw || null,
+        tableNumber,
+        seatNumber,
+        code: `SEAT-${venueRaw || '0'}-${tableNumber}-${seatNumber}`,
+      };
+    }
+  }
+  return null;
+}
+
+export function isSeatPlaqueScan(parsed) {
+  return Boolean(parsed && parsed.kind === 'seat_plaque' && parsed.seatPlaque?.tableNumber && parsed.seatPlaque?.seatNumber);
+}
+
+const SIGNED_CUSTODY_TOKEN_RE = /^CUST1\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}$/;
+const LEGACY_CUSTODY_CODE_RE = /^(?:FILL|CRED|DROP)-[A-Za-z0-9-]{3,64}$/i;
+
+/**
+ * Extract a signed (`CUST1.<payload>.<sig>`) or tracked (`FILL-...`, `CRED-...`, `DROP-...`)
+ * 2-Scan Table Fill / Credit / Drop-Box Custody ticket token.
+ */
+export function extractCustodyTicketToken(raw) {
+  const value = String(raw || '').replace(/[\x00-\x1F\x7F]+/g, '').trim();
+  if (!value) return '';
+  if (SIGNED_CUSTODY_TOKEN_RE.test(value)) return value;
+  if (/^cust1\./i.test(value)) {
+    const fixed = `CUST1.${value.slice(6)}`;
+    if (SIGNED_CUSTODY_TOKEN_RE.test(fixed)) return fixed;
+  }
+  if (LEGACY_CUSTODY_CODE_RE.test(value)) return value.toUpperCase();
+  const qMatch = value.match(/[?&](?:custody|custody_ticket)=([^&#]+)/i);
+  if (qMatch && qMatch[1]) {
+    let decoded = qMatch[1].trim();
+    try { decoded = decodeURIComponent(decoded).trim(); } catch { /* keep raw */ }
+    if (decoded && decoded !== value) return extractCustodyTicketToken(decoded);
+  }
+  return '';
+}
+
+export function isCustodyTicketScan(parsed) {
+  if (!parsed) return false;
+  if (parsed.kind === 'custody_ticket') return true;
+  return Boolean(extractCustodyTicketToken(parsed.token || parsed.code || parsed.raw || ''));
+}
+
+export const SCANNER_HEALTH_EVENT = 'commander:scanner-health';
+
 /**
  * Normalize minor hardware-wedge quirks (STX/ETX wrappers, stray leading/trailing
  * prefix characters on structured prefixes, and Caps-Lock prefix inversion).
@@ -500,6 +590,33 @@ export function classifyHardwareScan(raw) {
       profileRef: hubProfileRef,
       code: hubProfileRef,
       lookupQuery: hubProfileRef,
+    };
+  }
+
+  // Signed or tracked 2-Scan Custody Ticket QR (`CUST1.<payload>.<sig>`, `FILL-...`, `CRED-...`, `DROP-...`)
+  const custodyToken = extractCustodyTicketToken(value);
+  if (custodyToken) {
+    const signed = custodyToken.startsWith('CUST1.');
+    const code = signed ? custodyToken : custodyToken.toUpperCase();
+    return {
+      kind: 'custody_ticket',
+      raw: signed ? value : code,
+      token: code,
+      code,
+      signed,
+      lookupQuery: code,
+    };
+  }
+
+  // Per-seat table plaque QR (`/commander/player/{table}?venue={v}&seat={s}` or `SEAT-{v}-{t}-{s}`)
+  const seatPlaque = parseSeatPlaqueScan(value);
+  if (seatPlaque) {
+    return {
+      kind: 'seat_plaque',
+      raw: value,
+      code: seatPlaque.code,
+      lookupQuery: seatPlaque.code,
+      seatPlaque,
     };
   }
 
@@ -876,16 +993,62 @@ export function isDirectHardwareScannerSupported() {
   return typeof navigator !== 'undefined' && Boolean(navigator.serial && typeof navigator.serial.requestPort === 'function');
 }
 
-async function openSerialScannerPort(port, { onScan, onStatus, onError, baudRate = 9600 } = {}) {
-  await port.open({ baudRate });
-  let closed = false;
-  let reader = null;
-  let buffer = '';
+const activeSerialRegistry = new Map();
+
+function emitScannerHealth(detail) {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+  try {
+    window.dispatchEvent(new CustomEvent(SCANNER_HEALTH_EVENT, {
+      detail: { ...detail, at: Date.now(), activeSerialCount: activeSerialRegistry.size },
+    }));
+  } catch { /* ignore */ }
+}
+
+/**
+ * Return metadata for all simultaneously connected Direct Web Serial scanners
+ * (supports Dual-Scanner stations: e.g. fixed countertop 2D + handheld S740).
+ */
+export function getActiveDirectSerialScanners() {
+  return Array.from(activeSerialRegistry.values()).map((entry) => ({
+    scannerId: entry.scannerId,
+    usbVendorId: entry.usbVendorId ?? null,
+    usbProductId: entry.usbProductId ?? null,
+    connectedAt: entry.connectedAt,
+    lastScanAt: entry.lastScanAt,
+    scanCount: entry.scanCount,
+    status: entry.status,
+  }));
+}
+
+async function openSerialScannerPort(port, { onScan, onStatus, onError, baudRate = 9600, scannerId = '' } = {}) {
+  const info = typeof port.getInfo === 'function' ? (port.getInfo() || {}) : {};
+  const resolvedScannerId = String(
+    scannerId
+    || (info.usbVendorId ? `serial-${info.usbVendorId}-${info.usbProductId || 0}-${activeSerialRegistry.size + 1}` : `serial-${activeSerialRegistry.size + 1}`)
+  );
+  if (!port.readable) {
+    await port.open({ baudRate });
+  }
+  const regEntry = {
+    scannerId: resolvedScannerId,
+    port,
+    usbVendorId: info.usbVendorId ?? null,
+    usbProductId: info.usbProductId ?? null,
+    connectedAt: Date.now(),
+    lastScanAt: null,
+    scanCount: 0,
+    status: 'connected',
+  };
+  activeSerialRegistry.set(resolvedScannerId, regEntry);
   if (typeof window !== 'undefined') {
     try { window.localStorage?.setItem(DIRECT_SCANNER_PREF_KEY, 'true'); } catch { /* ignore */ }
   }
   if (typeof onStatus === 'function') onStatus('connected');
+  emitScannerHealth({ scannerId: resolvedScannerId, source: 'direct_serial', status: 'connected' });
 
+  let closed = false;
+  let reader = null;
+  let buffer = '';
   let aamvaBuffer = '';
   let aamvaTimer = null;
 
@@ -896,9 +1059,12 @@ async function openSerialScannerPort(port, { onScan, onStatus, onError, baudRate
     if (cleaned.length < DEFAULT_MIN_SCAN_LENGTH) return;
     const parsed = classifyHardwareScan(cleaned);
     if (!parsed || parsed.kind === 'unknown') return;
+    regEntry.lastScanAt = Date.now();
+    regEntry.scanCount += 1;
     const payload = {
       ...parsed,
       source: 'direct_serial',
+      scannerId: resolvedScannerId,
       stats: { charCount: cleaned.length, avgInterKeyMs: 0, durationMs: 0, endedWithEnter: true },
     };
     if (typeof onScan === 'function') {
@@ -906,6 +1072,7 @@ async function openSerialScannerPort(port, { onScan, onStatus, onError, baudRate
     } else if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(HARDWARE_SCAN_EVENT, { detail: payload, cancelable: true }));
     }
+    emitScannerHealth({ scannerId: resolvedScannerId, source: 'direct_serial', status: 'active', lastScanAt: regEntry.lastScanAt });
   };
 
   const flushAamva = () => {
@@ -948,7 +1115,9 @@ async function openSerialScannerPort(port, { onScan, onStatus, onError, baudRate
       if (!closed && typeof onError === 'function') onError(err);
     } finally {
       if (aamvaTimer) clearTimeout(aamvaTimer);
+      activeSerialRegistry.delete(resolvedScannerId);
       if (typeof onStatus === 'function') onStatus('disconnected');
+      emitScannerHealth({ scannerId: resolvedScannerId, source: 'direct_serial', status: 'disconnected' });
     }
   };
 
@@ -956,6 +1125,7 @@ async function openSerialScannerPort(port, { onScan, onStatus, onError, baudRate
 
   return async ({ rememberDisabled = false } = {}) => {
     closed = true;
+    activeSerialRegistry.delete(resolvedScannerId);
     if (rememberDisabled && typeof window !== 'undefined') {
       try { window.localStorage?.setItem(DIRECT_SCANNER_PREF_KEY, 'false'); } catch { /* ignore */ }
     }
@@ -963,6 +1133,7 @@ async function openSerialScannerPort(port, { onScan, onStatus, onError, baudRate
     try { reader?.releaseLock?.(); } catch { /* ignore */ }
     try { await port.close(); } catch { /* ignore */ }
     if (typeof onStatus === 'function') onStatus('disconnected');
+    emitScannerHealth({ scannerId: resolvedScannerId, source: 'direct_serial', status: 'disconnected' });
   };
 }
 
@@ -974,18 +1145,18 @@ async function openSerialScannerPort(port, { onScan, onStatus, onError, baudRate
  *
  * Returns an async disconnect() handle.
  */
-export async function connectDirectSerialScanner({ onScan, onStatus, onError, baudRate = 9600 } = {}) {
+export async function connectDirectSerialScanner({ onScan, onStatus, onError, baudRate = 9600, scannerId = '' } = {}) {
   if (!isDirectHardwareScannerSupported()) {
     throw new Error('Direct Serial Mode Requires Desktop Chrome, Edge, Or Commander Desktop App');
   }
   const port = await navigator.serial.requestPort();
-  return openSerialScannerPort(port, { onScan, onStatus, onError, baudRate });
+  return openSerialScannerPort(port, { onScan, onStatus, onError, baudRate, scannerId });
 }
 
 /**
- * Silently auto-reconnects a previously granted Web Serial scanner port via
- * `navigator.serial.getPorts()` on shift load without requiring a user picker prompt.
- * Returns an async disconnect() handle when a granted port is opened, or `null` otherwise.
+ * Silently auto-reconnects ALL previously granted Web Serial scanner ports
+ * (Dual-Scanner support: countertop 2D + handheld S740 simultaneously).
+ * Returns an async disconnectAll() handle if >= 1 port opened, or null otherwise.
  */
 export async function autoReconnectDirectSerialScanner({
   onScan,
@@ -993,6 +1164,7 @@ export async function autoReconnectDirectSerialScanner({
   onError,
   baudRate = 9600,
   force = false,
+  maxPorts = 2,
 } = {}) {
   if (typeof navigator === 'undefined' || !navigator.serial || typeof navigator.serial.getPorts !== 'function') {
     return null;
@@ -1006,9 +1178,27 @@ export async function autoReconnectDirectSerialScanner({
   try {
     const ports = await navigator.serial.getPorts();
     if (!Array.isArray(ports) || ports.length === 0) return null;
-    const candidate = ports.find((p) => p && !p.readable) || ports[0];
-    if (!candidate || candidate.readable) return null;
-    return await openSerialScannerPort(candidate, { onScan, onStatus, onError, baudRate });
+    const candidates = ports.filter((p) => p && !p.readable).slice(0, Math.max(1, maxPorts));
+    if (candidates.length === 0) return null;
+    const disconnects = [];
+    for (let i = 0; i < candidates.length; i += 1) {
+      try {
+        const disconnect = await openSerialScannerPort(candidates[i], {
+          onScan,
+          onStatus,
+          onError,
+          baudRate,
+          scannerId: `serial-auto-${i + 1}`,
+        });
+        disconnects.push(disconnect);
+      } catch (err) {
+        if (typeof onError === 'function') onError(err);
+      }
+    }
+    if (disconnects.length === 0) return null;
+    return async (opts = {}) => {
+      await Promise.all(disconnects.map((fn) => fn(opts).catch(() => {})));
+    };
   } catch (err) {
     if (typeof onError === 'function') onError(err);
     return null;
@@ -1017,6 +1207,7 @@ export async function autoReconnectDirectSerialScanner({
 
 export default {
   HARDWARE_SCAN_EVENT,
+  SCANNER_HEALTH_EVENT,
   DIRECT_SCANNER_PREF_KEY,
   DEFAULT_MAX_INTERKEY_MS,
   DEFAULT_MIN_SCAN_LENGTH,
@@ -1030,6 +1221,10 @@ export default {
   buildSeatTransferToken,
   parseSeatTransferToken,
   isSeatTransferScan,
+  parseSeatPlaqueScan,
+  isSeatPlaqueScan,
+  extractCustodyTicketToken,
+  isCustodyTicketScan,
   isDriverLicenseScan,
   extractReceiptVerifyToken,
   isReceiptVerifyScan,
@@ -1048,6 +1243,7 @@ export default {
   isHardwareWedgeIgnoredTarget,
   attachWindowHardwareWedge,
   isDirectHardwareScannerSupported,
+  getActiveDirectSerialScanners,
   connectDirectSerialScanner,
   autoReconnectDirectSerialScanner,
 };

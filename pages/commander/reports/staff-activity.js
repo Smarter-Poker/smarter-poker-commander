@@ -36,6 +36,10 @@ const ComplianceScanAuditFleetPanel = dynamic(
   () => import('../../../src/components/commander/settings/ComplianceScanAuditFleetPanel'),
   { ssr: false }
 );
+const SignedScanReconciliationPanel = dynamic(
+  () => import('../../../src/components/commander/reports/SignedScanReconciliationPanel'),
+  { ssr: false }
+);
 import {
   HARDWARE_SCAN_EVENT,
   isMemberCardScan,
@@ -1118,6 +1122,7 @@ export default function StaffActivity() {
               )}
             </div>
           </section>
+          <SignedScanReconciliationPanel venueId={getStaffData()?.venue_id || null} />
           <ComplianceScanAuditFleetPanel venueId={getStaffData()?.venue_id || null} />
         </div>
         {drillDown && (

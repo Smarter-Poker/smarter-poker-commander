@@ -723,6 +723,178 @@ export const CERTIFICATION_DRILLS = Object.freeze([
   }),
 ]);
 
+export const SCANNER_CERTIFICATION_DRILL = Object.freeze({
+  id: 'scanner_certification',
+  title: 'QR & Socket Mobile S740 Scanner Drill',
+  role: 'Front Desk / Cage / Floor',
+  estimatedMinutes: 3,
+  description: 'Practice Member Check-In, VIP Chime, Banned/Self-Exclusion Hard-Stop, And Seat-Plaque Scans In Zero-Risk Sandbox Mode.',
+  steps: Object.freeze([
+    Object.freeze({
+      id: 'scan_active_member',
+      label: 'Scan Active Member Card',
+      instruction: 'Scan CMD-SANDBOX-ACTIVE (Jordan Taylor) To Confirm Green Flash & Chime.',
+    }),
+    Object.freeze({
+      id: 'scan_vip_member',
+      label: 'Scan VIP Member Card',
+      instruction: 'Scan CMD-SANDBOX-VIP (Morgan Reed) To Verify VIP Arpeggio & High Comp Balance.',
+    }),
+    Object.freeze({
+      id: 'scan_blocked_exclusion',
+      label: 'Trigger Compliance Hard-Stop',
+      instruction: 'Scan CMD-SANDBOX-EXCLUDED To Confirm Non-Dismissible Red Hard-Stop Modal.',
+    }),
+    Object.freeze({
+      id: 'scan_seat_plaque',
+      label: 'Verify Seat Plaque Scan',
+      instruction: 'Scan SEAT-1-4-6 To Verify 2-Scan Table Move Recognition.',
+    }),
+  ]),
+});
+
+/**
+ * Deterministic synthetic fixtures for Staff Training / Sandbox Scan Mode.
+ * Zero live API or DB writes ever occur when `isSandboxMode()` is active.
+ */
+export const SANDBOX_SCAN_FIXTURES = Object.freeze({
+  'CMD-SANDBOX-ACTIVE': Object.freeze({
+    outcome: 'ok',
+    tone: 'success',
+    member: {
+      id: 'sb-mem-01',
+      first_name: 'Jordan',
+      last_name: 'Taylor',
+      member_number: 'TRN-1001',
+      qr_code: 'CMD-SANDBOX-ACTIVE',
+      membership_tier: 'monthly',
+      membership_status: 'active',
+      time_balance_minutes: 185,
+      comp_balance: 42.5,
+      id_expiry: '2030-06-01',
+    },
+    label: 'Sandbox Active Member',
+  }),
+  'CMD-SANDBOX-VIP': Object.freeze({
+    outcome: 'ok',
+    tone: 'vip',
+    member: {
+      id: 'sb-mem-02',
+      first_name: 'Morgan',
+      last_name: 'Reed',
+      member_number: 'TRN-1002',
+      qr_code: 'CMD-SANDBOX-VIP',
+      membership_tier: 'vip',
+      membership_status: 'active',
+      time_balance_minutes: 420,
+      comp_balance: 195.0,
+      id_expiry: '2031-01-15',
+    },
+    label: 'Sandbox VIP Member',
+  }),
+  'CMD-SANDBOX-LOWTIME': Object.freeze({
+    outcome: 'ok',
+    tone: 'alert',
+    member: {
+      id: 'sb-mem-03',
+      first_name: 'Alex',
+      last_name: 'Rivera',
+      member_number: 'TRN-1003',
+      qr_code: 'CMD-SANDBOX-LOWTIME',
+      membership_tier: 'daily',
+      membership_status: 'active',
+      time_balance_minutes: 8,
+      comp_balance: 12.0,
+      id_expiry: '2024-01-01',
+    },
+    label: 'Sandbox Low Time + Expired ID',
+  }),
+  'CMD-SANDBOX-BANNED': Object.freeze({
+    outcome: 'blocked',
+    tone: 'error',
+    blockCode: 'MEMBER_BANNED',
+    member: {
+      id: 'sb-mem-90',
+      first_name: 'Training',
+      last_name: 'Banned-Test',
+      member_number: 'TRN-9001',
+      qr_code: 'CMD-SANDBOX-BANNED',
+      membership_tier: 'daily',
+      membership_status: 'banned',
+      is_banned: true,
+    },
+    label: 'Sandbox Banned Hard-Stop',
+  }),
+  'CMD-SANDBOX-EXCLUDED': Object.freeze({
+    outcome: 'blocked',
+    tone: 'error',
+    blockCode: 'SELF_EXCLUDED',
+    member: {
+      id: 'sb-mem-91',
+      first_name: 'Training',
+      last_name: 'SelfExcluded-Test',
+      member_number: 'TRN-9002',
+      qr_code: 'CMD-SANDBOX-EXCLUDED',
+      membership_tier: 'monthly',
+      membership_status: 'active',
+      self_excluded: true,
+      is_self_excluded: true,
+    },
+    label: 'Sandbox Self-Exclusion Hard-Stop',
+  }),
+  'CMD-SANDBOX-REVOKED': Object.freeze({
+    outcome: 'blocked',
+    tone: 'error',
+    blockCode: 'CARD_REVOKED',
+    member: {
+      id: 'sb-mem-92',
+      first_name: 'Training',
+      last_name: 'LostCard-Test',
+      member_number: 'TRN-9003',
+      qr_code: 'CMD-SANDBOX-REVOKED',
+      membership_tier: 'monthly',
+      membership_status: 'active',
+    },
+    label: 'Sandbox Lost/Revoked Card',
+  }),
+  'CMD-SANDBOX-VELOCITY': Object.freeze({
+    outcome: 'blocked',
+    tone: 'error',
+    blockCode: 'CARD_VELOCITY_LOCKED',
+    member: {
+      id: 'sb-mem-93',
+      first_name: 'Training',
+      last_name: 'VelocityLock-Test',
+      member_number: 'TRN-9004',
+      qr_code: 'CMD-SANDBOX-VELOCITY',
+      membership_tier: 'monthly',
+      membership_status: 'active',
+    },
+    label: 'Sandbox Velocity Anomaly Auto-Lock',
+  }),
+});
+
+/**
+ * Resolve any scanned QR/barcode into a safe synthetic Sandbox fixture when
+ * Staff Training Sandbox Mode is enabled.
+ */
+export function resolveSandboxScanFixture(rawValue) {
+  const key = String(rawValue || '').trim().toUpperCase();
+  if (SANDBOX_SCAN_FIXTURES[key]) {
+    return { ...SANDBOX_SCAN_FIXTURES[key], isSandbox: true, raw: key };
+  }
+  if (/BANNED|86/i.test(key)) return { ...SANDBOX_SCAN_FIXTURES['CMD-SANDBOX-BANNED'], isSandbox: true, raw: key };
+  if (/EXCLUD/i.test(key)) return { ...SANDBOX_SCAN_FIXTURES['CMD-SANDBOX-EXCLUDED'], isSandbox: true, raw: key };
+  if (/REVOK/i.test(key)) return { ...SANDBOX_SCAN_FIXTURES['CMD-SANDBOX-REVOKED'], isSandbox: true, raw: key };
+  if (/VELOC/i.test(key)) return { ...SANDBOX_SCAN_FIXTURES['CMD-SANDBOX-VELOCITY'], isSandbox: true, raw: key };
+  if (/VIP/i.test(key)) return { ...SANDBOX_SCAN_FIXTURES['CMD-SANDBOX-VIP'], isSandbox: true, raw: key };
+  return {
+    ...SANDBOX_SCAN_FIXTURES['CMD-SANDBOX-ACTIVE'],
+    isSandbox: true,
+    raw: key || 'CMD-SANDBOX-ACTIVE',
+  };
+}
+
 /**
  * Pure deterministic evaluator for Guided Sandbox Staff Certification Drills.
  *
@@ -739,7 +911,8 @@ export const CERTIFICATION_DRILLS = Object.freeze([
  * }}
  */
 export function evaluateCertificationDrill(drillId, completedStepIds = []) {
-  const drill = CERTIFICATION_DRILLS.find((d) => d.id === drillId) || null;
+  const allDrills = [...CERTIFICATION_DRILLS, SCANNER_CERTIFICATION_DRILL];
+  const drill = allDrills.find((d) => d.id === drillId) || null;
   if (!drill) {
     return {
       drillId: String(drillId || ''),
@@ -795,5 +968,8 @@ export default {
   applyVendorPresetMapping,
   ROOM_STARTER_BLUEPRINTS,
   CERTIFICATION_DRILLS,
+  SCANNER_CERTIFICATION_DRILL,
+  SANDBOX_SCAN_FIXTURES,
+  resolveSandboxScanFixture,
   evaluateCertificationDrill,
 };

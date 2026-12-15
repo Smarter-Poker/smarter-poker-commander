@@ -52,6 +52,10 @@ const FloorQrSpotlightBar = dynamic(
   () => import('../../src/components/commander/tables/FloorQrSpotlightBar'),
   { ssr: false }
 );
+const TableConciergeQueuePanel = dynamic(
+  () => import('../../src/components/commander/floor/TableConciergeQueuePanel'),
+  { ssr: false }
+);
 
 const STATUS_CONFIG = {
   in_use: { color: '#F2F7FF', glow: '0 0 12px rgba(16, 84, 174,0.45)', label: 'Active' },
@@ -178,6 +182,7 @@ export default function FloorMap() {
   const [waitlistBridge, setWaitlistBridge] = useState(null); // { table, seatNumber, openSeatNumbers }
   const [floorQrArmed, setFloorQrArmed] = useState(false);
   const [pendingFloorScan, setPendingFloorScan] = useState(null);
+  const [conciergeOpen, setConciergeOpen] = useState(false);
 
   // Lazy-arm FloorQrSpotlightBar only on the first hardware scan so /commander/floor pays 0 chunk overhead on idle load
   useEffect(() => {
@@ -1411,6 +1416,26 @@ export default function FloorMap() {
             }}
             onError={(msg) => setToast({ type: 'error', text: msg })}
           />
+        )}
+
+        {/* Lazy-Loaded Live Seat-Plaque Concierge Queue (mounted on demand to preserve 4x-CPU tablet latency) */}
+        {venueId && !editMode && (
+          <div style={{ maxWidth: 1200, margin: '8px auto 0', padding: '0 16px' }}>
+            <SatinButton
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setConciergeOpen((prev) => !prev)}
+              data-testid="floor-toggle-concierge-queue"
+            >
+              {conciergeOpen ? 'Hide Seat-Plaque Requests' : 'Seat-Plaque Requests'}
+            </SatinButton>
+            {conciergeOpen && (
+              <div className="mt-2">
+                <TableConciergeQueuePanel venueId={venueId} />
+              </div>
+            )}
+          </div>
         )}
 
         {/* Lazy-Loaded Floor QR & Dealer Badge Spotlight (mounted only after first hardware scan) */}

@@ -18,6 +18,8 @@ import { hasRole, PRINT_QUEUE_ROLES, MANAGER_ROLES } from '../../../lib/commande
 import { apiData, apiError, asArray, readJson } from '../../../lib/commander/apiShape';
 import { qrImageUrl } from '../../../lib/commander/qrSymbol';
 import { resolveEffectiveCardTheme, hydrateMemberCardPrefsFromSettings } from '../../../lib/commander/memberCardPrint';
+import { invalidateMemberScanCache } from '../../../lib/commander/scanCache';
+import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import {
   getMemberCardQrPayload,
   autoPrintMemberCard,
@@ -58,6 +60,36 @@ export default function PrintMemberCardModal({
   const [verifyScanInput, setVerifyScanInput] = useState('');
   const [verifyScanStatus, setVerifyScanStatus] = useState(null); // null | 'ok' | 'mismatch'
   const [copyingPass, setCopyingPass] = useState(false);
+  const [reissuingCard, setReissuingCard] = useState(false);
+
+  const handleRevokeAndReissueCard = async () => {
+    if (!selectedMember?.id || String(selectedMember.id).startsWith('wl-') || reissuingCard) return;
+    setReissuingCard(true);
+    try {
+      const oldQr = selectedMember.qr_code || '';
+      const res = await commanderFetch(`/api/commander/members/${encodeURIComponent(selectedMember.id)}/rotate-qr`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: 'lost_card_reissue' }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        onNotify?.({ type: 'error', text: apiError(json, 'Could Not Revoke And Reissue Card') });
+        return;
+      }
+      const d = apiData(json);
+      const updatedMember = d.member || { ...selectedMember, qr_code: d.qr_code || selectedMember.qr_code, card_version: d.card_version ?? ((selectedMember.card_version || 1) + 1) };
+      if (oldQr) invalidateMemberScanCache(venueId, oldQr);
+      invalidateMemberScanCache(venueId, updatedMember.qr_code);
+      setSelectedMember(updatedMember);
+      broadcastChange('members');
+      onNotify?.({ type: 'success', text: 'Old Card Revoked Instantly - Ready To Print New Card' });
+    } catch {
+      onNotify?.({ type: 'error', text: 'Network Error Revoking Card' });
+    } finally {
+      setReissuingCard(false);
+    }
+  };
   const hydratedMembersRef = useRef(new Map());
   const debouncedQuery = useDebounce(searchQuery, 300);
 
@@ -697,15 +729,26 @@ export default function PrintMemberCardModal({
                   Change Player
                 </button>
                 {selectedMember?.id && !String(selectedMember.id).startsWith('wl-') && (
-                  <button
-                    type="button"
-                    onClick={handleCopyDigitalPass}
-                    disabled={copyingPass}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#F2F7FF] bg-[#132A42] border border-[#445E77] px-3 py-1 rounded-lg"
-                  >
-                    <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
-                    {copyingPass ? 'Copying...' : 'Copy Digital Pass'}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleCopyDigitalPass}
+                      disabled={copyingPass}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#F2F7FF] bg-[#132A42] border border-[#445E77] px-3 py-1 rounded-lg"
+                    >
+                      <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
+                      {copyingPass ? 'Copying...' : 'Copy Digital Pass'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRevokeAndReissueCard}
+                      disabled={reissuingCard}
+                      data-testid="revoke-reissue-lost-card-btn"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#F2F7FF] bg-[#EF4444]/15 border border-[#EF4444]/40 px-3 py-1 rounded-lg"
+                    >
+                      {reissuingCard ? 'Revoking...' : 'Revoke Lost & Reissue'}
+                    </button>
+                  </>
                 )}
               </div>
             </div>

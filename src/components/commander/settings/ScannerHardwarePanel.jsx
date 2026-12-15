@@ -49,6 +49,7 @@ import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 // Desk Stations (per-computer hardware profiles + scanner health), loaded on demand.
 const DeskStationsPanel = dynamic(() => import('./DeskStationsPanel'), { ssr: false });
 const ComplianceScanAuditFleetPanel = dynamic(() => import('./ComplianceScanAuditFleetPanel'), { ssr: false });
+const VenueScannerHealthDashboard = dynamic(() => import('./VenueScannerHealthDashboard'), { ssr: false });
 
 const DIAGNOSTIC_TEST_QR = 'CMD-DIAG-TEST-0001';
 const SCAN_TELEMETRY_EVENT_SET = new Set(SCAN_TELEMETRY_EVENT_TYPES);
@@ -743,6 +744,7 @@ export default function ScannerHardwarePanel() {
       </div>
 
       {/* Unified Compliance Scan Audit Export & Multi-Station Hardware Fleet Board */}
+      <VenueScannerHealthDashboard venueId={getVenueId()} />
       <ComplianceScanAuditFleetPanel venueId={getVenueId()} />
     </section>
   );

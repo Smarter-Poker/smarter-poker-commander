@@ -7,15 +7,13 @@
  */
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
-  Bell,
   Camera,
-  CheckCircle,
-  Coins,
   RefreshCw,
   Sparkles,
   Users,
   X,
 } from 'lucide-react';
+import { TabletActionIcon } from './TabletActionIcon';
 import { SatinButton, SatinDialog } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, apiError } from '../../../lib/commander/apiShape';
@@ -928,20 +926,22 @@ export default function TabletWave5Drawer({
             size="sm"
             disabled={Boolean(wave5Busy)}
             data-testid="fullscreen-w5-call-floor"
+            data-tablet-action="floor"
             onClick={() => handleWave5FloorDispatch('floor_call', 'Floor Call')}
             style={{ minHeight: 34, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
           >
-            <Bell size={13} aria-hidden="true" /> Call Floor
+            <TabletActionIcon action="floor" state={wave5Busy === 'floor_call' ? 'busy' : 'idle'} /> Call Floor
           </SatinButton>
           <SatinButton
             variant="secondary"
             size="sm"
             disabled={Boolean(wave5Busy)}
             data-testid="fullscreen-w5-chip-fill"
+            data-tablet-action="chips"
             onClick={() => handleWave5FloorDispatch('chip_fill', 'Chip Fill')}
             style={{ minHeight: 34, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
           >
-            <Coins size={13} aria-hidden="true" /> Chip Fill
+            <TabletActionIcon action="chips" state={wave5Busy === 'chip_fill' ? 'busy' : 'idle'} /> Chip Fill
           </SatinButton>
           <SatinButton
             variant="secondary"
@@ -999,10 +999,11 @@ export default function TabletWave5Drawer({
             size="sm"
             disabled={Boolean(wave5Busy)}
             data-testid="fullscreen-w5-break-chips"
+            data-tablet-action="update-stacks"
             onClick={handleWave5SubmitBreakChips}
             style={{ minHeight: 34, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
           >
-            <CheckCircle size={13} aria-hidden="true" /> Break Chip Count
+            <TabletActionIcon action="update-stacks" state={wave5Busy === 'submit_break_chips' ? 'busy' : 'idle'} /> Break Chip Count
           </SatinButton>
           <SatinButton
             variant="secondary"

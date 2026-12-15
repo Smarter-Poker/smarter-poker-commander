@@ -420,6 +420,7 @@ export default function MembershipKiosk() {
 
   useWakeLock();
   const [kioskLocked, setKioskLocked] = useState(false);
+  const [lobbyCheckInMode, setLobbyCheckInMode] = useState(false);
   // ?lock=0 on a locked kiosk asks for the Kiosk Exit PIN (Settings) before it
   // unlocks; it used to unlock for anyone who edited the address (D-8).
   const [unlockPrompt, setUnlockPrompt] = useState(false);
@@ -457,6 +458,10 @@ export default function MembershipKiosk() {
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.get('lock') === '1') window.localStorage.setItem('commander_kiosk_locked', '1');
+      if (params.get('mode') === 'lobby_checkin') {
+        setLobbyCheckInMode(true);
+        setMode('checkin_scan');
+      }
       const locked = window.localStorage.getItem('commander_kiosk_locked') === '1';
       setKioskLocked(locked);
       if (params.get('lock') === '0' && locked) tryUnlock('');
@@ -1773,6 +1778,29 @@ export default function MembershipKiosk() {
                         </p>
                       ))}
                     </div>
+                  )}
+                  {successMeta?.activeTable == null && (
+                    <div className="my-3 flex justify-center">
+                      <SatinButton
+                        type="button"
+                        variant="primary"
+                        size="md"
+                        data-testid="kiosk-checkin-join-game-cta"
+                        onClick={() => {
+                          if (successMeta?.fullName || successMeta?.playerName) {
+                            setJoinName(successMeta.fullName || successMeta.playerName);
+                          }
+                          setMode('join_game');
+                        }}
+                      >
+                        Join A Cash Game Waitlist
+                      </SatinButton>
+                    </div>
+                  )}
+                  {lobbyCheckInMode && (
+                    <p className="text-xs text-[#9FB3C8] mt-1">
+                      Unattended Lobby Check-In Mode Active - Ready For Next Player Scan
+                    </p>
                   )}
                   {successMeta?.activeTable != null && (
                     <div

@@ -18,7 +18,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
-import { Lock, Trophy, Users, UtensilsCrossed, Printer, Bell, QrCode, Wifi, WifiOff, Maximize2 } from 'lucide-react';
+import { Lock, Trophy, Users, Printer, Bell, QrCode, Wifi, WifiOff, Maximize2 } from 'lucide-react';
 import { getVenueId, getStaffSession, getToken } from '../../../src/lib/commander/clientAuth';
 const EarnedTierBadge = dynamic(
     () => import('../../../src/components/commander/shared/EarnedTierBadge'),
@@ -84,6 +84,11 @@ const TabletFeedbackControls = dynamic(
 );
 const TabletTournamentPanels = dynamic(
     () => import('../../../src/components/commander/tablets/TabletTournamentPanels'),
+    { ssr: false }
+);
+
+const TabletActionIcon = dynamic(
+    () => import('../../../src/components/commander/tablets/TabletActionIcon').then(m => m.TabletActionIcon),
     { ssr: false }
 );
 
@@ -2173,6 +2178,7 @@ export default function TabletDisplay() {
                     {canUseDealerTools && (
                         <TabletDealerActions key={toolScope} players={players} tableNumber={tableNumber}
                             tournamentId={isTournamentTable ? tournamentId : null}
+                            clock={clockData?.clock} levelRemaining={levelRemaining}
                             fetchFn={buildGuardedFetch()} stats={clockData?.stats}
                             onSaved={() => { broadcastChange('tournaments'); broadcastChange('tables'); fetchData(); }} />
                     )}
@@ -2205,10 +2211,11 @@ export default function TabletDisplay() {
                     </SatinButton>
                     <SatinButton variant="secondary"
                         type="button"
+                        data-tablet-action="service"
                         onClick={() => { setServiceType('food'); setServiceSeat(''); setServiceOpen(true); }}
                         style={{ padding: '8px 14px', borderRadius: 10, border: '1px solid #445E77', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
                     >
-                        <UtensilsCrossed size={14} color="#1054AE" /> {copy.service}
+                        <TabletActionIcon action="service" state={serviceBusy ? 'busy' : serviceOpen ? 'active' : 'idle'} /> {copy.service}
                     </SatinButton>
                     <SatinButton variant="secondary"
                         type="button"
@@ -2391,9 +2398,12 @@ export default function TabletDisplay() {
                                     <div className="ca-seat__avatar" style={clubArenaDealerPuckStyle(sp(64, 22))}>
                                         <SeatPortrait player={{ avatar_url: dealer?.photo_url }} />
                                     </div>
-                                    <div className="ca-seat__name" style={{ fontSize: sp(13, 8), fontWeight: 700, color: dealer ? '#F2F7FF' : '#9FB3C8', maxWidth: sp(110, 40), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    <div className="ca-seat__text" style={{ overflow: 'hidden' }}>
                                         <span className="tt-dealer-label">Dealer</span>
-                                        {dealer?.name || 'No Dealer'}
+                                        <div className="ca-seat__name" style={{ fontSize: sp(13, 8), fontWeight: 700, color: dealer ? '#F2F7FF' : '#9FB3C8', maxWidth: sp(110, 40), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                            {dealer?.name || 'No Dealer'}
+                                        </div>
+                                        {!preview && <div className="ca-seat__meta">Tap To Scan</div>}
                                     </div>
                                     {dealer?.started_at && (() => {
                                         const startMs = Date.parse(dealer.started_at);

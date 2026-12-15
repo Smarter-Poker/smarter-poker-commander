@@ -23,6 +23,7 @@ import TabletFeltIdentity from '../../../src/components/commander/tablets/Tablet
 import CashChipCountEditor from '../../../src/components/commander/tablets/CashChipCountEditor';
 import TabletClockDial, { useTabletClockFeedback } from '../../../src/components/commander/tablets/TabletClockDial';
 import TabletFeedbackControls from '../../../src/components/commander/tablets/TabletFeedbackControls';
+import { TabletActionIcon } from '../../../src/components/commander/tablets/TabletActionIcon';
 import { tabletControlFeedback, tabletFeedback } from '../../../src/lib/commander/tabletFeedback';
 import useTabletPlayerPress from '../../../src/hooks/useTabletPlayerPress';
 import useTabletCountdown from '../../../src/hooks/useTabletCountdown';
@@ -388,6 +389,12 @@ export default function DealerTablet() {
   const requestLocks = useRef(new Set());
   const syncSequence = useRef(0);
   const [quickCallBusy, setQuickCallBusy] = useState('');
+  const [sendingFloorScope, setSendingFloorScope] = useState(null);
+  const requestIconState = (reason) => {
+    if (reason === 'floor_assistance' ? sendingFloorScope === requestScope : quickCallBusy === reason) return 'busy';
+    const status = dealerRequests.find(call => call.reason === reason)?.status;
+    return OPEN_REQUESTS[status] ? status : 'idle';
+  };
   const [highHandModal, setHighHandModal] = useState(false);
   const [hhPlayerName, setHhPlayerName] = useState('');
   const [hhDescription, setHhDescription] = useState('');
@@ -2031,21 +2038,52 @@ export default function DealerTablet() {
 
   useEffect(() => {
     if (isPreview || typeof window === 'undefined' || !router.isReady || !tableNumber) return undefined;
-    const handleBadgeScan = (parsed) => {
+    const handleBackgroundScan = (parsed) => {
       if (anyDealerModalOpenRef.current) return false;
-      if (!isStaffBadgeScan(parsed)) return false;
-      const code = parsed.code || parsed.raw;
-      if (!code) return false;
-      handleBackgroundDealerBadge(code);
-      return true;
+      if (isStaffBadgeScan(parsed)) {
+        const code = parsed.code || parsed.raw;
+        if (!code) return false;
+        handleBackgroundDealerBadge(code);
+        return true;
+      }
+      // Hands-Free Always-Armed Player QR Seat-In (no modal tap required)
+      if (isMemberCardScan(parsed)) {
+        const code = parsed.code || parsed.raw;
+        if (!code) return false;
+        const vid = resolveVenueId();
+        createDealerFetch(vid)('/api/commander/dealer/player-scan-in', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            qr_code: code,
+            table_number: parseInt(tableNumber, 10),
+            venue_id: vid || undefined,
+          }),
+        })
+          .then((r) => r.json().catch(() => null))
+          .then((json) => {
+            if (json?.success) {
+              const pName = json?.data?.player_name || json?.data?.member_name || 'Player';
+              const sNum = json?.data?.seat_number;
+              setDealerHandoffBanner({
+                dealerName: sNum ? `${pName} Seated (Seat ${sNum})` : `${pName} Checked In`,
+                downNumber: null,
+              });
+              broadcastChange('tables');
+            }
+          })
+          .catch(() => {});
+        return true;
+      }
+      return false;
     };
     const onHardwareEvent = (event) => {
-      if (handleBadgeScan(event?.detail)) event.preventDefault();
+      if (handleBackgroundScan(event?.detail)) event.preventDefault();
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareEvent);
     let detachWedge = null;
     if (!window.__commanderPowerHostActive && !scannerOpen) {
-      detachWedge = attachWindowHardwareWedge({ onScan: handleBadgeScan });
+      detachWedge = attachWindowHardwareWedge({ onScan: handleBackgroundScan });
     }
     const onPowerHostReady = () => {
       if (detachWedge) {
@@ -3146,6 +3184,7 @@ export default function DealerTablet() {
     requestLocks.current.add(reason);
     const label = DEALER_REQUESTS[reason];
     if (reason !== 'floor_assistance') setQuickCallBusy(reason);
+    else setSendingFloorScope(requestScope);
     try {
       const vid = resolveVenueId();
       const operation = `dealer-request-${tableNumber}-${reason}`;
@@ -3180,6 +3219,7 @@ export default function DealerTablet() {
     } finally {
       requestLocks.current.delete(reason);
       if (reason !== 'floor_assistance') setQuickCallBusy('');
+      else setSendingFloorScope(null);
     }
   };
 
@@ -4423,12 +4463,15 @@ export default function DealerTablet() {
                   disabled={isPreview || displayPlayers.length === 0}
                   onClick={() => setChipCountModalOpen(true)}
                   data-testid="dealer-break-chip-count-btn"
+                  data-tablet-action="update-stacks"
                   style={{ minHeight: 44 }}
                   className="px-3 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
                 >
-                  <Coins className="w-3.5 h-3.5" aria-hidden="true" /> {copy.breakChipCount}
+                  <TabletActionIcon action="update-stacks" state={chipCountModalOpen ? 'active' : 'idle'} /> {copy.breakChipCount}
                 </SatinButton>
-                <TournamentClockButton key={requestScope + activeTournamentId} tournamentId={activeTournamentId} />
+                <TournamentClockButton key={requestScope + activeTournamentId} tournamentId={activeTournamentId}
+                  paused={tournamentMode.clock?.clock_state?.status === 'paused' || tournamentMode.status === 'paused'}
+                  running={tournamentMode.clock?.clock_state?.status === 'running'} seconds={levelRemaining} />
                 {isToolOn(tabletToolSwitches, 'color_up_raceoff') && (
                 <SatinButton
                   variant="secondary"
@@ -4483,10 +4526,12 @@ export default function DealerTablet() {
                       }
                     }}
                     data-testid="dealer-shot-clock-btn"
+                    data-tablet-action="shot-clock"
                     style={{ minHeight: 44 }}
                     className="px-3 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
                   >
-                    <Timer className="w-3.5 h-3.5" aria-hidden="true" />
+                    <TabletActionIcon action="shot-clock" state={dealerClock.phase} seconds={dealerShotClockSec}
+                      duration={dealerClock.totalSeconds || dealerShotClockCfg.seconds} />
                     {dealerShotClockSec !== null
                       ? `Shot Clock: ${dealerShotClockSec}s`
                       : `Shot Clock (${dealerShotClockCfg.seconds}s)`}
@@ -4675,22 +4720,24 @@ export default function DealerTablet() {
                     size="sm"
                     disabled={isPreview || Boolean(wave5ActionBusy)}
                     data-testid="dealer-w5-call-floor-btn"
+                    data-tablet-action="floor"
                     onClick={() => handleDealerWave5FloorDispatch('floor_call', 'Floor Call')}
                     style={{ minHeight: 36 }}
                     className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
                   >
-                    <Bell className="w-3.5 h-3.5" aria-hidden="true" /> Call Floor
+                    <TabletActionIcon action="floor" state={wave5ActionBusy === 'floor_call' ? 'busy' : 'idle'} /> Call Floor
                   </SatinButton>
                   <SatinButton
                     variant="secondary"
                     size="sm"
                     disabled={isPreview || Boolean(wave5ActionBusy)}
                     data-testid="dealer-w5-chip-fill-btn"
+                    data-tablet-action="chips"
                     onClick={() => handleDealerWave5FloorDispatch('chip_fill', 'Chip Fill')}
                     style={{ minHeight: 36 }}
                     className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
                   >
-                    <Coins className="w-3.5 h-3.5" aria-hidden="true" /> Chip Fill
+                    <TabletActionIcon action="chips" state={wave5ActionBusy === 'chip_fill' ? 'busy' : 'idle'} /> Chip Fill
                   </SatinButton>
                   <SatinButton
                     variant="secondary"
@@ -4738,11 +4785,12 @@ export default function DealerTablet() {
                     size="sm"
                     disabled={isPreview || Boolean(wave5ActionBusy)}
                     data-testid="dealer-w5-break-chips-btn"
+                    data-tablet-action="update-stacks"
                     onClick={handleDealerWave5SubmitBreakChips}
                     style={{ minHeight: 36 }}
                     className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
                   >
-                    <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" /> Break Chip Count
+                    <TabletActionIcon action="update-stacks" state={wave5ActionBusy === 'submit_break_chips' ? 'busy' : 'idle'} /> Break Chip Count
                   </SatinButton>
                   <SatinButton
                     variant="secondary"
@@ -5348,9 +5396,9 @@ export default function DealerTablet() {
                 setToast({ type: 'error', text: 'Action Failed: Hand Count. Please Try Again.' });
               }
             }} className="py-4 rounded-xl text-white text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8]"><Hash className="w-5 h-5" /> Hand +1</SatinButton>
-            <button onClick={requestFloor} disabled={isPreview || floorRequested}
+            <button data-tablet-action="floor" onClick={requestFloor} disabled={isPreview || floorRequested}
               data-tone={floorRequested ? 'primary' : 'danger'} className={`cmd-device-key py-4 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 ${floorRequested ? 'animate-pulse' : ''}`}>
-              <Bell className="w-5 h-5" /> {floorRequested ? 'Called' : 'Floor!'}
+              <TabletActionIcon action="floor" state={requestIconState('floor_assistance')} /> {floorRequested ? 'Called' : 'Floor!'}
             </button>
           </div>
 
@@ -5358,15 +5406,15 @@ export default function DealerTablet() {
           <div className="grid grid-cols-3 gap-2">
             <SatinButton data-tablet-action="chips" variant="secondary" onClick={() => sendQuickFloorCall('chip_fill')} disabled={quickCallBusy !== ''}
               className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
-              <Coins className="w-4 h-4 text-[#F2F7FF]" /> Chip Runner
+              <TabletActionIcon action="chips" state={requestIconState('chip_fill')} /> Chip Runner
             </SatinButton>
             <SatinButton data-tablet-action="food" variant="secondary" onClick={sendFoodDrinkRequest} disabled={quickCallBusy !== ''}
               className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
-              <UtensilsCrossed className="w-4 h-4 text-[#F2F7FF]" /> Food / Drink
+              <TabletActionIcon action="food" state={quickCallBusy === 'food' ? 'busy' : 'idle'} /> Food / Drink
             </SatinButton>
             <SatinButton data-tablet-action="high-hand" variant="primary" onClick={() => { setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}
               className="py-3 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753]">
-              <Sparkles className="w-4 h-4" /> High Hand
+              <TabletActionIcon action="high-hand" state={hhSubmitting ? 'busy' : highHandModal ? 'active' : 'idle'} /> High Hand
             </SatinButton>
           </div>
 
@@ -5452,8 +5500,10 @@ export default function DealerTablet() {
               } catch (err) { console.warn('Hand reset error:', err); setToast({ type: 'error', text: 'Action Failed: Hand Reset. Please Try Again.' }); }
             }} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-xs font-medium flex items-center justify-center gap-1 active:bg-[#1B3753]"><RotateCcw className="w-3.5 h-3.5" /> Reset</SatinButton>
             {!tournamentMode && displayPlayers.some((player) => player.has_time_clock === true) && (
-            <SatinButton variant="secondary" onClick={() => sendQuickFloorCall('time_collection')} disabled={quickCallBusy !== ''}
-              className="flex-1 py-2.5 rounded-lg text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#1B3753] disabled:opacity-50"><Clock className="w-3.5 h-3.5" /> Time Collect</SatinButton>
+            <SatinButton data-tablet-action="time-collect" variant="secondary" onClick={() => sendQuickFloorCall('time_collection')} disabled={quickCallBusy !== ''}
+              className="flex-1 py-2.5 rounded-lg text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#1B3753] disabled:opacity-50">
+              <TabletActionIcon action="time-collect" state={requestIconState('time_collection')} /> Time Collect
+            </SatinButton>
             )}
             <SatinButton variant="secondary" onClick={handleExitDealer} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-xs font-medium active:bg-[#1B3753]">Exit</SatinButton>
           </div>

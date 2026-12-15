@@ -68,6 +68,7 @@ const HighHandsPayoutModal = dynamic(() => import('../../src/components/commande
 const JackpotPoolLedgerPanel = dynamic(() => import('../../src/components/commander/promotions/JackpotPoolLedgerPanel'), { ssr: false });
 const PromoDualCustodyModal = dynamic(() => import('../../src/components/commander/promotions/PromoDualCustodyModal'), { ssr: false });
 const FeltPhotoLightboxModal = dynamic(() => import('../../src/components/commander/promotions/FeltPhotoLightboxModal'), { ssr: false });
+const SignedPromoPassModal = dynamic(() => import('../../src/components/commander/promotions/SignedPromoPassModal'), { ssr: false });
 const PendingSyncBanner = dynamic(() => import('../../src/components/commander/shared/PendingSyncBanner'), { ssr: false });
 const AutomationPauseBanner = dynamic(() => import('../../src/components/commander/shared/AutomationPauseBanner'), { ssr: false });
 
@@ -114,6 +115,7 @@ export default function HighHands() {
   const [staffRole, setStaffRole] = useState('');
   const [message, setMessage] = useState(null);
   const [showLedger, setShowLedger] = useState(false);
+  const [promoPassHand, setPromoPassHand] = useState(null);
   const [lightboxPhoto, setLightboxPhoto] = useState(null);
   const [dualCustodyChallenge, setDualCustodyChallenge] = useState(null);
   const [dualCustodyError, setDualCustodyError] = useState('');
@@ -712,6 +714,7 @@ export default function HighHands() {
             <CobaltMetrics items={[{ label: 'Hands Today', value: loadError ? 'Unavailable' : todayHands.length, icon: Trophy },
               { label: 'Current Period Prize', value: loadError ? 'Unavailable' : `$${activePrizePool.toLocaleString('en-US')}`, icon: Coins },
               { label: 'Current Rollover', value: loadError ? 'Unavailable' : `$${currentRollover.toLocaleString('en-US')}`, icon: RotateCw }]} />
+            {currentHigh && <div className="flex justify-end"><SatinButton type="button" variant="secondary" size="sm" data-testid="open-high-hand-signed-pass-btn" onClick={() => setPromoPassHand(currentHigh)}>Open Signed Verification Pass QR</SatinButton></div>}
             <HighHandsLiveBoard ctx={panelCtx} />
             <HighHandsHistoryPanel ctx={panelCtx} />
 
@@ -741,17 +744,9 @@ export default function HighHands() {
         {showForm && <HighHandsPayoutModal ctx={panelCtx} />}
       </CobaltWorkspace>
 
-      {dualCustodyChallenge && (
-        <PromoDualCustodyModal
-          open={Boolean(dualCustodyChallenge)} title={dualCustodyChallenge.title} detail={dualCustodyChallenge.detail}
-          amount={dualCustodyChallenge.amount} threshold={dualCustodyChallenge.threshold} busy={dualCustodyBusy} error={dualCustodyError}
-          onSubmitPin={(pin) => dualCustodyChallenge.onApprove?.(pin)}
-          onCancel={() => { setDualCustodyChallenge(null); setDualCustodyError(''); }}
-        />
-      )}
-      {lightboxPhoto && (
-        <FeltPhotoLightboxModal open={Boolean(lightboxPhoto)} photoUrl={lightboxPhoto.url} title={lightboxPhoto.title} subtitle={lightboxPhoto.subtitle} onClose={() => setLightboxPhoto(null)} />
-      )}
+      {dualCustodyChallenge && <PromoDualCustodyModal open={Boolean(dualCustodyChallenge)} title={dualCustodyChallenge.title} detail={dualCustodyChallenge.detail} amount={dualCustodyChallenge.amount} threshold={dualCustodyChallenge.threshold} busy={dualCustodyBusy} error={dualCustodyError} onSubmitPin={(pin) => dualCustodyChallenge.onApprove?.(pin)} onCancel={() => { setDualCustodyChallenge(null); setDualCustodyError(''); }} />}
+      {lightboxPhoto && <FeltPhotoLightboxModal open={Boolean(lightboxPhoto)} photoUrl={lightboxPhoto.url} title={lightboxPhoto.title} subtitle={lightboxPhoto.subtitle} onClose={() => setLightboxPhoto(null)} />}
+      {promoPassHand && <SignedPromoPassModal open={Boolean(promoPassHand)} onClose={() => setPromoPassHand(null)} title="Signed High-Hand Verification Pass" playerName={promoPassHand.player_name} handLabel={promoPassHand.hand_description || promoPassHand.hand_rank || ''} tableNumber={promoPassHand.table_number} seatNumber={promoPassHand.seat_number} prizeAmount={promoPassHand.prize_amount || activePrizePool} supervisorBadge={promoPassHand.verified_by_name || promoPassHand.verified_by || ''} verifyUrl={promoPassHand.receipt_verification?.url || promoPassHand.verify_url || ''} verifyQrDataUrl={promoPassHand.receipt_verification?.verification_qr_data_url || ''} recordId={promoPassHand.id} />}
       <ConfirmDialog />
     </CommanderLayout>
   );
