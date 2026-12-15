@@ -603,6 +603,8 @@ export default function DealersPage() {
   const [rotatingDealer, setRotatingDealer] = useState(null);
   const [activeTab, setActiveTab] = useState('dealers');
   const [busyDealerId, setBusyDealerId] = useState(null);
+  const [missingStaffDealers, setMissingStaffDealers] = useState([]);
+  const [syncingRoster, setSyncingRoster] = useState(false);
   const [now, setNow] = useClientNow({ asNumber: true });
   const [toast, setToast] = useState(null);
 
@@ -732,6 +734,15 @@ export default function DealersPage() {
         const rList = asArray(rPayload.rotations).length > 0 ? asArray(rPayload.rotations) : asArray(rotationsJson?.data);
         setRotations(rList);
       }
+
+      // Check for active dealer/dualrate staff missing from commander_dealers
+      try {
+        const syncResp = await commanderFetch(`/api/commander/dealers/sync-from-staff?venue_id=${venueId}`, sigOpt);
+        const syncJson = await readJson(syncResp);
+        if (syncResp.ok && syncJson?.success) {
+          setMissingStaffDealers(asArray(apiData(syncJson).missing_staff));
+        }
+      } catch { /* non-fatal */ }
       // The push schedule panel reloads with the roster, so a deleted or
       // archived dealer leaves the Active Rotation String at once (D-11).
       setRosterVersion((v) => v + 1);
@@ -1098,6 +1109,48 @@ export default function DealersPage() {
         </div>
 
         <main className="max-w-4xl mx-auto px-4 py-6 space-y-6">
+          {missingStaffDealers.length > 0 && (
+            <div className="cmd-panel p-4 border-[#1054AE] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-bold text-[#F2F7FF]">
+                  {missingStaffDealers.length} Staff Dealer{missingStaffDealers.length === 1 ? '' : 's'} Missing From Active Dealer Roster
+                </p>
+                <p className="text-xs text-[#BDD0E2]">
+                  Sync Now So Their Badges Work Immediately On Table Tablets.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={syncingRoster}
+                onClick={async () => {
+                  setSyncingRoster(true);
+                  try {
+                    const res = await commanderFetch('/api/commander/dealers/sync-from-staff', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ venue_id: venueId }),
+                    });
+                    const json = await readJson(res);
+                    if (res.ok && json?.success) {
+                      const cnt = apiData(json).synced_count || 0;
+                      setMissingStaffDealers([]);
+                      setToast({ type: 'success', text: `Synced ${cnt} Dealer${cnt === 1 ? '' : 's'} To Active Roster` });
+                      fetchAll();
+                    } else {
+                      setToast({ type: 'error', text: apiError(res, json, 'Failed To Sync Dealer Roster') });
+                    }
+                  } catch {
+                    setToast({ type: 'error', text: 'Failed To Sync Dealer Roster' });
+                  } finally {
+                    setSyncingRoster(false);
+                  }
+                }}
+                className="px-4 py-2 min-h-[44px] cmd-btn cmd-btn-primary text-xs font-bold whitespace-nowrap"
+              >
+                {syncingRoster ? 'Syncing...' : 'Sync To Dealer Roster'}
+              </button>
+            </div>
+          )}
           {showFairnessOptimizer && venueId && (
             <DealerFairnessOptimizerPanel
               venueId={venueId}

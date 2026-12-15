@@ -12,6 +12,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { validateNewStaffPin } from '../../../src/lib/commander/staffPinRules';
 import { permissionChangeRefusal } from '../../../src/lib/commander/staffPermissionRules';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { ensureStaffDealerRosterEntry } from '../../../src/lib/commander/dealerRosterSync';
 
 let _supabase = null;
 function getSupabase() {
@@ -383,6 +384,10 @@ async function handlePost(req, res) {
         error: { code: 'DATABASE_ERROR', message: 'Failed To Add Staff Member' }
       });
     }
+
+    // Automatically sync new dealer / dualrate staff into commander_dealers so
+    // they can scan in on table tablets on their very first down.
+    await ensureStaffDealerRosterEntry(getSupabase(), staff);
 
     if (authResult.staff) {
       await logAction(AuditActions.STAFF_ADD, {

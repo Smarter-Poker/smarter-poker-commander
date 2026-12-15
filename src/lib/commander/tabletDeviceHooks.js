@@ -15,6 +15,7 @@ import {
   getDeviceCredential,
   clearDeviceCredential,
 } from './deviceCredentialClient';
+import { probeCameraPermissionState } from './cameraErrors';
 
 export const PING_FRESH_WINDOW_MS = 90 * 1000;
 export const PING_AUTO_CLEAR_MS = 20 * 1000;
@@ -46,7 +47,7 @@ export function normalizeBatteryReading(battery) {
  * Pure helper: append battery telemetry query params to a tablet-data URL
  * when valid telemetry values are available.
  */
-export function appendBatteryQueryParams(url, { batteryPct, isCharging } = {}) {
+export function appendBatteryQueryParams(url, { batteryPct, isCharging, cameraPermission } = {}) {
   if (!url || typeof url !== 'string') return url;
   const params = [];
   if (typeof batteryPct === 'number' && Number.isFinite(batteryPct)) {
@@ -56,15 +57,18 @@ export function appendBatteryQueryParams(url, { batteryPct, isCharging } = {}) {
   if (typeof isCharging === 'boolean') {
     params.push(`is_charging=${isCharging ? '1' : '0'}`);
   }
+  if (cameraPermission && typeof cameraPermission === 'string' && cameraPermission !== 'unknown') {
+    params.push(`camera_permission=${encodeURIComponent(cameraPermission)}`);
+  }
   if (params.length === 0) return url;
   const sep = url.includes('?') ? '&' : '?';
   return `${url}${sep}${params.join('&')}`;
 }
 
 /**
- * Pure helper: build optional battery telemetry request headers.
+ * Pure helper: build optional battery & camera permission telemetry request headers.
  */
-export function buildBatteryHeaders({ batteryPct, isCharging } = {}) {
+export function buildBatteryHeaders({ batteryPct, isCharging, cameraPermission } = {}) {
   const headers = {};
   if (typeof batteryPct === 'number' && Number.isFinite(batteryPct)) {
     headers['x-tablet-battery-pct'] = String(Math.max(0, Math.min(100, Math.round(batteryPct))));
@@ -72,7 +76,25 @@ export function buildBatteryHeaders({ batteryPct, isCharging } = {}) {
   if (typeof isCharging === 'boolean') {
     headers['x-tablet-charging'] = isCharging ? '1' : '0';
   }
+  if (cameraPermission && typeof cameraPermission === 'string' && cameraPermission !== 'unknown') {
+    headers['x-tablet-camera-permission'] = cameraPermission;
+  }
   return headers;
+}
+
+/**
+ * React hook: non-prompting camera permission state for tablet heartbeat telemetry.
+ */
+export function useTabletCameraPermission() {
+  const [cameraPermission, setCameraPermission] = useState('unknown');
+  useEffect(() => {
+    let active = true;
+    probeCameraPermissionState().then((state) => {
+      if (active) setCameraPermission(state);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+  return cameraPermission;
 }
 
 /**
@@ -186,7 +208,17 @@ export function playGentlePingBeep() {
  * browsers (iOS Safari, SSR).
  */
 export function useTabletBatteryTelemetry() {
-  const [telemetry, setTelemetry] = useState({ batteryPct: null, isCharging: null });
+  const [telemetry, setTelemetry] = useState({ batteryPct: null, isCharging: null, cameraPermission: 'unknown' });
+
+  useEffect(() => {
+    let active = true;
+    probeCameraPermissionState().then((perm) => {
+      if (active) {
+        setTelemetry((prev) => (prev.cameraPermission === perm ? prev : { ...prev, cameraPermission: perm }));
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     if (typeof navigator === 'undefined' || typeof navigator.getBattery !== 'function') {
@@ -201,7 +233,7 @@ export function useTabletBatteryTelemetry() {
       setTelemetry((prev) => (
         prev.batteryPct === next.batteryPct && prev.isCharging === next.isCharging
           ? prev
-          : next
+          : { ...prev, ...next }
       ));
     };
 

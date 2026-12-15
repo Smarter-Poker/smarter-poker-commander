@@ -1,0 +1,137 @@
+import { test, expect } from '@playwright/test';
+
+// End-to-end camera -> QR decode -> POST /api/commander/dealer/scan-in -> UI confirmation,
+// push_string_warning banner, and Wrong Table? Undo Push flow on /commander/table-tablets.
+test.use({ serviceWorkers: 'block', video: 'off' });
+
+const VENUE = 990077;
+
+test('Dealer Scan-In camera decodes synthetic QR frame, shows push-string warning, and supports Undo Push', async ({ context, page, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin)) {
+    throw new Error('Synthetic dealer camera E2E requires a local server.');
+  }
+
+  let scanInPayload: Record<string, unknown> | null = null;
+  let undoCalled = false;
+
+  await context.addInitScript(({ venueId }) => {
+    localStorage.setItem('commander_staff', JSON.stringify({
+      id: 'staff-mgr-1',
+      venue_id: venueId,
+      venue_name: 'Midway Test Room',
+      role: 'manager',
+      display_name: 'Floor Manager',
+    }));
+    localStorage.setItem('commander_venue', JSON.stringify({ id: venueId, name: 'Midway Test Room' }));
+
+    // Synthetic camera stream backed by an offscreen canvas + mock BarcodeDetector returning STAFF QR
+    const makeFakeStream = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 320;
+      canvas.height = 240;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, 320, 240);
+      }
+      const stream = canvas.captureStream(10);
+      return stream;
+    };
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: async () => makeFakeStream(),
+      },
+    });
+
+    (window as unknown as Record<string, unknown>).BarcodeDetector = class MockBarcodeDetector {
+      static async getSupportedFormats() { return ['qr_code']; }
+      async detect() { return [{ rawValue: `STAFF-${venueId}-DEALER01`, format: 'qr_code' }]; }
+    };
+  }, { venueId: VENUE });
+
+  await page.route('**/api/commander/**', async (route) => {
+    const url = route.request().url();
+    const method = route.request().method();
+
+    if (url.includes('/api/commander/tables?') || url.endsWith('/api/commander/tables')) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            tables: [{
+              id: 'tbl-1',
+              table_number: 1,
+              number: 1,
+              max_seats: 9,
+              status: 'in_use',
+              mode: 'cash',
+              game_type: 'nlh',
+              stakes: '1/3',
+              commander_games: [{ id: 'game-1', status: 'running', game_type: 'nlh', stakes: '1/3', current_players: 0 }],
+              seats: [],
+            }],
+          },
+        }),
+      });
+    }
+    if (url.includes('/api/commander/dealer/scan-in') && method === 'POST') {
+      scanInPayload = JSON.parse(route.request().postData() || '{}');
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            dealer: { name: 'Jane Dealer', started_at: new Date().toISOString() },
+            rotation_id: 'rot-e2e-1',
+            table_number: 1,
+            push_string_warning: 'Push String Expected Jane Dealer At Table 4',
+          },
+        }),
+      });
+    }
+    if (url.includes('/api/commander/dealers/undo-push') && method === 'POST') {
+      undoCalled = true;
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: { undone: true } }),
+      });
+    }
+    if (url.includes('/api/commander/dealer/sessions-batch')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { '1': [] } }) });
+    }
+    if (url.includes('/api/commander/dealers/rotations')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { rotations: [] } }) });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: {} }) });
+  });
+
+  await page.goto('/commander/table-tablets', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByText('Table 1', { exact: false }).first()).toBeVisible({ timeout: 15_000 });
+
+  // Open Dealer Scan-In modal from table card / fullscreen dealer button
+  const scanBtn = page.getByRole('button', { name: /dealer|scan/i }).first();
+  await scanBtn.click();
+  await expect(page.getByText('Dealer Scan-In')).toBeVisible({ timeout: 10_000 });
+
+  // Open Camera -> synthetic stream decodes STAFF-... -> calls /api/commander/dealer/scan-in
+  await page.getByRole('button', { name: /Open Scanner/i }).click();
+
+  await expect(page.getByText('Jane Dealer')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('Push String Expected Jane Dealer At Table 4')).toBeVisible();
+  expect(scanInPayload).toMatchObject({
+    venue_id: VENUE,
+    qr_code: `STAFF-${VENUE}-DEALER01`,
+    table_number: 1,
+  });
+
+  // Verify 1-tap Wrong Table? Undo Push calls /api/commander/dealers/undo-push
+  await page.getByRole('button', { name: /Wrong Table\? Undo Push/i }).click();
+  await expect.poll(() => undoCalled, { timeout: 5_000 }).toBe(true);
+});

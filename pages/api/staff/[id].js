@@ -14,6 +14,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { validateNewStaffPin } from '../../../src/lib/commander/staffPinRules';
 import { permissionChangeRefusal } from '../../../src/lib/commander/staffPermissionRules';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { ensureStaffDealerRosterEntry } from '../../../src/lib/commander/dealerRosterSync';
 
 let _supabase = null;
 function getSupabase() {
@@ -324,6 +325,9 @@ async function handlePatch(req, res, id) {
         error: { code: 'DATABASE_ERROR', message: 'Failed To Update Staff Member' }
       });
     }
+
+    // Keep commander_dealers synchronized when role/name/active status changes
+    await ensureStaffDealerRosterEntry(getSupabase(), staff);
 
     if (authResult.staff) {
       await logAction(AuditActions.STAFF_UPDATE, {

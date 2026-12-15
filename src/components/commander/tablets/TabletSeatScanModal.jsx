@@ -43,7 +43,11 @@ import {
   recordScanTelemetry,
   setPreferredTabletCameraFacing,
 } from '../../../lib/commander/scanFeedback';
-import { acquireTabletCameraStream, formatCameraError } from '../../../lib/commander/cameraErrors';
+import {
+  acquireTabletCameraStream,
+  computeAdaptiveScanDelayMs,
+  formatCameraError,
+} from '../../../lib/commander/cameraErrors';
 import {
   isWebNfcSupported,
   parseCardPayload,
@@ -126,6 +130,7 @@ export default function TabletSeatScanModal({
   initialCode = '',
   openSeats = [],
   mode = 'cash',
+  scanIntent = 'auto',
   tournamentName = '',
   fetchFn = null,
   onSeated,
@@ -285,6 +290,7 @@ export default function TabletSeatScanModal({
   };
 
   const cameraSessionRef = useRef(0);
+  const cameraStartMsRef = useRef(0);
   const openRef = useRef(open);
   openRef.current = open;
   const wrongTableAlertRef = useRef(wrongTableAlert);
@@ -305,6 +311,13 @@ export default function TabletSeatScanModal({
       scanTimerRef.current = null;
     }
     const activeSession = cameraSessionRef.current;
+    const delay = computeAdaptiveScanDelayMs(Date.now() - cameraStartMsRef.current, {
+      hidden: typeof document !== 'undefined' && document.hidden,
+    });
+    if (delay === null) {
+      scanTimerRef.current = setTimeout(scheduleDetect, 600);
+      return;
+    }
     scanTimerRef.current = setTimeout(async () => {
       if (!streamRef.current || !mountedRef.current || !openRef.current || cameraSessionRef.current !== activeSession) return;
       const videoEl = videoRef.current;
@@ -328,7 +341,7 @@ export default function TabletSeatScanModal({
       if (streamRef.current && mountedRef.current && openRef.current && cameraSessionRef.current === activeSession) {
         scheduleDetect();
       }
-    }, 150);
+    }, delay);
   }, []);
 
   const startCamera = useCallback(async (preferredFacing) => {
@@ -374,6 +387,7 @@ export default function TabletSeatScanModal({
       ensureQrFallbackInstalled();
       decoderRef.current = decodeQrFromSource;
       streamRef.current = stream;
+      cameraStartMsRef.current = Date.now();
       setScanning(true);
     } catch (err) {
       if (cameraSessionRef.current === sessionId) {
@@ -443,9 +457,9 @@ export default function TabletSeatScanModal({
       const targetSeatNum = selectedSeatRef.current;
       const fetchImpl = getFetchImpl();
 
-      // Dealer Badge QR Scan (STAFF-...) logs dealer down cleanly at this table
+      // Dealer Badge QR Scan (STAFF-... or explicit scanIntent='dealer' mode) logs dealer down cleanly at this table
       const classified = classifyHardwareScan(normalized);
-      if (isStaffBadgeScan(classified) && !moveExisting) {
+      if ((scanIntent === 'dealer' || isStaffBadgeScan(classified)) && !moveExisting) {
         const res = await fetchImpl('/api/commander/tables/dealer-scan', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -464,12 +478,24 @@ export default function TabletSeatScanModal({
         }
         const d = apiData(json);
         const dealerName = d.dealer_name || d.dealer?.name || 'Dealer';
+        const hs = d.handoff_summary || null;
+        const handoffParts = [];
+        if (hs?.outgoing_dealer_name) handoffParts.push(`Out: ${hs.outgoing_dealer_name}`);
+        if (hs?.down_number) handoffParts.push(`Down #${hs.down_number}`);
+        if (hs?.meal_breaks > 0) handoffParts.push(`${hs.meal_breaks} Meal Break${hs.meal_breaks === 1 ? '' : 's'}`);
+        if (hs?.pending_verify_count > 0) handoffParts.push(`${hs.pending_verify_count} Pending Verify`);
+        if (hs?.open_floor_calls > 0) handoffParts.push(`${hs.open_floor_calls} Floor Call${hs.open_floor_calls === 1 ? '' : 's'}`);
+        if (hs?.incoming_holds > 0) handoffParts.push(`${hs.incoming_holds} Seat Hold${hs.incoming_holds === 1 ? '' : 's'}`);
         playScanTone('success');
         setSeatedBanner({
           isDealer: true,
           playerName: dealerName,
           seatNumber: null,
-          subtitle: `Dealer Scanned Into Table ${d.table_number || tableNumber}`,
+          subtitle: d.already_active
+            ? `Already Dealing At Table ${d.table_number || tableNumber}`
+            : handoffParts.length > 0
+              ? `Table ${d.table_number || tableNumber} · ${handoffParts.join(' · ')}`
+              : `Dealer Scanned Into Table ${d.table_number || tableNumber}`,
         });
         setManualCode('');
         broadcastChange('dealers');

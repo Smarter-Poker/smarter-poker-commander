@@ -48,7 +48,11 @@ import {
   getPreferredTabletCameraFacing,
   setPreferredTabletCameraFacing,
 } from '../../../src/lib/commander/scanFeedback';
-import { acquireTabletCameraStream, formatCameraError } from '../../../src/lib/commander/cameraErrors';
+import {
+  acquireTabletCameraStream,
+  computeAdaptiveScanDelayMs,
+  formatCameraError,
+} from '../../../src/lib/commander/cameraErrors';
 import { supabase } from '../../../src/lib/supabase';
 import {
   extractLocalDeviceId,
@@ -1473,9 +1477,13 @@ export default function DealerTablet() {
   };
 
   const dealerCameraSessionRef = useRef(0);
+  const dealerCameraStartMsRef = useRef(0);
   const dealerMountedRef = useRef(true);
   useEffect(() => {
     dealerMountedRef.current = true;
+    import('../../../src/lib/commander/registerQrFallback')
+      .then((m) => m.prewarmQrDecoderOnIdle?.())
+      .catch(() => {});
     return () => {
       dealerMountedRef.current = false;
       dealerCameraSessionRef.current += 1;
@@ -1499,6 +1507,16 @@ export default function DealerTablet() {
         return;
       }
       streamRef.current = stream;
+      dealerCameraStartMsRef.current = Date.now();
+      const videoTrack = stream.getVideoTracks?.()[0];
+      if (videoTrack) {
+        videoTrack.onended = () => {
+          if (mountedRef.current && dealerMountedRef.current && scannerOpenRef.current && streamRef.current === stream) {
+            stopCamera();
+            setScanError('Camera Stream Interrupted. Tap Open Camera To Resume Or Enter Code Manually Below.');
+          }
+        };
+      }
       const [{ ensureQrFallbackInstalled }, { decodeQrFromSource }] = await Promise.all([
         import('../../../src/lib/commander/registerQrFallback'),
         import('../../../src/lib/commander/qrDecode'),
@@ -1530,8 +1548,15 @@ export default function DealerTablet() {
 
   const detectQR = () => {
     if (!videoRef.current || !streamRef.current) return;
+    const delay = computeAdaptiveScanDelayMs(Date.now() - dealerCameraStartMsRef.current, {
+      hidden: typeof document !== 'undefined' && document.hidden,
+    });
+    if (delay === null) {
+      animFrameRef.current = setTimeout(detectQR, 600);
+      return;
+    }
     if (videoRef.current.readyState < 2 || typeof detectorRef.current !== 'function') {
-      animFrameRef.current = setTimeout(detectQR, 140);
+      animFrameRef.current = setTimeout(detectQR, delay);
       return;
     }
     const activeSession = dealerCameraSessionRef.current;
@@ -1548,11 +1573,11 @@ export default function DealerTablet() {
         }
       }
       if (streamRef.current && dealerCameraSessionRef.current === activeSession) {
-        animFrameRef.current = setTimeout(detectQR, 140);
+        animFrameRef.current = setTimeout(detectQR, delay);
       }
     }).catch(() => {
       if (streamRef.current && dealerCameraSessionRef.current === activeSession) {
-        animFrameRef.current = setTimeout(detectQR, 180);
+        animFrameRef.current = setTimeout(detectQR, Math.max(delay, 220));
       }
     });
   };
