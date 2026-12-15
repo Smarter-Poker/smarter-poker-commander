@@ -11,7 +11,7 @@ import styles from '../../../styles/TournamentManager.module.css';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
-  Plus, LayoutGrid, MoreHorizontal, ChevronDown, ChevronUp, Loader2, RefreshCw, SlidersHorizontal, Copy, X, Search, Layers, Clock, ArrowRight
+  Plus, LayoutGrid, MoreHorizontal, ChevronDown, ChevronUp, Loader2, RefreshCw, SlidersHorizontal, Copy, X, Search, Layers, Clock, ArrowRight, Trophy
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import CreateTournamentModal from '../../../src/components/commander/modals/CreateTournamentModal';
@@ -45,6 +45,10 @@ const UnfinishedEventsBanner = dynamic(() => import('../../../src/components/com
 const CopyDayModal = dynamic(() => import('../../../src/components/commander/tournaments/CopyDayModal'), { ssr: false });
 const Wave4FestivalComplianceModals = dynamic(
   () => import('../../../src/components/commander/tournaments/Wave4FestivalComplianceModals'),
+  { ssr: false }
+);
+const Wave5GovernanceModals = dynamic(
+  () => import('../../../src/components/commander/tournaments/Wave5GovernanceModals'),
   { ssr: false }
 );
 
@@ -332,6 +336,7 @@ export default function CommanderTournamentsPage() {
   const [localTime, setLocalTime] = useState(false);
   const [compact, setCompact] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [potsModalOpen, setPotsModalOpen] = useState(false);
   const includeHistory = filter === 'cancelled' || filter === 'all';
   const [testData, setTestData] = useState('all');
   const tournamentRequest = useRef(0);
@@ -629,6 +634,7 @@ export default function CommanderTournamentsPage() {
           </SatinButton>
           <SatinButton onClick={() => router.push('/commander/tournament-settings')}><LayoutGrid size={17} /> From Template</SatinButton>
           <SatinButton onClick={() => setCopyDayOpen(true)}><Copy size={16} /> Copy A Day</SatinButton>
+          <SatinButton onClick={() => setPotsModalOpen(true)} data-testid="open-pots-last-call-btn"><Trophy size={16} /> POTS &amp; Last Call</SatinButton>
           <SatinButton variant="primary" onClick={() => setShowCreate(true)}><Plus size={19} /> Create</SatinButton>
           <SatinButton onClick={() => router.push('/commander/tournament-controls')}
             aria-label="Tournament Director, Open Director" className={styles.director}>
@@ -660,6 +666,13 @@ export default function CommanderTournamentsPage() {
             }}
           />
         )}
+        <Wave5GovernanceModals
+          mode="tournaments-dialog"
+          potsOpen={potsModalOpen}
+          onClosePots={() => setPotsModalOpen(false)}
+          tournaments={tournaments}
+          onToast={setToast}
+        />
 
         {!loadError && multiFlightSeries.length > 0 && (
           <section

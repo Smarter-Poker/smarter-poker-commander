@@ -247,15 +247,21 @@ export function formatFreerollQuickLookupStatus(row) {
   if (qType === 'tournament_points') {
     const pts = Math.round(Number(row.points_earned) || 0);
     const target = Math.round(Number(row.threshold ?? row.qualification_threshold) || 0);
-    const rem = Math.max(0, Number.isFinite(Number(row.remaining)) ? Number(row.remaining) : target - pts);
+    const rawPtsRem = row.points_remaining ?? row.remaining;
+    const hasExplicitPtsRem =
+      rawPtsRem !== null && rawPtsRem !== undefined && rawPtsRem !== '' && Number.isFinite(Number(rawPtsRem));
+    const rem = Math.max(0, hasExplicitPtsRem ? Math.round(Number(rawPtsRem)) : target - pts);
     return target > 0 ? `${pts}/${target} pts · ${rem} Pts To Qualify` : `${pts} Pts Logged`;
   }
   const hrs = Number(row.hours_logged) || 0;
-  const liveHrs = Number(row.live_session_hours ?? row.live_hours) || 0;
+  const liveHrs = Number(row.live_open_hours ?? row.live_session_hours ?? row.live_hours) || 0;
   const target = Number(row.threshold ?? row.qualification_threshold) || 0;
   const totalHrs = hrs + liveHrs;
-  const rem = Number.isFinite(Number(row.remaining))
-    ? Math.max(0, Number(row.remaining))
+  const rawRem = row.hours_remaining ?? row.remaining;
+  const hasExplicitRem =
+    rawRem !== null && rawRem !== undefined && rawRem !== '' && Number.isFinite(Number(rawRem));
+  const rem = hasExplicitRem
+    ? Math.max(0, Number(rawRem))
     : Math.max(0, Math.round((target - totalHrs) * 10) / 10);
   const liveSuffix = liveHrs > 0 ? ` (+${Number(liveHrs.toFixed(1))}h live)` : '';
   if (target > 0) {

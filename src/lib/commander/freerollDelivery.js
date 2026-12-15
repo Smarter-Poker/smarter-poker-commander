@@ -199,8 +199,7 @@ export async function consumeSignedRsvpNonce(supabase, verifiedToken) {
     const msg = String(err.message || '');
     return (
       code === '42P01' ||
-      code === 'PGRST205' ||
-      /relation .* does not exist|could not find the table|schema cache|unmocked/i.test(msg)
+      /relation .* does not exist/i.test(msg)
     );
   };
 
@@ -216,10 +215,18 @@ export async function consumeSignedRsvpNonce(supabase, verifiedToken) {
         const eqChain = selChain.eq('jti', jti);
         if (eqChain && typeof eqChain.maybeSingle === 'function') {
           const { data: existing, error: selErr } = await eqChain.maybeSingle();
-          if (selErr && isMissingTableError(selErr)) {
-            return { ok: true, skipped: true, jti };
+          if (selErr) {
+            if (isMissingTableError(selErr)) {
+              return { ok: true, skipped: true, jti };
+            }
+            return {
+              ok: false,
+              code: 'NONCE_CHECK_UNAVAILABLE',
+              message: 'RSVP Token Verification Temporarily Unavailable',
+              error: selErr,
+            };
           }
-          if (!selErr && existing && existing.jti === jti) {
+          if (existing && existing.jti === jti) {
             return {
               ok: false,
               code: 'TOKEN_ALREADY_USED',
@@ -259,7 +266,12 @@ export async function consumeSignedRsvpNonce(supabase, verifiedToken) {
       if (isMissingTableError(insErr)) {
         return { ok: true, skipped: true, jti };
       }
-      throw insErr;
+      return {
+        ok: false,
+        code: 'NONCE_CHECK_UNAVAILABLE',
+        message: 'RSVP Token Verification Temporarily Unavailable',
+        error: insErr,
+      };
     }
 
     return { ok: true, jti };
@@ -271,7 +283,15 @@ export async function consumeSignedRsvpNonce(supabase, verifiedToken) {
         message: 'This One-Tap RSVP Link Was Already Used',
       };
     }
-    return { ok: true, skipped: true, jti };
+    if (isMissingTableError(err)) {
+      return { ok: true, skipped: true, jti };
+    }
+    return {
+      ok: false,
+      code: 'NONCE_CHECK_UNAVAILABLE',
+      message: 'RSVP Token Verification Temporarily Unavailable',
+      error: err,
+    };
   }
 }
 
@@ -444,9 +464,10 @@ async function loadRecipientDirectory(supabase, notifications) {
   const memberByVenuePlayer = new Map();
   const prefsByPlayer = new Map();
   const venueSettingsById = new Map();
+  const venueTimezoneById = new Map();
 
   if (!supabase || typeof supabase.from !== 'function') {
-    return { profileById, memberByVenuePlayer, prefsByPlayer, venueSettingsById };
+    return { profileById, memberByVenuePlayer, prefsByPlayer, venueSettingsById, venueTimezoneById };
   }
 
   const playerIds = Array.from(new Set(notifications.map((n) => n?.player_id).filter(Boolean)));
@@ -529,9 +550,27 @@ async function loadRecipientDirectory(supabase, notifications) {
         // Optional lookup
       }
     })(),
+    (async () => {
+      if (!venueIds.length) return;
+      try {
+        const { data, error } = await supabase
+          .from('poker_venues')
+          .select('id, timezone')
+          .in('id', venueIds);
+        if (!error && Array.isArray(data)) {
+          for (const row of data) {
+            if (row?.id && typeof row.timezone === 'string' && row.timezone.trim()) {
+              venueTimezoneById.set(Number(row.id), row.timezone.trim());
+            }
+          }
+        }
+      } catch {
+        // Optional lookup
+      }
+    })(),
   ]);
 
-  return { profileById, memberByVenuePlayer, prefsByPlayer, venueSettingsById };
+  return { profileById, memberByVenuePlayer, prefsByPlayer, venueSettingsById, venueTimezoneById };
 }
 
 function evaluatePlayerChannelPreferences(prefRows = [], venueId = 0) {
@@ -705,7 +744,11 @@ export async function deliverFreerollNotifications(
         try {
           const venueSmsAllowed = venueSettings?.sms_notifications_enabled !== false;
           const memberOptedIn = member?.sms_opt_in !== false;
-          const effectiveTz = timeZone || venueSettings?.timezone || DEFAULT_TIMEZONE;
+          const effectiveTz =
+            timeZone ||
+            directory.venueTimezoneById?.get(venueNum) ||
+            venueSettings?.timezone ||
+            DEFAULT_TIMEZONE;
           const inQuietHours = isWithinSmsQuietHours(effectiveNow, effectiveTz, prefs.quietRule);
 
           if (venueSmsAllowed && memberOptedIn && !prefs.smsOptedOut && !inQuietHours) {

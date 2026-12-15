@@ -37,6 +37,10 @@ import {
   buildTaxComplianceFormsSummary,
   reconcileSplitTenderSettlement,
 } from '../../../../src/lib/commander/tournamentAnalytics';
+import {
+  buildFinalTableDealComparison,
+  buildPreFinalTableActionSwaps,
+} from '../../../../src/lib/commander/tournamentOperationsWave5';
 
 // 2026-12-10 route audit (CMD-B). Recording what a place is paid, saving a
 // deal and clearing one were open to every staff session: a dealer, brush or
@@ -679,6 +683,43 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
     const overlay = Math.max(0, (Number(tournament.guaranteed_pool) || 0) - collectedPool);
     const houseFees = totalEntries * buyinFee;
 
+    const buildWave5GetContext = (payoutRows) => {
+      const tSettings = (tournament.settings && typeof tournament.settings === 'object') ? tournament.settings : {};
+      const dealCfg = (tSettings.wave5_deal_config && typeof tSettings.wave5_deal_config === 'object') ? tSettings.wave5_deal_config : {};
+      const activeForDeal = (entries || [])
+        .filter((e) => !e.finish_position && !['cancelled', 'eliminated'].includes(e.status) && Number(e.current_chips) > 0)
+        .sort((a, b) => (Number(b.current_chips) || 0) - (Number(a.current_chips) || 0))
+        .slice(0, 9);
+      const remainingPayoutAmounts = (Array.isArray(payoutRows) ? payoutRows : [])
+        .slice(0, activeForDeal.length)
+        .map((r) => Number(r?.amount) || 0);
+      const wave5DealComparison = buildFinalTableDealComparison({
+        players: activeForDeal.map((e) => ({
+          player_id: e.player_id || e.id,
+          player_name: e.profiles?.display_name || e.player_name || 'Player',
+          chips: Number(e.current_chips) || 0,
+        })),
+        remainingPayouts: remainingPayoutAmounts,
+        leftToPlayPct: req.query?.left_to_play_pct !== undefined
+          ? Number(req.query.left_to_play_pct)
+          : Number(dealCfg.left_to_play_pct ?? 10),
+        saverAmountEach: req.query?.saver_amount_each !== undefined
+          ? Number(req.query.saver_amount_each)
+          : Number(dealCfg.saver_amount_each ?? 0),
+        saverCount: req.query?.saver_count !== undefined
+          ? Number(req.query.saver_count)
+          : Number(dealCfg.saver_count ?? 0),
+      });
+      const rawSwaps = Array.isArray(tSettings.wave5_action_swaps) ? tSettings.wave5_action_swaps : [];
+      const actionSwaps = rawSwaps.map((rec) => ({
+        entry_id: rec.entry_id || null,
+        player_id: rec.player_id || null,
+        player_name: rec.player_name || null,
+        ...buildPreFinalTableActionSwaps(rec.swaps || [], Number(rec.total_payout_dollars) || 0),
+      }));
+      return { wave5DealComparison, actionSwaps };
+    };
+
     // If calculate mode, compute auto payouts from payout_structure
     if (mode === 'calculate') {
       // Optional per-request denomination preview, so the TD screen can flip
@@ -743,6 +784,8 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
         slot.w2g_required = (Number(slot.amount || 0) - totalBuyin) > 5000;
       });
 
+      const { wave5DealComparison, actionSwaps } = buildWave5GetContext(table.rows);
+
       return res.status(200).json({
         success: true,
         data: {
@@ -775,7 +818,9 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
           tournament_type: tournament.tournament_type || null,
           bounty_pool: bountyPool,
           bounty_per_entry: bountyPortionPerEntry(tournament),
-          pko_starting_bounty: pkoStartingBounty(tournament)
+          pko_starting_bounty: pkoStartingBounty(tournament),
+          wave5_deal_comparison: wave5DealComparison,
+          action_swaps: actionSwaps,
         }
       });
     }
@@ -797,6 +842,9 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
       };
     });
 
+    const defaultTable = buildPayoutTable(tournament, prizePool, totalEntries);
+    const { wave5DealComparison, actionSwaps } = buildWave5GetContext(defaultTable.rows);
+
     return res.status(200).json({
       success: true,
       data: {
@@ -810,7 +858,9 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
         guaranteed: tournament.guaranteed_pool || 0,
         tournament_type: tournament.tournament_type || null,
         denomination: payoutDenomination(tournament),
-        bounty_pool: bountyPool
+        bounty_pool: bountyPool,
+        wave5_deal_comparison: wave5DealComparison,
+        action_swaps: actionSwaps,
       }
     });
   } catch (error) {
@@ -1668,6 +1718,98 @@ async function handleExpressPayoutQueue(req, res, tournamentId, staff) {
   }
 }
 
+async function handleWave5ActionSwaps(req, res, tournamentId, staff) {
+  try {
+    const { data: tournament, error: tErr } = await getSupabase()
+      .from('commander_tournaments')
+      .select('id, venue_id, settings')
+      .eq('id', tournamentId)
+      .maybeSingle();
+    if (tErr) throw tErr;
+    if (!tournament) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+    }
+    if (denyCrossVenue(res, staff, tournament, 'Tournament')) return;
+
+    const swaps = Array.isArray(req.body?.swaps) ? req.body.swaps : [];
+    const totalPayoutDollars = Number(req.body?.total_payout_dollars ?? req.body?.total_payout ?? req.body?.amount ?? 0) || 0;
+    const evaluation = buildPreFinalTableActionSwaps(swaps, totalPayoutDollars);
+
+    if (!evaluation.valid) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Action Swap Percentages Cannot Exceed 100%' },
+        data: { action_swaps: evaluation },
+      });
+    }
+
+    if (req.body?.persist !== false && (req.body?.entry_id || req.body?.player_id || req.body?.player_name)) {
+      const prevSettings = (tournament.settings && typeof tournament.settings === 'object' && !Array.isArray(tournament.settings))
+        ? tournament.settings
+        : {};
+      const existing = Array.isArray(prevSettings.wave5_action_swaps) ? prevSettings.wave5_action_swaps : [];
+      const key = String(req.body.entry_id || req.body.player_id || req.body.player_name);
+      const record = {
+        key,
+        entry_id: req.body.entry_id || null,
+        player_id: req.body.player_id || null,
+        player_name: req.body.player_name || null,
+        swaps,
+        total_payout_dollars: totalPayoutDollars,
+        recorded_by: staff.id || null,
+        recorded_at: new Date().toISOString(),
+      };
+      const filtered = existing.filter((r) => String(r?.key || r?.entry_id || r?.player_id || '') !== key);
+      const nextSwaps = [...filtered, record].slice(-200);
+      const { error: updErr } = await getSupabase()
+        .from('commander_tournaments')
+        .update({ settings: { ...prevSettings, wave5_action_swaps: nextSwaps } })
+        .eq('id', tournament.id)
+        .eq('venue_id', tournament.venue_id);
+      if (updErr) throw updErr;
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: { action_swaps: evaluation },
+    });
+  } catch (error) {
+    console.warn('Wave 5 action swaps error:', error);
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Process Action Swaps' } });
+  }
+}
+
+async function handleWave5DealComparison(req, res, tournamentId, staff) {
+  try {
+    const { data: tournament, error: tErr } = await getSupabase()
+      .from('commander_tournaments')
+      .select('id, venue_id, settings')
+      .eq('id', tournamentId)
+      .maybeSingle();
+    if (tErr) throw tErr;
+    if (!tournament) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+    }
+    if (denyCrossVenue(res, staff, tournament, 'Tournament')) return;
+
+    const comparison = buildFinalTableDealComparison({
+      players: Array.isArray(req.body?.players) ? req.body.players : [],
+      remainingPayouts: Array.isArray(req.body?.remaining_payouts) ? req.body.remaining_payouts : [],
+      leftToPlayPct: req.body?.left_to_play_pct ?? 10,
+      saverAmountEach: req.body?.saver_amount_each ?? 0,
+      saverCount: req.body?.saver_count ?? 0,
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: { wave5_deal_comparison: comparison },
+    });
+  } catch (error) {
+    console.warn('Wave 5 deal comparison error:', error);
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Compute Deal Comparison' } });
+  }
+}
+
 async function handlePayout(req, res, tournamentId, staff) {
   const action = typeof req.body?.action === 'string' ? req.body.action.trim().toLowerCase() : '';
   if (action === 'calculate_deal') {
@@ -1687,6 +1829,12 @@ async function handlePayout(req, res, tournamentId, staff) {
   }
   if (action === 'express_payout_queue') {
     return handleExpressPayoutQueue(req, res, tournamentId, staff);
+  }
+  if (action === 'action_swaps') {
+    return handleWave5ActionSwaps(req, res, tournamentId, staff);
+  }
+  if (action === 'deal_comparison') {
+    return handleWave5DealComparison(req, res, tournamentId, staff);
   }
 
   const { player_id, place } = req.body || {};

@@ -612,7 +612,8 @@ describe('Phase 5 API: Two-Way SMS Reply Webhook (/api/freerolls/sms-reply)', ()
     await handler(reqStop, resStop);
     expect(resStop.statusCode).toBe(200);
     expect(resStop.body.data.opted_out).toBe(true);
-    expect(mockDb.writeCount).toBe(writesBeforeStop);
+    // STOP persists a single TCPA opt-out row to newsletter_subscribers without mutating qualification seats
+    expect(mockDb.writeCount).toBe(writesBeforeStop + 1);
   });
 });
 

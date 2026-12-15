@@ -1,0 +1,9 @@
+# 2026-12-14 — Club Commander Tournament Operations & Template Suite (Wave 5)
+
+## Summary
+Completes all 24 Wave 5 tournament operations, floor dispatch, TDA enforcement, mixed-game rotation, chip vault, guarantee forecasting, self-service kiosk, cage dual-custody, hardware readiness, final-table deal negotiation, media export, and owner P&L enhancements:
+
+- **Shared Engines (`@smarter-poker/commander-shared`):** Added `src/lib/commander/tournamentOperationsWave5.js` (24 pure, deterministic, penny-exact engines) re-exported via `tournamentAnalytics.js` and thin shim `src/lib/commander/tournamentOperationsWave5.js`.
+- **Backend Tournament APIs:** Extended `clock.js`, `register.js`, `payout.js`, `reconciliation.js`, `closeout-pack.js`, `tables.js`, `templates.js`, `leaderboards.js`, and `player-results.js` under existing staff/director/table-tablet guards with zero new unauthenticated public endpoints.
+- **TD Console & Governance Modals (Lazy-Loaded):** Added `Wave5TdOperationsPanels.jsx` and `Wave5GovernanceModals.jsx` across `td/[tournamentId]/{clock,tables,payouts,reports,results}.js`, `tournaments/index.js`, and `tournament-settings.js` with all 3 new `<SatinDialog>` IDs registered in `staffRouteRegistry.js`.
+- **Tablets, Stream Overlay, Public Hub & Print Station:** Wired 1-tap Floor/Chip/Color-Up dispatch, TDA penalty badges, mixed-game rotation, dealer-verified break chip counts, and Tag-Team swap on table tablets (keeping shot clocks strictly on table tablets, never wall TVs); added `?widget=mixed-game` and `?widget=pots-leaderboard` stream widgets; added Find My Seat, Fast-Track Pre-Reg QR + Digital Media Waiver, Live Break Chip Counts, Last-Call banner, and Annual Win/Loss CSV on the public hub; added 4 safe print builders (Final-Table Deal Receipt, Fast-Track Pre-Reg Ticket, Annual Win/Loss Statement, Winner Press & Results Sheet).

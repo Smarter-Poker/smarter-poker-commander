@@ -90,6 +90,10 @@ import {
   buildPrintableTaxForms5754Html,
   buildPrintableWristbandSlipHtml,
   buildPrintableExpressPayoutPassHtml,
+  buildPrintableFinalTableDealReceiptHtml,
+  buildPrintableFastTrackPreRegTicketHtml,
+  buildPrintableAnnualWinLossHtml,
+  buildPrintableWinnerPressResultsHtml,
 } from '../../src/lib/commander/printStructureSheet';
 import {
   buildTaxComplianceFormsSummary,
@@ -608,6 +612,47 @@ function buildHtmlForAnyJob(job) {
       { venueName: r.venue_name || 'Club Commander', directorName: r.director_name || '' }
     );
   }
+  if (firstKind === 'final_table_deal_receipt') {
+    const r = receipts[0] || {};
+    return buildPrintableFinalTableDealReceiptHtml(
+      { id: r.tournament_id, name: r.tournament_name || 'Tournament' },
+      r.deal_comparison || r,
+      { venueName: r.venue_name || 'Club Commander', directorName: r.director_name || '', dealMethod: r.deal_method || 'icm' }
+    );
+  }
+  if (firstKind === 'fast_track_prereg') {
+    const r = receipts[0] || {};
+    return buildPrintableFastTrackPreRegTicketHtml(
+      { id: r.tournament_id, name: r.tournament_name || 'Tournament', flight_label: r.flight_label },
+      r,
+      { venueName: r.venue_name || 'Club Commander' }
+    );
+  }
+  if (firstKind === 'annual_win_loss') {
+    const r = receipts[0] || {};
+    return buildPrintableAnnualWinLossHtml(
+      r.statement || r,
+      asArray(r.entries),
+      { venueName: r.venue_name || 'Club Commander' }
+    );
+  }
+  if (firstKind === 'winner_press_results') {
+    const r = receipts[0] || {};
+    return buildPrintableWinnerPressResultsHtml(
+      {
+        id: r.tournament_id,
+        name: r.tournament_name || 'Main Event',
+        total_entries: r.total_entries,
+        prize_pool: r.prize_pool,
+      },
+      asArray(r.payouts),
+      {
+        venueName: r.venue_name || 'Club Commander',
+        durationMinutes: Number(r.duration_minutes || 0),
+        featureMoments: asArray(r.feature_moments),
+      }
+    );
+  }
   if (firstKind === 'test_slip') return buildTestReceiptHtml(receipts[0]);
   if (firstKind === 'cashier_receipt') {
     const copies = job.source === 'reprint' ? receipts.map((receipt) => ({ ...receipt, isReprint: true })) : receipts;
@@ -682,6 +727,10 @@ export default function PrintStation() {
   const [tax5754Form, setTax5754Form] = useState({ tournament_name: 'Championship Main Event', director_name: '', gross_payout: '18000', buyin_cost: '1000', recipients_text: '' });
   const [structurePrintLang, setStructurePrintLang] = useState('en');
   const [structurePrintForm, setStructurePrintForm] = useState({ tournament_name: 'Evening Deepstack Championship', buyin_amount: '300', buyin_fee: '50', starting_chips: '25000', late_registration_levels: '8', expected_entries: '60' });
+  const [ftDealForm, setFtDealForm] = useState({ tournament_name: 'Championship Main Event', director_name: '', deal_method: 'icm', left_to_play_pct: '10', remaining_payouts: '25000, 15000, 10000', players_text: '' });
+  const [preRegTicketForm, setPreRegTicketForm] = useState({ tournament_name: 'Championship Main Event', flight_label: 'Day 1A', player_name: '', buyin_amount: '500', waiver_accepted: true, waiver_version: 'TDA-2026-V1' });
+  const [winLossForm, setWinLossForm] = useState({ player_name: '', tax_year: String(new Date().getFullYear()), entries_text: '' });
+  const [winnerPressForm, setWinnerPressForm] = useState({ tournament_name: 'Championship Main Event', total_entries: '148', prize_pool: '74000', duration_minutes: '485', payouts_text: '' });
   const [membersList, setMembersList] = useState([]);
   const [memberSearch, setMemberSearch] = useState('');
   const [taxEvents, setTaxEvents] = useState([]);
@@ -2000,6 +2049,123 @@ export default function PrintStation() {
           lang: structurePrintLang,
         }
       );
+    } else if (slipKind === 'final_table_deal_receipt') {
+      const players = String(ftDealForm.players_text || '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .map((line, idx) => {
+          const parts = line.split(',').map((s) => s.trim());
+          return {
+            player_id: `ft-${idx + 1}`,
+            player_name: parts[0] || `Player ${idx + 1}`,
+            chips: Number(parts[1] || 0) || 0,
+          };
+        })
+        .filter((p) => p.chips > 0);
+      const remainingPayouts = String(ftDealForm.remaining_payouts || '')
+        .split(',')
+        .map((s) => Number(s.trim()))
+        .filter((n) => Number.isFinite(n) && n > 0);
+      if (players.length < 2 || remainingPayouts.length === 0) {
+        setToast({ type: 'error', text: 'Enter At Least Two Players With Chips And Remaining Payouts.' });
+        return;
+      }
+      playerName = `${players.length} Finalists`;
+      title = 'Final-Table Deal Agreement Receipt';
+      role = 'cage';
+      html = buildPrintableFinalTableDealReceiptHtml(
+        { name: ftDealForm.tournament_name || 'Tournament' },
+        {
+          players,
+          remainingPayouts,
+          leftToPlayPct: Number(ftDealForm.left_to_play_pct || 10),
+        },
+        {
+          venueName: shared.venue_name,
+          directorName: ftDealForm.director_name || '',
+          dealMethod: ftDealForm.deal_method || 'icm',
+        }
+      );
+    } else if (slipKind === 'fast_track_prereg') {
+      if (!preRegTicketForm.player_name.trim()) {
+        setToast({ type: 'error', text: 'Player Name Is Required.' });
+        return;
+      }
+      playerName = preRegTicketForm.player_name.trim();
+      title = 'Fast-Track Pre-Reg Check-In Ticket (80mm + QR)';
+      html = buildPrintableFastTrackPreRegTicketHtml(
+        { name: preRegTicketForm.tournament_name || 'Tournament', flight_label: preRegTicketForm.flight_label },
+        {
+          venue_id: venueId || 'venue',
+          tournament_id: 'prereg-station',
+          player_name: playerName,
+          flight_label: preRegTicketForm.flight_label || 'Flight A',
+          buyin_amount: Number(preRegTicketForm.buyin_amount || 0),
+          waiver_accepted: Boolean(preRegTicketForm.waiver_accepted),
+          waiver_version: preRegTicketForm.waiver_version || 'TDA-2026-V1',
+        },
+        { venueName: shared.venue_name }
+      );
+    } else if (slipKind === 'annual_win_loss') {
+      if (!winLossForm.player_name.trim()) {
+        setToast({ type: 'error', text: 'Player Name Is Required.' });
+        return;
+      }
+      const parsedEntries = String(winLossForm.entries_text || '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .map((line) => {
+          const parts = line.split(',').map((s) => s.trim());
+          return {
+            tournament_name: parts[0] || 'Tournament',
+            buyin_amount: Number(parts[1] || 0) || 0,
+            rebuy_amount: Number(parts[2] || 0) || 0,
+            addon_amount: Number(parts[3] || 0) || 0,
+            payout_amount: Number(parts[4] || 0) || 0,
+            bounty_payout: Number(parts[5] || 0) || 0,
+          };
+        });
+      playerName = winLossForm.player_name.trim();
+      title = `Annual Player Win/Loss Statement (${winLossForm.tax_year || new Date().getFullYear()})`;
+      role = 'cage';
+      html = buildPrintableAnnualWinLossHtml(
+        { playerName, taxYear: Number(winLossForm.tax_year) || new Date().getFullYear() },
+        parsedEntries,
+        { venueName: shared.venue_name }
+      );
+    } else if (slipKind === 'winner_press_results') {
+      const parsedPayouts = String(winnerPressForm.payouts_text || '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .map((line, idx) => {
+          const parts = line.split(',').map((s) => s.trim());
+          return {
+            finish_position: Number(parts[0] || (idx + 1)) || (idx + 1),
+            player_name: parts[1] || `Player ${idx + 1}`,
+            payout_amount: Number(parts[2] || 0) || 0,
+          };
+        });
+      if (parsedPayouts.length === 0) {
+        setToast({ type: 'error', text: 'Enter At Least One Official Finisher Line.' });
+        return;
+      }
+      playerName = parsedPayouts[0]?.player_name || 'Champion';
+      title = 'Official Winner Press & Results Sheet';
+      html = buildPrintableWinnerPressResultsHtml(
+        {
+          name: winnerPressForm.tournament_name || 'Main Event',
+          total_entries: Number(winnerPressForm.total_entries || parsedPayouts.length),
+          prize_pool: Number(winnerPressForm.prize_pool || 0),
+        },
+        parsedPayouts,
+        {
+          venueName: shared.venue_name,
+          durationMinutes: Number(winnerPressForm.duration_minutes || 0),
+        }
+      );
     } else {
       return;
     }
@@ -2476,6 +2642,34 @@ export default function PrintStation() {
                     className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
                   >
                     <FileText className="w-4 h-4 shrink-0" /> Structure Sheet (EN / ES)
+                  </SatinButton>
+                  <SatinButton variant="secondary"
+                    data-testid="quick-print-ft-deal-receipt-btn"
+                    onClick={() => setQuickModal('final_table_deal_receipt')}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <FileText className="w-4 h-4 shrink-0" /> Final-Table Deal Receipt
+                  </SatinButton>
+                  <SatinButton variant="secondary"
+                    data-testid="quick-print-fast-track-prereg-btn"
+                    onClick={() => setQuickModal('fast_track_prereg')}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <CreditCard className="w-4 h-4 shrink-0" /> Fast-Track Pre-Reg Ticket
+                  </SatinButton>
+                  <SatinButton variant="secondary"
+                    data-testid="quick-print-annual-win-loss-btn"
+                    onClick={() => setQuickModal('annual_win_loss')}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <FileText className="w-4 h-4 shrink-0" /> Annual Win/Loss Statement
+                  </SatinButton>
+                  <SatinButton variant="secondary"
+                    data-testid="quick-print-winner-press-results-btn"
+                    onClick={() => setQuickModal('winner_press_results')}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <FileText className="w-4 h-4 shrink-0" /> Winner Press &amp; Results
                   </SatinButton>
                 </div>
               </div>
@@ -3101,7 +3295,7 @@ export default function PrintStation() {
 
         <SatinDialog
           id="print-station-tournament-slip"
-          open={['tournament_seat_addon', 'bag_and_tag', 'bounty_reentry_voucher', 'payout_w2g_slip', 'satellite_voucher', 'vault_bag_manifest', 'wristband_slip', 'express_payout_pass', 'tax_forms_5754', 'bilingual_structure'].includes(quickModal)}
+          open={['tournament_seat_addon', 'bag_and_tag', 'bounty_reentry_voucher', 'payout_w2g_slip', 'satellite_voucher', 'vault_bag_manifest', 'wristband_slip', 'express_payout_pass', 'tax_forms_5754', 'bilingual_structure', 'final_table_deal_receipt', 'fast_track_prereg', 'annual_win_loss', 'winner_press_results'].includes(quickModal)}
           onDismiss={() => setQuickModal(null)}
           onClose={() => setQuickModal(null)}
           className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto"
@@ -3916,6 +4110,150 @@ export default function PrintStation() {
                 Print {translatePublicTournamentLabel('Official Structure Sheet', structurePrintLang)} ({structurePrintLang.toUpperCase()})
               </SatinButton>
             </form>
+        )}
+
+        {quickModal === 'final_table_deal_receipt' && (
+          <form onSubmit={(e) => handlePrintTournamentThermalSlip('final_table_deal_receipt', e)} className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-white">Final-Table Deal Agreement Receipt</h2>
+              <SatinButton variant="ghost" size="sm" type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="p-1.5 text-[#A9BDD1]">
+                <X className="w-5 h-5" />
+              </SatinButton>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Tournament Name</label>
+                <input type="text" value={ftDealForm.tournament_name} onChange={(e) => setFtDealForm((f) => ({ ...f, tournament_name: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Director Name</label>
+                <input type="text" value={ftDealForm.director_name} onChange={(e) => setFtDealForm((f) => ({ ...f, director_name: e.target.value }))} placeholder="Tournament Director" className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Deal Method</label>
+                <select value={ftDealForm.deal_method} onChange={(e) => setFtDealForm((f) => ({ ...f, deal_method: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white">
+                  <option value="icm">ICM (Malmuth-Harville)</option>
+                  <option value="chip_chop">Chip Chop</option>
+                  <option value="hybrid">Hybrid (ICM + Chip Chop)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Left To Play (%)</label>
+                <input type="number" min="0" max="50" value={ftDealForm.left_to_play_pct} onChange={(e) => setFtDealForm((f) => ({ ...f, left_to_play_pct: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Remaining Payouts (Comma-Separated Dollars)</label>
+              <input type="text" value={ftDealForm.remaining_payouts} onChange={(e) => setFtDealForm((f) => ({ ...f, remaining_payouts: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Finalists (One Per Line: Player Name, Chips)</label>
+              <textarea rows={4} value={ftDealForm.players_text} onChange={(e) => setFtDealForm((f) => ({ ...f, players_text: e.target.value }))} className="w-full rounded-xl bg-[#0D192E] border border-[#445E77] p-3 text-sm text-white font-mono" />
+            </div>
+            <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
+              Print Final-Table Deal Agreement Receipt
+            </SatinButton>
+          </form>
+        )}
+
+        {quickModal === 'fast_track_prereg' && (
+          <form onSubmit={(e) => handlePrintTournamentThermalSlip('fast_track_prereg', e)} className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-white">Fast-Track Pre-Reg Check-In Ticket (80mm + QR)</h2>
+              <SatinButton variant="ghost" size="sm" type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="p-1.5 text-[#A9BDD1]">
+                <X className="w-5 h-5" />
+              </SatinButton>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Player Name</label>
+                <input type="text" required value={preRegTicketForm.player_name} onChange={(e) => setPreRegTicketForm((f) => ({ ...f, player_name: e.target.value }))} placeholder="Player Full Name" className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Tournament Name</label>
+                <input type="text" value={preRegTicketForm.tournament_name} onChange={(e) => setPreRegTicketForm((f) => ({ ...f, tournament_name: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Flight Label</label>
+                <input type="text" value={preRegTicketForm.flight_label} onChange={(e) => setPreRegTicketForm((f) => ({ ...f, flight_label: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Buy-In ($)</label>
+                <input type="number" min="0" value={preRegTicketForm.buyin_amount} onChange={(e) => setPreRegTicketForm((f) => ({ ...f, buyin_amount: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+            </div>
+            <label className="flex items-center gap-2 text-xs font-bold text-[#F2F7FF]">
+              <input type="checkbox" checked={Boolean(preRegTicketForm.waiver_accepted)} onChange={(e) => setPreRegTicketForm((f) => ({ ...f, waiver_accepted: e.target.checked }))} />
+              Digital Media Waiver Signed ({preRegTicketForm.waiver_version})
+            </label>
+            <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
+              Print Fast-Track Pre-Reg Check-In Ticket
+            </SatinButton>
+          </form>
+        )}
+
+        {quickModal === 'annual_win_loss' && (
+          <form onSubmit={(e) => handlePrintTournamentThermalSlip('annual_win_loss', e)} className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-white">Annual Player Win/Loss Statement</h2>
+              <SatinButton variant="ghost" size="sm" type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="p-1.5 text-[#A9BDD1]">
+                <X className="w-5 h-5" />
+              </SatinButton>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Player Name</label>
+                <input type="text" required value={winLossForm.player_name} onChange={(e) => setWinLossForm((f) => ({ ...f, player_name: e.target.value }))} placeholder="Player Full Name" className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Tax Year</label>
+                <input type="number" min="2020" max="2035" value={winLossForm.tax_year} onChange={(e) => setWinLossForm((f) => ({ ...f, tax_year: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Event Rows (Event Name, Buy-In, Rebuy, Add-On, Payout, Bounties)</label>
+              <textarea rows={4} value={winLossForm.entries_text} onChange={(e) => setWinLossForm((f) => ({ ...f, entries_text: e.target.value }))} className="w-full rounded-xl bg-[#0D192E] border border-[#445E77] p-3 text-sm text-white font-mono" />
+            </div>
+            <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
+              Print Annual Player Win/Loss Statement
+            </SatinButton>
+          </form>
+        )}
+
+        {quickModal === 'winner_press_results' && (
+          <form onSubmit={(e) => handlePrintTournamentThermalSlip('winner_press_results', e)} className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-white">Official Winner Press &amp; Results Sheet</h2>
+              <SatinButton variant="ghost" size="sm" type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="p-1.5 text-[#A9BDD1]">
+                <X className="w-5 h-5" />
+              </SatinButton>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Tournament Name</label>
+                <input type="text" value={winnerPressForm.tournament_name} onChange={(e) => setWinnerPressForm((f) => ({ ...f, tournament_name: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Total Entries</label>
+                <input type="number" min="1" value={winnerPressForm.total_entries} onChange={(e) => setWinnerPressForm((f) => ({ ...f, total_entries: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Prize Pool ($)</label>
+                <input type="number" min="0" value={winnerPressForm.prize_pool} onChange={(e) => setWinnerPressForm((f) => ({ ...f, prize_pool: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Duration (Minutes)</label>
+                <input type="number" min="0" value={winnerPressForm.duration_minutes} onChange={(e) => setWinnerPressForm((f) => ({ ...f, duration_minutes: e.target.value }))} className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-white" />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Official Results (One Per Line: Place, Player Name, Payout)</label>
+              <textarea rows={4} value={winnerPressForm.payouts_text} onChange={(e) => setWinnerPressForm((f) => ({ ...f, payouts_text: e.target.value }))} className="w-full rounded-xl bg-[#0D192E] border border-[#445E77] p-3 text-sm text-white font-mono" />
+            </div>
+            <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
+              Print Official Winner Press &amp; Results Sheet
+            </SatinButton>
+          </form>
         )}
         </SatinDialog>
 
