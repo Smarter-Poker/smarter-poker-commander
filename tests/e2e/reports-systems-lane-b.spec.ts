@@ -140,7 +140,10 @@ async function reportsFixture(page: Page, baseURL: string | undefined): Promise<
 async function open(page: Page, route: string) {
   await page.goto(route);
   const pin = page.getByPlaceholder('• • • •');
-  if (await pin.isVisible({ timeout: 4000 }).catch(() => false)) {
+  // Hydration can show the PIN after navigation. Wait for either legitimate state.
+  const content = page.locator('.cmd-metric-card').first();
+  await expect(pin.or(content).first()).toBeVisible({ timeout: 15000 });
+  if (await pin.isVisible()) {
     await pin.fill('0000');
     await page.getByRole('button', { name: 'Unlock', exact: true }).click();
   }

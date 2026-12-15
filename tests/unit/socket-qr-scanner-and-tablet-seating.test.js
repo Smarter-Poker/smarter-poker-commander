@@ -917,7 +917,7 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
     expect(powerHostSrc).toContain('isReceiptVerifyScan');
     expect(powerHostSrc).toContain('isStaffBadgeScan');
     expect(powerHostSrc).toContain('commander-scanner-armed-pill');
-    expect(powerHostSrc).toContain('bottom-3 right-3');
+    expect(powerHostSrc).toContain('data-scanner-status-row');
     expect(powerHostSrc).toContain('pointer-events-none');
     expect(powerHostSrc).toContain('CARD_REVOKED');
     expect(read('src/components/commander/settings/ScannerHardwarePanel.jsx')).toContain('scanner-health-telemetry');

@@ -172,6 +172,7 @@ function ClassicStreamOverlay() {
   const bgMode = firstQueryValue(router.query.bg).toLowerCase() === 'chroma' ? 'chroma' : 'transparent';
   const positionMode = firstQueryValue(router.query.position).toLowerCase() === 'top' ? 'top' : 'bottom';
   const delaySec = clampStreamDelaySeconds(firstQueryValue(router.query.delay_sec || router.query.delaySec));
+  const eventsEnabled = ['1', 'true'].includes(firstQueryValue(router.query.events).toLowerCase());
   const rawWidget = firstQueryValue(router.query.widget).toLowerCase().replace(/_/g, '-');
   const normalizedWidget = rawWidget === 'heads-up'
     ? 'headsup'
@@ -213,6 +214,7 @@ function ClassicStreamOverlay() {
   const clockAnchorRef = useRef(null);
   const isRunningRef = useRef(false);
   const timerRef = useRef(null);
+  const prevObsEventStateRef = useRef(null);
 
   // Resolve tournamentId directly or auto-discover active/upcoming tournament for venueId
   // When ?table=N is provided without tournamentId, run in Cash Feature Table mode.
@@ -671,6 +673,63 @@ function ClassicStreamOverlay() {
   const levelDisplay = onBreak
     ? 'Break'
     : `Level ${asNumber(currentBlind?.level, asNumber(tournament.current_level, 0) + 1)}`;
+
+  // Reset OBS event baseline when switching tournament or delay window
+  useEffect(() => {
+    prevObsEventStateRef.current = null;
+  }, [resolvedTournamentId, delaySec]);
+
+  // Emit structured OBS automation events (?events=1) aligned to delayed overlay state
+  useEffect(() => {
+    if (!eventsEnabled || !overlayData || isCashTableMode) return;
+    const displayLevelNum = asNumber(currentBlind?.level, asNumber(tournament.current_level, 0) + 1);
+    const paidPlacesCount = asArray(overlayData.payoutPlaces).length || asNumber(tournament.paying_places, 0);
+    const inTheMoneyNow = Boolean(paidPlacesCount > 0 && playersRemaining > 0 && playersRemaining <= paidPlacesCount);
+    const h4hNow = Boolean(overlayData.handForHand);
+    const finalHandsNow = Boolean(overlayData.clock?.finalHands?.active);
+
+    const prev = prevObsEventStateRef.current;
+    prevObsEventStateRef.current = {
+      level: displayLevelNum,
+      onBreak,
+      inTheMoney: inTheMoneyNow,
+      handForHand: h4hNow,
+      finalHands: finalHandsNow,
+    };
+    if (!prev) return;
+
+    const emitObsEvent = (eventName) => {
+      if (typeof window === 'undefined') return;
+      const payload = {
+        type: 'commander_obs_event',
+        event: eventName,
+        tournamentId: resolvedTournamentId || null,
+        level: displayLevelNum,
+        delaySec,
+        emittedAt: new Date().toISOString(),
+      };
+      try {
+        if (window.parent && typeof window.parent.postMessage === 'function') {
+          window.parent.postMessage(payload, window.location.origin);
+        }
+      } catch { /* ignore postMessage errors */ }
+      try {
+        const BcCtor = typeof window.BroadcastChannel === 'function'
+          ? window.BroadcastChannel
+          : (typeof BroadcastChannel === 'function' ? BroadcastChannel : null);
+        if (BcCtor) {
+          const ch = new BcCtor('commander-obs-events');
+          ch.postMessage(payload);
+          ch.close?.();
+        }
+      } catch { /* ignore BroadcastChannel errors */ }
+    };
+
+    if (!onBreak && displayLevelNum > prev.level) emitObsEvent('level_up');
+    if (inTheMoneyNow && !prev.inTheMoney) emitObsEvent('in_the_money');
+    if (h4hNow && !prev.handForHand) emitObsEvent('hand_for_hand');
+    if (finalHandsNow && !prev.finalHands) emitObsEvent('final_hands');
+  }, [eventsEnabled, overlayData, isCashTableMode, currentBlind?.level, tournament.current_level, tournament.paying_places, playersRemaining, onBreak, resolvedTournamentId, delaySec]);
 
   const statusLabel = formatStatusLabel(tournament.status, isRunning, isPaused, onBreak);
   const isChroma = bgMode === 'chroma';
