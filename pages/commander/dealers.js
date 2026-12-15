@@ -1106,6 +1106,35 @@ export default function DealersPage() {
             <History className="w-4 h-4 inline-block mr-2" />
             Rotation History ({rotations.length})
           </button>
+          {dealers.length > 0 && (
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const { printBatchMemberCards } = await import('../../src/lib/commander/memberCardPrint');
+                  const printable = dealers
+                    .filter((d) => d && d.is_active !== false)
+                    .map((d) => ({
+                      id: d.id,
+                      display_name: d.name,
+                      role: 'dealer',
+                      member_number: d.employee_id || d.id,
+                      qr_code: `STAFF-${venueId || 'CLUB'}-${String(d.employee_id || d.id).slice(0, 8).toUpperCase()}`,
+                    }));
+                  if (printable.length === 0) {
+                    setToast({ type: 'error', text: 'No Active Dealers To Print' });
+                    return;
+                  }
+                  printBatchMemberCards(printable, { venueName: staff?.venue_name || 'Poker Club', badgeLabel: 'DEALER' });
+                } catch {
+                  setToast({ type: 'error', text: 'Unable To Open Dealer Badge Print Sheet' });
+                }
+              }}
+              className="ml-auto my-1.5 px-3 py-1.5 min-h-[36px] cmd-btn cmd-btn-secondary text-xs font-semibold whitespace-nowrap"
+            >
+              Print Dealer Badges
+            </button>
+          )}
         </div>
 
         <main className="max-w-4xl mx-auto px-4 py-6 space-y-6">

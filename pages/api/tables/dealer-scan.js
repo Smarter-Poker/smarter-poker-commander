@@ -25,6 +25,14 @@ import {
   isTournamentTableRow,
   extractEntryVerificationFields,
 } from '../../../src/lib/commander/tableTabletAuth';
+import { computePushStringMismatch } from '../../../src/lib/commander/dealerString';
+import {
+  isFloorRequestId,
+  floorStepKey,
+  claimFloorReceipt,
+  settleFloorReceipt,
+  receiptConflict,
+} from '../../../src/lib/commander/floorOperationServer';
 
 const SEAT_HOLD_TAG_RE = /\[SEAT_HOLD:T(\d+)(?::S(\d+))?\]/i;
 
@@ -191,6 +199,53 @@ export default async function handler(req, res) {
           }
 
           const resolvedDealerId = matchedDealer.id;
+
+          // Optional Idempotency-Key deduplication for >60s offline Wi-Fi replay safety
+          const rawIdemHeader = req.headers?.['idempotency-key'] || req.headers?.['x-idempotency-key'] || '';
+          const rawIdem = String(Array.isArray(rawIdemHeader) ? rawIdemHeader[0] : rawIdemHeader || '').trim();
+          const receiptKey = rawIdem
+              ? (isFloorRequestId(rawIdem) ? rawIdem : floorStepKey(rawIdem, 'tables_dealer_scan'))
+              : null;
+          let receiptClaimed = false;
+          if (receiptKey) {
+              try {
+                  const claim = await claimFloorReceipt(
+                      sb,
+                      venue_id,
+                      receiptKey,
+                      'tables_dealer_scan',
+                      { qr_code: String(qr_code || '').trim(), table_number: resolvedTableNumber },
+                  );
+                  if (claim.state === 'replay' && claim.result) {
+                      return res.status(200).json({ success: true, data: { ...claim.result, replayed: true } });
+                  }
+                  if (claim.state === 'pending' || claim.state === 'changed') {
+                      return receiptConflict(res, claim);
+                  }
+                  receiptClaimed = true;
+              } catch (receiptErr) {
+                  console.warn('[tables/dealer-scan] idempotency receipt warning (non-fatal):', receiptErr?.message || receiptErr);
+              }
+          }
+
+          // Live push-string mismatch check before closing incoming dealer's prior rotation
+          let pushStringWarning = null;
+          try {
+              const [inUseRes, dealerRotRes] = await Promise.all([
+                  sb.from('commander_tables').select('table_number').eq('venue_id', venue_id).eq('status', 'in_use').limit(100),
+                  sb.from('commander_dealer_rotations').select('dealer_id, table_number, ended_at').eq('venue_id', venue_id).eq('dealer_id', resolvedDealerId).is('ended_at', null).limit(5),
+              ]);
+              pushStringWarning = computePushStringMismatch({
+                  dealerId: resolvedDealerId,
+                  dealerName: staff.display_name,
+                  targetTableNumber: resolvedTableNumber,
+                  inUseTables: Array.isArray(inUseRes?.data) ? inUseRes.data : [],
+                  activeRotations: Array.isArray(dealerRotRes?.data) ? dealerRotRes.data : [],
+              });
+          } catch (psErr) {
+              console.warn('[tables/dealer-scan] live push-string check warning:', psErr?.message || psErr);
+          }
+
           let outgoingDealerName = null;
           let outgoingDurationMinutes = null;
           let newRotationId = null;
@@ -540,26 +595,37 @@ export default async function handler(req, res) {
               event_type: 'dealer_push_in',
           });
 
+          const responseData = {
+              dealer_name: staff.display_name,
+              dealer_role: staff.role,
+              table_number: resolvedTableNumber,
+              game_type: game?.game_type || tableRow?.game_type || null,
+              stakes: game?.stakes || tableRow?.stakes || null,
+              rotation_id: newRotationId,
+              started_at: nowIso,
+              outgoing_down_minutes: outgoingDurationMinutes,
+              ...(pushStringWarning ? { push_string_warning: pushStringWarning } : {}),
+              handoff_summary: {
+                  outgoing_dealer_name: outgoingDealerName,
+                  down_number: downNumber,
+                  meal_breaks: mealBreaksCount,
+                  pending_verify_count: pendingVerifyCount,
+                  open_floor_calls: openFloorCallsCount,
+                  incoming_holds: incomingHoldsCount,
+              },
+          };
+
+          if (receiptClaimed && receiptKey) {
+              try {
+                  await settleFloorReceipt(sb, venue_id, receiptKey, responseData);
+              } catch (settleErr) {
+                  console.warn('[tables/dealer-scan] idempotency settle warning:', settleErr?.message || settleErr);
+              }
+          }
+
           return res.status(200).json({
               success: true,
-              data: {
-                  dealer_name: staff.display_name,
-                  dealer_role: staff.role,
-                  table_number: resolvedTableNumber,
-                  game_type: game?.game_type || tableRow?.game_type || null,
-                  stakes: game?.stakes || tableRow?.stakes || null,
-                  rotation_id: newRotationId,
-                  started_at: nowIso,
-                  outgoing_down_minutes: outgoingDurationMinutes,
-                  handoff_summary: {
-                      outgoing_dealer_name: outgoingDealerName,
-                      down_number: downNumber,
-                      meal_breaks: mealBreaksCount,
-                      pending_verify_count: pendingVerifyCount,
-                      open_floor_calls: openFloorCallsCount,
-                      incoming_holds: incomingHoldsCount,
-                  },
-              },
+              data: responseData,
           });
       } catch (err) {
           console.warn('Dealer scan error:', err);

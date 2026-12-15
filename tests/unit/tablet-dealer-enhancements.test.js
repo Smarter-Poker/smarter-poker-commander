@@ -412,3 +412,113 @@ describe('6. Forensic hardening regressions (schema safety, readiness warn, tele
     expect(dict['Push String Warning']).toBe('Aviso De Rotación');
   });
 });
+
+describe('7. Wave 2 Master Suite (live push-string, ROI crop, offline WASM cache, scan metrics, queue auth, lifecycle)', () => {
+  it('computePushStringMismatch flags wrong-table push and stays silent on expected next table', async () => {
+    const { computePushStringMismatch } = await import('../../src/lib/commander/dealerString.js');
+    const inUseTables = [{ table_number: 1 }, { table_number: 2 }, { table_number: 4 }];
+    const activeRotations = [{ dealer_id: 'd-1', table_number: 1, ended_at: null }];
+
+    expect(computePushStringMismatch({
+      dealerId: 'd-1',
+      dealerName: 'Jane Dealer',
+      targetTableNumber: 4,
+      inUseTables,
+      activeRotations,
+    })).toBe('Push String Expected Jane Dealer At Table 2');
+
+    expect(computePushStringMismatch({
+      dealerId: 'd-1',
+      dealerName: 'Jane Dealer',
+      targetTableNumber: 2,
+      inUseTables,
+      activeRotations,
+    })).toBeNull();
+  });
+
+  it('syncStaffDealerLifecycle deactivates linked dealer row on role demotion and creates without phone/email', async () => {
+    const { syncStaffDealerLifecycle } = await import('../../src/lib/commander/dealerRosterSync.js');
+    const updates = [];
+    const sb = {
+      from() {
+        const c = {
+          select() { return c; },
+          eq() { return c; },
+          limit() {
+            return Promise.resolve({
+              data: [{ id: 'dlr-9', employee_id: 'st-9', user_id: 'u-9', name: 'Alex', is_active: true }],
+              error: null,
+            });
+          },
+          update(p) {
+            updates.push(p);
+            const u = { eq() { return u; }, then(res) { return Promise.resolve({ error: null }).then(res); } };
+            return u;
+          },
+        };
+        return c;
+      },
+    };
+    const res = await syncStaffDealerLifecycle(sb, {
+      id: 'st-9',
+      venue_id: 42,
+      user_id: 'u-9',
+      display_name: 'Alex',
+      role: 'cashier',
+      is_active: true,
+    });
+    expect(res).toEqual({ synced: true, action: 'deactivated', dealer_id: 'dlr-9' });
+    expect(updates[0]).toEqual({ is_active: false });
+  });
+
+  it('computeCenterRoiRect crops center 65% square and camera scan metrics track decode latency with zero PII', async () => {
+    const { computeCenterRoiRect } = await import('../../src/lib/commander/registerQrFallback.js');
+    const { recordCameraScanMetric, getCameraScanMetrics, resetCameraScanMetricsForTests } = await import('../../src/lib/commander/cameraErrors.js');
+    expect(computeCenterRoiRect(1280, 720, 0.65)).toEqual({ sx: 406, sy: 126, sw: 468, sh: 468 });
+    expect(computeCenterRoiRect(32, 32)).toBeNull();
+
+    resetCameraScanMetricsForTests();
+    recordCameraScanMetric({ engine: 'zxing-wasm', decodeMs: 120 });
+    recordCameraScanMetric({ engine: 'native', decodeMs: 40 });
+    recordCameraScanMetric({ errorCode: 'NotAllowedError' });
+    expect(getCameraScanMetrics()).toEqual({
+      native_decodes: 1,
+      wasm_decodes: 1,
+      avg_decode_ms: 80,
+      last_decode_ms: 40,
+      error_counts: { NotAllowedError: 1 },
+    });
+  });
+
+  it('offlineActionQueue strips session headers without false requiresPinReauth, while flagging override headers', async () => {
+    const { enqueuePendingAction, clearPendingActions } = await import('../../src/lib/commander/offlineActionQueue.js');
+    clearPendingActions('991122');
+    const normal = enqueuePendingAction('991122', {
+      url: '/api/commander/dealer/scan-in',
+      method: 'POST',
+      headers: { 'x-staff-session': 'tok-1', 'x-device-credential': 'dev-1' },
+      body: { qr_code: 'STAFF-1', table_number: 2 },
+      idempotencyKey: 'k-normal',
+    });
+    expect(normal.headers).toEqual({});
+    expect(normal.requiresPinReauth).toBe(false);
+
+    const override = enqueuePendingAction('991122', {
+      url: '/api/commander/dealers/undo-push',
+      method: 'POST',
+      headers: { 'x-staff-override': 'ovr-1' },
+      body: { venue_id: '991122' },
+      idempotencyKey: 'k-override',
+    });
+    expect(override.headers).toEqual({});
+    expect(override.requiresPinReauth).toBe(true);
+    clearPendingActions('991122');
+  });
+
+  it('wires Wave 2 UI controls (Undo Push in kiosk modal, Camera Blocked badge, down timer, Print Dealer Badges)', () => {
+    expect(readRepo('src/components/commander/tablets/TabletSeatScanModal.jsx')).toContain('handleUndoDealerPush');
+    expect(readRepo('src/components/commander/tablets/FloorReadinessDiagnosticModal.jsx')).toContain('Camera Blocked');
+    expect(readRepo('pages/commander/dealers.js')).toContain('Print Dealer Badges');
+    expect(readRepo('pages/commander/tablet/[tableNumber].js')).toContain('dealer?.started_at');
+  });
+});

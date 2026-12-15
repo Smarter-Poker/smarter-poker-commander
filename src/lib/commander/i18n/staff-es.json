@@ -17452,5 +17452,16 @@
   "Team Captain Roster Requests": "Solicitudes De Plantilla De Capitanes",
   "Verify Point Curve Balance Before Saving": "Verifica El Balance De La Curva De Puntos Antes De Guardar",
   "Wildcard": "Comodín",
-  "Wildcard Finale Seats": "Asientos Comodín Para La Final"
+  "Wildcard Finale Seats": "Asientos Comodín Para La Final",
+  "Print Dealer Badges": "Imprimir Credenciales De Crupieres",
+  "No Active Dealers To Print": "No Hay Crupieres Activos Para Imprimir",
+  "Unable To Open Dealer Badge Print Sheet": "No Se Pudo Abrir La Hoja De Impresión De Credenciales",
+  "Camera Blocked": "Cámara Bloqueada",
+  "{{1}} Camera Blocked": "{{1}} Cámara Bloqueada",
+  "Allow Camera Access In Browser Settings On This Tablet": "Permite El Acceso A La Cámara En La Configuración Del Navegador En Esta Tableta",
+  "Dealer Badge Is Inactive. Ask Floor To Reactivate In Staff": "La Credencial Del Crupier Está Inactiva. Pide Al Piso Reactivarla En Personal",
+  "Staff Role Is Not Authorized To Deal. Update Role In Staff": "El Rol Del Personal No Está Autorizado Para Repartir. Actualiza El Rol En Personal",
+  "Badge Belongs To A Different Venue": "La Credencial Pertenece A Otra Sala",
+  "Unable To Undo Dealer Push": "No Se Pudo Deshacer El Cambio De Crupier",
+  "Network Error Undoing Dealer Push": "Error De Red Al Deshacer El Cambio De Crupier"
 }
