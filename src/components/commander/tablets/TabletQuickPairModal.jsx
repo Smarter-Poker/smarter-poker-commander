@@ -40,6 +40,11 @@ import {
 } from '../../../lib/commander/tabletQuickPair';
 import { HARDWARE_SCAN_EVENT } from '../../../lib/commander/hardwareWedge';
 import { acquireTabletCameraStream, formatCameraError } from '../../../lib/commander/cameraErrors';
+import {
+  OFFLINE_TAKEOVER_MS,
+  runTabletPreMountCheck,
+  triggerTabletScanFeedback,
+} from '../../../lib/commander/tabletKioskGuards';
 
 export default function TabletQuickPairModal({
   open = false,
@@ -51,6 +56,7 @@ export default function TabletQuickPairModal({
   registryError = false,
   claimingTable = null,
   onClaimTable,
+  onTakeoverOfflineTable,
   onRedeemQrPairing,
   onRefreshStatus,
   onClose,
@@ -60,6 +66,8 @@ export default function TabletQuickPairModal({
   const [manualInput, setManualInput] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [redeemingQr, setRedeemingQr] = useState(false);
+  const [takingOverTable, setTakingOverTable] = useState(null);
+  const [preMountCheck, setPreMountCheck] = useState(null);
 
   const videoRef = useRef(null);
   const streamRef = useRef(null);
@@ -96,6 +104,7 @@ export default function TabletQuickPairModal({
     const parsed = parseScannedTabletPairingInput(rawVal, venueId);
     if (!parsed.ok) {
       qrSubmitRef.current = false;
+      triggerTabletScanFeedback('error');
       setErrorMsg(parsed.error || 'Invalid Pairing QR Code');
       return false;
     }
@@ -105,6 +114,7 @@ export default function TabletQuickPairModal({
     const assignState = resolveTableAssignmentState(parsed.tableNumber, displayStatus, localPid);
     if (assignState.takenByOther) {
       qrSubmitRef.current = false;
+      triggerTabletScanFeedback('error');
       setErrorMsg(`Table ${parsed.tableNumber} Is Already Assigned To Another Tablet - Choose An Open Table Below`);
       return false;
     }
@@ -120,19 +130,23 @@ export default function TabletQuickPairModal({
           scannedVenueId: parsed.venueId,
         });
         if (!ok) {
+          triggerTabletScanFeedback('error');
           onRefreshStatus?.();
           setErrorMsg(`Could Not Pair Table ${parsed.tableNumber} - Check If Position Was Just Taken`);
           return false;
         }
+        triggerTabletScanFeedback('success');
         return true;
       }
       if (parsed.kind === 'table_url') {
         const ok = await onClaimRef.current?.(parsed.tableNumber);
         if (!ok) {
+          triggerTabletScanFeedback('error');
           onRefreshStatus?.();
           setErrorMsg(`Could Not Claim Table ${parsed.tableNumber} - Check If Position Was Just Taken`);
           return false;
         }
+        triggerTabletScanFeedback('success');
         return true;
       }
       return false;
@@ -230,15 +244,21 @@ export default function TabletQuickPairModal({
       setErrorMsg('');
       setManualInput('');
       setRedeemingQr(false);
+      setTakingOverTable(null);
       qrSubmitRef.current = false;
       return undefined;
     }
+    let active = true;
     setErrorMsg('');
     setManualInput('');
+    runTabletPreMountCheck().then((res) => {
+      if (active) setPreMountCheck(res);
+    }).catch(() => {});
     if (initialMode === 'qr') {
       startCameraRef.current('environment');
     }
     return () => {
+      active = false;
       stopCamera();
     };
   }, [open, initialMode, stopCamera]);
@@ -279,10 +299,18 @@ export default function TabletQuickPairModal({
         : liveGame?.stakes
           ? `${liveGame.stakes} ${(liveGame.game_type || table.game_type || 'Cash').toUpperCase()}`
           : (table.table_name && table.table_name !== `Table ${tNum}` ? table.table_name : `${table.max_seats || 9}-Seat Table`);
+      const rawEntry = displayStatus && typeof displayStatus === 'object'
+        ? (displayStatus[tNum] || displayStatus[String(tNum)] || null)
+        : null;
+      const entry = Array.isArray(rawEntry) ? (rawEntry[0] || null) : rawEntry;
+      const hbMs = entry?.last_heartbeat ? new Date(entry.last_heartbeat).getTime() : NaN;
+      const hbAgeMs = Number.isFinite(hbMs) ? Math.max(0, Date.now() - hbMs) : Infinity;
+      const canTakeoverOffline = Boolean(state.takenByOther && (!state.isOnline || hbAgeMs > OFFLINE_TAKEOVER_MS));
       return {
         table,
         tNum,
         subtitle,
+        canTakeoverOffline,
         ...state,
       };
     });
@@ -291,7 +319,7 @@ export default function TabletQuickPairModal({
   const openCount = useMemo(() => tableRows.filter((r) => r.isOpen).length, [tableRows]);
   const takenCount = tableRows.length - openCount;
   const checkingRegistry = displayStatus === null && !registryError;
-  const busy = claimingTable !== null || redeemingQr;
+  const busy = claimingTable !== null || redeemingQr || takingOverTable !== null;
 
   const toggleCameraFacing = () => {
     const next = cameraFacing === 'environment' ? 'user' : 'environment';
@@ -305,8 +333,25 @@ export default function TabletQuickPairModal({
     // Trigger native browser fullscreen synchronously inside the user tap gesture
     requestTabletFullscreen().catch(() => {});
     const ok = await onClaimTable?.(tNum);
+    triggerTabletScanFeedback(ok ? 'success' : 'error');
     if (!ok) {
       onRefreshStatus?.();
+    }
+  };
+
+  const handleTakeoverOffline = async (tNum) => {
+    if (busy || checkingRegistry || !onTakeoverOfflineTable) return;
+    setErrorMsg('');
+    setTakingOverTable(tNum);
+    requestTabletFullscreen().catch(() => {});
+    try {
+      const ok = await onTakeoverOfflineTable(tNum);
+      triggerTabletScanFeedback(ok ? 'success' : 'error');
+      if (!ok) {
+        onRefreshStatus?.();
+      }
+    } finally {
+      setTakingOverTable(null);
     }
   };
 
@@ -355,6 +400,66 @@ export default function TabletQuickPairModal({
           <X size={18} aria-hidden="true" />
         </SatinButton>
       </div>
+
+      {/* Pre-Mount Device Readiness Strip */}
+      {preMountCheck && (
+        <div
+          data-testid="pre-mount-device-check"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 8,
+            marginBottom: 14,
+            padding: '8px 12px',
+            borderRadius: 10,
+            background: 'rgba(10, 24, 41, 0.85)',
+            border: '1px solid #2A4560',
+            fontSize: 11,
+            fontWeight: 700,
+          }}
+        >
+          <span style={{ color: '#9FB3C8', marginRight: 2 }}>Device Check:</span>
+          <span style={{
+            padding: '2px 8px', borderRadius: 999,
+            background: preMountCheck.kioskReady ? 'rgba(16, 84, 174, 0.22)' : 'rgba(148, 163, 184, 0.16)',
+            border: `1px solid ${preMountCheck.kioskReady ? 'rgba(16, 84, 174, 0.6)' : 'rgba(148, 163, 184, 0.4)'}`,
+            color: preMountCheck.kioskReady ? '#F2F7FF' : '#BDD0E2',
+          }}>
+            {preMountCheck.standalone ? 'Home Screen App' : preMountCheck.fullscreen ? 'Full Screen Ready' : 'Browser Tab Mode'}
+          </span>
+          <span style={{
+            padding: '2px 8px', borderRadius: 999,
+            background: preMountCheck.camera === 'denied' || preMountCheck.camera === 'unsupported'
+              ? 'rgba(239, 68, 68, 0.16)' : 'rgba(16, 84, 174, 0.22)',
+            border: `1px solid ${preMountCheck.camera === 'denied' || preMountCheck.camera === 'unsupported'
+              ? 'rgba(239, 68, 68, 0.5)' : 'rgba(16, 84, 174, 0.6)'}`,
+            color: preMountCheck.camera === 'denied' || preMountCheck.camera === 'unsupported' ? '#FCA5A5' : '#F2F7FF',
+          }}>
+            {preMountCheck.camera === 'denied'
+              ? 'Camera Denied'
+              : preMountCheck.camera === 'unsupported'
+                ? 'No Camera'
+                : 'Camera Ready'}
+          </span>
+          <span style={{
+            padding: '2px 8px', borderRadius: 999,
+            background: preMountCheck.online ? 'rgba(16, 84, 174, 0.22)' : 'rgba(239, 68, 68, 0.16)',
+            border: `1px solid ${preMountCheck.online ? 'rgba(16, 84, 174, 0.6)' : 'rgba(239, 68, 68, 0.5)'}`,
+            color: preMountCheck.online ? '#F2F7FF' : '#FCA5A5',
+          }}>
+            {preMountCheck.online ? 'Network Online' : 'Network Offline'}
+          </span>
+          <span style={{
+            padding: '2px 8px', borderRadius: 999,
+            background: preMountCheck.wakeLock ? 'rgba(16, 84, 174, 0.22)' : 'rgba(148, 163, 184, 0.14)',
+            border: `1px solid ${preMountCheck.wakeLock ? 'rgba(16, 84, 174, 0.55)' : 'rgba(148, 163, 184, 0.35)'}`,
+            color: preMountCheck.wakeLock ? '#F2F7FF' : '#BDD0E2',
+          }}>
+            {preMountCheck.wakeLock ? 'Wake Lock Supported' : 'Standard Screen Timer'}
+          </span>
+        </div>
+      )}
 
       {/* Error Banner */}
       {errorMsg && (
@@ -528,71 +633,85 @@ export default function TabletQuickPairModal({
           >
             {tableRows.map((row) => {
               const isClaimingThis = claimingTable === row.tNum;
+              const isTakingOverThis = takingOverTable === row.tNum;
               const disabled = row.takenByOther || busy;
               return (
-                <SatinButton
-                  key={row.tNum}
-                  variant={row.takenByOther ? 'secondary' : 'primary'}
-                  size="lg"
-                  disabled={disabled}
-                  data-testid={`quick-claim-table-btn-${row.tNum}`}
-                  onClick={() => handleTapClaimTable(row.tNum)}
-                  style={{
-                    minHeight: 78,
-                    width: '100%',
-                    padding: '12px 14px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'flex-start',
-                    justifyContent: 'space-between',
-                    gap: 6,
-                    textAlign: 'left',
-                    opacity: row.takenByOther ? 0.52 : 1,
-                  }}
-                >
-                  <div style={{ display: 'flex', width: '100%', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <span style={{ fontSize: 15, fontWeight: 800, color: '#F2F7FF' }}>
-                      {isClaimingThis
-                        ? `Assigning Table ${row.tNum}...`
-                        : row.takenByOther
-                          ? `Table ${row.tNum} · Taken`
-                          : `This Device Is Table ${row.tNum}`}
-                    </span>
-                    {isClaimingThis ? (
-                      <Loader2 size={15} style={{ animation: 'spin 1s linear infinite' }} aria-hidden="true" />
-                    ) : row.takenByOther ? (
-                      <Lock size={14} color="#9FB3C8" aria-hidden="true" />
-                    ) : row.ownedByThisDevice ? (
-                      <CheckCircle2 size={15} color="#F2F7FF" aria-hidden="true" />
-                    ) : (
-                      <Maximize2 size={14} color="#F2F7FF" aria-hidden="true" />
-                    )}
-                  </div>
-
-                  <div style={{ display: 'flex', width: '100%', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: 11, fontWeight: 600, color: '#BDD0E2', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {row.subtitle}
-                    </span>
-                    <span style={{
-                      display: 'inline-flex', alignItems: 'center', gap: 4,
-                      fontSize: 10, fontWeight: 800, padding: '2px 7px', borderRadius: 999,
-                      background: row.takenByOther ? 'rgba(15, 23, 42, 0.55)' : 'rgba(6, 19, 33, 0.55)',
-                      border: `1px solid ${row.takenByOther ? 'rgba(148, 163, 184, 0.4)' : 'rgba(242, 247, 255, 0.35)'}`,
-                      color: row.takenByOther ? '#BDD0E2' : '#F2F7FF',
-                    }}>
-                      {row.takenByOther ? (
-                        <>
-                          {row.isOnline && <Wifi size={10} aria-hidden="true" />}
-                          {row.holderLabel ? `Taken · ${row.holderLabel}` : 'Already Taken'}
-                        </>
+                <div key={row.tNum} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <SatinButton
+                    variant={row.takenByOther ? 'secondary' : 'primary'}
+                    size="lg"
+                    disabled={disabled}
+                    data-testid={`quick-claim-table-btn-${row.tNum}`}
+                    onClick={() => handleTapClaimTable(row.tNum)}
+                    style={{
+                      minHeight: 78,
+                      width: '100%',
+                      padding: '12px 14px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'flex-start',
+                      justifyContent: 'space-between',
+                      gap: 6,
+                      textAlign: 'left',
+                      opacity: row.takenByOther ? 0.52 : 1,
+                    }}
+                  >
+                    <div style={{ display: 'flex', width: '100%', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <span style={{ fontSize: 15, fontWeight: 800, color: '#F2F7FF' }}>
+                        {isClaimingThis
+                          ? `Assigning Table ${row.tNum}...`
+                          : row.takenByOther
+                            ? `Table ${row.tNum} · Taken`
+                            : `This Device Is Table ${row.tNum}`}
+                      </span>
+                      {isClaimingThis ? (
+                        <Loader2 size={15} style={{ animation: 'spin 1s linear infinite' }} aria-hidden="true" />
+                      ) : row.takenByOther ? (
+                        <Lock size={14} color="#9FB3C8" aria-hidden="true" />
                       ) : row.ownedByThisDevice ? (
-                        'This Tablet · Lock'
+                        <CheckCircle2 size={15} color="#F2F7FF" aria-hidden="true" />
                       ) : (
-                        'Open · Lock Full Screen'
+                        <Maximize2 size={14} color="#F2F7FF" aria-hidden="true" />
                       )}
-                    </span>
-                  </div>
-                </SatinButton>
+                    </div>
+
+                    <div style={{ display: 'flex', width: '100%', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: 11, fontWeight: 600, color: '#BDD0E2', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {row.subtitle}
+                      </span>
+                      <span style={{
+                        display: 'inline-flex', alignItems: 'center', gap: 4,
+                        fontSize: 10, fontWeight: 800, padding: '2px 7px', borderRadius: 999,
+                        background: row.takenByOther ? 'rgba(15, 23, 42, 0.55)' : 'rgba(6, 19, 33, 0.55)',
+                        border: `1px solid ${row.takenByOther ? 'rgba(148, 163, 184, 0.4)' : 'rgba(242, 247, 255, 0.35)'}`,
+                        color: row.takenByOther ? '#BDD0E2' : '#F2F7FF',
+                      }}>
+                        {row.takenByOther ? (
+                          <>
+                            {row.isOnline && <Wifi size={10} aria-hidden="true" />}
+                            {row.holderLabel ? `Taken · ${row.holderLabel}` : 'Already Taken'}
+                          </>
+                        ) : row.ownedByThisDevice ? (
+                          'This Tablet · Lock'
+                        ) : (
+                          'Open · Lock Full Screen'
+                        )}
+                      </span>
+                    </div>
+                  </SatinButton>
+                  {row.canTakeoverOffline && onTakeoverOfflineTable && (
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      disabled={busy}
+                      data-testid={`quick-takeover-offline-btn-${row.tNum}`}
+                      onClick={() => handleTakeoverOffline(row.tNum)}
+                      style={{ minHeight: 44, width: '100%', fontSize: 12, fontWeight: 800 }}
+                    >
+                      {isTakingOverThis ? `Taking Over Table ${row.tNum}...` : `Take Over Offline Table ${row.tNum}`}
+                    </SatinButton>
+                  )}
+                </div>
               );
             })}
           </div>
