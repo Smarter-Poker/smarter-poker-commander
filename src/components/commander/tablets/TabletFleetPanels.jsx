@@ -763,6 +763,7 @@ function extractGlobalTimeBankBonus(settings) {
 export function FullscreenTableChrome({
   theme,
   venueName,
+  headerGameName,
   fullscreenTable,
   lockedTable,
   isTournamentTable,
@@ -866,6 +867,7 @@ export function FullscreenTableChrome({
     bags_unbagged: false,
   });
   const [breakReadyBusy, setBreakReadyBusy] = useState(false);
+  const [tournamentToolsOpen, setTournamentToolsOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(() => (
     typeof document !== 'undefined' ? isTabletFullscreenOrStandalone(document, window) : true
   ));
@@ -891,6 +893,15 @@ export function FullscreenTableChrome({
 
   // Wave 5/6 Floor Tools drawer state (collapsed by default, lazy-loaded via next/dynamic)
   const [wave5BarOpen, setWave5BarOpen] = useState(false);
+
+  // Never leave a previous table's actions exposed after a kiosk handoff.
+  useEffect(() => {
+    setTournamentToolsOpen(false);
+    setWave5BarOpen(false);
+  }, [fullscreenTableNum, fullscreenTable?.tournament_id, lockedTable]);
+  useEffect(() => {
+    if (!tournamentToolsOpen) setWave5BarOpen(false);
+  }, [tournamentToolsOpen]);
 
   useEffect(() => {
     setSeatTimeBanks({});
@@ -1157,10 +1168,208 @@ export function FullscreenTableChrome({
 
   return (
     <div data-dark-surface="true" onClickCapture={tabletControlFeedback} className="tt-fullscreen tt-premium" data-tablet-theme={tabletTheme(theme)} style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#1a1f22', display: 'flex', flexDirection: 'column', animation: 'fullscreenIn 0.2s ease-out', overscrollBehavior: 'none', touchAction: 'manipulation', overflow: 'hidden', height: '100dvh', width: '100vw' }}>
-      <header className="tt-header"><TabletFeedbackControls /><strong>Table {String(n).padStart(2, '0')}</strong>
-        <span>{isTournamentTable(fullscreenTable) ? tabletTournamentTitle(fullscreenTable._tournamentData || fullscreenTable.tournament) : fullscreenTable.stakes || 'Cash Game'}<small>{venueName}</small></span>
-        <span className="tt-occupancy">{fullscreenSeats.length} / {fullscreenTable.max_seats || 9} Seated</span>
+      <header className="tt-header">
+        <div className="tt-header-identity"><strong>Table {String(n).padStart(2, '0')}</strong>{tabletTheme(theme) !== 'arctic-steel' && <span className="tt-header-venue">{venueName}</span>}</div>
+        <span className="tt-header-game">{tabletTheme(theme) === 'arctic-steel' && <span className="tt-header-venue">{venueName}</span>}{isTournamentTable(fullscreenTable) ? ((fullscreenTable._tournamentData || fullscreenTable.tournament)?.name || tabletTournamentTitle(fullscreenTable._tournamentData || fullscreenTable.tournament)) : fullscreenTable.stakes || 'Cash Game'}<small>{[headerGameName, isTournamentTable(fullscreenTable) ? 'Tournament' : 'Cash Game'].filter(Boolean).join(' · ')}</small></span>
+        <div className="tt-header-status">
+          <span className="tt-occupancy">{fullscreenSeats.length} / {fullscreenTable.max_seats || 9} Seated</span>
+          <SatinButton size="sm" variant="secondary" className="tt-tournament-tools-toggle"
+            aria-label={isTournamentTable(fullscreenTable) ? 'Tournament Tools' : 'Table Tools'}
+            title={isTournamentTable(fullscreenTable) ? 'Tournament Tools' : 'Table Tools'} aria-expanded={tournamentToolsOpen}
+            aria-controls="tt-tournament-tools" onClick={() => { haptic(); setTournamentToolsOpen(v => !v); }}>
+            <Radio size={17} aria-hidden="true" />
+          </SatinButton>
+          {!lockedTable && (
+            <div className="tt-manager-actions">
+              {!isFullscreen && (
+                <SatinButton
+                  variant="secondary"
+                  size="md"
+                  onClick={() => { haptic('light'); requestTabletFullscreen().catch(() => {}); }}
+                  aria-label="Enter Full Screen" title="Enter Full Screen"
+                  data-testid="tablet-enter-fullscreen-btn"
+                  style={{ minHeight: 44 }}
+                >
+                  <Maximize2 size={15} color="#F2F7FF" aria-hidden="true" /><span>Full Screen</span>
+                </SatinButton>
+              )}
+              <SatinButton
+                variant="primary"
+                size="md"
+                onClick={() => { haptic(); requestTabletFullscreen().catch(() => {}); lockToTable(n); }}
+                aria-label="Lock Table Kiosk"
+                title="Lock Tablet To This Table (Manager PIN Required To Unlock)"
+                style={{ minHeight: 44 }}
+              >
+                <Lock size={16} color="#F2F7FF" aria-hidden="true" /><span>Lock Table</span>
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                size="md"
+                onClick={() => { haptic('light'); exitTabletFullscreen().catch(() => {}); setFullscreenTable(null); }}
+                aria-label="Close Fullscreen" title="Close Fullscreen"
+                style={{ minHeight: 44, minWidth: 44, borderRadius: '50%', padding: 0 }}
+              >
+                <X size={20} color="#fff" aria-hidden="true" />
+              </SatinButton>
+            </div>
+          )}
+
+          {lockedTable && (
+            <div className="tt-kiosk-unlock">
+              <SatinButton
+                variant="secondary"
+                size="md"
+                onClick={() => { haptic(); setShowPinModal(true); setPinValue(''); setPinError(''); }}
+                title="Unlock - Requires Manager PIN"
+                style={{ minHeight: 44 }}
+              >
+                <Lock size={14} aria-hidden="true" /> Unlock
+              </SatinButton>
+            </div>
+          )}
+        </div>
       </header>
+      {tournamentToolsOpen && (
+        <section id="tt-tournament-tools" className="tt-tournament-tools" aria-label={isTournamentTable(fullscreenTable) ? 'Tournament Tools' : 'Table Tools'}
+          onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setTournamentToolsOpen(false); } }}>
+          <div className="tt-tournament-tools-heading"><strong>{isTournamentTable(fullscreenTable) ? 'Tournament Tools' : 'Table Tools'}</strong>
+            <SatinButton size="sm" variant="secondary" aria-label={isTournamentTable(fullscreenTable) ? 'Close Tournament Tools' : 'Close Table Tools'} onClick={() => setTournamentToolsOpen(false)}><X size={18} aria-hidden="true" /></SatinButton>
+          </div>
+          <TabletFeedbackControls />
+          {lockedTable && !isFullscreen && (
+            <SatinButton
+              variant="secondary"
+              size="md"
+              onClick={() => { haptic('light'); requestTabletFullscreen().catch(() => {}); setTournamentToolsOpen(false); }}
+              aria-label="Enter Full Screen"
+              data-testid="locked-enter-fullscreen-btn"
+              style={{ minHeight: 44 }}
+            >
+              <Maximize2 size={14} aria-hidden="true" /> Full Screen
+            </SatinButton>
+          )}
+          {isTournamentTable(fullscreenTable) && fullscreenTable.tournament_id && <>
+            <SatinButton variant={momentStripOpen ? 'primary' : 'secondary'} size="md" pressed={momentStripOpen}
+              data-testid="fullscreen-tag-moment-toggle" onClick={() => { haptic(); setTournamentToolsOpen(false); setMomentStripOpen(v => !v); }}>
+              <Radio size={18} aria-hidden="true" /> Tag Moment
+            </SatinButton>
+            <SatinButton variant="secondary" size="md" data-testid="fullscreen-bag-photo-btn" onClick={() => {
+              haptic();
+              const firstEntry = fullscreenSeats.find((seat) => seat && (seat.entry_id || seat.id));
+              setBagProofEntryId(firstEntry ? String(firstEntry.entry_id || firstEntry.id) : '');
+              setBagProofChips(firstEntry?.current_chips ? String(firstEntry.current_chips) : '');
+              setTournamentToolsOpen(false);
+              setBagProofOpen(true);
+            }}>
+              <Camera size={18} aria-hidden="true" /> Bag Photo Proof
+            </SatinButton>
+            <div
+              data-testid="fullscreen-wave5-action-bar"
+              className="tt-floor-tools"
+            >
+              <SatinButton
+                variant={wave5BarOpen ? 'primary' : 'secondary'}
+                size="sm"
+                data-testid="fullscreen-w5-toggle"
+                aria-expanded={wave5BarOpen}
+                onClick={() => setWave5BarOpen((v) => !v)}
+                style={{ minHeight: 44, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
+              >
+                <Bell size={13} aria-hidden="true" /> {wave5BarOpen ? 'Hide Floor Tools' : 'Floor Tools'}
+              </SatinButton>
+              {wave5BarOpen && (
+                <>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={Boolean(wave5Busy)}
+                    data-testid="fullscreen-w5-call-floor"
+                    onClick={() => handleWave5FloorDispatch('floor_call', 'Floor Call')}
+                    style={{ minHeight: 44, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
+                  >
+                    <Bell size={13} aria-hidden="true" /> Call Floor
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={Boolean(wave5Busy)}
+                    data-testid="fullscreen-w5-chip-fill"
+                    onClick={() => handleWave5FloorDispatch('chip_fill', 'Chip Fill')}
+                    style={{ minHeight: 44, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
+                  >
+                    <Coins size={13} aria-hidden="true" /> Chip Fill
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={Boolean(wave5Busy)}
+                    data-testid="fullscreen-w5-color-up-runner"
+                    onClick={() => handleWave5FloorDispatch('color_up_runner', 'Color-Up Runner')}
+                    style={{ minHeight: 44, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
+                  >
+                    <RefreshCw size={13} aria-hidden="true" /> Color-Up Runner
+                  </SatinButton>
+                  <span
+                    data-testid="fullscreen-w5-mixed-game-pill"
+                    style={{
+                      display: 'inline-flex', alignItems: 'center', gap: 6,
+                      padding: '4px 10px', borderRadius: 999,
+                      background: '#0D192E', border: '1px solid #1054AE',
+                      color: '#F2F7FF', fontSize: 11, fontWeight: 800,
+                    }}
+                  >
+                    {wave5MixedState.active_game} · Next: {wave5MixedState.next_game}
+                  </span>
+                  <SatinButton
+                    variant="primary"
+                    size="sm"
+                    disabled={Boolean(wave5Busy)}
+                    data-testid="fullscreen-w5-advance-mixed"
+                    onClick={handleWave5AdvanceMixedGame}
+                    style={{ minHeight: 44, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
+                  >
+                    Advance Game
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={Boolean(wave5Busy)}
+                    data-testid="fullscreen-w5-break-chips"
+                    onClick={handleWave5SubmitBreakChips}
+                    style={{ minHeight: 44, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
+                  >
+                    <CheckCircle size={13} aria-hidden="true" /> Break Chip Count
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    data-testid="fullscreen-w5-tag-team-swap"
+                    onClick={handleWave5TagTeamSwap}
+                    style={{ minHeight: 44, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
+                  >
+                    <Users size={13} aria-hidden="true" /> Tag-Team: {wave5TagTeamState.active_player_name}
+                  </SatinButton>
+                  {wave5PenalizedSeats.map((p) => (
+                    <span
+                      key={`pen-${p.seatNumber}`}
+                      data-testid={`fullscreen-w5-penalty-seat-${p.seatNumber}`}
+                      style={{
+                        display: 'inline-flex', alignItems: 'center', gap: 4,
+                        padding: '4px 8px', borderRadius: 999,
+                        background: '#0D192E', border: '1px solid #EF4444',
+                        color: '#FCA5A5', fontSize: 10, fontWeight: 800,
+                      }}
+                    >
+                      S{p.seatNumber}: {p.banner}
+                    </span>
+                  ))}
+                </>
+              )}
+            </div>
+          </>}
+        </section>
+      )}
       {isNextToBreak && (
         <div
           data-testid="fullscreen-next-to-break-badge"
@@ -1282,68 +1491,6 @@ export function FullscreenTableChrome({
           })}
         </div>
       )}
-      {!lockedTable && (
-        <div style={{ position: 'absolute', top: 8, right: 8, zIndex: 70, display: 'flex', alignItems: 'center', gap: 10 }}>
-          {!isFullscreen && (
-            <SatinButton
-              variant="secondary"
-              size="md"
-              onClick={() => { haptic('light'); requestTabletFullscreen().catch(() => {}); }}
-              aria-label="Enter Full Screen"
-              data-testid="tablet-enter-fullscreen-btn"
-              style={{ minHeight: 44 }}
-            >
-              <Maximize2 size={15} color="#F2F7FF" aria-hidden="true" /> Full Screen
-            </SatinButton>
-          )}
-          <SatinButton
-            variant="primary"
-            size="md"
-            onClick={() => { haptic(); requestTabletFullscreen().catch(() => {}); lockToTable(n); }}
-            aria-label="Lock Table Kiosk"
-            title="Lock Tablet To This Table (Manager PIN Required To Unlock)"
-            style={{ minHeight: 44 }}
-          >
-            <Lock size={16} color="#F2F7FF" aria-hidden="true" /> Lock Table
-          </SatinButton>
-          <SatinButton
-            variant="secondary"
-            size="md"
-            onClick={() => { haptic('light'); exitTabletFullscreen().catch(() => {}); setFullscreenTable(null); }}
-            aria-label="Close Fullscreen"
-            style={{ minHeight: 44, minWidth: 44, borderRadius: '50%', padding: 0 }}
-          >
-            <X size={20} color="#fff" aria-hidden="true" />
-          </SatinButton>
-        </div>
-      )}
-
-      {lockedTable && (
-        <div style={{ position: 'absolute', top: 10, right: 12, zIndex: 70, display: 'flex', alignItems: 'center', gap: 8 }}>
-          {!isFullscreen && (
-            <SatinButton
-              variant="secondary"
-              size="md"
-              onClick={() => { haptic('light'); requestTabletFullscreen().catch(() => {}); }}
-              aria-label="Enter Full Screen"
-              data-testid="locked-enter-fullscreen-btn"
-              style={{ minHeight: 44 }}
-            >
-              <Maximize2 size={14} aria-hidden="true" /> Full Screen
-            </SatinButton>
-          )}
-          <SatinButton
-            variant="ghost"
-            size="md"
-            onClick={() => { haptic(); setShowPinModal(true); setPinValue(''); setPinError(''); }}
-            title="Unlock - Requires Manager PIN"
-            style={{ minHeight: 44 }}
-          >
-            <Lock size={14} aria-hidden="true" /> Unlock
-          </SatinButton>
-        </div>
-      )}
-
       {!isTournamentTable(fullscreenTable) && <CashAlerts players={fullscreenSeats} adjustTime={adjustTime} />}
       <div className="tt-workspace">
         <div className="tt-viewport" style={roomStyle}>
@@ -1353,7 +1500,7 @@ export function FullscreenTableChrome({
         {/* Dealer Quick-Action Tray */}
         <div className="tt-tray">
           <div>
-            <SatinButton
+            <SatinButton data-tablet-action="floor"
               variant={isA ? 'danger' : 'primary'}
               size="md"
               disabled={callFloorSending || pickedUp}
@@ -1409,20 +1556,20 @@ export function FullscreenTableChrome({
               <Bell size={18} aria-hidden="true" /> {pickedUp ? (callFloorStatus === 'en_route' ? 'Floor En Route' : 'Floor Claimed') : isA ? 'Cancel Floor' : 'Call Floor'}
             </SatinButton>
 
-            <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'chip_fill', 'Chip Runner'); }}>
+            <SatinButton data-tablet-action="chips" variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'chip_fill', 'Chip Runner'); }}>
               <Coins size={16} color="#F2F7FF" aria-hidden="true" /> Chip Runner
             </SatinButton>
 
-            <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFoodRequest(n); }}>
+            <SatinButton data-tablet-action="food" variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFoodRequest(n); }}>
               <UtensilsCrossed size={16} color="#F2F7FF" aria-hidden="true" /> Food / Drink
             </SatinButton>
 
-            <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} onClick={() => { haptic(); setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}>
+            <SatinButton data-tablet-action="high-hand" variant="secondary" size="md" style={{ minHeight: 46 }} onClick={() => { haptic(); setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}>
               <Sparkles size={16} color="#F2F7FF" aria-hidden="true" /> High Hand
             </SatinButton>
 
             {!isTournamentTable(fullscreenTable) && fullscreenSeats.some((player) => player.has_time_clock === true) && (
-              <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'time_collection', 'Time Collection'); }}>
+              <SatinButton data-tablet-action="time-collect" variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'time_collection', 'Time Collection'); }}>
                 <Clock size={16} color="#F2F7FF" aria-hidden="true" /> Time Collect
               </SatinButton>
             )}
@@ -1431,7 +1578,7 @@ export function FullscreenTableChrome({
 
           <div>
             {isTournamentTable(fullscreenTable) && fullscreenTable.tournament_id && !showTournamentClock && (
-              <SatinButton
+              <SatinButton data-tablet-action="tournament-clock"
                 variant="secondary"
                 size="md"
                 style={{ minHeight: 46 }}
@@ -1481,7 +1628,7 @@ export function FullscreenTableChrome({
           const scDuration = shotClockCfg.seconds || 30;
           const scActive = shotClockSeconds !== null;
           return (
-            <SatinButton
+            <SatinButton data-tablet-action="shot-clock"
               variant={scActive ? 'danger' : 'secondary'}
               size="md"
               onClick={() => {
@@ -1535,7 +1682,7 @@ export function FullscreenTableChrome({
             <iframe
               src={'/commander/tournaments/' + lockedTournamentId + '/clock-display?view=dealer&muted=1'}
               style={{ flex: 1, minHeight: 0, width: '100%', border: 'none', display: 'block' }}
-              allow="autoplay; fullscreen"
+              allow="autoplay; fullscreen 'none'"
               title="Tournament Clock"
             />
           </div>
