@@ -250,3 +250,10 @@
   .tt-premium .tt-header-status {position:absolute;top:100%;right:4px;height:auto;border:0;z-index:2}
   .tt-premium .tt-header-venue {flex-basis:100%}
 }
+
+/* Reserve the dealer hit area as well as the other eight player rectangles.
+   Wider finishes must never intercept a hold on the edge of seats 1 and 9. */
+.tt-premium[data-tablet-theme="arctic-steel"] [data-seat="1"] {--seat-x:28.5%}
+.tt-premium[data-tablet-theme="arctic-steel"] [data-seat="9"] {--seat-x:71.5%}
+.tt-premium[data-tablet-theme="arctic-steel"] :is([data-seat="2"],[data-seat="3"]) {--seat-x:11.8%}
+.tt-premium[data-tablet-theme="arctic-steel"] :is([data-seat="7"],[data-seat="8"]) {--seat-x:88.2%}
