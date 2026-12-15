@@ -33,6 +33,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { computeDealerStringRotationAndTokes } from '../../../../src/lib/commander/tournamentAnalytics';
 
 let _supabase = null;
 function getSupabase() {
@@ -62,6 +63,70 @@ function minutesSince(ts) {
   const t = new Date(ts).getTime();
   if (!Number.isFinite(t)) return null;
   return Math.max(0, Math.floor((Date.now() - t) / 60000));
+}
+
+async function resolveTournamentTokePool(supabase, tournament) {
+  const explicitPool = Number(tournament?.settings?.dealer_bonus_toke_pool);
+  if (Number.isFinite(explicitPool) && explicitPool >= 0) {
+    return Math.round((explicitPool + Number.EPSILON) * 100) / 100;
+  }
+  const defaultBonusCost = Math.max(
+    0,
+    Number(
+      tournament?.settings?.dealer_bonus?.cost
+      ?? tournament?.settings?.dealer_bonus?.price
+      ?? tournament?.settings?.dealer_bonus?.amount
+    ) || 0
+  );
+  try {
+    const { data: bonusRows, error: bonusErr } = await supabase
+      .from('commander_tournament_entries')
+      .select('id, status, metadata')
+      .eq('tournament_id', tournament.id)
+      .neq('status', 'cancelled')
+      .limit(1000);
+    if (bonusErr) {
+      console.warn('[tournaments/dealers] dealer bonus toke pool lookup warning:', bonusErr.message || bonusErr);
+      return 0;
+    }
+    const sum = (bonusRows || [])
+      .filter((e) => e?.metadata?.dealer_bonus_paid === true)
+      .reduce((s, e) => s + Math.max(0, Number(e?.metadata?.dealer_bonus_cost ?? defaultBonusCost) || 0), 0);
+    return Math.round((sum + Number.EPSILON) * 100) / 100;
+  } catch (err) {
+    console.warn('[tournaments/dealers] dealer bonus toke pool lookup skipped:', err?.message || err);
+    return 0;
+  }
+}
+
+function resolveDealerStringRoster(tournament, rotations = []) {
+  const saved = tournament?.settings?.dealer_string_roster;
+  if (Array.isArray(saved) && saved.length > 0) {
+    return saved.filter(Boolean).map((d, idx) => ({
+      dealer_id: d.dealer_id || d.id || `dealer-${idx + 1}`,
+      dealer_name: d.dealer_name || d.name || `Dealer ${idx + 1}`,
+      downs_dealt: Math.max(0, Number(d.downs_dealt ?? d.downs ?? 0) || 0),
+      current_table: d.current_table != null ? Number(d.current_table) : null,
+    }));
+  }
+  const seen = new Set();
+  const fromRotations = [];
+  const ordered = [...(Array.isArray(rotations) ? rotations : [])].sort(
+    (a, b) => (Number(a?.table_number) || 0) - (Number(b?.table_number) || 0)
+  );
+  for (const r of ordered) {
+    if (!r) continue;
+    const key = String(r.dealer_id || r.dealer_name || '');
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    fromRotations.push({
+      dealer_id: r.dealer_id || key,
+      dealer_name: r.dealer_name || 'Dealer',
+      downs_dealt: 0,
+      current_table: r.table_number != null ? Number(r.table_number) : null,
+    });
+  }
+  return fromRotations;
 }
 
 /** The tournament's tables, in push order (ascending table number). */
@@ -274,6 +339,17 @@ async function getDealers(req, res, tournament) {
     }));
 
   const clockState = (tournament.settings || {}).clock_state || {};
+  const dealerBonusTokePool = await resolveTournamentTokePool(supabase, tournament);
+  const stringRoster = resolveDealerStringRoster(tournament, rotations);
+  const activeStringTables = tables.filter((t) => t && t.status !== 'maintenance');
+  const brokenStringTables = tables.filter((t) => t && t.status === 'maintenance').map((t) => t.table_number);
+  const dealerStringPlan = computeDealerStringRotationAndTokes({
+    dealers: stringRoster,
+    activeTables: activeStringTables,
+    brokenTables: brokenStringTables,
+    tokePool: dealerBonusTokePool,
+    rotationMinutes: downTimeLimit,
+  });
 
   return res.status(200).json({
     success: true,
@@ -289,6 +365,9 @@ async function getDealers(req, res, tournament) {
       tables: shaped,
       available_dealers: available,
       on_break_dealers: onBreak,
+      dealer_bonus_toke_pool: dealerBonusTokePool,
+      dealer_string_plan: dealerStringPlan,
+      dealer_toke_settlement: tournament.settings?.dealer_toke_settlement || null,
       alerts: {
         on_break: !!clockState.on_break,
         // The whole point of the screen: who has been down too long.
@@ -310,10 +389,154 @@ async function pushDealers(req, res, tournament, staff) {
   const action = req.body?.action || 'push_all';
   const force = req.body?.force === true;
 
-  if (!['push_all', 'push_table', 'send_on_break', 'clear_table', 'set_interval'].includes(action)) {
+  if (!['push_all', 'push_table', 'send_on_break', 'clear_table', 'set_interval', 'advance_dealer_string', 'settle_dealer_tokes'].includes(action)) {
     return res.status(400).json({
       success: false,
       error: { code: 'VALIDATION_ERROR', message: 'Invalid Dealer Rotation Action.' }
+    });
+  }
+
+  // Wave 4: Automated Dealer String Rotation & Penny-Exact Down-Weighted Toke Settlement
+  if (action === 'advance_dealer_string' || action === 'settle_dealer_tokes') {
+    const { data: freshRow, error: freshErr } = await supabase
+      .from('commander_tournaments')
+      .select('settings')
+      .eq('id', tournament.id)
+      .maybeSingle();
+    if (freshErr) {
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DB_ERROR', message: 'Failed To Read Tournament Settings.' },
+      });
+    }
+    const latestSettings = (freshRow?.settings && typeof freshRow.settings === 'object' && !Array.isArray(freshRow.settings))
+      ? freshRow.settings
+      : ((tournament.settings && typeof tournament.settings === 'object' && !Array.isArray(tournament.settings)) ? tournament.settings : {});
+    const tables = await fetchTournamentTables(supabase, tournament.id);
+    const rotations = await fetchActiveRotations(supabase, tournament.venue_id, tables);
+    const activeStringTables = tables.filter((t) => t && t.status !== 'maintenance');
+    const brokenStringTables = tables.filter((t) => t && t.status === 'maintenance').map((t) => t.table_number);
+    const computedPool = await resolveTournamentTokePool(supabase, { ...tournament, settings: latestSettings });
+    const tokePool = (req.body?.toke_pool !== undefined && req.body?.toke_pool !== null && Number.isFinite(Number(req.body.toke_pool)))
+      ? Math.max(0, Number(req.body.toke_pool))
+      : computedPool;
+    const seedRoster = Array.isArray(req.body?.roster) && req.body.roster.length > 0
+      ? req.body.roster.filter(Boolean).map((d, idx) => ({
+          dealer_id: d.dealer_id || d.id || `dealer-${idx + 1}`,
+          dealer_name: d.dealer_name || d.name || `Dealer ${idx + 1}`,
+          downs_dealt: Math.max(0, Number(d.downs_dealt ?? d.downs ?? 0) || 0),
+          current_table: d.current_table != null ? Number(d.current_table) : null,
+        }))
+      : resolveDealerStringRoster({ settings: latestSettings }, rotations);
+
+    if (action === 'advance_dealer_string') {
+      if (seedRoster.length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'NO_DEALERS_IN_STRING', message: 'No Dealers Are Assigned To The Tournament Dealer String.' },
+        });
+      }
+      const activeSlots = activeStringTables.length > 0
+        ? Math.min(activeStringTables.length, seedRoster.length)
+        : seedRoster.length;
+      const incremented = seedRoster.map((d, idx) => ({
+        ...d,
+        downs_dealt: idx < activeSlots ? (Number(d.downs_dealt) || 0) + 1 : (Number(d.downs_dealt) || 0),
+      }));
+      const rotatedRoster = incremented.length > 1
+        ? [incremented[incremented.length - 1], ...incremented.slice(0, -1)]
+        : incremented;
+      const plan = computeDealerStringRotationAndTokes({
+        dealers: rotatedRoster,
+        activeTables: activeStringTables,
+        brokenTables: brokenStringTables,
+        tokePool,
+        rotationMinutes: resolveDownTimeLimit({ settings: latestSettings }),
+      });
+      const syncedRoster = rotatedRoster.map((d, idx) => ({
+        ...d,
+        current_table: plan.stringAssignments[idx]?.assigned_table ?? null,
+      }));
+      const { error: uErr } = await supabase
+        .from('commander_tournaments')
+        .update({ settings: { ...latestSettings, dealer_string_roster: syncedRoster } })
+        .eq('id', tournament.id);
+      if (uErr) {
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DB_ERROR', message: 'Failed To Save Dealer String Rotation.' },
+        });
+      }
+      await logAction({ action: 'advance_tournament_dealer_string', category: 'tournament' }, {
+        venueId: tournament.venue_id,
+        staffId: staff.id,
+        targetId: tournament.id,
+        targetType: 'commander_tournaments',
+        targetName: tournament.name || 'Tournament',
+        metadata: { dealer_count: syncedRoster.length, total_downs: plan.totalDowns },
+        req,
+      });
+      return res.status(200).json({
+        success: true,
+        data: {
+          dealer_string_roster: syncedRoster,
+          dealer_string_plan: plan,
+          message: 'Dealer String Rotation Advanced.',
+        },
+      });
+    }
+
+    // action === 'settle_dealer_tokes'
+    const plan = computeDealerStringRotationAndTokes({
+      dealers: seedRoster,
+      activeTables: activeStringTables,
+      brokenTables: brokenStringTables,
+      tokePool,
+      rotationMinutes: resolveDownTimeLimit({ settings: latestSettings }),
+    });
+    const settlement = {
+      settled_at: new Date().toISOString(),
+      settled_by: staff.id || null,
+      toke_pool: plan.tokePool,
+      total_distributed: plan.totalDistributed,
+      total_downs: plan.totalDowns,
+      payouts: plan.tokeSettlement,
+    };
+    const { error: uErr } = await supabase
+      .from('commander_tournaments')
+      .update({
+        settings: {
+          ...latestSettings,
+          dealer_toke_settlement: settlement,
+          ...(seedRoster.length > 0 && !Array.isArray(latestSettings.dealer_string_roster)
+            ? { dealer_string_roster: seedRoster }
+            : {}),
+        },
+      })
+      .eq('id', tournament.id);
+    if (uErr) {
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DB_ERROR', message: 'Failed To Save Dealer Toke Settlement.' },
+      });
+    }
+    await logAction({ action: 'settle_tournament_dealer_tokes', category: 'tournament' }, {
+      venueId: tournament.venue_id,
+      staffId: staff.id,
+      targetId: tournament.id,
+      targetType: 'commander_tournaments',
+      targetName: tournament.name || 'Tournament',
+      metadata: { toke_pool: settlement.toke_pool, total_distributed: settlement.total_distributed, total_downs: settlement.total_downs },
+      req,
+    });
+    return res.status(200).json({
+      success: true,
+      data: {
+        dealer_toke_settlement: settlement,
+        payouts: plan.tokeSettlement,
+        dealer_string_plan: plan,
+        message: 'Dealer Tokes Settled.',
+      },
     });
   }
 
