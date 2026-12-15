@@ -240,14 +240,14 @@
  .tt-premium .tt-dealer-board .tt-dealer-seat:has(.tt-dealer-verify) .tt-dealer-name {font-size:9px!important;line-height:1.05!important;padding:0!important}
 }
 
-/* The approved empty-seat insert is illuminated cyan, not a disabled grey
+/* The approved empty-seat insert is illuminated blue and frost, not a disabled grey
    avatar. Keep the actual Open Seat / Scan action independent of its artwork. */
 .tt-premium [data-seat][data-empty="true"] .ca-seat__avatar {
- color:#61e5fa!important;border-color:#57d6ed!important;
+ color:#F2F7FF!important;border-color:#1054AE!important;
  background:radial-gradient(ellipse at 40% 20%,#154460,#061726 70%)!important;
- box-shadow:inset 0 1px 1px #e5fbff99,inset 0 0 .6cqw #00b8e744,0 2px 3px #000b!important;
+ box-shadow:inset 0 1px 1px #F2F7FF99,inset 0 0 .6cqw #1054AE44,0 2px 3px #000b!important;
 }
-.tt-premium [data-seat][data-empty="true"] .tt-open-plus {color:#61e5fa!important;text-shadow:0 1px 1px #032635,0 0 .3cqw #35dfff55}
+.tt-premium [data-seat][data-empty="true"] .tt-open-plus {color:#F2F7FF!important;text-shadow:0 1px 1px #032635,0 0 .3cqw #1054AE55}
 .tt-premium[data-tablet-theme="arena-command"] [data-seat][data-empty="true"] .ca-seat__avatar {border-radius:.7cqw!important}
 .tt-premium:is([data-tablet-theme="midnight-reserve"],[data-tablet-theme="emerald-club"]) [data-seat][data-empty="true"] .ca-seat__avatar {border-color:#B8A286!important}
 /* Locked-table header uses the reference's raised framed Unlock control.
@@ -296,3 +296,11 @@
  border-color:#D8E1EB!important;background:#081724!important;box-shadow:inset 0 1px 1px #fff9,0 2px 3px #000b!important;
 }
 .tt-premium[data-tablet-theme="arctic-steel"] [data-seat][data-empty="true"] .tt-open-plus {color:#F2F7FF!important;text-shadow:0 1px 1px #000}
+
+/* These three strips are the original chrome lip, not a floor tile. Repeat
+   them along the top edge only so the dock face does not acquire stripes.
+   The private-club themes intentionally repeat their photographed wood grain. */
+.tt-premium:not(:is([data-tablet-theme="midnight-reserve"],[data-tablet-theme="emerald-club"])) :is(.tt-tray,.tt-preview-dock) {
+ background:var(--tt-art-dock-tile) left top / 160px 15px repeat-x,var(--tt-dock)!important;
+ background-size:160px 15px,auto!important;
+}
