@@ -33,7 +33,8 @@ import {
   denyWrongDeviceTable,
   broadcastTableSync,
 } from '../../../src/lib/commander/tableTabletAuth';
-import { computePushStringMismatch } from '../../../src/lib/commander/dealerString';
+import { computePushStringMismatch, computeOutgoingDealerNextAssignment } from '../../../src/lib/commander/dealerString';
+import { isGuestDealerPassToken, verifyGuestDealerPass } from '../../../src/lib/commander/guestDealerPass';
 import {
   isFloorRequestId,
   floorStepKey,
@@ -106,25 +107,68 @@ export default async function handler(req, res) {
               return res.status(404).json({ success: false, error: 'Table Not Found At This Venue' });
           }
 
-          // Resolve scanned QR / club number to an active staff member at this venue
-          // (supports STAFF- badges AND employee player cards with a different club number)
-          const resolved = await resolveStaffByQrScan(getSupabase(), {
-              venueId: resolvedVenueId,
-              rawInput: qr_code,
-              allowLegacyEmployeeMember: true,
-          });
-          if (!resolved.ok) {
-              return res.status(resolved.status).json({
-                  success: false,
-                  ...(resolved.code ? { code: resolved.code } : {}),
-                  error: resolved.status === 404
-                      ? 'Employee Not Found. QR Code Not Recognized.'
-                      : resolved.error,
+          // Support signed, time-boxed Guest / Tournament Series Dealer Passes
+          let staffBadge = null;
+          let member = null;
+          let guestPass = null;
+          if (isGuestDealerPassToken(qr_code)) {
+              const verifiedGuest = verifyGuestDealerPass(qr_code, resolvedVenueId);
+              if (!verifiedGuest.ok) {
+                  return res.status(verifiedGuest.status).json({
+                      success: false,
+                      code: verifiedGuest.code,
+                      error: verifiedGuest.error,
+                  });
+              }
+              guestPass = verifiedGuest.pass;
+              staffBadge = {
+                  id: null,
+                  display_name: guestPass.dealerName,
+                  role: 'dealer',
+                  venue_id: resolvedVenueId,
+                  photo_url: null,
+                  _is_guest_pass: true,
+              };
+          } else {
+              // Resolve scanned QR / club number to an active staff member at this venue
+              // (supports STAFF- badges AND employee player cards with a different club number)
+              const resolved = await resolveStaffByQrScan(getSupabase(), {
+                  venueId: resolvedVenueId,
+                  rawInput: qr_code,
+                  allowLegacyEmployeeMember: true,
               });
-          }
+              if (!resolved.ok) {
+                  // If a STAFF- badge wasn't found in this room, check whether it belongs to another venue
+                  const rawTrim = String(qr_code || '').trim();
+                  if (resolved.status === 404 && /^STAFF-/i.test(rawTrim)) {
+                      const { data: otherVenueStaff, error: otherVenueErr } = await getSupabase()
+                          .from('commander_staff')
+                          .select('venue_id, poker_venues ( name )')
+                          .ilike('qr_code', rawTrim)
+                          .neq('venue_id', resolvedVenueId)
+                          .limit(1)
+                          .maybeSingle();
+                      if (!otherVenueErr && otherVenueStaff) {
+                          const otherName = otherVenueStaff.poker_venues?.name || `Venue #${otherVenueStaff.venue_id}`;
+                          return res.status(403).json({
+                              success: false,
+                              code: 'CROSS_VENUE_BADGE',
+                              error: `This Badge Is Registered To ${otherName}, Not This Room.`,
+                          });
+                      }
+                  }
+                  return res.status(resolved.status).json({
+                      success: false,
+                      ...(resolved.code ? { code: resolved.code } : {}),
+                      error: resolved.status === 404
+                          ? 'Employee Not Found. QR Code Not Recognized.'
+                          : resolved.error,
+                  });
+              }
 
-          const staffBadge = resolved.staff;
-          let member = resolved.member;
+              staffBadge = resolved.staff;
+              member = resolved.member;
+          }
 
           if (staffBadge) {
               const scannedNorm = String(qr_code || '').trim().toUpperCase();
@@ -194,6 +238,25 @@ export default async function handler(req, res) {
           const matchedDealer = matchActiveDealerRow(activeDealers, { staff: staffBadge, member });
           if (matchedDealer?.id) {
               dealerId = matchedDealer.id;
+          } else if (guestPass) {
+              const { data: createdGuestDealer, error: guestDealerErr } = await getSupabase()
+                  .from('commander_dealers')
+                  .insert({
+                      venue_id: venueId,
+                      name: dealerName,
+                      is_active: true,
+                      current_status: 'available',
+                  })
+                  .select('id')
+                  .maybeSingle();
+              if (guestDealerErr || !createdGuestDealer?.id) {
+                  return res.status(422).json({
+                      success: false,
+                      code: 'DEALER_RECORD_NOT_FOUND',
+                      error: 'Could Not Register Guest Series Dealer On Active Roster.',
+                  });
+              }
+              dealerId = createdGuestDealer.id;
           } else {
               // Recognized venue employee/staff badge, but not yet added to the
               // active dealer roster. Return an actionable 422 instead of a
@@ -314,8 +377,9 @@ export default async function handler(req, res) {
               }
           }
 
-          // Live push-string mismatch check (using active rotations BEFORE closing prior table rotation)
+          // Live push-string mismatch check & outgoing dealer next-table assignment
           let pushStringWarning = null;
+          let outgoingNextAssignment = null;
           try {
               const { data: inUseTables, error: inUseTablesErr } = await getSupabase()
                   .from('commander_tables')
@@ -337,13 +401,20 @@ export default async function handler(req, res) {
                   console.warn('[dealer/scan-in] active dealer rotation read warning:', dealerActiveRotsErr.message || dealerActiveRotsErr);
               }
               if (!inUseTablesErr && !dealerActiveRotsErr) {
+                  const tableList = Array.isArray(inUseTables) ? inUseTables : [];
                   pushStringWarning = computePushStringMismatch({
                       dealerId,
                       dealerName,
                       targetTableNumber: tableNum,
-                      inUseTables: Array.isArray(inUseTables) ? inUseTables : [],
+                      inUseTables: tableList,
                       activeRotations: Array.isArray(dealerActiveRots) ? dealerActiveRots : [],
                   });
+                  if (previousDealerEnded) {
+                      outgoingNextAssignment = computeOutgoingDealerNextAssignment({
+                          outgoingTableNumber: tableNum,
+                          inUseTables: tableList,
+                      });
+                  }
               }
           } catch (psErr) {
               console.warn('[dealer/scan-in] live push-string check warning:', psErr?.message || psErr);
@@ -443,6 +514,22 @@ export default async function handler(req, res) {
                   .eq('venue_id', venueId), 'dealer/scan-in:commander_members.update');
           }
 
+          // Non-fatal time-clock check: let the tablet prompt 1-tap Clock In if dealer forgot
+          let clockedIn = true;
+          if (staffBadge?.id) {
+              const { data: openShift, error: shiftErr } = await getSupabase()
+                  .from('commander_time_clock')
+                  .select('id')
+                  .eq('venue_id', venueId)
+                  .eq('staff_id', staffBadge.id)
+                  .is('clock_out', null)
+                  .limit(1)
+                  .maybeSingle();
+              if (!shiftErr) {
+                  clockedIn = Boolean(openShift?.id);
+              }
+          }
+
           broadcastTableSync({
               venueId,
               tableNumber: tableNum,
@@ -462,8 +549,12 @@ export default async function handler(req, res) {
               table_number: tableNum,
               started_at: rotation.started_at,
               rotation_completed: true,
+              clocked_in: clockedIn,
+              ...(staffBadge?.id ? { staff_id: staffBadge.id } : {}),
               previous_dealer_ended: previousDealerEnded,
               ...(scanSource ? { scan_source: scanSource } : {}),
+              ...(outgoingNextAssignment ? { outgoing_next_assignment: outgoingNextAssignment } : {}),
+              ...(guestPass ? { guest_series_pass: { series_name: guestPass.seriesName, expires_at: guestPass.expiresAt } } : {}),
               ...(pushStringWarning ? { push_string_warning: pushStringWarning } : {}),
               message: previousDealerEnded
                   ? `${dealerName} Replaced ${previousDealerEnded} At Table ${tableNum}`

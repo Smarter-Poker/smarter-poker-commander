@@ -21,8 +21,9 @@ import {
     Bell,
 } from 'lucide-react';
 import { apiData, apiError } from '../../../lib/commander/apiShape';
-import { SatinButton } from '../shared/Satin';
+import { SatinButton, SatinDialog } from '../shared/Satin';
 import CashChipCountEditor from './CashChipCountEditor';
+import SeatPortrait from './SeatPortrait';
 
 function isTournamentTable(table) {
     const mode = table?.mode || table?.table_purpose || 'cash';
@@ -121,6 +122,18 @@ export default function TableTabletModals({
     pinLoading,
     handleUnlockAttempt,
 }) {
+    const closePlayerMenu = React.useCallback(() => {
+        haptic('light');
+        setChipCountInput(null);
+        setShowPlayerMenu(null);
+    }, [haptic, setChipCountInput, setShowPlayerMenu]);
+    const chipPadRef = React.useRef(null);
+    const chipPadOpen = Boolean(showPlayerMenu && chipCountInput != null
+        && tables.some(t => (t.table_number || t.number) === showPlayerMenu.tableNumber && isTournamentTable(t)));
+    useEffect(() => {
+        // Bring the keypad into view once on narrow screens, not after each digit.
+        if (chipPadOpen) chipPadRef.current?.scrollIntoView?.({ block: 'nearest' });
+    }, [chipPadOpen]);
     // Attach the dealer scanner MediaStream once when scanCameraActive flips true
     // (or when the camera lens is flipped) without re-assigning srcObject on every
     // 1-second table countdown tick.
@@ -133,12 +146,14 @@ export default function TableTabletModals({
         el.play?.().catch?.(() => {});
     }, [scanCameraActive, dealerCameraFacing, videoRef, streamRef]);
 
+    // A secondary overlay owns Escape and focus until it closes. The player
+    // sheet otherwise delegates both to the shared dialog stack.
+    const secondaryOverlayOpen = Boolean(
+        showPinModal || scanningTable || highHandModal || crossTableMoveFor ||
+        addTimeModal || seatScanner || restoreConfirm || tournamentNotice
+    );
     useEffect(() => {
-        const hasOpen = Boolean(
-            showPinModal || scanningTable || highHandModal || crossTableMoveFor ||
-            addTimeModal || seatScanner || restoreConfirm || tournamentNotice || showPlayerMenu
-        );
-        if (!hasOpen) return undefined;
+        if (!secondaryOverlayOpen) return undefined;
         const onKeyDown = (e) => {
             if (e.key !== 'Escape') return;
             if (showPinModal) { haptic('light'); setShowPinModal(false); }
@@ -149,41 +164,30 @@ export default function TableTabletModals({
             else if (seatScanner) { haptic(); closeSeatScanner(); }
             else if (restoreConfirm) { haptic('light'); setRestoreConfirm(null); }
             else if (tournamentNotice) { haptic('light'); setTournamentNotice(null); }
-            else if (showPlayerMenu) { haptic('light'); setShowPlayerMenu(null); }
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
     }, [
         showPinModal, scanningTable, highHandModal, crossTableMoveFor, addTimeModal,
-        seatScanner, restoreConfirm, tournamentNotice, showPlayerMenu,
+        seatScanner, restoreConfirm, tournamentNotice, secondaryOverlayOpen,
         haptic, setShowPinModal, closeDealerScan, setHighHandModal, setCrossTableMoveFor,
-        setAddTimeModal, closeSeatScanner, setRestoreConfirm, setTournamentNotice, setShowPlayerMenu,
+        setAddTimeModal, closeSeatScanner, setRestoreConfirm, setTournamentNotice,
     ]);
 
     return (
         <>
             {/* ── PLAYER ACTION MENU (fullscreen mode) ── */}
             {showPlayerMenu && (
-                <div
-                    style={{ position: 'fixed', inset: 0, zIndex: 10002, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                >
-                    <div
-                        role="button"
-                        tabIndex={0}
-                        aria-label="Close Player Action Menu"
-                        onClick={() => { haptic('light'); setShowPlayerMenu(null); }}
-                        onKeyDown={(e) => handleBackdropKey(e, () => { haptic('light'); setShowPlayerMenu(null); })}
-                        style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.8)' }}
-                    />
-                    <div
-                        style={{ position: 'relative', background: '#0A1829', borderRadius: 20, padding: '24px', width: '90%', maxWidth: 340, maxHeight: '90dvh', overflowY: 'auto', border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }}
-                    >
-                        <div style={{ textAlign: 'center', marginBottom: 20 }}>
-                            <div style={{ width: 64, height: 64, borderRadius: '50%', margin: '0 auto 10px', background: 'var(--sd-cobalt, #1054AE)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, fontWeight: 900, color: '#F2F7FF' }}>
-                                {(showPlayerMenu.taken?.player_name || 'P').charAt(0).toUpperCase()}
+                <SatinDialog id="tablet-player-actions" label="Player Actions"
+                    className="tt-player-menu-layer" sheetClassName={chipPadOpen ? 'tt-player-menu tt-player-menu--editing' : 'tt-player-menu'}
+                    onDismiss={secondaryOverlayOpen ? undefined : closePlayerMenu}
+                    disableEscape={secondaryOverlayOpen} pauseFocusTrap={secondaryOverlayOpen}>
+                    <div className="tt-player-menu__header" data-dark-surface="true" data-scrollable="true">
+                            <SeatPortrait player={showPlayerMenu.taken} seat={showPlayerMenu.number} />
+                            <div>
+                                <h3>{showPlayerMenu.taken?.player_name || 'Player'}</h3>
+                                <p>Seat {showPlayerMenu.number} · Table {showPlayerMenu.tableNumber}</p>
                             </div>
-                            <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>{showPlayerMenu.taken?.player_name || 'Player'}</h3>
-                            <p style={{ margin: '4px 0 0', fontSize: 13, color: '#9FB3C8' }}>Seat {showPlayerMenu.number} · Table {showPlayerMenu.tableNumber}</p>
                             {(() => {
                                 const hdrTable = tables.find(t => (t.table_number || t.number) === showPlayerMenu.tableNumber);
                                 const isTournHdr = hdrTable && isTournamentTable(hdrTable);
@@ -200,7 +204,7 @@ export default function TableTabletModals({
                                 const blindedOff = Boolean(isTournHdr && taken.absent_marked);
                                 if (!isTournHdr && taken.current_chips == null) return null;
                                 return (
-                                    <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                    <div className="tt-player-menu__badges">
                                         {taken.current_chips != null && (
                                             <span style={{ padding: '3px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700, background: 'rgba(16, 84, 174, 0.22)', border: '1px solid rgba(16, 84, 174, 0.6)', color: '#F2F7FF', fontFamily: 'monospace' }}>
                                                 {Number(taken.current_chips).toLocaleString()} Chips
@@ -224,8 +228,13 @@ export default function TableTabletModals({
                                     </div>
                                 );
                             })()}
+                            <SatinButton className="tt-player-menu__close" size="sm" variant="secondary"
+                                aria-label="Close Player Action Menu" onClick={closePlayerMenu}>
+                                <X size={20} aria-hidden="true" />
+                            </SatinButton>
                         </div>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div className="tt-player-menu__body" data-dark-surface="true" data-scrollable="true">
+                        <div className="tt-player-menu__actions">
                             {(() => {
                                 const menuTable = tables.find(t => (t.table_number || t.number) === showPlayerMenu.tableNumber);
                                 const isTournMenu = menuTable && isTournamentTable(menuTable);
@@ -316,6 +325,7 @@ export default function TableTabletModals({
                                         {openRunnerTickets.length > 0 && (
                                             <div
                                                 data-testid="open-runner-queue"
+                                                className="tt-player-menu__runners"
                                                 style={{
                                                     padding: '10px 12px',
                                                     borderRadius: 12,
@@ -370,7 +380,7 @@ export default function TableTabletModals({
                                                                     size="sm"
                                                                     disabled={runnerActionId === ticket.id}
                                                                     onClick={() => { haptic(); onCompleteRunnerRequest(ticket.id, showPlayerMenu.tableNumber); }}
-                                                                    style={{ minHeight: 36, flexShrink: 0 }}
+                                                                    style={{ minHeight: 44, flexShrink: 0 }}
                                                                 >
                                                                     {runnerActionId === ticket.id ? 'Saving...' : 'Mark Complete'}
                                                                 </SatinButton>
@@ -387,7 +397,6 @@ export default function TableTabletModals({
                                                 disabled={playerActionLoading}
                                                 data-testid="verify-player-active-btn"
                                                 onClick={() => { haptic('heavy'); onVerifyTournamentPlayer(showPlayerMenu); }}
-                                                style={{ width: '100%', minHeight: 50, justifyContent: 'flex-start', padding: '14px 16px', gap: 10, fontSize: 15, fontWeight: 800 }}
                                             >
                                                 <CheckCircle size={18} color="#F2F7FF" aria-hidden="true" />
                                                 <span>Verify Player Active</span>
@@ -398,9 +407,9 @@ export default function TableTabletModals({
                                                 variant={taken.absent_marked ? 'secondary' : 'danger'}
                                                 size="md"
                                                 disabled={playerActionLoading || Boolean(taken.absent_marked)}
+                                                className="tt-player-menu__absent"
                                                 data-testid="mark-absent-blinded-off-btn"
                                                 onClick={() => { haptic('heavy'); onMarkAbsentTournamentPlayer(showPlayerMenu); }}
-                                                style={{ width: '100%', minHeight: 50, justifyContent: 'flex-start', padding: '14px 16px', gap: 10, fontSize: 15, fontWeight: 800 }}
                                             >
                                                 <UserMinus size={18} color="#F2F7FF" aria-hidden="true" />
                                                 <span>{taken.absent_marked ? 'Blinded Off (Marked Absent)' : 'Mark Absent / Blinded-Off'}</span>
@@ -412,7 +421,8 @@ export default function TableTabletModals({
                                                 type="button"
                                                 onClick={() => { haptic(); btn.action(); }}
                                                 disabled={playerActionLoading}
-                                                style={{ padding: '14px 16px', borderRadius: 12, border: '1px solid #2A4560', borderLeft: `3px solid ${btn.color}`, cursor: 'pointer', background: '#132A42', color: '#F2F7FF', fontSize: 15, fontWeight: 700, textAlign: 'left', display: 'flex', alignItems: 'center', gap: 10, transition: 'background 0.15s' }}
+                                                className="tt-player-menu__action"
+                                                style={{ borderLeftColor: btn.color }}
                                             >
                                                 <span style={{ color: btn.color, display: 'inline-flex', alignItems: 'center' }}>{btn.icon}</span>
                                                 <span>{btn.label}</span>
@@ -422,7 +432,7 @@ export default function TableTabletModals({
                                 );
                             })()}
                         </div>
-                        {chipCountInput !== null && tables.find(t => (t.table_number || t.number) === showPlayerMenu?.tableNumber && isTournamentTable(t)) && (() => {
+                        {chipPadOpen && (() => {
                             const appendDigit = (d) => { const raw = (chipCountInput || '').replace(/[^0-9]/g, '') + d; if (raw.length > 10) return; setChipCountInput(parseInt(raw, 10).toLocaleString()); };
                             const backspace = () => { const raw = (chipCountInput || '').replace(/[^0-9]/g, ''); if (!raw) return; const trimmed = raw.slice(0, -1); setChipCountInput(trimmed ? parseInt(trimmed, 10).toLocaleString() : ''); };
                             const clearAll = () => setChipCountInput('');
@@ -431,7 +441,7 @@ export default function TableTabletModals({
                             const chipDisabled = rawVal === '' || Number.isNaN(rawVal) || playerActionLoading;
                             const kBtn = { minHeight: 56, borderRadius: 10, border: '1px solid #2A4560', background: '#132A42', color: '#F2F7FF', fontSize: 22, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'background 0.1s' };
                             return (
-                                <div style={{ marginTop: 16 }}>
+                                <div ref={chipPadRef} className="tt-player-menu__keypad">
                                     <div style={{ padding: '14px 16px', borderRadius: 12, border: '2px solid #1054AE', background: '#040D18', marginBottom: 10, textAlign: 'center', minHeight: 52, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                         <span style={{ fontSize: chipCountInput !== '' ? 28 : 16, fontWeight: 800, color: chipCountInput !== '' ? '#F2F7FF' : '#9FB3C8', letterSpacing: 2, fontVariantNumeric: 'tabular-nums' }}>
                                             {chipCountInput !== '' ? chipCountInput : 'Enter Chip Count'}
@@ -469,15 +479,11 @@ export default function TableTabletModals({
                                 </div>
                             );
                         })()}
-                        <button
-                            type="button"
-                            onClick={() => { haptic('light'); setShowPlayerMenu(null); setChipCountInput(null); }}
-                            style={{ width: '100%', marginTop: 12, padding: '12px', borderRadius: 12, background: '#2A4560', border: 'none', color: '#9FB3C8', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
-                        >
-                            Cancel
-                        </button>
                     </div>
-                </div>
+                    <button type="button" className="tt-player-menu__cancel" onClick={closePlayerMenu}>
+                        Cancel
+                    </button>
+                </SatinDialog>
             )}
 
             {/* ── TOURNAMENT NOTICE (auto-break, promoted alternate, restore) ── */}
