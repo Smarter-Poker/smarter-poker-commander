@@ -140,9 +140,54 @@
  .dataStatus { grid-row: 1; grid-column: 3; align-self: center; font-size: 11px; padding: 0 5px; }
  .dataStatus svg { width: 20px; }
  .moreToggle { grid-row: 1; grid-column: 4; min-width: 28px; min-height: 30px; padding: 4px; }
- .moreToggle span { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+ .moreToggleLabel { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
  .operations { grid-row: 2; }
 }
 .metricArt { display: block; width: clamp(24px,3vw,38px); height: auto; object-fit: contain; flex: 0 0 auto; mix-blend-mode: screen; }
 .statusArt { width: 24px; height: 24px; object-fit: contain; flex: 0 0 auto; mix-blend-mode: screen; }
 @media(min-width:1100px) { .metricArt { width: clamp(25px,2.9vw,39px); } }
+
+/* Approved metallic single-band Room Pulse. The desktop indicators are
+   sections of one frame, not individually raised tiles. The status also
+   opens the operational console; smaller screens retain an explicit label. */
+.pulse {
+  background: radial-gradient(ellipse at 47% 100%, #12477466, transparent 48%), linear-gradient(180deg,#102a42 0%,#061422 48%,#0a2034 100%);
+  border: 1px solid #7898b4;
+  box-shadow: inset 0 1px 2px #b4d4eb88, inset 0 -1px 2px #68bdff99, 0 3px 10px #1264ac55;
+}
+.pulseArt { width: 32px; height: auto; flex: none; mix-blend-mode: screen; }
+.roomOnlineArt { width: 15px; height: 15px; flex: none; mix-blend-mode: screen; }
+.statusToggle { grid-column: 1/-1; justify-content: space-between; min-width: 0; gap: 6px; }
+.statusToggle .dataStatus { padding: 0; text-align: left; }
+.statusToggle .moreToggleLabel { position: static; width: auto; height: auto; padding: 0; margin: 0 0 0 auto; overflow: visible; clip-path: none; }
+.operations .refresh { min-height: 34px; margin: 0; padding: 6px 10px; }
+.operations .refresh span { display: inline; }
+@media(min-width:1100px) {
+  .pulse { grid-template-columns: minmax(0,24.4fr) minmax(0,60.6fr) minmax(0,15fr); min-height: 54px; }
+  .header { grid-column: 1; grid-template-columns: minmax(0,1fr); padding: 5px 6px 5px clamp(48px,4.5vw,70px); gap: 3px; }
+  .title { font-size: clamp(16px,1.5vw,23px); letter-spacing: -.025em; }
+  .title .pulseArt { position: absolute; left: 7px; top: 50%; transform: translateY(-50%); width: clamp(34px,3.5vw,52px); height: auto; }
+  .roomStatus { padding: 0; font-size: clamp(10px,.93vw,14px); }
+  .roomDot { width: 9px; height: 9px; }
+  .hardStop { font-size: 10px; }
+  .metrics { grid-column: 2; align-items: stretch; padding: 0; gap: 0; }
+  .metrics .metric, .statusToggle {
+    position: relative; margin: 0; min-height: 52px; padding: 5px 7px; border: 0; border-radius: 0;
+    background: transparent; box-shadow: none;
+  }
+  .metrics .metric::before, .statusToggle::before {
+    content: ''; position: absolute; left: 0; width: 1px; top: 15%; bottom: 15%;
+    background: linear-gradient(transparent,#F2F7FF 22%,#1054AE 80%,transparent);
+    box-shadow: 0 0 5px #1054AE88; pointer-events: none;
+  }
+  .metrics .metric:hover:not(:disabled), .statusToggle:hover { background: #1b69ad33; }
+  .metricValue { font-size: clamp(21px,1.7vw,29px); }
+  .metricLabel { font-size: clamp(10px,.85vw,13px); }
+  .statusToggle { grid-row: 1; grid-column: 3; align-self: stretch; justify-content: center; }
+  .statusToggle .dataStatus { display: flex; align-items: center; gap: 7px; font-size: clamp(10px,.85vw,13px); line-height: 1.23; }
+  .statusToggle .dataStatus > span { max-width: 10ch; white-space: normal; }
+  .statusToggle .statusArt { width: clamp(27px,2.45vw,35px); height: auto; }
+  .statusToggle .moreToggleLabel, .statusToggle > svg { display: none; }
+  .moreToggle:not(.statusToggle) { grid-column: 1/-1; }
+  .moreToggle:not(.statusToggle) .moreToggleLabel { position: static; width: auto; height: auto; margin: 0; clip-path: none; }
+}

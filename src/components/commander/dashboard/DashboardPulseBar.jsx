@@ -8,7 +8,6 @@ import { useState, useEffect, useCallback, useRef, useId } from 'react';
 import { roomDayStatus } from '../../../lib/commander/roomDayStatus';
 import { useRouter } from 'next/router';
 import {
-  Activity,
   BellRing,
   ChevronDown,
   ClipboardList,
@@ -358,10 +357,10 @@ export default function DashboardPulseBar({
       {venueId ? (
         <>
           <header className={styles.header}>
-            <h2 className={styles.title}><Activity size={24} aria-hidden="true" />Live Room Pulse</h2>
+            <h2 className={styles.title}><img className={styles.pulseArt} src={`${ASSET_PREFIX}/images/commander/cobalt-edge/pulse-ecg-approved.webp`} alt="" width="47" height="42" />Live Room Pulse</h2>
             {dayStatus && (
               <span className={`${styles.roomStatus} ${roomStatusClass}`} title={dayStatus.hint || undefined}>
-                <span className={styles.roomDot} aria-hidden="true" />{dayStatus.label}
+                {dayStatus.tone === 'is-open' && coreDataReady === true ? <img className={styles.roomOnlineArt} src={`${ASSET_PREFIX}/images/commander/cobalt-edge/pulse-room-open-approved.webp`} alt="" width="15" height="15" /> : <span className={styles.roomDot} aria-hidden="true" />}{dayStatus.tone === 'is-open' && coreDataReady === true ? 'Room Online' : dayStatus.label}
               </span>
             )}
             {showHardStop && (
@@ -372,27 +371,27 @@ export default function DashboardPulseBar({
                 </span>
               </span>
             )}
-            <button type="button" className={styles.refresh} onClick={() => fetchPulse()} disabled={loading} aria-label="Refresh Room Pulse" title="Refresh Room Pulse">
-              <RefreshCw size={15} className={loading ? styles.spinning : ''} aria-hidden="true" /><span>{loading ? 'Refreshing' : 'Refresh'}</span>
-            </button>
           </header>
 
           <div className={styles.metrics} aria-busy={loading}>
             {coreMetrics.map(renderMetric)}
           </div>
-          <div className={styles.dataStatus} aria-live="polite">
-            {coreDataReady ? <img className={styles.statusArt} src={`${ASSET_PREFIX}/images/commander/cobalt-edge/pulse-online.webp`} alt="" width="32" height="32" /> : <CircleAlert size={24} aria-hidden="true" />}
-            <span>{coreDataReady === true ? 'Room Data Online' : coreDataReady === false ? 'Room Data Limited' : 'Checking Room Data'}</span>
-          </div>
         </>
       ) : null}
 
-      <button className={styles.moreToggle} type="button" aria-expanded={moreActionsOpen} aria-controls={disclosedIds} onClick={() => { if (moreActionsOpen) onSearchChange?.(''); setMoreActionsOpen(open => !open); }}>
-        <span>{moreActionsOpen ? 'Fewer Actions' : 'More Actions'}</span><ChevronDown size={16} className={moreActionsOpen ? styles.chevronOpen : ''} aria-hidden="true" />
+      <button className={`${styles.moreToggle} ${venueId ? styles.statusToggle : ''}`} type="button" aria-label={moreActionsOpen ? 'Fewer Actions' : 'More Actions'} title={moreActionsOpen ? 'Fewer Actions' : 'More Actions: Refresh, Quick Launch And Room Controls'} aria-expanded={moreActionsOpen} aria-controls={disclosedIds} onClick={() => { if (moreActionsOpen) onSearchChange?.(''); setMoreActionsOpen(open => !open); }}>
+        {venueId && <span className={styles.dataStatus} aria-live="polite">
+          {coreDataReady ? <img className={styles.statusArt} src={`${ASSET_PREFIX}/images/commander/cobalt-edge/pulse-online.webp`} alt="" width="32" height="32" /> : <CircleAlert size={24} aria-hidden="true" />}
+          <span>{coreDataReady === true ? 'Room Data Online' : coreDataReady === false ? 'Room Data Limited' : 'Checking Room Data'}</span>
+        </span>}
+        <span className={styles.moreToggleLabel}>{moreActionsOpen ? 'Fewer Actions' : 'More Actions'}</span><ChevronDown size={16} className={moreActionsOpen ? styles.chevronOpen : ''} aria-hidden="true" />
       </button>
       <div className={styles.operations} id={`${disclosureId}-operations`} hidden={!moreActionsOpen}>
       {venueId && <div className={styles.extraMetrics} aria-busy={loading}>{extraMetrics.map(renderMetric)}</div>}
       <div className={styles.toolbar}>
+        {venueId && <button type="button" className={styles.refresh} onClick={() => fetchPulse()} disabled={loading} aria-label="Refresh Room Pulse" title="Refresh Room Pulse">
+          <RefreshCw size={15} className={loading ? styles.spinning : ''} aria-hidden="true" /><span>{loading ? 'Refreshing' : 'Refresh'}</span>
+        </button>}
         {(allowedQuickActions.length > 0) && (
           <div className={styles.actions}>
             {primaryActions.length > 0 && (
