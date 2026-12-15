@@ -353,7 +353,7 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
   const safeTier = escapeHtml(tierLabel);
   const safeDisplayId = escapeHtml(displayId);
   const clubMarkup = clubLines.map((word) => `<div class="club-word">${escapeHtml(word)}</div>`).join('');
-  const isStaffBadge = Boolean(options.badgeLabel || /^STAFF-/i.test(qrPayload));
+  const isStaffBadge = Boolean(options.badgeLabel || /^(?:STAFF|DLR|EMP)-/i.test(qrPayload));
   const qrBlock = buildInlineQrBlock(qrPayload, {
     quietZone: isStaffBadge ? 4 : (isDark ? 2 : 1),
   });
@@ -774,7 +774,7 @@ export async function autoPrintBatchMemberCards(members = [], options = {}) {
               `${member.first_name || ''} ${member.last_name || ''}`.trim() ||
               'Member',
             clubName: options.venueName || member.venue_name || venueName,
-            tier: formatTierLabel(member.membership_tier || member.role),
+            tier: resolvePrintableTierLabel(member, options),
             memberNumber: String(member.member_number || qrPayload).trim(),
             qrCode: qrPayload,
             theme: resolveEffectiveCardTheme(member, themePref),

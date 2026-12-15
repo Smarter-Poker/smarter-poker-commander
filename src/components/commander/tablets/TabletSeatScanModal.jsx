@@ -155,7 +155,9 @@ export default function TabletSeatScanModal({
       return;
     }
     const items = listPendingActions(venueId).filter(
-      (it) => it?.url === '/api/commander/dealer/player-scan-in' && Number(it?.body?.table_number) === Number(tableNumber)
+      (it) =>
+        (it?.url === '/api/commander/dealer/player-scan-in' || it?.url === '/api/commander/tables/dealer-scan') &&
+        Number(it?.body?.table_number) === Number(tableNumber)
     );
     setQueuedScans(items);
   }, [venueId, tableNumber]);
@@ -219,7 +221,10 @@ export default function TabletSeatScanModal({
     }
     if (streamRef.current) {
       try {
-        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current.getTracks().forEach((t) => {
+          try { t.onended = null; } catch { /* ignore */ }
+          t.stop();
+        });
       } catch {
         /* ignore track cleanup errors */
       }
@@ -455,13 +460,15 @@ export default function TabletSeatScanModal({
     setTableFullBanner(false);
     setTransferPrompt(null);
 
+    // Dealer Badge QR Scan (STAFF-... or explicit scanIntent='dealer' mode) logs dealer down cleanly at this table
+    const classified = classifyHardwareScan(normalized);
+    const isDealerScan = (scanIntent === 'dealer' || isStaffBadgeScan(classified)) && !moveExisting;
+
     try {
       const targetSeatNum = selectedSeatRef.current;
       const fetchImpl = getFetchImpl();
 
-      // Dealer Badge QR Scan (STAFF-... or explicit scanIntent='dealer' mode) logs dealer down cleanly at this table
-      const classified = classifyHardwareScan(normalized);
-      if ((scanIntent === 'dealer' || isStaffBadgeScan(classified)) && !moveExisting) {
+      if (isDealerScan) {
         const res = await fetchImpl('/api/commander/tables/dealer-scan', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -475,6 +482,15 @@ export default function TabletSeatScanModal({
         if (!mountedRef.current) return;
         if (!res.ok || !json?.success) {
           playScanTone('error');
+          if (res.status === 401 || json?.error?.code === 'AUTH_REQUIRED') {
+            setNeedsPair(true);
+            setErrorMsg('This Tablet Needs To Be Paired Before Scanning Dealers.');
+            return;
+          }
+          if (res.status === 422 || json?.code === 'DEALER_RECORD_NOT_FOUND') {
+            setErrorMsg('Dealer Record Not Found In Active Roster. Open Dealers To Sync Staff Roster.');
+            return;
+          }
           setErrorMsg(extractErr(json, 'Could Not Scan Dealer Badge'));
           return;
         }
@@ -491,8 +507,10 @@ export default function TabletSeatScanModal({
         playScanTone('success');
         setSeatedBanner({
           isDealer: true,
+          action: 'dealer_assigned',
           playerName: dealerName,
           seatNumber: null,
+          pushStringWarning: d.push_string_warning || null,
           subtitle: d.already_active
             ? `Already Dealing At Table ${d.table_number || tableNumber}`
             : handoffParts.length > 0
@@ -647,31 +665,46 @@ export default function TabletSeatScanModal({
     } catch (err) {
       playScanTone('error');
       if (mountedRef.current && venueId && isNetworkWriteError(err)) {
-        const seatForQueue = selectedSeatRef.current || null;
-        const queuedKey = `scanin_offline_${tableNumber}_${normalized}_${seatForQueue || 'auto'}`;
-        enqueuePendingAction(venueId, {
-          url: '/api/commander/dealer/player-scan-in',
-          method: 'POST',
-          body: {
-            qr_code: normalized,
-            table_number: parseInt(tableNumber, 10),
-            ...(seatForQueue ? { seat_number: parseInt(seatForQueue, 10) } : {}),
-            venue_id: venueId,
-            ...(moveExisting ? { move_existing: true } : {}),
-          },
-          idempotencyKey: queuedKey,
-          label: `Seat ${normalized.slice(0, 18)} At Table ${tableNumber}${seatForQueue ? ` Seat ${seatForQueue}` : ''}`,
-        });
+        if (isDealerScan) {
+          const queuedKey = `dealer_offline_${tableNumber}_${normalized}`;
+          enqueuePendingAction(venueId, {
+            url: '/api/commander/tables/dealer-scan',
+            method: 'POST',
+            body: {
+              qr_code: normalized,
+              table_number: parseInt(tableNumber, 10),
+              venue_id: venueId,
+            },
+            idempotencyKey: queuedKey,
+            label: `Dealer Scan Table ${tableNumber}`,
+          });
+        } else {
+          const seatForQueue = selectedSeatRef.current || null;
+          const queuedKey = `scanin_offline_${tableNumber}_${normalized}_${seatForQueue || 'auto'}`;
+          enqueuePendingAction(venueId, {
+            url: '/api/commander/dealer/player-scan-in',
+            method: 'POST',
+            body: {
+              qr_code: normalized,
+              table_number: parseInt(tableNumber, 10),
+              ...(seatForQueue ? { seat_number: parseInt(seatForQueue, 10) } : {}),
+              venue_id: venueId,
+              ...(moveExisting ? { move_existing: true } : {}),
+            },
+            idempotencyKey: queuedKey,
+            label: `Seat ${normalized.slice(0, 18)} At Table ${tableNumber}${seatForQueue ? ` Seat ${seatForQueue}` : ''}`,
+          });
+        }
         refreshQueuedScans();
         setErrorMsg('Wi-Fi Offline - Scan Queued Safely. Tap Retry Queued Scans Once Back Online.');
       } else if (mountedRef.current) {
-        setErrorMsg('Network Error Seating Player. Please Try Again.');
+        setErrorMsg(isDealerScan ? 'Network Error Scanning Dealer. Please Try Again.' : 'Network Error Seating Player. Please Try Again.');
       }
     } finally {
       if (mountedRef.current) setSubmitting(false);
       busyRef.current = false;
     }
-  }, [venueId, tableNumber, mode, clearRapidTimer, stopCamera, stopNfc, getFetchImpl, onSeated, refreshQueuedScans]);
+  }, [venueId, tableNumber, mode, scanIntent, clearRapidTimer, stopCamera, stopNfc, getFetchImpl, onSeated, refreshQueuedScans]);
   seatByCodeRef.current = seatByCode;
 
   const handleRetryQueuedScans = async () => {
@@ -766,7 +799,7 @@ export default function TabletSeatScanModal({
     return () => {
       cancelled = true;
     };
-  }, [scanning, scheduleDetect]);
+  }, [scanning, facingMode, scheduleDetect]);
 
   // Screen Wake Lock + visibilitychange safe camera reclaim for iOS/Android tablets
   // Uses a monotonic request token so rapid close/unmount never leaks an acquired sentinel.
@@ -860,7 +893,7 @@ export default function TabletSeatScanModal({
         stopNfc();
       };
     }
-    startCamera();
+    startCameraRef.current?.();
     return () => {
       cameraSessionRef.current += 1;
       clearRapidTimer();
@@ -944,7 +977,7 @@ export default function TabletSeatScanModal({
         stopNfc();
         onClose?.();
       }}
-      label={selectedSeat ? `Sit Player - Seat ${selectedSeat}` : 'Sit Player - Scan QR'}
+      label={scanIntent === 'dealer' ? `Dealer Scan-In - Table ${tableNumber}` : selectedSeat ? `Sit Player - Seat ${selectedSeat}` : 'Sit Player - Scan QR'}
       sheetClassName="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-5 shadow-2xl text-[#F2F7FF]"
     >
       <div className="flex items-center justify-between mb-3">
@@ -952,7 +985,9 @@ export default function TabletSeatScanModal({
           <QrCode className="w-5 h-5 text-[#F2F7FF] shrink-0" aria-hidden="true" />
           <div className="min-w-0">
             <h3 className="text-lg font-bold truncate">
-              {selectedSeat ? `Sit Player · Seat ${selectedSeat}` : `Sit Player · Table ${tableNumber}`}
+              {scanIntent === 'dealer'
+                ? `Dealer Scan-In · Table ${tableNumber}`
+                : selectedSeat ? `Sit Player · Seat ${selectedSeat}` : `Sit Player · Table ${tableNumber}`}
             </h3>
             {isTournament && tournamentName && (
               <p className="text-xs text-[#BDD0E2] truncate">{tournamentName}</p>
@@ -975,25 +1010,27 @@ export default function TabletSeatScanModal({
         </SatinButton>
       </div>
 
-      {/* Rapid-Seat Mode Toggle */}
-      <div className="mb-3 flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#040D18] border border-[#445E77]">
-        <div className="flex items-center gap-2 min-w-0">
-          <Zap className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />
-          <span className="text-xs font-bold text-[#F2F7FF] truncate">Rapid Seat: Auto-Next Seat</span>
+      {/* Rapid-Seat Mode Toggle (Player mode only) */}
+      {scanIntent !== 'dealer' && (
+        <div className="mb-3 flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#040D18] border border-[#445E77]">
+          <div className="flex items-center gap-2 min-w-0">
+            <Zap className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />
+            <span className="text-xs font-bold text-[#F2F7FF] truncate">Rapid Seat: Auto-Next Seat</span>
+          </div>
+          <SatinChip
+            selected={rapidSeat}
+            onClick={toggleRapidSeat}
+            aria-label="Toggle Rapid Seat Auto-Next Seat"
+            style={{ minWidth: 44, minHeight: 44 }}
+            className="px-3 py-1 text-xs font-extrabold shrink-0"
+          >
+            {rapidSeat ? 'On' : 'Off'}
+          </SatinChip>
         </div>
-        <SatinChip
-          selected={rapidSeat}
-          onClick={toggleRapidSeat}
-          aria-label="Toggle Rapid Seat Auto-Next Seat"
-          style={{ minWidth: 44, minHeight: 44 }}
-          className="px-3 py-1 text-xs font-extrabold shrink-0"
-        >
-          {rapidSeat ? 'On' : 'Off'}
-        </SatinChip>
-      </div>
+      )}
 
-      {/* Seat Picker Pills */}
-      {openSeats.length > 0 && (
+      {/* Seat Picker Pills (Player mode only) */}
+      {scanIntent !== 'dealer' && openSeats.length > 0 && (
         <div className="mb-3">
           <p className="text-xs font-semibold text-[#BDD0E2] mb-1.5">Target Open Seat</p>
           <div className="flex flex-wrap gap-1.5">
@@ -1287,12 +1324,17 @@ export default function TabletSeatScanModal({
                 </>
               )}
             </p>
+            {seatedBanner.pushStringWarning && (
+              <p className="text-[11px] font-bold text-[#F2F7FF] mt-1">
+                {seatedBanner.pushStringWarning}
+              </p>
+            )}
             {seatedBanner.waitlistCleared && (
               <p data-testid="tablet-waitlist-cleared-badge" className="text-[11px] font-bold text-[#F2F7FF] mt-1">
                 Waitlist Entry Automatically Cleared
               </p>
             )}
-            {rapidSeat && seatedBanner.action !== 'dealer_assigned' && openSeats.filter((s) => Number(s) !== Number(seatedBanner.seatNumber)).length > 0 && (
+            {rapidSeat && !seatedBanner.isDealer && openSeats.filter((s) => Number(s) !== Number(seatedBanner.seatNumber)).length > 0 && (
               <p className="text-[11px] font-semibold text-[#F2F7FF] mt-1">
                 Rapid-Seat Active - Advancing To Next Open Seat...
               </p>
@@ -1303,14 +1345,16 @@ export default function TabletSeatScanModal({
               variant="primary"
               size="sm"
               onClick={() => {
-                const remaining = openSeats.filter((s) => Number(s) !== Number(seatedBanner.seatNumber));
-                setSelectedSeat(remaining[0] || null);
-                startCamera();
+                if (!seatedBanner.isDealer) {
+                  const remaining = openSeats.filter((s) => Number(s) !== Number(seatedBanner.seatNumber));
+                  setSelectedSeat(remaining[0] || null);
+                }
+                startCameraRef.current?.();
               }}
               style={{ minHeight: 44 }}
               className="text-xs font-bold"
             >
-              Sit Another Player
+              {seatedBanner.isDealer ? 'Scan Another Badge' : 'Sit Another Player'}
             </SatinButton>
             <SatinButton
               variant="secondary"

@@ -64,11 +64,12 @@ export function prewarmQrDecoderOnIdle() {
     import('zxing-wasm/reader')
       .then((mod) => {
         if (typeof mod.prepareZXingModule === 'function') {
-          mod.prepareZXingModule({
+          return mod.prepareZXingModule({
             overrides: { locateFile: () => resolveZxingWasmUrl() },
             fireImmediately: true,
           });
         }
+        return undefined;
       })
       .catch(() => {
         // Non-fatal: scanner will retry on demand

@@ -615,10 +615,10 @@ export default function DealerTablet() {
     return best;
   }, [dealerFreerolls, timerNowMs, tabletLang]);
 
-  // Wave 3: Tablet battery telemetry, ping alert, revocation guard, wake lock & offline sync strip
-  const { batteryPct, isCharging } = useTabletBatteryTelemetry();
-  const batteryRef = useRef({ batteryPct: null, isCharging: null });
-  batteryRef.current = { batteryPct, isCharging };
+  // Wave 3: Tablet battery & camera permission telemetry, ping alert, revocation guard, wake lock & offline sync strip
+  const { batteryPct, isCharging, cameraPermission = 'unknown' } = useTabletBatteryTelemetry();
+  const batteryRef = useRef({ batteryPct: null, isCharging: null, cameraPermission: 'unknown' });
+  batteryRef.current = { batteryPct, isCharging, cameraPermission };
 
   const {
     revokedState,
@@ -991,6 +991,9 @@ export default function DealerTablet() {
           ...telemetryRef.current,
           battery_pct: batteryRef.current.batteryPct ?? telemetryRef.current.battery_pct,
           battery_charging: batteryRef.current.isCharging ?? telemetryRef.current.battery_charging,
+          camera_permission: batteryRef.current.cameraPermission !== 'unknown'
+            ? batteryRef.current.cameraPermission
+            : telemetryRef.current.camera_permission,
         }
         : null;
       const syncUrl = isPreview
@@ -1803,13 +1806,20 @@ export default function DealerTablet() {
     cameraGenRef.current += 1;
     dealerCameraSessionRef.current += 1;
     if (animFrameRef.current) { clearTimeout(animFrameRef.current); animFrameRef.current = null; }
-    if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => {
+        try { t.onended = null; } catch { /* ignore */ }
+        try { t.stop(); } catch { /* ignore */ }
+      });
+      streamRef.current = null;
+    }
     if (videoRef.current) { videoRef.current.srcObject = null; }
     setScanning(false);
   };
 
   const detectQR = () => {
     if (!videoRef.current || !streamRef.current) return;
+    if (animFrameRef.current) { clearTimeout(animFrameRef.current); animFrameRef.current = null; }
     const delay = computeAdaptiveScanDelayMs(Date.now() - dealerCameraStartMsRef.current, {
       hidden: typeof document !== 'undefined' && document.hidden,
     });
@@ -1844,34 +1854,45 @@ export default function DealerTablet() {
     });
   };
 
+  // Keep latest camera callbacks & modal state in refs so visibilitychange never uses stale closures
+  const startCameraRef = useRef(startCamera);
+  startCameraRef.current = startCamera;
+  const stopCameraRef = useRef(stopCamera);
+  stopCameraRef.current = stopCamera;
+  const scannedMemberRef = useRef(scannedMember);
+  scannedMemberRef.current = scannedMember;
+  const scanLoadingRef = useRef(scanLoading);
+  scanLoadingRef.current = scanLoading;
+
   // Attach MediaStream reliably once <video> mounts after setScanning(true)
   useEffect(() => {
     if (!scanning || !streamRef.current || !videoRef.current) return undefined;
     let cancelled = false;
+    const attachSession = dealerCameraSessionRef.current;
     const videoEl = videoRef.current;
     videoEl.srcObject = streamRef.current;
     videoEl.play().catch(() => {}).finally(() => {
-      if (!cancelled && streamRef.current) detectQR();
+      if (!cancelled && streamRef.current && dealerCameraSessionRef.current === attachSession) detectQR();
     });
     return () => { cancelled = true; };
-  }, [scanning]);
+  }, [scanning, cameraFacingMode]);
 
   // Auto-start the tablet camera as soon as the Sit Player scanner opens + recover tracks after iPad sleep
   useEffect(() => {
     if (!scannerOpen || scannedMember || scanLoading) return undefined;
-    startCamera();
+    startCameraRef.current();
     const onVisibility = () => {
       if (typeof document === 'undefined') return;
       if (document.visibilityState === 'hidden') {
-        stopCamera();
-      } else if (document.visibilityState === 'visible') {
-        startCamera();
+        stopCameraRef.current();
+      } else if (document.visibilityState === 'visible' && !scannedMemberRef.current && !scanLoadingRef.current) {
+        startCameraRef.current();
       }
     };
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
     return () => {
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
-      stopCamera();
+      stopCameraRef.current();
     };
   }, [scannerOpen]);
 
@@ -2090,9 +2111,11 @@ export default function DealerTablet() {
       setScannerOpen(false);
       setDealerScanMode(false);
       if (d.push_string_warning) {
-        setTdNotice({ type: 'warning', text: d.push_string_warning });
+        setTdNotice({ title: 'Push String Warning', lines: [d.push_string_warning] });
+      } else if (d.already_active) {
+        setToast({ type: 'success', text: d.message || `${d.dealer?.name || 'Dealer'} Is Already Dealing At Table ${tableNumber}` });
       } else if (d.previous_dealer_ended) {
-        setTdNotice({ type: 'success', text: d.message || `${d.dealer?.name || 'Dealer'} Replaced ${d.previous_dealer_ended}` });
+        setTdNotice({ title: 'Dealer Push-In', lines: [d.message || `${d.dealer?.name || 'Dealer'} Replaced ${d.previous_dealer_ended}`] });
       }
       broadcastChange('dealers');
     } catch { setScanError('Network Error, Try Again'); }
