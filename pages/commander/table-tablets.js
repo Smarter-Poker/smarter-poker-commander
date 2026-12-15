@@ -3563,7 +3563,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                 {isFullscreen && <SatinButton variant="secondary" size="md" onClick={() => fetchAll()}>Retry</SatinButton>}
                             </div>
                         )}
-                        {!table._seatsUnavailable && isFullscreen && (
+                        {!table._seatsUnavailable && isFullscreen && !lockedTable && (
                             <SatinButton className="tt-center-camera" variant="secondary" size="sm" onClick={() => openSeatScanner(tNum, seatArr.find(s => !s.taken)?.number || 1)}>
                                 Open Camera
                             </SatinButton>
