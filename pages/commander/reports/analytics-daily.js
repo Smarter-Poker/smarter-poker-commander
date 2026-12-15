@@ -17,6 +17,7 @@ import {
   CreditCard, AlertTriangle, Download, Printer, Play
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace, { CobaltSection } from '../../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
@@ -378,6 +379,7 @@ export default function AnalyticsDailyReport() {
 
   return (
     <CommanderLayout title="Analytics Daily" backHref="/commander/reports">
+      <CobaltWorkspace section="reports">
       <SEOHead
         title="Commander - Analytics Daily"
         description="Club Commander Daily Rollup Analytics And Day-Of-Week Trends."
@@ -469,7 +471,8 @@ export default function AnalyticsDailyReport() {
           />
 
           {/* Range Selector */}
-          <div className="space-y-2">
+          <CobaltSection title="Reporting Period" data-report-filters="">
+          <div className="space-y-3">
             <div className="flex gap-2 overflow-x-auto pb-1">
               {RANGES.map((r) => (
                 <SatinChip
@@ -495,6 +498,7 @@ export default function AnalyticsDailyReport() {
               </div>
             )}
           </div>
+        </CobaltSection>
 
           {loading ? (
             <div className="text-center py-20"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin mx-auto" /></div>
@@ -666,6 +670,7 @@ export default function AnalyticsDailyReport() {
           />
         )}
       </div>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

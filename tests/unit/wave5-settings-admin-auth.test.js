@@ -134,8 +134,11 @@ describe('Wave 5E — Settings, System Info & Admin UI P0s', () => {
   it('pages/commander/system-info.js fixes AbortSignal arg mismatch and guards null action', () => {
     const src = read('pages/commander/system-info.js');
     expect(src).toMatch(/async \(\{ showRefresh = false, signal \} = \{\}\)/);
-    expect(src).toMatch(/String\(entry\?\.action \|\| 'Unknown'\)\.replace/);
-    expect(src).toMatch(/Copy Support Diagnostics/);
+    expect(src).toContain("import('../../src/components/commander/system/SystemInfoDetails')");
+    expect(src).toContain('<SystemInfoDetails');
+    const details = read('src/components/commander/system/SystemInfoDetails.jsx');
+    expect(details).toMatch(/String\(entry\?\.action \|\| 'Unknown'\)\.replace/);
+    expect(details).toMatch(/Copy Support Diagnostics/);
     expect(src).toMatch(/runRealtimeProbe/);
   });
 

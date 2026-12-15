@@ -13,6 +13,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace, { CobaltSection } from '../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
@@ -593,6 +594,7 @@ export default function PlayerReputation() {
 
   return (
     <CommanderLayout title="Player Reputation" backHref="/commander/dashboard?card=reports">
+      <CobaltWorkspace section="reports">
       <SEOHead
         title="Commander - Player Reputation"
         description="Club Commander Poker Room Management Tool."
@@ -676,7 +678,7 @@ export default function PlayerReputation() {
               )}
 
               {showFilters && (
-                <section aria-label="Find Reviewed Players" className="cmd-panel p-3">
+                <CobaltSection title="Find Reviewed Players">
                   <div className="flex flex-wrap gap-2.5">
                     <div className="relative flex-1 min-w-[14rem]">
                       <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
@@ -724,7 +726,7 @@ export default function PlayerReputation() {
                       </select>
                     )}
                   </div>
-                </section>
+                </CobaltSection>
               )}
 
               {pending ? (
@@ -903,6 +905,7 @@ export default function PlayerReputation() {
           </div>
         )}
       </main>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

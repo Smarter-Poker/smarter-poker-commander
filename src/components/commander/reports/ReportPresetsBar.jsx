@@ -7,7 +7,8 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import { Bookmark, FileText, Loader2, Plus, Trash2, Check } from 'lucide-react';
-import { SatinButton, SatinChip } from '../shared/Satin';
+import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
+import styles from './CobaltReports.module.css';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../lib/commander/apiShape';
 
@@ -177,23 +178,56 @@ export default function ReportPresetsBar({
   };
 
   return (
-    <div
-      className={`px-3 py-2.5 rounded-xl bg-[#0A1829] border border-[#445E77]/80 space-y-2 ${className}`}
+    <SatinPanel
+      depth="inset"
+      className={`${styles.presetsPanel} ${className}`}
       data-report-presets-bar=""
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F2F7FF] shrink-0">
+      <div className={styles.presetsHeader}>
+        <div className={styles.reportControlMeta}>
+          <strong className="inline-flex items-center gap-1.5 shrink-0">
             <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Saved Presets</span>
-          </span>
+          </strong>
 
           {presets.length === 0 && !adding && (
             <span className="text-xs text-[#93A9C0]">No Saved Presets Yet</span>
           )}
+          {presets.length > 0 && <span>{presets.length} Saved</span>}
+        </div>
+        <div className={styles.reportControlActions}>
+          {!adding && (
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              onClick={() => setAdding(true)}
+              className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
+            >
+              <Plus className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+              <span>Save Preset</span>
+            </SatinButton>
+          )}
+        {showBoardPacket && (
+          <SatinButton
+            variant="primary"
+            size="sm"
+            onClick={handleOpenBoardPacket}
+            disabled={!venueId || loadingPacket || Boolean(boardPacketParams?.disabled)}
+            className="min-h-[44px] px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 shrink-0"
+          >
+            {loadingPacket
+              ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              : <FileText className="w-3.5 h-3.5" aria-hidden="true" />}
+            <span>Owner Board Packet (Print / PDF)</span>
+          </SatinButton>
+        )}
+        </div>
+      </div>
 
+      {presets.length > 0 && (
+        <div className={styles.presetList} role="group" aria-label="Saved Report Presets">
           {presets.map((preset) => (
-            <div key={preset.id} className="inline-flex items-center gap-1">
+            <div key={preset.id} className={styles.presetItem}>
               <SatinChip
                 selected={activePresetId === preset.id}
                 onClick={() => handleApply(preset)}
@@ -213,38 +247,11 @@ export default function ReportPresetsBar({
               </SatinButton>
             </div>
           ))}
-
-          {!adding && (
-            <SatinButton
-              variant="secondary"
-              size="sm"
-              onClick={() => setAdding(true)}
-              className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
-            >
-              <Plus className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
-              <span>Save Preset</span>
-            </SatinButton>
-          )}
         </div>
-
-        {showBoardPacket && (
-          <SatinButton
-            variant="primary"
-            size="sm"
-            onClick={handleOpenBoardPacket}
-            disabled={!venueId || loadingPacket || Boolean(boardPacketParams?.disabled)}
-            className="min-h-[44px] px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 shrink-0"
-          >
-            {loadingPacket
-              ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-              : <FileText className="w-3.5 h-3.5" aria-hidden="true" />}
-            <span>Owner Board Packet (Print / PDF)</span>
-          </SatinButton>
-        )}
-      </div>
+      )}
 
       {adding && (
-        <form onSubmit={handleSavePreset} className="flex flex-wrap items-center gap-2 pt-1">
+        <form onSubmit={handleSavePreset} aria-label="Save Report Preset" className="flex flex-wrap items-center gap-2 pt-1">
           <input
             type="text"
             value={presetName}
@@ -281,6 +288,6 @@ export default function ReportPresetsBar({
       {errorMessage && (
         <p role="alert" className="text-xs font-semibold text-[#FCA5A5]">{errorMessage}</p>
       )}
-    </div>
+    </SatinPanel>
   );
 }

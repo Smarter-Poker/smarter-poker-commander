@@ -16,6 +16,7 @@
  * Body: { member_id, table_number, seat_number }
  */
 import { recordMemberVisit } from '../../../src/lib/commander/recordMemberVisit';
+import { loadTableVenuePolicy, tableMembershipFields, tablePolicyErrorResponse } from '../../../src/lib/commander/tableVenuePolicy';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -108,9 +109,11 @@ export default async function handler(req, res) {
       }
 
       // Fail-closed compliance gate: banned, suspended, note-tag & DB self-exclusion
+      const policy = isTournamentTableRow(tableRow) ? null : await loadTableVenuePolicy(supabase, member.venue_id);
       const elig = await checkMemberScanEligibility(supabase, {
         member,
         venueId: member.venue_id,
+        membershipRequired: policy?.membership_required !== false,
       });
       if (!elig.ok) {
         return res.status(elig.status).json({
@@ -134,22 +137,13 @@ export default async function handler(req, res) {
         });
       }
 
-      // Verify membership is active & not expired by date
-      const isExpiredByDate = member.membership_expires && new Date(member.membership_expires) < new Date();
-      if (member.membership_status === 'expired' || member.membership_status === 'inactive' || isExpiredByDate) {
+      // Club admission requires a valid membership before any time is claimed.
+      const membership = tableMembershipFields(member, policy);
+      if (policy.membership_required && membership.membership_valid !== true) {
         return res.status(400).json({ success: false, error: 'Membership Is Not Active Or Has Expired' });
       }
-
-      // Respect venue_type: Charity / Home venues skip Texas prepaid time requirement
-      let venueType = 'texas';
-      const { data: venueSettings, error: settingsErr } = await supabase
-        .from('commander_venue_settings')
-        .select('venue_type')
-        .eq('venue_id', member.venue_id)
-        .maybeSingle();
-      if (settingsErr) throw settingsErr;
-      if (venueSettings?.venue_type) venueType = venueSettings.venue_type;
-      const isTimeBilled = venueType === 'texas';
+      const venueType = policy.venue_type;
+      const isTimeBilled = policy.cash_time_billing_required;
 
       if (isTimeBilled) {
         const availableTime = member.time_balance_minutes || 0;
@@ -331,10 +325,14 @@ export default async function handler(req, res) {
           time_minutes: timeToAllocate,
           waitlist_cleared: waitlistCleared,
           venue_type: venueType,
+          has_time_clock: isTimeBilled,
+          ...membership,
           started_at: session.started_at,
         },
       });
     } catch (err) {
+      const policyError = tablePolicyErrorResponse(err);
+      if (policyError) return res.status(policyError.status).json(policyError.body);
       console.warn('Dealer seat error:', err?.message || err);
       return res.status(500).json({ success: false, error: 'Failed To Seat Player' });
     }

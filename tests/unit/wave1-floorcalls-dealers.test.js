@@ -20,12 +20,21 @@ import { join } from 'node:path';
 
 const ROOT = join(__dirname, '..', '..');
 
-const { auditLog } = vi.hoisted(() => ({ auditLog: vi.fn(async () => null) }));
+const { auditLog, tableSync } = vi.hoisted(() => ({
+  auditLog: vi.fn(async () => null),
+  tableSync: vi.fn(async () => null),
+}));
 // recordStaffAction also calls the vendored audit SDK, which bypasses the
 // route's Supabase mock. Keep that dependency local and verify its payload.
 vi.mock('../../src/lib/commander/audit', async (importOriginal) => ({
   ...await importOriginal(),
   logAudit: auditLog,
+}));
+// Successful rotations emit a Realtime notification outside the route's
+// database client. Observe that boundary without allowing an HTTP request.
+vi.mock('../../src/lib/commander/tableTabletAuth', async (importOriginal) => ({
+  ...await importOriginal(),
+  broadcastTableSync: tableSync,
 }));
 
 // ── Shared mock infrastructure ───────────────────────────────────────────────
@@ -135,6 +144,7 @@ afterEach(() => {
 
 beforeEach(() => {
   auditLog.mockClear();
+  tableSync.mockClear();
   vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Unexpected external HTTP in handler test'); }));
   mockState.staff = {
     id: '11111111-1111-1111-1111-111111111111',
@@ -337,6 +347,10 @@ describe('pages/api/dealers/rotations.js', () => {
     expect(mockState.rpc).toHaveBeenCalledWith('commander_floor_dealer', expect.objectContaining({
       p_venue: 42, p_change: { action: 'push', dealer_id: 'd-1', table_id: 'tbl-uuid-7', expected_rotation: 'old', expected_status: 'dealing' },
     }));
+    expect(tableSync).toHaveBeenCalledOnce();
+    expect(tableSync).toHaveBeenCalledWith({
+      venueId: 42, tableNumber: null, reason: 'dealer_rotation_push', event_type: 'dealer_rotation',
+    });
   });
 
   it('returns a conflict when a pushed-off dealer changed after preview', async () => {
@@ -346,6 +360,7 @@ describe('pages/api/dealers/rotations.js', () => {
     await handler(req, res);
     expect(res.statusCode).toBe(409);
     expect(res.body.success).toBe(false);
+    expect(tableSync).not.toHaveBeenCalled();
   });
 
   it('P1-24: POST action:"push_string" shifts active dealers forward, sends last dealer to Break, brings longest-resting dealer onto T1', async () => {
@@ -438,6 +453,10 @@ describe('pages/api/dealers/rotations.js', () => {
     }));
     expect(res.body.data.to_break).toEqual({ id: 'd2', name: 'Bob' });
     expect(res.body.data.incoming_dealer).toEqual({ id: 'd3', name: 'Charlie' });
+    expect(tableSync).toHaveBeenCalledOnce();
+    expect(tableSync).toHaveBeenCalledWith({
+      venueId: 42, tableNumber: null, reason: 'dealer_push_string', event_type: 'dealer_push_string',
+    });
   });
 });
 

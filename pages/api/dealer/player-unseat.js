@@ -32,6 +32,11 @@ import {
 
 const SYNTHETIC_SEAT_ID_RE = /^seat-(\d+)-(\d+)$/i;
 const SYNTHETIC_TOURNAMENT_ID_RE = /^tournament-/i;
+const PLAYER_REFERENCE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function stalePlayer(res) {
+    return res.status(409).json({ success: false, code: 'STALE_PLAYER', error: 'This Player Moved Or Left The Seat. Refresh Before Continuing' });
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -61,6 +66,13 @@ export default async function handler(req, res) {
 
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const { session_id, venue_id } = body;
+      const expectedSession = body.expected_session_id || null;
+      const expectedOccupancy = body.expected_occupancy_id || null;
+      if ((expectedSession && !PLAYER_REFERENCE_RE.test(String(expectedSession)))
+          || (expectedOccupancy && !PLAYER_REFERENCE_RE.test(String(expectedOccupancy)))
+          || (expectedSession && expectedOccupancy)) {
+          return res.status(400).json({ success: false, error: 'A Valid Current Player Reference Is Required' });
+      }
       let { table_number, seat_number } = body;
 
       if (!session_id && (!table_number || !seat_number)) {
@@ -121,6 +133,10 @@ export default async function handler(req, res) {
               session = sessions?.[0] || null;
           }
 
+          if ((expectedSession && expectedSession !== session?.id) || (expectedOccupancy && session)
+              || (expectedSession && table_number && Number(table_number) !== Number(session?.table_number))
+              || (expectedSession && seat_number && Number(seat_number) !== Number(session?.seat_number))) return stalePlayer(res);
+
           if (!session) {
               // Fallback: no session record, but seat might still be occupied at THIS venue only
               if (table_number && seat_number) {
@@ -136,18 +152,26 @@ export default async function handler(req, res) {
                           .eq('status', 'occupied')
                           .limit(1);
                       if (seatErr) throw seatErr;
+                      if (expectedOccupancy && expectedOccupancy !== seatRows?.[0]?.occupancy_id) return stalePlayer(res);
 
                       if (seatRows?.[0]) {
                           const seatRow = seatRows[0];
                           if (denyCrossVenue(res, { venue_id: caller.venueId }, seatRow, 'Table Seat')) return;
 
-                          const { error: clearErr } = await getSupabase()
+                          let clearQuery = getSupabase()
                               .from('commander_table_seats')
                               .update({ status: 'empty', player_name: null, member_id: null, seated_at: null })
                               .eq('venue_id', resolvedVenueId)
                               .eq('table_number', seatRow.table_number)
                               .eq('seat_number', seatRow.seat_number);
-                          if (clearErr) throw clearErr;
+                          if (expectedOccupancy) {
+                              const { data: cleared, error: clearErr } = await clearQuery.eq('occupancy_id', expectedOccupancy).select('seat_number').maybeSingle();
+                              if (clearErr) throw clearErr;
+                              if (!cleared) return stalePlayer(res);
+                          } else {
+                              const { error: clearErr } = await clearQuery;
+                              if (clearErr) throw clearErr;
+                          }
 
                           noteWrite(await releaseGameSeatForTableSeat(getSupabase(), {
                               venueId: resolvedVenueId,

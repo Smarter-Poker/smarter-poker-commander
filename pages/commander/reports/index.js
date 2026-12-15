@@ -1,7 +1,7 @@
 /**
  * Reports Hub
  * /commander/reports
- * Unified intelligence hub linking all 15 reporting & analytics screens with
+ * Cobalt workspace linking all 20 reporting and system tools with
  * real house revenue, custom range, and a Shift Packet export with period comparisons.
  */
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
@@ -9,11 +9,13 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import {
-  BarChart3, Users, Trophy, Clock, DollarSign, FileText, Activity,
-  ChevronRight, TrendingUp, RefreshCw, Download, Printer, ShieldAlert,
-  Radio, Database, LayoutGrid, Loader2, ClipboardList, History
+  RefreshCw, Download, Printer, Loader2
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace from '../../../src/components/commander/shared/CobaltWorkspace';
+import ReportToolCatalog from '../../../src/components/commander/reports/ReportToolCatalog';
+import { REPORT_TOOLS } from '../../../src/lib/commander/cobaltWorkspaceTools';
+import { reportToolHref } from '../../../src/components/commander/reports/reportTools';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
@@ -55,145 +57,7 @@ const RANGES = [
   { value: 'custom', label: 'Custom' },
 ];
 
-const CORE_REPORTS = [
-  {
-    id: 'daily-summary',
-    href: '/commander/reports/daily-summary',
-    icon: BarChart3,
-    title: 'Daily Summary (Z-Report)',
-    description: 'Cashier Drop, Cash-Outs, Floor Ops, Comps, And Voids',
-    color: '#F2F7FF',
-    supportsRange: false,
-  },
-  {
-    id: 'card-time-adjustments',
-    href: '/commander/reports/daily-summary?section=card-time',
-    icon: History,
-    title: 'Manual Time Adjustments',
-    description: 'Manual Card Time Additions, Deductions, Reversals, And Staff Breakdown',
-    color: '#F2F7FF',
-    supportsRange: true,
-  },
-  {
-    id: 'revenue',
-    href: '/commander/reports/revenue',
-    icon: DollarSign,
-    title: 'Revenue Report',
-    description: 'Time Sales, Memberships, Tournament Fees, Payment Split, Comps',
-    color: '#F2F7FF',
-    supportsRange: true,
-  },
-  {
-    id: 'table-utilization',
-    href: '/commander/reports/table-utilization',
-    icon: LayoutGrid,
-    title: 'Table Utilization',
-    description: 'Merged Table Hours, Seat Occupancy, 7x24 Venue Heatmap',
-    color: '#F2F7FF',
-    supportsRange: true,
-  },
-  {
-    id: 'waitlist-metrics',
-    href: '/commander/reports/waitlist-metrics',
-    icon: Clock,
-    title: 'Waitlist Metrics',
-    description: 'Wait Times, Conversion, Abandonment, Pass Rate, Signup Channels',
-    color: '#F2F7FF',
-    supportsRange: true,
-  },
-  {
-    id: 'player-activity',
-    href: '/commander/reports/player-activity',
-    icon: Users,
-    title: 'Player Activity',
-    description: 'Active Cohorts, Visit Frequency, Session Length, Member Roster',
-    color: '#F2F7FF',
-    supportsRange: false,
-  },
-  {
-    id: 'tournament-results',
-    href: '/commander/reports/tournament-results',
-    icon: Trophy,
-    title: 'Tournament Results',
-    description: 'Completed Events, Prize Pools, Payouts, Hendon Mob Export',
-    color: '#F2F7FF',
-    supportsRange: false,
-  },
-  {
-    id: 'staff-activity',
-    href: '/commander/reports/staff-activity',
-    icon: Activity,
-    title: 'Staff Activity & Audit Log',
-    description: 'Incidents, Venue Audit Trail, Shifts & Cashier Accountability',
-    color: '#F2F7FF',
-    supportsRange: false,
-  },
-  {
-    // A tab of Staff Activity (2026-12-11): it opens on the Floor Shift Report.
-    id: 'floor-shift',
-    href: '/commander/reports/staff-activity?tab=floor',
-    icon: ClipboardList,
-    title: 'End-Of-Shift Floor Report',
-    description: 'Floor Call Claim Times, Dealer Pushes On Time, Must-Move Fills, Occupancy By Hour',
-    color: '#F2F7FF',
-    supportsRange: false,
-  },
-  {
-    id: 'tax-compliance',
-    href: '/commander/reports/tax-compliance',
-    icon: FileText,
-    title: 'Tax Compliance / W-2G',
-    description: 'Reportable Wins, W-2G Filing, Payer EIN, YTD 1096 Summary',
-    color: '#EF4444',
-    supportsRange: false,
-  },
-  {
-    id: 'analytics-daily',
-    href: '/commander/reports/analytics-daily',
-    icon: TrendingUp,
-    title: 'Analytics Daily',
-    description: 'Daily Rollup Trends, Day-Of-Week Averages, On-Demand Refresh',
-    color: '#F2F7FF',
-    supportsRange: false,
-  },
-];
-
-const INTELLIGENCE_REPORTS = [
-  {
-    id: 'analytics',
-    href: '/commander/analytics',
-    icon: BarChart3,
-    title: 'Analytics Dashboard',
-    description: 'Executive Trends, Peak Hours, Top Players, And Room Growth',
-    color: '#F2F7FF',
-  },
-  {
-    id: 'activity',
-    href: '/commander/activity',
-    icon: Radio,
-    title: 'Live Activity Feed',
-    description: 'Real-Time Room Events, Waitlist Joins, And Table Updates',
-    color: '#F2F7FF',
-  },
-  {
-    id: 'churn-prediction',
-    href: '/commander/churn-prediction',
-    icon: ShieldAlert,
-    title: 'Churn Prediction',
-    description: 'At-Risk Regulars, Retention Risk Scores, And Win-Back Outreach',
-    color: '#EF4444',
-  },
-  {
-    id: 'exports',
-    href: '/commander/exports',
-    icon: Database,
-    title: 'Bulk Data Exports',
-    description: 'Download Venue Tables, Members, Ledger, And Tournament Data',
-    color: '#F2F7FF',
-  },
-];
-
-const TOTAL_REPORTS = CORE_REPORTS.length + INTELLIGENCE_REPORTS.length;
+const TOTAL_REPORTS = REPORT_TOOLS.length;
 
 function fmtMoney(v) {
   return '$' + asNumber(v, 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -432,21 +296,12 @@ export default function ReportsHubPage() {
   };
 
   const navigateToReport = (report) => {
-    if (report.supportsRange) {
-      const qs = new URLSearchParams({ range: dateRange });
-      if (dateRange === 'custom' && isDateKey(customStart) && isDateKey(customEnd)) {
-        qs.set('start', customStart);
-        qs.set('end', customEnd);
-      }
-      const sep = report.href.includes('?') ? '&' : '?';
-      router.push(`${report.href}${sep}${qs.toString()}`);
-      return;
-    }
-    router.push(report.href);
+    router.push(reportToolHref(report, { range: dateRange, start: customStart, end: customEnd }));
   };
 
   return (
     <CommanderLayout title="Reports" backHref="/commander/dashboard">
+      <CobaltWorkspace section="reports">
       <SEOHead
         title="Commander - Reports"
         description="Club Commander Poker Room Reporting And Analytics Hub."
@@ -455,7 +310,7 @@ export default function ReportsHubPage() {
       <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Reports Hub"
-          summary={`All ${TOTAL_REPORTS} Club Commander Reports, Live Intelligence Feeds, And Data Exports In One Place. Pick A Period To Compare Performance Against The Previous Window Or Export A Shift Summary Packet.`}
+          summary={`All ${TOTAL_REPORTS} Reports And System Tools In One Place. Search By Name Or Filter By Category. Pick A Period To Compare Performance Against The Previous Window Or Export A Shift Summary Packet.`}
           status={rangeLabel}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
@@ -614,6 +469,8 @@ export default function ReportsHubPage() {
         </div>
         )}
 
+        <ReportToolCatalog onNavigate={navigateToReport} />
+
         {/* Floor & Cage Anomaly Radar (deep-linked via ?panel=anomaly-radar&alert=...) */}
         {(venueId || anomalyPanelRequested) && (
           <div
@@ -643,72 +500,6 @@ export default function ReportsHubPage() {
             />
           </div>
         )}
-
-        {/* Core Financial & Operational Reports */}
-        <div className="px-4 py-3 space-y-4">
-          <div>
-            <h2 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF] mb-2">
-              Core Operations & Compliance Reports ({CORE_REPORTS.length})
-            </h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-              {CORE_REPORTS.map((report) => {
-                const Icon = report.icon;
-                return (
-                  <SatinButton
-                    variant="card"
-                    key={report.id}
-                    onClick={() => navigateToReport(report)}
-                    className="w-full p-4 flex items-center gap-4 text-left"
-                  >
-                    <div
-                      className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: `${report.color}18` }}
-                    >
-                      <Icon className="w-6 h-6" style={{ color: report.color }} aria-hidden="true" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-semibold text-white">{report.title}</p>
-                      <p className="text-xs text-[#BDD0E2] mt-0.5">{report.description}</p>
-                    </div>
-                    <ChevronRight className="w-5 h-5 text-[#BDD0E2] shrink-0" aria-hidden="true" />
-                  </SatinButton>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Intelligence, Churn & Bulk Exports */}
-          <div>
-            <h2 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF] mb-2">
-              Intelligence, Retention & Bulk Exports ({INTELLIGENCE_REPORTS.length})
-            </h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-              {INTELLIGENCE_REPORTS.map((report) => {
-                const Icon = report.icon;
-                return (
-                  <SatinButton
-                    variant="card"
-                    key={report.id}
-                    onClick={() => router.push(report.href)}
-                    className="w-full p-4 flex items-center gap-4 text-left"
-                  >
-                    <div
-                      className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: `${report.color}18` }}
-                    >
-                      <Icon className="w-6 h-6" style={{ color: report.color }} aria-hidden="true" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-semibold text-white">{report.title}</p>
-                      <p className="text-xs text-[#BDD0E2] mt-0.5">{report.description}</p>
-                    </div>
-                    <ChevronRight className="w-5 h-5 text-[#BDD0E2] shrink-0" aria-hidden="true" />
-                  </SatinButton>
-                );
-              })}
-            </div>
-          </div>
-        </div>
         {drillDown && (
           <KpiDrillDownDialog
             open={Boolean(drillDown)}
@@ -722,6 +513,7 @@ export default function ReportsHubPage() {
           />
         )}
       </main>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

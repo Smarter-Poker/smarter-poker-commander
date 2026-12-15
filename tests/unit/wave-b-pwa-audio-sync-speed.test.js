@@ -373,6 +373,15 @@ describe('Wave B — useCommanderSync Realtime Wiring Across Standalone & Report
 
   it.each(SYNC_PAGES)('%s wires useCommanderSync', (file) => {
     const src = read(file);
+    if (file === 'pages/commander/tablet/[tableNumber].js') {
+      expect(src).toContain("import('../../../src/components/commander/tablets/TabletSyncBridge')");
+      expect(src).toContain('dynamic(() => loadTabletSyncBridge(), { ssr: false })');
+      expect(src).toContain('<TabletSyncBridge venueId={venueId} onRefetch={onTabletSyncRefetch} options={TABLET_SYNC_OPTIONS} />');
+      expect(src.match(/\{syncBridge\}/g)).toHaveLength(2); // Starts during loading and stays mounted with the roster.
+      expect(src).toMatch(/const onTabletSyncRefetch = useCallback\(\(\) => \{\s*fetchData\(\);\s*reloadLocalSeatTimers\(\);\s*reloadLocalHouseRules\(\);/);
+      expect(read('src/components/commander/tablets/TabletSyncBridge.jsx')).toContain('useCommanderSync(venueId, onRefetch, options)');
+      return;
+    }
     expect(src).toMatch(/useCommanderSync\s*\(/);
   });
 });

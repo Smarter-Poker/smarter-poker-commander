@@ -1,3 +1,4 @@
+import CobaltWorkspace, { CobaltMetrics, CobaltSection } from '../../src/components/commander/shared/CobaltWorkspace';
 /**
  * Commander - Staff Time Clock
  * 4-Digit PIN Keypad + Camera/Manual QR Clock-In/Out, Break Tracking,
@@ -613,10 +614,13 @@ export default function TimeClock() {
   if (!staff) {
     return (
       <CommanderLayout title="Time Clock | Club Commander" backHref="/commander/dashboard?card=staff">
+      <CobaltWorkspace section="staff">
         <div className="cmd-page flex items-center justify-center min-h-[60vh]">
           <div className="animate-pulse text-[#BDD0E2] text-sm">Loading Time Clock...</div>
         </div>
-      </CommanderLayout>
+
+      </CobaltWorkspace>
+    </CommanderLayout>
     );
   }
 
@@ -634,6 +638,7 @@ export default function TimeClock() {
 
   return (
     <CommanderLayout title="Time Clock | Club Commander" backHref="/commander/dashboard?card=staff">
+      <CobaltWorkspace section="staff">
       <SEOHead title="Commander - Time Clock" description="Staff Clock-In And Clock-Out" noindex={true} />
 
       <div className="cmd-page">
@@ -642,7 +647,7 @@ export default function TimeClock() {
           summary="Staff Clock In, Clock Out, And Log Meal Breaks Using Their 4-Digit PIN Keypad Or Staff QR Badge. Managers Can Force Clock-Out Open Shifts, Edit Timecards, Review Overtime, And Export Payroll CSV."
           status={staff.venue_name || 'Venue'}
           className="cmd-header-bar px-4 py-1.5"
-          innerClassName="max-w-3xl mx-auto"
+          innerClassName="max-w-6xl mx-auto"
         >
           <div className="flex items-center gap-2 ml-auto flex-wrap">
             <SatinButton
@@ -666,38 +671,14 @@ export default function TimeClock() {
           </div>
         </PageBar>
 
-        <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
+        <main className="max-w-6xl mx-auto px-4 py-6 space-y-6">
           {/* Summary Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="cmd-panel p-3 text-center">
-              <Users className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
-              <div className="text-xl font-bold text-white">{loading && entries.length === 0 ? '--' : summary.on_shift}</div>
-              <div className="text-xs text-[#BDD0E2]">On Shift</div>
-            </div>
-            <div className="cmd-panel p-3 text-center">
-              <Coffee className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
-              <div className="text-xl font-bold text-white">{loading && entries.length === 0 ? '--' : (summary.on_break || 0)}</div>
-              <div className="text-xs text-[#BDD0E2]">On Break</div>
-            </div>
-            <div className="cmd-panel p-3 text-center">
-              <Timer className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
-              <div className="text-xl font-bold text-white">{loading && entries.length === 0 ? '--' : `${summary.total_hours}h`}</div>
-              <div className="text-xs text-[#BDD0E2]">Total Hours</div>
-            </div>
-            <div className="cmd-panel p-3 text-center">
-              <UserCheck className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
-              <div className="text-xl font-bold text-white">
-                {loading && entries.length === 0 ? '--' : summary.overtime_hours > 0 ? (
-                  <span className="text-[#EF4444]">{summary.overtime_hours}h</span>
-                ) : (
-                  summary.total_entries
-                )}
-              </div>
-              <div className="text-xs text-[#BDD0E2]">
-                {summary.overtime_hours > 0 ? 'Overtime Hours' : 'Shift Entries'}
-              </div>
-            </div>
-          </div>
+          <CobaltMetrics items={[
+            { label: 'On Shift', value: loading && entries.length === 0 ? '--' : summary.on_shift, icon: Users },
+            { label: 'On Break', value: loading && entries.length === 0 ? '--' : (summary.on_break || 0), icon: Coffee },
+            { label: 'Total Hours', value: loading && entries.length === 0 ? '--' : `${summary.total_hours}h`, icon: Timer },
+            { label: summary.overtime_hours > 0 ? 'Overtime Hours' : 'Shift Entries', value: loading && entries.length === 0 ? '--' : summary.overtime_hours > 0 ? `${summary.overtime_hours}h` : summary.total_entries, icon: UserCheck, tone: summary.overtime_hours > 0 ? 'danger' : undefined },
+          ]} />
 
           {/* Scan / Punch Result Banner */}
           {scanResult && (
@@ -765,7 +746,7 @@ export default function TimeClock() {
           )}
 
           {/* Punch Terminal Panel (PIN Keypad + Camera/Manual QR) */}
-          <div className="cmd-panel p-5 space-y-5">
+          <CobaltSection title="Staff Clock" icon={Clock} data-cobalt-punch-terminal="">
             {/* Mode Switcher Tabs */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#445E77] pb-4">
               <div className="inline-flex rounded-xl bg-[#040D18] border border-[#445E77] p-1 gap-1" role="tablist" aria-label="Punch Method">
@@ -958,7 +939,7 @@ export default function TimeClock() {
                 </div>
               </div>
             )}
-          </div>
+          </CobaltSection>
 
           {/* Pay-Period / Date Range Bar */}
           <div className="cmd-panel p-4 space-y-3">
@@ -1208,6 +1189,8 @@ export default function TimeClock() {
           onClose={() => setShowTokePoolModal(false)}
         />
       )}
+
+      </CobaltWorkspace>
     </CommanderLayout>
   );
 }

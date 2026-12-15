@@ -100,6 +100,7 @@ const WAVE_P_NEW_UI_FILES = [
   'src/components/commander/tournaments/SeriesPoyPanel.jsx',
   'src/components/commander/floor/TableConciergeQueuePanel.jsx',
   'src/components/commander/analytics/RoomEconomicsWinBackPanel.jsx',
+  'src/components/commander/analytics/AnalyticsVisuals.jsx',
 ];
 
 const WAVE_P_MODIFIED_UI_PAGES = [

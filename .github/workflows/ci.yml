@@ -309,6 +309,7 @@ jobs:
           bash scripts/ci/test-floor-call-alerts.sh
           bash scripts/ci/test-floor-sandbox.sh
           bash scripts/ci/test-venue-membership-rewards.sh
+          bash scripts/ci/test-freerolls-concurrency.sh
           bash scripts/ci/test-audit-chain-and-export-purge.sh
           bash scripts/ci/test-accounting-connections.sh
           bash scripts/ci/test-audit-chain-ops.sh

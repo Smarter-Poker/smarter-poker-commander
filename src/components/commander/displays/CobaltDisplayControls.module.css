@@ -1,0 +1,92 @@
+.workspace {
+  min-width: 0;
+  color: var(--sd-text, #f2f7ff);
+}
+
+.content {
+  width: 100%;
+  min-width: 0;
+  margin-inline: auto;
+  padding: clamp(12px, 1.5vw, 24px);
+}
+
+.workflowDeck {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  padding: 12px 16px;
+  margin: 0;
+}
+.workflowDeck[data-columns='4'] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+.workflowCard {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 16px;
+  min-height: 88px;
+  min-width: 0;
+  text-align: left;
+  white-space: normal;
+}
+
+.workflowIcon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--sd-control);
+  box-shadow: var(--sd-key-depth);
+  color: var(--sd-text, #f2f7ff);
+}
+
+.workflowIcon svg { width: 22px; height: 22px; }
+.workflowCopy { display: grid; min-width: 0; gap: 4px; }
+.workflowLabel { font-size: 14px; font-weight: 800; line-height: 1.3; overflow-wrap: anywhere; }
+.workflowDescription { font-size: 12px; font-weight: 500; color: var(--sd-silver, #bdd0e2); line-height: 1.4; }
+.count { margin-left: auto; padding: 4px 8px; border-radius: 8px; background: var(--sd-control); box-shadow: var(--sd-row-depth); font-size: 13px; font-variant-numeric: tabular-nums; }
+.workflowCard[aria-pressed='true'] .workflowIcon { background: var(--sd-cobalt); }
+
+.toolGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.filterSearch { position: relative; flex: 1 1 260px; min-width: 0; }
+.metrics { padding: 0 16px 12px; }
+.streamTools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.promotionHeader { position: relative; }
+.promotionActions { width: 100%; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.promotionMain { width: 100%; margin: 0 auto; padding: 16px; min-width: 0; }
+
+.previewControls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex-shrink: 0; position: relative; z-index: 45; }
+.previewMenu { position: relative; }
+.previewSummary { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 0 12px; cursor: pointer; font: 700 14px/1.3 var(--font-inter, sans-serif); color: #f2f7ff; list-style: none; }
+.previewSummary::-webkit-details-marker { display: none; }
+.previewSummary svg, .previewLink svg { width: 17px; height: 17px; flex-shrink: 0; }
+.previewMenu[open] .previewChevron { transform: rotate(180deg); }
+.previewSummary:focus-visible { outline: 2px solid #f2f7ff; outline-offset: 3px; }
+.previewLinks { position: absolute; top: calc(100% + 8px); left: 0; z-index: 80; display: grid; gap: 8px; width: max-content; max-width: min(300px, calc(100vw - 24px)); padding: 12px; border-radius: 14px; background: var(--sd-navy, #0a1829); box-shadow: var(--sd-panel-depth), 0 12px 26px #0009; }
+.previewTitle { padding: 2px 4px 6px; color: #bdd0e2; font: 700 12px/1.4 var(--font-inter, sans-serif); }
+.previewLink { display: flex; gap: 10px; align-items: center; padding: 12px; min-height: 44px; white-space: normal; font: 700 14px/1.4 var(--font-inter, sans-serif); text-decoration: none; color: #f2f7ff; }
+.managementPanel { width: clamp(380px, 38vw, 560px) !important; min-width: 0; border-left: 1px solid var(--sd-line, #445e77); background: var(--sd-navy); box-shadow: var(--sd-panel-depth); }
+.managementHeader { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 20px; border-bottom: 1px solid var(--sd-line, #445e77); }
+.managementHeader h3 { font-size: 17px; font-weight: 800; color: #f2f7ff; margin: 0; }
+
+@media (max-width: 640px) {
+  .workflowDeck, .workflowDeck[data-columns='4'] { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 10px 12px; }
+  .workflowCard { flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px; min-height: 108px; }
+  .workflowCard .count { position: absolute; top: 12px; right: 12px; }
+  .workflowCard { position: relative; }
+  .toolGrid, .streamTools { grid-template-columns: 1fr; }
+  .previewSummary { padding-inline: 10px; }
+  /* The full controls row is the mobile menu's positioning and width boundary. */
+  .previewMenu { position: static; }
+  .previewLinks { left: 0; right: auto; width: 100%; }
+  .managementPanel { width: 100% !important; }
+}
+
+@media print {
+  .previewControls, .workflowDeck { display: none; }
+  .managementPanel, .workspace { color: #000; background: #fff; box-shadow: none; }
+}

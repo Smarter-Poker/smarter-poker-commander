@@ -22,7 +22,8 @@
  */
 import { normalizeToolSwitches } from '../../../src/lib/commander/tournamentToolSwitches';
 import { tabletBackground } from '../../../src/lib/commander/tabletBackground';
-import { membershipPlanStatus } from '../../../src/lib/commander/memberDefaults';
+import { tabletTheme } from '../../../src/lib/commander/tabletTheme';
+import { tableVenuePolicy, tableMemberColumns, tableMembershipFields, cashTableClockFields, tableTournamentDetails } from '../../../src/lib/commander/tableVenuePolicy';
 import { tableProfileAvatars } from '../../../src/lib/commander/tableProfileAvatars';
 import { DEALER_REQUESTS, OPEN_REQUESTS } from '../../../src/lib/commander/dealerRequests';
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -72,9 +73,16 @@ export function shapePlayerForView(player, view) {
         const { member_number: _mn, ...staffView } = player;
         return staffView;
     }
-    const { member_id: _mid, member_number: _mn, ...deviceView } = player;
+    const { member_id: _mid, member_number: _mn, membership_expires: _mexp, ...deviceView } = player;
     if (view === VIEW_DEVICE) return deviceView;
-    const { membership_expired: _expired, avatar_url: _avatar, verified_by: _vb, entry_id: _eid, member_time_balance_minutes: _mtb, earned_tier: _tier, ...publicView } = deviceView;
+    const {
+        membership_expired: _expired, membership_required: _required,
+        membership_valid: _valid, membership_status: _status,
+        membership_check_status: _check, membership_expires: _expires,
+        occupancy_id: _occupancy,
+        avatar_url: _avatar, verified_by: _vb, entry_id: _eid,
+        member_time_balance_minutes: _mtb, earned_tier: _tier, ...publicView
+    } = deviceView;
     return {
         ...publicView,
         // No row id for a stranger: a stable per-seat key keeps list rendering steady.
@@ -95,7 +103,8 @@ const SESSION_COLUMNS = [
     'id', 'member_id', 'player_name', 'table_number', 'seat_number',
     'status', 'missed_blinds',
     'membership_tier', 'member_number', 'time_allocated_minutes',
-    'time_added_minutes', 'started_at', 'paused_at', 'total_paused_minutes'
+    'time_added_minutes', 'started_at', 'paused_at', 'total_paused_minutes',
+    'current_chips', 'last_chip_count_at'
 ].join(', ');
 
 const ANNOUNCEMENT_PRIORITY_RANK = { urgent: 0, high: 1, normal: 2, low: 3 };
@@ -136,6 +145,7 @@ export function normalizeTabletOps(deskCustomization) {
     const lang = String(raw.default_tablet_language || '').trim().toLowerCase();
     return {
         table_background: tabletBackground(raw.table_background),
+        table_theme: tabletTheme(raw.table_theme),
         default_tablet_language: lang === 'es' ? 'es' : 'en',
         idle_tablet_dim_minutes: clampBoundedInt(raw.idle_tablet_dim_minutes, 5, 120, DEFAULT_TABLET_OPS.idle_tablet_dim_minutes),
         allow_freeroll_tablet_walkup_reg: raw.allow_freeroll_tablet_walkup_reg === true,
@@ -596,6 +606,7 @@ export default async function handler(req, res) {
               sessionsRes,
               rotationRes,
               venueRes,
+              tournamentRes,
               promoRes,
               announcementRes,
               tournamentEntriesRes,
@@ -638,8 +649,16 @@ export default async function handler(req, res) {
               resolvedVenueId
                   ? getSupabase()
                       .from('poker_venues')
-                      .select('name, logo_url')
+                      .select('name, logo_url, venue_type')
                       .eq('id', resolvedVenueId)
+                      .maybeSingle()
+                  : Promise.resolve(noRows),
+              hasLinkedTournament
+                  ? getSupabase()
+                      .from('commander_tournaments')
+                      .select('id, name, buyin_amount, buyin_fee, settings')
+                      .eq('id', tableData.tournament_id)
+                      .eq('venue_id', resolvedVenueId)
                       .maybeSingle()
                   : Promise.resolve(noRows),
               resolvedVenueId
@@ -777,9 +796,14 @@ export default async function handler(req, res) {
           }
 
           // 1b. Venue settings for mode detection
-          let venueType = 'texas'; // default
           const venueSettings = venueSettingsRes.data || null;
-          if (venueSettings?.venue_type) venueType = venueSettings.venue_type;
+          if (venueRes.error || venueSettingsRes.error) {
+              return res.status(503).json({ success: false, error: {
+                  code: 'TABLE_POLICY_UNAVAILABLE', message: 'Unable To Check Venue Membership And Time Policy',
+              } });
+          }
+          const policy = tableVenuePolicy(venueRes.data, venueSettings);
+          const venueType = policy.venue_type;
 
           // 2. Active player sessions + live prepaid card balances for seated members
           // Seat occupancy is authoritative. A failed read must not look like
@@ -812,27 +836,30 @@ export default async function handler(req, res) {
               [...sessions, ...seatOnlyPlayers].map((s) => s?.member_id).filter(Boolean)
           )];
           const memberBalanceMap = new Map();
-          const expiredMemberships = new Set();
+          const memberMap = new Map();
+          let membershipCheckAvailable = true;
           const linkedProfiles = new Map();
           if (trusted && resolvedVenueId && sessionMemberIds.length > 0) {
               try {
                   const { data: memberRows, error: memberBalErr } = await getSupabase()
                       .from('commander_members')
-                      .select('id, time_balance_minutes, user_id, membership_tier, membership_status, membership_expires')
+                      .select(tableMemberColumns(policy))
                       .eq('venue_id', resolvedVenueId)
                       .in('id', sessionMemberIds);
                   if (memberBalErr) {
+                      membershipCheckAvailable = false;
                       console.warn('[tablet-data] Member time balance lookup failed:', memberBalErr.message || memberBalErr);
                   } else if (Array.isArray(memberRows)) {
                       for (const row of memberRows) {
-                          if (membershipPlanStatus(row) === 'expired') expiredMemberships.add(row.id);
+                          memberMap.set(row.id, row);
                           if (row?.user_id) linkedProfiles.set(row.id, row.user_id);
                           if (row?.id != null && typeof row.time_balance_minutes === 'number' && Number.isFinite(row.time_balance_minutes)) {
                               memberBalanceMap.set(String(row.id), row.time_balance_minutes);
                           }
                       }
-                  }
+                  } else membershipCheckAvailable = false;
               } catch (memberBalEx) {
+                  membershipCheckAvailable = false;
                   console.warn('[tablet-data] Member time balance lookup exception:', memberBalEx?.message || memberBalEx);
               }
           }
@@ -845,17 +872,12 @@ export default async function handler(req, res) {
           // Calculate time remaining for each session
           const now = new Date();
           const playersWithTime = (sessions || []).map(s => {
-              const totalAllocatedSeconds = ((s.time_allocated_minutes || 0) + (s.time_added_minutes || 0)) * 60;
-              // Billing freezes while paused/on meal break: subtract accumulated paused
-              // minutes plus any still-open paused span from wall-clock elapsed time.
-              const pausedSeconds = (s.total_paused_minutes || 0) * 60
-                  + (s.paused_at ? Math.max(0, Math.floor((now - new Date(s.paused_at)) / 1000)) : 0);
-              const elapsedSeconds = Math.max(0, Math.floor((now - new Date(s.started_at)) / 1000) - pausedSeconds);
-              const timeRemaining = Math.max(0, totalAllocatedSeconds - elapsedSeconds);
               const sessionStatus = s.status || 'active';
 
               return {
                   session_id: s.id,
+                  current_chips: s.current_chips ?? null,
+                  last_chip_count_at: s.last_chip_count_at || null,
                   member_id: s.member_id,
                   player_name: s.player_name,
                   avatar_url: avatars.get(linkedProfiles.get(s.member_id)),
@@ -866,19 +888,16 @@ export default async function handler(req, res) {
                   paused_at: s.paused_at || null,
                   total_paused_minutes: s.total_paused_minutes || 0,
                   missed_blinds: s.missed_blinds || 0,
-                  membership_tier: s.membership_tier,
-                  ...(isTableScopedCaller ? { membership_expired: expiredMemberships.has(s.member_id) } : {}),
+                  membership_tier: policy.membership_required ? (memberMap.get(s.member_id)?.membership_tier || s.membership_tier) : null,
+                  ...(isTableScopedCaller ? tableMembershipFields(memberMap.get(s.member_id), policy, { available: membershipCheckAvailable, now }) : {}),
                   member_number: s.member_number,
-                  member_time_balance_minutes: s.member_id && memberBalanceMap.has(String(s.member_id))
+                  member_time_balance_minutes: policy.cash_time_billing_required && s.member_id && memberBalanceMap.has(String(s.member_id))
                       ? memberBalanceMap.get(String(s.member_id))
                       : null,
-                  time_allocated_minutes: s.time_allocated_minutes,
-                  time_added_minutes: s.time_added_minutes,
+                  time_allocated_minutes: policy.cash_time_billing_required ? s.time_allocated_minutes : null,
+                  time_added_minutes: policy.cash_time_billing_required ? s.time_added_minutes : null,
                   started_at: s.started_at,
-                  time_remaining: timeRemaining,
-                  is_low: timeRemaining <= 900 && timeRemaining > 0,
-                  is_critical: timeRemaining <= 300 && timeRemaining > 0,
-                  is_expired: timeRemaining <= 0
+                  ...cashTableClockFields(s, policy, now),
               };
           });
 
@@ -1021,6 +1040,7 @@ export default async function handler(req, res) {
                       incoming_move_from: fromTableVal,
                       absent_marked: Boolean(meta.absent_marked_at && e.status !== 'active'),
                       time_remaining: null,
+                      has_time_clock: false,
                       is_low: false,
                       is_critical: false,
                       is_expired: false,
@@ -1182,7 +1202,8 @@ export default async function handler(req, res) {
           const untimed = seatOnlyPlayers.map((seat) => ({
               ...seat,
               avatar_url: avatars.get(linkedProfiles.get(seat.member_id)),
-              ...(isTableScopedCaller ? { membership_expired: expiredMemberships.has(seat.member_id) } : {}),
+              ...cashTableClockFields(seat, policy, now),
+              ...(isTableScopedCaller ? tableMembershipFields(memberMap.get(seat.member_id), policy, { available: membershipCheckAvailable, now }) : {}),
           }));
 
           // Tournament tables NEVER fall back to cash sessions (prevents stale cash
@@ -1291,6 +1312,11 @@ export default async function handler(req, res) {
                   // 'public' tells the tablet it is unpaired and on the minimized view.
                   access: view,
                   venue_type: venueType,
+                  table_policy: {
+                      membership_required: !isTournamentTable && policy.membership_required,
+                      cash_time_billing_required: !isTournamentTable && policy.cash_time_billing_required,
+                  },
+                  tournament: tournamentRes.error ? null : tableTournamentDetails(tournamentRes.data),
                   venue_name,
                   venue_logo_url: venueSettings?.club_logo_url || venueRes.data?.logo_url || null,
                   promotions,
