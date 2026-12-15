@@ -112,7 +112,7 @@ const OUTGOING_MOVE_WINDOW_MS = 15 * 60 * 1000;
 const RUNNER_REQUEST_TYPES = new Set(['rebuy_runner', 'addon_runner']);
 const SEAT_HOLD_TAG_RE = /\[SEAT_HOLD:T(\d+)(?::S(\d+))?\]/i;
 const MUST_MOVE_TAG_RE = /\[MUST_MOVE(?::|\])|must[\s_-]?move/i;
-const VALID_CAMERA_PERMISSIONS = new Set(['granted', 'denied', 'prompt', 'unknown']);
+const VALID_CAMERA_PERMISSIONS = new Set(['granted', 'denied', 'prompt', 'unavailable', 'unknown']);
 const VALID_SYNC_MODES = new Set(['live', 'polling', 'offline']);
 const APP_VERSION_RE = /^[a-zA-Z0-9._+-]{1,32}$/;
 

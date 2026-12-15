@@ -4,6 +4,7 @@
   "private": true,
   "description": "Commander \u2014 poker venue/club operator dashboard. Extracted from Smarter-Poker-World-Hub per Phase 3 of the optimization plan. Hosted on Vercel as a separate project; URL preserved via Vercel rewrites at smarter.poker/commander/*.",
   "scripts": {
+    "predev": "node scripts/copy-zxing-wasm.mjs && node scripts/copy-tesseract-assets.mjs",
     "dev": "next dev --webpack -p 3001",
     "prebuild": "node scripts/copy-zxing-wasm.mjs && node scripts/copy-tesseract-assets.mjs",
     "build": "next build --webpack",
