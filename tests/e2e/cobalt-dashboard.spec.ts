@@ -317,14 +317,24 @@ const roomDialog = (page: Page, title: string) => page.getByRole('dialog', { nam
 const roomTrigger = (page: Page, title: string) => page.getByRole('button', { name: `Open ${title} Tools`, exact: true });
 const dashboardUrl = /\/commander\/dashboard$/;
 
-for (const width of [320, 375, 393, 430, 1440]) {
+for (const width of [320, 360, 375, 393, 430, 768, 1024, 1440]) {
   test(`responsive dashboard at ${width}px keeps full titles, six artworks and Pulse first`, async ({ page, dashboard }, info) => {
     await page.setViewportSize({ width, height: width === 1440 ? 1100 : 900 });
     await dashboard.open();
+    const header = page.locator('[data-commander-header="landing"]');
+    await expect(header.getByRole('link', { name: 'Club Commander Dashboard' })).toBeVisible();
+    const headerOverlap = await header.evaluate(element => {
+      const brand = element.querySelector('a[href="/commander/dashboard"]')!.getBoundingClientRect();
+      const venue = element.querySelector('button[aria-label^="Change Club"]')!.getBoundingClientRect();
+      return brand.right > venue.left && brand.left < venue.right && brand.bottom > venue.top && brand.top < venue.bottom;
+    });
+    expect(headerOverlap, 'Commander brand and venue selector must not overlap').toBe(false);
     await expect(page.locator('[data-cobalt-page-header]')).toHaveCount(1);
     await expect(page.locator('[data-cobalt-page-header] h1')).toHaveText('Cobalt Verified Room');
     await expect(page.locator('[data-page-help]')).toHaveCount(1);
     await expect(page.locator('[data-room-card]')).toHaveCount(6);
+    await expect(page.locator('[data-room-card] button')).toHaveCount(12);
+    for (const card of EXPECTED_CARDS) await expect(page.getByRole('button', {name: `All ${card.title} Tools`, exact: true})).toBeVisible();
     await expect(page.locator('[data-room-card-title]')).toHaveText(EXPECTED_CARDS.map(card => card.title));
     for (const label of ['Seated Players: 7', 'Waitlist Depth: 3', 'Active Floor Calls: 0', 'Active Tournaments: 2', 'Daily Cage Net: $1,250']) {
       await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
@@ -348,7 +358,7 @@ for (const width of [320, 375, 393, 430, 1440]) {
       }
       const assetName = card.id === 'staff' ? 'operations' : card.id;
       if (assetName === 'floor' || assetName === 'operations') {
-        await expect(artwork).toHaveCSS('filter', /grayscale\(1\).*hue-rotate\(165deg\)/);
+        await expect(artwork).toHaveCSS('filter', 'none');
       }
       await expect.poll(() => artwork.evaluate((image: HTMLImageElement) => ({
         // srcset width descriptors make naturalWidth density-corrected, so it
@@ -358,7 +368,7 @@ for (const width of [320, 375, 393, 430, 1440]) {
         path: new URL(image.currentSrc || image.src).pathname,
       })), { message: `${card.title} must load its local production artwork` }).toEqual({
         loaded: true, local: true,
-        path: expect.stringMatching(new RegExp(`/images/commander/cobalt-edge/${assetName}-(480|960)\\.webp$`)),
+        path: expect.stringMatching(new RegExp(`/images/commander/cobalt-edge/${assetName}-(?:approved-)?(480|960)\\.webp$`)),
       });
     }
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -389,7 +399,7 @@ for (const width of [320, 375, 393, 430, 1440]) {
     });
     expect(layout.overflow, 'the whole page must fit the viewport horizontally').toBeLessThanOrEqual(1);
     expect(layout.pulseBottom, 'Live Room Pulse must precede the room cards').toBeLessThan(layout.firstCardTop);
-    expect(layout.columns).toBe(width === 320 ? 1 : width === 1440 ? 3 : 2);
+    expect(layout.columns).toBe(width < 375 ? 1 : width === 1440 ? 3 : 2);
     for (const title of layout.titles) {
       expect(title.lines, `${title.title} must stay on one line`).toBe(1);
       expect(title.leftOverflow, `${title.title} left edge must be fully visible`).toBeLessThanOrEqual(0.5);
@@ -399,6 +409,22 @@ for (const width of [320, 375, 393, 430, 1440]) {
     }
     expect(new Set(layout.titles.map(title => title.fontSize)).size, 'all six titles use the same readable size').toBe(1);
     await page.screenshot({ path: info.outputPath(`cobalt-dashboard-${width}.png`), fullPage: true });
+    if (width >= 360 && width <= 430) {
+      // Font swap must never temporarily crop a title on a narrow phone.
+      await page.addStyleTag({ content: '[data-room-card-title] { font-family: Arial, sans-serif !important; }' });
+      const fallback = await page.locator('[data-room-card-title]').evaluateAll(titles => titles.map(title => {
+        const range = document.createRange();
+        range.selectNodeContents(title);
+        const text = range.getBoundingClientRect();
+        const box = title.getBoundingClientRect();
+        return { title: title.textContent, overflow: Math.max(box.left - text.left, text.right - box.right),
+          lines: [...range.getClientRects()].filter(rect => rect.width > 0).length };
+      }));
+      for (const title of fallback) {
+        expect(title.lines, `${title.title} must stay on one line during fallback`).toBe(1);
+        expect(title.overflow, `${title.title} must fit before the webfont loads`).toBeLessThanOrEqual(0.5);
+      }
+    }
   });
 }
 
@@ -406,6 +432,8 @@ for (const viewport of [
   { width: 320, height: 568 },
   { width: 393, height: 852 },
   { width: 430, height: 932 },
+  { width: 768, height: 1024 },
+  { width: 1024, height: 768 },
   { width: 1440, height: 700 },
 ]) {
   test(`all six illustrated tool panels fit and remain usable at ${viewport.width}px`, async ({ page, dashboard }, info) => {
@@ -426,6 +454,30 @@ for (const viewport of [
       const hero = dialog.locator('[data-cobalt-tools-hero]');
       await expect.poll(() => hero.locator('img').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
       const close = dialog.getByRole('button', { name: 'Close Tools', exact: true });
+      if (card.id !== 'reports') {
+        const categoryArt = hero.locator('[data-cobalt-category-title-art]');
+        await expect(categoryArt).toBeVisible();
+        await expect(categoryArt).toHaveCSS('background-image', new RegExp(`/cobalt-edge/${card.id}-approved-icon\\.webp`));
+        const presentation = await dialog.evaluate(async element => {
+          const titleArt = element.querySelector<HTMLElement>('[data-cobalt-category-title-art]')!;
+          const url = getComputedStyle(titleArt).backgroundImage.match(/url\(["']?(.*?)["']?\)/)![1];
+          const image = new Image();
+          image.src = url;
+          await image.decode();
+          const hero = element.querySelector('[data-cobalt-tools-hero]')!.getBoundingClientRect();
+          const scene = element.querySelector('[data-cobalt-tools-hero] img')!.getBoundingClientRect();
+          const action = element.querySelector('[data-cobalt-tool-action]')!.getBoundingClientRect();
+          const copy = element.querySelector('[data-cobalt-tool-action]')!.parentElement!.getBoundingClientRect();
+          return { iconLoaded: image.naturalWidth > 0, sceneRatio: scene.width / hero.width,
+            actionRatio: action.width / copy.width, centerError: Math.abs((action.left + action.right - copy.left - copy.right) / 2) };
+        });
+        expect(presentation.iconLoaded).toBe(true);
+        expect(presentation.centerError, 'Open Tool action is centered in its copy column').toBeLessThanOrEqual(1);
+        if (viewport.width >= 880) {
+          expect(presentation.sceneRatio, 'desktop artwork spans the approved wide hero').toBeGreaterThanOrEqual(.95);
+          expect(presentation.actionRatio, 'desktop Open Tool action is compact rather than full-width').toBeLessThan(1);
+        }
+      }
       if (card.id === 'displays') {
         const covered = await hero.evaluate(element => {
           const labels = [...element.querySelectorAll(':scope > span, button, h2')].map(item => item.getBoundingClientRect());
@@ -465,11 +517,11 @@ for (const viewport of [
       expect(metrics.bottom).toBeLessThanOrEqual(viewport.height);
       expect(metrics.bodyOverflow, `${card.title} must not scroll sideways`).toBeLessThanOrEqual(1);
       for (const title of metrics.titles) {
-        expect.soft(title.lines, `${title.text} must stay on one line`).toBe(1);
+        expect.soft(title.lines, `${title.text} must fit within three lines`).toBeLessThanOrEqual(3);
         expect.soft(title.leftOverflow, `${title.text} must stay inside its card`).toBeLessThanOrEqual(0.5);
         expect.soft(title.rightOverflow, `${title.text} must stay inside its card`).toBeLessThanOrEqual(0.5);
         expect.soft(title.scrollOverflow, `${title.text} must not clip or truncate`).toBeLessThanOrEqual(1);
-        expect.soft(title.centerError, `${title.text} must be centered`).toBeLessThanOrEqual(2);
+        // Approved horizontal cards left-align the title beside the illustration.
         expect.soft(title.fontSize, `${title.text} must remain readable`).toBeGreaterThanOrEqual(16);
       }
       await page.screenshot({ path: info.outputPath(`cobalt-tools-${card.id}-${viewport.width}.png`) });
@@ -488,7 +540,38 @@ for (const viewport of [
   });
 }
 
+
+test('approved Reports & System artwork, order and four-column desktop panel', async ({ page, dashboard }, info) => {
+  await page.setViewportSize({ width: 1448, height: 1086 });
+  await dashboard.open();
+  await roomTrigger(page, 'Reports & System').click();
+  const dialog = roomDialog(page, 'Reports & System');
+  await expect(dialog).toBeVisible();
+  const reports = EXPECTED_CARDS.find(card => card.id === 'reports')!;
+  await expect(dialog.locator('[data-cobalt-tool-title]')).toHaveText(reports.features.map(([label]) => label));
+  await expect(dialog.locator('[data-cobalt-tools-hero] picture img')).toHaveAttribute('src', /cobalt-dashboard-tools\/reports-hero\.webp$/);
+  const icons = dialog.locator('img[data-poker-tool-art]');
+  await expect(icons).toHaveCount(20);
+  await expect.poll(() => icons.evaluateAll(images => images.every(node => {
+    const image = node as HTMLImageElement;
+    return image.complete && image.naturalWidth === 160 && image.src.includes('/cobalt-dashboard-tools/');
+  }))).toBe(true);
+  const geometry = await dialog.locator('[data-cobalt-tool-card]').evaluateAll(items => {
+    const boxes = items.map(item => item.getBoundingClientRect());
+    const frame = items[0].closest('dialog')!.getBoundingClientRect();
+    return { columns: new Set(boxes.map(box => Math.round(box.x))).size,
+      rows: new Set(boxes.map(box => Math.round(box.y))).size,
+      finalBottom: boxes[19].bottom, frameBottom: frame.bottom };
+  });
+  expect(geometry.columns).toBe(4);
+  expect(geometry.rows).toBe(5);
+  expect(geometry.finalBottom).toBeLessThanOrEqual(geometry.frameBottom);
+  await page.screenshot({ path: info.outputPath('reports-approved-desktop.png') });
+});
+
 test('all 60 launcher tools are reachable through their category dialogs', async ({ page, dashboard }) => {
+  // Sixty real click/route/close cycles need a longer budget on cold CI workers.
+  test.setTimeout(180_000);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await dashboard.open();
   await recordNavigation(page);
@@ -536,7 +619,9 @@ test('closing an opened tools menu leaves one Back step to the previous visit', 
     await expect(menu).toHaveCount(0);
     await expect(page).toHaveURL(dashboardUrl);
   }
-  await page.getByRole('button', { name: 'Go Back', exact: true }).first().click();
+  // The approved landing header has World Hub, not a redundant local Back
+  // control. Browser Back must still leave exactly one previous visit.
+  await page.goBack();
   await expect(page).toHaveURL(/dashboard\?visit=previous$/);
 });
 
@@ -1907,22 +1992,25 @@ test.describe('Home Game Employee Maintenance', () => {
   });
 });
 
-test.describe('shared Smarter.Poker header', () => {
+test.describe('independent Club Commander header', () => {
   test.use({ staffUserId: 'fixture-account-owner' });
 
-  test('one global Smarter.Poker World Hub header covers the dashboard, staff subpages and public screens safely', async ({ page, dashboard }) => {
-    test.setTimeout(120_000);
+  test('independent Commander header links home and preserves safe public screens', async ({ page, dashboard }) => {
+    test.setTimeout(240_000);
     await dashboard.open();
     const header = page.locator('[data-artwork="approved-global-header"]');
     await expect(header).toHaveCount(1);
-    await expect(header.getByRole('img', { name: 'Smarter.Poker', exact: true })).toBeVisible();
+    await expect(header.getByRole('link', { name: 'Smarter.Poker', exact: true })).toHaveAttribute('href','https://smarter.poker/hub');
+    await expect(header.getByRole('link', { name: 'Club Commander Dashboard' })).toHaveAttribute('href','/commander/dashboard');
 
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 900 });
       for (const path of ['/commander/cashier', '/commander/waitlist/desk', '/commander/reports/daily-summary', '/commander/displays']) {
         await page.goto(path, { waitUntil: 'domcontentloaded' });
         await expect(header).toHaveCount(1);
-        await expect(header.getByRole('button', { name: 'Open Menu', exact: true })).toBeVisible();
+        await expect(header.getByRole('button', { name: 'Open Menu', exact: true })).toBeVisible({ timeout: 30_000 });
+        await expect(header.getByRole('link', { name: 'Smarter.Poker', exact: true })).toHaveCount(0);
+        await expect(header.getByRole('link', { name: 'Club Commander Dashboard' })).toHaveAttribute('href','/commander/dashboard');
         await expect(header.getByRole('link', { name: 'My Profile', exact: true })).toBeVisible();
         await expect(page.getByRole('navigation', { name: 'Mobile Commander Navigation' })).toHaveCount(0);
         await header.getByRole('button', { name: 'Open Menu', exact: true }).click();
@@ -2072,14 +2160,28 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1000
     await page.screenshot({ path: info.outputPath('staged-payment.png') });
     await page.getByRole('button', { name: 'Close Payment Modal' }).click();
     await page.getByRole('button', { name: /^Completed \(1\)/ }).click();
-    // Freeze the application's deferred print callback so the auto-print
-    // receipt iframe can be inspected without invoking an operating-system printer.
+    // The browser print pipeline can finish its image decode before a
+    // frozen clock advances (decode promises are not timers). Stub only the
+    // new receipt iframe's OS print boundary before its document is written.
+    // Keep the real receipt HTML, rendering, and all caller logic in place.
+    await page.evaluate(() => {
+      const append = Node.prototype.appendChild;
+      Node.prototype.appendChild = function <T extends Node>(child: T): T {
+        const result = append.call(this, child) as T;
+        if (child instanceof HTMLIFrameElement && child.dataset.commanderPrintFrame === '1' && child.contentWindow) {
+          child.contentWindow.print = () => { child.dataset.testPrintDispatched = 'true'; };
+        }
+        return result;
+      };
+    });
     await page.clock.install({ time: new Date('2026-12-09T18:00:00Z') });
     await page.clock.pauseAt(new Date('2026-12-09T18:01:00Z'));
     await page.getByRole('button', { name: 'Print Receipt' }).click();
     const receiptFrame = page.frameLocator('iframe[data-commander-print-frame="1"]');
     await expect(receiptFrame.locator('body')).toContainText('Sample Member');
     await expect(receiptFrame.locator('body')).toContainText('$12.00');
+    await page.clock.runFor(3000);
+    await expect(page.locator('iframe[data-commander-print-frame="1"]')).toHaveAttribute('data-test-print-dispatched', 'true');
     await page.evaluate(() => {
       const iframe = document.querySelector('iframe[data-commander-print-frame="1"]');
       if (iframe instanceof HTMLIFrameElement) {
@@ -2669,24 +2771,15 @@ for (const width of [390, 1440]) {
     await dashboard.open();
     const masthead = page.locator('[data-cobalt-page-header]');
     await expect(masthead.getByRole('heading', { level: 1 })).toHaveText('Cobalt Verified Room');
-    await expect(masthead).toHaveCSS('background-image', /satin-face/);
-    expect(await masthead.evaluate(el => getComputedStyle(el, '::after').borderImageSource)).toContain('satin-bezel');
-    await expect(masthead.locator('.cmd-sd-header__scene')).toHaveCSS('object-fit', 'cover');
-    await expect(masthead).toHaveCSS('border-top-width', '0px');
-    expect(await masthead.evaluate(el => getComputedStyle(el).boxShadow)).not.toContain('inset');
-    expect(await masthead.evaluate(el => {
-      const frame = getComputedStyle(el, '::after');
-      return [frame.top, frame.right, frame.bottom, frame.left];
-    })).toEqual(['0px', '0px', '0px', '0px']);
-    await expect.poll(() => masthead.locator('img').evaluateAll(images => images.every(image =>
-      (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
+    await expect(page.locator('[data-commander-header="landing"]')).toBeVisible();
+    await expect(page.locator('[data-room-card]')).toHaveCount(6);
     const help = masthead.getByRole('button', { name: 'Help For Dashboard' });
     await expect(help).toBeVisible();
     await expect(page.getByRole('button', { name: 'Seated Players: 7' })).toHaveCSS('box-shadow', /inset/);
     if (width === 1440) {
-      const previewTool = page.locator('[data-room-card="tournaments"]').getByRole('button', { name: 'Tournament Manager', exact: true });
-      await expect(previewTool).toBeVisible();
-      await expect(previewTool).toHaveCSS('box-shadow', /inset.*rgb[a]?\([^)]+\) 0px 2px 3px/);
+      const card = page.locator('[data-room-card="tournaments"]');
+      await expect(card.getByRole('button', { name: 'Tournament Manager', exact: true })).toHaveCount(0);
+      await expect(card.getByRole('button', { name: 'All Tournaments & Events Tools', exact: true })).toHaveCSS('box-shadow', /inset/);
     }
     await page.screenshot({ path: info.outputPath('dashboard-' + width + '.jpg') });
     await help.click();

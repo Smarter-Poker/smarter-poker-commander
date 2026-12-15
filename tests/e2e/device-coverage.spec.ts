@@ -31,7 +31,7 @@
  * staff controls in its header.
  */
 import { test, expect, type Page } from '@playwright/test';
-import { fakeRoom, settle, staffRoutes, TOURNAMENT_ID, VENUE_ID } from './staffDeviceFixtures';
+import { fakeRoom, settle, staffRoutes, expectCobaltLanding, TOURNAMENT_ID, VENUE_ID } from './staffDeviceFixtures';
 
 test.use({ serviceWorkers: 'block', video: 'off' });
 
@@ -161,7 +161,9 @@ test.describe('staff pages on a tablet', () => {
               const report = await layoutProblems(page);
               const where = `${route} at ${tablet.viewport.width}x${tablet.viewport.height} (${info.project.name})`;
               expect.soft(report.overflow, `${where}: the page scrolls sideways by ${report.overflow}px`).toBeLessThanOrEqual(0);
-              if (report.masthead) {
+              if (route === '/commander/dashboard') {
+                await expectCobaltLanding(page);
+              } else if (report.masthead) {
                 expect.soft(report.masthead, `${where}: masthead and its whole scene are on screen`).toMatchObject({
                   inViewport: true, sceneDrawn: true, sceneInsideBezel: true, fit: 'cover', headerScrolls: false,
                 });

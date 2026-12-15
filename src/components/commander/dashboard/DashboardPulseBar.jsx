@@ -170,14 +170,6 @@ export default function DashboardPulseBar({
           openIncidents: openIncidents !== null ? openIncidents : (prev?.openIncidents ?? 0),
           pendingHandoffs: pendingHandoffs !== null ? pendingHandoffs : (prev?.pendingHandoffs ?? 0),
         };
-        if (typeof onPulseUpdate === 'function') {
-          onPulseUpdate({
-            '/commander/floor-calls': next.activeFloorCalls || 0,
-            '/commander/incidents': next.openIncidents || 0,
-            '/commander/shift-handoff': next.pendingHandoffs || 0,
-            '/commander/waitlist/desk': next.waitlistDepth || 0,
-          });
-        }
         return next;
       });
     } catch (err) {
@@ -185,7 +177,19 @@ export default function DashboardPulseBar({
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [venueId, onPulseUpdate]);
+  }, [venueId]);
+
+  // Notify the dashboard only after React commits the pulse. An updater may
+  // be replayed during render; writing parent state from it is not safe.
+  useEffect(() => {
+    if (typeof onPulseUpdate !== 'function') return;
+    onPulseUpdate({
+      '/commander/floor-calls': pulse.activeFloorCalls || 0,
+      '/commander/incidents': pulse.openIncidents || 0,
+      '/commander/shift-handoff': pulse.pendingHandoffs || 0,
+      '/commander/waitlist/desk': pulse.waitlistDepth || 0,
+    });
+  }, [onPulseUpdate, pulse.activeFloorCalls, pulse.openIncidents, pulse.pendingHandoffs, pulse.waitlistDepth]);
 
   useEffect(() => {
     if (!venueId) return undefined;

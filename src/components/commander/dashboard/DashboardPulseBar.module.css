@@ -83,3 +83,18 @@
   .searchHint { grid-column: 1 / -1; grid-row: 4; }
 }
 @media (prefers-reduced-motion: reduce) { .spinning { animation: none; } .metric, .quickAction, .moreToggle svg { transition: none; } }
+.pulse { border: 1px solid #8aabc6; background: linear-gradient(145deg,#12324e,#061525 60%); box-shadow: inset 0 1px 2px #91b5d3,0 3px 12px #0009; color: #fff; }
+.header,.metrics,.roomControls { background: transparent; color: #fff; }
+.title,.metricValue { color: #fff; }.metricLabel { color: #d4e3f0; }
+.metric { background: linear-gradient(#0c2b45,#081725); border: 0; border-right: 1px solid #2d7cb2; box-shadow: none; border-radius: 0; min-height: 54px; padding: 5px; }
+.metricAlert { background: var(--sd-danger-key); }
+.metricLabel { font-size: 12px; }.metricValue { font-size: 23px; }
+.toolbar { padding: 6px 9px; }.quickAction { min-height: 32px; }.roomOpen .roomDot { background: #1054AE; box-shadow: 0 0 6px #1054AE; }
+@media (min-width:1100px) {
+ .pulse { display: grid; grid-template-columns: minmax(180px,1fr) minmax(0,3fr); }
+ .header { grid-row: 1; grid-column: 1; align-content: center; padding: 6px 12px; gap: 4px 8px; }
+ .title { font-size: 18px; }.roomStatus { color: #fff; }.refresh { margin: 0; min-height: 28px; padding: 4px 6px; }.metrics { grid-column: 2; grid-row: 1; border-top: 0; border-bottom: 0; padding: 5px 0; gap: 4px; }
+ .toolbar { grid-column: 1/-1; grid-row: 2; border-top: 1px solid #305a7d; }
+ .roomControls { grid-column: 1/-1; grid-row: 3; justify-content: flex-start; padding: 0 9px 6px; }
+}
+.metric { box-shadow: inset 0 1px 1px #7199b5,0 2px 3px #020a16; border-radius: 5px; }

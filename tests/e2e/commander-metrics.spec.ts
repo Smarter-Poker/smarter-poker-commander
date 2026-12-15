@@ -232,7 +232,12 @@ for (const width of [390, 1440]) {
     await expect(pulse).toHaveCSS('text-align', 'center');
     const sizes = await pulse.locator('span').evaluateAll(spans => spans.map(span => getComputedStyle(span).fontSize));
     expect(sizes).toHaveLength(2);
-    expect(sizes[0]).toBe(sizes[1]);
+    // The approved Cobalt Pulse distinguishes prominent values from their
+    // compact, readable labels; retain the centered alignment check above.
+    const [label, value] = sizes.map(parseFloat);
+    expect(label).toBeGreaterThanOrEqual(12);
+    expect(value).toBeGreaterThan(label);
+    expect(value).toBeGreaterThanOrEqual(20);
     await photograph(page, info, 'dashboard-centered-pulse');
 
     await page.goto('/commander/tournaments');

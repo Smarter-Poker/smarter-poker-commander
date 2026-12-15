@@ -86,7 +86,7 @@ async function invisibleFocus(page: Page, stops = 6): Promise<string[]> {
 /** Primary staff controls at 390px: the masthead's help key and page bar keys. */
 async function smallTargets(page: Page): Promise<string[]> {
   return page.evaluate(() => {
-    const sel = '.cmd-sd-header [data-page-help], .cmd-page-bar button, .cmd-page-bar a[href], [data-page-bar] button, [data-page-bar] a[href]';
+    const sel = '.cmd-sd-header [data-page-help], [data-cobalt-page-header] [data-page-help], .cmd-page-bar button, .cmd-page-bar a[href], [data-page-bar] button, [data-page-bar] a[href]';
     return Array.from(document.querySelectorAll(sel)).filter((el) => {
       const s = getComputedStyle(el);
       const r = el.getBoundingClientRect();

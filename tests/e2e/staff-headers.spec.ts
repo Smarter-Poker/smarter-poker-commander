@@ -42,6 +42,7 @@ import nextConfig from '../../next.config.js';
 import { assertProbeSecrets } from './probeSession';
 import { tournamentTools } from './tournamentToolDestinations';
 import { expectSettledStaffMenu } from './staffMenuGeometry';
+import { expectCobaltLanding } from './staffDeviceFixtures';
 
 const ROOT = join(__dirname, '..', '..');
 // On the canonical repository a missing secret fails the run (probeSession.ts).
@@ -399,7 +400,8 @@ test.describe('signed-in staff pages', () => {
           await expect.soft(page.getByText(/Application error/i), `${path}: Next.js application error`).toHaveCount(0);
           if (!FAKE) await expect.soft(page.getByText(/your session is not valid/i), `${path}: session banner`).toHaveCount(0);
           expect.soft(errors, `${path}: uncaught page errors`).toEqual([]);
-          await expectRaisedEdge(page.locator('.cmd-sd-header'), path + ': page masthead bevel and lower shadow');
+          if (route === '/commander/dashboard') await expectCobaltLanding(page);
+          else await expectRaisedEdge(page.locator('.cmd-sd-header'), path + ': page masthead bevel and lower shadow');
           await waitForContent(page, path, info);
           await page.screenshot({ path: shotFile(path), fullPage: true });
           unlockedVisited += 1;

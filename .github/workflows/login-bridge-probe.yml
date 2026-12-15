@@ -68,6 +68,8 @@ on:
       - 'tests/e2e/staffMenuGeometry.ts'
       - 'src/components/commander/shared/CommanderLayout.jsx'
       - 'src/components/commander/shared/GlobalHeader.jsx'
+      - 'src/components/commander/shared/CommanderHeader.module.css'
+      - 'src/components/commander/shared/ApprovedWorldHubHeader.jsx'
       - 'src/components/commander/shared/StandaloneGlobalHeader.jsx'
       - 'src/components/commander/shared/pageHeaders.js'
       # The player page census and the business-date check (same job).
