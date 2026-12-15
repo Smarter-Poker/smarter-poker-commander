@@ -37,8 +37,17 @@ import {
   buildLeagueRulesSummary,
   buildLeagueRulesSummaryEs,
   computeLockedRulesDigest,
+  addDaysIso,
   EVENT_MULTIPLIERS,
 } from '../../../../src/lib/commander/leagueConfig';
+import {
+  buildLeagueIntegrityAudit,
+  computeLiveProjectedStandings,
+  parseLeagueCsvImport,
+  summarizeSponsorRoi,
+  invalidateLeagueBoardCache,
+  broadcastLeagueUpdate,
+} from '../../../../src/lib/commander/leaguePhase6';
 import {
   applyTournamentToLeagues,
   rebuildLeagueStandings,
@@ -303,6 +312,66 @@ async function handleView(req, res, league, staff) {
     });
   }
 
+  if (view === 'integrity') {
+    const board = await loadLeagueBoard(sb, league, { sync: false, limit: 2000, includeIntegrity: false });
+    const { rows: adjRows } = await readAllPages(
+      () => sb.from('commander_league_adjustments')
+        .select('id, player_key, player_name, points_delta, reason')
+        .eq('league_id', league.id),
+      { maxRows: 5000 }
+    );
+    const audit = buildLeagueIntegrityAudit({
+      standings: board?.standings || [],
+      eventRows: board?.event_rows || [],
+      adjustments: adjRows || [],
+      aliases: cfg.player_aliases || {},
+    });
+    return res.status(200).json({ success: true, data: audit });
+  }
+
+  if (view === 'sponsor_roi') {
+    return res.status(200).json({ success: true, data: summarizeSponsorRoi(cfg) });
+  }
+
+  if (view === 'roster_requests') {
+    const requests = Array.isArray(cfg.roster_requests) ? cfg.roster_requests : [];
+    return res.status(200).json({ success: true, data: { requests } });
+  }
+
+  if (view === 'live_projected') {
+    const board = await loadLeagueBoard(sb, league, { sync: false, limit: 1000, includeIntegrity: false });
+    const venueId = leagueHomeVenue(league, staff);
+    const { data: runningList, error: runErr } = await sb
+      .from('commander_tournaments')
+      .select('id, name, buyin_amount, status, settings, venue_id')
+      .eq('venue_id', venueId)
+      .in('status', ['running', 'paused', 'final_table'])
+      .order('scheduled_start', { ascending: false })
+      .limit(20);
+    if (runErr) throw runErr;
+    const activeTournament = (runningList || []).find(
+      (t) => Array.isArray(t.settings?.league_ids) && t.settings.league_ids.map(String).includes(String(league.id))
+    ) || (runningList || [])[0] || null;
+    if (!activeTournament) {
+      return res.status(200).json({
+        success: true,
+        data: { active: false, active_tournament_id: null, tournament_name: null, projected_standings: [] },
+      });
+    }
+    const { data: liveEntries, error: entErr } = await sb
+      .from('commander_tournament_entries')
+      .select('id, player_id, player_name, status, current_chips, bounties_collected, metadata')
+      .eq('tournament_id', activeTournament.id)
+      .limit(1000);
+    if (entErr) throw entErr;
+    const projected = computeLiveProjectedStandings({
+      board,
+      activeTournament,
+      liveEntries: liveEntries || [],
+    });
+    return res.status(200).json({ success: true, data: projected });
+  }
+
   return sendError(res, 400, 'VALIDATION_ERROR', 'Unknown View');
 }
 
@@ -400,6 +469,11 @@ async function handleAction(req, res, league, staff) {
     log_offline_event: actLogOfflineEvent,
     publish_social_recap: actPublishSocialRecap,
     send_reminders: actSendReminders,
+    launch_toc_finale: actLaunchTocFinale,
+    rollover_season: actRolloverSeason,
+    import_csv: actImportCsv,
+    merge_duplicate_alias: actMergeDuplicateAlias,
+    review_roster_request: actReviewRosterRequest,
   };
   const fn = handlers[action];
   if (!fn) return sendError(res, 400, 'VALIDATION_ERROR', 'Unknown League Action');
@@ -417,7 +491,7 @@ async function handleAction(req, res, league, staff) {
 export const STANDINGS_CHANGING_ACTIONS = Object.freeze([
   'adjust', 'void_adjustment', 'import_standings', 'merge_players', 'undo_merge',
   'event_override', 'enroll', 'unenroll', 'cancel_week', 'restore_week', 'move_player',
-  'log_offline_event',
+  'log_offline_event', 'import_csv', 'merge_duplicate_alias',
 ]);
 
 async function standingsArePublished(league) {
@@ -432,7 +506,10 @@ async function standingsArePublished(league) {
 }
 
 async function rebuildAndReply(res, league, payload = {}) {
-  await rebuildLeagueStandings(getSupabase(), league);
+  const sb = getSupabase();
+  await rebuildLeagueStandings(sb, league);
+  invalidateLeagueBoardCache(league.id);
+  broadcastLeagueUpdate(sb, league.id, 'standings_updated').catch(() => {});
   return res.status(200).json({ success: true, data: payload });
 }
 
@@ -1923,4 +2000,326 @@ async function actSendReminders(req, res, league, staff, body) {
     success: true,
     data: { sent: out.sent, tournament_id: target.id, tournament_name: target.name },
   });
+}
+
+/**
+ * 1-Click Launch TOC Finale From Qualified Roster: creates the Finale tournament,
+ * pre-registers every qualified player with their exact starting chip stack
+ * (base + earned league bonus chips), and queues seat/bonus-chip vouchers to
+ * the venue Print Station.
+ */
+async function actLaunchTocFinale(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_MANAGER_ROLES, 'Launching The TOC Finale')) return;
+  const sb = getSupabase();
+  const cfg = parseLeagueConfig(league.scoring_system);
+  const board = await loadLeagueBoard(sb, league, { sync: false, limit: 2000, includeIntegrity: false });
+  const qualifiers = (board?.standings || []).filter((s) => s.qualified || s.wildcard_seat);
+  if (!qualifiers.length) {
+    return sendError(res, 400, 'NO_QUALIFIERS', 'No Qualified Players Found To Launch The TOC Finale');
+  }
+  const venueId = leagueHomeVenue(league, staff);
+  const name = cleanText(body.name, 120) || cfg.championship_name || `${league.name} TOC Finale`;
+  const scheduledStart = body.scheduled_start && !Number.isNaN(new Date(body.scheduled_start).getTime())
+    ? new Date(body.scheduled_start).toISOString()
+    : new Date(Date.now() + 7 * 86400 * 1000).toISOString();
+  const buyinAmount = Math.max(0, Number(body.buyin_amount) || 0);
+
+  const { data: tournament, error: tErr } = await sb
+    .from('commander_tournaments')
+    .insert({
+      venue_id: venueId,
+      name,
+      tournament_type: cfg.game_variant || 'NLH',
+      buyin_amount: buyinAmount,
+      buyin_fee: 0,
+      starting_chips: cfg.championship_base_stack || 20000,
+      scheduled_start: scheduledStart,
+      status: 'scheduled',
+      guaranteed_pool: board?.summary?.prize_pool || Number(league.prize_pool) || 0,
+      settings: {
+        league_ids: [league.id],
+        is_toc_finale: true,
+        source_league_id: league.id,
+      },
+    })
+    .select('id, name, scheduled_start')
+    .maybeSingle();
+  if (tErr) throw tErr;
+  if (!tournament) throw new Error('Failed To Create TOC Finale Tournament');
+
+  const entryRows = qualifiers.map((q) => ({
+    tournament_id: tournament.id,
+    player_id: q.player_id || null,
+    player_name: q.player_name || 'Qualifier',
+    status: 'registered',
+    current_chips: Number(q.championship_chips) || Number(cfg.championship_base_stack) || 20000,
+    metadata: {
+      member_id: q.member_id || null,
+      league_rank: q.rank,
+      league_points: q.points,
+      division: q.division || 'championship',
+      wildcard_seat: Boolean(q.wildcard_seat),
+    },
+  }));
+  const { error: eErr } = await sb.from('commander_tournament_entries').insert(entryRows);
+  if (eErr) throw eErr;
+
+  let printJobsQueued = 0;
+  try {
+    const voucherLines = qualifiers.slice(0, 60).map((q) => ({
+      venue_id: venueId,
+      job_type: 'toc_seat_voucher',
+      status: 'queued',
+      payload: {
+        tournament_id: tournament.id,
+        tournament_name: tournament.name,
+        league_name: league.name,
+        player_name: q.player_name || 'Qualifier',
+        rank: q.rank,
+        points: q.points,
+        starting_chips: Number(q.championship_chips) || Number(cfg.championship_base_stack) || 20000,
+      },
+    }));
+    const { error: pErr } = await sb.from('commander_print_jobs').insert(voucherLines);
+    if (!pErr) printJobsQueued = voucherLines.length;
+  } catch { /* non-fatal if print jobs table unavailable in mocks */ }
+
+  await writeLeagueAudit(
+    sb,
+    league,
+    staff,
+    'toc_finale_launched',
+    `Launched TOC Finale "${tournament.name}" with ${qualifiers.length} qualifiers`,
+    { tournament_id: tournament.id, registered_count: qualifiers.length, print_jobs_queued: printJobsQueued }
+  );
+
+  return res.status(201).json({
+    success: true,
+    data: {
+      tournament_id: tournament.id,
+      tournament_name: tournament.name,
+      registered_count: qualifiers.length,
+      print_jobs_queued: printJobsQueued,
+    },
+  });
+}
+
+/**
+ * 1-Click Roll Over To Next Season: clones rules/payout/sponsor into Season N+1,
+ * shifts dates forward, optionally carries returning roster/teams, and tags the
+ * Defending Champion on the new season.
+ */
+async function actRolloverSeason(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_MANAGER_ROLES, 'Rolling Over A Season')) return;
+  const sb = getSupabase();
+  const cfg = parseLeagueConfig(league.scoring_system);
+  const board = await loadLeagueBoard(sb, league, { sync: false, limit: 100, includeIntegrity: false });
+  const champ = board?.standings?.[0] || null;
+  const shiftDays = Math.max(7, Math.min(365, Number(body.shift_days) || 90));
+  const baseStart = league.season_end ? new Date(league.season_end) : new Date();
+  const nextStart = addDaysIso(Number.isNaN(baseStart.getTime()) ? new Date() : baseStart, 1);
+  const nextEnd = addDaysIso(new Date(`${nextStart}T12:00:00Z`), shiftDays);
+
+  const nextSeasonLabel = cleanText(body.season, 80) || `${league.season ? `${league.season} ` : ''}Next`;
+  const nextName = cleanText(body.name, 120) || `${league.name} (${nextSeasonLabel})`;
+  const baseRules = rulesWithSeasonState(cfg, null);
+  const nextScoring = sanitizeScoringSystemInput({
+    ...baseRules,
+    rules_locked: false,
+    defending_champion_key: body.tag_defending_champion !== false && champ?.player_key ? champ.player_key : null,
+  });
+
+  const { data: created, error: cErr } = await sb
+    .from('commander_leagues')
+    .insert({
+      venue_id: leagueHomeVenue(league, staff),
+      venues: league.venues || [leagueHomeVenue(league, staff)],
+      name: nextName,
+      description: league.description || '',
+      season: nextSeasonLabel,
+      season_start: nextStart,
+      season_end: nextEnd,
+      start_date: nextStart,
+      end_date: nextEnd,
+      prize_pool: Number(league.prize_pool) || 0,
+      scoring_system: nextScoring,
+      status: 'active',
+    })
+    .select('id, name, season, season_start, season_end')
+    .maybeSingle();
+  if (cErr) throw cErr;
+  if (!created) throw new Error('Failed To Create Next Season League');
+
+  let carriedMembers = 0;
+  if (body.carry_roster !== false) {
+    const { rows: oldMembers } = await readAllPages(
+      () => sb.from('commander_league_memberships')
+        .select('player_key, player_id, member_id, player_name, team_name, enrolled')
+        .eq('league_id', league.id)
+        .eq('enrolled', true),
+      { maxRows: 2000 }
+    );
+    if (oldMembers.length) {
+      const carryRows = oldMembers.map((m) => ({
+        league_id: created.id,
+        venue_id: leagueHomeVenue(league, staff),
+        player_key: m.player_key,
+        player_id: m.player_id || null,
+        member_id: m.member_id || null,
+        player_name: m.player_name || 'Player',
+        team_name: m.team_name || null,
+        enrolled: true,
+        dues_paid: false,
+        dues_amount: 0,
+      }));
+      const { error: mErr } = await sb.from('commander_league_memberships').insert(carryRows);
+      if (!mErr) carriedMembers = carryRows.length;
+    }
+  }
+
+  await writeLeagueAudit(
+    sb,
+    league,
+    staff,
+    'season_rolled_over',
+    `Rolled over into "${created.name}" (${carriedMembers} roster members carried)`,
+    { new_league_id: created.id, carried_members: carriedMembers, defending_champion: champ?.player_name || null }
+  );
+
+  return res.status(201).json({
+    success: true,
+    data: {
+      new_league_id: created.id,
+      name: created.name,
+      season: created.season,
+      season_start: created.season_start,
+      season_end: created.season_end,
+      carried_members: carriedMembers,
+      defending_champion: body.tag_defending_champion !== false ? (champ?.player_name || null) : null,
+    },
+  });
+}
+
+/**
+ * Mid-Season CSV Bulk Importer (dry_run preview + commit).
+ */
+async function actImportCsv(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_SUPERVISOR_ROLES, 'Importing CSV Standings')) return;
+  const csvText = String(body.csv_text || '').trim();
+  if (!csvText) return sendError(res, 400, 'VALIDATION_ERROR', 'Paste CSV Rows Before Importing');
+  const sb = getSupabase();
+  const board = await loadLeagueBoard(sb, league, { sync: false, limit: 2000, includeIntegrity: false });
+  const parsed = parseLeagueCsvImport(csvText, board?.standings || []);
+  if (body.dry_run !== false) {
+    return res.status(200).json({ success: true, data: { ...parsed, dry_run: true, imported_count: 0 } });
+  }
+  if (!parsed.preview_rows.length) {
+    return sendError(res, 400, 'VALIDATION_ERROR', 'No Valid CSV Rows Found To Import');
+  }
+  const venueId = leagueHomeVenue(league, staff);
+  const rows = parsed.preview_rows.map((r) => ({
+    league_id: league.id,
+    venue_id: venueId,
+    player_key: r.player_key,
+    player_name: r.player_name,
+    adjustment_type: 'import',
+    points_delta: r.points,
+    events_delta: r.events_played,
+    wins_delta: r.wins,
+    cashes_delta: r.cashes,
+    earnings_delta: 0,
+    knockouts_delta: 0,
+    reason: 'Mid-season CSV import',
+    staff_id: staffUuid(staff),
+    staff_name: staffName(staff),
+  }));
+  const { error: insErr } = await sb.from('commander_league_adjustments').insert(rows);
+  if (insErr) throw insErr;
+  await writeLeagueAudit(
+    sb,
+    league,
+    staff,
+    'import_csv',
+    `Imported ${rows.length} CSV player row${rows.length === 1 ? '' : 's'} (${parsed.matched_count} matched, ${parsed.new_count} new)`,
+    { imported_count: rows.length, matched_count: parsed.matched_count, new_count: parsed.new_count }
+  );
+  return rebuildAndReply(res, league, { ...parsed, dry_run: false, imported_count: rows.length });
+}
+
+/**
+ * 1-Click Merge Duplicate Alias from Integrity Guardrails (delegates to actMerge).
+ */
+async function actMergeDuplicateAlias(req, res, league, staff, body) {
+  const sourceKey = String(body.source_key || '');
+  const targetKey = String(body.target_key || '');
+  return actMerge(req, res, league, staff, { to_key: targetKey, from_keys: [sourceKey], to_name: body.target_name });
+}
+
+/**
+ * 1-Tap Approve/Reject Team Captain Roster Request.
+ */
+async function actReviewRosterRequest(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_SUPERVISOR_ROLES, 'Reviewing Roster Requests')) return;
+  const requestId = String(body.request_id || '').trim();
+  const decision = body.decision === 'approved' ? 'approved' : (body.decision === 'rejected' ? 'rejected' : '');
+  if (!requestId || !decision) {
+    return sendError(res, 400, 'VALIDATION_ERROR', 'Request Id And Decision (approved Or rejected) Required');
+  }
+  const sb = getSupabase();
+  const rawSystem = typeof league.scoring_system === 'object' && league.scoring_system
+    ? league.scoring_system
+    : sanitizeScoringSystemInput(league.scoring_system);
+  const existing = Array.isArray(rawSystem.roster_requests) ? rawSystem.roster_requests : [];
+  const idx = existing.findIndex((r) => String(r.id) === requestId);
+  if (idx === -1) return sendError(res, 404, 'NOT_FOUND', 'Roster Request Not Found');
+
+  const updatedReq = {
+    ...existing[idx],
+    status: decision,
+    review_note: cleanText(body.review_note, 200) || null,
+    reviewed_by_staff: staffName(staff),
+    reviewed_at: new Date().toISOString(),
+  };
+  const nextList = [...existing];
+  nextList[idx] = updatedReq;
+
+  const { error: upErr } = await sb
+    .from('commander_leagues')
+    .update({ scoring_system: sanitizeScoringSystemInput({ ...rawSystem, roster_requests: nextList }) })
+    .eq('id', league.id);
+  if (upErr) throw upErr;
+
+  if (decision === 'approved' && updatedReq.team_name && updatedReq.target_player_name) {
+    const pKey = nameKey(updatedReq.target_player_name);
+    if (updatedReq.request_type === 'remove_player') {
+      const { error: rmErr } = await sb.from('commander_league_memberships')
+        .update({ team_name: null, updated_at: new Date().toISOString() })
+        .eq('league_id', league.id)
+        .eq('player_key', pKey);
+      if (rmErr) throw rmErr;
+    } else {
+      const { error: upsErr } = await sb.from('commander_league_memberships').upsert({
+        league_id: league.id,
+        venue_id: leagueHomeVenue(league, staff),
+        player_key: pKey,
+        player_name: updatedReq.target_player_name,
+        team_name: updatedReq.team_name,
+        enrolled: true,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'league_id,player_key' });
+      if (upsErr) throw upsErr;
+    }
+  }
+
+  await writeLeagueAudit(
+    sb,
+    league,
+    staff,
+    'roster_request_reviewed',
+    `${decision === 'approved' ? 'Approved' : 'Rejected'} team "${updatedReq.team_name}" roster request for ${updatedReq.target_player_name}`,
+    { request_id: requestId, decision, team_name: updatedReq.team_name }
+  );
+
+  invalidateLeagueBoardCache(league.id);
+  return res.status(200).json({ success: true, data: updatedReq });
 }
