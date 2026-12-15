@@ -81,27 +81,48 @@ export function buildBatteryHeaders({ batteryPct, isCharging, cameraPermission }
   return headers;
 }
 
-function probeCameraPermission() {
-  if (typeof navigator === 'undefined') return Promise.resolve('unknown');
+function subscribeCameraPermission(onChange) {
+  if (typeof navigator === 'undefined') {
+    onChange('unknown');
+    return () => {};
+  }
   if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-    return Promise.resolve('unavailable');
+    onChange('unavailable');
+    return () => {};
   }
   if (!navigator.permissions || typeof navigator.permissions.query !== 'function') {
-    return Promise.resolve('unknown');
+    onChange('unknown');
+    return () => {};
   }
-  return Promise.resolve()
+  let cancelled = false;
+  let statusObj = null;
+  const handleChange = () => {
+    if (cancelled || !statusObj) return;
+    const st = statusObj.state;
+    onChange(st === 'granted' || st === 'denied' || st === 'prompt' ? st : 'unknown');
+  };
+  Promise.resolve()
     .then(() => navigator.permissions.query({ name: 'camera' }))
-    .then((s) => (s && (s.state === 'granted' || s.state === 'denied' || s.state === 'prompt') ? s.state : 'unknown'))
-    .catch(() => 'unknown');
+    .then((s) => {
+      if (cancelled || !s) return;
+      statusObj = s;
+      handleChange();
+      if (typeof s.addEventListener === 'function') {
+        s.addEventListener('change', handleChange);
+      }
+    })
+    .catch(() => { if (!cancelled) onChange('unknown'); });
+  return () => {
+    cancelled = true;
+    if (statusObj && typeof statusObj.removeEventListener === 'function') {
+      statusObj.removeEventListener('change', handleChange);
+    }
+  };
 }
 
 export function useTabletCameraPermission() {
   const [cameraPermission, setCameraPermission] = useState('unknown');
-  useEffect(() => {
-    let active = true;
-    probeCameraPermission().then((state) => { if (active) setCameraPermission(state); });
-    return () => { active = false; };
-  }, []);
+  useEffect(() => subscribeCameraPermission(setCameraPermission), []);
   return cameraPermission;
 }
 
@@ -218,13 +239,9 @@ export function playGentlePingBeep() {
 export function useTabletBatteryTelemetry() {
   const [telemetry, setTelemetry] = useState({ batteryPct: null, isCharging: null, cameraPermission: 'unknown' });
 
-  useEffect(() => {
-    let active = true;
-    probeCameraPermission().then((perm) => {
-      if (active) setTelemetry((prev) => (prev.cameraPermission === perm ? prev : { ...prev, cameraPermission: perm }));
-    });
-    return () => { active = false; };
-  }, []);
+  useEffect(() => subscribeCameraPermission((perm) => {
+    setTelemetry((prev) => (prev.cameraPermission === perm ? prev : { ...prev, cameraPermission: perm }));
+  }), []);
 
   useEffect(() => {
     if (typeof navigator === 'undefined' || typeof navigator.getBattery !== 'function') {

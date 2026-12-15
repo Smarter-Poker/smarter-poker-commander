@@ -174,6 +174,9 @@ export function evaluateTabletFleet({
 
     const batteryPct = parseBatteryPct(entry);
     const batteryCharging = parseBatteryCharging(entry);
+    const rawCamPerm = entry.telemetry?.camera_permission ?? entry.camera_permission ?? null;
+    const cameraPermission = typeof rawCamPerm === 'string' && rawCamPerm.trim() ? rawCamPerm.trim().toLowerCase() : null;
+    const cameraDenied = cameraPermission === 'denied' || cameraPermission === 'unavailable';
     const lastSeenMs = entry.last_heartbeat ? Date.parse(entry.last_heartbeat) : NaN;
     const staleMs = Number.isFinite(lastSeenMs) ? Math.max(0, now - lastSeenMs) : null;
     const isOnline = staleMs !== null && staleMs <= OFFLINE_THRESHOLD_MS;
@@ -192,6 +195,8 @@ export function evaluateTabletFleet({
       battery_pct: batteryPct,
       battery_charging: batteryCharging,
       low_battery: lowBattery,
+      camera_permission: cameraPermission,
+      camera_denied: cameraDenied,
       ping_requested_at: pingRec?.ping_requested_at || null,
     });
   }
@@ -223,6 +228,7 @@ export function computeOverallStatus({ dbLatencyMs, webpushConfigured, staffHasP
     || !roomOpen
     || tablets.offline > 0
     || tablets.low_battery > 0
+    || tablets.camera_denied > 0
   ) {
     return 'warn';
   }

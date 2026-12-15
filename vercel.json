@@ -90,14 +90,6 @@
         {
           "key": "Cache-Control",
           "value": "public, max-age=31536000, immutable"
-        },
-        {
-          "key": "Access-Control-Allow-Origin",
-          "value": "https://smarter.poker"
-        },
-        {
-          "key": "Vary",
-          "value": "Origin"
         }
       ]
     },
@@ -107,14 +99,6 @@
         {
           "key": "Cache-Control",
           "value": "public, max-age=31536000, immutable"
-        },
-        {
-          "key": "Access-Control-Allow-Origin",
-          "value": "https://smarter.poker"
-        },
-        {
-          "key": "Vary",
-          "value": "Origin"
         }
       ]
     },

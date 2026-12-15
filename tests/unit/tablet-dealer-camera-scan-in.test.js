@@ -125,13 +125,27 @@ describe('3. Proxied ZXing WASM resolution and vercel.json CORS headers', () => 
     expect(resolveZxingWasmUrl(null)).toBe(ZXING_WASM_URL);
   });
 
-  it('vercel.json sends explicit Smarter.Poker CORS origin for /zxing/(.*) and /tesseract/(.*)', () => {
+  it('vercel.json keeps immutable Cache-Control on /zxing/(.*) and /tesseract/(.*) without clobbering dynamic CORS origins', () => {
     const cfg = JSON.parse(readRepo('vercel.json'));
+    const rules = cfg.headers || [];
+    // Verify top-level dynamic CORS rules cover commander.smarter.poker, smarter.poker, and www.smarter.poker
+    const allowedOrigins = rules
+      .filter((h) => h.source === '/(.*)')
+      .flatMap((h) => h.headers || [])
+      .filter((hd) => hd.key === 'Access-Control-Allow-Origin')
+      .map((hd) => hd.value);
+    expect(allowedOrigins).toContain('https://commander.smarter.poker');
+    expect(allowedOrigins).toContain('https://smarter.poker');
+    expect(allowedOrigins).toContain('https://www.smarter.poker');
+
     for (const source of ['/zxing/(.*)', '/tesseract/(.*)']) {
-      const rule = (cfg.headers || []).find((h) => h.source === source);
+      const rule = rules.find((h) => h.source === source);
       expect(rule, `missing vercel.json header rule for ${source}`).toBeTruthy();
+      const cache = (rule.headers || []).find((h) => h.key === 'Cache-Control');
+      expect(cache?.value).toContain('immutable');
+      // Must NOT hardcode Access-Control-Allow-Origin here, or it would clobber www.smarter.poker
       const cors = (rule.headers || []).find((h) => h.key === 'Access-Control-Allow-Origin');
-      expect(cors?.value, `missing CORS header on ${source}`).toBe('https://smarter.poker');
+      expect(cors, `${source} must not unconditionally override Access-Control-Allow-Origin`).toBeUndefined();
     }
   });
 });

@@ -1132,12 +1132,29 @@ export default function DealersPage() {
                     });
                     const json = await readJson(res);
                     if (res.ok && json?.success) {
-                      const cnt = apiData(json).synced_count || 0;
-                      setMissingStaffDealers([]);
-                      setToast({ type: 'success', text: `Synced ${cnt} Dealer${cnt === 1 ? '' : 's'} To Active Roster` });
+                      const payload = apiData(json);
+                      const cnt = payload.synced_count || 0;
+                      const failedCnt = payload.failed_count || 0;
+                      if (failedCnt > 0) {
+                        setToast({
+                          type: 'error',
+                          text: cnt > 0
+                            ? `Synced ${cnt}, ${failedCnt} Failed To Sync`
+                            : 'Failed To Sync Dealer Roster',
+                        });
+                      } else {
+                        setMissingStaffDealers([]);
+                        setToast({
+                          type: 'success',
+                          text: cnt === 1
+                            ? 'Synced 1 Dealer To Active Roster'
+                            : `Synced ${cnt} Dealers To Active Roster`,
+                        });
+                      }
+                      if (cnt > 0) broadcastChange('dealers');
                       fetchAll();
                     } else {
-                      setToast({ type: 'error', text: apiError(res, json, 'Failed To Sync Dealer Roster') });
+                      setToast({ type: 'error', text: apiError(json, 'Failed To Sync Dealer Roster') });
                     }
                   } catch {
                     setToast({ type: 'error', text: 'Failed To Sync Dealer Roster' });
