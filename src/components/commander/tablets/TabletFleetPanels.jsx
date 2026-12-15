@@ -1256,9 +1256,6 @@ export function FullscreenTableChrome({
             </SatinButton>
             <SatinButton variant="secondary" size="md" data-testid="fullscreen-bag-photo-btn" onClick={() => {
               haptic();
-              const firstEntry = fullscreenSeats.find((seat) => seat && (seat.entry_id || seat.id));
-              setBagProofEntryId(firstEntry ? String(firstEntry.entry_id || firstEntry.id) : '');
-              setBagProofChips(firstEntry?.current_chips ? String(firstEntry.current_chips) : '');
               setTournamentToolsOpen(false);
               setBagProofOpen(true);
             }}>
@@ -1278,93 +1275,24 @@ export function FullscreenTableChrome({
               >
                 <Bell size={13} aria-hidden="true" /> {wave5BarOpen ? 'Hide Floor Tools' : 'Floor Tools'}
               </SatinButton>
-              {wave5BarOpen && (
-                <>
-                  <SatinButton
-                    variant="secondary"
-                    size="sm"
-                    disabled={Boolean(wave5Busy)}
-                    data-testid="fullscreen-w5-call-floor"
-                    onClick={() => handleWave5FloorDispatch('floor_call', 'Floor Call')}
-                    style={{ minHeight: 44, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
-                  >
-                    <Bell size={13} aria-hidden="true" /> Call Floor
-                  </SatinButton>
-                  <SatinButton
-                    variant="secondary"
-                    size="sm"
-                    disabled={Boolean(wave5Busy)}
-                    data-testid="fullscreen-w5-chip-fill"
-                    onClick={() => handleWave5FloorDispatch('chip_fill', 'Chip Fill')}
-                    style={{ minHeight: 44, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
-                  >
-                    <Coins size={13} aria-hidden="true" /> Chip Fill
-                  </SatinButton>
-                  <SatinButton
-                    variant="secondary"
-                    size="sm"
-                    disabled={Boolean(wave5Busy)}
-                    data-testid="fullscreen-w5-color-up-runner"
-                    onClick={() => handleWave5FloorDispatch('color_up_runner', 'Color-Up Runner')}
-                    style={{ minHeight: 44, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
-                  >
-                    <RefreshCw size={13} aria-hidden="true" /> Color-Up Runner
-                  </SatinButton>
-                  <span
-                    data-testid="fullscreen-w5-mixed-game-pill"
-                    style={{
-                      display: 'inline-flex', alignItems: 'center', gap: 6,
-                      padding: '4px 10px', borderRadius: 999,
-                      background: '#0D192E', border: '1px solid #1054AE',
-                      color: '#F2F7FF', fontSize: 11, fontWeight: 800,
-                    }}
-                  >
-                    {wave5MixedState.active_game} · Next: {wave5MixedState.next_game}
-                  </span>
-                  <SatinButton
-                    variant="primary"
-                    size="sm"
-                    disabled={Boolean(wave5Busy)}
-                    data-testid="fullscreen-w5-advance-mixed"
-                    onClick={handleWave5AdvanceMixedGame}
-                    style={{ minHeight: 44, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
-                  >
-                    Advance Game
-                  </SatinButton>
-                  <SatinButton
-                    variant="secondary"
-                    size="sm"
-                    disabled={Boolean(wave5Busy)}
-                    data-testid="fullscreen-w5-break-chips"
-                    onClick={handleWave5SubmitBreakChips}
-                    style={{ minHeight: 44, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
-                  >
-                    <CheckCircle size={13} aria-hidden="true" /> Break Chip Count
-                  </SatinButton>
-                  <SatinButton
-                    variant="secondary"
-                    size="sm"
-                    data-testid="fullscreen-w5-tag-team-swap"
-                    onClick={handleWave5TagTeamSwap}
-                    style={{ minHeight: 44, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
-                  >
-                    <Users size={13} aria-hidden="true" /> Tag-Team: {wave5TagTeamState.active_player_name}
-                  </SatinButton>
-                  {wave5PenalizedSeats.map((p) => (
-                    <span
-                      key={`pen-${p.seatNumber}`}
-                      data-testid={`fullscreen-w5-penalty-seat-${p.seatNumber}`}
-                      style={{
-                        display: 'inline-flex', alignItems: 'center', gap: 4,
-                        padding: '4px 8px', borderRadius: 999,
-                        background: '#0D192E', border: '1px solid #EF4444',
-                        color: '#FCA5A5', fontSize: 10, fontWeight: 800,
-                      }}
-                    >
-                      S{p.seatNumber}: {p.banner}
-                    </span>
-                  ))}
-                </>
+              {(wave5BarOpen || bagProofOpen) && (
+                <TabletWave5Drawer
+                  showBar={wave5BarOpen}
+                  bagProofOpen={bagProofOpen}
+                  onCloseBagProof={() => setBagProofOpen(false)}
+                  onOpenBagProof={() => setBagProofOpen(true)}
+                  fullscreenTable={fullscreenTable}
+                  fullscreenTableNum={fullscreenTableNum}
+                  fullscreenSeats={fullscreenSeats}
+                  tournamentData={tournamentData}
+                  tournamentSettings={tournamentSettings}
+                  haptic={haptic}
+                  commanderFetchFn={commanderFetchFn}
+                  parseApiResponse={parseApiResponse}
+                  broadcastChange={broadcastChange}
+                  setToast={setToast}
+                  onStacksSaved={onStacksSaved}
+                />
               )}
             </div>
           </>}
@@ -1411,47 +1339,6 @@ export function FullscreenTableChrome({
             {h4hComplete ? <CheckCircle size={15} aria-hidden="true" /> : <Hand size={15} aria-hidden="true" />}
             {h4hBusy ? 'Syncing...' : h4hComplete ? 'Hand Complete (Tap To Undo)' : 'Hand Complete'}
           </SatinButton>
-        </div>
-      )}
-      {isTournamentTable(fullscreenTable) && fullscreenTable.tournament_id && (
-        <div
-          data-testid="fullscreen-wave5-action-bar"
-          style={{
-            position: 'absolute', bottom: 10, left: 12, zIndex: 71,
-            display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap',
-            padding: wave5BarOpen ? '6px 10px' : '3px 6px', borderRadius: 12, maxWidth: 'calc(100vw - 24px)',
-            background: '#0D192E', border: '1px solid #445E77',
-            boxShadow: '0 4px 16px rgba(0,0,0,0.45)',
-          }}
-        >
-          <SatinButton
-            variant={wave5BarOpen ? 'primary' : 'secondary'}
-            size="sm"
-            data-testid="fullscreen-w5-toggle"
-            onClick={() => setWave5BarOpen((v) => !v)}
-            style={{ minHeight: 32, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
-          >
-            <Bell size={13} aria-hidden="true" /> {wave5BarOpen ? 'Hide Floor Tools' : 'Floor Tools'}
-          </SatinButton>
-          {(wave5BarOpen || bagProofOpen) && (
-            <TabletWave5Drawer
-              showBar={wave5BarOpen}
-              bagProofOpen={bagProofOpen}
-              onCloseBagProof={() => setBagProofOpen(false)}
-              onOpenBagProof={() => setBagProofOpen(true)}
-              fullscreenTable={fullscreenTable}
-              fullscreenTableNum={fullscreenTableNum}
-              fullscreenSeats={fullscreenSeats}
-              tournamentData={tournamentData}
-              tournamentSettings={tournamentSettings}
-              haptic={haptic}
-              commanderFetchFn={commanderFetchFn}
-              parseApiResponse={parseApiResponse}
-              broadcastChange={broadcastChange}
-              setToast={setToast}
-              onStacksSaved={onStacksSaved}
-            />
-          )}
         </div>
       )}
       {isBreakOrPaused && (
@@ -1592,34 +1479,6 @@ export function FullscreenTableChrome({
                 }}
               >
                 <Trophy size={17} color="#F2F7FF" aria-hidden="true" /> Tournament Clock
-              </SatinButton>
-            )}
-
-            {isTournamentTable(fullscreenTable) && fullscreenTable.tournament_id && (
-              <SatinButton
-                variant={momentStripOpen ? 'primary' : 'secondary'}
-                size="md"
-                pressed={momentStripOpen}
-                data-testid="fullscreen-tag-moment-toggle"
-                style={{ minHeight: 46 }}
-                onClick={() => { haptic(); setMomentStripOpen((v) => !v); }}
-              >
-                <Radio size={16} color="#F2F7FF" aria-hidden="true" /> Tag Moment
-              </SatinButton>
-            )}
-
-            {isTournamentTable(fullscreenTable) && fullscreenTable.tournament_id && (
-              <SatinButton
-                variant="secondary"
-                size="md"
-                data-testid="fullscreen-bag-photo-btn"
-                style={{ minHeight: 46 }}
-                onClick={() => {
-                  haptic();
-                  setBagProofOpen(true);
-                }}
-              >
-                <Camera size={16} color="#F2F7FF" aria-hidden="true" /> Bag Photo Proof
               </SatinButton>
             )}
 
