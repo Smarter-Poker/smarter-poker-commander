@@ -24,6 +24,8 @@ import useDebounce from '../../src/hooks/useDebounce';
 import {
   apiData, asArray, asNumber, apiFailed, apiError, readJson
 } from '../../src/lib/commander/apiShape';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
 import styles from '../../styles/ReputationPage.module.css';
 
 export const RATING_FIELDS = [
@@ -447,6 +449,48 @@ export default function PlayerReputation() {
   const [loadError, setLoadError] = useState(null);
 
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Scan Member Card QR -> Instant In-Place Reputation Filter
+  useEffect(() => {
+    const vid = getStaffData()?.venue_id || null;
+    if (!vid) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const member = apiData(json).member;
+        if (!res.ok || !json?.success || !member?.id) {
+          playScanTone('error');
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
+        if (fullName) {
+          playScanTone('success');
+          setSearchQuery(fullName);
+          recordScanTelemetry({
+            venueId: vid,
+            eventType: 'report_qr_filter',
+            message: `Reputation QR Filter: ${fullName}`,
+            memberId: member.id,
+          });
+        }
+      } catch {
+        playScanTone('error');
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, []);
   const [sortBy, setSortBy] = useState('highest');
   const [contextFilter, setContextFilter] = useState('all');
 

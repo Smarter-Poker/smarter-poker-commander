@@ -25,7 +25,9 @@ import {
     FileJson, FileSpreadsheet, Scale, X, Share2, ExternalLink, ClipboardCheck
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
-import { getStaffData } from '../../../../src/lib/commander/clientAuth';
+import { getStaffData, getVenueId } from '../../../../src/lib/commander/clientAuth';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
 import CagePayoutsCard from '../../../../src/components/commander/tournaments/CagePayoutsCard';
 import { isEntryPaid, entryPayoutStatus } from '../../../../src/lib/commander/payoutPayments';
 import { assessW2G, entryTotalInvested, W2G_NET_THRESHOLD } from '../../../../src/lib/commander/taxEvents';
@@ -147,6 +149,7 @@ export default function TDResults() {
     const [confirmFinalize, setConfirmFinalize] = useState(false);
     const [exportOpen, setExportOpen] = useState(false);
     const [toast, setToast] = useState(null);
+    const [focusedEntryTrigger, setFocusedEntryTrigger] = useState(null);
     const [closeoutChecks, setCloseoutChecks] = useState({
         entries: false,
         payouts: false,
@@ -374,6 +377,64 @@ export default function TDResults() {
         () => standings.filter(r => Number(r.amount) > 0),
         [standings]
     );
+
+    // Scan Finisher Member Card QR -> Immediately Open Their Cage Payout Sheet
+    useEffect(() => {
+        if (!tournamentId) return undefined;
+        const onHardwareScan = async (event) => {
+            if (event?.defaultPrevented) return;
+            const parsed = event?.detail;
+            if (!isMemberCardScan(parsed)) return;
+            const code = parsed.code || parsed.raw;
+            const vid = tournament?.venue_id || getVenueId();
+            if (!code || !vid) return;
+            event.preventDefault();
+            try {
+                const res = await commanderFetch('/api/commander/members/scan', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false }),
+                });
+                const json = await readJson(res);
+                const member = apiData(json).member;
+                if (!res.ok || !json?.success || !member?.id) {
+                    playScanTone('error');
+                    setToast({ type: 'error', text: extractError(json, 'Member Card Not Recognized') });
+                    return;
+                }
+                const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
+                const normName = fullName.toLowerCase();
+                const targetIds = new Set([member.id, member.user_id].filter(Boolean).map(String));
+                const matched = cageRows.find((r) => (
+                    (r.player_id && targetIds.has(String(r.player_id))) ||
+                    (normName && String(r.player_name || '').trim().toLowerCase() === normName)
+                ));
+                if (!matched?.entry_id) {
+                    playScanTone('alert');
+                    setToast({ type: 'error', text: `${fullName} Does Not Have A Payable Finish In This Event` });
+                    return;
+                }
+                playScanTone('success');
+                setFocusedEntryTrigger({ id: matched.entry_id, nonce: Date.now() });
+                recordScanTelemetry({
+                    venueId: vid,
+                    eventType: 'payout_qr_scan',
+                    message: `Results Payout QR Focus: ${fullName} (${ordinal(matched.position)} · ${formatMoney(matched.amount)})`,
+                    memberId: member.id,
+                    metadata: { tournament_id: tournamentId, entry_id: matched.entry_id },
+                });
+                setToast({
+                    type: 'success',
+                    text: `Opened Payout Sheet For ${fullName} (${ordinal(matched.position)} · ${formatMoney(matched.amount)})`,
+                });
+            } catch {
+                playScanTone('error');
+                setToast({ type: 'error', text: 'Could Not Verify Finisher Card' });
+            }
+        };
+        window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+        return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    }, [tournamentId, tournament?.venue_id, cageRows]);
 
     // ── Finalize ──────────────────────────────────────────────────────────
     const finalize = async () => {
@@ -1047,6 +1108,7 @@ export default function TDResults() {
                         <CagePayoutsCard
                             tournamentId={tournamentId}
                             rows={cageRows}
+                            focusedEntryTrigger={focusedEntryTrigger}
                             setToast={setToast}
                             onRefresh={async () => { broadcastChange('tournaments'); await fetchAll(); }}
                         />

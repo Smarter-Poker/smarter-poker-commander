@@ -111,3 +111,48 @@ export function bindCameraVisibilityRecovery({ getStream, isActive, onNeedsResum
   document.addEventListener('visibilitychange', handleVisibility);
   return () => document.removeEventListener('visibilitychange', handleVisibility);
 }
+
+function resolveVideoTrack(streamOrTrack) {
+  if (!streamOrTrack || typeof streamOrTrack !== 'object') return null;
+  if (typeof streamOrTrack.getVideoTracks === 'function') {
+    const tracks = streamOrTrack.getVideoTracks();
+    return Array.isArray(tracks) && tracks.length > 0 ? tracks[0] : null;
+  }
+  if (typeof streamOrTrack.applyConstraints === 'function' || typeof streamOrTrack.getCapabilities === 'function') {
+    return streamOrTrack;
+  }
+  return null;
+}
+
+/**
+ * True when the active camera MediaStream or MediaStreamTrack exposes hardware
+ * torch / flashlight illumination (`track.getCapabilities().torch === true`).
+ */
+export function isCameraTorchSupported(streamOrTrack) {
+  const track = resolveVideoTrack(streamOrTrack);
+  if (!track || typeof track.getCapabilities !== 'function') return false;
+  try {
+    const caps = track.getCapabilities();
+    return Boolean(caps && caps.torch);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Toggle hardware camera torch / flashlight illumination for dim poker rooms.
+ * Fails gracefully when unsupported or rejected by the device OS.
+ */
+export async function setCameraTorch(streamOrTrack, enabled) {
+  const track = resolveVideoTrack(streamOrTrack);
+  if (!track || typeof track.applyConstraints !== 'function' || !isCameraTorchSupported(track)) {
+    return { ok: false, torch: false };
+  }
+  const target = Boolean(enabled);
+  try {
+    await track.applyConstraints({ advanced: [{ torch: target }] });
+    return { ok: true, torch: target };
+  } catch {
+    return { ok: false, torch: false };
+  }
+}

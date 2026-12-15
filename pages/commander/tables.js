@@ -689,6 +689,9 @@ export default function CommanderTablesPage() {
               dealerMap={dealerMap}
               floorCallMap={floorCallMap}
               activeZoneId={activeZoneId}
+              selectedTableId={selectedTableId}
+              seatDrawerOpen={Boolean(seatDrawer)}
+              onSelectTable={setSelectedTableId}
               onZoneChange={(zId) => { setActiveZoneId(zId); setPage(1); }}
               onZonesLoaded={setPitZones}
               onRefreshTables={fetchTables}

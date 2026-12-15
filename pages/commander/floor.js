@@ -48,6 +48,10 @@ const SeatWaitlistBridgeModal = dynamic(
   () => import('../../src/components/commander/tables/SeatWaitlistBridgeModal'),
   { ssr: false }
 );
+const FloorQrSpotlightBar = dynamic(
+  () => import('../../src/components/commander/tables/FloorQrSpotlightBar'),
+  { ssr: false }
+);
 
 const STATUS_CONFIG = {
   in_use: { color: '#F2F7FF', glow: '0 0 12px rgba(16, 84, 174,0.45)', label: 'Active' },
@@ -1388,6 +1392,25 @@ export default function FloorMap() {
             }}
             onError={(msg) => setToast({ type: 'error', text: msg })}
           />
+        )}
+
+        {/* Lazy-Loaded Floor QR & Dealer Badge Spotlight */}
+        {venueId && !editMode && (
+          <div style={{ position: 'fixed', bottom: 16, left: 16, right: 16, maxWidth: 680, margin: '0 auto', zIndex: 45 }}>
+            <FloorQrSpotlightBar
+              venueId={venueId}
+              tables={tables}
+              sessions={sessionsMap}
+              waitlist={waitlists}
+              selectedTableId={selectedTableId}
+              onSelectTable={(idOrObj) => {
+                const nextId = typeof idOrObj === 'object' ? idOrObj?.id : idOrObj;
+                if (nextId) setSelectedTableId(nextId);
+              }}
+              onRefreshTables={() => fetchAll()}
+              onToast={setToast}
+            />
+          </div>
         )}
 
         {/* Lazy-Loaded Live Seat-To-Waitlist Bridge Modal */}

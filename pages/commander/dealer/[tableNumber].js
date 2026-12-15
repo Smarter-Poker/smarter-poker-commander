@@ -30,6 +30,7 @@ import {
   HARDWARE_SCAN_EVENT,
   attachWindowHardwareWedge,
   classifyHardwareScan,
+  isHardwareWedgeBurstActive,
   isMemberCardScan,
   isStaffBadgeScan,
 } from '../../../src/lib/commander/hardwareWedge';
@@ -3564,6 +3565,7 @@ export default function DealerTablet() {
           return (
           <div role="dialog" aria-modal="true" aria-label={`${pinHeading} - Enter Staff PIN`} data-testid="dealer-pin-modal" style={{ zIndex: 100010 }} className="fixed inset-0 z-[100010] bg-black/90 flex items-center justify-center p-5"
             onKeyDown={(e) => {
+              if (isHardwareWedgeBurstActive()) return;
               if (/^[0-9]$/.test(e.key) && unlockPin.length < 4 && !unlockPinBusy) {
                 setUnlockPin((v) => v + e.key);
                 setUnlockPinError('');

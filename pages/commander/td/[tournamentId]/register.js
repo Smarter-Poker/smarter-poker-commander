@@ -16,7 +16,13 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import { Trophy, Search, Users, Loader2, CheckCircle2, AlertTriangle, DollarSign, UserPlus, RotateCcw, X, Printer, ListChecks, Clock, QrCode, Camera, Copy, Check } from 'lucide-react';
-import { HARDWARE_SCAN_EVENT, classifyHardwareScan } from '../../../../src/lib/commander/hardwareWedge';
+import {
+    HARDWARE_SCAN_EVENT,
+    classifyHardwareScan,
+    extractSatelliteVoucherToken,
+    isHardwareWedgeBurstActive,
+    isSatelliteVoucherScan,
+} from '../../../../src/lib/commander/hardwareWedge';
 import { SatinPanel, SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { busEmit } from '../../../../src/engine/EventBus';
 import useDebounce from '../../../../src/hooks/useDebounce';
@@ -389,6 +395,50 @@ export default function TDRegisterPlayer() {
         if (trimmed.length < 2 || !vid || scanningCode) return { matched: false, terminal: false };
 
         setScanningCode(true);
+        const satToken = extractSatelliteVoucherToken(trimmed);
+        if (satToken && tournamentId) {
+            try {
+                const res = await commanderFetch('/api/commander/tournaments/satellite-voucher', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        token: satToken,
+                        venue_id: vid,
+                        target_tournament_id: String(tournamentId),
+                        ...(selectedPlayer?.id ? { player_id: selectedPlayer.id } : {}),
+                        ...(selectedPlayer?.member_id ? { member_id: selectedPlayer.member_id } : {}),
+                        ...(selectedPlayer?.player_name ? { player_name: selectedPlayer.player_name } : {}),
+                    }),
+                });
+                const json = await readJson(res);
+                if (!res.ok || !json?.success) {
+                    setMessage({
+                        type: 'error',
+                        text: extractErrorMessage(json?.error, 'Could Not Redeem Satellite Voucher'),
+                    });
+                    return { matched: false, terminal: true };
+                }
+                const d = apiData(json);
+                const holder = d?.entry?.player_name || d?.ticket?.player_name || 'Player';
+                const vCode = d?.ticket?.voucher_code || satToken.slice(0, 12);
+                setSearchQuery('');
+                setSearchResults([]);
+                setHighlightedIndex(-1);
+                setMessage({
+                    type: 'success',
+                    text: `Satellite Voucher ${vCode} Redeemed - ${holder} Registered.`,
+                });
+                broadcastChange('tournaments');
+                broadcastChange('tables');
+                fetchTournament();
+                return { matched: true, terminal: true };
+            } catch {
+                setMessage({ type: 'error', text: 'Network Error Redeeming Satellite Voucher' });
+                return { matched: false, terminal: true };
+            } finally {
+                setScanningCode(false);
+            }
+        }
         // A player's online pre-registration check-in code (src/lib/commander/checkinCode.js).
         if (/^pc1\./i.test(trimmed)) {
             try {
@@ -540,6 +590,16 @@ export default function TDRegisterPlayer() {
             .catch(() => {});
     }, [queryMemberId, venueId, tournament?.venue_id, selectPlayer]);
 
+    // Hydrate pre-selected ?voucher= from Scan HUD / Promotion / Satellite handoff
+    const hydratedVoucherRef = useRef('');
+    useEffect(() => {
+        const vid = venueId || tournament?.venue_id;
+        const qVoucher = typeof router.query?.voucher === 'string' ? router.query.voucher.trim() : '';
+        if (!qVoucher || !vid || !tournamentId || hydratedVoucherRef.current === qVoucher) return;
+        hydratedVoucherRef.current = qVoucher;
+        scanMemberByQr(qVoucher);
+    }, [router.query?.voucher, venueId, tournament?.venue_id, tournamentId, scanMemberByQr]);
+
     // Global scan-anywhere hardware wedge listener on Tournament Registration
     const lastAutoSearchQrRef = useRef('');
     useEffect(() => {
@@ -552,7 +612,7 @@ export default function TDRegisterPlayer() {
         }
         if (trimmed === lastAutoSearchQrRef.current) return undefined;
         const parsed = classifyHardwareScan(trimmed);
-        if (parsed.kind !== 'member_card' || !parsed.code) return undefined;
+        if ((parsed.kind !== 'member_card' && parsed.kind !== 'satellite_voucher') || !parsed.code) return undefined;
         const t = setTimeout(() => {
             lastAutoSearchQrRef.current = trimmed;
             scanMemberByQr(parsed.code).then((outcome) => {
@@ -570,7 +630,15 @@ export default function TDRegisterPlayer() {
         const onHardwareScan = (event) => {
             if (event?.defaultPrevented) return;
             const parsed = event?.detail;
-            if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id')) return;
+            if (!parsed) return;
+            if (isSatelliteVoucherScan(parsed)) {
+                const vTok = parsed.token || parsed.code || parsed.raw;
+                if (!vTok) return;
+                event.preventDefault();
+                scanMemberByQr(vTok);
+                return;
+            }
+            if (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id') return;
             const code = parsed.code || parsed.raw;
             if (!code || /^STAFF-/i.test(code)) return;
             event.preventDefault();
@@ -1060,7 +1128,7 @@ export default function TDRegisterPlayer() {
     useEffect(() => {
         if (!selectedPlayer) return undefined;
         const onKeyDown = (e) => {
-            if (registering || converting) return;
+            if (registering || converting || isHardwareWedgeBurstActive()) return;
             const tag = (e.target?.tagName || '').toLowerCase();
             if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
             if (e.key === 'Escape') {

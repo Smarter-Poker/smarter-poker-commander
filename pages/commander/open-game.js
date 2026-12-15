@@ -15,7 +15,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Check, ChevronRight, ChevronLeft, Loader2, Play, AlertTriangle,
-  Users, Link2, PhoneCall, CheckSquare, Square, RefreshCw, X, Bookmark, Clock, Trash2, Search,
+  Users, Link2, PhoneCall, CheckSquare, Square, RefreshCw, X, Bookmark, Clock, Trash2, Search, QrCode, ShieldCheck,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -33,6 +33,12 @@ import {
   FloorWriteRecoveryBanner,
   isNetworkInterruptionError,
 } from '../../src/lib/commander/floorReconnectRecovery';
+import {
+  HARDWARE_SCAN_EVENT,
+  isMemberCardScan,
+  isStaffBadgeScan,
+} from '../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
 
 const InterestTriggerBanner = dynamic(
   () => import('../../src/components/commander/games/InterestTriggerBanner'),
@@ -78,6 +84,71 @@ function extractError(json, fallback) {
 
 export default function OpenGame() {
   useEffect(() => { busEmit.sessionStart('commander-open-game'); }, []);
+
+  // Rapid 9-Player Opening Lineup & Dealer STAFF- Badge QR Scanner
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!parsed) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+
+      if (isStaffBadgeScan(parsed)) {
+        event.preventDefault();
+        playScanTone('success');
+        setScannedDealerBadge(code);
+        setToast({ type: 'success', text: `Queued Opening Dealer Badge: ${code}` });
+        return;
+      }
+
+      if (!isMemberCardScan(parsed)) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: venueId, record_visit: false }),
+        });
+        const json = await res.json().catch(() => null);
+        const member = apiData(json).member;
+        if (!res.ok || !json?.success || !member?.id) {
+          playScanTone('error');
+          setToast({ type: 'error', text: extractError(json, 'Member Card Not Recognized') });
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
+        playScanTone('success');
+        setScannedLineup((prev) => {
+          if (prev.some((p) => String(p.id) === String(member.id))) return prev;
+          if (prev.length >= 9) return prev;
+          return [...prev, { id: member.id, name: fullName, qr_code: member.qr_code || code }];
+        });
+        // Auto-select matching waitlist entry if waiting
+        const norm = fullName.toLowerCase();
+        const wlMatch = (allWaitlist || []).find(
+          (w) => (w?.member_id && String(w.member_id) === String(member.id))
+            || String(w?.player_name || '').trim().toLowerCase() === norm
+        );
+        if (wlMatch?.id) {
+          setSelectedWaitlistIds((prev) => (prev.includes(wlMatch.id) ? prev : [...prev, wlMatch.id]));
+        }
+        recordScanTelemetry({
+          venueId,
+          eventType: 'open_game_qr_lineup',
+          message: `Queued ${fullName} In Opening Game Lineup`,
+          memberId: member.id,
+        });
+        setToast({ type: 'success', text: `Added ${fullName} To Opening Table Lineup` });
+      } catch {
+        playScanTone('error');
+        setToast({ type: 'error', text: 'Could Not Verify Scanned Player Card' });
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [venueId, allWaitlist]);
   const router = useRouter();
 
   const [venueId, setVenueId] = useState(null);
@@ -103,6 +174,8 @@ export default function OpenGame() {
   const [notifyTopCount, setNotifyTopCount] = useState(9);
   const [openedFromWaitlist, setOpenedFromWaitlist] = useState(false);
   const [showQuickJump, setShowQuickJump] = useState(false);
+  const [scannedLineup, setScannedLineup] = useState([]); // [{ id, name, qr_code }]
+  const [scannedDealerBadge, setScannedDealerBadge] = useState('');
 
   // Quick-Open Presets & Recent Games state
   const [savedPresets, setSavedPresets] = useState([]);
@@ -733,6 +806,25 @@ export default function OpenGame() {
           return;
         }
         const result = apiData(reply);
+        const openedTableNum = result.table_number || selectedTable?.table_number || selectedTable?.number;
+        if (openedTableNum && scannedDealerBadge) {
+          await commanderFetch('/api/commander/tables/dealer-scan', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ qr_code: scannedDealerBadge, table_number: Number(openedTableNum), venue_id: venueId }),
+          }).catch(() => {});
+        }
+        if (openedTableNum && scannedLineup.length > 0) {
+          for (const lp of scannedLineup) {
+            await commanderFetch('/api/commander/dealer/player-scan-in', {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ qr_code: lp.qr_code, table_number: Number(openedTableNum), venue_id: venueId }),
+            }).catch(() => {});
+          }
+        }
+        setScannedLineup([]);
+        setScannedDealerBadge('');
         finishFloorOperation(venueId, 'launch-interest');
         finishFloorOperation(venueId, 'open');
         broadcastChange('games'); broadcastChange('tables'); broadcastChange('waitlist');
@@ -761,6 +853,24 @@ export default function OpenGame() {
       // 3. Optional one-tap Call Top Players from Interest List / Waitlist
       let calledCount = 0;
       const targetTableNumber = selectedTable.table_number || selectedTable.number;
+      if (targetTableNumber && scannedDealerBadge) {
+        await commanderFetch('/api/commander/tables/dealer-scan', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ qr_code: scannedDealerBadge, table_number: Number(targetTableNumber), venue_id: venueId }),
+        }).catch(() => {});
+      }
+      if (targetTableNumber && scannedLineup.length > 0) {
+        for (const lp of scannedLineup) {
+          await commanderFetch('/api/commander/dealer/player-scan-in', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ qr_code: lp.qr_code, table_number: Number(targetTableNumber), venue_id: venueId }),
+          }).catch(() => {});
+        }
+      }
+      setScannedLineup([]);
+      setScannedDealerBadge('');
       if (callSelectedPlayers && selectedWaitlistIds.length > 0) {
         const callResults = await Promise.all(
           selectedWaitlistIds.map(wlId =>
@@ -1491,6 +1601,56 @@ export default function OpenGame() {
                   </div>
                 )}
               </div>
+
+              {/* Scanned QR Opening Lineup & Dealer Badge Strip */}
+              {(scannedLineup.length > 0 || scannedDealerBadge) && (
+                <div
+                  data-testid="open-game-qr-lineup-card"
+                  className="bg-[#0A1829] border border-[#1054AE] rounded-2xl p-4 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5">
+                      <QrCode className="w-4 h-4 text-[#F2F7FF]" />
+                      <span>QR Opening Lineup ({scannedLineup.length}/9 Seated Automatically On Open)</span>
+                    </p>
+                    <SatinButton
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => { setScannedLineup([]); setScannedDealerBadge(''); }}
+                      className="text-xs"
+                    >
+                      Clear Lineup
+                    </SatinButton>
+                  </div>
+                  {scannedDealerBadge && (
+                    <div className="flex items-center gap-2 text-xs text-[#BDD0E2]">
+                      <ShieldCheck className="w-4 h-4 text-[#F2F7FF]" />
+                      <span>Opening Dealer Badge Ready: <strong className="text-[#F2F7FF] font-mono">{scannedDealerBadge}</strong></span>
+                    </div>
+                  )}
+                  {scannedLineup.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {scannedLineup.map((lp, idx) => (
+                        <span
+                          key={lp.id}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#132A42] border border-[#2A4560] text-xs font-semibold text-[#F2F7FF]"
+                        >
+                          <span>Seat {idx + 1}: {lp.name}</span>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${lp.name}`}
+                            onClick={() => setScannedLineup((prev) => prev.filter((x) => x.id !== lp.id))}
+                            className="text-[#BDD0E2] hover:text-white"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Action Buttons */}
               <div className="space-y-2.5 pt-1">

@@ -25,6 +25,7 @@ import { SatinButton } from '../shared/Satin';
 import { buildCode128DataUrl, buildCode128Svg } from '../../../lib/commander/code128Svg';
 import {
   attachWindowHardwareWedge,
+  autoReconnectDirectSerialScanner,
   connectDirectSerialScanner,
   HARDWARE_SCAN_EVENT,
   isDirectHardwareScannerSupported,
@@ -47,6 +48,7 @@ import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 
 // Desk Stations (per-computer hardware profiles + scanner health), loaded on demand.
 const DeskStationsPanel = dynamic(() => import('./DeskStationsPanel'), { ssr: false });
+const ComplianceScanAuditFleetPanel = dynamic(() => import('./ComplianceScanAuditFleetPanel'), { ssr: false });
 
 const DIAGNOSTIC_TEST_QR = 'CMD-DIAG-TEST-0001';
 const SCAN_TELEMETRY_EVENT_SET = new Set(SCAN_TELEMETRY_EVENT_TYPES);
@@ -103,6 +105,10 @@ function formatKindLabel(kind) {
       return 'ID MagStripe';
     case 'satellite_voucher':
       return 'Satellite Voucher';
+    case 'bounty_envelope':
+      return 'Mystery Bounty Envelope';
+    case 'world_hub_profile':
+      return 'Smarter.Poker Profile QR';
     case 'barcode_id':
       return 'Barcode Or RFID Token';
     default:
@@ -135,7 +141,18 @@ export default function ScannerHardwarePanel() {
   const lastRecordedScanRef = useRef({ key: '', at: 0 });
 
   useEffect(() => {
-    setDirectSerialSupported(isDirectHardwareScannerSupported());
+    const supported = isDirectHardwareScannerSupported();
+    setDirectSerialSupported(supported);
+    if (supported) {
+      autoReconnectDirectSerialScanner({
+        onStatus: (st) => setDirectSerialStatus(st === 'connected' ? 'connected' : 'idle'),
+        onError: () => setDirectSerialStatus('idle'),
+      }).then((disconnectFn) => {
+        if (typeof disconnectFn === 'function') {
+          directDisconnectRef.current = disconnectFn;
+        }
+      }).catch(() => {});
+    }
     return () => {
       try { directDisconnectRef.current?.(); } catch { /* ignore */ }
       directDisconnectRef.current = null;
@@ -724,6 +741,9 @@ export default function ScannerHardwarePanel() {
           </div>
         ))}
       </div>
+
+      {/* Unified Compliance Scan Audit Export & Multi-Station Hardware Fleet Board */}
+      <ComplianceScanAuditFleetPanel venueId={getVenueId()} />
     </section>
   );
 }

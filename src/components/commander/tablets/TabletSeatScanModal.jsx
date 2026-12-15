@@ -44,6 +44,10 @@ import {
   setPreferredTabletCameraFacing,
 } from '../../../lib/commander/scanFeedback';
 import {
+  isCameraTorchSupported,
+  setCameraTorch,
+} from '../../../lib/commander/cameraLifecycle';
+import {
   isWebNfcSupported,
   parseCardPayload,
   startNfcScan,
@@ -367,8 +371,7 @@ export default function TabletSeatScanModal({
           }
         };
       }
-      const caps = typeof videoTrack?.getCapabilities === 'function' ? videoTrack.getCapabilities() : null;
-      setTorchSupported(Boolean(caps && caps.torch));
+      setTorchSupported(isCameraTorchSupported(videoTrack));
       setTorchOn(false);
       setCameraPaused(false);
       const [{ ensureQrFallbackInstalled }, { decodeQrFromSource }] = await Promise.all([
@@ -421,11 +424,10 @@ export default function TabletSeatScanModal({
   const handleToggleTorch = async () => {
     const track = streamRef.current?.getVideoTracks?.()[0];
     if (!track || !torchSupported) return;
-    const next = !torchOn;
-    try {
-      await track.applyConstraints({ advanced: [{ torch: next }] });
-      setTorchOn(next);
-    } catch {
+    const outcome = await setCameraTorch(track, !torchOn);
+    if (outcome.ok) {
+      setTorchOn(outcome.torch);
+    } else {
       setTorchSupported(false);
     }
   };

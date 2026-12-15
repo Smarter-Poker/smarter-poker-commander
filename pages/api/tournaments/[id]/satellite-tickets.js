@@ -19,6 +19,10 @@ import {
 } from '../../../../src/lib/commander/dedicatedLedgerAdapter';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
+import {
+  buildReceiptQrSvgDataUrl,
+  signSatelliteVoucherToken,
+} from '../../../../src/lib/commander/receiptVerification';
 
 let _supabase = null;
 function getSupabase() {
@@ -84,6 +88,28 @@ function mergeDedicatedSatelliteTickets(dedicatedRows, jsonbTickets, tournamentI
   }
 
   return merged;
+}
+
+function attachSignedSatelliteQr(ticket, venueId, sourceTournamentId) {
+  if (!ticket || typeof ticket !== 'object' || !ticket.id || !ticket.voucher_code) return ticket;
+  try {
+    const signedToken = signSatelliteVoucherToken({
+      ticketId: ticket.id,
+      voucherCode: ticket.voucher_code,
+      venueId,
+      sourceTournamentId,
+      targetTournamentId: ticket.target_tournament_id || null,
+      buyinValue: Number(ticket.buyin_value) || 0,
+    });
+    const qrDataUrl = buildReceiptQrSvgDataUrl(signedToken);
+    return {
+      ...ticket,
+      signed_token: signedToken,
+      ...(qrDataUrl ? { voucher_qr_data_url: qrDataUrl } : {}),
+    };
+  } catch {
+    return ticket;
+  }
 }
 
 export default async function handler(req, res) {
@@ -167,7 +193,7 @@ export default async function handler(req, res) {
       return res.status(200).json({
         success: true,
         data: {
-          tickets: existingTickets,
+          tickets: existingTickets.map((t) => attachSignedSatelliteQr(t, tournament.venue_id, tournamentId)),
         },
       });
     }
@@ -437,7 +463,7 @@ export default async function handler(req, res) {
     return res.status(201).json({
       success: true,
       data: {
-        ticket,
+        ticket: attachSignedSatelliteQr(ticket, tournament.venue_id, tournamentId),
         auto_registered: autoRegistered,
       },
     });

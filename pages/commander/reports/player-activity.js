@@ -30,6 +30,8 @@ import { computeCompToRevenueRatio } from '../../../src/lib/commander/churnOutre
 import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
 import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
 import ReportEmptyState from '../../../src/components/commander/reports/ReportEmptyState';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../../src/lib/commander/scanFeedback';
 
 const KpiDrillDownDialog = dynamic(
   () => import('../../../src/components/commander/reports/KpiDrillDownDialog'),
@@ -104,6 +106,49 @@ export default function PlayerActivityReport() {
   const [sortBy, setSortBy] = useState('visits');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
+
+  // Scan Member Card QR -> Instant Player Activity Filter
+  useEffect(() => {
+    const vid = venueId || getStaffData()?.venue_id || null;
+    if (!vid) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const member = apiData(json).member;
+        if (!res.ok || !json?.success || !member?.id) {
+          playScanTone('error');
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
+        if (fullName) {
+          playScanTone('success');
+          setSearch(fullName);
+          setPage(1);
+          recordScanTelemetry({
+            venueId: vid,
+            eventType: 'report_qr_filter',
+            message: `Player Activity QR Filter: ${fullName}`,
+            memberId: member.id,
+          });
+        }
+      } catch {
+        playScanTone('error');
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [venueId]);
   const [expandedPlayer, setExpandedPlayer] = useState(null);
 
   useEffect(() => {
