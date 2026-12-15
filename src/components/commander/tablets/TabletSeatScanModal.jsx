@@ -44,11 +44,15 @@ import {
   setPreferredTabletCameraFacing,
 } from '../../../lib/commander/scanFeedback';
 import {
+  CAMERA_IDLE_SLEEP_MS,
   acquireTabletCameraStream,
   computeAdaptiveScanDelayMs,
+  createCameraTabLease,
   formatCameraError,
+  recordCameraScanMetric,
 } from '../../../lib/commander/cameraErrors';
 import {
+  applyCameraZoomAndFocus,
   isCameraTorchSupported,
   setCameraTorch,
 } from '../../../lib/commander/cameraLifecycle';
@@ -145,6 +149,10 @@ export default function TabletSeatScanModal({
   const [facingMode, setFacingMode] = useState(() => getPreferredTabletCameraFacing('user'));
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
+  const [zoomSupported, setZoomSupported] = useState(false);
+  const [zoomLevel, setZoomLevel] = useState(1);
+  const [cameraPauseReason, setCameraPauseReason] = useState('wake');
+  const [quickReplacePrompt, setQuickReplacePrompt] = useState(null);
   const [wrongTableAlert, setWrongTableAlert] = useState(null);
   const [queuedScans, setQueuedScans] = useState([]);
   const [retryingQueue, setRetryingQueue] = useState(false);
@@ -185,6 +193,8 @@ export default function TabletSeatScanModal({
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const scanTimerRef = useRef(null);
+  const idleSleepTimerRef = useRef(null);
+  const tabLeaseRef = useRef(null);
   const rapidTimerRef = useRef(null);
   const wakeLockRef = useRef(null);
   const wakeLockReqIdRef = useRef(0);
@@ -216,6 +226,10 @@ export default function TabletSeatScanModal({
       clearTimeout(scanTimerRef.current);
       scanTimerRef.current = null;
     }
+    if (idleSleepTimerRef.current) {
+      clearTimeout(idleSleepTimerRef.current);
+      idleSleepTimerRef.current = null;
+    }
     if (rapidTimerRef.current) {
       clearTimeout(rapidTimerRef.current);
       rapidTimerRef.current = null;
@@ -241,6 +255,7 @@ export default function TabletSeatScanModal({
     if (mountedRef.current) {
       setTorchOn(false);
       setTorchSupported(false);
+      setZoomSupported(false);
       setScanning(false);
     }
   }, []);
@@ -320,6 +335,10 @@ export default function TabletSeatScanModal({
       clearTimeout(scanTimerRef.current);
       scanTimerRef.current = null;
     }
+    if (idleSleepTimerRef.current) {
+      clearTimeout(idleSleepTimerRef.current);
+      idleSleepTimerRef.current = null;
+    }
     const activeSession = cameraSessionRef.current;
     const delay = computeAdaptiveScanDelayMs(Date.now() - cameraStartMsRef.current, {
       hidden: typeof document !== 'undefined' && document.hidden,
@@ -336,12 +355,18 @@ export default function TabletSeatScanModal({
         return;
       }
       try {
+        const t0 = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
         const decoded = await decoderRef.current(videoEl);
         if (!streamRef.current || !mountedRef.current || !openRef.current || cameraSessionRef.current !== activeSession) return;
         if (decoded?.ok && decoded.value) {
+          const hasNative = typeof window !== 'undefined' && 'BarcodeDetector' in window && typeof window.BarcodeDetector === 'function';
+          if (hasNative) {
+            const t1 = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+            recordCameraScanMetric({ engine: 'native', decodeMs: Math.max(0, Math.round(t1 - t0)) });
+          }
           const normalized = parseCardPayload(decoded.value) || String(decoded.value).trim();
           if (normalized) {
-            await seatByCodeRef.current?.(normalized);
+            await seatByCodeRef.current?.(normalized, { scanSource: hasNative ? 'camera_native' : 'camera_zxing' });
             return;
           }
         }
@@ -363,12 +388,15 @@ export default function TabletSeatScanModal({
     setSeatedBanner(null);
     setTableFullBanner(false);
     setTransferPrompt(null);
+    setQuickReplacePrompt(null);
     setWrongTableAlert(null);
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      recordCameraScanMetric({ errorCode: 'CameraUnavailableError' });
       setErrorMsg('Camera Is Unavailable On This Device. Use QR Scanner, NFC, Or Enter Card Code Below.');
       return;
     }
     try {
+      tabLeaseRef.current?.claim();
       const stream = await acquireTabletCameraStream(targetFacing);
       if (!mountedRef.current || !openRef.current || cameraSessionRef.current !== sessionId) {
         stream.getTracks().forEach((t) => t.stop());
@@ -378,6 +406,7 @@ export default function TabletSeatScanModal({
       if (videoTrack) {
         videoTrack.onended = () => {
           if (mountedRef.current && openRef.current && streamRef.current === stream) {
+            setCameraPauseReason('wake');
             setCameraPaused(true);
           }
         };
@@ -385,6 +414,11 @@ export default function TabletSeatScanModal({
       setTorchSupported(isCameraTorchSupported(videoTrack));
       setTorchOn(false);
       setCameraPaused(false);
+      applyCameraZoomAndFocus(videoTrack, zoomLevel).then((res) => {
+        if (mountedRef.current && streamRef.current === stream) {
+          setZoomSupported(Boolean(res?.zoomSupported));
+        }
+      }).catch(() => {});
       const [{ ensureQrFallbackInstalled }, { decodeQrFromSource }] = await Promise.all([
         import('../../../lib/commander/registerQrFallback'),
         import('../../../lib/commander/qrDecode'),
@@ -397,14 +431,23 @@ export default function TabletSeatScanModal({
       decoderRef.current = decodeQrFromSource;
       streamRef.current = stream;
       cameraStartMsRef.current = Date.now();
+      idleSleepTimerRef.current = setTimeout(() => {
+        if (mountedRef.current && openRef.current && streamRef.current === stream) {
+          cameraSessionRef.current += 1;
+          stopCamera();
+          setCameraPauseReason('battery');
+          setCameraPaused(true);
+        }
+      }, CAMERA_IDLE_SLEEP_MS);
       setScanning(true);
     } catch (err) {
+      recordCameraScanMetric({ errorCode: String(err?.name || 'CameraError') });
       if (cameraSessionRef.current === sessionId) {
         stopCamera();
         setErrorMsg(formatCameraError(err, { manualHint: 'Enter Card Code Below.' }));
       }
     }
-  }, [facingMode, stopCamera, stopNfc]);
+  }, [facingMode, zoomLevel, stopCamera, stopNfc]);
   startCameraRef.current = startCamera;
 
   const startNfcTap = useCallback(() => {
@@ -421,7 +464,7 @@ export default function TabletSeatScanModal({
     stopNfcRef.current = startNfcScan(
       (code) => {
         stopNfc();
-        seatByCodeRef.current?.(code);
+        seatByCodeRef.current?.(code, { scanSource: 'nfc' });
       },
       (err) => {
         if (mountedRef.current) {
@@ -444,7 +487,25 @@ export default function TabletSeatScanModal({
     }
   };
 
-  const seatByCode = useCallback(async (rawCode, { moveExisting = false } = {}) => {
+  const handleToggleZoom = async () => {
+    const track = streamRef.current?.getVideoTracks?.()[0];
+    if (!track || !zoomSupported) return;
+    const nextZoom = zoomLevel >= 1.4 ? 1 : 1.5;
+    const res = await applyCameraZoomAndFocus(track, nextZoom);
+    if (res?.zoomSupported) {
+      setZoomLevel(res.appliedZoom >= 1.25 ? 1.5 : 1);
+    }
+  };
+
+  const triggerHaptic = (pattern) => {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(pattern);
+      }
+    } catch { /* ignore */ }
+  };
+
+  const seatByCode = useCallback(async (rawCode, { moveExisting = false, confirmReplace = false, scanSource = 'manual_code' } = {}) => {
     const normalized = parseCardPayload(rawCode) || String(rawCode || '').trim();
     if (!normalized || busyRef.current) return;
     busyRef.current = true;
@@ -460,6 +521,7 @@ export default function TabletSeatScanModal({
     setRapidFlashBanner(null);
     setTableFullBanner(false);
     setTransferPrompt(null);
+    setQuickReplacePrompt(null);
 
     // Dealer Badge QR Scan (STAFF-... or explicit scanIntent='dealer' mode) logs dealer down cleanly at this table
     const classified = classifyHardwareScan(normalized);
@@ -477,15 +539,33 @@ export default function TabletSeatScanModal({
             qr_code: normalized,
             table_number: parseInt(tableNumber, 10),
             ...(venueId ? { venue_id: venueId } : {}),
+            ...(confirmReplace ? { confirm_replace: true } : {}),
+            ...(scanSource ? { scan_source: scanSource } : {}),
           }),
         });
         const json = await readJson(res);
         if (!mountedRef.current) return;
         if (!res.ok || !json?.success) {
+          if (res.status === 409 && json?.code === 'RECENT_DEALER_SWAP') {
+            playScanTone('error');
+            triggerHaptic([80, 40, 80]);
+            setQuickReplacePrompt({
+              qrCode: normalized,
+              scanSource,
+              currentDealerName: json.current_dealer_name || 'Current Dealer',
+              secondsAgo: json.seconds_ago || 1,
+            });
+            return;
+          }
           playScanTone('error');
+          triggerHaptic([140]);
           if (res.status === 401 || json?.error?.code === 'AUTH_REQUIRED') {
             setNeedsPair(true);
             setErrorMsg('This Tablet Needs To Be Paired Before Scanning Dealers.');
+            return;
+          }
+          if (res.status === 403 && json?.code === 'BADGE_REVOKED') {
+            setErrorMsg('This Dealer Badge Was Revoked Or Reissued. Use The Current Printed Badge.');
             return;
           }
           if (res.status === 422 || json?.code === 'DEALER_RECORD_NOT_FOUND') {
@@ -518,6 +598,7 @@ export default function TabletSeatScanModal({
         if (hs?.open_floor_calls > 0) handoffParts.push(`${hs.open_floor_calls} Floor Call${hs.open_floor_calls === 1 ? '' : 's'}`);
         if (hs?.incoming_holds > 0) handoffParts.push(`${hs.incoming_holds} Seat Hold${hs.incoming_holds === 1 ? '' : 's'}`);
         playScanTone('success');
+        triggerHaptic(d.push_string_warning ? [80, 40, 80] : [35, 30, 35]);
         setSeatedBanner({
           isDealer: true,
           alreadyActive: Boolean(d.already_active),
@@ -988,7 +1069,7 @@ export default function TabletSeatScanModal({
       if (!isMemberCardScan(parsed) && !isStaffBadgeScan(parsed) && !isSeatTransferScan(parsed)) return false;
       const code = parsed.code || parsed.raw;
       if (!code) return false;
-      seatByCodeRef.current?.(code);
+      seatByCodeRef.current?.(code, { scanSource: 'hardware_wedge' });
       return true;
     };
     const onHardwareScan = (event) => {
@@ -1009,6 +1090,31 @@ export default function TabletSeatScanModal({
       detach();
     };
   }, [open]);
+
+  // Cross-tab BroadcastChannel camera lease + online auto-drain for queued offline scans
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return undefined;
+    const lease = createCameraTabLease({
+      onYield: () => {
+        if (mountedRef.current && streamRef.current) {
+          cameraSessionRef.current += 1;
+          stopCamera();
+          setCameraPauseReason('other_tab');
+          setCameraPaused(true);
+        }
+      },
+    });
+    tabLeaseRef.current = lease;
+    const onOnline = () => {
+      refreshQueuedScans();
+    };
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      lease.close();
+      if (tabLeaseRef.current === lease) tabLeaseRef.current = null;
+    };
+  }, [open, stopCamera, refreshQueuedScans]);
 
   if (!open) return null;
 
@@ -1436,7 +1542,50 @@ export default function TabletSeatScanModal({
         </div>
       )}
 
-      {!submitting && !seatedBanner && !rapidFlashBanner && !tableFullBanner && !transferPrompt && !wrongTableAlert && (
+      {/* Quick-Replace Confirmation (<15s Accidental Double-Push Guard) */}
+      {quickReplacePrompt && !submitting && (
+        <div
+          role="alert"
+          aria-live="polite"
+          data-testid="tablet-quick-replace-prompt"
+          className="mb-4 p-4 rounded-xl bg-[#F59E0B]/15 border-2 border-[#F59E0B] text-center space-y-3"
+        >
+          <AlertTriangle className="w-9 h-9 text-[#F59E0B] mx-auto" aria-hidden="true" />
+          <div>
+            <p className="text-base font-extrabold text-[#F2F7FF]">
+              Replace {quickReplacePrompt.currentDealerName}?
+            </p>
+            <p className="text-xs text-[#BDD0E2] mt-1">
+              {quickReplacePrompt.currentDealerName} Just Scanned In {quickReplacePrompt.secondsAgo}s Ago. Tap Replace To Confirm.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <SatinButton
+              variant="primary"
+              size="sm"
+              onClick={() => seatByCode(quickReplacePrompt.qrCode, { confirmReplace: true, scanSource: quickReplacePrompt.scanSource })}
+              style={{ minHeight: 44 }}
+              className="text-xs font-bold"
+            >
+              Replace {quickReplacePrompt.currentDealerName}
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setQuickReplacePrompt(null);
+                startCamera();
+              }}
+              style={{ minHeight: 44 }}
+              className="text-xs font-bold"
+            >
+              Cancel
+            </SatinButton>
+          </div>
+        </div>
+      )}
+
+      {!submitting && !seatedBanner && !rapidFlashBanner && !tableFullBanner && !transferPrompt && !wrongTableAlert && !quickReplacePrompt && (
         <div className="space-y-3">
           {scanning ? (
             <div className="space-y-2.5">
@@ -1447,7 +1596,13 @@ export default function TabletSeatScanModal({
                     data-testid="tablet-camera-resume-overlay"
                     className="absolute inset-0 bg-[#040D18]/85 flex flex-col items-center justify-center gap-2.5 p-4 z-10"
                   >
-                    <p className="text-sm font-bold text-[#F2F7FF]">Camera Paused After Screen Wake</p>
+                    <p className="text-sm font-bold text-[#F2F7FF]">
+                      {cameraPauseReason === 'battery'
+                        ? 'Camera Paused To Save Battery'
+                        : cameraPauseReason === 'other_tab'
+                          ? 'Camera In Use By Another Tab'
+                          : 'Camera Paused After Screen Wake'}
+                    </p>
                     <SatinButton
                       variant="primary"
                       size="sm"
@@ -1471,7 +1626,7 @@ export default function TabletSeatScanModal({
               <p className="text-center text-xs text-[#BDD0E2]">
                 Hold Player QR Card Or Dealer Badge In Front Of The Tablet Camera
               </p>
-              <div className={`grid ${torchSupported ? 'grid-cols-3' : 'grid-cols-2'} gap-2`}>
+              <div className={`grid ${torchSupported && zoomSupported ? 'grid-cols-2 sm:grid-cols-4' : (torchSupported || zoomSupported) ? 'grid-cols-3' : 'grid-cols-2'} gap-2`}>
                 <SatinButton
                   variant="secondary"
                   size="sm"
@@ -1486,6 +1641,17 @@ export default function TabletSeatScanModal({
                 >
                   <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" /> Flip Camera
                 </SatinButton>
+                {zoomSupported && (
+                  <SatinButton
+                    variant={zoomLevel > 1 ? 'primary' : 'secondary'}
+                    size="sm"
+                    onClick={handleToggleZoom}
+                    style={{ minHeight: 44 }}
+                    className="inline-flex items-center justify-center gap-1.5 text-xs font-bold"
+                  >
+                    {zoomLevel > 1 ? '1.5x Zoom' : '1x Zoom'}
+                  </SatinButton>
+                )}
                 {torchSupported && (
                   <SatinButton
                     variant={torchOn ? 'primary' : 'secondary'}

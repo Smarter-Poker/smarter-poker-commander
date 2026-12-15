@@ -65,7 +65,11 @@ export default async function handler(req, res) {
       if (!caller.ok) return;
 
       try {
-          const { venue_id: bodyVenueId, qr_code, game_id } = req.body || {};
+          const { venue_id: bodyVenueId, qr_code, game_id, confirm_replace, scan_source: rawScanSource } = req.body || {};
+          const VALID_SCAN_SOURCES = new Set(['camera_native', 'camera_zxing', 'hardware_wedge', 'nfc', 'manual_code', 'offline_replay']);
+          const scanSource = VALID_SCAN_SOURCES.has(String(rawScanSource || '').trim().toLowerCase())
+              ? String(rawScanSource).trim().toLowerCase()
+              : null;
           let { table_number } = req.body || {};
           const venue_id = caller.venueId;
           // A request that names another room is refused, not silently re-pointed.
@@ -92,6 +96,7 @@ export default async function handler(req, res) {
           const resolvedStaff = await resolveStaffByQrScan(getSupabase(), {
               venueId: venue_id,
               rawInput: qr_code,
+              allowLegacyEmployeeMember: true,
           });
           if (!resolvedStaff.ok) {
               if (resolvedStaff.status === 400 || resolvedStaff.status === 403 || resolvedStaff.status === 503 || (resolvedStaff.status === 409 && (resolvedStaff.code === 'CARD_REPLACED' || resolvedStaff.code === 'AMBIGUOUS_CARD'))) {
@@ -103,15 +108,38 @@ export default async function handler(req, res) {
               }
               return res.status(404).json({ success: false, error: 'Staff Member Not Found For This QR Code' });
           }
-          const staff = resolvedStaff.staff;
+          let staff = resolvedStaff.staff;
           const matchedMember = resolvedStaff.member;
+
+          if (!staff && matchedMember) {
+              const memberDisplayName = `${matchedMember.first_name || ''} ${matchedMember.last_name || ''}`.trim() || 'Dealer';
+              staff = {
+                  id: null,
+                  venue_id: matchedMember.venue_id,
+                  user_id: matchedMember.user_id || null,
+                  member_id: matchedMember.id || null,
+                  display_name: memberDisplayName,
+                  role: String(matchedMember.member_type || 'dealer').toLowerCase() === 'admin' ? 'manager' : 'dealer',
+                  is_active: true,
+              };
+          }
 
           if (!staff) {
               return res.status(404).json({ success: false, error: 'Staff Member Not Found For This QR Code' });
           }
 
+          const scannedNorm = String(qr_code || '').trim().toUpperCase();
+          const currentBadgeNorm = staff.qr_code ? String(staff.qr_code).trim().toUpperCase() : '';
+          if (staff.badge_revoked === true || (scannedNorm.startsWith('STAFF-') && currentBadgeNorm && currentBadgeNorm !== scannedNorm)) {
+              return res.status(403).json({
+                  success: false,
+                  code: 'BADGE_REVOKED',
+                  error: 'This Dealer Badge Was Revoked Or Reissued. Use The Current Printed Badge.',
+              });
+          }
+
           if (!isDealerEligibleRole(staff.role)) {
-              return res.status(400).json({ success: false, error: `${staff.display_name} Is A ${staff.role}, Not A Dealer` });
+              return res.status(400).json({ success: false, code: 'NON_DEALER_ROLE', error: `${staff.display_name} Is A ${staff.role}, Not A Dealer` });
           }
 
           const sb = getSupabase();
@@ -299,9 +327,9 @@ export default async function handler(req, res) {
               if (outgoingRows.length > 0) {
                   const latestActive = outgoingRows[0];
                   const activeStartMs = latestActive?.started_at ? Date.parse(latestActive.started_at) : NaN;
+                  const sameDealerActive = latestActive?.dealer_id && String(latestActive.dealer_id) === String(resolvedDealerId);
                   if (
-                      latestActive?.dealer_id &&
-                      String(latestActive.dealer_id) === String(resolvedDealerId) &&
+                      sameDealerActive &&
                       Number.isFinite(activeStartMs) &&
                       (nowMs - activeStartMs) < 60_000
                   ) {
@@ -316,8 +344,25 @@ export default async function handler(req, res) {
                               rotation_id: latestActive.id,
                               started_at: latestActive.started_at,
                               already_active: true,
+                              ...(scanSource ? { scan_source: scanSource } : {}),
                               outgoing_down_minutes: null,
                           },
+                      });
+                  }
+                  if (
+                      !sameDealerActive &&
+                      confirm_replace !== true &&
+                      Number.isFinite(activeStartMs) &&
+                      (nowMs - activeStartMs) < 15_000
+                  ) {
+                      const secondsAgo = Math.max(1, Math.round((nowMs - activeStartMs) / 1000));
+                      const currentName = latestActive?.dealer_name || 'Current Dealer';
+                      return res.status(409).json({
+                          success: false,
+                          code: 'RECENT_DEALER_SWAP',
+                          current_dealer_name: currentName,
+                          seconds_ago: secondsAgo,
+                          error: `${currentName} Just Scanned In ${secondsAgo}s Ago. Tap Replace To Confirm.`,
                       });
                   }
               }
@@ -604,6 +649,7 @@ export default async function handler(req, res) {
               rotation_id: newRotationId,
               started_at: nowIso,
               outgoing_down_minutes: outgoingDurationMinutes,
+              ...(scanSource ? { scan_source: scanSource } : {}),
               ...(pushStringWarning ? { push_string_warning: pushStringWarning } : {}),
               handoff_summary: {
                   outgoing_dealer_name: outgoingDealerName,

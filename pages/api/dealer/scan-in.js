@@ -68,7 +68,11 @@ export default async function handler(req, res) {
       if (!caller.ok) return;
 
       const body = req.body && typeof req.body === 'object' ? req.body : {};
-      const { qr_code, table_number, venue_id } = body;
+      const { qr_code, table_number, venue_id, confirm_replace, scan_source: rawScanSource } = body;
+      const VALID_SCAN_SOURCES = new Set(['camera_native', 'camera_zxing', 'hardware_wedge', 'nfc', 'manual_code', 'offline_replay']);
+      const scanSource = VALID_SCAN_SOURCES.has(String(rawScanSource || '').trim().toLowerCase())
+          ? String(rawScanSource).trim().toLowerCase()
+          : null;
 
       if (!qr_code || typeof qr_code !== 'string' || !table_number) {
           return res.status(400).json({
@@ -123,6 +127,15 @@ export default async function handler(req, res) {
           let member = resolved.member;
 
           if (staffBadge) {
+              const scannedNorm = String(qr_code || '').trim().toUpperCase();
+              const currentBadgeNorm = staffBadge.qr_code ? String(staffBadge.qr_code).trim().toUpperCase() : '';
+              if (staffBadge.badge_revoked === true || (scannedNorm.startsWith('STAFF-') && currentBadgeNorm && currentBadgeNorm !== scannedNorm)) {
+                  return res.status(403).json({
+                      success: false,
+                      code: 'BADGE_REVOKED',
+                      error: 'This Dealer Badge Was Revoked Or Reissued. Use The Current Printed Badge.',
+                  });
+              }
               if (!isDealerEligibleRole(staffBadge.role)) {
                   return res.status(403).json({
                       success: false,
@@ -260,8 +273,26 @@ export default async function handler(req, res) {
                           started_at: activeRow.started_at,
                           already_active: true,
                           rotation_completed: false,
+                          ...(scanSource ? { scan_source: scanSource } : {}),
                           message: `${dealerName} Is Already Dealing At Table ${tableNum}`,
                       },
+                  });
+              }
+              const RECENT_SWAP_GUARD_MS = 15_000;
+              if (
+                  !sameDealer &&
+                  confirm_replace !== true &&
+                  Number.isFinite(activeStartedMs) &&
+                  (nowMs - activeStartedMs) < RECENT_SWAP_GUARD_MS
+              ) {
+                  const secondsAgo = Math.max(1, Math.round((nowMs - activeStartedMs) / 1000));
+                  const currentName = activeRow.dealer_name || 'Current Dealer';
+                  return res.status(409).json({
+                      success: false,
+                      code: 'RECENT_DEALER_SWAP',
+                      current_dealer_name: currentName,
+                      seconds_ago: secondsAgo,
+                      error: `${currentName} Just Scanned In ${secondsAgo}s Ago. Tap Replace To Confirm.`,
                   });
               }
               for (const row of prevRot) {
@@ -431,6 +462,7 @@ export default async function handler(req, res) {
               started_at: rotation.started_at,
               rotation_completed: true,
               previous_dealer_ended: previousDealerEnded,
+              ...(scanSource ? { scan_source: scanSource } : {}),
               ...(pushStringWarning ? { push_string_warning: pushStringWarning } : {}),
               message: previousDealerEnded
                   ? `${dealerName} Replaced ${previousDealerEnded} At Table ${tableNum}`

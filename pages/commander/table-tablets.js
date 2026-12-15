@@ -2956,6 +2956,15 @@ const headers = { 'Content-Type': 'application/json' };
     }, [stopSeatScannerMedia]);
 
     const handleSeatScan = async (qrData, tableNumber, seatNumber) => {
+        if (!qrData || !tableNumber) return;
+        const trimmedCode = String(qrData).trim();
+        if (/^(?:STAFF|DLR)-/i.test(trimmedCode)) {
+            closeSeatScanner();
+            seatSubmitRef.current = false;
+            setScanningTable(tableNumber);
+            await handleDealerScan(trimmedCode, tableNumber);
+            return;
+        }
         // Previously this cleared playerActionLoading at the end without ever
         // setting it, so seat-in showed no busy state and could re-enable
         // buttons belonging to a different in-flight action.
@@ -3001,7 +3010,7 @@ const headers = { 'Content-Type': 'application/json' };
             seatScannerTimeoutRef.current = null;
             if (scannerGenRef.current !== gen) return;
             try {
-                const { stream } = await acquireTabletCameraStream(facingMode);
+                const stream = await acquireTabletCameraStream(facingMode);
                 // If scanner was closed or flipped while getUserMedia was pending, release tracks immediately
                 if (scannerGenRef.current !== gen) {
                     stream.getTracks().forEach((t) => { try { t.onended = null; } catch { /* ignore */ } t.stop(); });
@@ -3216,8 +3225,8 @@ const headers = { 'Content-Type': 'application/json' };
                                 {isFullscreen && <SatinButton variant="secondary" size="md" onClick={() => fetchAll()}>Retry</SatinButton>}
                             </div>
                         )}
-                        {!table._seatsUnavailable && isFullscreen && !lockedTable && seatArr.some(s => !s.taken) && (
-                            <SatinButton className="tt-center-camera" variant="secondary" size="sm" onClick={() => openSeatScanner(tNum, seatArr.find(s => !s.taken).number)}>
+                        {!table._seatsUnavailable && isFullscreen && !lockedTable && (
+                            <SatinButton className="tt-center-camera" variant="secondary" size="sm" onClick={() => openSeatScanner(tNum, seatArr.find(s => !s.taken)?.number || 1)}>
                                 Open Camera
                             </SatinButton>
                         )}

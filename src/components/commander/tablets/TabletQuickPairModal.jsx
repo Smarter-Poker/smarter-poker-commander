@@ -172,7 +172,7 @@ export default function TabletQuickPairModal({
         return;
       }
       try {
-        const stream = await acquireTabletCameraStream({ facingMode: facing });
+        const stream = await acquireTabletCameraStream(facing);
         if (scannerGenRef.current !== gen) {
           stream.getTracks().forEach((t) => t.stop());
           return;

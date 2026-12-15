@@ -266,3 +266,46 @@ export async function setCameraTorch(streamOrTrack, enabled) {
     return { ok: false, torch: false };
   }
 }
+
+/**
+ * Inspect camera capabilities and apply continuous autofocus (when supported) plus
+ * a clamped zoom level (e.g. 1x or 1.5x for dim-room / glare-resistant badge scans).
+ */
+export async function applyCameraZoomAndFocus(streamOrTrack, zoomLevel = 1) {
+  const track = resolveVideoTrack(streamOrTrack);
+  if (!track || typeof track.getCapabilities !== 'function') {
+    return { zoomSupported: false, minZoom: 1, maxZoom: 1, appliedZoom: 1, continuousFocus: false };
+  }
+  let caps = null;
+  try {
+    caps = track.getCapabilities();
+  } catch {
+    return { zoomSupported: false, minZoom: 1, maxZoom: 1, appliedZoom: 1, continuousFocus: false };
+  }
+  const minZoom = Number.isFinite(Number(caps?.zoom?.min)) ? Number(caps.zoom.min) : 1;
+  const maxZoom = Number.isFinite(Number(caps?.zoom?.max)) ? Number(caps.zoom.max) : 1;
+  const zoomSupported = Boolean(caps?.zoom && maxZoom > minZoom);
+  const continuousFocus = Array.isArray(caps?.focusMode) && caps.focusMode.includes('continuous');
+  const requestedZoom = Number.isFinite(Number(zoomLevel)) ? Number(zoomLevel) : 1;
+  const clampedZoom = zoomSupported ? Math.min(maxZoom, Math.max(minZoom, requestedZoom)) : 1;
+
+  if (typeof track.applyConstraints === 'function') {
+    const advanced = [];
+    if (continuousFocus) advanced.push({ focusMode: 'continuous' });
+    if (zoomSupported) advanced.push({ zoom: clampedZoom });
+    if (advanced.length > 0) {
+      try {
+        await track.applyConstraints({ advanced });
+      } catch {
+        // Non-fatal on OS/drivers rejecting advanced camera constraints
+      }
+    }
+  }
+  return {
+    zoomSupported,
+    minZoom,
+    maxZoom,
+    appliedZoom: clampedZoom,
+    continuousFocus,
+  };
+}

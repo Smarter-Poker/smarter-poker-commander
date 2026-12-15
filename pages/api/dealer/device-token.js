@@ -232,6 +232,30 @@ export function validateDeviceTelemetry(raw, nowIso = new Date().toISOString()) 
     appVersion = cleaned || null;
   }
 
+  let cameraMetrics = null;
+  if (raw.camera_metrics && typeof raw.camera_metrics === 'object' && !Array.isArray(raw.camera_metrics)) {
+    const cm = raw.camera_metrics;
+    const engine = cm.engine === 'native' || cm.engine === 'zxing-wasm' ? cm.engine : null;
+    const clampInt = (v, max = 100000) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 ? Math.min(max, Math.round(n)) : 0;
+    };
+    const avgMs = cm.avg_decode_ms !== null && cm.avg_decode_ms !== undefined && Number.isFinite(Number(cm.avg_decode_ms))
+      ? Math.min(60000, Math.max(0, Math.round(Number(cm.avg_decode_ms))))
+      : null;
+    const lastMs = cm.last_decode_ms !== null && cm.last_decode_ms !== undefined && Number.isFinite(Number(cm.last_decode_ms))
+      ? Math.min(60000, Math.max(0, Math.round(Number(cm.last_decode_ms))))
+      : null;
+    cameraMetrics = {
+      engine,
+      native_decodes: clampInt(cm.native_decodes),
+      wasm_decodes: clampInt(cm.wasm_decodes),
+      avg_decode_ms: avgMs,
+      last_decode_ms: lastMs,
+      error_count: clampInt(cm.error_count),
+    };
+  }
+
   return {
     ok: true,
     telemetry: {
@@ -239,6 +263,7 @@ export function validateDeviceTelemetry(raw, nowIso = new Date().toISOString()) 
       battery_charging: batteryCharging,
       wake_lock: wakeLock,
       camera_permission: cameraPermission,
+      ...(cameraMetrics ? { camera_metrics: cameraMetrics } : {}),
       sync_mode: syncMode,
       app_version: appVersion,
       telemetry_at: nowIso,

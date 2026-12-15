@@ -156,6 +156,31 @@ export async function resolveActiveStaffForMember(
     }
   }
 
+  // F. Unique exact normalized full-name match (first + last, >= 2 words) among
+  // active venue staff. Handles staff whose club card (commander_members) was
+  // created separately from commander_staff without linking member_id/email/phone.
+  const memberFullName = `${member.first_name || ''} ${member.last_name || ''}`
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  if (memberFullName.length >= 4 && memberFullName.includes(' ')) {
+    let q = supabase
+      .from('commander_staff')
+      .select(select)
+      .eq('venue_id', venueId)
+      .eq('is_active', true);
+    if (typeof q.order === 'function') q = q.order('id', { ascending: true });
+    const { data, error } = await q.limit(500);
+    if (error) throw error;
+    const nameMatches = (data || []).filter((s) => {
+      const sName = String(s?.display_name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      return sName && sName === memberFullName;
+    });
+    if (nameMatches.length === 1) {
+      return { staff: nameMatches[0], matchSource: 'display_name' };
+    }
+  }
+
   return { staff: null, matchSource: null };
 }
 
@@ -366,9 +391,12 @@ export async function resolveStaffByQrScan(
     };
   }
 
-  // 4. Optional legacy employee-only member row (member_type = 'employee' | 'admin').
-  // Strictly refused if an INACTIVE commander_staff row exists for this account.
-  if (allowLegacyEmployeeMember && (member.member_type === 'employee' || member.member_type === 'admin')) {
+  // 4. Optional legacy/staff club-card fallback (staff always have player status,
+  // players never have staff status). Strictly refused if an INACTIVE
+  // commander_staff row exists for this account.
+  const STAFF_MEMBER_TYPES = new Set(['staff', 'employee', 'admin', 'dealer', 'floor', 'manager', 'owner', 'dual']);
+  const normalizedMemberType = String(member.member_type || '').trim().toLowerCase();
+  if (allowLegacyEmployeeMember && STAFF_MEMBER_TYPES.has(normalizedMemberType)) {
     if (await hasInactiveStaffRecord(supabase, { venueId, lookupCode, member })) {
       return {
         ok: false,

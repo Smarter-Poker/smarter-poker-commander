@@ -135,3 +135,53 @@ test('Dealer Scan-In camera decodes synthetic QR frame, shows push-string warnin
   await page.getByRole('button', { name: /Wrong Table\? Undo Push/i }).click();
   await expect.poll(() => undoCalled, { timeout: 5_000 }).toBe(true);
 });
+
+test('Dealers desk Test-Scan Badge verifies active roster match and flags unmatched badges cleanly at 320px and desktop', async ({ page }) => {
+  await page.addInitScript((venueId) => {
+    localStorage.setItem('commander_staff', JSON.stringify({
+      id: 'staff-mgr-1',
+      venue_id: venueId,
+      venue_name: 'Camera Test Club',
+      display_name: 'Floor Manager',
+      role: 'manager',
+      sig: 'test-sig',
+    }));
+  }, VENUE);
+
+  await page.route('**/api/commander/**', async (route) => {
+    const url = route.request().url();
+    if (url.includes('/api/commander/dealers?')) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            dealers: [
+              { id: 'dlr-abcdef12-0000', name: 'Jane Dealer', employee_id: 'DEALER01', is_active: true, certified_games: ['nlh', 'plo'] },
+            ],
+          },
+        }),
+      });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: {} }) });
+  });
+
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto('/commander/dealers', { waitUntil: 'domcontentloaded' });
+  const testScanBtn = page.getByRole('button', { name: 'Test-Scan Badge', exact: true });
+  await expect(testScanBtn).toBeVisible({ timeout: 15_000 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  await testScanBtn.click();
+  const dialog = page.getByRole('dialog', { name: 'Test-Scan Dealer Badge' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('Dealer Badge Code').fill(`STAFF-${VENUE}-DEALER01`);
+  await dialog.getByRole('button', { name: 'Verify', exact: true }).click();
+  await expect(dialog.getByText('Jane Dealer')).toBeVisible();
+  await expect(dialog.getByText('Ready For Table Tablets')).toBeVisible();
+
+  await dialog.getByLabel('Dealer Badge Code').fill(`STAFF-${VENUE}-UNKNOWN99`);
+  await dialog.getByRole('button', { name: 'Verify', exact: true }).click();
+  await expect(dialog.getByText(/Not Matched In Active Dealer Roster/)).toBeVisible();
+});

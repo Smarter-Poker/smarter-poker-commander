@@ -125,6 +125,10 @@ const TabletSeatScanModal = dynamic(
     () => import('../../../src/components/commander/tablets/TabletSeatScanModal'),
     { ssr: false }
 );
+const PendingSyncBanner = dynamic(
+    () => import('../../../src/components/commander/shared/PendingSyncBanner'),
+    { ssr: false }
+);
 const TabletBatchVerifyModal = dynamic(
     () => import('../../../src/components/commander/tablets/TabletWave3Overlays').then((m) => m.TabletBatchVerifyModal),
     { ssr: false }
@@ -2836,6 +2840,20 @@ export default function TabletDisplay() {
                         >
                             Tap To Replay
                         </SatinButton>
+                    </div>
+                )}
+
+                {offlineScanCount > 0 && venueId && (
+                    <div className="fixed bottom-3 left-3 right-3 z-40 max-w-md mx-auto">
+                        <PendingSyncBanner
+                            venueId={venueId}
+                            fetchImpl={buildGuardedFetch()}
+                            onSynced={() => {
+                                setOfflineScanCount(readPendingOfflineScanCount(venueId));
+                                fetchData();
+                            }}
+                            onNotify={(n) => setToastMsg(n)}
+                        />
                     </div>
                 )}
 

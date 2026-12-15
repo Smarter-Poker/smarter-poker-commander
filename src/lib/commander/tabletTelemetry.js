@@ -7,6 +7,8 @@
  * Guaranteed zero throws across iOS Safari, Android Chrome, Silk, Electron, and SSR.
  */
 
+import { getCompactCameraTelemetry } from './cameraErrors';
+
 const VALID_SYNC_MODES = new Set(['live', 'polling', 'offline']);
 const VALID_CAMERA_PERMS = new Set(['granted', 'denied', 'prompt', 'unavailable', 'unknown']);
 
@@ -93,11 +95,15 @@ export async function collectTabletTelemetry({
     : (resolveDefaultAppVersion() || '');
   const app_version = rawVer ? (rawVer.length > 32 ? rawVer.slice(0, 32) : rawVer) : null;
 
+  const camMetrics = getCompactCameraTelemetry();
+  const hasCamMetrics = camMetrics.native_decodes > 0 || camMetrics.wasm_decodes > 0 || camMetrics.error_count > 0;
+
   return {
     battery_pct,
     battery_charging,
     wake_lock,
     camera_permission,
+    ...(hasCamMetrics ? { camera_metrics: camMetrics } : {}),
     sync_mode,
     app_version,
   };
