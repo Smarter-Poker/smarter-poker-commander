@@ -44,8 +44,6 @@ function getSupabase() {
     }
     return _supabase;
 }
-/** Escape SQL LIKE wildcards */
-function escapeIlike(s) { return (s || '').replace(/[%_\\]/g, c => '\\' + c); }
 
 export default async function handler(req, res) {
   try {
@@ -113,7 +111,7 @@ export default async function handler(req, res) {
           if (cleanCode && !cleanCode.includes('*')) {
               const { data: staffRows, error: staffLookupErr } = await getSupabase()
                   .from('commander_staff')
-                  .select('id, venue_id, display_name, role, is_active, member_id')
+                  .select('id, user_id, venue_id, display_name, role, is_active, member_id')
                   .eq('venue_id', resolvedVenueId)
                   .ilike('qr_code', escapeIlikeExact(cleanCode))
                   .eq('is_active', true)
@@ -132,6 +130,8 @@ export default async function handler(req, res) {
               const parts = String(staffBadge.display_name || 'Dealer').trim().split(/\s+/);
               member = {
                   id: staffBadge.member_id || staffBadge.id,
+                  staff_id: staffBadge.id,
+                  user_id: staffBadge.user_id || null,
                   member_id: staffBadge.member_id || null,
                   _is_staff_badge: true,
                   venue_id: staffBadge.venue_id,
@@ -180,50 +180,49 @@ export default async function handler(req, res) {
           const dealerName = `${member.first_name} ${member.last_name}`.trim();
           const venueId = resolvedVenueId;
 
-          // Resolve the dealer record in commander_dealers (FK target)
-          // Try to find by name match or staff linkage
+          // Resolve the dealer record in commander_dealers (FK target).
+          // Match by staff id, linked user_id, exact name, or non-empty first+last
+          // name parts — preferring active roster rows.
           let dealerId = null;
-          const safeFirst = escapeIlike(member.first_name);
-          const safeLast = escapeIlike(member.last_name);
-          const { data: existingDealer, error: existingDealerErr } = await getSupabase()
+          const { data: venueDealers, error: venueDealersErr } = await getSupabase()
               .from('commander_dealers')
-              .select('id')
+              .select('id, user_id, name, is_active')
               .eq('venue_id', venueId)
-              .ilike('name', `%${safeFirst}%${safeLast}%`)
-              .limit(1);
-          if (existingDealerErr) throw existingDealerErr;
+              .limit(200);
+          if (venueDealersErr) throw venueDealersErr;
 
-          if (existingDealer?.[0]) {
-              dealerId = existingDealer[0].id;
+          const activeDealers = (venueDealers || []).filter((d) => d.is_active !== false);
+          const candidateName = dealerName.toLowerCase();
+          const firstLower = String(member.first_name || '').trim().toLowerCase();
+          const lastLower = String(member.last_name || '').trim().toLowerCase();
+
+          const matchedDealer = (member.staff_id
+              ? activeDealers.find((d) => String(d.id) === String(member.staff_id))
+              : null)
+              || (member.user_id
+                  ? activeDealers.find((d) => d.user_id && String(d.user_id) === String(member.user_id))
+                  : null)
+              || (candidateName
+                  ? activeDealers.find((d) => String(d.name || '').trim().toLowerCase() === candidateName)
+                  : null)
+              || (firstLower && lastLower
+                  ? activeDealers.find((d) => {
+                      const dName = String(d.name || '').toLowerCase();
+                      return dName.includes(firstLower) && dName.includes(lastLower);
+                  })
+                  : null);
+
+          if (matchedDealer?.id) {
+              dealerId = matchedDealer.id;
           } else {
-              // Also try matching by first + last name parts
-              const { data: nameMatch, error: nameMatchErr } = await getSupabase()
-                  .from('commander_dealers')
-                  .select('id, name')
-                  .eq('venue_id', venueId);
-              if (nameMatchErr) throw nameMatchErr;
-
-              const matched = (nameMatch || []).find(d => {
-                  const dName = (d.name || '').toLowerCase();
-                  return dName.includes(member.first_name.toLowerCase()) &&
-                      dName.includes(member.last_name.toLowerCase());
+              // Recognized venue employee/staff badge, but not yet added to the
+              // active dealer roster. Return an actionable 422 instead of a
+              // misleading 404 "QR Code Not Recognized".
+              return res.status(422).json({
+                  success: false,
+                  code: 'DEALER_RECORD_NOT_FOUND',
+                  error: 'Dealer Record Not Found In Active Roster — Add This Employee In Dealers First.',
               });
-
-              if (matched) {
-                  dealerId = matched.id;
-              } else {
-                  // 2026-07-28 audit fix: this branch used to INSERT a commander_dealers
-                  // row from an unauthenticated request whenever name matching failed.
-                  // The 2026-07-25 hardening prohibits exactly that ("an unauthenticated
-                  // endpoint must not create display rows for arbitrary venues"), so an
-                  // unregistered dealer now gets a generic 404 - the same way the display
-                  // heartbeat 404s an unregistered device. Dealer records are created
-                  // through the authenticated dealers API.
-                  return res.status(404).json({
-                      success: false,
-                      error: 'Employee Not Found. QR Code Not Recognized.'
-                  });
-              }
           }
 
           if (!dealerId) {

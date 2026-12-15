@@ -197,7 +197,7 @@ export default async function handler(req, res) {
           const game = games?.[0] || null;
           const isTournamentTable = isTournamentTableRow(tableRow);
 
-          if (!game && !isTournamentTable) {
+          if (!game && !isTournamentTable && !tableRow) {
               return res.status(404).json({ success: false, error: 'No Active Game Found At This Table' });
           }
 
