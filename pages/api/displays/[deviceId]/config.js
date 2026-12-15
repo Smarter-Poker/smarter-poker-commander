@@ -1034,13 +1034,20 @@ async function handleDelete(req, res, deviceId, staff) {
     }
     if (denyCrossVenue(res, staff, existing, 'Display')) return;
 
-    const { error } = await getSupabase()
+    const { data: deletedRows, error } = await getSupabase()
       .from('commander_table_displays')
       .delete()
       .eq('device_id', deviceId)
-      .eq('venue_id', existing.venue_id);
+      .eq('venue_id', existing.venue_id)
+      .select('id, device_id');
 
     if (error) throw error;
+    if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Display Not Found' }
+      });
+    }
 
     // Immediately revoke any pairing credential issued for this wall TV (both /commander/displays/pair
     // config.pairing_id and /tv deviceId-based pairing_id) so an unpaired screen loses API access.
@@ -1106,7 +1113,7 @@ async function handleDelete(req, res, deviceId, staff) {
 
     return res.status(200).json({
       success: true,
-      data: { message: 'Display Removed' }
+      data: { message: 'Display Removed', device_id: existing.device_id }
     });
   } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

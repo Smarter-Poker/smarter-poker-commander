@@ -22,6 +22,7 @@ import {
   Monitor,
   RefreshCw,
   ShieldAlert,
+  Trash2,
   Wifi,
   Wrench,
   X,
@@ -64,6 +65,7 @@ export default function TvDiagnosticsDrawer({
   onCaptureProof,
   onHardRepair,
   onReplaceStick,
+  onRemove,
 }) {
   if (!open || !device) return null;
 
@@ -89,8 +91,8 @@ export default function TvDiagnosticsDrawer({
     <SatinDialog
       id="tv-diagnostics-drawer"
       open={open}
-      onClose={onClose}
-      ariaLabel={`Remote Diagnostics For ${name}`}
+      onDismiss={onClose}
+      label={`Remote Diagnostics For ${name}`}
       className="max-w-2xl w-full"
     >
       <div
@@ -324,6 +326,21 @@ export default function TvDiagnosticsDrawer({
               <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
               Replace Stick
             </SatinButton>
+            {typeof onRemove === 'function' && (
+              <SatinButton
+                variant="danger"
+                size="sm"
+                type="button"
+                disabled={busy}
+                data-testid="tv-diag-remove-btn"
+                aria-label={`Remove ${name}`}
+                onClick={() => onRemove(device)}
+                className="min-h-[40px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                Remove TV
+              </SatinButton>
+            )}
           </div>
           <SatinButton
             variant="secondary"

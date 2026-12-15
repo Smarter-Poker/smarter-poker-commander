@@ -5,7 +5,7 @@
  * Rollout strip for managing multi-TV poker rooms at a glance.
  */
 import { useState, useMemo } from 'react';
-import { Tv, LayoutGrid, ShieldCheck, RotateCw, AlertTriangle, CheckCircle2, WifiOff, Layers, Eye } from 'lucide-react';
+import { Tv, LayoutGrid, ShieldCheck, RotateCw, AlertTriangle, CheckCircle2, WifiOff, Layers, Eye, Trash2 } from 'lucide-react';
 import { SatinButton, SatinChip } from '../shared/Satin';
 import { STANDARD_TV_ZONES, deviceZoneOf, tvZoneLabel } from '../../../lib/commander/tvZones';
 import { classifyTvHealth, tvVersionStatus } from '../../../lib/commander/displayPrefs';
@@ -20,6 +20,7 @@ export default function TvWallGridOverview({
   onSelectZone,
   onIdentify,
   onFocusDevice,
+  onRemove,
   onReloadCanary,
   onStaggeredReload,
   canOperateReloads = true,
@@ -407,6 +408,22 @@ export default function TvWallGridOverview({
                   >
                     Configure
                   </button>
+                  {typeof onRemove === 'function' && (
+                    <SatinButton
+                      variant="danger"
+                      size="sm"
+                      type="button"
+                      disabled={busy}
+                      data-testid={`tv-wall-remove-btn-${dev.device_id}`}
+                      title={`Remove ${dev.device_name || dev.device_id}`}
+                      aria-label={`Remove ${dev.device_name || dev.device_id}`}
+                      onClick={() => onRemove(dev)}
+                      className="min-h-[30px] px-2 py-1 text-[11px] font-semibold inline-flex items-center justify-center gap-1"
+                    >
+                      <Trash2 className="w-3 h-3" aria-hidden="true" />
+                      Remove TV
+                    </SatinButton>
+                  )}
                 </div>
               </div>
             );
