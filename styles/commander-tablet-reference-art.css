@@ -546,13 +546,13 @@
   pointer-events:none;
 }
 .tt-premium[data-tablet-theme="cobalt-edge"] :is(.ca-seat-box,.tt-preview-board) > [data-seat] > .tt-seat-number {
-  top:1cqw;right:13.8%;
+  top:1cqw;right:6.5%;
 }
 .tt-premium[data-tablet-theme="cobalt-edge"] :is(.tt-landscape:not(.tt-mini) .ca-seat-box,.tt-preview-board) > [data-seat][data-empty="true"] > .ca-seat__avatar {
-  translate:-1cqw;
+  translate:none;
 }
 .tt-premium[data-tablet-theme="cobalt-edge"] :is(.tt-landscape:not(.tt-mini) .ca-seat-box,.tt-preview-board):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-seat]:not([role="group"]):not([data-empty="true"]) > .ca-seat__avatar {
-  left:42.5%;top:-1.35cqw;
+  left:50%;top:-1.35cqw;
 }
 .tt-premium[data-tablet-theme="arctic-steel"] :is(.tt-landscape:not(.tt-mini) .ca-seat-box,.tt-preview-board):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-seat]:not([role="group"]) {
   --seat-lift:1.55cqw;
