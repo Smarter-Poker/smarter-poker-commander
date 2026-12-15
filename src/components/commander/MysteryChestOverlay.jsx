@@ -5,7 +5,8 @@ import { createPortal } from 'react-dom';
 import { apiData } from '../../lib/commander/apiShape';
 import { deviceCredentialHeaders } from '../../lib/commander/tabletCredentialClient';
 import { SatinButton, SatinDialog } from './shared/Satin';
-import MysteryChestStage, { chestArtwork } from './MysteryChestStage';
+import MysteryChestStage, { chestArtwork, chestScene } from './MysteryChestStage';
+import { normalizeChestTheme } from '../../lib/commander/mysteryChestThemes';
 import useMysteryChestAudio from './useMysteryChestAudio';
 import s from './MysteryChestOverlay.module.css';
 
@@ -45,14 +46,30 @@ function LiveRound({ tournamentId, role, tableNumber, venueId, tvVolume, request
   const revealed = Number.isInteger(draw?.selected);
   const canPick = director || (tablet && Number(draw?.tableNumber) === Number(tableNumber));
 
+  // A late status poll, pause or claim response must not replace the art
+  // under a player's finger. Remember the latest preference for the next ID.
+  const preference = state?.preference;
+  function receive(round) {
+    setState(previous => {
+      const next = normalizeChestTheme(round.theme ?? previous?.preference);
+      const sameDraw = round.draw?.id && round.draw.id === previous?.draw?.id;
+      return { ...round, preference: next, theme: sameDraw ? previous.theme : next };
+    });
+  }
+
   const minimized = !!draw && hiddenId === draw.id && !revealed && !draw.paused;
   const audio = useMysteryChestAudio({ draw, minimized, role, tableNumber, tvVolume, offline });
 
   useEffect(() => {
-    // Warm the shared atlas before the first knockout, outside the pick path.
-    const art = new Image();
-    art.src = chestArtwork();
-  }, []);
+    if (!preference) return;
+    // Preload just this tournament's selection, even between knockouts.
+    const art = [chestScene(preference), chestArtwork(preference)].map(url => {
+      const image = new Image();
+      image.src = url;
+      return image;
+    });
+    return () => { art.length = 0; };
+  }, [preference]);
 
   useEffect(() => {
     let closed = false;
@@ -78,7 +95,7 @@ function LiveRound({ tournamentId, role, tableNumber, venueId, tvVolume, request
         if (closed || seq !== generation.current) return;
         failures = 0;
         setOffline(false);
-        setState(round);
+        receive(round);
         if (retained && !round.draw) onEmptyRef.current();
         if (round.draw) wait = 950;
       } catch {
@@ -147,7 +164,7 @@ function LiveRound({ tournamentId, role, tableNumber, venueId, tvVolume, request
         setNotice(json?.error?.message || 'Check The Tournament Director’s Tablet.');
         return;
       }
-      setState(round);
+      receive(round);
     } catch {
       setNotice('Checking The Draw With The Tournament Director…');
       setOffline(true);
@@ -167,7 +184,7 @@ function LiveRound({ tournamentId, role, tableNumber, venueId, tvVolume, request
   ) : (
     <SatinDialog id="mystery-chest-draw" label="Mystery Bounty" className={s.cover} sheetClassName={s.stage}
       disableEscape={!dismiss} onDismiss={dismiss}>
-      <MysteryChestStage key={draw.id} playerName={draw.playerName} tableNumber={draw.tableNumber}
+      <MysteryChestStage key={draw.id} theme={state.theme} playerName={draw.playerName} tableNumber={draw.tableNumber}
         selected={draw.selected} prizes={draw.prizes} canPick={canPick && !offline}
         onPick={index => command('pick', index)} picking={sending === 'pick'} paused={draw.paused} currency={state.currency}>
         {controls && <div className={s.tools}>

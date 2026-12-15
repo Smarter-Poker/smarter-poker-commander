@@ -9,6 +9,7 @@ import useTournamentToolSwitches from '../../../../src/hooks/useTournamentToolSw
 import { useToolShown } from '../../../../src/hooks/useToolShown';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import dynamic from 'next/dynamic';
+import MysteryChestThemePicker from '../../../../src/components/commander/MysteryChestThemePicker';
 const MysteryChestOverlay = dynamic(() => import('../../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -3353,6 +3354,20 @@ export default function TDClock() {
                     </div>
                   </div>
                 </div>
+                {tournament.id === tournamentId && (
+                  <MysteryChestThemePicker
+                    key={tournamentId}
+                    tournamentId={tournamentId}
+                    value={tournament.settings?.mystery_chest_theme}
+                    disabled={!isOnline}
+                    onSaved={(theme) => {
+                      setFloor((prev) => prev?.tournament?.id === tournamentId
+                        ? { ...prev, tournament: { ...prev.tournament, settings: { ...prev.tournament.settings, mystery_chest_theme: theme } } }
+                        : prev);
+                      fetchFloor();
+                    }}
+                  />
+                )}
                 {mbVault.tiers.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
                     {mbVault.tiers.map((t) => (

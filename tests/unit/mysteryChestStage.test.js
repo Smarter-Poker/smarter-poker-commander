@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { SatinDialog } from '../../src/components/commander/shared/Satin';
-import MysteryChestStage, { chestArtwork } from '../../src/components/commander/MysteryChestStage';
+import MysteryChestStage, { chestArtwork, chestScene } from '../../src/components/commander/MysteryChestStage';
 
 afterEach(cleanup);
 
@@ -13,13 +13,34 @@ const chest = n => screen.getByTestId('mystery-chest-' + n);
 describe('Mystery chest stage', () => {
   it('keeps the front-facing chests floating independently through the reveal', () => {
     const { rerender } = render(view({ canPick: true, onPick: vi.fn() }));
-    expect(chestArtwork()).toMatch(/\/images\/mystery-bounty\/royal-front-v2\.webp$/);
+    expect(chestArtwork()).toMatch(/\/images\/mystery-bounty\/cobalt-motion-v1\.webp$/);
     const phases = () => [1, 2, 3].map(n => chest(n).style.getPropertyValue('--phase'));
     const start = phases();
     expect(new Set(start).size).toBe(3);
     expect(start.every(phase => parseFloat(phase) < 0)).toBe(true);
     rerender(view({ selected: 1, prizes: [100, 300, 200] }));
     expect(phases()).toEqual(start);
+  });
+
+  it.each(['cobalt', 'emerald', 'platinum', 'ruby', 'arctic', 'noir'])('uses the %s scene, three fixed platforms and matching motion sheet', theme => {
+    render(view({ theme }));
+    expect(screen.getByTestId('mystery-chest-stage').dataset.theme).toBe(theme);
+    expect(chestArtwork(theme)).toBe('/images/mystery-bounty/' + theme + '-motion-v1.webp');
+    expect(chestScene(theme)).toBe('/images/mystery-bounty/' + theme + '-scene-v1.webp');
+    for (const n of [1, 2, 3]) {
+      const touch = chest(n);
+      const base = touch.querySelector('[data-platform]');
+      expect(base).toBeTruthy();
+      expect(base.closest('[data-chest-art]')).toBeNull();
+      expect(touch.getAttribute('aria-label')).toBe('Chest ' + n);
+    }
+  });
+
+  it('falls back safely without turning settings into URLs', () => {
+    for (const value of [null, 'other', 'toString', '../../images', {}, 1]) {
+      expect(chestArtwork(value)).toBe(chestArtwork('cobalt'));
+      expect(chestScene(value)).toBe(chestScene('cobalt'));
+    }
   });
 
   it('focuses the sheet rather than preselecting a chest for a scanner Enter', () => {

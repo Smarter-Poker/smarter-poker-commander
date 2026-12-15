@@ -2,11 +2,28 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { formatTournamentCurrency } from '../../lib/commander/tournamentAnalytics';
 import MysteryChestEffects from './MysteryChestEffects';
 import s from './MysteryChestStage.module.css';
+import { normalizeChestTheme, chestThemeUrl } from '../../lib/commander/mysteryChestThemes';
 
-// The World Hub proxies Commander routes, but owns its own /images directory.
-export function chestArtwork() {
-  const hub = typeof window !== 'undefined' && ['www.smarter.poker', 'smarter.poker'].includes(window.location.hostname);
-  return (hub ? 'https://commander.smarter.poker' : '') + '/images/mystery-bounty/royal-front-v2.webp';
+export function chestArtwork(theme) {
+  return chestThemeUrl('/images/mystery-bounty/' + normalizeChestTheme(theme) + '-motion-v1.webp');
+}
+
+export function chestScene(theme) {
+  return chestThemeUrl('/images/mystery-bounty/' + normalizeChestTheme(theme) + '-scene-v1.webp');
+}
+
+// Keep the name, available actions, labels and payout readable even if a
+// display has to reconnect to fetch an illustration.
+function useArtwork(src) {
+  const [ready, setReady] = useState('');
+  useLayoutEffect(() => {
+    const image = new Image();
+    image.onload = () => setReady(src);
+    image.src = src;
+    if (image.complete && image.naturalWidth) setReady(src);
+    return () => { image.onload = null; };
+  }, [src]);
+  return ready === src;
 }
 
 function Spade() {
@@ -22,18 +39,16 @@ function money(value, currency) {
 }
 
 export default function MysteryChestStage({
-  playerName, tableNumber, prizes, selected, canPick, onPick, picking, currency, paused, children,
+  theme, playerName, tableNumber, prizes, selected, canPick, onPick, picking, currency, paused, children,
 }) {
   const inFlight = useRef(false);
   const stage = useRef(null);
-  const [loaded, setLoaded] = useState(false);
-  useLayoutEffect(() => {
-    const image = new Image();
-    image.onload = () => setLoaded(true);
-    image.src = chestArtwork();
-    if (image.complete && image.naturalWidth) setLoaded(true);
-    return () => { image.onload = null; };
-  }, []);
+  const id = normalizeChestTheme(theme);
+  const motion = chestArtwork(id);
+  const scenery = chestScene(id);
+  const loaded = useArtwork(motion);
+  const decorated = useArtwork(scenery);
+  const illustration = decorated ? { backgroundImage: 'url("' + scenery + '")' } : undefined;
   // Keep the dialog's first focus neutral. A scanner may send Enter just
   // after a bust, which would select the first chest if it had focus.
   useLayoutEffect(() => {
@@ -58,7 +73,8 @@ export default function MysteryChestStage({
   }
 
   return (
-    <section ref={stage} tabIndex={-1} className={s.stage} data-testid="mystery-chest-stage" aria-label="Mystery Bounty">
+    <section ref={stage} tabIndex={-1} className={s.stage} data-testid="mystery-chest-stage" data-theme={id} data-decorated={decorated} aria-label="Mystery Bounty">
+      <div className={s.table}>Table {tableNumber}</div>
       <div className={s.scene}>
         <div className={s.stars} aria-hidden="true" />
         <div className={s.dust} aria-hidden="true">
@@ -68,69 +84,72 @@ export default function MysteryChestStage({
           }} />)}
         </div>
         <MysteryChestEffects selected={revealed ? selected : null} className={s.fx} />
-        <div className={s.copy}>
-          <div className={s.table}>
-            <Spade /> Table {tableNumber} <Spade />
+        <div className={s.board}>
+          <div className={s.mast}>
+            <div className={s.title} style={illustration}>Mystery Bounty</div>
           </div>
-          <div className={s.title}>Mystery Bounty</div>
           <div className={s.status} role="status" aria-atomic="true">
             <b dir="auto">{playerName || 'Player'}</b>
+            <Spade />
             <span className={revealed ? s.earned : undefined}>
               {revealed ? 'Won ' + winner : instruction}
             </span>
           </div>
-        </div>
-        <div className={s.choices}>
-          {[0, 1, 2].map(index => {
-            const won = revealed && index === selected;
-            const firstOther = selected === 0 ? 1 : 0;
-            const amount = revealed && Number.isFinite(prizes[index]) ? money(prizes[index], currency) : '';
-            const chestName = 'Chest ' + (index + 1);
-            const label = won ? 'Won' : amount ? 'Potential' : 'No More Prizes';
-            return (
-              <button
-                key={index}
-                type="button"
-                data-testid={'mystery-chest-' + (index + 1)}
-                aria-label={revealed ? [chestName, label + (amount ? ' ' + amount : '')].join(', ') : chestName}
-                disabled={!enabled}
-                className={s.pick}
-                data-outcome={won ? 'won' : revealed ? 'other' : 'closed'}
-                style={{
-                  '--drop': (index * 180) + 'ms',
-                  '--phase': (-.15 - index * 1.17) + 's',
-                  // Lid motion starts 140ms before each scored impact.
-                  '--open': (won ? 700 : index === firstOther ? 1840 : 2320) + 'ms',
-                }}
-                onClick={() => pick(index)}
-              >
-                <span className={s.object} data-chest-art="" aria-hidden="true">
-                  <span className={s.aura} />
-                  <span className={s.hover}>
-                    <span className={s.lift}>
-                      {revealed && <span className={s.rays} />}
-                      {loaded
-                        ? <span className={s.art} style={{ backgroundImage: 'url("' + chestArtwork() + '")' }} />
-                        : <span className={s.seal}>?</span>}
-                      {revealed ? <span className={s.flash} /> : <span className={s.glint} />}
+          <div className={s.choices}>
+            {[0, 1, 2].map(index => {
+              const won = revealed && index === selected;
+              const firstOther = selected === 0 ? 1 : 0;
+              const amount = revealed && Number.isFinite(prizes[index]) ? money(prizes[index], currency) : '';
+              const chestName = 'Chest ' + (index + 1);
+              const label = won ? 'Won' : amount ? 'Potential' : 'No More Prizes';
+              return (
+                <button
+                  key={index}
+                  type="button"
+                  data-testid={'mystery-chest-' + (index + 1)}
+                  aria-label={revealed ? [chestName, label + (amount ? ' ' + amount : '')].join(', ') : chestName}
+                  disabled={!enabled}
+                  className={s.pick}
+                  data-outcome={won ? 'won' : revealed ? 'other' : 'closed'}
+                  style={{
+                    '--drop': (index * 180) + 'ms',
+                    '--phase': (-.15 - index * 1.17) + 's',
+                    // Lid motion starts 140ms before each scored impact.
+                    '--open': (won ? 700 : index === firstOther ? 1840 : 2320) + 'ms',
+                  }}
+                  onClick={() => pick(index)}
+                >
+                  <span data-platform="" className={s.platform} aria-hidden="true" style={illustration}>
+                    <span className={s.shadow} />
+                  </span>
+                  <span className={s.object} data-chest-art="" aria-hidden="true">
+                    <span className={s.aura} />
+                    <span className={s.hover}>
+                      <span className={s.lift}>
+                        {revealed && <span className={s.rays} />}
+                        {loaded
+                          ? <span className={s.art} style={{ backgroundImage: 'url("' + motion + '")' }} />
+                          : <span className={s.seal}>?</span>}
+                        {revealed ? <span className={s.flash} /> : <span className={s.glint} />}
+                      </span>
                     </span>
                   </span>
-                </span>
-                <span className={s.caption}>
-                  <span className={s.key} aria-hidden="true">{chestName}</span>
-                  {revealed && (
-                    <span className={s.result}>
-                      <span>{label}</span>
-                      {amount && <strong style={{ '--length': amount.length }}>{amount}</strong>}
-                    </span>
-                  )}
-                </span>
-              </button>
-            );
-          })}
+                  <span className={s.caption}>
+                    <span className={s.key} aria-hidden="true">{chestName}</span>
+                    {revealed && (
+                      <span className={s.result}>
+                        <span>{label}</span>
+                        {amount && <strong style={{ '--length': amount.length }}>{amount}</strong>}
+                      </span>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
-      {children && <div className={s.controls}>{children}</div>}
+      <div className={s.controls}>{children}</div>
     </section>
   );
 }
