@@ -1194,9 +1194,6 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
       <p><strong>Scoring:</strong> ${escapeHtml(board?.summary?.scoring_label || cfg.formula_type || 'Points')} · <strong>Planned Events:</strong> ${escapeHtml(cfg.planned_events || 12)}</p>
       <p><strong>Cryptographic Verification Digest:</strong> <span class="digest">${escapeHtml(rulesDigest)}</span></p>
     </div>
-    <div class="actions">
-      <button class="btn" id="cmd-print-promo-kit-btn" type="button">Print Promo Kit</button>
-    </div>
   </div>
 </body>
 </html>`;
@@ -1208,8 +1205,8 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
     win.document.open();
     win.document.write(html);
     win.document.close();
-    const printBtn = win.document.getElementById('cmd-print-promo-kit-btn');
-    if (printBtn) printBtn.addEventListener('click', () => win.print());
+    win.focus();
+    win.print();
   };
 
   return (
