@@ -60,7 +60,7 @@
   content: '';
   width: min(7em, 21cqw);
   height: 1px;
-  background: linear-gradient(90deg, transparent, #8dc8f6);
+  background: linear-gradient(90deg, transparent, #F2F7FF);
 }
 .table::after { transform: scaleX(-1); }
 
@@ -143,7 +143,7 @@
 
 .pick:enabled { cursor: pointer; }
 .pick:disabled { cursor: default; }
-.pick:focus-visible { outline: 3px solid #86daff; outline-offset: -3px; }
+.pick:focus-visible { outline: 3px solid #F2F7FF; outline-offset: -3px; }
 
 .object {
   width: 100%;
@@ -200,7 +200,7 @@
   font-size: max(12px, 1em);
 }
 .pick:enabled .key {
-  border-color: #71bcff;
+  border-color: #1054AE;
   background: linear-gradient(#175fb5, #074396 50%, #07377e 86%, #1054ae);
 }
 .pick:enabled:active .key {
@@ -243,14 +243,14 @@
 }
 .pick[data-outcome='won'] .object::before {
   inset: -18% -12% -6%;
-  background: radial-gradient(closest-side, #fff, #86daffaf 25%, #268cff70 51%, transparent 98%);
+  background: radial-gradient(closest-side, #fff, #F2F7FFaf 25%, #268cff70 51%, transparent 98%);
   animation: shine 1s .32s ease-out both;
 }
 .pick[data-outcome='other'] .object {
   animation: soften .6s calc(var(--wait) + .52s) both;
 }
 .earned {
-  color: #a2e7ff;
+  color: #F2F7FF;
   animation: appear .34s .8s both;
 }
 .result {
@@ -273,7 +273,7 @@
 }
 .pick[data-outcome='won'] .result {
   color: #fff;
-  text-shadow: 0 0 .8em #48acff, 0 2px 3px #051c4d;
+  text-shadow: 0 0 .8em #1054AE, 0 2px 3px #051c4d;
   font-size: max(11px, .88em);
 }
 

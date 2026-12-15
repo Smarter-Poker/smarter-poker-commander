@@ -2,6 +2,7 @@
 // timer or retries a pick against a different knockout.
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { apiData } from '../../lib/commander/apiShape';
 import { deviceCredentialHeaders } from '../../lib/commander/tabletCredentialClient';
 import { SatinButton, SatinDialog } from './shared/Satin';
 import MysteryChestStage from './MysteryChestStage';
@@ -62,13 +63,14 @@ function LiveRound({ tournamentId, role, tableNumber, venueId, request, retained
       try {
         const response = await fetch(endpoint, { cache: 'no-store', signal: controller.signal });
         const json = await response.json();
-        if (!response.ok || !json?.success || !json.data) throw Error('Round unavailable');
+        const round = apiData(json);
+        if (!response.ok || !json?.success || !Object.hasOwn(round, 'draw')) throw Error('Round Unavailable');
         if (closed || seq !== generation.current) return;
         failures = 0;
         setOffline(false);
-        setState(json.data);
-        if (retained && !json.data.draw) onEmptyRef.current();
-        if (json.data.draw) wait = 950;
+        setState(round);
+        if (retained && !round.draw) onEmptyRef.current();
+        if (round.draw) wait = 950;
       } catch {
         if (closed || seq !== generation.current) return;
         failures += 1;
@@ -129,13 +131,14 @@ function LiveRound({ tournamentId, role, tableNumber, venueId, request, retained
         }),
       });
       const json = await response.json();
-      if (!response.ok || !json?.success || !json.data) {
-        setNotice(json?.error?.message || 'Check the tournament director’s tablet.');
+      const round = apiData(json);
+      if (!response.ok || !json?.success || !Object.hasOwn(round, 'draw')) {
+        setNotice(json?.error?.message || 'Check The Tournament Director’s Tablet.');
         return;
       }
-      setState(json.data);
+      setState(round);
     } catch {
-      setNotice('Checking the draw with the tournament director…');
+      setNotice('Checking The Draw With The Tournament Director…');
       setOffline(true);
     } finally {
       clearTimeout(timer);
@@ -158,7 +161,7 @@ function LiveRound({ tournamentId, role, tableNumber, venueId, request, retained
         selected={draw.selected} prizes={draw.prizes} canPick={canPick && !offline}
         onPick={index => command('pick', index)} picking={sending === 'pick'} paused={draw.paused} currency={state.currency}>
         {controls && <div className={s.tools}>
-          {(offline || notice) && <span role="status">{offline ? 'Reconnecting to the draw…' : notice}</span>}
+          {(offline || notice) && <span role="status">{offline ? 'Reconnecting To The Draw…' : notice}</span>}
           {director && state.pending > (revealed ? 0 : 1) && <span>{state.pending - (revealed ? 0 : 1)} Waiting</span>}
           {director && (revealed
             ? <SatinButton variant="primary" disabled={!!sending || offline || readyId !== draw.id} onClick={() => command('next')}>{state.pending ? 'Next Draw' : 'Finish Reveal'}</SatinButton>

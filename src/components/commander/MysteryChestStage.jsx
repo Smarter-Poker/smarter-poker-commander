@@ -95,7 +95,7 @@ const Chest = memo(function Chest({ index }) {
         <g className={s.lid}>
           <path d="M36 146q0-82 34-82h204q39 0 32 59l-31 23Z" fill={paint('shell')} stroke="#edac4b" strokeWidth="3" />
           <path d="M45 91H263M39 113H260" stroke="#07172c" strokeWidth="2" />
-          <path d="M45 93H263M39 115H260M69 74H270" stroke="#78b6e3" strokeOpacity=".45" />
+          <path d="M45 93H263M39 115H260M69 74H270" stroke="#F2F7FF" strokeOpacity=".45" />
           <path d="M265 146q-1-82 13-81 35 4 27 58Z" fill="#0a1d33" stroke="#af6311" strokeWidth="3" />
           <path d="M265 146l40-23q7-51-27-58" stroke={paint('band')} strokeWidth="11" />
           <path d="M275 127q-1-71 16-44 9 15 7 31Z" stroke="#a96d24" strokeWidth="2" />

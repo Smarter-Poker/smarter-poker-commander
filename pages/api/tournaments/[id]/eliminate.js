@@ -512,8 +512,8 @@ export default async function handler(req, res) {
       // The mystery wrapper checks the gate and both seats under the same
       // tournament lock, then claims the finish and queues one draw together.
       // Never fall back to a plain claim after a refusal or lost reply.
-      const { data: claimRows, error: claimError } = mystery
-        ? await getSupabase().rpc('commander_claim_mystery_finish', {
+      const { data: claimRows, error: claimError } = await (mystery
+        ? getSupabase().rpc('commander_claim_mystery_finish', {
           p_entry_id: entry_id,
           p_tournament_id: tournamentId,
           p_eliminated_by: resolvedEliminatorEntryId,
@@ -521,11 +521,11 @@ export default async function handler(req, res) {
           p_seat_number: entry.seat_number ?? null,
           p_winner_seat: killerEntry?.seat_number ?? null,
         })
-        : await getSupabase().rpc('commander_claim_finish_position', {
+        : getSupabase().rpc('commander_claim_finish_position', {
           p_entry_id: entry_id,
           p_tournament_id: tournamentId,
           p_eliminated_by: resolvedEliminatorEntryId
-        });
+        }));
 
       // uq_commander_entries_finish_position now rejects a duplicate place. The
       // RPC walks down from the field count looking for a free place, so a
