@@ -65,6 +65,7 @@ on:
       # the header registry or this workflow changes.
       - 'tests/e2e/login-bridge.spec.ts'
       - 'tests/e2e/staff-headers.spec.ts'
+      - 'tests/e2e/staffMenuGeometry.ts'
       - 'src/components/commander/shared/CommanderLayout.jsx'
       - 'src/components/commander/shared/GlobalHeader.jsx'
       - 'src/components/commander/shared/StandaloneGlobalHeader.jsx'

@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Locator } from '@playwright/test';
 import { installTvRoom, screenUrl } from './tvFixtures';
 
 test.use({ serviceWorkers: 'block', video: 'off' });
@@ -21,6 +21,79 @@ const PREVIEW_ROUTES = [
   ['Combined Display', '/commander/displays/combined?preview=1', '/commander/displays#display-combined'],
   ['Dealer Rotation Display', '/commander/displays/dealers?preview=1', '/commander/dealer-rotation'],
 ] as const;
+
+async function expectReadableWithinViewport(locator: Locator, width: number) {
+  await expect(locator).toBeVisible();
+  await expect.poll(() => locator.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    return {
+      left: bounds.left,
+      right: bounds.right,
+      width: bounds.width,
+      clipped: element.scrollWidth > element.clientWidth + 1,
+    };
+  })).toMatchObject({ clipped: false });
+  const bounds = await locator.boundingBox();
+  expect(bounds!.width).toBeGreaterThan(1);
+  expect(bounds!.x).toBeGreaterThanOrEqual(-1);
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width + 1);
+}
+
+test('portrait Promotions preview keeps branding and each promotion readable', async ({ page, context, baseURL }, testInfo) => {
+  await installTvRoom(context, baseURL);
+  await page.goto(screenUrl('/commander/displays/promotions?preview=1'));
+  const tools = page.locator('[data-cobalt-display-preview="Promotions Display"]');
+  await expect(tools).toBeVisible({ timeout: 45_000 });
+  for (const width of [320, 390, 640]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await expectReadableWithinViewport(page.getByRole('heading', { level: 1 }), width);
+    await expectReadableWithinViewport(page.getByText('PROMOTIONS & HIGH HANDS', { exact: true }), width);
+    await page.getByRole('button', { name: 'Slide 1', exact: true }).click();
+    const hand = page.getByRole('heading', { name: 'Quad Nines', exact: true });
+    await hand.scrollIntoViewIfNeeded();
+    await expectReadableWithinViewport(hand, width);
+    await page.getByRole('button', { name: 'Slide 3', exact: true }).click();
+    const promotion = page.getByRole('heading', { name: 'High Hand Every 30 Minutes', exact: true });
+    await promotion.scrollIntoViewIfNeeded();
+    await expectReadableWithinViewport(promotion, width);
+    await expectReadableWithinViewport(page.getByText('Best Hand Each Half Hour Wins. Both Hole Cards Must Play.', { exact: true }), width);
+    const footer = page.getByRole('contentinfo', { name: 'Promotions Display Footer' });
+    await footer.scrollIntoViewIfNeeded();
+    await expectReadableWithinViewport(footer, width);
+    await tools.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath(`promotions-portrait-${width}.png`) });
+  }
+});
+
+test('portrait Leaderboard preview keeps rankings and prizes separately readable', async ({ page, context, baseURL }, testInfo) => {
+  await installTvRoom(context, baseURL);
+  await page.goto(screenUrl('/commander/displays/leaderboard?preview=1'));
+  const tools = page.locator('[data-cobalt-display-preview="Leaderboard Display"]');
+  await expect(tools).toBeVisible({ timeout: 45_000 });
+  for (const width of [320, 390, 640]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.getByRole('button', { name: 'December Points Race', exact: true }).click();
+    await expectReadableWithinViewport(page.getByRole('heading', { name: 'December Points Race', exact: true }), width);
+    const firstRow = page.locator('.lb-row[data-rank="1"]');
+    await firstRow.scrollIntoViewIfNeeded();
+    await expectReadableWithinViewport(firstRow.getByText('Riley North', { exact: true }), width);
+    await expectReadableWithinViewport(firstRow.getByText('1,840', { exact: true }), width);
+    const ladder = page.locator('.cmd-tv-side-rail');
+    const lastRow = page.locator('.lb-row').last();
+    await ladder.scrollIntoViewIfNeeded();
+    await expectReadableWithinViewport(ladder.getByRole('heading', { name: 'Prize Ladder', exact: true }), width);
+    const rowBounds = await lastRow.boundingBox();
+    const ladderBounds = await ladder.boundingBox();
+    expect(ladderBounds!.y).toBeGreaterThanOrEqual(rowBounds!.y + rowBounds!.height);
+    await expectReadableWithinViewport(ladder, width);
+    await page.screenshot({ path: testInfo.outputPath(`leaderboard-prizes-portrait-${width}.png`) });
+    await tools.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath(`leaderboard-portrait-${width}.png`) });
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.locator('.cmd-tv-split-row')).toHaveCSS('flex-direction', 'row');
+  await expect(tools).toBeVisible();
+});
 
 for (const [name, route] of STAFF_ROUTES) {
   test(`${name} keeps its workflow and all twelve tools at desktop and phone widths`, async ({ page, context, baseURL }, testInfo) => {
@@ -80,6 +153,9 @@ for (const [name, route, editor] of PREVIEW_ROUTES) {
     await expect(page.locator('[data-tv-stage-canvas]')).toBeVisible({ timeout: 30_000 });
     await expect(page.locator('[data-cobalt-display-preview]')).toHaveCount(0);
     await expect(page.locator('[data-cobalt-workspace]')).toHaveCount(0);
+    if (name === 'Leaderboard Display') {
+      await expect(page.locator('.cmd-tv-split-row')).toHaveCSS('flex-direction', 'row');
+    }
     expect(errors).toEqual([]);
   });
 }
@@ -107,17 +183,25 @@ test('promotion and notification action decks still select their real workflows'
 test('embedded wall previews contain no staff display tools', async ({ page, context, baseURL }) => {
   await installTvRoom(context, baseURL);
   await page.goto('/commander/displays');
-  const url = screenUrl('/commander/displays/promotions?preview=1');
-  await page.evaluate((src) => {
-    const iframe = document.createElement('iframe');
-    iframe.id = 'cobalt-embedded-preview';
-    iframe.src = src;
-    document.body.appendChild(iframe);
-  }, url);
-  const frame = page.frameLocator('#cobalt-embedded-preview');
-  await expect(frame.locator('[data-tv-stage-canvas]')).toBeVisible({ timeout: 45_000 });
-  await expect(frame.locator('[data-cobalt-display-preview]')).toHaveCount(0);
-  await expect(frame.getByRole('button', { name: 'Back', exact: true })).toHaveCount(0);
+  for (const screen of ['promotions', 'leaderboard']) {
+    const url = screenUrl(`/commander/displays/${screen}?preview=1`);
+    await page.evaluate((src) => {
+      document.getElementById('cobalt-embedded-preview')?.remove();
+      const iframe = document.createElement('iframe');
+      iframe.id = 'cobalt-embedded-preview';
+      iframe.width = '390';
+      iframe.height = '1000';
+      iframe.src = src;
+      document.body.appendChild(iframe);
+    }, url);
+    const frame = page.frameLocator('#cobalt-embedded-preview');
+    await expect(frame.locator('[data-tv-stage-canvas]')).toBeVisible({ timeout: 45_000 });
+    await expect(frame.locator('[data-cobalt-display-preview]')).toHaveCount(0);
+    await expect(frame.getByRole('button', { name: 'Back', exact: true })).toHaveCount(0);
+    if (screen === 'leaderboard') {
+      await expect(frame.locator('.cmd-tv-split-row')).toHaveCSS('flex-direction', 'row');
+    }
+  }
 });
 
 test('an empty promotions venue keeps its summary and creation workflow available', async ({ page, context, baseURL }) => {

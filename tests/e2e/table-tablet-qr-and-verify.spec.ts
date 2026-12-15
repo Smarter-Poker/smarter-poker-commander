@@ -898,8 +898,14 @@ test('Each pending seat keeps its own avatar and Verify control on a short table
     id: 'pending-' + i, entry_id: 'pending-' + i,
   }));
   await page.setViewportSize({ width: 800, height: 480 });
-  for (const route of ['tablet/4', 'dealer/4']) {
+  const cases = [
+    { route: 'tablet/4', theme: 'cobalt-edge' },
+    ...['cobalt-edge', 'midnight-reserve', 'arena-command', 'emerald-club', 'arctic-steel'].map(theme => ({ route: 'dealer/4', theme })),
+  ];
+  for (const { route, theme } of cases) {
+    state.tabletOps = { table_theme: theme };
     await page.goto('/commander/' + route);
+    await expect(page.locator('.tt-premium[data-tablet-theme="' + theme + '"]').first()).toBeVisible();
     const seats = page.locator('.tt-landscape [data-seat],.tt-dealer-seat');
     await expect(seats).toHaveCount(9, { timeout: 15000 });
     await expect.poll(() => seats.evaluateAll(els => els.every(seat => {
@@ -911,7 +917,7 @@ test('Each pending seat keeps its own avatar and Verify control on a short table
         return document.elementFromPoint(x + width / 2, y + height / 2);
       };
       return seat.contains(center(avatar)) && verify.contains(center(verify));
-    })), route).toBe(true);
+    })), route + ' ' + theme).toBe(true);
     if (route === 'dealer/4') {
       const boxes = await seats.evaluateAll(els => els.map(seat => {
         const verify = seat.querySelector('button[aria-label^="Verify "]')!;
@@ -929,7 +935,7 @@ test('Each pending seat keeps its own avatar and Verify control on a short table
           if (box.seat === other.seat) continue;
           expect(Math.min(box.right, other.right) - Math.max(box.left, other.left) > 1 &&
             Math.min(box.bottom, other.bottom) - Math.max(box.top, other.top) > 1,
-            'Dealer seats overlap: ' + box.seat + ' and ' + other.seat).toBe(false);
+            'Dealer seats overlap (' + theme + '): ' + box.seat + ' and ' + other.seat).toBe(false);
         }
       }
     }
@@ -1054,7 +1060,7 @@ test('club tablet design defaults to Cobalt Edge and saves scoped theme and back
   await designs.getByRole('button', {name:'Arctic Steel', exact:true}).click();
   const saveTheme = page.getByRole('button', {name:'Save Theme', exact:true});
   await expect(saveTheme).toBeEnabled();
-  // The scanner status may overlap this button visually, but must not capture its click.
+  // Scanner feedback keeps its own row and must not capture this control's click.
   const scannerStatus = page.getByTestId('commander-scanner-armed-pill');
   await expect(scannerStatus).toContainText('S740 Ready');
   await expect(scannerStatus).toHaveCSS('pointer-events', 'none');

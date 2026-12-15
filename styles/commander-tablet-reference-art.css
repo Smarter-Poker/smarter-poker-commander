@@ -321,11 +321,12 @@
  .tt-premium .tt-tournament-tools {top:106px}
 }
 
-/* On short dealer displays the pending-arrival cards are taller than the
-   reference cards. Reserve their real vertical space inside the available
-   viewport, rather than letting the map's old margin push the bottom seats
-   below the screen. Higher-specificity nine-seat selectors deliberately
-   override the normal rail positions while verification is present. */
+/* A short dealer display needs a different arrangement only while arrival
+   verification is present: these cards contain additional interactive rows.
+   Allocate intrinsic grid tracks instead of positioning taller cards at
+   fixed rail percentages. Font, status text, and chip counts can grow
+   without covering the next seat's portrait or 44px Verify control.
+   Normal tournament/cash reference artwork and other seat counts stay put. */
 @media (min-width:720px) and (max-height:645px) {
  .tt-premium .tt-dealer-game .tt-dealer-map:has(.tt-dealer-verify) {
    padding-block:0;align-self:flex-start;
@@ -333,11 +334,48 @@
  .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify) {
    margin-block:0;aspect-ratio:1.65 / 1!important;
  }
- .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > :is([data-seat="3"],[data-seat="7"]) {top:29%!important}
- .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > :is([data-seat="2"],[data-seat="8"]) {top:71%!important}
- .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > :is([data-seat="4"],[data-seat="5"],[data-seat="6"]) {top:20%!important}
- .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > :is([data-seat="1"],[data-seat="9"]) {top:80%!important}
- .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > .tt-dealer-person {width:23%!important;top:80%!important}
+ .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) {
+   display:grid;grid-template-columns:repeat(5,minmax(0,1fr));
+   grid-template-areas:"s3 s4 s5 s6 s7" "identity identity identity identity identity" "s2 s1 dealer s9 s8";
+   grid-template-rows:auto minmax(44px,auto) auto;
+   gap:4px;padding:5px 6px;box-sizing:border-box;
+   height:auto!important;aspect-ratio:auto!important;align-items:stretch;
+ }
+ .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > :is([data-seat],.tt-dealer-person,.tt-dealer-center) {
+   position:relative!important;inset:auto!important;transform:none!important;
+   width:100%!important;min-width:0;min-height:0!important;
+   margin:0!important;z-index:1;box-sizing:border-box;
+ }
+ .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-seat] {
+   padding:3px 4px!important;gap:2px!important;justify-content:center;
+ }
+ .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-seat="1"] {grid-area:s1}
+ .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-seat="2"] {grid-area:s2}
+ .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-seat="3"] {grid-area:s3}
+ .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-seat="4"] {grid-area:s4}
+ .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-seat="5"] {grid-area:s5}
+ .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-seat="6"] {grid-area:s6}
+ .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-seat="7"] {grid-area:s7}
+ .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-seat="8"] {grid-area:s8}
+ .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-seat="9"] {grid-area:s9}
+ .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > .tt-dealer-person {
+   grid-area:dealer;align-self:center;
+ }
+ .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > .tt-dealer-center {
+   grid-area:identity;flex-direction:row;justify-content:center;flex-wrap:wrap;gap:4px;
+ }
+ .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > .tt-dealer-center > .tt-felt-identity {
+   flex:1 1 160px;min-width:0;gap:2px;
+ }
+ .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > .tt-dealer-center .tt-felt-wordmark {
+   width:min(var(--tt-brand-w),132px);height:min(var(--tt-brand-h),28px);
+ }
+ .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-seat] .tt-dealer-name {
+   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0!important;max-width:100%;
+ }
+ .tt-premium .tt-dealer-game .tt-dealer-board:has(.tt-dealer-verify):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-seat] > span.text-xs {
+   font-size:10px;line-height:1.1;white-space:nowrap;
+ }
 }
 
 /* One compact tools disclosure includes audio/haptics. Keep the full

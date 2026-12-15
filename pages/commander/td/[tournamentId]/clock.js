@@ -69,6 +69,11 @@ const Wave4TdOperationsPanels = dynamic(
   { ssr: false }
 );
 
+const TdWave2OperationsDrawer = dynamic(
+  () => import('../../../../src/components/commander/td/TdWave2OperationsDrawer'),
+  { ssr: false }
+);
+
 const SCHEDULE_PUSH_ACTIONS = [
   { type: 'late_reg_closing', label: 'Late Reg Closing' },
   { type: 'dinner_break', label: 'Dinner Break' },
@@ -432,6 +437,7 @@ export default function TDClock() {
   const [presetBusyId, setPresetBusyId] = useState(null);
   const [soundcheckBusy, setSoundcheckBusy] = useState(false);
   const [customClipBusyId, setCustomClipBusyId] = useState(null);
+  const [wave2OpsOpen, setWave2OpsOpen] = useState(false);
 
   const announcerVoiceChoices = useMemo(() => {
     const list = Array.isArray(ANNOUNCER_VOICES) ? [...ANNOUNCER_VOICES] : [];
@@ -587,6 +593,9 @@ export default function TDClock() {
           finalHands: cData.clock?.finalHands || null,
           customPaClips: asArray(cData.customPaClips),
           wave4_telemetry: cData.wave4_telemetry || null,
+          lastClockUndo: cData.lastClockUndo || cData.clock?.lastClockUndo || cData.last_clock_undo || null,
+          clockAuditLog: asArray(cData.clockAuditLog || cData.clock_audit_log),
+          colorUpDetails: cData.colorUpDetails || cData.color_up_details || cData.clock?.colorUpDetails || null,
         });
       }
 
@@ -896,11 +905,14 @@ export default function TDClock() {
         if (d.server_now_ms) {
           serverOffsetRef.current = d.server_now_ms - Date.now();
         }
-        if (d.next_color_up !== undefined || d.is_bba !== undefined) {
+        if (d.next_color_up !== undefined || d.is_bba !== undefined || d.lastClockUndo !== undefined || d.clockAuditLog !== undefined || d.colorUpDetails !== undefined) {
           setClockMeta(prev => ({
             ...(prev || {}),
             ...(d.is_bba !== undefined ? { is_bba: Boolean(d.is_bba) } : {}),
-            ...(d.next_color_up !== undefined ? { next_color_up: d.next_color_up } : {})
+            ...(d.next_color_up !== undefined ? { next_color_up: d.next_color_up } : {}),
+            ...(d.lastClockUndo !== undefined ? { lastClockUndo: d.lastClockUndo } : {}),
+            ...(d.clockAuditLog !== undefined ? { clockAuditLog: asArray(d.clockAuditLog) } : {}),
+            ...(d.colorUpDetails !== undefined ? { colorUpDetails: d.colorUpDetails } : {}),
           }));
         }
         // Auto-print break receipts if the level advance triggered an auto-break
@@ -2026,6 +2038,31 @@ export default function TDClock() {
                   {soundcheckBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Radio className="w-3.5 h-3.5" />}
                   Room PA Soundcheck
                 </SatinButton>
+                <SatinButton
+                  variant="secondary"
+                  type="button"
+                  data-testid="td-room-ops-btn"
+                  onClick={() => setWave2OpsOpen(true)}
+                  className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-bold text-[#F2F7FF] flex items-center gap-1"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Room Ops &amp; Readiness
+                </SatinButton>
+                {clockMeta?.lastClockUndo && (
+                  <SatinButton
+                    variant="danger"
+                    type="button"
+                    disabled={!!actionLoading}
+                    data-testid="td-undo-clock-btn"
+                    onClick={() => clockAction('undo_last')}
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold text-white flex items-center gap-1.5"
+                  >
+                    {actionLoading === 'undo_last'
+                      ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      : <RotateCcw className="w-3.5 h-3.5" />}
+                    Undo Last Action
+                  </SatinButton>
+                )}
                 {paEnabled && audioLockState === 'locked' && (
                   <SatinButton
                     variant="primary"
@@ -2044,6 +2081,19 @@ export default function TDClock() {
                   </SatinButton>
                 )}
               </div>
+              {clockMeta?.colorUpDetails?.label && (
+                <div
+                  data-testid="td-color-up-details-badge"
+                  className="w-full pt-2 mt-1 border-t border-[#1E3A5F] flex items-center gap-2 text-xs text-[#F2F7FF]"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="w-3 h-3 rounded-full shrink-0 border border-white/40"
+                    style={{ backgroundColor: clockMeta.colorUpDetails.hex || clockMeta.colorUpDetails.color || '#1054AE' }}
+                  />
+                  <span className="font-bold text-[#F2F7FF]">{clockMeta.colorUpDetails.label}</span>
+                </div>
+              )}
               {nextColorUp && (
                 <div className="w-full pt-2 mt-1 border-t border-[#1E3A5F] flex items-center gap-2 text-xs text-[#F2F7FF]">
                   <Layers className="w-3.5 h-3.5 text-[#F2F7FF] flex-shrink-0" />
@@ -3389,6 +3439,17 @@ export default function TDClock() {
             </div>
           </div>
         )}
+        {wave2OpsOpen && (
+          <TdWave2OperationsDrawer
+            open={wave2OpsOpen}
+            onClose={() => setWave2OpsOpen(false)}
+            tournamentId={tournamentId}
+            tournamentName={tournament.name || 'Tournament'}
+            clockAuditLog={clockMeta?.clockAuditLog || []}
+            onRefreshClock={fetchFloor}
+          />
+        )}
+
         {/* Message Modal */}
         {showMessage && (
           <SatinDialog

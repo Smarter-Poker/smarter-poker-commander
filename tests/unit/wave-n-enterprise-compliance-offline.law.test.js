@@ -769,13 +769,13 @@ describe('Wave N.3 — Offline IndexedDB Reconciliation, Player Mobile Companion
     expect(classifyNetworkLatency(50, false)).toBe('fail');
     expect(classifyNetworkLatency(Number.NaN, true)).toBe('fail');
 
-    // All 5 pass -> 100 / ready
+    // Explicit verified results can pass; browser capability alone cannot.
     const ready = evaluateHardwareCheckup({
       network_realtime: { ok: true, latencyMs: 85 },
       display_tv_sync: { totalDisplays: 4, onlineCount: 4, offlineCount: 0, realtimeStatus: 'healthy' },
-      thermal_printer: { webUsb: true, webSerial: false, browserPrint: true },
-      barcode_nfc_scanner: { webNfc: true, mediaDevices: true, hidReady: true },
-      offline_idb_storage: { idbAvailable: true, localStorageAvailable: true, pendingCount: 0 },
+      thermal_printer: { connected: true, webUsb: true, webSerial: false, browserPrint: true },
+      barcode_nfc_scanner: { status: 'pass', detail: 'Successful Scan Verified In Fixture' },
+      offline_idb_storage: { status: 'pass', detail: 'Persistent Write Verified In Fixture' },
     });
     expect(ready.readinessScore).toBe(100);
     expect(ready.status).toBe('ready');
@@ -791,8 +791,8 @@ describe('Wave N.3 — Offline IndexedDB Reconciliation, Player Mobile Companion
       network_realtime: { ok: true, latencyMs: 110 },
       display_tv_sync: { totalDisplays: 2, onlineCount: 2, offlineCount: 0, realtimeStatus: 'healthy' },
       thermal_printer: { webUsb: false, webSerial: false, browserPrint: true }, // warn (weight 20 -> 10)
-      barcode_nfc_scanner: { webNfc: false, mediaDevices: true, hidReady: true },
-      offline_idb_storage: { idbAvailable: true, localStorageAvailable: true, pendingCount: 1 },
+      barcode_nfc_scanner: { status: 'pass', detail: 'Successful Scan Verified In Fixture' },
+      offline_idb_storage: { status: 'pass', detail: 'Persistent Write Verified In Fixture' },
     });
     expect(degraded.readinessScore).toBe(90);
     expect(degraded.status).toBe('degraded');
@@ -812,7 +812,7 @@ describe('Wave N.3 — Offline IndexedDB Reconciliation, Player Mobile Companion
       barcode_nfc_scanner: { webNfc: true },
       offline_idb_storage: { idbAvailable: true },
     });
-    expect(failed.readinessScore).toBe(75);
+    expect(failed.readinessScore).toBe(48);
     expect(failed.status).toBe('action_required');
     expect(failed.failedCount).toBe(1);
     expect(failed.items.find((i) => i.id === 'network_realtime').remediation).toBeTruthy();
@@ -845,6 +845,7 @@ describe('Wave N.3 — Offline IndexedDB Reconciliation, Player Mobile Companion
     expect(sysDiagPanel).toContain('HARDWARE_CHECKUP_STEPS');
     expect(sysDiagPanel).toContain('evaluateHardwareCheckup');
     expect(sysDiagPanel).toContain('getOfflineQueueStats');
+    expect(sysDiagPanel).toContain('getOfflineQueueStats({ readOnly: true })');
     expect(sysDiagPanel).toContain('5-Minute Room Hardware Checkup');
     expect(sysDiagPanel).toContain('/api/commander/health');
     expect(sysDiagPanel).toContain('Readiness Score');

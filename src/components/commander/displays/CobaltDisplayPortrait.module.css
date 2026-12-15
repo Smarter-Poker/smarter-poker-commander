@@ -1,0 +1,254 @@
+/* A phone staff preview can scroll through the board. Actual room TVs and
+   embedded previews never render the staff controls that activate these rules. */
+@media screen and (max-width: 640px) and (orientation: portrait) {
+  .preview:has(:global([data-cobalt-display-preview])) {
+    --cobalt-preview-header-padding: 12px;
+    --cobalt-preview-brand-gap: 10px;
+    --cobalt-preview-brand-title: 22px;
+    --cobalt-preview-brand-subtitle: 14px;
+    --cobalt-preview-brand-tracking: 1px;
+    --cobalt-preview-time: 24px;
+    --cobalt-preview-date: 14px;
+    --cobalt-preview-label: 14px;
+    --cobalt-preview-main-padding: 16px 12px;
+    --cobalt-preview-card-padding: 24px 16px;
+    --cobalt-preview-slide-title: 30px;
+    --cobalt-preview-prize: 48px;
+    overflow: auto;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .header {
+    flex-wrap: wrap;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .identity {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .heading {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .heading > :global([data-cobalt-display-preview]) {
+    flex-basis: 100%;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .brandCopy {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .title {
+    flex: 1 1 160px;
+    min-width: 0;
+    font-size: 22px;
+    line-height: 1.25;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .subtitle {
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .promotionsMain {
+    flex: 0 0 auto;
+    min-height: 320px;
+    min-width: 0;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .promotionSlide {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .promotionBadge {
+    max-width: 100%;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .promotionBadge p {
+    font-size: 14px;
+    letter-spacing: 0.12em;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .heroDetails > span {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .slideControls {
+    flex-wrap: wrap;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .leaderboardHeader {
+    padding: 12px;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .actions {
+    width: 100%;
+    gap: 10px;
+    align-items: flex-start;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .selector {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .selector button {
+    font-size: 14px;
+    padding: 8px 10px;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .leaderboardTime {
+    width: 100%;
+    text-align: left;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .leaderboardTime p {
+    font-size: 18px;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .boardNavigation {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .body {
+    flex: 0 0 auto;
+    flex-direction: column;
+    overflow: visible;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .rankings {
+    flex: none;
+    min-width: 0;
+    padding: 12px;
+    overflow: visible;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .columns,
+  .preview:has(:global([data-cobalt-display-preview])) .row {
+    display: grid;
+    grid-template-columns: 42px minmax(0, 1fr) 76px;
+    gap: 6px;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .columns {
+    padding: 8px;
+    font-size: 12px;
+    letter-spacing: 0.04em;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .columns > span {
+    width: auto;
+    padding: 0;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .row {
+    padding: 12px 8px;
+    align-items: start;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .rank {
+    width: auto;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .rank > span {
+    font-size: 18px;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .rank svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .player {
+    gap: 8px;
+    padding-left: 0;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .avatar {
+    width: 28px;
+    height: 28px;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .playerName {
+    font-size: 18px;
+    line-height: 1.25;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .playerDetail {
+    font-size: 12px;
+    line-height: 1.4;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .score {
+    width: auto;
+    min-width: 0;
+    padding-left: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .score > div {
+    font-size: 18px;
+    line-height: 1.3;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .prizes {
+    width: auto;
+    flex: none;
+    min-width: 0;
+    max-width: calc(100% - 24px);
+    margin: 12px;
+    padding: 16px;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .prizeList {
+    flex: none;
+    overflow: visible;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .prize {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .prize span {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .footer {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .footer p {
+    font-size: 14px;
+  }
+
+  .preview:has(:global([data-cobalt-display-preview])) .footer a {
+    min-width: 0;
+    max-width: 100%;
+    gap: 10px;
+    font-size: 18px;
+  }
+}
