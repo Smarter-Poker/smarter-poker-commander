@@ -86,7 +86,7 @@ export default async function handler(req, res) {
               rawInput: qr_code,
           });
           if (!resolvedStaff.ok) {
-              if (resolvedStaff.status === 400 || resolvedStaff.status === 403 || resolvedStaff.status === 503 || (resolvedStaff.status === 409 && resolvedStaff.code === 'CARD_REPLACED')) {
+              if (resolvedStaff.status === 400 || resolvedStaff.status === 403 || resolvedStaff.status === 503 || (resolvedStaff.status === 409 && (resolvedStaff.code === 'CARD_REPLACED' || resolvedStaff.code === 'AMBIGUOUS_CARD'))) {
                   return res.status(resolvedStaff.status).json({
                       success: false,
                       ...(resolvedStaff.code ? { code: resolvedStaff.code } : {}),

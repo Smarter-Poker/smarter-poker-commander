@@ -936,6 +936,9 @@ export default function TDRegisterPlayer() {
                     ...(wave4Checkout?.voucherCode
                         ? { voucher_code: wave4Checkout.voucherCode }
                         : {}),
+                    ...(wave4Checkout?.crossVenueVoucher
+                        ? { cross_venue_voucher: wave4Checkout.crossVenueVoucher }
+                        : {}),
                 })
             });
             const json = await readJson(res);
@@ -1898,9 +1901,7 @@ export default function TDRegisterPlayer() {
                         tournament={tournament}
                         selectedPlayer={selectedPlayer}
                         venueId={venueId || tournament?.venue_id}
-                        qualificationEngine={evaluateFreerollQualification}
-                        splitEngine={reconcileSplitTenderSettlement}
-                        voucherVerifier={verifyCrossVenueSatelliteVoucher}
+                        dealerBonusCost={tournament?.settings?.dealer_bonus?.enabled && includeDealerBonus ? Number(tournament.settings.dealer_bonus.cost || 0) : 0}
                         onChangeWave4Checkout={setWave4Checkout}
                     />
                 </div>

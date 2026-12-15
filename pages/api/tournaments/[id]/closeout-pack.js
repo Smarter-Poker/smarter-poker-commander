@@ -491,9 +491,9 @@ export default async function handler(req, res) {
           player_name: nameOf(e),
           payout_amount: money(e.payout_amount),
         })),
-      featureMoments: Array.isArray(tournament.settings?.wave5_feature_moments)
-        ? tournament.settings.wave5_feature_moments
-        : [],
+      featureMoments: Array.isArray(tournament.settings?.feature_moments) && tournament.settings.feature_moments.length > 0
+        ? tournament.settings.feature_moments
+        : (Array.isArray(tournament.settings?.wave5_feature_moments) ? tournament.settings.wave5_feature_moments : []),
     });
 
     const pnlCfg = (tournament.settings?.wave5_owner_pnl && typeof tournament.settings.wave5_owner_pnl === 'object')

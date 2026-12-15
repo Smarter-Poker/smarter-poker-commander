@@ -1883,9 +1883,11 @@ export default function TDTablesMap() {
           {/* Wave 5: Multi-Room Zone Break Planner, Alternate Seat-Hold Queue, Conflict Guard & Find My Seat */}
           <Wave5TdOperationsPanels
             mode="tables"
+            tournamentId={tournamentId}
             tournament={floor?.tournament || {}}
             tables={tables}
             alternates={floor?.alternates || []}
+            wave5TablesData={floor}
             onToast={setToast}
           />
         </div>

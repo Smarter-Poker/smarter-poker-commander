@@ -1699,21 +1699,44 @@ export default function TournamentSettingsPage() {
                         jurisdictionOpen={jurisdictionOpen}
                         onCloseJurisdiction={() => setJurisdictionOpen(false)}
                         selectedPresetId={activeJurisdictionPreset || 'nevada_ngc'}
-                        onApplyJurisdictionPreset={(preset) => {
-                            setActiveJurisdictionPreset(preset.id);
-                            setJurisdictionOpen(false);
-                            setToast({
-                                type: 'success',
-                                text: `Applied ${preset.name} (${preset.jurisdiction}) Compliance Preset.`,
-                            });
+                        onApplyJurisdictionPreset={async (preset) => {
+                            try {
+                                const res = await commanderFetch('/api/commander/tournaments/templates', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({
+                                        action: 'apply_jurisdiction_preset',
+                                        preset_id: preset.id,
+                                        jurisdiction_id: preset.id,
+                                        ...(venue?.id ? { venue_id: venue.id } : {}),
+                                    }),
+                                });
+                                const json = await readJson(res);
+                                if (apiFailed(res, json)) {
+                                    setToast({
+                                        type: 'error',
+                                        text: json?.error?.message || json?.error || 'Could Not Apply Jurisdiction Compliance Preset.',
+                                    });
+                                    return;
+                                }
+                                setActiveJurisdictionPreset(preset.id);
+                                setJurisdictionOpen(false);
+                                setToast({
+                                    type: 'success',
+                                    text: `Applied ${preset.name} (${preset.jurisdiction}) Compliance Preset.`,
+                                });
+                            } catch {
+                                setToast({
+                                    type: 'error',
+                                    text: 'Could Not Apply Jurisdiction Compliance Preset.',
+                                });
+                            }
                         }}
                         voucherOpen={voucherOpen}
                         onCloseVoucher={() => setVoucherOpen(false)}
                         venueId={venue?.id}
                         venueName={venue?.name || 'Club Commander'}
                         parentEvents={parentEvents}
-                        voucherGenerator={generateCrossVenueSatelliteVoucher}
-                        voucherAction="issue_cross_venue_voucher"
                         onToast={setToast}
                     />
 
@@ -1723,6 +1746,7 @@ export default function TournamentSettingsPage() {
                         onCloseChipVault={() => setChipVaultOpen(false)}
                         masterTourOpen={masterTourOpen}
                         onCloseMasterTour={() => setMasterTourOpen(false)}
+                        venueId={venue?.id}
                         templates={venueTemplates}
                         onToast={setToast}
                     />

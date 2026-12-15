@@ -597,6 +597,7 @@ export default function TDClock() {
           finalHands: cData.clock?.finalHands || null,
           customPaClips: asArray(cData.customPaClips),
           wave4_telemetry: cData.wave4_telemetry || null,
+          wave5_telemetry: cData.wave5_telemetry || null,
           lastClockUndo: cData.lastClockUndo || cData.clock?.lastClockUndo || cData.last_clock_undo || null,
           clockAuditLog: asArray(cData.clockAuditLog || cData.clock_audit_log),
           colorUpDetails: cData.colorUpDetails || cData.color_up_details || cData.clock?.colorUpDetails || null,
@@ -2135,8 +2136,6 @@ export default function TDClock() {
               isOnline={isOnline}
               elapsedMinutes={elapsedMinutes}
               lateRegRemainingMinutes={lateRegRemainingMinutes}
-              paceForecaster={computeLivePaceDriftAndOverflow}
-              vipEvaluator={evaluateBubbleProtectionAndVipAlerts}
               onSendVipNudge={(nudges) => sendSchedulePush(
                 'late_reg_closing',
                 `VIP Late-Reg Alert: ${Array.isArray(nudges) ? nudges.length : 1} Seated Cash Regular(s) Invited Before Cutoff.`
@@ -2150,6 +2149,7 @@ export default function TDClock() {
               tournamentId={tournamentId}
               tournament={tournament}
               floor={floor}
+              wave5Telemetry={clockMeta?.wave5_telemetry || null}
               isOnline={isOnline}
               onToggleClock={() => clockAction(isRunning ? 'pause' : 'resume')}
               onOpenBust={() => router.push(`/commander/td/${tournamentId}/players`)}

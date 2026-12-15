@@ -701,15 +701,15 @@ td.num, th.num { text-align: right; }
                         mode="reports"
                         reportData={reportData}
                         radarEntries={radarEntries}
-                        escrowEngine={computeMultiDayEscrowLedger}
-                        bountyTokenEngine={reconcilePhysicalBountyTokens}
                     />
 
                     {/* Wave 5: Dual-Custody Cage Handoff, Owner Event Net P&L & Cash-Floor Surge Forecaster */}
                     <Wave5TdOperationsPanels
                         mode="reports"
+                        tournamentId={tournamentId}
                         reportData={reportData}
                         radarEntries={radarEntries}
+                        onToast={setToast}
                     />
 
                     {/* Tabs */}

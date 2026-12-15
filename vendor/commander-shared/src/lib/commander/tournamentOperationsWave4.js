@@ -22,6 +22,14 @@ function toNum(v, fallback = 0) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+function asObj(input) {
+  return input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+}
+
+function asObjArray(input) {
+  return Array.isArray(input) ? input.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+}
+
 function roundCents(v) {
   return Math.round((toNum(v, 0) + Number.EPSILON) * 100) / 100;
 }
@@ -40,15 +48,18 @@ function simpleHashHex(input) {
 // 1. 1-TAP BUSTED -> CASH GAME WAITLIST & EXPRESS RE-ENTRY LOOP
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function buildBustToCashConversionOffer({
-  tournament = {},
-  bustedEntry = {},
-  cashGames = [],
-  canReenter = false,
-  lateRegOpen = false,
-  payoutAmount = 0,
-  finishPosition = null,
-} = {}) {
+export function buildBustToCashConversionOffer(rawOpts) {
+  const {
+    tournament: rawTournament = {},
+    bustedEntry: rawBustedEntry = {},
+    cashGames = [],
+    canReenter = false,
+    lateRegOpen = false,
+    payoutAmount = 0,
+    finishPosition = null,
+  } = asObj(rawOpts);
+  const tournament = asObj(rawTournament);
+  const bustedEntry = asObj(rawBustedEntry);
   const entryId = String(bustedEntry?.id || bustedEntry?.entry_id || '').trim();
   const playerId = bustedEntry?.player_id || null;
   const playerName = String(bustedEntry?.player_name || 'Player').trim();
@@ -56,8 +67,8 @@ export function buildBustToCashConversionOffer({
   const fee = Math.max(0, roundCents(tournament?.buyin_fee));
   const reentryEligible = Boolean(canReenter && lateRegOpen);
 
-  const recommendedCashGames = (Array.isArray(cashGames) ? cashGames : [])
-    .filter((g) => g && g.status !== 'closed')
+  const recommendedCashGames = asObjArray(cashGames)
+    .filter((g) => g.status !== 'closed')
     .map((g) => {
       const waitCount = Math.max(0, Math.round(toNum(g.waitlist_count ?? g.waiting_count, 0)));
       const openSeats = Math.max(0, Math.round(toNum(g.open_seats, 0)));
@@ -109,8 +120,9 @@ export function buildBustToCashConversionOffer({
 // 2. FESTIVAL MASTER SUMMARY & PHYSICAL TABLE-CAPACITY CONFLICT DETECTOR
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function summarizeFestivalSeries(events = [], { festivalName = 'Championship Series' } = {}) {
-  const list = Array.isArray(events) ? events.filter(Boolean) : [];
+export function summarizeFestivalSeries(events = [], rawOpts) {
+  const { festivalName = 'Championship Series' } = asObj(rawOpts);
+  const list = asObjArray(events);
   let totalEntries = 0;
   let totalGuarantee = 0;
   let totalCollectedPool = 0;
@@ -152,15 +164,16 @@ export function summarizeFestivalSeries(events = [], { festivalName = 'Champions
   };
 }
 
-export function detectFestivalTableCapacityConflicts({
-  events = [],
-  totalRoomTables = 20,
-  reservedCashTables = 6,
-  defaultTableMax = 9,
-} = {}) {
+export function detectFestivalTableCapacityConflicts(rawOpts) {
+  const {
+    events = [],
+    totalRoomTables = 20,
+    reservedCashTables = 6,
+    defaultTableMax = 9,
+  } = asObj(rawOpts);
   const maxTournTables = Math.max(1, Math.round(toNum(totalRoomTables, 20) - Math.max(0, toNum(reservedCashTables, 0))));
-  const list = (Array.isArray(events) ? events : [])
-    .filter((e) => e && e.scheduled_start && String(e.status || '').toLowerCase() !== 'cancelled');
+  const list = asObjArray(events)
+    .filter((e) => e.scheduled_start && String(e.status || '').toLowerCase() !== 'cancelled');
 
   // Bucket hourly table demand across each event's active window
   const hourlyBuckets = new Map();
@@ -225,16 +238,17 @@ export function detectFestivalTableCapacityConflicts({
 // 3. CROSS-VENUE SATELLITE VOUCHERS & INTER-VENUE SETTLEMENT
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function generateCrossVenueSatelliteVoucher({
-  sourceVenueId,
-  targetVenueId,
-  sourceTournamentId,
-  targetEventName = 'Championship Main Event',
-  playerName = 'Player',
-  playerId = null,
-  seatValue = 1100,
-  issuedAt = new Date().toISOString(),
-} = {}) {
+export function generateCrossVenueSatelliteVoucher(rawOpts) {
+  const {
+    sourceVenueId,
+    targetVenueId,
+    sourceTournamentId,
+    targetEventName = 'Championship Main Event',
+    playerName = 'Player',
+    playerId = null,
+    seatValue = 1100,
+    issuedAt = new Date().toISOString(),
+  } = asObj(rawOpts);
   const srcV = String(sourceVenueId ?? '').trim();
   const tgtV = String(targetVenueId ?? srcV).trim();
   const val = Math.max(0, roundCents(seatValue));
@@ -257,7 +271,7 @@ export function generateCrossVenueSatelliteVoucher({
 }
 
 export function verifyCrossVenueSatelliteVoucher(voucher = {}, redeemingVenueId) {
-  if (!voucher || typeof voucher !== 'object' || !voucher.voucher_code) {
+  if (!voucher || typeof voucher !== 'object' || Array.isArray(voucher) || !voucher.voucher_code) {
     return { valid: false, reason: 'Missing voucher record.' };
   }
   if (voucher.redeemed_at) {
@@ -294,13 +308,14 @@ export function verifyCrossVenueSatelliteVoucher(voucher = {}, redeemingVenueId)
 // 4. AUTOMATED DEALER STRING ROTATION & DOWN-WEIGHTED TOKE SETTLEMENT
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function computeDealerStringRotationAndTokes({
-  dealers = [],
-  activeTables = [],
-  brokenTables = [],
-  tokePool = 0,
-  rotationMinutes = 30,
-} = {}) {
+export function computeDealerStringRotationAndTokes(rawOpts) {
+  const {
+    dealers = [],
+    activeTables = [],
+    brokenTables = [],
+    tokePool = 0,
+    rotationMinutes = 30,
+  } = asObj(rawOpts);
   const brokenSet = new Set((Array.isArray(brokenTables) ? brokenTables : []).map((n) => Number(n)));
   const liveTables = [...new Set(
     (Array.isArray(activeTables) ? activeTables : [])
@@ -308,11 +323,11 @@ export function computeDealerStringRotationAndTokes({
       .filter((n) => Number.isInteger(n) && n > 0 && !brokenSet.has(n))
   )].sort((a, b) => a - b);
 
-  const roster = (Array.isArray(dealers) ? dealers : []).filter(Boolean).map((d, idx) => ({
+  const roster = asObjArray(dealers).map((d, idx) => ({
     dealer_id: d.dealer_id || d.id || `dealer-${idx + 1}`,
     dealer_name: d.dealer_name || d.name || `Dealer ${idx + 1}`,
     downs_dealt: Math.max(0, toNum(d.downs_dealt ?? d.downs, 0)),
-    current_table: d.current_table != null ? Number(d.current_table) : null,
+    current_table: d.current_table != null && Number.isFinite(Number(d.current_table)) ? Number(d.current_table) : null,
   }));
 
   // Build ordered string assignments: liveTables mapped to first N dealers, remaining dealers on relief/break
@@ -334,12 +349,13 @@ export function computeDealerStringRotationAndTokes({
   const weightSum = totalDowns > 0 ? totalDowns : Math.max(1, roster.length);
 
   let allocatedCents = 0;
-  const rawShares = roster.map((d) => {
+  const rawShares = roster.map((d, rowIndex) => {
     const w = totalDowns > 0 ? d.downs_dealt : 1;
     const exactCents = (poolCents * w) / weightSum;
     const floorCents = Math.floor(exactCents);
     allocatedCents += floorCents;
     return {
+      rowIndex,
       dealer_id: d.dealer_id,
       dealer_name: d.dealer_name,
       downs_dealt: d.downs_dealt,
@@ -349,15 +365,21 @@ export function computeDealerStringRotationAndTokes({
   });
 
   let remCents = poolCents - allocatedCents;
-  const byRemainder = [...rawShares].sort((a, b) => b.frac - a.frac || b.downs_dealt - a.downs_dealt);
+  const byRemainder = [...rawShares].sort(
+    (a, b) => (b.frac - a.frac)
+      || (b.downs_dealt - a.downs_dealt)
+      || String(a.dealer_id).localeCompare(String(b.dealer_id))
+      || (a.rowIndex - b.rowIndex)
+  );
   const bonusMap = new Map();
   for (let i = 0; i < byRemainder.length && remCents > 0; i += 1) {
-    bonusMap.set(byRemainder[i].dealer_id, (bonusMap.get(byRemainder[i].dealer_id) || 0) + 1);
+    const key = byRemainder[i].rowIndex;
+    bonusMap.set(key, (bonusMap.get(key) || 0) + 1);
     remCents -= 1;
   }
 
   const tokeSettlement = rawShares.map((s) => {
-    const finalCents = s.floorCents + (bonusMap.get(s.dealer_id) || 0);
+    const finalCents = s.floorCents + (bonusMap.get(s.rowIndex) || 0);
     return {
       dealer_id: s.dealer_id,
       dealer_name: s.dealer_name,
@@ -386,10 +408,11 @@ export function computeDealerStringRotationAndTokes({
 
 const ALLOWED_TENDER_TYPES = new Set(['cash', 'chips', 'voucher', 'player_bank', 'check', 'wire', 'comp']);
 
-export function reconcileSplitTenderSettlement({ totalDue = 0, tenders = [] } = {}) {
+export function reconcileSplitTenderSettlement(rawOpts) {
+  const { totalDue = 0, tenders = [] } = asObj(rawOpts);
   const dueCents = Math.max(0, Math.round(roundCents(totalDue) * 100));
-  const normalized = (Array.isArray(tenders) ? tenders : [])
-    .filter((t) => t && toNum(t.amount, 0) > 0)
+  const normalized = asObjArray(tenders)
+    .filter((t) => toNum(t.amount, 0) > 0)
     .map((t) => {
       const rawType = String(t.type || 'cash').trim().toLowerCase();
       const type = ALLOWED_TENDER_TYPES.has(rawType) ? rawType : 'cash';
@@ -420,12 +443,13 @@ export function reconcileSplitTenderSettlement({ totalDue = 0, tenders = [] } = 
   };
 }
 
-export function computeMultiDayEscrowLedger({
-  flights = [],
-  day2PayoutsPaid = 0,
-  seriesGuarantee = 0,
-} = {}) {
-  const flightRows = (Array.isArray(flights) ? flights : []).filter(Boolean).map((f) => {
+export function computeMultiDayEscrowLedger(rawOpts) {
+  const {
+    flights = [],
+    day2PayoutsPaid = 0,
+    seriesGuarantee = 0,
+  } = asObj(rawOpts);
+  const flightRows = asObjArray(flights).map((f) => {
     const entries = Math.max(0, Math.round(toNum(f.entries ?? f.current_entries, 0)));
     const buyin = Math.max(0, roundCents(f.buyin_amount));
     const fee = Math.max(0, roundCents(f.buyin_fee));
@@ -468,21 +492,23 @@ export function computeMultiDayEscrowLedger({
 // 6. IRS FORM W-2G, FOREIGN 1042-S & FORM 5754 MULTI-RECIPIENT TAX SPLITS
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function buildTaxComplianceFormsSummary({
-  playerName = 'Winner',
-  tinProvided = true,
-  isForeignPlayer = false,
-  grossPayout = 0,
-  buyinCost = 0,
-  splitRecipients = [],
-  foreignTreatyExempt = false,
-} = {}) {
+export function buildTaxComplianceFormsSummary(rawOpts) {
+  const {
+    playerName = 'Winner',
+    tinProvided = true,
+    isForeignPlayer = false,
+    grossPayout = 0,
+    buyinCost = 0,
+    splitRecipients = [],
+    foreignTreatyExempt = false,
+  } = asObj(rawOpts);
   const gross = Math.max(0, roundCents(grossPayout));
   const buyin = Math.max(0, roundCents(buyinCost));
   const totalNet = Math.max(0, roundCents(gross - buyin));
 
-  const rawRecipients = Array.isArray(splitRecipients) && splitRecipients.length > 0
-    ? splitRecipients
+  const validSplits = asObjArray(splitRecipients);
+  const rawRecipients = validSplits.length > 0
+    ? validSplits
     : [{
         recipient_name: playerName,
         share_pct: 100,
@@ -491,7 +517,9 @@ export function buildTaxComplianceFormsSummary({
         treaty_exempt: foreignTreatyExempt,
       }];
 
-  const pctSum = rawRecipients.reduce((s, r) => s + Math.max(0, toNum(r.share_pct, 0)), 0) || 100;
+  const rawPctSum = rawRecipients.reduce((s, r) => s + Math.max(0, toNum(r.share_pct, 0)), 0);
+  const equalFallback = rawPctSum <= 0;
+  const pctSum = equalFallback ? rawRecipients.length : rawPctSum;
   const grossCents = Math.round(gross * 100);
   const buyinCents = Math.round(buyin * 100);
   let allocGross = 0;
@@ -499,9 +527,13 @@ export function buildTaxComplianceFormsSummary({
 
   const recipientForms = rawRecipients.map((r, idx) => {
     const isLast = idx === rawRecipients.length - 1;
-    const weight = Math.max(0, toNum(r.share_pct, 0)) / pctSum;
-    const shareGrossCents = isLast ? (grossCents - allocGross) : Math.round(grossCents * weight);
-    const shareBuyinCents = isLast ? (buyinCents - allocBuyin) : Math.round(buyinCents * weight);
+    const weight = equalFallback
+      ? (1 / pctSum)
+      : (Math.max(0, toNum(r.share_pct, 0)) / pctSum);
+    const remGross = Math.max(0, grossCents - allocGross);
+    const remBuyin = Math.max(0, buyinCents - allocBuyin);
+    const shareGrossCents = isLast ? remGross : Math.min(remGross, Math.round(grossCents * weight));
+    const shareBuyinCents = isLast ? remBuyin : Math.min(remBuyin, Math.round(buyinCents * weight));
     allocGross += shareGrossCents;
     allocBuyin += shareBuyinCents;
 
@@ -557,12 +589,14 @@ export function buildTaxComplianceFormsSummary({
 // 7. CASH-HOURS & LEAGUE-POINTS AUTO-QUALIFICATION GATE FOR FREEROLLS
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function evaluateFreerollQualification({
-  cashMinutesPlayed = 0,
-  leaguePoints = 0,
-  baseBuyin = 0,
-  rules = {},
-} = {}) {
+export function evaluateFreerollQualification(rawOpts) {
+  const {
+    cashMinutesPlayed = 0,
+    leaguePoints = 0,
+    baseBuyin = 0,
+    rules: rawRules = {},
+  } = asObj(rawOpts);
+  const rules = asObj(rawRules);
   const minHours = Math.max(0, toNum(rules?.min_cash_hours, 0));
   const discountTierHours = Math.max(0, toNum(rules?.discount_tier_hours, 0));
   const discountPct = Math.max(0, Math.min(100, toNum(rules?.discount_pct, 50)));
@@ -632,13 +666,14 @@ export function evaluateFreerollQualification({
 // 8. PHYSICAL BOUNTY TOKEN / LAMMER CUSTODY RECONCILIATION
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function reconcilePhysicalBountyTokens({
-  totalPaidBountyEntries = 0,
-  redeemedTokensAtCage = 0,
-  activeSurvivingPlayers = 0,
-  unredeemedPlayerHeldTokens = 0,
-  bountyPerToken = 0,
-} = {}) {
+export function reconcilePhysicalBountyTokens(rawOpts) {
+  const {
+    totalPaidBountyEntries = 0,
+    redeemedTokensAtCage = 0,
+    activeSurvivingPlayers = 0,
+    unredeemedPlayerHeldTokens = 0,
+    bountyPerToken = 0,
+  } = asObj(rawOpts);
   const issued = Math.max(0, Math.round(toNum(totalPaidBountyEntries, 0)));
   const redeemed = Math.max(0, Math.round(toNum(redeemedTokensAtCage, 0)));
   const surviving = Math.max(0, Math.round(toNum(activeSurvivingPlayers, 0)));
@@ -670,20 +705,21 @@ export function reconcilePhysicalBountyTokens({
 // 9. POST-EVENT STRUCTURE DEBRIEF & 1-CLICK AUTO-TUNER
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function computePostEventStructureAutoTune({
-  plannedMinutes = 360,
-  actualMinutes = 450,
-  finalTableAvgBb = 14,
-  targetFtAvgBb = 25,
-  blindStructure = [],
-} = {}) {
+export function computePostEventStructureAutoTune(rawOpts) {
+  const {
+    plannedMinutes = 360,
+    actualMinutes = 450,
+    finalTableAvgBb = 14,
+    targetFtAvgBb = 25,
+    blindStructure = [],
+  } = asObj(rawOpts);
   const planned = Math.max(60, toNum(plannedMinutes, 360));
   const actual = Math.max(30, toNum(actualMinutes, 360));
   const driftMinutes = Math.round(actual - planned);
   const driftRatio = planned / actual;
   const ftBb = Math.max(1, toNum(finalTableAvgBb, 25));
   const targetBb = Math.max(10, toNum(targetFtAvgBb, 25));
-  const levels = Array.isArray(blindStructure) ? blindStructure : [];
+  const levels = asObjArray(blindStructure);
 
   const recommendations = [];
   if (Math.abs(driftMinutes) >= 25) {
@@ -734,17 +770,18 @@ export function computePostEventStructureAutoTune({
 // 10. REAL-TIME PACE-DRIFT TELEMETRY & OVERFLOW TABLE FORECASTER
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function computeLivePaceDriftAndOverflow({
-  totalEntries = 0,
-  activePlayers = 0,
-  elapsedMinutes = 0,
-  plannedTotalMinutes = 360,
-  allocatedTables = 6,
-  tableMax = 9,
-  lateRegOpen = true,
-  entriesPer30Min = 0,
-  bustsPer30Min = 0,
-} = {}) {
+export function computeLivePaceDriftAndOverflow(rawOpts) {
+  const {
+    totalEntries = 0,
+    activePlayers = 0,
+    elapsedMinutes = 0,
+    plannedTotalMinutes = 360,
+    allocatedTables = 6,
+    tableMax = 9,
+    lateRegOpen = true,
+    entriesPer30Min = 0,
+    bustsPer30Min = 0,
+  } = asObj(rawOpts);
   const entries = Math.max(0, Math.round(toNum(totalEntries, 0)));
   const active = Math.max(0, Math.round(toNum(activePlayers, 0)));
   const elapsed = Math.max(0, toNum(elapsedMinutes, 0));
@@ -786,16 +823,18 @@ export function computeLivePaceDriftAndOverflow({
 // 11. BUBBLE PROTECTION EVALUATOR & VIP REGULAR LATE-REG NUDGE
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function evaluateBubbleProtectionAndVipAlerts({
-  bustedPosition = null,
-  payingPlaces = 0,
-  entryMeta = {},
-  bubbleProtectionEnabled = false,
-  buyinAmount = 0,
-  regularPlayersInCashGames = [],
-  registeredPlayerIds = [],
-  minutesToLateRegClose = 60,
-} = {}) {
+export function evaluateBubbleProtectionAndVipAlerts(rawOpts) {
+  const {
+    bustedPosition = null,
+    payingPlaces = 0,
+    entryMeta: rawEntryMeta = {},
+    bubbleProtectionEnabled = false,
+    buyinAmount = 0,
+    regularPlayersInCashGames = [],
+    registeredPlayerIds = [],
+    minutesToLateRegClose = 60,
+  } = asObj(rawOpts);
+  const entryMeta = asObj(rawEntryMeta);
   const pos = bustedPosition != null ? Math.round(toNum(bustedPosition, 0)) : null;
   const paid = Math.max(0, Math.round(toNum(payingPlaces, 0)));
   const isStoneBubble = Boolean(pos && paid > 0 && pos === paid + 1);
@@ -805,11 +844,11 @@ export function evaluateBubbleProtectionAndVipAlerts({
     && (entryMeta?.early_bird_applied || entryMeta?.online_prereg || entryMeta?.bubble_protection_enrolled)
   );
 
-  const regSet = new Set((Array.isArray(registeredPlayerIds) ? registeredPlayerIds : []).map((x) => String(x)));
+  const regSet = new Set((Array.isArray(registeredPlayerIds) ? registeredPlayerIds : []).filter((x) => x != null).map((x) => String(x)));
   const minsLeft = toNum(minutesToLateRegClose, 999);
-  const vipNudges = (minsLeft > 0 && minsLeft <= 45 && Array.isArray(regularPlayersInCashGames))
-    ? regularPlayersInCashGames
-        .filter((p) => p && p.player_id && !regSet.has(String(p.player_id)))
+  const vipNudges = (minsLeft > 0 && minsLeft <= 45)
+    ? asObjArray(regularPlayersInCashGames)
+        .filter((p) => p.player_id && !regSet.has(String(p.player_id)))
         .map((p) => ({
           player_id: p.player_id,
           player_name: p.player_name || 'VIP Regular',
@@ -878,7 +917,8 @@ export const JURISDICTION_COMPLIANCE_PRESETS = [
   },
 ];
 
-export function applyJurisdictionCompliancePreset(presetId, currentSettings = {}) {
+export function applyJurisdictionCompliancePreset(presetId, rawSettings) {
+  const currentSettings = asObj(rawSettings);
   const preset = JURISDICTION_COMPLIANCE_PRESETS.find((p) => p.id === presetId) || null;
   if (!preset) return { ...currentSettings };
   return {
@@ -895,12 +935,13 @@ export function applyJurisdictionCompliancePreset(presetId, currentSettings = {}
 // 13. SANDBOXED (is_test_data) STAFF TRAINING DRILL FIXTURE GENERATOR
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function generateSandboxTrainingDrillFixture({
-  venueId,
-  playerCount = 27,
-  tableMax = 9,
-  nowIso = new Date().toISOString(),
-} = {}) {
+export function generateSandboxTrainingDrillFixture(rawOpts) {
+  const {
+    venueId,
+    playerCount = 27,
+    tableMax = 9,
+    nowIso = new Date().toISOString(),
+  } = asObj(rawOpts);
   const count = Math.max(9, Math.min(180, Math.round(toNum(playerCount, 27))));
   const tMax = Math.max(6, Math.min(10, Math.round(toNum(tableMax, 9))));
   const tablesNeeded = Math.ceil(count / tMax);
