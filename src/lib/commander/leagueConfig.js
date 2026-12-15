@@ -583,6 +583,11 @@ export const GUEST_RULES = Object.freeze([
   { value: 'hold_slot', label: 'Hold Slot (Members Keep Their Finish)' },
   { value: 'compress_up', label: 'Compress Up (Members Move Up Past Guests)' },
 ]);
+export const GUEST_POLICIES = Object.freeze([
+  { value: 'allow_all', label: 'All Entrants Earn Points' },
+  { value: 'count_field_skip_points', label: 'Guests Count For Field Size, Skip Points' },
+  { value: 'members_only', label: 'Enrolled League Members Only' },
+]);
 export const EVENT_MULTIPLIERS = Object.freeze([1, 1.5, 2, 3]);
 
 const PLAYER_KEY_RE = /^[pmn]:.{1,200}$/;
@@ -665,6 +670,27 @@ function readSeasonExtensions(obj) {
       ? o.parent_league_id.trim()
       : null,
     public_standings: o.public_standings === undefined ? true : Boolean(o.public_standings),
+    divisions_enabled: Boolean(o.divisions_enabled),
+    silver_qualify_count: clampNum(o.silver_qualify_count, 20, 0, 500),
+    wildcard_seats: clampNum(o.wildcard_seats, 0, 0, 50),
+    guest_policy: pick(GUEST_POLICIES, o.guest_policy, 'allow_all'),
+    automation: {
+      auto_reminders_hours: clampNum(o.automation?.auto_reminders_hours, 0, 0, 72),
+      auto_social_recap: Boolean(o.automation?.auto_social_recap),
+      auto_cutline_alerts: Boolean(o.automation?.auto_cutline_alerts),
+    },
+    defending_champion_key: typeof o.defending_champion_key === 'string' && PLAYER_KEY_RE.test(o.defending_champion_key.trim())
+      ? o.defending_champion_key.trim()
+      : null,
+    ...(o.sponsor_metrics && typeof o.sponsor_metrics === 'object' && !Array.isArray(o.sponsor_metrics)
+      ? { sponsor_metrics: o.sponsor_metrics }
+      : {}),
+    ...(Array.isArray(o.roster_requests)
+      ? { roster_requests: o.roster_requests.slice(0, 100) }
+      : {}),
+    ...(o.notification_prefs && typeof o.notification_prefs === 'object' && !Array.isArray(o.notification_prefs)
+      ? { notification_prefs: o.notification_prefs }
+      : {}),
   };
 }
 
@@ -958,7 +984,15 @@ export function buildLeagueRulesSummaryEs(league) {
  * moved player back or un-cancel a week, and a copy of a league (duplicate,
  * template, next season) never inherits them.
  */
-export const SEASON_STATE_KEYS = Object.freeze(['player_aliases', 'moved_out', 'cancelled_weeks', 'rules_locked']);
+export const SEASON_STATE_KEYS = Object.freeze([
+  'player_aliases',
+  'moved_out',
+  'cancelled_weeks',
+  'rules_locked',
+  'sponsor_metrics',
+  'roster_requests',
+  'notification_prefs',
+]);
 
 /** The rules alone, with every season-state key removed. */
 export function rulesOnly(scoring) {
@@ -1033,5 +1067,62 @@ export function matchesEventFilter(cfg, tournament, fieldSize, leagueId = null) 
     }
   }
   return true;
+}
+
+/**
+ * Pure Scoring "What-If" Simulator for League Builders: compares 3 canonical
+ * 12-week player archetypes under the current scoring rules so owners can verify
+ * whether winning beats pure attendance before locking a rulebook.
+ */
+export function simulateWhatIfSeason(cfgInput, { fieldSize = 40, buyin = 100 } = {}) {
+  const cfg = parseLeagueConfig(cfgInput);
+  const field = Math.max(6, Number(fieldSize) || 40);
+  const bi = Math.max(0, Number(buyin) || 0);
+  const scoreRun = (events) => {
+    const raw = events.map((ev) => calculateEventPoints(ev, cfg, { fieldSize: field, buyin: bi, multiplier: 1 }));
+    let counted = [...raw].sort((a, b) => b - a);
+    if (cfg.best_n_events > 0) counted = counted.slice(0, cfg.best_n_events);
+    else if (cfg.drop_lowest_n > 0 && counted.length > cfg.drop_lowest_n) counted = counted.slice(0, counted.length - cfg.drop_lowest_n);
+    return counted.reduce((sum, p) => sum + p, 0);
+  };
+
+  const archetypes = [
+    {
+      id: 'winner_spike',
+      label: '1 Win + 2 Cashes (3 Events)',
+      points: scoreRun([
+        { finish_position: 1, knockouts: 4, cashed: true, early_bird: true },
+        { finish_position: 5, knockouts: 1, cashed: true, early_bird: true },
+        { finish_position: 8, knockouts: 0, cashed: true, early_bird: false },
+      ]),
+    },
+    {
+      id: 'consistent_grinder',
+      label: '8 Attendances, 0 Wins (Min-Cash Twice)',
+      points: scoreRun([
+        { finish_position: 9, knockouts: 0, cashed: true, early_bird: true },
+        { finish_position: 10, knockouts: 1, cashed: true, early_bird: true },
+        ...Array.from({ length: 6 }, () => ({ finish_position: Math.min(field, 22), knockouts: 0, cashed: false, early_bird: true })),
+      ]),
+    },
+    {
+      id: 'final_table_bounty',
+      label: '3 Final Tables + 6 Knockouts (5 Events)',
+      points: scoreRun([
+        { finish_position: 2, knockouts: 3, cashed: true, early_bird: true },
+        { finish_position: 4, knockouts: 2, cashed: true, early_bird: true },
+        { finish_position: 6, knockouts: 1, cashed: true, early_bird: false },
+        { finish_position: 16, knockouts: 0, cashed: false, early_bird: true },
+        { finish_position: 20, knockouts: 0, cashed: false, early_bird: true },
+      ]),
+    },
+  ].sort((a, b) => b.points - a.points);
+
+  return {
+    field_size: field,
+    buyin: bi,
+    archetypes,
+    leader_id: archetypes[0]?.id || null,
+  };
 }
 

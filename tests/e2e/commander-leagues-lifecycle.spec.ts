@@ -233,6 +233,9 @@ async function setupLeagueRoom(context: BrowserContext, baseURL: string | undefi
         },
       });
     }
+    if (path === '/public/league-sponsor-track') {
+      return route.fulfill({ headers, json: { success: true, data: { tracked: true } } });
+    }
     if (path === `/leagues/${LEAGUE_ID}/season`) {
       if (req.method() === 'GET') {
         const view = url.searchParams.get('view');
@@ -242,6 +245,69 @@ async function setupLeagueRoom(context: BrowserContext, baseURL: string | undefi
         if (view === 'regional') return route.fulfill({ headers, json: { success: true, data: { parent_league: { id: LEAGUE_ID, name: leagues[0].name }, feeder_leagues: [{ id: 'f1', name: 'Dallas Feeder' }], standings: [{ rank: 1, player_key: 'p:u1', player_name: 'Elena Vance', points: 610, events_played: 6, feeder_count: 2 }] } } });
         if (view === 'insights') return route.fulfill({ headers, json: { success: true, data: { events: [], average_field: 28, unique_players: 42, returning_rate: 76, at_risk_regulars: [] } } });
         if (view === 'payouts') return route.fulfill({ headers, json: { success: true, data: { pool: 3200, accrued: 3200, ladder: standingsBoard.payout_ladder, finalized: false, season_completed: false } } });
+        if (view === 'integrity') {
+          const merged = actionsCalled.some(a => a.action === 'merge_duplicate_alias');
+          return route.fulfill({
+            headers,
+            json: {
+              success: true,
+              data: {
+                issues: merged
+                  ? []
+                  : [
+                      {
+                        id: 'iss-dup-1',
+                        type: 'duplicate_player',
+                        severity: 'high',
+                        summary: 'Possible duplicate alias: Elena V. -> Elena Vance',
+                        source_key: 'm:dup-elena',
+                        target_key: 'p:u1',
+                      },
+                    ],
+                checked_at: '2026-12-15T06:00:00.000Z',
+              },
+            },
+          });
+        }
+        if (view === 'sponsor_roi') {
+          return route.fulfill({
+            headers,
+            json: {
+              success: true,
+              data: {
+                sponsor_name: 'Lone Star Brewing',
+                totals: { impressions: 1420, clicks: 89, ctr_pct: 6.27 },
+                surfaces: [
+                  { surface: 'embed', impressions: 820, clicks: 64, ctr_pct: 7.8 },
+                  { surface: 'tv', impressions: 600, clicks: 25, ctr_pct: 4.17 },
+                ],
+              },
+            },
+          });
+        }
+        if (view === 'roster_requests') {
+          return route.fulfill({
+            headers,
+            json: {
+              success: true,
+              data: {
+                requests: [
+                  {
+                    id: 'req-1',
+                    team_name: 'Aces High',
+                    captain_name: 'Elena Vance',
+                    request_type: 'sub_request',
+                    target_player_name: 'Jordan Patel',
+                    replacing_player_name: 'Devon Brooks',
+                    notes: 'Travel week sub',
+                    status: 'pending',
+                    created_at: '2026-12-14T20:00:00.000Z',
+                  },
+                ],
+              },
+            },
+          });
+        }
         return route.fulfill({ headers, json: { success: true, data: {} } });
       }
       const body = req.postDataJSON();
@@ -254,6 +320,44 @@ async function setupLeagueRoom(context: BrowserContext, baseURL: string | undefi
       }
       if (body.action === 'publish_social_recap') {
         return route.fulfill({ headers, json: { success: true, data: { published: true, deduplicated: false, post_id: 'sp-1', page_slug: 'austin-card-house' } } });
+      }
+      if (body.action === 'launch_toc_finale') {
+        return route.fulfill({ headers, json: { success: true, data: { tournament_id: 'toc-1', registered_count: 18, print_jobs_queued: 18 } } });
+      }
+      if (body.action === 'rollover_season') {
+        return route.fulfill({
+          headers,
+          json: {
+            success: true,
+            data: {
+              new_league_id: 'c0000000-0000-4000-8000-000000000909',
+              name: body.name || 'Austin Championship League',
+              season: body.season || 'Q1 2027',
+              carried_members: 42,
+              defending_champion: 'Elena Vance',
+            },
+          },
+        });
+      }
+      if (body.action === 'import_csv') {
+        return route.fulfill({
+          headers,
+          json: {
+            success: true,
+            data: {
+              preview_rows: [{ player_name: 'Elena Vance', points: 420, events_played: 4, wins: 2, cashes: 3 }],
+              matched_count: 1,
+              new_count: 0,
+              imported_count: body.dry_run ? 0 : 1,
+            },
+          },
+        });
+      }
+      if (body.action === 'merge_duplicate_alias') {
+        return route.fulfill({ headers, json: { success: true, data: { merged: true } } });
+      }
+      if (body.action === 'review_roster_request') {
+        return route.fulfill({ headers, json: { success: true, data: { request_id: body.request_id, status: body.decision } } });
       }
       return route.fulfill({ headers, json: { success: true, data: { ok: true } } });
     }
@@ -282,8 +386,14 @@ test('staff Season Console operates Standings, Direct Schedule, Offline Finish S
   const dialog = page.getByRole('dialog', { name: /Austin Championship League Season Console/i });
   await expect(dialog).toBeVisible();
 
-  // Standings tab shows Cut Line, Clinched, Qualified, and Semi-Final badges
-  await expect(dialog.getByText('Elena Vance')).toBeVisible();
+  // Standings tab shows Integrity Check banner, Cut Line, Clinched, Qualified, and Semi-Final badges
+  const integrityBanner = dialog.getByTestId('league-integrity-banner');
+  await expect(integrityBanner).toBeVisible();
+  await expect(integrityBanner.getByText(/Possible duplicate alias/)).toBeVisible();
+  await integrityBanner.getByRole('button', { name: 'Merge Alias' }).click();
+  await expect.poll(() => actionsCalled.some(a => a.action === 'merge_duplicate_alias' && a.source_key === 'm:dup-elena')).toBe(true);
+
+  await expect(dialog.getByText('Elena Vance', { exact: true })).toBeVisible();
   await expect(dialog.getByText('Clinched', { exact: true })).toBeVisible();
   await expect(dialog.getByText('Semi-Final', { exact: true })).toBeVisible();
 
@@ -299,8 +409,20 @@ test('staff Season Console operates Standings, Direct Schedule, Offline Finish S
   await dialog.getByRole('button', { name: 'Score Offline Event' }).click();
   await expect.poll(() => actionsCalled.some(a => a.action === 'log_offline_event' && a.finishes?.length === 2)).toBe(true);
 
-  // Season tab: Locked Rulebook Verification Digest, Regional Circuit Rollup, and Social Auto-Post
+  // Season tab: Phase 6 TOC Finale, Roll Over Season, Sponsor ROI, Locked Rulebook Digest, Regional Circuit Rollup, and Social Auto-Post
   await dialog.getByRole('tab', { name: 'Season' }).click();
+  await expect(dialog.getByTestId('sponsor-roi-card')).toBeVisible();
+  await expect(dialog.getByText(/1,420 Impressions/)).toBeVisible();
+  await expect(dialog.getByText(/6\.27% CTR/)).toBeVisible();
+
+  await dialog.getByRole('button', { name: 'Launch TOC Finale' }).click();
+  await expect.poll(() => actionsCalled.some(a => a.action === 'launch_toc_finale')).toBe(true);
+  await expect(dialog.getByText(/18 Registered · 18 Print Jobs Queued/)).toBeVisible();
+
+  await dialog.getByRole('button', { name: 'Roll Over To Next Season' }).click();
+  await expect.poll(() => actionsCalled.some(a => a.action === 'rollover_season' && a.carry_roster === true && a.tag_defending_champion === true)).toBe(true);
+  await expect(dialog.getByText(/42 Carried/)).toBeVisible();
+
   await expect(dialog.getByText(/Verification Digest: LG-/)).toBeVisible();
   await expect(dialog.getByText(/Regional Circuit Rollup/)).toBeVisible();
 
