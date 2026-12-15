@@ -15,7 +15,6 @@ import {
   getDeviceCredential,
   clearDeviceCredential,
 } from './deviceCredentialClient';
-import { probeCameraPermissionState } from './cameraErrors';
 
 export const PING_FRESH_WINDOW_MS = 90 * 1000;
 export const PING_AUTO_CLEAR_MS = 20 * 1000;
@@ -89,9 +88,12 @@ export function useTabletCameraPermission() {
   const [cameraPermission, setCameraPermission] = useState('unknown');
   useEffect(() => {
     let active = true;
-    probeCameraPermissionState().then((state) => {
-      if (active) setCameraPermission(state);
-    }).catch(() => {});
+    import('./cameraErrors')
+      .then((m) => m.probeCameraPermissionState())
+      .then((state) => {
+        if (active) setCameraPermission(state);
+      })
+      .catch(() => {});
     return () => { active = false; };
   }, []);
   return cameraPermission;
@@ -212,11 +214,14 @@ export function useTabletBatteryTelemetry() {
 
   useEffect(() => {
     let active = true;
-    probeCameraPermissionState().then((perm) => {
-      if (active) {
-        setTelemetry((prev) => (prev.cameraPermission === perm ? prev : { ...prev, cameraPermission: perm }));
-      }
-    }).catch(() => {});
+    import('./cameraErrors')
+      .then((m) => m.probeCameraPermissionState())
+      .then((perm) => {
+        if (active) {
+          setTelemetry((prev) => (prev.cameraPermission === perm ? prev : { ...prev, cameraPermission: perm }));
+        }
+      })
+      .catch(() => {});
     return () => { active = false; };
   }, []);
 
