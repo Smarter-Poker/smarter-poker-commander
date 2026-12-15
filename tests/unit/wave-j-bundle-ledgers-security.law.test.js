@@ -490,6 +490,7 @@ describe('Wave J.4 — Repo-Wide API Security, Rate-Limit, Cache-Control & Dead-
     'pages/api/promotions/active.js',
     'pages/api/public/embed-feed.js',
     'pages/api/public/league-calendar.js',
+    'pages/api/public/league-career.js',
     'pages/api/public/league-rankings.js',
     'pages/api/public/league-sponsor-track.js',
     'pages/api/public/league-standings.js',

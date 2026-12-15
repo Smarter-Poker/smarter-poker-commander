@@ -10,7 +10,7 @@ import { guardUser } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { parseLeagueConfig, sanitizeScoringSystemInput } from '../../../src/lib/commander/leagueConfig';
+import { parseLeagueConfig } from '../../../src/lib/commander/leagueConfig';
 
 let _supabase = null;
 function getSupabase() {
@@ -55,7 +55,7 @@ export default async function handler(req, res) {
     const sb = getSupabase();
     const { data: league, error: lErr } = await sb
       .from('commander_leagues')
-      .select('id, venue_id, scoring_system')
+      .select('id, venue_id, venues, scoring_system')
       .eq('id', leagueId)
       .maybeSingle();
     if (lErr) throw lErr;
@@ -69,6 +69,8 @@ export default async function handler(req, res) {
     const captainName = user.user_metadata?.display_name || user.user_metadata?.username || user.email?.split('@')[0] || 'Captain';
     const newReq = {
       id: crypto.randomUUID(),
+      league_id: league.id,
+      venue_id: league.venue_id ?? (Array.isArray(league.venues) && league.venues.length ? Number(league.venues[0]) : null),
       team_name: teamName,
       captain_user_id: user.id,
       captain_name: String(captainName).slice(0, 80),
@@ -80,17 +82,10 @@ export default async function handler(req, res) {
       created_at: new Date().toISOString(),
     };
 
-    const rawSystem = typeof league.scoring_system === 'object' && league.scoring_system
-      ? league.scoring_system
-      : sanitizeScoringSystemInput(league.scoring_system);
-    const existing = Array.isArray(rawSystem.roster_requests) ? rawSystem.roster_requests : [];
-    const nextList = [newReq, ...existing].slice(0, 100);
-
-    const { error: uErr } = await sb
-      .from('commander_leagues')
-      .update({ scoring_system: sanitizeScoringSystemInput({ ...rawSystem, roster_requests: nextList }) })
-      .eq('id', league.id);
-    if (uErr) throw uErr;
+    const { error: insErr } = await sb
+      .from('commander_league_roster_requests')
+      .insert(newReq);
+    if (insErr) throw insErr;
 
     return res.status(201).json({ success: true, data: newReq });
   } catch (err) {

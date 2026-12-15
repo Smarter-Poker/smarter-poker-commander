@@ -25,6 +25,10 @@ import {
   getCachedLeagueBoard,
   setCachedLeagueBoard,
 } from './leaguePhase6';
+import {
+  readDbBoardSnapshot,
+  writeDbBoardSnapshot,
+} from './leaguePhase7';
 
 export const LEAGUE_BOARD_SELECT = 'id, name, description, season, status, venue_id, venues, prize_pool, scoring_system, season_start, season_end, start_date, end_date, created_at';
 
@@ -317,6 +321,14 @@ export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, force
         standings: (cached.standings || []).slice(0, Math.max(1, Math.min(Number(limit) || 500, 5000))),
       };
     }
+    const dbSnap = await readDbBoardSnapshot(supabase, cacheKey);
+    if (dbSnap?.board) {
+      setCachedLeagueBoard(cacheKey, dbSnap.board);
+      return {
+        ...dbSnap.board,
+        standings: (dbSnap.board.standings || []).slice(0, Math.max(1, Math.min(Number(limit) || 500, 5000))),
+      };
+    }
   }
   let league = leagueOrId;
   if (!league || typeof league !== 'object') {
@@ -535,7 +547,9 @@ export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, force
     disputes,
   };
   if (useCache && !includeIntegrity && league?.id) {
-    setCachedLeagueBoard(league.id, { ...boardResult, standings: allRanked });
+    const fullSnap = { ...boardResult, standings: allRanked };
+    setCachedLeagueBoard(league.id, fullSnap);
+    writeDbBoardSnapshot(supabase, league.id, league.venue_id ?? null, fullSnap).catch(() => {});
   }
   return boardResult;
 }
