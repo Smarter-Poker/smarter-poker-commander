@@ -1169,17 +1169,51 @@ export default function DealersPage() {
               Scan Or Paste A Printed STAFF- Dealer QR Code To Verify Active Roster Matching Before Going To The Floor.
             </p>
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                const norm = String(testScanCode || '').trim().toUpperCase();
+                const norm = String(testScanCode || '').trim();
                 if (!norm) return;
-                const suffix = norm.startsWith('STAFF-') ? norm.split('-').slice(2).join('-') : norm;
+                try {
+                  const res = await commanderFetch('/api/commander/dealer/scan-in', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ qr_code: norm, dry_run: true }),
+                  });
+                  const json = await res.json().catch(() => ({}));
+                  if (res.ok && json?.success && json?.data?.verified) {
+                    const d = json.data.dealer || {};
+                    const games = Array.isArray(d.certified_games) && d.certified_games.length > 0
+                      ? d.certified_games.join(', ').toUpperCase()
+                      : 'All Games';
+                    setTestScanResult({
+                      ok: true,
+                      name: d.name || norm,
+                      status: 'Ready For Table Tablets',
+                      games,
+                    });
+                    return;
+                  }
+                  if (res.status === 403 || res.status === 404 || res.status === 422 || res.status === 400) {
+                    setTestScanResult({
+                      ok: false,
+                      name: norm.toUpperCase(),
+                      status: apiError(json, 'Not Matched In Active Dealer Roster - Run Sync Staff Roster First'),
+                      games: null,
+                    });
+                    return;
+                  }
+                } catch {
+                  // Fall back to local roster check only if network/API is unreachable
+                }
+                const upper = norm.toUpperCase();
+                const parts = upper.startsWith('STAFF-') ? upper.split('-').filter(Boolean) : [];
+                const idToken = parts.length >= 3 ? parts[2] : upper;
                 const match = dealers.find((d) => {
                   if (!d) return false;
                   const emp = String(d.employee_id || '').toUpperCase();
-                  const idPrefix = String(d.id || '').slice(0, 8).toUpperCase();
-                  return (emp && (emp === norm || emp === suffix || norm.includes(emp)))
-                    || (idPrefix && (norm.endsWith(idPrefix) || suffix === idPrefix));
+                  const idPrefix = String(d.id || '').replace(/-/g, '').slice(0, 8).toUpperCase();
+                  return (emp && (emp === upper || emp === idToken))
+                    || (idPrefix && (idToken === idPrefix || upper.endsWith(idPrefix)));
                 });
                 if (match) {
                   setTestScanResult({
@@ -1191,7 +1225,7 @@ export default function DealersPage() {
                 } else {
                   setTestScanResult({
                     ok: false,
-                    name: norm,
+                    name: upper,
                     status: 'Not Matched In Active Dealer Roster - Run Sync Staff Roster First',
                     games: null,
                   });

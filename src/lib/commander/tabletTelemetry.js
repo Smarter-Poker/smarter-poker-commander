@@ -135,6 +135,17 @@ export function appendTelemetryQueryParams(url, telemetry = null) {
   if (telemetry.app_version) {
     params.push(`app_version=${encodeURIComponent(String(telemetry.app_version))}`);
   }
+  const cm = telemetry.camera_metrics;
+  if (cm && typeof cm === 'object') {
+    const nd = Math.max(0, Math.min(100000, Math.round(Number(cm.native_decodes) || 0)));
+    const wd = Math.max(0, Math.min(100000, Math.round(Number(cm.wasm_decodes) || 0)));
+    const avg = Math.max(0, Math.min(60000, Math.round(Number(cm.avg_decode_ms) || 0)));
+    const last = Math.max(0, Math.min(60000, Math.round(Number(cm.last_decode_ms) || 0)));
+    const err = Math.max(0, Math.min(10000, Math.round(Number(cm.error_count) || 0)));
+    if (nd > 0 || wd > 0 || err > 0) {
+      params.push(`camera_metrics=${nd},${wd},${avg},${last},${err}`);
+    }
+  }
   if (params.length === 0) return url;
   const sep = url.includes('?') ? '&' : '?';
   return `${url}${sep}${params.join('&')}`;
@@ -163,6 +174,17 @@ export function buildTelemetryHeaders(telemetry = null) {
   }
   if (telemetry.app_version) {
     headers['x-tablet-app-version'] = String(telemetry.app_version);
+  }
+  const cm = telemetry.camera_metrics;
+  if (cm && typeof cm === 'object') {
+    const nd = Math.max(0, Math.min(100000, Math.round(Number(cm.native_decodes) || 0)));
+    const wd = Math.max(0, Math.min(100000, Math.round(Number(cm.wasm_decodes) || 0)));
+    const avg = Math.max(0, Math.min(60000, Math.round(Number(cm.avg_decode_ms) || 0)));
+    const last = Math.max(0, Math.min(60000, Math.round(Number(cm.last_decode_ms) || 0)));
+    const err = Math.max(0, Math.min(10000, Math.round(Number(cm.error_count) || 0)));
+    if (nd > 0 || wd > 0 || err > 0) {
+      headers['x-tablet-camera-metrics'] = `${nd},${wd},${avg},${last},${err}`;
+    }
   }
   return headers;
 }

@@ -291,7 +291,7 @@ function isSeatPendingVerification(player) {
 }
 
 function isDealerBadgeCode(code) {
-    return /^(?:STAFF|DLR|EMP)-/i.test(String(code || '').trim());
+    return /^(?:STAFF-|DLR-|EMP-|GUEST-DEALER\.)/i.test(String(code || '').trim());
 }
 
 function extractErr(json, fallback) {
@@ -511,7 +511,12 @@ export default function TabletDisplay() {
         try {
             const raw = window.localStorage.getItem(`commander_pending_actions_v1:${vId}`);
             const list = raw ? JSON.parse(raw) : [];
-            return Array.isArray(list) ? list.filter((i) => String(i?.url || i?.endpoint || '').includes('/player-scan-in')).length : 0;
+            return Array.isArray(list)
+                ? list.filter((i) => {
+                    const ep = String(i?.url || i?.endpoint || '');
+                    return ep.includes('/player-scan-in') || ep.includes('/tables/dealer-scan') || ep.includes('/dealer/scan-in');
+                }).length
+                : 0;
         } catch { return 0; }
     }, []);
 
@@ -521,9 +526,11 @@ export default function TabletDisplay() {
         syncQueued();
         window.addEventListener('storage', syncQueued);
         window.addEventListener('online', syncQueued);
+        window.addEventListener('commander-pending-actions-change', syncQueued);
         return () => {
             window.removeEventListener('storage', syncQueued);
             window.removeEventListener('online', syncQueued);
+            window.removeEventListener('commander-pending-actions-change', syncQueued);
         };
     }, [venueId, readPendingOfflineScanCount]);
     useEffect(() => { venueIdRef.current = venueId; }, [venueId]);

@@ -239,6 +239,7 @@ export function computeOverallStatus({ dbLatencyMs, webpushConfigured, staffHasP
     || tablets.offline > 0
     || tablets.low_battery > 0
     || tablets.camera_denied > 0
+    || tablets.slow_camera > 0
   ) {
     return 'warn';
   }

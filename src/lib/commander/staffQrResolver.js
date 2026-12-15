@@ -18,10 +18,12 @@
  *        f. Unique normalized phone match (10+ digits) among active venue staff
  *   4. Fail-closed deactivated-staff guard: even when `allowLegacyEmployeeMember`
  *      is enabled, if an INACTIVE `commander_staff` row exists at `venueId` for
- *      that QR, member_id, user_id, linked_user_id, or email, refuse with 403
- *      `STAFF_INACTIVE` so fired/deactivated employees can never scan in via a
- *      stale `member_type = 'employee'` row.
- *   5. Never matches staff by display name alone for authorization.
+ *      that QR, member_id, user_id, linked_user_id, sibling member, email,
+ *      phone, or normalized full name, refuse with 403 `STAFF_INACTIVE` so
+ *      fired/deactivated employees can never scan in via a stale member row.
+ *   5. Revoked/reissued `STAFF-` badge guard: if a scanned `STAFF-<venue>-<token>`
+ *      badge fails exact `qr_code` lookup but matches an active staff row whose
+ *      current `qr_code` was reissued (e.g. `-V2`), refuse with 403 `BADGE_REVOKED`.
  */
 import {
   parseScanPayload,
@@ -236,6 +238,26 @@ async function hasInactiveStaffRecord(supabase, { venueId, lookupCode, member })
       .limit(1);
     if (byLinkedErr) throw byLinkedErr;
     if (byLinked?.[0]) return true;
+
+    const { data: siblingMembers, error: sibErr } = await supabase
+      .from('commander_members')
+      .select('id')
+      .eq('venue_id', venueId)
+      .eq('user_id', member.user_id)
+      .limit(10);
+    if (sibErr) throw sibErr;
+    const siblingIds = (siblingMembers || []).map((r) => r.id).filter(Boolean);
+    if (siblingIds.length > 0) {
+      const { data: bySibling, error: bySibErr } = await supabase
+        .from('commander_staff')
+        .select('id, is_active')
+        .in('member_id', siblingIds)
+        .eq('venue_id', venueId)
+        .eq('is_active', false)
+        .limit(1);
+      if (bySibErr) throw bySibErr;
+      if (bySibling?.[0]) return true;
+    }
   }
 
   const cleanEmail = typeof member?.email === 'string' ? member.email.trim() : '';
@@ -251,6 +273,64 @@ async function hasInactiveStaffRecord(supabase, { venueId, lookupCode, member })
     if (data?.[0]) return true;
   }
 
+  // Phone & normalized full-name checks matching resolveActiveStaffForMember Steps E & F
+  const memberDigits = normalizePhoneDigits(member?.phone);
+  const fullName = `${member?.first_name || ''} ${member?.last_name || ''}`.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (memberDigits.length >= 10 || (fullName && fullName.includes(' ') && fullName.length >= 4)) {
+    const { data: inactiveRows, error: inactiveErr } = await supabase
+      .from('commander_staff')
+      .select('id, phone, display_name, is_active')
+      .eq('venue_id', venueId)
+      .eq('is_active', false)
+      .limit(200);
+    if (inactiveErr) throw inactiveErr;
+    for (const row of inactiveRows || []) {
+      if (memberDigits.length >= 10 && normalizePhoneDigits(row.phone) === memberDigits) {
+        return true;
+      }
+      if (fullName && fullName.includes(' ') && fullName.length >= 4) {
+        const staffName = String(row.display_name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+        if (staffName && staffName === fullName) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Detect a revoked/reissued `STAFF-<venue>-<token>` badge:
+ * When an exact `commander_staff.qr_code` lookup fails for a `STAFF-` code,
+ * check if the 3rd segment (staff UUID prefix or shared badge stem) belongs
+ * to an active venue staff member whose current `qr_code` is different.
+ */
+async function hasReissuedStaffBadge(supabase, { venueId, lookupCode }) {
+  const norm = String(lookupCode || '').trim().toUpperCase();
+  if (!norm.startsWith('STAFF-') || norm.includes('*')) return false;
+  const parts = norm.split('-').filter(Boolean);
+  if (parts.length < 3) return false;
+  const idToken = parts[2];
+  if (!idToken || idToken.length < 6) return false;
+  const stemPrefix = `${parts[0]}-${parts[1]}-${parts[2]}`;
+
+  const { data: activeStaff, error } = await supabase
+    .from('commander_staff')
+    .select('id, qr_code, is_active')
+    .eq('venue_id', venueId)
+    .eq('is_active', true)
+    .limit(250);
+  if (error) throw error;
+
+  for (const row of activeStaff || []) {
+    const currentQr = String(row.qr_code || '').trim().toUpperCase();
+    if (!currentQr || currentQr === norm) continue;
+    const rowIdUpper = String(row.id || '').replace(/-/g, '').toUpperCase();
+    if (rowIdUpper.startsWith(idToken) || currentQr.startsWith(stemPrefix)) {
+      return true;
+    }
+  }
   return false;
 }
 
@@ -354,6 +434,16 @@ export async function resolveStaffByQrScan(
         status: 403,
         code: 'STAFF_INACTIVE',
         error: 'This Employee Account Has Been Deactivated.',
+        lookupCode,
+      };
+    }
+    // If a revoked/reissued STAFF- badge was scanned (current qr_code changed), surface 403 BADGE_REVOKED
+    if (memberLookup.status === 404 && (await hasReissuedStaffBadge(supabase, { venueId, lookupCode }))) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'BADGE_REVOKED',
+        error: 'This Dealer Badge Was Revoked Or Reissued. Use The Current Printed Badge.',
         lookupCode,
       };
     }

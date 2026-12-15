@@ -1722,7 +1722,7 @@ export default function DealerTablet() {
     if (!normalized) return;
     setManualCode(normalized);
     const cur = scannerModeRef.current;
-    if (cur.dealerScanMode) {
+    if (cur.dealerScanMode || isStaffBadgeScan(classifyHardwareScan(normalized))) {
       dealerScanIn(normalized);
     } else if (cur.tournamentPlayerScanMode || cur.tournamentMode) {
       tournamentPlayerScanIn(normalized, cur.targetSeat);
@@ -2102,7 +2102,7 @@ export default function DealerTablet() {
   }, [isPreview, router.isReady, tableNumber, scannerOpen, handleBackgroundDealerBadge]);
 
   // Dealer scan-in handler
-  const dealerScanIn = async (qrCode) => {
+  const dealerScanIn = async (qrCode, { confirmReplace = false } = {}) => {
     if (isPreview) return;
     setScanLoading(true); setScanError('');
     try {
@@ -2110,9 +2110,32 @@ export default function DealerTablet() {
       const res = await createDealerFetch(vid)('/api/commander/dealer/scan-in', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qr_code: qrCode, table_number: parseInt(tableNumber, 10), venue_id: vid || undefined })
+        body: JSON.stringify({
+          qr_code: qrCode,
+          table_number: parseInt(tableNumber, 10),
+          venue_id: vid || undefined,
+          guard_recent_swap: true,
+          ...(confirmReplace ? { confirm_replace: true } : {}),
+        })
       });
       const json = await readJson(res);
+      if (res.status === 409 && json?.code === 'RECENT_DEALER_SWAP') {
+        const curName = json?.current_dealer_name || 'Current Dealer';
+        const secs = json?.seconds_ago || 1;
+        setScannerOpen(false);
+        setDealerScanMode(false);
+        setTdNotice({
+          title: `Replace ${curName}?`,
+          lines: [json?.error || `${curName} Just Scanned In ${secs}s Ago. Tap Replace To Confirm.`],
+          confirmReplaceQr: qrCode,
+          confirmReplaceName: curName,
+        });
+        return;
+      }
+      if (res.status === 403 && json?.code === 'BADGE_REVOKED') {
+        setScanError('This Dealer Badge Was Revoked Or Reissued. Use The Current Printed Badge.');
+        return;
+      }
       if (!res.ok || !json?.success) {
         setScanError(apiError(json, 'Dealer Scan Failed'));
         return;
@@ -2130,6 +2153,8 @@ export default function DealerTablet() {
         setToast({ type: 'success', text: d.message || `${d.dealer?.name || 'Dealer'} Is Already Dealing At Table ${tableNumber}` });
       } else if (d.previous_dealer_ended) {
         setTdNotice({ title: 'Dealer Push-In', lines: [d.message || `${d.dealer?.name || 'Dealer'} Replaced ${d.previous_dealer_ended}`], canUndoDealerPush: true });
+      } else {
+        setTdNotice({ title: 'Dealer Push-In', lines: [d.message || `${d.dealer?.name || 'Dealer'} Scanned In At Table ${tableNumber}`], canUndoDealerPush: true });
       }
       broadcastChange('dealers');
     } catch { setScanError('Network Error, Try Again'); }
@@ -6844,6 +6869,20 @@ export default function DealerTablet() {
                 ))}
               </div>
               <div className="flex gap-3">
+                {tdNotice.confirmReplaceQr && (
+                  <SatinButton
+                    variant="primary"
+                    disabled={tdBusy !== ''}
+                    onClick={async () => {
+                      const qr = tdNotice.confirmReplaceQr;
+                      setTdNotice(null);
+                      await dealerScanIn(qr, { confirmReplace: true });
+                    }}
+                    className="flex-1 py-3 rounded-xl text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    Replace {tdNotice.confirmReplaceName || 'Current Dealer'}
+                  </SatinButton>
+                )}
                 {tdNotice.canUndoDealerPush && (
                   <SatinButton
                     variant="secondary"
@@ -6861,7 +6900,10 @@ export default function DealerTablet() {
                         const json = await readJson(res);
                         if (res.ok && json?.success) {
                           setTdNotice(null);
+                          setCurrentDealer(null);
                           setToast({ type: 'success', text: 'Dealer Push Undone' });
+                          fetchTableRef.current?.();
+                          fetchTabletSyncRef.current?.();
                           broadcastChange('dealers');
                           broadcastChange('tables');
                         } else {

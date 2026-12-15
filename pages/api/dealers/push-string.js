@@ -279,6 +279,9 @@ export async function advanceDealerString(req, res, venueId, staff) {
   if (!validOptionalUuid(incoming_dealer_id)) {
     return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid Incoming Dealer ID' } });
   }
+  if (table_ids !== undefined && table_ids !== null && !Array.isArray(table_ids)) {
+    return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'table_ids Must Be An Array' } });
+  }
   let plan;
   if (Array.isArray(slots)) {
     const badSlot = slots.some((s) => !s || typeof s !== 'object'
