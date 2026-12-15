@@ -1180,8 +1180,9 @@ export default function DealersPage() {
                     body: JSON.stringify({ qr_code: norm, dry_run: true }),
                   });
                   const json = await res.json().catch(() => ({}));
-                  if (res.ok && json?.success && json?.data?.verified) {
-                    const d = json.data.dealer || {};
+                  const dryPayload = apiData(json);
+                  if (res.ok && json?.success && dryPayload?.verified) {
+                    const d = dryPayload.dealer || {};
                     const games = Array.isArray(d.certified_games) && d.certified_games.length > 0
                       ? d.certified_games.join(', ').toUpperCase()
                       : 'All Games';

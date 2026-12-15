@@ -527,11 +527,14 @@ export default async function handler(req, res) {
           if (rotationError) {
               if (closedRotationIds.length > 0) {
                   try {
-                      await getSupabase()
+                      const { error: compUpdateErr } = await getSupabase()
                           .from('commander_dealer_rotations')
                           .update({ ended_at: null, duration_minutes: null })
                           .in('id', closedRotationIds)
                           .eq('venue_id', venueId);
+                      if (compUpdateErr) {
+                          console.error('[dealer/scan-in] rotation compensation error:', compUpdateErr.message || compUpdateErr);
+                      }
                   } catch (compErr) {
                       console.error('[dealer/scan-in] rotation compensation failed:', compErr?.message || compErr);
                   }
