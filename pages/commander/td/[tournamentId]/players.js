@@ -42,6 +42,13 @@ import { SatinPanel, SatinButton, SatinChip } from '../../../../src/components/c
 import { detectMilestoneQualifiers } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import { buildBustToCashConversionOffer } from '../../../../src/lib/commander/tournamentAnalytics';
 import { openPrintReport } from '../../../../src/lib/commander/reportExport';
+import { getVenueId } from '../../../../src/lib/commander/clientAuth';
+import {
+  HARDWARE_SCAN_EVENT,
+  isBountyEnvelopeScan,
+  isMemberCardScan,
+} from '../../../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
 const TdLeagueContextStrip = dynamic(
   () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
@@ -150,6 +157,10 @@ export default function TDPlayers() {
   const [chipModal, setChipModal] = useState(null);
   const [chipValue, setChipValue] = useState('');
   const [ticketName, setTicketName] = useState(null);
+  const [rapidKoMode, setRapidKoMode] = useState(false);
+  const [koEliminatedEntry, setKoEliminatedEntry] = useState(null);
+  const [koLastWinnerEntry, setKoLastWinnerEntry] = useState(null);
+  const [qrBanner, setQrBanner] = useState(null);
   const [moveModal, setMoveModal] = useState(null);
   const [moveTable, setMoveTable] = useState('');
   const [moveSeat, setMoveSeat] = useState('');
@@ -302,6 +313,168 @@ export default function TDPlayers() {
   const alternateCount = allPlayers.filter(p => p.status === 'alternate' || p.status === 'waitlist').length;
   const baggedCount = allPlayers.filter(p => p.status === 'bagged').length;
   const nextAlternate = pickNextAlternateToSeat(allPlayers);
+  const allPlayersRef = useRef(allPlayers);
+  allPlayersRef.current = allPlayers;
+
+  // In-Place QR Roster Jump + 2-Scan Rapid PKO Knockout + BOUNTY- Mystery Envelope Reveal
+  useEffect(() => {
+    if (!tournamentId) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!parsed) return;
+      const vid = floor?.tournament?.venue_id || getVenueId();
+
+      if (isBountyEnvelopeScan(parsed)) {
+        const bountyTok = parsed.token || parsed.code || parsed.raw;
+        if (!bountyTok) return;
+        event.preventDefault();
+        const winnerEntry = selectedPlayer || koLastWinnerEntry;
+        const winnerName = winnerEntry?.player_name || 'Bounty Winner';
+        try {
+          const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournamentId)}/mystery-bounty`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'draw',
+              envelope_token: bountyTok,
+              winner_name: winnerName,
+              winner_entry_id: winnerEntry?.entry_id || null,
+              table_number: winnerEntry?.table_number ?? null,
+              override_activation: true,
+            }),
+          });
+          const json = await readJson(res);
+          if (!res.ok || !json?.success) {
+            playScanTone('error');
+            setQrBanner({ tone: 'error', text: apiError(json, 'Could Not Reveal Mystery Bounty Envelope') });
+            return;
+          }
+          const d = apiData(json);
+          const draw = d.draw || json.draw || {};
+          const amt = Number(draw.amount_usd ?? d.latest_reveal?.amount ?? 0);
+          const msg = `Mystery Bounty Revealed: $${amt.toLocaleString()} Credited To ${winnerName}`;
+          playScanTone('vip');
+          setQrBanner({ tone: 'success', text: msg });
+          recordScanTelemetry({
+            venueId: vid,
+            eventType: 'bounty_envelope_qr_reveal',
+            message: msg,
+            metadata: { tournament_id: tournamentId, amount_usd: amt },
+          });
+          broadcastChange('tournaments');
+          fetchFloor();
+        } catch {
+          playScanTone('error');
+          setQrBanner({ tone: 'error', text: 'Network Error Revealing Mystery Bounty Envelope' });
+        }
+        return;
+      }
+
+      if (!isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code || !vid) return;
+      event.preventDefault();
+      try {
+        const scanRes = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false }),
+        });
+        const scanJson = await readJson(scanRes);
+        const member = apiData(scanJson).member;
+        if (!scanRes.ok || !scanJson?.success || !member?.id) {
+          playScanTone('error');
+          setQrBanner({ tone: 'error', text: apiError(scanJson, 'Member Card Not Found') });
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
+        const normName = fullName.toLowerCase();
+        const targetIds = new Set([member.id, member.user_id].filter(Boolean).map(String));
+        const roster = allPlayersRef.current || [];
+        const matches = roster.filter((p) => {
+          const pUid = p.user_id || p.player_id;
+          if (pUid && targetIds.has(String(pUid))) return true;
+          if (p.member_id && targetIds.has(String(p.member_id))) return true;
+          return normName && String(p.player_name || '').trim().toLowerCase() === normName;
+        });
+        const liveMatch = matches.find((p) => !['eliminated', 'cancelled', 'voided'].includes(String(p.status || '').toLowerCase()));
+        const matchedEntry = liveMatch || matches[0] || null;
+        if (!matchedEntry) {
+          playScanTone('alert');
+          setQrBanner({ tone: 'error', text: `${fullName} Is Not Entered In This Tournament` });
+          return;
+        }
+
+        if (rapidKoMode) {
+          if (!koEliminatedEntry) {
+            if (String(matchedEntry.status || '').toLowerCase() === 'eliminated') {
+              playScanTone('error');
+              setQrBanner({ tone: 'error', text: `${matchedEntry.player_name} Is Already Eliminated` });
+              return;
+            }
+            playScanTone('alert');
+            setKoEliminatedEntry(matchedEntry);
+            setQrBanner({
+              tone: 'info',
+              text: `Step 1/2 Locked Bust: ${matchedEntry.player_name} - Now Scan Killer's Card To Credit Bounty`,
+            });
+            return;
+          }
+          if (String(koEliminatedEntry.entry_id) === String(matchedEntry.entry_id)) {
+            playScanTone('error');
+            setQrBanner({ tone: 'error', text: 'Scan A Different Active Player As The Knockout Winner' });
+            return;
+          }
+          const koRes = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournamentId)}/eliminate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              entry_id: koEliminatedEntry.entry_id,
+              eliminated_by_entry_id: matchedEntry.entry_id,
+              eliminated_by_id: matchedEntry.user_id || matchedEntry.player_id || null,
+            }),
+          });
+          const koJson = await readJson(koRes);
+          if (!koRes.ok || !koJson?.success) {
+            playScanTone('error');
+            setQrBanner({ tone: 'error', text: apiError(koJson, 'Could Not Record PKO Knockout') });
+            return;
+          }
+          const msg = `Knockout Recorded: ${matchedEntry.player_name} Eliminated ${koEliminatedEntry.player_name}`;
+          playScanTone('success');
+          setKoLastWinnerEntry(matchedEntry);
+          setKoEliminatedEntry(null);
+          setQrBanner({ tone: 'success', text: msg });
+          recordScanTelemetry({
+            venueId: vid,
+            eventType: 'td_pko_qr_knockout',
+            message: msg,
+            memberId: member.id,
+            metadata: { tournament_id: tournamentId },
+          });
+          broadcastChange('tournaments');
+          broadcastChange('tables');
+          fetchFloor();
+          return;
+        }
+
+        playScanTone('success');
+        setFilter('all');
+        setSearch(matchedEntry.player_name || '');
+        setSelectedPlayer(matchedEntry);
+        setQrBanner({
+          tone: 'success',
+          text: `Focused ${matchedEntry.player_name}${matchedEntry.table_number ? ` (Table ${matchedEntry.table_number} Seat ${matchedEntry.seat_number || '-'})` : ''}`,
+        });
+      } catch {
+        playScanTone('error');
+        setQrBanner({ tone: 'error', text: 'Could Not Resolve Scanned Tournament Card' });
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [tournamentId, floor?.tournament?.venue_id, rapidKoMode, koEliminatedEntry, koLastWinnerEntry, selectedPlayer]);
 
   const filtered = allPlayers.filter(p => {
     if (filter === 'active') {
@@ -1292,6 +1465,53 @@ export default function TDPlayers() {
           <PhotoKey art="commander-chip-counts" title="Add Player" detail="Entry & Re-Entry" onClick={() => navigateTo('/register')} />
           <PhotoKey art="cashier" title="Print Receipt" detail="Find A Ticket" onClick={() => setTask({mode:'print'})} />
         </div>
+        {/* Rapid 2-Scan PKO Knockout & Mystery Bounty QR Strip */}
+        <div
+          data-testid="td-players-qr-ko-strip"
+          className="rounded-xl border border-[#2A4560] bg-[#0A1829] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <SatinChip
+              selected={rapidKoMode}
+              onClick={() => {
+                setRapidKoMode((prev) => !prev);
+                setKoEliminatedEntry(null);
+              }}
+              data-testid="td-players-rapid-ko-toggle"
+            >
+              {rapidKoMode ? '2-Scan PKO Mode: Active' : '2-Scan PKO Mode'}
+            </SatinChip>
+            <span className="text-[#BDD0E2]">
+              {rapidKoMode
+                ? (koEliminatedEntry
+                    ? `1/2 Bust Locked: ${koEliminatedEntry.player_name} -> Scan Killer Card`
+                    : 'Scan Busted Player Card First, Then Killer Card (Or Scan BOUNTY- Envelope)')
+                : 'Scan Any Player QR To Open Action Sheet Or Scan BOUNTY- Envelope To Reveal'}
+            </span>
+          </div>
+          {(koEliminatedEntry || qrBanner) && (
+            <button
+              type="button"
+              onClick={() => { setKoEliminatedEntry(null); setQrBanner(null); }}
+              className="text-[#BDD0E2] hover:text-white underline"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+        {qrBanner && (
+          <div
+            role={qrBanner.tone === 'error' ? 'alert' : 'status'}
+            data-testid="td-players-qr-banner"
+            className={`rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+              qrBanner.tone === 'error'
+                ? 'bg-[#EF4444]/15 border-[#EF4444]/50 text-[#EF4444]'
+                : 'bg-[#1054AE]/20 border-[#1054AE] text-[#F2F7FF]'
+            }`}
+          >
+            {qrBanner.text}
+          </div>
+        )}
         {/* Search */}
         <div className="min-w-0">
           <div className="relative">
