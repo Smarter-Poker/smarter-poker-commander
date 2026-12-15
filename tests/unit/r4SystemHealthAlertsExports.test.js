@@ -36,6 +36,7 @@ const {
   summarizeAccountingHealth,
   evaluateSystemHealthOps,
   PURGE_EXPORTS_JOB_NAME,
+  STORAGE_PURGE_JOB_NAME,
 } = await import('../../src/lib/commander/systemHealthOps.js');
 
 const {
@@ -183,6 +184,73 @@ describe('Item #12 — systemHealthOps pure evaluators', () => {
     const empty = evaluateCronHeartbeats([], NOW, { anchors: [] });
     expect(empty.status).toBe('critical');
     expect(empty.missed_heartbeats.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it.each([11, 24, 25, 26])('keeps a successful daily storage purge healthy at %i hours, including the autumn clock change', (hours) => {
+    const health = evaluateCronHeartbeats([
+      { job_name: PURGE_EXPORTS_JOB_NAME, status: 'success', completed_at: ago(30 * MIN) },
+      { job_name: STORAGE_PURGE_JOB_NAME, status: 'success', completed_at: ago(hours * HOUR) },
+    ], NOW);
+
+    expect(health.status).toBe('healthy');
+    expect(health.alerts).toEqual([]);
+    expect(health.jobs.find((job) => job.job_name === STORAGE_PURGE_JOB_NAME)).toMatchObject({
+      expected_interval_minutes: 1440,
+      status: 'healthy',
+      missed_heartbeat: false,
+    });
+    expect(health.jobs.find((job) => job.job_name === PURGE_EXPORTS_JOB_NAME).expected_interval_minutes).toBe(60);
+  });
+
+  it.each([
+    [26 * 60 + 1, 'warning', 'degraded'],
+    [50 * 60, 'warning', 'degraded'],
+    [50 * 60 + 1, 'critical', 'critical'],
+  ])('alerts for a genuinely overdue daily storage purge at %i minutes', (minutes, severity, status) => {
+    const health = evaluateCronHeartbeats([
+      { job_name: PURGE_EXPORTS_JOB_NAME, status: 'success', completed_at: ago(30 * MIN) },
+      { job_name: STORAGE_PURGE_JOB_NAME, status: 'success', completed_at: ago(minutes * MIN) },
+    ], NOW);
+
+    expect(health.status).toBe(status);
+    expect(health.missed_heartbeats).toHaveLength(1);
+    expect(health.missed_heartbeats[0]).toMatchObject({ job_name: STORAGE_PURGE_JOB_NAME, severity });
+  });
+
+  it.each([1, 3])('reports %i failed daily storage purge attempts immediately, before the next heartbeat is due', (failedCount) => {
+    const health = evaluateCronHeartbeats([
+      { job_name: PURGE_EXPORTS_JOB_NAME, status: 'success', completed_at: ago(30 * MIN) },
+      { job_name: STORAGE_PURGE_JOB_NAME, status: 'success', completed_at: ago(11 * HOUR) },
+      ...Array.from({ length: failedCount }, (_, index) => ({
+        job_name: STORAGE_PURGE_JOB_NAME,
+        status: 'error',
+        completed_at: ago((index + 1) * 10 * MIN),
+        error: 'Storage API Unavailable',
+      })),
+    ], NOW);
+
+    expect(health.status).toBe(failedCount === 3 ? 'critical' : 'degraded');
+    expect(health.failed_count).toBe(failedCount);
+    expect(health.missed_heartbeats).toEqual([]);
+    expect(health.alerts).toHaveLength(1);
+    expect(health.alerts[0]).toMatchObject({
+      code: 'CRON_JOB_FAILED',
+      job_name: STORAGE_PURGE_JOB_NAME,
+      severity: failedCount === 3 ? 'critical' : 'warning',
+    });
+    expect(health.alerts[0].detail).toContain('Storage API Unavailable');
+  });
+
+  it('keeps a daily storage purge with no successful receipt critical', () => {
+    const health = evaluateCronHeartbeats([
+      { job_name: PURGE_EXPORTS_JOB_NAME, status: 'success', completed_at: ago(30 * MIN) },
+      { job_name: STORAGE_PURGE_JOB_NAME, status: 'error', completed_at: ago(5 * MIN), error: 'Ticket Refused' },
+    ], NOW);
+
+    expect(health.status).toBe('critical');
+    expect(health.missed_heartbeats).toHaveLength(1);
+    expect(health.missed_heartbeats[0]).toMatchObject({ job_name: STORAGE_PURGE_JOB_NAME, severity: 'critical' });
+    expect(health.missed_heartbeats[0].detail).toContain('No Successful Run Recorded');
   });
 
   it('summarizeAuditChainHealth tracks per-venue chain_seq, last_verified_at, and broken/unverified flags', () => {

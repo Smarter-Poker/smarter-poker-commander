@@ -34,23 +34,23 @@ export const HARDWARE_CHECKUP_STEPS = Object.freeze([
     title: 'Direct ESC/POS Thermal Receipt Printer',
     category: 'Printing',
     weight: 20,
-    description: 'Verifies WebUSB, WebSerial, Or Browser Print Fallback Readiness For Cage And Seat Slips.',
-    remediation: 'Use Desktop Chromium Over HTTPS For Direct WebUSB/WebSerial Printing Or Confirm Print Station Fallback.',
+    description: 'Reports Existing Printer Connections And Supported Print Interfaces Without Sending A Test Print.',
+    remediation: 'Connect The Desk Printer In Print Settings And Verify A Test Print Before Opening The Room.',
   }),
   Object.freeze({
     id: 'barcode_nfc_scanner',
     title: 'ID Barcode & Web NFC Reader Readiness',
     category: 'Check-In',
     weight: 15,
-    description: 'Checks Web NFC Capability, Camera Barcode Access, And USB HID Keyboard Wedge Readiness.',
-    remediation: 'Attach A USB 2D Barcode Scanner Wedge Or Use An NFC-Enabled Android Chrome Device At Check-In.',
+    description: 'Reports NFC, Camera, And Keyboard Input Support; A Successful Scan Requires Separate Verification.',
+    remediation: 'Use The Hardware Scanner Diagnostics In Settings To Verify A Scan On This Terminal.',
   }),
   Object.freeze({
     id: 'offline_idb_storage',
     title: 'Offline IndexedDB Queue & Local Persistence',
     category: 'Continuity',
     weight: 20,
-    description: 'Verifies IndexedDB Mutation Queue Storage Is Writable For Zero-Loss Offline Continuity.',
+    description: 'Inspects Storage Capabilities And Pending Queue Counts Without Writing Or Replaying Queued Actions.',
     remediation: 'Disable Private/Incognito Browsing And Enable Site Storage Permissions So Offline Queues Persist.',
   }),
 ]);
@@ -143,20 +143,26 @@ function resolveStepResult(step, rawInput) {
     }
 
     case 'thermal_printer': {
+      if (input.probeError) {
+        return { status: 'fail', detail: 'Printer Connection Check Failed; Connection Not Verified' };
+      }
+      if (input.connected === true) {
+        return { status: 'pass', detail: 'Printer Connection Reported; Test Print Not Performed' };
+      }
       const webUsb = Boolean(input.webUsb);
       const webSerial = Boolean(input.webSerial);
-      const browserPrint = input.browserPrint !== false;
+      const browserPrint = input.browserPrint === true;
       if (webUsb || webSerial) {
         const modes = [webUsb ? 'WebUSB' : null, webSerial ? 'WebSerial' : null].filter(Boolean).join(' & ');
         return {
-          status: 'pass',
-          detail: input.detail || `Direct ESC/POS Ready (${modes})`,
+          status: 'warn',
+          detail: input.detail || `${modes} Supported; Printer Connection Not Verified`,
         };
       }
       if (browserPrint) {
         return {
           status: 'warn',
-          detail: input.detail || 'Browser Print Fallback Available (No WebUSB/WebSerial)',
+          detail: input.detail || 'Browser Print Available; Printer Connection Not Verified',
         };
       }
       return {
@@ -168,22 +174,16 @@ function resolveStepResult(step, rawInput) {
     case 'barcode_nfc_scanner': {
       const webNfc = Boolean(input.webNfc);
       const mediaDevices = Boolean(input.mediaDevices);
-      const hidReady = input.hidReady !== false;
-      if (webNfc || mediaDevices) {
+      const keyboardInput = input.keyboardInput === true;
+      if (webNfc || mediaDevices || keyboardInput) {
         const caps = [
           webNfc ? 'Web NFC' : null,
-          mediaDevices ? 'Camera Scanner' : null,
-          hidReady ? 'USB HID Wedge' : null,
+          mediaDevices ? 'Camera API' : null,
+          keyboardInput ? 'Keyboard Input' : null,
         ].filter(Boolean).join(' + ');
         return {
-          status: 'pass',
-          detail: input.detail || `Ready (${caps})`,
-        };
-      }
-      if (hidReady) {
-        return {
           status: 'warn',
-          detail: input.detail || 'USB HID Barcode Wedge Ready (Web NFC Unavailable)',
+          detail: input.detail || `${caps} Supported; Scanner Not Verified`,
         };
       }
       return {
@@ -193,19 +193,22 @@ function resolveStepResult(step, rawInput) {
     }
 
     case 'offline_idb_storage': {
+      if (input.probeError) {
+        return { status: 'fail', detail: 'Offline Queue Check Failed; Persistent Writes Not Verified' };
+      }
       const idbAvailable = Boolean(input.idbAvailable);
       const localStorageAvailable = Boolean(input.localStorageAvailable);
       const pendingCount = Number(input.pendingCount ?? 0);
       if (idbAvailable) {
         return {
-          status: 'pass',
-          detail: input.detail || `IndexedDB Ready (${pendingCount} Queued)`,
+          status: 'warn',
+          detail: input.detail || `IndexedDB API Available (${pendingCount} Queued); Persistent Writes Not Verified`,
         };
       }
       if (localStorageAvailable) {
         return {
           status: 'warn',
-          detail: input.detail || `LocalStorage Fallback Only (${pendingCount} Queued)`,
+          detail: input.detail || `LocalStorage Fallback Available (${pendingCount} Queued); Persistent Writes Not Verified`,
         };
       }
       return {

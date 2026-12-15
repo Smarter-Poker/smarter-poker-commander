@@ -2127,30 +2127,33 @@ export default function CommanderPowerHost() {
         />
       )}
 
-      {/* Live Desktop Window-Focus "Scanner Armed" Pill (bottom-right, non-blocking when armed) */}
+      {/* Keep scanner focus feedback in document flow, clear of page controls. */}
       {venueId && !scanHud && (
-        <button
-          type="button"
-          data-power-host=""
-          data-device-check-skip=""
-          data-testid="commander-scanner-armed-pill"
-          onClick={() => {
-            try { window.focus(); } catch { /* ignore */ }
-            setWindowFocused(true);
-          }}
-          title={windowFocused ? 'Socket Mobile S740 Keyboard Wedge Is Armed On This Tab' : 'Click To Re-Arm Socket Mobile S740 Scanner Focus On This Tab'}
-          className={`hidden md:inline-flex items-center gap-1.5 fixed bottom-3 right-3 z-30 px-2.5 py-1 rounded-full text-xs font-semibold border shadow-lg transition-opacity print:hidden ${
-            windowFocused
-              ? 'bg-[#0A1829]/85 border-[#2A4560] text-[#BDD0E2] opacity-80 pointer-events-none'
-              : 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF] opacity-100 pointer-events-auto'
-          }`}
-        >
-          <span
-            aria-hidden="true"
-            className={`w-2 h-2 rounded-full ${windowFocused ? 'bg-[#1054AE]' : 'bg-[#EF4444]'}`}
-          />
-          {windowFocused ? 'S740 Ready' : 'Scanner Paused · Click To Arm'}
-        </button>
+        <div data-scanner-status-row="" className="hidden md:flex justify-end px-4 py-3 print:hidden">
+          <SatinButton
+            variant={windowFocused ? 'ghost' : 'primary'}
+            size="sm"
+            data-power-host=""
+            data-device-check-skip=""
+            data-testid="commander-scanner-armed-pill"
+            onClick={() => {
+              try { window.focus(); } catch { /* ignore */ }
+              setWindowFocused(true);
+            }}
+            title={windowFocused ? 'Socket Mobile S740 Keyboard Wedge Is Armed On This Tab' : 'Click To Re-Arm Socket Mobile S740 Scanner Focus On This Tab'}
+            className={`items-center gap-1.5 text-xs font-semibold transition-opacity ${
+              windowFocused
+                ? 'text-[#BDD0E2] opacity-80 pointer-events-none'
+                : 'text-[#F2F7FF] opacity-100 pointer-events-auto'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`w-2 h-2 rounded-full ${windowFocused ? 'bg-[#1054AE]' : 'bg-[#EF4444]'}`}
+            />
+            {windowFocused ? 'S740 Ready' : 'Scanner Paused · Click To Arm'}
+          </SatinButton>
+        </div>
       )}
 
       {/* Global Scan-Anywhere Hardware Wedge Badge */}
