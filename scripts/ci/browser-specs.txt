@@ -76,3 +76,4 @@ tests/e2e/commander-leagues-lifecycle.spec.ts
 tests/e2e/freerolls-phase5-workflow.spec.ts
 tests/e2e/qr-wave6-ecosystem.spec.ts
 tests/e2e/tablet-dealer-camera-scan-in.spec.ts
+tests/e2e/tablet-quick-claim-and-staff-qr.spec.ts

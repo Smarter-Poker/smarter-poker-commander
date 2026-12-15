@@ -35,8 +35,23 @@ import InlineStyle from './InlineStyle';
 import feltImage from '../../../../public/images/club-arena-table/ocean-blue-felt-landscape.webp';
 import roomImage from '../../../../public/images/club-arena-table/ocean-abyss-room.webp';
 import tabletFeltImage from '../../../../public/images/club-arena-table/tablet-cobalt-edge.webp';
+import midnightTable from '../../../../public/images/tablet-designs/midnight-reserve-table.svg';
+import arenaTable from '../../../../public/images/tablet-designs/arena-command-table.svg';
+import emeraldTable from '../../../../public/images/tablet-designs/emerald-club-table.svg';
+import arcticTable from '../../../../public/images/tablet-designs/arctic-steel-table.svg';
 
 const srcOf = (mod) => (mod && typeof mod === 'object' ? mod.src : mod);
+
+const TABLET_ART = Object.freeze({
+  'cobalt-edge': tabletFeltImage,
+  'midnight-reserve': midnightTable,
+  'arena-command': arenaTable,
+  'emerald-club': emeraldTable,
+  'arctic-steel': arcticTable,
+});
+export function tabletTableArt(theme) {
+  return srcOf(Object.hasOwn(TABLET_ART, theme) ? TABLET_ART[theme] : tabletFeltImage);
+}
 
 export const CLUB_ARENA_FELT_SRC = srcOf(feltImage);
 export const CLUB_ARENA_ROOM_SRC = srcOf(roomImage);
@@ -251,14 +266,24 @@ export default function ClubArenaTableFelt({ zIndex = 0, tabletTheme }) {
   return (
     <>
     <InlineStyle css={SEAT_CSS} data-club-arena-seat-css="" />
-    <img
+    {tabletTheme ? <span
       ref={ref}
-      src={tabletTheme ? srcOf(tabletFeltImage) : CLUB_ARENA_FELT_SRC}
+      aria-hidden="true"
+      data-club-arena-table="ocean_blue"
+      data-tablet-theme-art={tabletTheme}
+      style={{
+        position: 'absolute', top: '50%', left: '50%', width: '93%', aspectRatio: '999 / 580',
+        transform: 'translate(-50%, -50%)', pointerEvents: 'none', userSelect: 'none',
+        backgroundImage: `url(${tabletTableArt(tabletTheme)})`, backgroundSize: '100% 100%',
+        backgroundRepeat: 'no-repeat', zIndex,
+      }}
+    /> : <img
+      ref={ref}
+      src={CLUB_ARENA_FELT_SRC}
       alt=""
       aria-hidden="true"
       draggable={false}
       data-club-arena-table="ocean_blue"
-      data-tablet-theme-art={tabletTheme || undefined}
       style={{
         position: 'absolute',
         top: '50%',
@@ -272,7 +297,7 @@ export default function ClubArenaTableFelt({ zIndex = 0, tabletTheme }) {
         zIndex,
         filter: 'drop-shadow(0 18px 30px rgba(0,0,0,0.55))',
       }}
-    />
+    />}
     </>
   );
 }

@@ -1287,8 +1287,13 @@ test('dealer dispatch requires a real receipt and keeps Chip Runner separate fro
   await expect(page.getByRole('button', { name: 'Dealer Break', exact: true })).toHaveCount(0);
 });
 
-for (const mode of ['tournament', 'cash'] as const) {
-  test(`premium ${mode} fullscreen defaults to cobalt, fits the tablet, and opens a full-card hold menu`, async ({ context, baseURL, page }, testInfo) => {
+const referenceThemeCases = [
+  { mode: 'tournament', theme: undefined },
+  { mode: 'cash', theme: undefined },
+  ...['midnight-reserve','arena-command','emerald-club','arctic-steel'].map(theme => ({ mode: 'tournament' as const, theme })),
+] as const;
+for (const { mode, theme } of referenceThemeCases) {
+  test(`premium ${mode} fullscreen ${theme || "defaults to cobalt"}, fits the tablet, and opens a full-card hold menu`, async ({ context, baseURL, page }, testInfo) => {
     await page.setViewportSize({ width: 1280, height: 832 });
     // Hold wall time steady for the cash badge while timers, hydration and
     // the real entrance animation continue normally.
@@ -1311,7 +1316,7 @@ for (const mode of ['tournament', 'cash'] as const) {
     }));
     await attachWave4Context(context, baseURL, state, {
       tableNumber: mode === 'cash' ? 2 : 4, tournamentName: 'Nightly Bounty', buyinAmount: 360, buyinFee: 40,
-      // No saved theme: this exercises the default used by existing/new accounts.
+      tableTheme: theme, // No saved theme exercises the default.
     });
     await page.goto('/commander/table-tablets');
     // The miniature card opens its actual fullscreen table. The same player
@@ -1325,7 +1330,7 @@ for (const mode of ['tournament', 'cash'] as const) {
     // Geometry is measured after the real fullscreen entrance finishes.
     // Sampling its 200ms scale animation can report a smaller transient box.
     await expect(fullscreen).toHaveCSS('transform', 'none');
-    await expect(fullscreen).toHaveAttribute('data-tablet-theme', 'cobalt-edge');
+    await expect(fullscreen).toHaveAttribute('data-tablet-theme', theme || 'cobalt-edge');
     await expect(fullscreen.getByRole('button', { name: 'Brush', exact: true })).toHaveCount(0);
     await expect(fullscreen.getByRole('button', { name: 'Dealer Break', exact: true })).toHaveCount(0);
     await expect(fullscreen.getByRole('button', { name: 'Chip Runner', exact: true })).toBeVisible();
@@ -1383,9 +1388,22 @@ for (const mode of ['tournament', 'cash'] as const) {
       expect(button.height, `${button.name} touch height`).toBeGreaterThanOrEqual(44);
       expect(button.bottom).toBeLessThanOrEqual(832);
     }
-    const screenshotPath = testInfo.outputPath(`${mode}-cobalt-fullscreen.png`);
+    // Supplemental tools, including live floor dispatch, must not cover
+    // the six service keys or make the manager controls unreachable.
+    const coveredControls = await fullscreen.locator('.tt-tray button, .tt-header button').evaluateAll(buttons =>
+      buttons.filter(button => {
+        const rect = button.getBoundingClientRect();
+        return !button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      }).map(button => button.getAttribute('aria-label') || button.textContent));
+    expect(coveredControls).toEqual([]);
+    if (mode === 'tournament') {
+      const chipLabels = fullscreen.locator('[data-seat] .ca-seat__meta').filter({ hasText: /Chips$/ });
+      await expect(chipLabels).toHaveCount(7);
+      expect(await chipLabels.evaluateAll(labels => labels.every(el => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
+    }
+    const screenshotPath = testInfo.outputPath(`${mode}-${theme || "cobalt-edge"}-fullscreen.png`);
     await page.screenshot({ path: screenshotPath, animations: 'disabled' });
-    await testInfo.attach(`${mode}-cobalt-fullscreen`, { path: screenshotPath, contentType: 'image/png' });
+    await testInfo.attach(`${mode}-${theme || "cobalt-edge"}-fullscreen`, { path: screenshotPath, contentType: 'image/png' });
 
     const occupied = fullscreen.getByRole('button', { name: 'Seat 1 Hugh Jennings, Hold For Player Menu', exact: true });
     const seatBounds = await occupied.boundingBox();
@@ -1405,6 +1423,71 @@ for (const mode of ['tournament', 'cash'] as const) {
     if (mode === 'tournament') await expect(page.getByRole('button', { name: 'Update Chip Count', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: 'Close Player Action Menu', exact: true })).toHaveCount(0);
+
+    // The reference is the locked tablet, not the manager's unlocked fleet.
+    // Exercise the real lock action and validate that the artwork is delivered
+    // as actual layered assets, with the roster and service controls still live.
+    // Native fullscreen cannot be resized by Chromium. Exit only the browser's
+    // fullscreen mode (not the table overlay or PIN lock), resize, then lock.
+    await page.evaluate(async () => {
+      if (document.fullscreenElement) await document.exitFullscreen();
+    });
+    await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+    await page.setViewportSize({ width: 1536, height: 960 });
+    await fullscreen.getByRole('button', { name: 'Lock Table Kiosk', exact: true }).click();
+    await expect(fullscreen.getByRole('button', { name: 'Unlock', exact: true })).toBeVisible();
+    await expect(fullscreen.locator('[data-seat]')).toHaveCount(9);
+    await expect(fullscreen.getByRole('button', { name: 'Open Camera', exact: true })).toHaveCount(0);
+    await expect(fullscreen.getByRole('button', { name: 'Update Stacks', exact: true })).toHaveCount(0);
+    if (mode === 'tournament') {
+      await expect(fullscreen.locator('.tt-tray button')).toHaveCount(6);
+      for (const name of ['Call Floor', 'Chip Runner', 'Food / Drink', 'High Hand', 'Tournament Clock', 'Call Clock']) {
+        await expect(fullscreen.locator('.tt-tray').getByRole('button', { name, exact: true })).toBeVisible();
+      }
+      const tools = fullscreen.getByRole('button', { name: 'Tournament Tools', exact: true });
+      await expect(tools).toBeVisible();
+      await tools.click();
+      await expect(fullscreen.getByTestId('fullscreen-tag-moment-toggle')).toBeVisible();
+      await expect(fullscreen.getByRole('button', { name: /^(Mute Sound|Turn Sound On)$/ })).toBeVisible();
+      await expect(fullscreen.getByTestId('fullscreen-bag-photo-btn')).toBeVisible();
+      const floorTools = fullscreen.getByTestId('fullscreen-w5-toggle');
+      await expect(floorTools).toHaveAttribute('aria-expanded', 'false');
+      await floorTools.click();
+      await expect(fullscreen.getByTestId('fullscreen-w5-chip-fill')).toBeVisible();
+      await expect(fullscreen.getByTestId('fullscreen-w5-color-up-runner')).toBeVisible();
+      await floorTools.click();
+      await expect(fullscreen.getByTestId('fullscreen-w5-chip-fill')).toHaveCount(0);
+      if (!theme) {
+        await fullscreen.getByTestId('fullscreen-tag-moment-toggle').click();
+        await expect(fullscreen.getByTestId('fullscreen-feature-moment-strip')).toBeVisible();
+        await tools.click();
+        await fullscreen.getByTestId('fullscreen-tag-moment-toggle').click();
+        await expect(fullscreen.getByTestId('fullscreen-feature-moment-strip')).toHaveCount(0);
+        await tools.click();
+        await fullscreen.getByTestId('fullscreen-bag-photo-btn').click();
+        await expect(fullscreen.getByRole('button', {name: 'Close Bag Photo Proof'})).toBeVisible();
+        await fullscreen.getByRole('button', {name: 'Close Bag Photo Proof'}).click();
+      } else {
+        await fullscreen.getByRole('button', { name: 'Close Tournament Tools', exact: true }).click();
+      }
+      await expect(fullscreen.locator('.tt-tray button')).toHaveCount(6);
+    } else {
+      await expect(fullscreen.getByRole('button', { name: 'Tournament Tools', exact: true })).toHaveCount(0);
+      await fullscreen.getByRole('button', { name: 'Table Tools', exact: true }).click();
+      await expect(fullscreen.getByRole('button', { name: /^(Mute Sound|Turn Sound On)$/ })).toBeVisible();
+      await expect(fullscreen.getByTestId('fullscreen-tag-moment-toggle')).toHaveCount(0);
+      await expect(fullscreen.getByTestId('fullscreen-bag-photo-btn')).toHaveCount(0);
+      await fullscreen.getByRole('button', { name: 'Close Table Tools', exact: true }).click();
+    }
+    const occupancy = fullscreen.locator('.tt-occupancy');
+    await expect(occupancy).toHaveText('7 / 9 Seated');
+    expect(await occupancy.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await expect(fullscreen.getByRole('img', { name: 'Smarter.Poker', exact: true })).toBeVisible();
+    await expect(fullscreen.locator('[data-tablet-theme-art]').first()).toHaveCSS('background-image', /tablet-reference-atlas/);
+    await expect(fullscreen.locator('[data-seat="1"]')).toHaveCSS('background-image', /tablet-reference-atlas/);
+    const lockedScreenshot = testInfo.outputPath(`${mode}-${theme || 'cobalt-edge'}-locked-reference.png`);
+    await page.screenshot({ path: lockedScreenshot, animations: 'disabled' });
+    await testInfo.attach('locked-reference', { path: lockedScreenshot, contentType: 'image/png' });
     expect(errors).toEqual([]);
   });
 }

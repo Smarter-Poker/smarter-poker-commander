@@ -1,6 +1,6 @@
 .choices {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
   gap: 12px;
   width: 100%;
 }
@@ -16,63 +16,6 @@
   text-align: left;
   white-space: normal;
 }
-
-.preview {
-  display: grid;
-  place-items: center;
-  position: relative;
-  width: 100%;
-  aspect-ratio: 1.8;
-  overflow: hidden;
-  border-radius: 8px;
-  background: radial-gradient(ellipse at center, var(--preview-room), #050C14);
-}
-
-.table {
-  position: relative;
-  display: block;
-  width: 84%;
-  height: 73%;
-  border: 5px solid var(--preview-rail);
-  border-radius: 48%;
-  background: var(--preview-rail);
-  box-shadow: inset 0 1px 1px #FFFFFF80, 0 5px 7px #000000B3, 0 0 0 1px var(--preview-trim);
-}
-
-.felt {
-  position: absolute;
-  inset: 1px;
-  border: 1px solid var(--preview-trim);
-  border-radius: inherit;
-  background: radial-gradient(ellipse at 48% 36%, var(--preview-felt), #061320);
-  box-shadow: inset 0 3px 5px #00000099;
-}
-
-.seat,
-.dealer {
-  position: absolute;
-  width: 23%;
-  height: 26%;
-  border: 1px solid var(--preview-trim);
-  border-radius: 4px;
-  background: linear-gradient(#25415B, #0B1929);
-  box-shadow: inset 0 1px 0 #FFFFFF40, 0 2px 3px #000000AA;
-}
-
-.seat[data-seat='0'] { left: 14%; top: -8%; }
-.seat[data-seat='1'] { right: 14%; top: -8%; }
-.seat[data-seat='2'] { left: -10%; top: 37%; }
-.seat[data-seat='3'] { right: -10%; top: 37%; }
-.seat[data-seat='4'] { left: 8%; bottom: -8%; }
-.seat[data-seat='5'] { right: 8%; bottom: -8%; }
-.dealer { width: 29%; left: 35.5%; bottom: -11%; height: 23%; }
-
-.preview[data-theme='arena-command'] .table { border-radius: 29%; }
-.preview[data-theme='arena-command'] .seat { border-radius: 1px; }
-.preview[data-theme='midnight-reserve'] .seat { border-radius: 10px; }
-/* Match the approved device-room felt material; controls and text keep the shared palette. */
-.preview[data-theme='emerald-club'] .felt { filter: hue-rotate(-67deg) saturate(.8); }
-.preview[data-theme='arctic-steel'] .felt { background: var(--preview-felt); }
 
 .name {
   color: var(--sd-text, #F2F7FF);
