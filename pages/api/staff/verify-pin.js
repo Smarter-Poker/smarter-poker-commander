@@ -34,6 +34,7 @@ import {
 import { OVERRIDE_TTL_MS } from '../../../src/lib/commander/staffOverride';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { resolveStaffByQrScan } from '../../../src/lib/commander/staffQrResolver';
+import { isGuestDealerPassToken, verifyGuestDealerPass } from '../../../src/lib/commander/guestDealerPass';
 import {
   assertCardMatchesVenue,
   escapeIlikeExact,
@@ -262,6 +263,39 @@ export default async function handler(req, res) {
           return res.status(403).json({
             success: false,
             error: { code: 'STAFF_SESSION_REQUIRED', message: 'Staff Session Required To Test Badges' },
+          });
+        }
+        if (isGuestDealerPassToken(qr_code)) {
+          const verifiedGuest = verifyGuestDealerPass(qr_code, String(venue_id));
+          if (!verifiedGuest.ok) {
+            return res.status(200).json({
+              success: true,
+              data: {
+                valid: false,
+                ready_for_tablets: false,
+                code: verifiedGuest.code,
+                error: verifiedGuest.error,
+              },
+            });
+          }
+          return res.status(200).json({
+            success: true,
+            data: {
+              valid: true,
+              ready_for_tablets: true,
+              matched_via: 'guest_dealer_pass',
+              linked_member_number: null,
+              guest_series_pass: {
+                series_name: verifiedGuest.pass.seriesName,
+                expires_at: verifiedGuest.pass.expiresAt,
+              },
+              staff: {
+                id: null,
+                display_name: verifiedGuest.pass.dealerName,
+                role: 'dealer',
+                is_active: true,
+              },
+            },
           });
         }
         const resolved = await resolveStaffByQrScan(getSupabase(), {
