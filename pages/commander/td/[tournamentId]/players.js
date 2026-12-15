@@ -2,6 +2,7 @@ import { useDirectorTables } from '../../../../src/hooks/useDirectorTables';
 import styles from '../../../../styles/Director.module.css';
 import { DirectorNav, PhotoKey } from '../../../../src/components/commander/td/DirectorUI';
 import dynamic from 'next/dynamic';
+const MysteryChestOverlay = dynamic(() => import('../../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import useClubBranding from '../../../../src/lib/commander/useClubBranding';
 import { CLUB_CHANGED, useConfirmationClub } from '../../../../src/lib/commander/clubConfirmation';
 /**
@@ -147,6 +148,8 @@ export default function TDPlayers() {
   const safety = useDirectorFloorSafety(tournamentId);
   const { confirmFloor, forgetFloor } = safety;
   const [floor, setFloor] = useState(null);
+  const mysteryEvent = floor?.tournament?.tournament_type === 'mystery_bounty';
+  const knockoutId = router.query.knockout;
   const room = useDirectorTables(tournamentId, floor);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -538,14 +541,27 @@ export default function TDPlayers() {
     };
   };
 
-  const confirmEliminate = (player) => {
+  const confirmEliminate = useCallback((player) => {
     setEliminatorId('');
     setConfirmAction({
       type: 'eliminate', player,
       message: `Eliminate ${player.player_name}?`,
       detail: `Position #${floor?.stats?.players_remaining || '?'}. This Cannot Be Undone.`,
       color: '#EF4444' });
-  };
+  }, [floor?.stats?.players_remaining]);
+
+  // The Tables and QR shortcuts open a confirmation only. Never eliminate
+  // from a URL or take a winner from the query string.
+  useEffect(() => {
+    if (!knockoutId || !floor || loadError || floor.tournament?.id !== tournamentId) return;
+    const entry = floor.entries?.find(e => e.entry_id === knockoutId);
+    if (mysteryEvent && entry && isLiveSeatedStatus(entry.status)) {
+      confirmEliminate(normalizePlayerEntry(entry));
+    } else {
+      setToast({ type: 'error', text: 'Select A Live Player From The Updated Roster.' });
+    }
+    router.replace(`/commander/td/${encodeURIComponent(tournamentId)}/players`, undefined, { shallow: true });
+  }, [knockoutId, floor, loadError, tournamentId, mysteryEvent, confirmEliminate, router]);
 
   const confirmRebuy = (player) => {
     setConfirmAction({
@@ -970,7 +986,9 @@ export default function TDPlayers() {
       if (type === 'eliminate') {
         const res = await apiCall(`/api/commander/tournaments/${tournamentId}/eliminate`, {
           entry_id: player.entry_id, finish_position: floor?.stats?.players_remaining || 0,
-          eliminated_by_id: eliminatorId || null
+          eliminated_by_id: eliminatorId || null,
+          ...(mysteryEvent && player.table_number && player.seat_number
+            ? { expected_seat: { table: player.table_number, seat: player.seat_number } } : {}),
         });
         if (res.success) {
           success = true;
@@ -1032,7 +1050,13 @@ export default function TDPlayers() {
             serverOffer: elimData.bust_conversion_offer || null,
           });
         } else {
-          setToast({ type: 'error', text: extractErrorMessage(res.error, 'Elimination Failed.') });
+          // The vault can unlock between the last roster read and this click.
+          // A missing winner is allowed pre-activation. The locked claim decides.
+          if (mysteryEvent && res.error?.code === 'MYSTERY_WINNER_REQUIRED') {
+            setConfirmAction({ ...confirmAction, detail: 'Mystery Bounties Are Live. Choose The Knockout Winner.' });
+          } else {
+            setToast({ type: 'error', text: extractErrorMessage(res.error, 'Elimination Failed.') });
+          }
         }
       } else if (type === 'rebuy') {
         const res = await apiCall(`/api/commander/tournaments/${tournamentId}/entries/${player.entry_id}/rebuy`, {
@@ -1294,6 +1318,7 @@ export default function TDPlayers() {
 
   return (
     <CommanderLayout title="Commander - Players" backHref={`/commander/td/${tournamentId}`}>
+      {floor?.tournament?.tournament_type === 'mystery_bounty' && <MysteryChestOverlay tournamentId={tournamentId} role="director" request={commanderFetch} />}
       <SEOHead
         title="Commander - Players"
         description="Club Commander Poker Room Management Tool."
@@ -2061,12 +2086,13 @@ export default function TDPlayers() {
                 <h3 className="text-lg font-bold text-white">{confirmAction.message}</h3><p className="normal-case">{club.name}</p>
                 <p className="text-sm text-[#BDD0E2] mt-1">{confirmAction.detail}</p>
               </div>
-              {confirmAction.type === 'eliminate' && floor?.stats?.bounty_per_entry > 0 && (
+              {confirmAction.type === 'eliminate' && (mysteryEvent || floor?.stats?.bounty_per_entry > 0) && (
                 <div className="mb-4 text-left">
                   {/* PKO: the head is worth whatever the busted player has
                       accumulated, and half of it goes onto the eliminator. */}
-                  <label className="text-xs text-[#BDD0E2] mb-1 block">
-                    {String(floor?.tournament?.tournament_type || '').toLowerCase() === 'pko'
+                  <label htmlFor="td-knockout-winner" className="text-xs text-[#BDD0E2] mb-1 block">
+                    {mysteryEvent ? 'Knockout Winner · Required When Mystery Bounties Are Live'
+                      : String(floor?.tournament?.tournament_type || '').toLowerCase() === 'pko'
                       ? `Eliminated By, Takes Half Of A $${(
                           Number(confirmAction.player?.bounty_value) > 0
                             ? Number(confirmAction.player.bounty_value)
@@ -2074,11 +2100,14 @@ export default function TDPlayers() {
                         ).toLocaleString()} Bounty In Cash And Adds The Other Half To Their Own`
                       : `Eliminated By, Awards $${Number(floor.stats.bounty_per_entry).toLocaleString()} Bounty`}
                   </label>
-                  <select value={eliminatorId} onChange={e => setEliminatorId(e.target.value)}
+                  <select id="td-knockout-winner" value={eliminatorId} onChange={e => setEliminatorId(e.target.value)}
                     className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-[#1054AE]">
-                    <option value="">Unknown, No Bounty Awarded</option>
+                    <option value="">{mysteryEvent ? 'Select A Player At This Table' : 'Unknown, No Bounty Awarded'}</option>
                     {allPlayers
                       .filter(p => isLiveSeatedStatus(p.status) && p.entry_id !== confirmAction.player.entry_id)
+                      .filter(p => !mysteryEvent || (p.table_number && p.seat_number && !p.absent_marked && !p.incoming_move
+                        && Number(p.table_number) === Number(confirmAction.player.table_number)
+                        && Number(p.seat_number) !== Number(confirmAction.player.seat_number)))
                       .sort((a, b) => {
                         const aSame = a.table_number && a.table_number === confirmAction.player?.table_number ? 0 : 1;
                         const bSame = b.table_number && b.table_number === confirmAction.player?.table_number ? 0 : 1;
@@ -2087,7 +2116,8 @@ export default function TDPlayers() {
                       })
                       .map(p => (
                         <option key={p.entry_id} value={p.entry_id}>
-                          {p.player_name}{p.table_number ? ` (T${p.table_number}${p.table_number === confirmAction.player?.table_number ? ' - Same Table' : ''})` : ''}
+                          {mysteryEvent ? `Seat ${p.seat_number} · ${p.player_name}`
+                            : p.table_number ? `${p.player_name} (T${p.table_number}${p.table_number === confirmAction.player.table_number ? ' - Same Table' : ''})` : p.player_name}
                         </option>
                       ))}
                   </select>

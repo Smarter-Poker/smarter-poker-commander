@@ -199,6 +199,15 @@ export default async function handler(req, res) {
     // has taken since the bust, so the violation is reported as a conflict
     // rather than a 500.
     if (restoreError) {
+      if (restoreError.message === 'MYSTERY_PRIZE_SETTLED') {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'MYSTERY_PRIZE_SETTLED',
+            message: 'A Mystery Prize Has Already Been Awarded For This Knockout. The Bust Cannot Be Undone.',
+          },
+        });
+      }
       if (isUniqueViolation(restoreError)) {
         return res.status(409).json({
           success: false,

@@ -13,6 +13,7 @@ import tableHeading from '../../src/components/commander/tables/TableSessionHead
 import FloorTableNumber from '../../src/components/commander/tables/FloorTableNumber';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
+const MysteryChestOverlay = dynamic(() => import('../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import Head from 'next/head';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -2753,13 +2754,13 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
     };
 
     // ── Tournament-specific actions ──
-    const bustTournamentPlayer = async (tournamentId, entryId, playerName) => {
+    const bustTournamentPlayer = async (tournamentId, entryId, playerName, knockout = null) => {
         setPlayerActionLoading(true);
-const headers = { 'Content-Type': 'application/json' };
+        const headers = { 'Content-Type': 'application/json' };
         try {
             const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/eliminate`, {
                 method: 'POST', headers,
-                body: JSON.stringify({ entry_id: entryId }) });
+                body: JSON.stringify(knockout || { entry_id: entryId }) });
             const json = await parseApiResponse(res);
             if (json.success) {
                 // 2026-08-20 fix: eliminate answers { success, data: {...} }. These
@@ -3924,6 +3925,11 @@ const headers = { 'Content-Type': 'application/json' };
 
     const sharedOverlays = (
         <>
+            {fullscreenTable && (
+                <MysteryChestOverlay role="table" released={!fullscreenTable.tournament_id}
+                    tournamentId={(fullscreenTable._tournamentData || fullscreenTable.tournament)?.tournament_type === 'mystery_bounty' ? fullscreenTable.tournament_id : null}
+                    tableNumber={Number(fullscreenTable.table_number || fullscreenTable.number)} venueId={venueId} request={commanderFetch} />
+            )}
             <InlineStyle css={`
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
         button:hover { border-color: rgba(16, 84, 174,0.4) !important; }

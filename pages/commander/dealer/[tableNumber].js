@@ -21,6 +21,7 @@ import { tabletTheme } from '../../../src/lib/commander/tabletTheme';
 import { tabletTournamentTitle } from '../../../src/lib/commander/tabletTournamentTitle';
 import TabletFeltIdentity from '../../../src/components/commander/tablets/TabletFeltIdentity';
 import CashChipCountEditor from '../../../src/components/commander/tablets/CashChipCountEditor';
+import MysteryKnockoutPicker, { isMysteryBounty } from '../../../src/components/commander/tablets/MysteryKnockoutPicker';
 import TabletClockDial, { useTabletClockFeedback } from '../../../src/components/commander/tablets/TabletClockDial';
 import TabletFeedbackControls from '../../../src/components/commander/tablets/TabletFeedbackControls';
 import { TabletActionIcon } from '../../../src/components/commander/tablets/TabletActionIcon';
@@ -33,6 +34,7 @@ import { computeSeatPositions } from '../../../src/components/commander/tablets/
 import ClubArenaTableFelt, { clubArenaRoomStyle } from '../../../src/components/commander/shared/ClubArenaTable';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
+const MysteryChestOverlay = dynamic(() => import('../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, ShieldOff, Timer, Plus, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Users, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand, Radio, Wifi, WifiOff, MessageSquare, Delete, Printer } from 'lucide-react';
@@ -2642,7 +2644,7 @@ export default function DealerTablet() {
   };
 
   // Tournament: Bust out a player (with optional bounty eliminator & expected_seat concurrency guard)
-  const bustOutPlayer = async (player, { eliminatedByEntryId = null, eliminatedBySeat = null } = {}) => {
+  const bustOutPlayer = async (player, { eliminatedByEntryId = null, eliminatedBySeat = null, knockout = null } = {}) => {
     if (isPreview || !tournamentMode) return;
     const entryId = player.entry_id || player.id;
     setBustingOut(player);
@@ -2654,7 +2656,7 @@ export default function DealerTablet() {
       const res = await dFetch(`/api/commander/tournaments/${tournamentMode.tournament_id}/eliminate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: JSON.stringify(knockout || {
           entry_id: entryId,
           finish_position: tournamentMode.players_remaining || 0,
           table_number: parsedTable,
@@ -3916,7 +3918,7 @@ export default function DealerTablet() {
     )
   );
   const resolveSeatBountyValue = (player) => {
-    if (!tournamentMode || !player) return 0;
+    if (!tournamentMode || !player || isMysteryBounty(tournamentMode)) return 0;
     const explicit = Number(player.bounty_value || 0);
     if (explicit > 0) return explicit;
     return isPkoOrBountyTournament ? Number(tournamentMode.bounty_amount || 0) : 0;
@@ -3963,6 +3965,11 @@ export default function DealerTablet() {
 
   return (
     <>
+      {!isPreview && table && (
+        <MysteryChestOverlay role="table" released={!table.tournament_id}
+          tournamentId={isMysteryBounty(tournamentMode) ? tournamentMode.tournament_id : null}
+          tableNumber={Number(tableNumber)} venueId={effectiveVenueId} request={createDealerFetch()} />
+      )}
       <SEOHead
         title={`Dealer Tablet - Table ${tableNumber || ''} | Club Commander`}
         description="Club Commander Dealer Tablet Console For Live Cash And Tournament Table Management."
@@ -6487,7 +6494,8 @@ export default function DealerTablet() {
           const pEntryId = p.entry_id || p.id || '';
           const busy = tdBusy !== '' || verifyingEntryId === pEntryId || runnerBusyKey !== '';
           const pRunner = activeRunnerForPlayer(p);
-          const isBountyTournament = Number(tournamentMode?.bounty_amount || 0) > 0;
+          const mystery = isMysteryBounty(tournamentMode);
+          const isBountyTournament = mystery || Number(tournamentMode?.bounty_amount || 0) > 0;
           const otherLiveSeats = displayPlayers
             .filter((pl) => String(pl.entry_id || pl.id || '') !== String(pEntryId) && pl.status !== 'eliminated')
             .sort((a, b) => (Number(a.seat_number) || 0) - (Number(b.seat_number) || 0));
@@ -6523,7 +6531,21 @@ export default function DealerTablet() {
                   })()}
                 </div>
 
-                {bountyPickerActive ? (
+                {bountyPickerActive && mystery ? (
+                  <MysteryKnockoutPicker
+                    key={`${tournamentMode.tournament_id}:${pEntryId}:${p.seat_number}`}
+                    player={p}
+                    players={seatedPlayers}
+                    tableNumber={tableNumber}
+                    tournamentId={tournamentMode.tournament_id}
+                    busy={isPreview || busy || Boolean(bustingOut)}
+                    onBack={() => setBountyPickerActive(false)}
+                    onConfirm={(knockout) => {
+                      bustOutPlayer(p, { knockout });
+                      setTournamentActionPlayer(null);
+                    }}
+                  />
+                ) : bountyPickerActive ? (
                   <div className="space-y-2.5 pt-1" data-testid="bounty-knockout-picker">
                     <div className="p-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]">
                       <p className="text-sm font-extrabold text-[#F2F7FF]">Eliminated By Which Seat?</p>
