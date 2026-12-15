@@ -35,8 +35,23 @@ import InlineStyle from './InlineStyle';
 import feltImage from '../../../../public/images/club-arena-table/ocean-blue-felt-landscape.webp';
 import roomImage from '../../../../public/images/club-arena-table/ocean-abyss-room.webp';
 import tabletFeltImage from '../../../../public/images/club-arena-table/tablet-cobalt-edge.webp';
+import midnightTable from '../../../../public/images/tablet-designs/midnight-reserve-table.svg';
+import arenaTable from '../../../../public/images/tablet-designs/arena-command-table.svg';
+import emeraldTable from '../../../../public/images/tablet-designs/emerald-club-table.svg';
+import arcticTable from '../../../../public/images/tablet-designs/arctic-steel-table.svg';
 
 const srcOf = (mod) => (mod && typeof mod === 'object' ? mod.src : mod);
+
+const TABLET_ART = Object.freeze({
+  'cobalt-edge': tabletFeltImage,
+  'midnight-reserve': midnightTable,
+  'arena-command': arenaTable,
+  'emerald-club': emeraldTable,
+  'arctic-steel': arcticTable,
+});
+export function tabletTableArt(theme) {
+  return srcOf(Object.hasOwn(TABLET_ART, theme) ? TABLET_ART[theme] : tabletFeltImage);
+}
 
 export const CLUB_ARENA_FELT_SRC = srcOf(feltImage);
 export const CLUB_ARENA_ROOM_SRC = srcOf(roomImage);
@@ -253,7 +268,7 @@ export default function ClubArenaTableFelt({ zIndex = 0, tabletTheme }) {
     <InlineStyle css={SEAT_CSS} data-club-arena-seat-css="" />
     <img
       ref={ref}
-      src={tabletTheme ? srcOf(tabletFeltImage) : CLUB_ARENA_FELT_SRC}
+      src={tabletTheme ? tabletTableArt(tabletTheme) : CLUB_ARENA_FELT_SRC}
       alt=""
       aria-hidden="true"
       draggable={false}

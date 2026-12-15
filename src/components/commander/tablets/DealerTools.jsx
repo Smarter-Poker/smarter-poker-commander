@@ -44,7 +44,7 @@ export function CallClock({ players, tableNumber }) {
   }
 
   return <>
-    <SatinButton variant="primary" size="md" style={{ minHeight: 44 }} onClick={() => setOpen(true)}><Clock size={20} aria-hidden="true" /><span>Call Clock</span></SatinButton>
+    <SatinButton data-tablet-action="call-clock" variant="primary" size="md" style={{ minHeight: 44 }} onClick={() => setOpen(true)}><Clock size={20} aria-hidden="true" /><span>Call Clock</span></SatinButton>
     {open && createPortal(
       <SatinDialog id="tablet-decision" label="Call Clock" onDismiss={decision ? undefined : close}
         className={decision ? 'tt-counting tt-premium-clock' : 'tt-premium-clock'} sheetClassName="tt-decision" onClickCapture={tabletControlFeedback}>

@@ -1287,8 +1287,13 @@ test('dealer dispatch requires a real receipt and keeps Chip Runner separate fro
   await expect(page.getByRole('button', { name: 'Dealer Break', exact: true })).toHaveCount(0);
 });
 
-for (const mode of ['tournament', 'cash'] as const) {
-  test(`premium ${mode} fullscreen defaults to cobalt, fits the tablet, and opens a full-card hold menu`, async ({ context, baseURL, page }, testInfo) => {
+const referenceThemeCases = [
+  { mode: 'tournament', theme: undefined },
+  { mode: 'cash', theme: undefined },
+  ...['midnight-reserve','arena-command','emerald-club','arctic-steel'].map(theme => ({ mode: 'tournament' as const, theme })),
+] as const;
+for (const { mode, theme } of referenceThemeCases) {
+  test(`premium ${mode} fullscreen ${theme || "defaults to cobalt"}, fits the tablet, and opens a full-card hold menu`, async ({ context, baseURL, page }, testInfo) => {
     await page.setViewportSize({ width: 1280, height: 832 });
     // Hold wall time steady for the cash badge while timers, hydration and
     // the real entrance animation continue normally.
@@ -1311,7 +1316,7 @@ for (const mode of ['tournament', 'cash'] as const) {
     }));
     await attachWave4Context(context, baseURL, state, {
       tableNumber: mode === 'cash' ? 2 : 4, tournamentName: 'Nightly Bounty', buyinAmount: 360, buyinFee: 40,
-      // No saved theme: this exercises the default used by existing/new accounts.
+      tableTheme: theme, // No saved theme exercises the default.
     });
     await page.goto('/commander/table-tablets');
     // The miniature card opens its actual fullscreen table. The same player
@@ -1325,7 +1330,7 @@ for (const mode of ['tournament', 'cash'] as const) {
     // Geometry is measured after the real fullscreen entrance finishes.
     // Sampling its 200ms scale animation can report a smaller transient box.
     await expect(fullscreen).toHaveCSS('transform', 'none');
-    await expect(fullscreen).toHaveAttribute('data-tablet-theme', 'cobalt-edge');
+    await expect(fullscreen).toHaveAttribute('data-tablet-theme', theme || 'cobalt-edge');
     await expect(fullscreen.getByRole('button', { name: 'Brush', exact: true })).toHaveCount(0);
     await expect(fullscreen.getByRole('button', { name: 'Dealer Break', exact: true })).toHaveCount(0);
     await expect(fullscreen.getByRole('button', { name: 'Chip Runner', exact: true })).toBeVisible();
@@ -1383,9 +1388,9 @@ for (const mode of ['tournament', 'cash'] as const) {
       expect(button.height, `${button.name} touch height`).toBeGreaterThanOrEqual(44);
       expect(button.bottom).toBeLessThanOrEqual(832);
     }
-    const screenshotPath = testInfo.outputPath(`${mode}-cobalt-fullscreen.png`);
+    const screenshotPath = testInfo.outputPath(`${mode}-${theme || "cobalt-edge"}-fullscreen.png`);
     await page.screenshot({ path: screenshotPath, animations: 'disabled' });
-    await testInfo.attach(`${mode}-cobalt-fullscreen`, { path: screenshotPath, contentType: 'image/png' });
+    await testInfo.attach(`${mode}-${theme || "cobalt-edge"}-fullscreen`, { path: screenshotPath, contentType: 'image/png' });
 
     const occupied = fullscreen.getByRole('button', { name: 'Seat 1 Hugh Jennings, Hold For Player Menu', exact: true });
     const seatBounds = await occupied.boundingBox();

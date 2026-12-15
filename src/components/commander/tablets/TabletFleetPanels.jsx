@@ -1045,9 +1045,10 @@ export function FullscreenTableChrome({
 
   return (
     <div data-dark-surface="true" onClickCapture={tabletControlFeedback} className="tt-fullscreen tt-premium" data-tablet-theme={tabletTheme(theme)} style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#1a1f22', display: 'flex', flexDirection: 'column', animation: 'fullscreenIn 0.2s ease-out', overscrollBehavior: 'none', touchAction: 'manipulation', overflow: 'hidden', height: '100vh', width: '100vw' }}>
-      <header className="tt-header"><TabletFeedbackControls /><strong>Table {String(n).padStart(2, '0')}</strong>
-        <span>{isTournamentTable(fullscreenTable) ? tabletTournamentTitle(fullscreenTable._tournamentData || fullscreenTable.tournament) : fullscreenTable.stakes || 'Cash Game'}<small>{venueName}</small></span>
-        <span className="tt-occupancy">{fullscreenSeats.length} / {fullscreenTable.max_seats || 9} Seated</span>
+      <header className="tt-header">
+        <div className="tt-header-identity"><strong>Table {String(n).padStart(2, '0')}</strong><span className="tt-header-venue">{venueName}</span></div>
+        <span className="tt-header-game">{isTournamentTable(fullscreenTable) ? tabletTournamentTitle(fullscreenTable._tournamentData || fullscreenTable.tournament) : fullscreenTable.stakes || 'Cash Game'}<small>{isTournamentTable(fullscreenTable) ? 'Tournament' : 'Cash Game'}</small></span>
+        <div className="tt-header-status"><span className="tt-occupancy">{fullscreenSeats.length} / {fullscreenTable.max_seats || 9} Seated</span><TabletFeedbackControls /></div>
       </header>
       {isNextToBreak && (
         <div
@@ -1176,7 +1177,7 @@ export function FullscreenTableChrome({
         {/* Dealer Quick-Action Tray */}
         <div className="tt-tray">
           <div>
-            <SatinButton
+            <SatinButton data-tablet-action="floor"
               variant={isA ? 'danger' : 'primary'}
               size="md"
               disabled={callFloorSending || pickedUp}
@@ -1232,15 +1233,15 @@ export function FullscreenTableChrome({
               <Bell size={18} aria-hidden="true" /> {pickedUp ? (callFloorStatus === 'en_route' ? 'Floor En Route' : 'Floor Claimed') : isA ? 'Cancel Floor' : 'Call Floor'}
             </SatinButton>
 
-            <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'chip_fill', 'Chip Runner'); }}>
+            <SatinButton data-tablet-action="chips" variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'chip_fill', 'Chip Runner'); }}>
               <Coins size={16} color="#F2F7FF" aria-hidden="true" /> Chip Runner
             </SatinButton>
 
-            <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFoodRequest(n); }}>
+            <SatinButton data-tablet-action="food" variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFoodRequest(n); }}>
               <UtensilsCrossed size={16} color="#F2F7FF" aria-hidden="true" /> Food / Drink
             </SatinButton>
 
-            <SatinButton variant="secondary" size="md" style={{ minHeight: 46 }} onClick={() => { haptic(); setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}>
+            <SatinButton data-tablet-action="high-hand" variant="secondary" size="md" style={{ minHeight: 46 }} onClick={() => { haptic(); setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}>
               <Sparkles size={16} color="#F2F7FF" aria-hidden="true" /> High Hand
             </SatinButton>
 
@@ -1254,7 +1255,7 @@ export function FullscreenTableChrome({
 
           <div>
             {isTournamentTable(fullscreenTable) && fullscreenTable.tournament_id && !showTournamentClock && (
-              <SatinButton
+              <SatinButton data-tablet-action="tournament-clock"
                 variant="secondary"
                 size="md"
                 style={{ minHeight: 46 }}

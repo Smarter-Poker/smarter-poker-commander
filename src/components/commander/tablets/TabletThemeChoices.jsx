@@ -1,6 +1,7 @@
 import { DEFAULT_TABLET_THEME, TABLET_THEMES, tabletTheme } from '../../../lib/commander/tabletTheme';
 import { SatinButton } from '../shared/Satin';
 import s from './TabletThemeChoices.module.css';
+import { tabletTableArt } from '../shared/ClubArenaTable';
 
 /** The same five venue designs in Settings and any contextual design picker. */
 export default function TabletThemeChoices({ value, onChange, disabled = false }) {
@@ -20,23 +21,7 @@ export default function TabletThemeChoices({ value, onChange, disabled = false }
           className={s.choice}
           data-tablet-theme-choice={theme.id}
         >
-          <span
-            className={s.preview}
-            data-theme={theme.id}
-            aria-hidden="true"
-            style={{
-              '--preview-felt': theme.preview.felt,
-              '--preview-rail': theme.preview.rail,
-              '--preview-trim': theme.preview.trim,
-              '--preview-room': theme.preview.room,
-            }}
-          >
-            <span className={s.table}>
-              <span className={s.felt} />
-              {[0, 1, 2, 3, 4, 5].map((seat) => <span key={seat} className={s.seat} data-seat={seat} />)}
-              <span className={s.dealer} />
-            </span>
-          </span>
+          <TabletDesignPreview theme={theme.id} />
           <span className={s.name}>{theme.name}</span>
           <span className={s.description}>{theme.description}</span>
           <span className={s.state}>
@@ -45,5 +30,43 @@ export default function TabletThemeChoices({ value, onChange, disabled = false }
         </SatinButton>
       ))}
     </div>
+  );
+}
+
+// This non-interactive sample uses the live table artwork, seat frame, brand,
+// and service icon classes. No real venue or player information is embedded.
+const EXAMPLE_PLAYERS = ['Player One','Player Two','Player Three','Player Four','Player Five','Player Six','Player Seven'];
+const EXAMPLE_ACTIONS = [['floor','Call Floor'],['chips','Chip Runner'],['food','Food / Drink'],['high-hand','High Hand'],['tournament-clock','Tournament Clock'],['call-clock','Call Clock']];
+function TabletDesignPreview({ theme }) {
+  return (
+    <span className="tt-premium tt-design-preview" data-tablet-theme={theme} aria-hidden="true">
+      <span className="tt-preview-header"><strong>TABLE 04</strong><span>POKER ROOM</span><span>Nightly Bounty</span><span>7 / 9 Seated</span><span>Unlock</span></span>
+      <span className="tt-preview-board">
+        <img src={tabletTableArt(theme)} alt="" draggable={false} data-tablet-theme-art={theme} style={{position:'absolute',top:'51%',left:'50%',width:'94%',height:'97%',transform:'translate(-50%,-50%)'}} />
+        {Array.from({ length: 9 }, (_,i) => {
+          const player = EXAMPLE_PLAYERS[i];
+          return <span key={i} className="ca-seat" data-seat={i+1} data-empty={player ? undefined : 'true'}>
+            <span className="tt-seat-number">{i+1}</span>
+            <span className="ca-seat__avatar">{player ? <span aria-hidden="true">{i+1}</span> : <span className="tt-open-plus">+</span>}</span>
+            <span className="ca-seat__text">
+              <span className="ca-seat__name">{player || 'Open Seat'}</span>
+              <span className="ca-seat__meta">{player ? '15,000 Chips' : 'Tap To Seat'}</span>
+            </span>
+          </span>;
+        })}
+        <span className="ca-seat-center">
+          <span className="tt-felt-identity">
+            <span className="tt-felt-wordmark"><span className="tt-brand-spade">♠</span>Smarter.Poker</span>
+            <span className="tt-felt-venue">POKER ROOM</span>
+            <span className="tt-felt-event">$400 Nightly Bounty</span>
+          </span>
+        </span>
+        <span className="ca-seat--dealer"><span className="ca-seat__card">
+          <span className="ca-seat__avatar" style={{borderRadius:'50%',background:'#243c53',display:'grid',placeItems:'center',fontWeight:900}}>D</span>
+          <span className="ca-seat__text"><span className="tt-dealer-label">DEALER</span><span className="ca-seat__name">Dealer Name</span><span className="ca-seat__meta">Tap To Scan</span></span>
+        </span></span>
+      </span>
+      <span className="tt-preview-dock">{EXAMPLE_ACTIONS.map(([key,label]) => <span key={key} className="tt-preview-key" data-tablet-action={key}>{label}</span>)}</span>
+    </span>
   );
 }
