@@ -183,9 +183,11 @@ export default async function handler(req, res) {
       return {
         freeroll_id: q.freeroll_id,
         freeroll_name: fr.name || 'Promotional Free Roll',
+        qualification_type: fr.qualification_type || 'cash_hours',
         player_id: q.player_id || null,
         player_name: q.player_name || 'Player',
         hours_logged: hoursLogged,
+        points_earned: Math.round(Math.max(0, Number(q.points_earned) || 0) * 100) / 100,
         live_open_hours: liveOpenHours,
         threshold,
         hours_remaining: hoursRemaining,

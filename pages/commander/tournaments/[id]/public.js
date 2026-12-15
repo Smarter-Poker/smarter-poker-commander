@@ -40,6 +40,14 @@ import {
   translatePublicTournamentLabel,
   buildBustToCashConversionOffer,
 } from '../../../../src/lib/commander/tournamentAnalytics';
+import {
+  findPlayerSeatAssignment,
+  buildPreRegistrationFastTrackToken,
+  reconcileBreakChipCounts,
+  buildLateRegLastCallCampaign,
+  buildAnnualPlayerWinLossStatement,
+} from '../../../../src/lib/commander/tournamentOperationsWave5';
+import { qrSymbol } from '../../../../src/lib/commander/qrSymbol';
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
@@ -218,6 +226,16 @@ export default function TournamentPublic() {
   const [careerStats, setCareerStats] = useState(null);
   const [careerLoading, setCareerLoading] = useState(false);
 
+  // Wave 5: Find My Seat, Fast-Track Pre-Reg QR, Live Break Chip Counts, Annual Win/Loss CSV
+  const [findMySeatQuery, setFindMySeatQuery] = useState('');
+  const [preRegName, setPreRegName] = useState('');
+  const [preRegFlight, setPreRegFlight] = useState('Flight A');
+  const [preRegWaiver, setPreRegWaiver] = useState(false);
+  const [preRegToken, setPreRegToken] = useState(null);
+  const [breakChipSubmissions, setBreakChipSubmissions] = useState([]);
+  const [winLossPlayerName, setWinLossPlayerName] = useState('');
+  const [winLossTaxYear, setWinLossTaxYear] = useState(() => String(new Date().getFullYear()));
+
   useEffect(() => {
     if (router.query?.lang && String(router.query.lang).toLowerCase() === 'es') {
       setPublicLang('es');
@@ -299,10 +317,23 @@ export default function TournamentPublic() {
           || tPayload.tournament?.settings?.wave4_telemetry?.feature_moments
         );
         setFeatureMoments(moments);
+        const breakSubs = asArray(
+          cd.break_chip_counts
+          || cd.wave5?.break_chip_counts
+          || ct.settings?.break_chip_counts
+          || ct.settings?.wave5?.break_chip_counts
+          || tPayload.tournament?.settings?.break_chip_counts
+          || tPayload.tournament?.settings?.wave5?.break_chip_counts
+        );
+        setBreakChipSubmissions(breakSubs);
       } else if (tPayload.tournament?.settings?.feature_moments || tPayload.tournament?.settings?.wave4_telemetry?.feature_moments) {
         setFeatureMoments(asArray(
           tPayload.tournament.settings.feature_moments
           || tPayload.tournament.settings.wave4_telemetry?.feature_moments
+        ));
+        setBreakChipSubmissions(asArray(
+          tPayload.tournament?.settings?.break_chip_counts
+          || tPayload.tournament?.settings?.wave5?.break_chip_counts
         ));
       }
 
@@ -716,6 +747,126 @@ export default function TournamentPublic() {
         .slice(0, 6)
     : [];
 
+  // Wave 5: "Find My Seat" instant lookup via findPlayerSeatAssignment
+  const seatLookupPool = livePlayersSorted.map((e) => ({
+    player_id: e.player_id || e.id || null,
+    player_name: getName(e),
+    seat_code: e.seat_code || e.entry_code || e.id || '',
+    table_number: e.table_number ?? 0,
+    seat_number: e.seat_number ?? 0,
+    zone_name: e.zone_name || e.metadata?.zone_name || 'Main Room',
+    chip_count: Number(e.current_chips) || 0,
+  }));
+  const findMySeatMatches = findPlayerSeatAssignment(seatLookupPool, findMySeatQuery);
+
+  // Wave 5: Late-Reg Last-Call countdown banner
+  const lateRegMinutesLeft = (() => {
+    if (!liveLateReg?.isLateRegOpen) return 0;
+    if (liveLateReg.estimatedLateRegCloseIso) {
+      const diffMs = Date.parse(liveLateReg.estimatedLateRegCloseIso) - Date.now();
+      if (Number.isFinite(diffMs)) return Math.max(0, Math.ceil(diffMs / 60000));
+    }
+    return Math.max(0, Number(liveLateReg.minutesRemaining) || 0);
+  })();
+  const lateRegLastCall = liveLateReg?.isLateRegOpen && lateRegMinutesLeft > 0
+    ? buildLateRegLastCallCampaign({
+        minutesRemaining: lateRegMinutesLeft,
+        guaranteedPool: Number(t.guaranteed_pool) || 0,
+        currentPrizePool: prizePool,
+        startingStack: Number(t.starting_chips) || 20000,
+        currentBigBlind: currentBigBlind || 100,
+      })
+    : null;
+
+  // Wave 5: Live Break Chip Counts with Dealer-Verified badges
+  const normalizedBreakSubmissions = breakChipSubmissions.length > 0
+    ? breakChipSubmissions
+    : livePlayersSorted
+        .filter((e) => Number(e.current_chips) > 0 && (e.dealer_verified || e.break_chip_verified || e.chip_count_verified))
+        .map((e) => ({
+          player_id: e.player_id || e.id,
+          player_name: getName(e),
+          table_number: e.table_number || 0,
+          chip_count: Number(e.current_chips) || 0,
+          dealer_verified: Boolean(e.dealer_verified || e.break_chip_verified || e.chip_count_verified),
+        }));
+  const breakChipReconcile = reconcileBreakChipCounts(normalizedBreakSubmissions, {
+    totalChipsInPlay: totalChipsInPlayPublic,
+  });
+
+  // Wave 5: Fast-Track Pre-Reg QR Symbol
+  const preRegQrSymbol = (() => {
+    if (!preRegToken?.token_code) return null;
+    try {
+      const originStr = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : 'https://commander.smarter.poker';
+      return qrSymbol(`${originStr}/commander/tournaments/${encodeURIComponent(String(id || t.id || 'event'))}/public?prereg=${encodeURIComponent(preRegToken.token_code)}`);
+    } catch {
+      return null;
+    }
+  })();
+
+  const handleGenerateFastTrackPreReg = (e) => {
+    e?.preventDefault?.();
+    const cleaned = preRegName.trim();
+    if (!cleaned) {
+      setToast({ type: 'error', text: 'Enter Player Name To Generate Fast-Track QR.' });
+      return;
+    }
+    const generated = buildPreRegistrationFastTrackToken({
+      venueId: t.venue_id || 'venue',
+      tournamentId: id || t.id || 'event',
+      playerName: cleaned,
+      flightLabel: preRegFlight || publicFlightLabel || 'Flight A',
+      waiverAccepted: Boolean(preRegWaiver),
+      waiverVersion: 'TDA-2026-V1',
+      buyinAmount: Number(t.buyin_amount) || 0,
+    });
+    setPreRegToken(generated);
+    setToast({
+      type: 'success',
+      text: generated.cage_fast_track_ready
+        ? `Fast-Track Pre-Reg QR Ready (${generated.token_code}).`
+        : 'Token Created. Accept Digital Media Waiver For 5-Second Cage Fast-Track.',
+    });
+  };
+
+  const handleDownloadAnnualWinLossCsv = () => {
+    const targetName = winLossPlayerName.trim() || (selectedCareerEntry ? getName(selectedCareerEntry) : '') || 'Player';
+    const matchedRows = entries
+      .filter((e) => !winLossPlayerName.trim() || getName(e).toLowerCase().includes(winLossPlayerName.trim().toLowerCase()))
+      .map((e) => ({
+        event_date: t.scheduled_start ? new Date(t.scheduled_start).toLocaleDateString('en-US') : '',
+        tournament_name: t.name || 'Tournament',
+        buyin_amount: Number(t.buyin_amount) || 0,
+        rebuy_amount: (Number(e.rebuy_count) || 0) * (Number(t.rebuy_amount) || Number(t.buyin_amount) || 0),
+        addon_amount: e.addon_taken ? (Number(t.addon_amount) || 0) : 0,
+        payout_amount: Number(e.payout_amount) || 0,
+        bounty_payout: Number(e.bounty_payout || e.bounty_winnings) || 0,
+      }));
+    const statement = buildAnnualPlayerWinLossStatement({
+      playerName: targetName,
+      taxYear: Number(winLossTaxYear) || new Date().getFullYear(),
+      entries: matchedRows,
+    });
+    try {
+      const blob = new Blob([statement.csv_export], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `win-loss-${statement.tax_year}-${targetName.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setToast({
+        type: 'success',
+        text: `Downloaded ${statement.tax_year} Win/Loss CSV (${statement.total_events} Event Row${statement.total_events === 1 ? '' : 's'}).`,
+      });
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Download Annual Win/Loss CSV.' });
+    }
+  };
+
   const pageTitle = t.name ? `${t.name} - ${isCompleted ? 'Results' : isLive ? 'Live' : 'Tournament'}` : 'Tournament';
   const pageDesc = `${t.name || 'Tournament'} - $${t.buyin_amount ?? 0} Buy-In | ${allEntries} Entries | $${prizePool.toLocaleString()} Prize Pool`;
 
@@ -957,6 +1108,33 @@ export default function TournamentPublic() {
               </div>
             )}
 
+            {/* Wave 5: Late-Reg Last-Call Countdown Banner */}
+            {lateRegLastCall && (
+              <div
+                data-testid="public-late-reg-last-call-banner"
+                className={`rounded-xl px-4 py-3 border flex items-center justify-between gap-3 flex-wrap ${
+                  lateRegLastCall.should_trigger_15m
+                    ? 'bg-[#0D192E] border-[#EF4444]'
+                    : 'bg-[#0D192E] border-[#1054AE]'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Clock className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#A9BDD1]">
+                      Late-Reg Last-Call Countdown
+                    </p>
+                    <p className="text-xs sm:text-sm font-extrabold text-[#FFFFFF]">
+                      {lateRegLastCall.lobby_banner_text}
+                    </p>
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-[#0D192E] border border-[#1054AE] text-[11px] font-extrabold text-[#F2F7FF] tabular-nums shrink-0">
+                  {lateRegLastCall.minutes_remaining}m Left · {lateRegLastCall.starting_bb_depth} BB
+                </span>
+              </div>
+            )}
+
             {/* Next Pay Jump Callout */}
             {nextPayJump && (
               <div
@@ -1041,6 +1219,202 @@ export default function TournamentPublic() {
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* Wave 5: Find My Seat Instant Lookup Bar */}
+        {!isCompleted && (
+          <div className="px-4 mt-3">
+            <div
+              data-testid="public-find-my-seat-bar"
+              className="bg-[#0A1829] border border-[#1054AE]/70 rounded-2xl p-4 space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h2 className="text-sm font-extrabold text-[#FFFFFF]">Find My Seat</h2>
+                  <p className="text-xs text-[#9FB3C8]">Instant Seat, Table, Room Zone &amp; Stack Lookup</p>
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#445E77] text-[11px] font-bold text-[#F2F7FF]">
+                  {seatLookupPool.length} Seated
+                </span>
+              </div>
+              <div className="relative">
+                <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                <input
+                  type="text"
+                  value={findMySeatQuery}
+                  onChange={(e) => setFindMySeatQuery(e.target.value)}
+                  placeholder="Type Your Name Or Seat Code To Find Your Seat..."
+                  aria-label="Find My Seat Instant Lookup"
+                  className="w-full pl-9 pr-3 py-2.5 bg-[#0D192E] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                />
+              </div>
+              {findMySeatQuery.trim() && findMySeatMatches.length === 0 && (
+                <p className="text-xs text-[#9FB3C8] text-center py-1">No Seat Assignment Found For &ldquo;{findMySeatQuery.trim()}&rdquo;</p>
+              )}
+              {findMySeatMatches.length > 0 && (
+                <div className="space-y-1.5">
+                  {findMySeatMatches.slice(0, 6).map((m, idx) => (
+                    <div
+                      key={`${m.player_id || m.player_name}-${idx}`}
+                      className="rounded-xl bg-[#0D192E] border border-[#1054AE] px-3 py-2 flex items-center justify-between gap-2 flex-wrap"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-extrabold text-[#FFFFFF] truncate">{m.player_name}</p>
+                        <p className="text-[11px] font-semibold text-[#A9BDD1]">{m.zone_name}</p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="px-2.5 py-1 rounded-lg bg-[#0D192E] border border-[#445E77] text-xs font-extrabold text-[#F2F7FF] tabular-nums">
+                          Table {m.table_number || 'TBD'} · Seat {m.seat_number || 'TBD'}
+                        </span>
+                        {m.chip_count > 0 && (
+                          <span className="text-xs font-bold text-[#A9BDD1] tabular-nums">
+                            {m.chip_count.toLocaleString()} Chips
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Wave 5: Fast-Track Pre-Registration & Digital Media Waiver QR Generator */}
+        {!isCompleted && (
+          <div className="px-4 mt-3">
+            <div
+              data-testid="public-fast-track-prereg-card"
+              className="bg-[#0A1829] border border-[#2A4560] rounded-2xl p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h2 className="text-sm font-extrabold text-[#FFFFFF]">Fast-Track Pre-Registration &amp; Digital Media Waiver</h2>
+                  <p className="text-xs text-[#9FB3C8]">
+                    Generate Your 5-Second Cage Express QR Code And Sign The Digital Media Waiver Before Arrival.
+                  </p>
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#1054AE] text-[10px] font-extrabold text-[#F2F7FF]">
+                  TDA-2026-V1
+                </span>
+              </div>
+              <form onSubmit={handleGenerateFastTrackPreReg} className="space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={preRegName}
+                    onChange={(e) => setPreRegName(e.target.value)}
+                    placeholder="Player Full Name"
+                    aria-label="Pre-Registration Player Name"
+                    className="w-full px-3 py-2 bg-[#0D192E] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={preRegFlight}
+                    onChange={(e) => setPreRegFlight(e.target.value)}
+                    placeholder="Flight Label (e.g., Flight A)"
+                    aria-label="Pre-Registration Flight Label"
+                    className="w-full px-3 py-2 bg-[#0D192E] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                  />
+                </div>
+                <label className="flex items-start gap-2 text-xs text-[#BDD0E2] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={preRegWaiver}
+                    onChange={(e) => setPreRegWaiver(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>I Accept The Official Tournament Rules &amp; Digital Media Release Waiver (TDA-2026-V1).</span>
+                </label>
+                <SatinButton
+                  variant="primary"
+                  size="sm"
+                  type="submit"
+                  data-testid="public-generate-prereg-qr-btn"
+                  className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
+                >
+                  Generate Fast-Track Pre-Reg QR
+                </SatinButton>
+              </form>
+              {preRegToken && (
+                <div
+                  data-testid="public-prereg-qr-result"
+                  className="rounded-xl bg-[#0D192E] border border-[#1054AE] p-3.5 flex flex-col sm:flex-row items-center gap-4"
+                >
+                  {preRegQrSymbol && (
+                    <svg
+                      aria-label="Fast-Track Pre-Registration QR Code"
+                      width={124}
+                      height={124}
+                      viewBox={`-4 -4 ${preRegQrSymbol.width} ${preRegQrSymbol.width}`}
+                      shapeRendering="crispEdges"
+                      className="rounded-lg shrink-0"
+                    >
+                      <rect x="-4" y="-4" width={preRegQrSymbol.width} height={preRegQrSymbol.width} fill="#FFFFFF" />
+                      <path d={preRegQrSymbol.path} fill="#040D18" />
+                    </svg>
+                  )}
+                  <div className="space-y-1 text-center sm:text-left min-w-0">
+                    <p className="text-xs font-extrabold uppercase tracking-wider text-[#A9BDD1]">
+                      Fast-Track Check-In Token
+                    </p>
+                    <p className="text-base font-mono font-black text-[#FFFFFF]">{preRegToken.token_code}</p>
+                    <p className="text-xs font-semibold text-[#F2F7FF]">
+                      {preRegToken.player_name} · {preRegToken.flight_label} · {formatTournamentCurrency(preRegToken.buyin_amount, publicCurrency)}
+                    </p>
+                    <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#1054AE] text-[10px] font-extrabold text-[#F2F7FF]">
+                      {preRegToken.cage_fast_track_ready ? 'Cage Fast-Track Ready' : 'Waiver Pending'}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Wave 5: Live Break Chip Counts Panel (With Dealer-Verified Badges) */}
+        {!isCompleted && breakChipReconcile.top_stacks.length > 0 && (
+          <div className="px-4 mt-3">
+            <div
+              data-testid="public-live-break-chip-counts"
+              className="bg-[#0A1829] border border-[#2A4560] rounded-2xl overflow-hidden"
+            >
+              <div className="px-4 py-3 border-b border-[#2A4560] flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h2 className="text-sm font-extrabold text-[#FFFFFF]">Live Break Chip Counts</h2>
+                  <p className="text-xs text-[#9FB3C8]">
+                    {breakChipReconcile.verified_count} Dealer-Verified · {breakChipReconcile.pending_count} Pending Confirm
+                  </p>
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#1054AE] text-[10px] font-extrabold text-[#F2F7FF]">
+                  Dealer-Verified
+                </span>
+              </div>
+              <div className="divide-y divide-[#2A4560]">
+                {breakChipReconcile.top_stacks.slice(0, 10).map((row, idx) => (
+                  <div key={`${row.player_id || row.player_name}-${idx}`} className="px-4 py-2.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-xs font-extrabold text-[#A9BDD1] w-5">#{idx + 1}</span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#F2F7FF] truncate">{row.player_name}</p>
+                        {row.table_number > 0 && (
+                          <p className="text-[10px] text-[#9FB3C8]">Table {row.table_number}</p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="px-2 py-0.5 rounded bg-[#0D192E] border border-[#1054AE] text-[10px] font-extrabold text-[#F2F7FF]">
+                        {row.badge}
+                      </span>
+                      <span className="text-xs font-extrabold text-[#FFFFFF] tabular-nums">
+                        {Number(row.chip_count || 0).toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         )}
@@ -1353,6 +1727,55 @@ export default function TournamentPublic() {
             </div>
           </div>
         )}
+
+        {/* Wave 5: Self-Service Annual Win/Loss Statement CSV Download */}
+        <div className="px-4 mt-3">
+          <div
+            data-testid="public-annual-win-loss-card"
+            className="bg-[#0A1829] border border-[#2A4560] rounded-2xl p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h2 className="text-sm font-extrabold text-[#FFFFFF]">Annual Win/Loss Statement</h2>
+                <p className="text-xs text-[#9FB3C8]">
+                  Self-Service Tax-Year Tournament Buy-In &amp; Payout Summary CSV Download.
+                </p>
+              </div>
+              <span className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#445E77] text-[10px] font-bold text-[#F2F7FF]">
+                Tax Year {winLossTaxYear}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                type="text"
+                value={winLossPlayerName}
+                onChange={(e) => setWinLossPlayerName(e.target.value)}
+                placeholder="Player Name For Statement"
+                aria-label="Annual Win Loss Player Name"
+                className="sm:col-span-2 w-full px-3 py-2 bg-[#0D192E] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+              />
+              <input
+                type="number"
+                min="2020"
+                max="2035"
+                value={winLossTaxYear}
+                onChange={(e) => setWinLossTaxYear(e.target.value)}
+                aria-label="Annual Win Loss Tax Year"
+                className="w-full px-3 py-2 bg-[#0D192E] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none"
+              />
+            </div>
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              type="button"
+              data-testid="public-download-win-loss-csv-btn"
+              onClick={handleDownloadAnnualWinLossCsv}
+              className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#F2F7FF]"
+            >
+              Download Annual Win/Loss CSV
+            </SatinButton>
+          </div>
+        </div>
 
         {/* Live Top Chip Counts Wall (Top 10 Active Stacks) */}
         {!isCompleted && topTenStacks.length > 0 && (

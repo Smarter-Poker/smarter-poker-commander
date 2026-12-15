@@ -1240,16 +1240,16 @@ export default function FreerollsDisplay() {
               {loading ? (
                 <div className="flex-1 flex flex-col items-center justify-center gap-3">
                   <Loader2 className="w-12 h-12 text-[#F2F7FF] animate-spin" aria-hidden="true" />
-                  <p className="text-lg font-semibold text-[#BDD0E2]">{tr('Loading Free Rolls...')}</p>
+                  <p className="text-lg font-semibold text-[#BDD0E2]">{tx('Loading Free Rolls...')}</p>
                 </div>
               ) : !activeEvent ? (
                 <div className="flex-1 flex flex-col items-center justify-center text-center gap-3 px-4">
                   <Sparkles className="w-14 h-14 text-[#BDD0E2]" aria-hidden="true" />
                   <h2 className="text-2xl sm:text-4xl font-extrabold text-[#FFFFFF]">
-                    {tr('No Active Free Rolls Right Now')}
+                    {tx('No Active Free Rolls Right Now')}
                   </h2>
                   <p className="text-base sm:text-lg text-[#BDD0E2] max-w-xl">
-                    {tr('Ask The Front Desk About Upcoming Loyalty Free Rolls And Qualification Windows.')}
+                    {tx('Ask The Front Desk About Upcoming Loyalty Free Rolls And Qualification Windows.')}
                   </p>
                 </div>
               ) : currentSlide?.kind === 'bubble' ? (
@@ -1271,7 +1271,7 @@ export default function FreerollsDisplay() {
                         </span>
                       )}
                       <span className="text-xs sm:text-sm font-bold px-3 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-[#F2F7FF]">
-                        {activeEvent.bubble.length} {tr('Players Chasing A Seat')}
+                        {activeEvent.bubble.length} {tx('Players Chasing A Seat')}
                       </span>
                     </div>
                   </div>
@@ -1334,7 +1334,7 @@ export default function FreerollsDisplay() {
                       <span className="text-sm font-black px-3.5 py-1 rounded-full bg-[#1054AE] text-[#FFFFFF]">
                         {activeEvent.effectivePrizePool > 0
                           ? `${formatMoney(activeEvent.effectivePrizePool)} GTD`
-                          : tr('Promotional Prizes')}
+                          : tx('Promotional Prizes')}
                       </span>
                     </div>
 
@@ -1346,7 +1346,7 @@ export default function FreerollsDisplay() {
 
                     {asArray(activeEvent.payoutRows).length === 0 ? (
                       <div className="flex-1 flex items-center justify-center text-center text-base text-[#BDD0E2]">
-                        {tr('Official Payout Table Posted At Podium Prior To Shuffle Up And Deal.')}
+                        {tx('Official Payout Table Posted At Podium Prior To Shuffle Up And Deal.')}
                       </div>
                     ) : (
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 content-start overflow-hidden">
@@ -1419,10 +1419,10 @@ export default function FreerollsDisplay() {
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-extrabold uppercase tracking-wider text-[#BDD0E2] flex items-center gap-1.5">
                           <QrCode className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
-                          <span>{tr('Official Rules & Self-Service')}</span>
+                          <span>{tx('Official Rules & Self-Service')}</span>
                         </p>
                         <p className="text-base font-black text-[#FFFFFF] mt-0.5">
-                          {tr('Scan To RSVP, View Rules & Track Hours')}
+                          {tx('Scan To RSVP, View Rules & Track Hours')}
                         </p>
                       </div>
                       <div className="shrink-0 rounded-xl bg-[#FFFFFF] p-1.5">
@@ -1467,20 +1467,20 @@ export default function FreerollsDisplay() {
                       <div className="flex-1 flex flex-col items-center justify-center text-center p-6">
                         <Award className="w-10 h-10 text-[#9FB3C8] mb-2" aria-hidden="true" />
                         <p className="text-lg font-bold text-[#F2F7FF]">
-                          {tr('Qualification Race Is Open!')}
+                          {tx('Qualification Race Is Open!')}
                         </p>
                         <p className="text-sm text-[#BDD0E2] mt-1">
-                          {tr('Swipe In At Your Table To Claim The First Qualifying Spot.')}
+                          {tx('Swipe In At Your Table To Claim The First Qualifying Spot.')}
                         </p>
                       </div>
                     ) : (
                       <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
                         <div className="grid grid-cols-12 gap-2 px-3 py-1.5 text-xs font-extrabold uppercase tracking-wider text-[#9FB3C8] border-b border-[#445E77]/60 shrink-0">
                           <span className="col-span-1">#</span>
-                          <span className="col-span-4">{tr('Player')}</span>
-                          <span className="col-span-3">{tr('Tier')}</span>
+                          <span className="col-span-4">{tx('Player')}</span>
+                          <span className="col-span-3">{tx('Tier')}</span>
                           <span className="col-span-2 text-right">{activeEvent.qualificationMeta.shortLabel}</span>
-                          <span className="col-span-2 text-right">{tr('Stack')}</span>
+                          <span className="col-span-2 text-right">{tx('Stack')}</span>
                         </div>
 
                         <div className="flex-1 min-h-0 flex flex-col justify-start divide-y divide-[#445E77]/40 overflow-hidden">
@@ -1529,14 +1529,14 @@ export default function FreerollsDisplay() {
                             <span>{tx('Seat-Claim Countdown')}</span>
                           </h2>
                           <span className="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-[#1054AE] text-[#FFFFFF]">
-                            {activeEvent.status === 'running' ? tr('Event Live') : tr('Check-In Open')}
+                            {activeEvent.status === 'running' ? tx('Event Live') : tx('Check-In Open')}
                           </span>
                         </div>
 
                         <div className="grid grid-cols-2 gap-2.5 shrink-0">
                           <div className="rounded-xl bg-[#0C55C0]/25 border border-[#1054AE] px-3 py-2 text-center">
                             <p className="text-[11px] font-bold uppercase tracking-wider text-[#BDD0E2]">
-                              {tr('Checked-In')}
+                              {tx('Checked-In')}
                             </p>
                             <p className="text-2xl sm:text-3xl font-black font-mono text-[#FFFFFF] leading-tight">
                               {activeEvent.checkedInCount}
@@ -1550,7 +1550,7 @@ export default function FreerollsDisplay() {
                             }`}
                           >
                             <p className="text-[11px] font-bold uppercase tracking-wider text-[#BDD0E2]">
-                              {tr('Unclaimed Seats')}
+                              {tx('Unclaimed Seats')}
                             </p>
                             <p className="text-2xl sm:text-3xl font-black font-mono text-[#FFFFFF] leading-tight">
                               {activeEvent.unclaimedSeats}
@@ -1562,7 +1562,7 @@ export default function FreerollsDisplay() {
                           <div className="flex items-center justify-between gap-2 pb-1.5 shrink-0">
                             <p className="text-xs font-extrabold uppercase tracking-wider text-[#9FB3C8] flex items-center gap-1.5">
                               <Users className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
-                              <span>{tr('Standby Alternates On Deck')}</span>
+                              <span>{tx('Standby Alternates On Deck')}</span>
                             </p>
                             <span className="text-xs font-mono font-bold text-[#BDD0E2]">
                               {asArray(activeEvent.standbyAlternates).length} Ready
@@ -1571,7 +1571,7 @@ export default function FreerollsDisplay() {
 
                           {asArray(activeEvent.standbyAlternates).length === 0 ? (
                             <div className="flex-1 flex items-center justify-center text-center text-xs sm:text-sm text-[#BDD0E2] px-2">
-                              {tr('See The Podium To Join The Standby Alternate List.')}
+                              {tx('See The Podium To Join The Standby Alternate List.')}
                             </div>
                           ) : (
                             <div className="space-y-1.5 overflow-hidden">
@@ -1589,7 +1589,7 @@ export default function FreerollsDisplay() {
                                     </span>
                                   </div>
                                   <span className="font-mono font-bold text-[#BDD0E2] flex-shrink-0">
-                                    {alt.checkedIn ? tr('At Podium') : alt.metricDisplay}
+                                    {alt.checkedIn ? tx('At Podium') : alt.metricDisplay}
                                   </span>
                                 </div>
                               ))}
@@ -1608,12 +1608,12 @@ export default function FreerollsDisplay() {
                             <Flame className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
                             <span>{tx('On The Bubble Watch')}</span>
                           </h2>
-                          <span className="text-xs font-bold text-[#BDD0E2]">{tr('Closest To Seat')}</span>
+                          <span className="text-xs font-bold text-[#BDD0E2]">{tx('Closest To Seat')}</span>
                         </div>
 
                         {activeEvent.bubble.length === 0 ? (
                           <div className="flex-1 flex items-center justify-center text-center text-sm text-[#BDD0E2] px-2">
-                            {tr('Log Live Sessions With Your Club Card To Appear On Bubble Watch.')}
+                            {tx('Log Live Sessions With Your Club Card To Appear On Bubble Watch.')}
                           </div>
                         ) : (
                           <div className="space-y-2.5 overflow-hidden">
@@ -1693,13 +1693,13 @@ export default function FreerollsDisplay() {
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-extrabold uppercase tracking-wider text-[#9FB3C8] flex items-center gap-1.5">
                           <QrCode className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
-                          <span>{tr('Player Progress & RSVP')}</span>
+                          <span>{tx('Player Progress & RSVP')}</span>
                         </p>
                         <p className="text-sm sm:text-base font-extrabold text-[#FFFFFF] mt-0.5">
-                          {tr('Scan To Track Hours & Confirm Seat')}
+                          {tx('Scan To Track Hours & Confirm Seat')}
                         </p>
                         <p className="text-xs text-[#BDD0E2] mt-0.5">
-                          {tr('Check Live Tier Progress Or Self Check-In On Event Day')}
+                          {tx('Check Live Tier Progress Or Self Check-In On Event Day')}
                         </p>
                       </div>
                       <div className="shrink-0 rounded-xl bg-[#FFFFFF] p-1.5">
@@ -1794,7 +1794,7 @@ export default function FreerollsDisplay() {
               aria-label="Free Rolls Display Footer"
               className="shrink-0 border-t border-[#445E77] bg-[#0A1829] px-5 py-1.5 flex items-center justify-between gap-4 text-xs sm:text-sm text-[#BDD0E2]"
             >
-              <span className="font-semibold">{tr('Powered By Smarter.Poker Club Commander')}</span>
+              <span className="font-semibold">{tx('Powered By Smarter.Poker Club Commander')}</span>
               {freerolls.length > 1 ? (
                 <span className="font-mono font-bold text-[#F2F7FF]">
                   Event {currentIndex + 1} / {freerolls.length}

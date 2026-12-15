@@ -1,9 +1,28 @@
 /** Local synthetic room only. All APIs and external traffic are intercepted. */
 import { test, expect, type BrowserContext } from '@playwright/test';
 import { fakeRoom, settle, unlockIfGated, MEMBER_ID, TOURNAMENT_ID, VENUE_ID } from './staffDeviceFixtures';
+import { expectSettledStaffMenu } from './staffMenuGeometry';
 
 test.use({ serviceWorkers: 'block', video: 'off' });
 test.describe.configure({ timeout: 120_000 });
+
+test('staff menu evidence waits for a visible drawer to finish moving', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setContent('<div id="drawer" style="position:fixed;left:0;top:0;width:300px;height:800px">Staff Menu</div>');
+  const drawer = page.locator('#drawer');
+  await drawer.evaluate(element => {
+    const animation = element.animate([{ transform: 'translateX(-100%)' }, { transform: 'translateX(0)' }], { duration: 300, fill: 'both' });
+    animation.pause();
+    animation.currentTime = 100;
+  });
+  await expect(drawer).toBeVisible();
+  expect((await drawer.boundingBox())!.x).toBeLessThan(0);
+  const settled = expectSettledStaffMenu(drawer, 'Partially Open Navigation');
+  await drawer.evaluate(element => element.getAnimations()[0].play());
+  await settled;
+  expect((await drawer.boundingBox())!.x).toBe(0);
+  expect(await drawer.evaluate(element => element.getAnimations().every(animation => animation.playState === 'finished'))).toBe(true);
+});
 
 const member = {
   id: MEMBER_ID, venue_id: VENUE_ID, first_name: 'Alex', last_name: 'Rivera',
@@ -38,6 +57,37 @@ async function cashierRoom(context: BrowserContext, baseURL: string | undefined,
   await context.route('**/api/health', (route) => route.fulfill({ json: { ok: true, status: 'ok', version: 'local-cobalt-fixture' } }));
   await context.addInitScript(() => localStorage.setItem('commander_cashier_scan_mode_v1', 'profile_only'));
 }
+
+test('scanner status keeps its own space below cashier controls and still re-arms after focus loss', async ({ page, context, baseURL }, info) => {
+  await cashierRoom(context, baseURL, { type: 'club' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/commander/cashier', { waitUntil: 'domcontentloaded' });
+  await settle(page);
+  await unlockIfGated(page);
+  const status = page.getByTestId('commander-scanner-armed-pill');
+  const workspace = page.locator('[data-cashier-mode]').locator('..');
+  await expect(page.getByRole('region', { name: 'Daily Cage Drawer Reconciliation' })).toBeVisible();
+  await expect(status).toHaveText('S740 Ready');
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const position of ['top', 'bottom']) {
+      await page.evaluate(bottom => window.scrollTo(0, bottom ? document.documentElement.scrollHeight : 0), position === 'bottom');
+      await page.screenshot({ path: info.outputPath(`cashier-scanner-${width}-${position}.png`), fullPage: true });
+      const [statusBox, workspaceBox] = await Promise.all([status.boundingBox(), workspace.boundingBox()]);
+      expect(statusBox, 'scanner status is rendered').not.toBeNull();
+      expect(workspaceBox, 'cashier content is rendered').not.toBeNull();
+      expect(statusBox!.y, 'scanner status never covers cashier content').toBeGreaterThanOrEqual(workspaceBox!.y + workspaceBox!.height);
+    }
+  }
+  await expect(status).toHaveCSS('pointer-events', 'none');
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect(status).toHaveText('Scanner Paused · Click To Arm');
+  await expect(status).toHaveCSS('pointer-events', 'auto');
+  await status.click();
+  await expect(status).toHaveText('S740 Ready');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(status).toBeHidden();
+});
 
 for (const width of [1440, 390]) {
   test(`club cashier keeps exact action order, real scan and retained queue draft at ${width}px`, async ({ page, context, baseURL }, info) => {

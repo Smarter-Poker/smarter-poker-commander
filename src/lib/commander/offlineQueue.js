@@ -200,14 +200,20 @@ function hasLocalStorageSafe() {
   }
 }
 
-function openOfflineDatabase() {
+function openOfflineDatabase({ readOnly = false } = {}) {
   const idb = getIndexedDbGlobal();
   if (!idb) return Promise.resolve(null);
 
   return new Promise((resolve) => {
     try {
-      const request = idb.open(IDB_DB_NAME, IDB_DB_VERSION);
+      const request = readOnly ? idb.open(IDB_DB_NAME) : idb.open(IDB_DB_NAME, IDB_DB_VERSION);
       request.onupgradeneeded = (event) => {
+        if (readOnly) {
+          // Diagnostics must not create/upgrade a queue database just to inspect it.
+          try { request.transaction?.abort(); } catch { /* unavailable storage */ }
+          resolve(null);
+          return;
+        }
         const db = event?.target?.result;
         if (db && !db.objectStoreNames.contains(IDB_STORE_NAME)) {
           const store = db.createObjectStore(IDB_STORE_NAME, { keyPath: 'id' });
@@ -352,12 +358,13 @@ export async function enqueueIdbMutation(mutation = {}) {
 
 /**
  * Lists all non-expired mutations stored in the IndexedDB queue (or fallback store),
- * ordered chronologically by `queuedAt`. Safe when `window` / `indexedDB` is undefined.
+ * ordered chronologically by `queuedAt`. `readOnly` preserves expired fallback
+ * records and avoids database creation. Safe when `window` / `indexedDB` is undefined.
  * @returns {Promise<Array<object>>}
  */
-export async function listIdbMutations() {
+export async function listIdbMutations({ readOnly = false } = {}) {
   const now = Date.now();
-  const db = await openOfflineDatabase();
+  const db = await openOfflineDatabase({ readOnly });
 
   if (db) {
     try {
@@ -385,7 +392,7 @@ export async function listIdbMutations() {
   const valid = filterValidIdbMutations(raw, now)
     .sort((a, b) => (Number(a.queuedAt) || 0) - (Number(b.queuedAt) || 0))
     .slice(-MAX_QUEUE_ITEMS);
-  if (valid.length !== raw.length) {
+  if (!readOnly && valid.length !== raw.length) {
     writeFallbackIdbStore(valid);
   }
   return valid;
@@ -437,15 +444,16 @@ export async function removeIdbMutation(id) {
 
 /**
  * Returns live diagnostics for the offline queue across IndexedDB and localStorage.
+ * With `readOnly`, inspection never prunes fallback records or initializes the database.
  * Safe in SSR / Node environments where `window` and `indexedDB` are undefined.
  * @returns {Promise<object>}
  */
-export async function getOfflineQueueStats() {
+export async function getOfflineQueueStats({ readOnly = false } = {}) {
   const idbGlobal = getIndexedDbGlobal();
   const idbAvailable = Boolean(idbGlobal);
   const localStorageAvailable = hasLocalStorageSafe();
-  const localItems = getPendingOfflineActions();
-  const idbItems = await listIdbMutations();
+  const localItems = readOnly ? filterValidItems(readRawQueue()).slice(-MAX_QUEUE_ITEMS) : getPendingOfflineActions();
+  const idbItems = await listIdbMutations({ readOnly });
 
   let storageEngine = 'memory';
   if (idbAvailable) storageEngine = 'indexeddb';

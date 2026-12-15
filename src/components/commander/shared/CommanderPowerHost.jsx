@@ -247,15 +247,21 @@ export function formatFreerollQuickLookupStatus(row) {
   if (qType === 'tournament_points') {
     const pts = Math.round(Number(row.points_earned) || 0);
     const target = Math.round(Number(row.threshold ?? row.qualification_threshold) || 0);
-    const rem = Math.max(0, Number.isFinite(Number(row.remaining)) ? Number(row.remaining) : target - pts);
+    const rawPtsRem = row.points_remaining ?? row.remaining;
+    const hasExplicitPtsRem =
+      rawPtsRem !== null && rawPtsRem !== undefined && rawPtsRem !== '' && Number.isFinite(Number(rawPtsRem));
+    const rem = Math.max(0, hasExplicitPtsRem ? Math.round(Number(rawPtsRem)) : target - pts);
     return target > 0 ? `${pts}/${target} pts · ${rem} Pts To Qualify` : `${pts} Pts Logged`;
   }
   const hrs = Number(row.hours_logged) || 0;
-  const liveHrs = Number(row.live_session_hours ?? row.live_hours) || 0;
+  const liveHrs = Number(row.live_open_hours ?? row.live_session_hours ?? row.live_hours) || 0;
   const target = Number(row.threshold ?? row.qualification_threshold) || 0;
   const totalHrs = hrs + liveHrs;
-  const rem = Number.isFinite(Number(row.remaining))
-    ? Math.max(0, Number(row.remaining))
+  const rawRem = row.hours_remaining ?? row.remaining;
+  const hasExplicitRem =
+    rawRem !== null && rawRem !== undefined && rawRem !== '' && Number.isFinite(Number(rawRem));
+  const rem = hasExplicitRem
+    ? Math.max(0, Number(rawRem))
     : Math.max(0, Math.round((target - totalHrs) * 10) / 10);
   const liveSuffix = liveHrs > 0 ? ` (+${Number(liveHrs.toFixed(1))}h live)` : '';
   if (target > 0) {
@@ -2402,30 +2408,33 @@ export default function CommanderPowerHost() {
         />
       )}
 
-      {/* Live Desktop Window-Focus "Scanner Armed" Pill (bottom-right, non-blocking when armed) */}
+      {/* Keep scanner focus feedback in document flow, clear of page controls. */}
       {venueId && !scanHud && (
-        <button
-          type="button"
-          data-power-host=""
-          data-device-check-skip=""
-          data-testid="commander-scanner-armed-pill"
-          onClick={() => {
-            try { window.focus(); } catch { /* ignore */ }
-            setWindowFocused(true);
-          }}
-          title={windowFocused ? 'Socket Mobile S740 Keyboard Wedge Is Armed On This Tab' : 'Click To Re-Arm Socket Mobile S740 Scanner Focus On This Tab'}
-          className={`hidden md:inline-flex items-center gap-1.5 fixed bottom-3 right-3 z-30 px-2.5 py-1 rounded-full text-xs font-semibold border shadow-lg transition-opacity print:hidden ${
-            windowFocused
-              ? 'bg-[#0A1829]/85 border-[#2A4560] text-[#BDD0E2] opacity-80 pointer-events-none'
-              : 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF] opacity-100 pointer-events-auto'
-          }`}
-        >
-          <span
-            aria-hidden="true"
-            className={`w-2 h-2 rounded-full ${windowFocused ? 'bg-[#1054AE]' : 'bg-[#EF4444]'}`}
-          />
-          {windowFocused ? 'S740 Ready' : 'Scanner Paused · Click To Arm'}
-        </button>
+        <div data-scanner-status-row="" className="hidden md:flex justify-end px-4 py-3 print:hidden">
+          <SatinButton
+            variant={windowFocused ? 'ghost' : 'primary'}
+            size="sm"
+            data-power-host=""
+            data-device-check-skip=""
+            data-testid="commander-scanner-armed-pill"
+            onClick={() => {
+              try { window.focus(); } catch { /* ignore */ }
+              setWindowFocused(true);
+            }}
+            title={windowFocused ? 'Socket Mobile S740 Keyboard Wedge Is Armed On This Tab' : 'Click To Re-Arm Socket Mobile S740 Scanner Focus On This Tab'}
+            className={`items-center gap-1.5 text-xs font-semibold transition-opacity ${
+              windowFocused
+                ? 'text-[#BDD0E2] opacity-80 pointer-events-none'
+                : 'text-[#F2F7FF] opacity-100 pointer-events-auto'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`w-2 h-2 rounded-full ${windowFocused ? 'bg-[#1054AE]' : 'bg-[#EF4444]'}`}
+            />
+            {windowFocused ? 'S740 Ready' : 'Scanner Paused · Click To Arm'}
+          </SatinButton>
+        </div>
       )}
 
       {/* Global Scan-Anywhere Hardware Wedge Badge */}

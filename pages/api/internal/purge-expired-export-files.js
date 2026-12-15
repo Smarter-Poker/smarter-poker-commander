@@ -11,11 +11,11 @@
  * has no pg_net, so pg_cron cannot call out. The hourly
  * commander_purge_expired_exports() keeps clearing the old base64 file_url
  * payloads; this route removes the stored files. It has no schedule of its
- * own: the World Hub's Open Claw dispatcher calls it hourly through a hub
- * relay with a relay ticket (src/lib/relay/relayTicket.js, purpose
+ * own: the World Hub's daily digest calls it once on its claimed morning run
+ * (07:00 America/Chicago) with a relay ticket (src/lib/relay/relayTicket.js, purpose
  * RELAY_PURPOSE_EXPORT_PURGE, signed with SUPABASE_JWT_SECRET). The exports
  * route also purges one room's expired files after each new export, so files
- * still go even before the hub relay is wired.
+ * can also be removed between daily relay runs.
  *
  * Every ticketed call, refused ones too, is recorded in cron_execution_log as
  * /commander/internal/purge-expired-export-files with { purged, failed, checked }.

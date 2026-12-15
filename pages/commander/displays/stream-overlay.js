@@ -36,6 +36,11 @@ import {
 import {
   summarizeMysteryBountyVault,
 } from '../../../src/lib/commander/tournamentAnalytics';
+import {
+  computeMixedGameRotationState,
+  computeSeriesLeaderboardPoints,
+  reconcileBreakChipCounts,
+} from '../../../src/lib/commander/tournamentOperationsWave5';
 
 export { formatPublicPlayerAlias, formatCashFeatureTableSummary };
 
@@ -167,9 +172,12 @@ function ClassicStreamOverlay() {
   const bgMode = firstQueryValue(router.query.bg).toLowerCase() === 'chroma' ? 'chroma' : 'transparent';
   const positionMode = firstQueryValue(router.query.position).toLowerCase() === 'top' ? 'top' : 'bottom';
   const delaySec = clampStreamDelaySeconds(firstQueryValue(router.query.delay_sec || router.query.delaySec));
+  const eventsEnabled = ['1', 'true'].includes(firstQueryValue(router.query.events).toLowerCase());
   const rawWidget = firstQueryValue(router.query.widget).toLowerCase().replace(/_/g, '-');
-  const normalizedWidget = rawWidget === 'heads-up' ? 'headsup' : rawWidget;
-  const widgetMode = ['blinds', 'top10', 'payouts', 'mystery-vault', 'headsup'].includes(normalizedWidget)
+  const normalizedWidget = rawWidget === 'heads-up'
+    ? 'headsup'
+    : (rawWidget === 'pots' || rawWidget === 'poy-leaderboard' ? 'pots-leaderboard' : rawWidget);
+  const widgetMode = ['blinds', 'top10', 'payouts', 'mystery-vault', 'headsup', 'mixed-game', 'pots-leaderboard'].includes(normalizedWidget)
     ? normalizedWidget
     : '';
   const isCashTableMode = Boolean(!widgetMode && !queryTournamentId && queryTableNumber && queryVenueId);
@@ -206,6 +214,7 @@ function ClassicStreamOverlay() {
   const clockAnchorRef = useRef(null);
   const isRunningRef = useRef(false);
   const timerRef = useRef(null);
+  const prevObsEventStateRef = useRef(null);
 
   // Resolve tournamentId directly or auto-discover active/upcoming tournament for venueId
   // When ?table=N is provided without tournamentId, run in Cash Feature Table mode.
@@ -352,13 +361,82 @@ function ClassicStreamOverlay() {
       const payoutsInfo = asObject(cData.payouts);
       const chipsInfo = asObject(cData.chips);
       const chipPlayers = asArray(chipsInfo.players);
+      const wave5Obj = asObject(cData.wave5 || settingsObj.wave5 || settingsObj.wave5_state);
+      const rawBreakSubmissions = asArray(
+        cData.break_chip_counts
+        || wave5Obj.break_chip_counts
+        || settingsObj.break_chip_counts
+      );
+      const breakChipSummary = reconcileBreakChipCounts(rawBreakSubmissions, {
+        totalChipsInPlay: asNumber(mergedTournament.total_chips_in_play, 0),
+      });
+      const verifiedBreakNames = new Set(
+        rawBreakSubmissions
+          .filter((s) => Boolean(s?.dealer_verified))
+          .map((s) => String(s?.player_id || s?.player_name || '').trim().toLowerCase())
+          .filter(Boolean)
+      );
       const leaderRaw = chipPlayers.length > 0 ? chipPlayers[0] : null;
-      const topStacks = chipPlayers.slice(0, 10).map((p, idx) => ({
-        rank: idx + 1,
-        alias: formatPublicPlayerAlias(p?.player_name || p?.name || `Player ${idx + 1}`),
-        chips: asNumber(p?.chips ?? p?.current_chips, 0),
-        seat: p?.seat_number ?? null,
-      }));
+      const topStacks = chipPlayers.slice(0, 10).map((p, idx) => {
+        const pidKey = String(p?.player_id || p?.entry_id || p?.id || '').trim().toLowerCase();
+        const pnameKey = String(p?.player_name || p?.name || '').trim().toLowerCase();
+        const isDealerVerified = Boolean(
+          p?.dealer_verified
+          || p?.chip_count_verified
+          || p?.break_chip_verified
+          || (pidKey && verifiedBreakNames.has(pidKey))
+          || (pnameKey && verifiedBreakNames.has(pnameKey))
+        );
+        return {
+          rank: idx + 1,
+          alias: formatPublicPlayerAlias(p?.player_name || p?.name || `Player ${idx + 1}`),
+          chips: asNumber(p?.chips ?? p?.current_chips, 0),
+          seat: p?.seat_number ?? null,
+          dealerVerified: isDealerVerified,
+        };
+      });
+      const rawMixedCfg = asObject(cData.mixed_game || wave5Obj.mixed_game || settingsObj.mixed_game);
+      const mixedGameState = computeMixedGameRotationState({
+        rotationKey: rawMixedCfg.rotation_key || rawMixedCfg.rotationKey || mergedTournament.game_variant || 'horse',
+        customGames: Array.isArray(rawMixedCfg.custom_games || rawMixedCfg.games) ? (rawMixedCfg.custom_games || rawMixedCfg.games) : null,
+        mode: rawMixedCfg.mode || 'hands',
+        handsPerGame: asNumber(rawMixedCfg.hands_per_game ?? rawMixedCfg.handsPerGame, 8) || 8,
+        minutesPerGame: asNumber(rawMixedCfg.minutes_per_game ?? rawMixedCfg.minutesPerGame, 30) || 30,
+        currentHandNumber: asNumber(rawMixedCfg.current_hand_number ?? rawMixedCfg.currentHandNumber, 1) || 1,
+        elapsedMinutes: asNumber(rawMixedCfg.elapsed_minutes ?? rawMixedCfg.elapsedMinutes, 0),
+        dealerSelectedGame: rawMixedCfg.dealer_selected_game || rawMixedCfg.dealerSelectedGame || '',
+      });
+      const rawPotsCfg = asObject(cData.pots_leaderboard || wave5Obj.pots_leaderboard || settingsObj.pots_leaderboard);
+      const rawPotsStandings = asArray(rawPotsCfg.standings || cData.pots_standings || settingsObj.pots_standings);
+      const rawPotsResults = asArray(rawPotsCfg.event_results || rawPotsCfg.results);
+      const computedPots = rawPotsStandings.length > 0
+        ? {
+            formula: rawPotsCfg.formula || 'wsop_weighted',
+            total_players: rawPotsStandings.length,
+            standings: rawPotsStandings.slice(0, 10).map((row, idx) => ({
+              rank: asNumber(row?.rank, idx + 1),
+              alias: formatPublicPlayerAlias(row?.player_name || row?.name || `Player ${idx + 1}`),
+              points: asNumber(row?.points, 0),
+              wins: asNumber(row?.wins, 0),
+              cashes: asNumber(row?.cashes, 0),
+            })),
+          }
+        : (() => {
+            const calc = computeSeriesLeaderboardPoints(rawPotsResults, {
+              formula: rawPotsCfg.formula || 'wsop_weighted',
+            });
+            return {
+              formula: calc.formula,
+              total_players: calc.total_players,
+              standings: calc.standings.slice(0, 10).map((row) => ({
+                rank: row.rank,
+                alias: formatPublicPlayerAlias(row.player_name),
+                points: row.points,
+                wins: row.wins,
+                cashes: row.cashes,
+              })),
+            };
+          })();
       const rawPlaces = asArray(payoutsInfo.places).length > 0
         ? asArray(payoutsInfo.places)
         : asArray(mergedTournament.payout_structure);
@@ -430,6 +508,9 @@ function ClassicStreamOverlay() {
         topStacks,
         payoutPlaces,
         mysteryVault,
+        mixedGameState,
+        potsLeaderboard: computedPots,
+        breakChipSummary,
       };
 
       if (delaySec > 0) {
@@ -593,6 +674,63 @@ function ClassicStreamOverlay() {
     ? 'Break'
     : `Level ${asNumber(currentBlind?.level, asNumber(tournament.current_level, 0) + 1)}`;
 
+  // Reset OBS event baseline when switching tournament or delay window
+  useEffect(() => {
+    prevObsEventStateRef.current = null;
+  }, [resolvedTournamentId, delaySec]);
+
+  // Emit structured OBS automation events (?events=1) aligned to delayed overlay state
+  useEffect(() => {
+    if (!eventsEnabled || !overlayData || isCashTableMode) return;
+    const displayLevelNum = asNumber(currentBlind?.level, asNumber(tournament.current_level, 0) + 1);
+    const paidPlacesCount = asArray(overlayData.payoutPlaces).length || asNumber(tournament.paying_places, 0);
+    const inTheMoneyNow = Boolean(paidPlacesCount > 0 && playersRemaining > 0 && playersRemaining <= paidPlacesCount);
+    const h4hNow = Boolean(overlayData.handForHand);
+    const finalHandsNow = Boolean(overlayData.clock?.finalHands?.active);
+
+    const prev = prevObsEventStateRef.current;
+    prevObsEventStateRef.current = {
+      level: displayLevelNum,
+      onBreak,
+      inTheMoney: inTheMoneyNow,
+      handForHand: h4hNow,
+      finalHands: finalHandsNow,
+    };
+    if (!prev) return;
+
+    const emitObsEvent = (eventName) => {
+      if (typeof window === 'undefined') return;
+      const payload = {
+        type: 'commander_obs_event',
+        event: eventName,
+        tournamentId: resolvedTournamentId || null,
+        level: displayLevelNum,
+        delaySec,
+        emittedAt: new Date().toISOString(),
+      };
+      try {
+        if (window.parent && typeof window.parent.postMessage === 'function') {
+          window.parent.postMessage(payload, window.location.origin);
+        }
+      } catch { /* ignore postMessage errors */ }
+      try {
+        const BcCtor = typeof window.BroadcastChannel === 'function'
+          ? window.BroadcastChannel
+          : (typeof BroadcastChannel === 'function' ? BroadcastChannel : null);
+        if (BcCtor) {
+          const ch = new BcCtor('commander-obs-events');
+          ch.postMessage(payload);
+          ch.close?.();
+        }
+      } catch { /* ignore BroadcastChannel errors */ }
+    };
+
+    if (!onBreak && displayLevelNum > prev.level) emitObsEvent('level_up');
+    if (inTheMoneyNow && !prev.inTheMoney) emitObsEvent('in_the_money');
+    if (h4hNow && !prev.handForHand) emitObsEvent('hand_for_hand');
+    if (finalHandsNow && !prev.finalHands) emitObsEvent('final_hands');
+  }, [eventsEnabled, overlayData, isCashTableMode, currentBlind?.level, tournament.current_level, tournament.paying_places, playersRemaining, onBreak, resolvedTournamentId, delaySec]);
+
   const statusLabel = formatStatusLabel(tournament.status, isRunning, isPaused, onBreak);
   const isChroma = bgMode === 'chroma';
   const isTopBar = positionMode === 'top';
@@ -613,6 +751,9 @@ function ClassicStreamOverlay() {
     const topStacks = asArray(overlayData?.topStacks);
     const payoutPlaces = asArray(overlayData?.payoutPlaces);
     const mv = overlayData?.mysteryVault || null;
+    const mg = overlayData?.mixedGameState || computeMixedGameRotationState();
+    const potsBoard = overlayData?.potsLeaderboard || { formula: 'wsop_weighted', total_players: 0, standings: [] };
+    const breakChipSummary = overlayData?.breakChipSummary || null;
     const huOne = topStacks[0] || { alias: 'Player 1', chips: 0 };
     const huTwo = topStacks[1] || { alias: 'Player 2', chips: 0 };
     const huTotal = Math.max(1, huOne.chips + huTwo.chips);
@@ -695,12 +836,22 @@ function ClassicStreamOverlay() {
               aria-label="Broadcast Top 10 Chip Counts Widget"
               className="fixed top-6 right-6 z-20 w-[340px] rounded-xl border border-[#1054AE] bg-[#040D18]/94 shadow-2xl backdrop-blur-md overflow-hidden"
             >
-              <div className="px-4 py-2.5 bg-gradient-to-r from-[#0C55C0] via-[#1054AE] to-[#0A1829] flex items-center justify-between">
+              <div className="px-4 py-2.5 bg-gradient-to-r from-[#0C55C0] via-[#1054AE] to-[#0A1829] flex items-center justify-between gap-2">
                 <span className="text-xs font-extrabold uppercase tracking-wider text-[#FFFFFF] flex items-center gap-1.5">
                   <Crown className="w-4 h-4 text-[#F2F7FF]" />
                   Top 10 Chip Counts
                 </span>
-                <span className="text-[11px] font-bold text-[#F2F7FF]">{levelDisplay}</span>
+                <div className="flex items-center gap-1.5">
+                  {(breakChipSummary?.verified_count > 0 || topStacks.some((r) => r.dealerVerified)) && (
+                    <span
+                      data-testid="stream-top10-dealer-verified-badge"
+                      className="px-2 py-0.5 rounded-full bg-[#0D192E] border border-[#1054AE] text-[10px] font-extrabold text-[#F2F7FF]"
+                    >
+                      Dealer-Verified
+                    </span>
+                  )}
+                  <span className="text-[11px] font-bold text-[#F2F7FF]">{levelDisplay}</span>
+                </div>
               </div>
               <div className="divide-y divide-[#1E3A5F]">
                 {topStacks.length === 0 ? (
@@ -709,13 +860,18 @@ function ClassicStreamOverlay() {
                   </p>
                 ) : topStacks.map((row) => (
                   <div key={row.rank} className="px-3.5 py-2 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0">
                       <span className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-extrabold shrink-0 ${
-                        row.rank === 1 ? 'bg-[#0C55C0] text-[#FFFFFF]' : 'bg-[#132240] text-[#A9BDD1]'
+                        row.rank === 1 ? 'bg-[#0C55C0] text-[#FFFFFF]' : 'bg-[#0D192E] border border-[#1E3A5F] text-[#A9BDD1]'
                       }`}>
                         {row.rank}
                       </span>
                       <span className="text-xs font-bold text-[#F2F7FF] truncate">{row.alias}</span>
+                      {row.dealerVerified && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#0D192E] border border-[#1054AE] text-[9px] font-extrabold text-[#F2F7FF] shrink-0">
+                          Dealer-Verified
+                        </span>
+                      )}
                     </div>
                     <div className="text-right shrink-0 tabular-nums">
                       <span className="text-xs font-extrabold text-[#FFFFFF] block">{formatChips(row.chips)}</span>
@@ -851,6 +1007,99 @@ function ClassicStreamOverlay() {
                 </div>
               </div>
             </section>
+          )}
+
+          {widgetMode === 'mixed-game' && (
+            <section
+              aria-label="Broadcast Mixed-Game Rotation Ticker Widget"
+              data-testid="stream-mixed-game-widget"
+              className={`fixed left-6 right-6 z-20 ${isTopBar ? 'top-6' : 'bottom-6'}`}
+            >
+              <div className="max-w-4xl mx-auto rounded-xl border border-[#1054AE] bg-[#040D18]/94 shadow-2xl backdrop-blur-md overflow-hidden">
+                <div className="h-1 w-full bg-gradient-to-r from-[#0C55C0] via-[#1054AE] to-[#0A1829]" />
+                <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="px-2.5 py-1 rounded-full bg-[#0D192E] border border-[#1054AE] text-[11px] font-extrabold uppercase tracking-wider text-[#F2F7FF] shrink-0">
+                      Mixed-Game Rotation
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8] leading-none">
+                        Current Game
+                      </p>
+                      <p className="text-xl font-black text-[#FFFFFF] truncate mt-0.5">
+                        {mg.active_game}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <div className="px-3.5 py-1.5 rounded-lg bg-[#0D192E] border border-[#445E77] shrink-0">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8] leading-none">
+                        Rotation Progress
+                      </p>
+                      <p className="text-sm font-extrabold text-[#F2F7FF] tabular-nums mt-0.5">
+                        {mg.mode === 'minutes'
+                          ? `${mg.units_remaining}m Remaining`
+                          : mg.mode === 'dealers_choice'
+                            ? 'Dealer Button Choice'
+                            : `Hand ${mg.unit_in_game} Of ${mg.units_per_game}`}
+                      </p>
+                    </div>
+                    <div className="px-3.5 py-1.5 rounded-lg bg-[#0D192E] border border-[#1054AE] shrink-0">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8] leading-none">
+                        Up Next
+                      </p>
+                      <p className="text-sm font-extrabold text-[#FFFFFF] mt-0.5">
+                        {mg.next_game}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {widgetMode === 'pots-leaderboard' && (
+            <aside
+              aria-label="Broadcast Player Of The Series Leaderboard Widget"
+              data-testid="stream-pots-leaderboard-widget"
+              className="fixed top-6 right-6 z-20 w-[350px] rounded-xl border border-[#1054AE] bg-[#040D18]/94 shadow-2xl backdrop-blur-md overflow-hidden"
+            >
+              <div className="px-4 py-2.5 bg-gradient-to-r from-[#0C55C0] via-[#1054AE] to-[#0A1829] flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-[#FFFFFF] flex items-center gap-1.5">
+                  <Trophy className="w-4 h-4 text-[#F2F7FF]" />
+                  Player Of The Series
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-[#0D192E] border border-[#445E77] text-[10px] font-bold text-[#F2F7FF]">
+                  POTS / POY
+                </span>
+              </div>
+              <div className="divide-y divide-[#1E3A5F]">
+                {asArray(potsBoard.standings).length === 0 ? (
+                  <p className="p-4 text-xs font-semibold text-[#A9BDD1] text-center">
+                    {loadError || 'Waiting For Series Standings...'}
+                  </p>
+                ) : asArray(potsBoard.standings).map((row) => (
+                  <div key={`${row.rank}-${row.alias}`} className="px-3.5 py-2 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-extrabold shrink-0 ${
+                        row.rank === 1 ? 'bg-[#0C55C0] text-[#FFFFFF]' : 'bg-[#0D192E] border border-[#1E3A5F] text-[#A9BDD1]'
+                      }`}>
+                        {row.rank}
+                      </span>
+                      <div className="min-w-0">
+                        <span className="text-xs font-bold text-[#F2F7FF] truncate block">{row.alias}</span>
+                        <span className="text-[10px] font-semibold text-[#9FB3C8] block">
+                          {row.wins} {row.wins === 1 ? 'Win' : 'Wins'} · {row.cashes} {row.cashes === 1 ? 'Cash' : 'Cashes'}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded bg-[#0D192E] border border-[#1054AE] text-xs font-extrabold text-[#FFFFFF] tabular-nums shrink-0">
+                      {Number(row.points || 0).toLocaleString()} Pts
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </aside>
           )}
         </div>
         {deviceId && (resolvedVenueId || queryVenueId) && (

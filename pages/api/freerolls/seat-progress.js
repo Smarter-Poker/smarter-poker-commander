@@ -115,6 +115,7 @@ export function computeTableSeatFreerollProgress({
   tableSessions = [],
   openPlayerSessions = [],
   qualifications = [],
+  memberUserIdByMemberId = {},
   nowMs = Date.now(),
 } = {}) {
   if (!freeroll || !freeroll.id) return [];
@@ -142,6 +143,15 @@ export function computeTableSeatFreerollProgress({
   const freerollName = String(freeroll.name || 'Club Free Roll');
 
   const seatMap = new Map();
+  const resolveMemberUserId = (memberId) => {
+    if (!memberId) return null;
+    const key = String(memberId);
+    if (memberUserIdByMemberId instanceof Map) return memberUserIdByMemberId.get(key) || null;
+    if (memberUserIdByMemberId && typeof memberUserIdByMemberId === 'object') {
+      return memberUserIdByMemberId[key] || null;
+    }
+    return null;
+  };
 
   for (const ts of Array.isArray(tableSessions) ? tableSessions : []) {
     if (!ts || Number(ts.table_number) !== tableNum) continue;
@@ -152,9 +162,11 @@ export function computeTableSeatFreerollProgress({
       const pMs = Date.parse(String(ts.paused_at));
       if (Number.isFinite(pMs) && nowMs > pMs) pausedMins += (nowMs - pMs) / 60000;
     }
+    const resolvedPlayerId =
+      ts.player_id || resolveMemberUserId(ts.member_id) || ts.member_id || null;
     seatMap.set(seatNum, {
       seat_number: seatNum,
-      player_id: ts.member_id || ts.player_id || null,
+      player_id: resolvedPlayerId,
       player_name: ts.player_name || 'Player',
       open_start_iso: ts.started_at || null,
       paused_minutes: pausedMins,
@@ -172,9 +184,11 @@ export function computeTableSeatFreerollProgress({
       const aMs = Date.parse(String(seat.away_since));
       if (Number.isFinite(aMs) && nowMs > aMs) pausedMins = (nowMs - aMs) / 60000;
     }
+    const resolvedPlayerId =
+      seat.player_id || resolveMemberUserId(seat.member_id) || seat.member_id || null;
     seatMap.set(seatNum, {
       seat_number: seatNum,
-      player_id: seat.player_id || seat.member_id || null,
+      player_id: resolvedPlayerId,
       player_name: seat.player_name || 'Player',
       open_start_iso: seat.seated_at || null,
       paused_minutes: pausedMins,
@@ -226,8 +240,17 @@ export function computeTableSeatFreerollProgress({
       (s.player_name && qualByName.get(String(s.player_name).trim().toLowerCase())) ||
       null;
 
-    const alreadyFoldedOpenHours =
-      Math.max(0, Number(qual?.session_breakdown?.open_session_minutes) || 0) / 60;
+    let foldedOpenMinutes = 0;
+    if (Array.isArray(qual?.session_breakdown)) {
+      for (const entry of qual.session_breakdown) {
+        if (entry && entry.is_open_session === true) {
+          foldedOpenMinutes += Math.max(0, Number(entry.minutes ?? entry.clamped_minutes) || 0);
+        }
+      }
+    } else if (qual?.session_breakdown && typeof qual.session_breakdown === 'object') {
+      foldedOpenMinutes = Math.max(0, Number(qual.session_breakdown.open_session_minutes) || 0);
+    }
+    const alreadyFoldedOpenHours = foldedOpenMinutes / 60;
     const baseStoredHours = Math.max(0, (Number(qual?.hours_logged) || 0) - alreadyFoldedOpenHours);
 
     let liveOpenHours = 0;
@@ -401,6 +424,34 @@ export default async function handler(req, res) {
       }),
     ]);
 
+    const memberIds = Array.from(
+      new Set(
+        [
+          ...(Array.isArray(tableSessions) ? tableSessions : []).map((ts) => ts?.member_id),
+          ...(Array.isArray(tableSeats) ? tableSeats : []).map((seat) =>
+            !seat?.player_id ? seat?.member_id : null
+          ),
+        ].filter(Boolean)
+      )
+    );
+    const memberUserIdByMemberId = {};
+    if (memberIds.length > 0) {
+      const memberRows = await safeRows(() => {
+        let q = supabase
+          .from('commander_members')
+          .select('id, user_id')
+          .eq('venue_id', resolvedVenueId)
+          .in('id', memberIds);
+        if (typeof q?.limit === 'function') q = q.limit(50);
+        return q;
+      });
+      for (const m of memberRows) {
+        if (m?.id && m?.user_id) {
+          memberUserIdByMemberId[String(m.id)] = String(m.user_id);
+        }
+      }
+    }
+
     const seats = computeTableSeatFreerollProgress({
       freeroll: activeFreeroll,
       tableNumber: tableNum,
@@ -408,6 +459,7 @@ export default async function handler(req, res) {
       tableSessions,
       openPlayerSessions,
       qualifications,
+      memberUserIdByMemberId,
       nowMs,
     });
 

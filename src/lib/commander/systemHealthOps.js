@@ -26,8 +26,31 @@ export const MONITORED_CRON_JOBS = Object.freeze([
   STORAGE_PURGE_JOB_NAME,
 ]);
 
+// Keep the normal shared query. If hourly receipts fill the entire window,
+// look up the missing job independently before treating it as never configured.
+export async function readMonitoredCronLogs(client, limit) {
+  const recent = (names, count) => client
+    .from('cron_execution_log')
+    .select('id, job_name, status, started_at, completed_at, duration_ms, error')
+    .in('job_name', names)
+    .order('started_at', { ascending: false })
+    .limit(count);
+  const batch = await recent(MONITORED_CRON_JOBS, limit);
+  if (batch.error || !Array.isArray(batch.data) || batch.data.length < limit) return batch;
+  const missing = MONITORED_CRON_JOBS.filter(name => !batch.data.some(row => row.job_name === name));
+  if (!missing.length) return batch;
+  const older = await recent(missing, 1);
+  if (older.error) return older;
+  return { ...batch, data: batch.data.concat(older.data || []) };
+}
+
 export const PURGE_WARN_MINUTES = 90;
 export const PURGE_CRITICAL_MINUTES = 150;
+// Hub daily-digest invokes the storage relay once on its claimed morning run
+// (07:00 America/Chicago). Allow daily scheduling/DST grace, as for audit anchors.
+export const STORAGE_PURGE_INTERVAL_MINUTES = 24 * 60;
+export const STORAGE_PURGE_WARN_MINUTES = 26 * 60;
+export const STORAGE_PURGE_CRITICAL_MINUTES = 50 * 60;
 export const AUDIT_ANCHOR_WARN_HOURS = 26;
 export const AUDIT_ANCHOR_CRITICAL_HOURS = 50;
 
@@ -99,7 +122,12 @@ function sortAlerts(alerts) {
   return [...alerts].sort((a, b) => (order[a.severity] ?? 9) - (order[b.severity] ?? 9));
 }
 
-function evaluateHourlyJob(jobName, label, rows, nowMs, { required = true } = {}) {
+function evaluateScheduledJob(jobName, label, rows, nowMs, {
+  required = true,
+  expectedIntervalMinutes = 60,
+  warnMinutes = PURGE_WARN_MINUTES,
+  criticalMinutes = PURGE_CRITICAL_MINUTES,
+} = {}) {
   const sorted = [...rows]
     .map((r) => ({
       ...r,
@@ -130,7 +158,7 @@ function evaluateHourlyJob(jobName, label, rows, nowMs, { required = true } = {}
       job: {
         job_name: jobName,
         label,
-        expected_interval_minutes: 60,
+        expected_interval_minutes: expectedIntervalMinutes,
         status: 'critical',
         missed_heartbeat: true,
         last_run_at: null,
@@ -165,7 +193,7 @@ function evaluateHourlyJob(jobName, label, rows, nowMs, { required = true } = {}
       age_minutes: ageMinutes,
       detected_at: new Date(latest._ts).toISOString(),
     });
-  } else if (ageMinutes > PURGE_CRITICAL_MINUTES) {
+  } else if (ageMinutes > criticalMinutes) {
     status = 'critical';
     missedHeartbeat = true;
     alerts.push({
@@ -175,11 +203,11 @@ function evaluateHourlyJob(jobName, label, rows, nowMs, { required = true } = {}
       job_name: jobName,
       severity: 'critical',
       title: `Missed Heartbeat: ${label}`,
-      detail: `Last Successful Run Was ${Math.round(ageMinutes)} Min Ago (Critical Threshold ${PURGE_CRITICAL_MINUTES} Min).`,
+      detail: `Last Successful Run Was ${Math.round(ageMinutes)} Min Ago (Critical Threshold ${criticalMinutes} Min).`,
       age_minutes: ageMinutes,
       detected_at: new Date(latestSuccess._ts).toISOString(),
     });
-  } else if (ageMinutes > PURGE_WARN_MINUTES) {
+  } else if (ageMinutes > warnMinutes) {
     status = 'warning';
     missedHeartbeat = true;
     alerts.push({
@@ -189,7 +217,7 @@ function evaluateHourlyJob(jobName, label, rows, nowMs, { required = true } = {}
       job_name: jobName,
       severity: 'warning',
       title: `Delayed Heartbeat: ${label}`,
-      detail: `Last Successful Run Was ${Math.round(ageMinutes)} Min Ago (Warning Threshold ${PURGE_WARN_MINUTES} Min).`,
+      detail: `Last Successful Run Was ${Math.round(ageMinutes)} Min Ago (Warning Threshold ${warnMinutes} Min).`,
       age_minutes: ageMinutes,
       detected_at: new Date(latestSuccess._ts).toISOString(),
     });
@@ -214,7 +242,7 @@ function evaluateHourlyJob(jobName, label, rows, nowMs, { required = true } = {}
     job: {
       job_name: jobName,
       label,
-      expected_interval_minutes: 60,
+      expected_interval_minutes: expectedIntervalMinutes,
       status,
       missed_heartbeat: missedHeartbeat,
       last_run_at: new Date(latest._ts).toISOString(),
@@ -234,7 +262,7 @@ function evaluateHourlyJob(jobName, label, rows, nowMs, { required = true } = {}
  *
  * Checks:
  *  - `/commander/db/purge-expired-exports` (expected hourly; warn >90m, critical >150m)
- *  - `/commander/internal/purge-expired-export-files` (when present; warn >90m, critical >150m)
+ *  - `/commander/internal/purge-expired-export-files` (daily when present; warn >26h, critical >50h)
  *  - Nightly audit chain verification (`commander_audit_chain_anchors` age >26h warn, >50h critical)
  *  - Any failed status rows in `cron_execution_log`
  */
@@ -270,7 +298,7 @@ export function evaluateCronHeartbeats(logs = [], now = Date.now(), extra = {}) 
   const alerts = [];
 
   // 1. Required hourly DB expired-export purge heartbeat
-  const purgeEval = evaluateHourlyJob(
+  const purgeEval = evaluateScheduledJob(
     PURGE_EXPORTS_JOB_NAME,
     'Expired Export Purge (Hourly)',
     byJob.get(PURGE_EXPORTS_JOB_NAME) || [],
@@ -280,15 +308,20 @@ export function evaluateCronHeartbeats(logs = [], now = Date.now(), extra = {}) 
   jobs.push(purgeEval.job);
   alerts.push(...purgeEval.alerts);
 
-  // 2. Optional Storage object purge relay heartbeat (evaluated when present)
+  // 2. Daily Storage object purge relay heartbeat (evaluated when present)
   const storageRows = byJob.get(STORAGE_PURGE_JOB_NAME) || [];
   if (storageRows.length > 0) {
-    const storageEval = evaluateHourlyJob(
+    const storageEval = evaluateScheduledJob(
       STORAGE_PURGE_JOB_NAME,
       'Export Storage Purge Relay',
       storageRows,
       nowMs,
-      { required: false }
+      {
+        required: false,
+        expectedIntervalMinutes: STORAGE_PURGE_INTERVAL_MINUTES,
+        warnMinutes: STORAGE_PURGE_WARN_MINUTES,
+        criticalMinutes: STORAGE_PURGE_CRITICAL_MINUTES,
+      }
     );
     if (storageEval) {
       jobs.push(storageEval.job);

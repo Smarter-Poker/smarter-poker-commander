@@ -11,6 +11,7 @@ import { useRouter } from 'next/router';
 import { Trophy, Crown, Award, Loader2, DollarSign } from 'lucide-react';
 import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
 import CobaltDisplayPreviewTools from '../../../src/components/commander/displays/CobaltDisplayPreviewTools';
+import portrait from '../../../src/components/commander/displays/CobaltDisplayPortrait.module.css';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import useWakeLock from '../../../src/hooks/useWakeLock';
@@ -624,20 +625,20 @@ export default function LeaderboardDisplay() {
       >
       <div
         onClick={goFS}
-        className="bg-black text-white font-sans select-none flex flex-col"
+        className={`bg-black text-white font-sans select-none flex flex-col ${portrait.preview}`}
         style={{ height: 'var(--commander-public-viewport, 100vh)' }}
       >
         {/* HEADER */}
-        <div className="cmd-device-band bg-[#0C55C0] px-4 sm:px-8 cmd-tv-desktop-px-8 py-4 flex flex-wrap items-center justify-between flex-shrink-0 gap-4">
-          <div className="min-w-[min(100%,12rem)] flex-1">
-            <div className="flex items-center gap-3">
+        <div className={`cmd-device-band bg-[#0C55C0] px-4 sm:px-8 cmd-tv-desktop-px-8 py-4 flex flex-wrap items-center justify-between flex-shrink-0 gap-4 ${portrait.header} ${portrait.leaderboardHeader}`}>
+          <div className={`min-w-[min(100%,12rem)] flex-1 ${portrait.identity}`}>
+            <div className={`flex items-center gap-3 ${portrait.heading}`}>
               {isPreview && (
               <CobaltDisplayPreviewTools title="Leaderboard Display" manageHref="/commander/leaderboard-builder" manageLabel="Build Leaderboards">
                 <DisplayPreviewBackButton />
               </CobaltDisplayPreviewTools>
             )}
               <Trophy className="w-8 h-8 text-[#F2F7FF] shrink-0" />
-              <h1 className="text-3xl font-extrabold truncate">{board?.title ? tr(board.title) : tr('Leaderboard')}</h1>
+              <h1 className={`text-3xl font-extrabold truncate ${portrait.title}`}>{board?.title ? tr(board.title) : tr('Leaderboard')}</h1>
               {bilingual.badgeLabel && (
                 <span data-tv-bilingual-badge={bilingual.mode} className="text-lg bg-[#040D18]/60 border border-white/30 px-2.5 py-0.5 rounded-full font-bold">
                   {bilingual.badgeLabel}
@@ -647,14 +648,14 @@ export default function LeaderboardDisplay() {
               {board?.source === 'league' && <span className="text-lg bg-[#1054AE]/30 text-[#F2F7FF] px-2.5 py-0.5 rounded-full font-bold">{tr('LEAGUE')}</span>}
               {board?.source === 'poy' && <span className="text-lg bg-[#040D18]/45 text-[#F2F7FF] border border-[#1054AE]/50 px-2.5 py-0.5 rounded-full font-bold">{tr('POY STANDINGS')}</span>}
             </div>
-            <p className="text-lg text-[#DCE8F5] mt-0.5 truncate">
+            <p className={`text-lg text-[#DCE8F5] mt-0.5 truncate ${portrait.subtitle}`}>
               {venueName ? `${venueName} · ` : ''}{board?.subtitle}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 min-w-0">
+          <div className={`flex flex-wrap items-center gap-4 min-w-0 ${portrait.actions}`}>
             {isPreview && (
-              <div className="flex items-center gap-1.5 bg-[#040D18]/35 p-1 rounded-full border border-white/15" onClick={e => e.stopPropagation()}>
+              <div className={`flex items-center gap-1.5 bg-[#040D18]/35 p-1 rounded-full border border-white/15 ${portrait.selector}`} onClick={e => e.stopPropagation()}>
                 <SatinChip
                   selected={displayMode === 'standard'}
                   onClick={() => setDisplayMode('standard')}
@@ -672,7 +673,7 @@ export default function LeaderboardDisplay() {
               </div>
             )}
             {isPreview && displayMode === 'standard' && (
-              <div className="flex items-center gap-1.5 bg-black/25 p-1 rounded-full" onClick={e => e.stopPropagation()}>
+              <div className={`flex items-center gap-1.5 bg-black/25 p-1 rounded-full ${portrait.selector}`} onClick={e => e.stopPropagation()}>
                 {PERIOD_OPTIONS.map(opt => (
                   <SatinChip
                     key={opt.value}
@@ -685,12 +686,12 @@ export default function LeaderboardDisplay() {
                 ))}
               </div>
             )}
-            <div className="text-right">
+            <div className={`text-right ${portrait.leaderboardTime}`}>
               <p className="text-xl sm:text-3xl cmd-tv-desktop-text-3xl font-mono font-bold tabular-nums whitespace-nowrap">
                 {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
               </p>
               {boards.length > 1 && (
-                <div className="flex gap-2 justify-end mt-1.5">
+                <div className={`flex gap-2 justify-end mt-1.5 ${portrait.boardNavigation}`}>
                   {boards.map((b, i) => (
                     <SatinButton variant="secondary"
                       key={b.id || i}
@@ -707,7 +708,7 @@ export default function LeaderboardDisplay() {
         </div>
 
         {/* CONTENT */}
-        <div className="cmd-tv-split-row flex-1 overflow-hidden min-h-0 flex">
+        <div className={`cmd-tv-split-row flex-1 overflow-hidden min-h-0 flex ${portrait.body}`}>
           {loading ? (
             <div className="flex-1 flex items-center justify-center">
               <Loader2 className="w-12 h-12 text-[#F2F7FF] animate-spin" />
@@ -729,8 +730,8 @@ export default function LeaderboardDisplay() {
           ) : (
             <>
               {/* Rankings Column — 10ft Readable TV Typography */}
-              <div className="flex-1 overflow-y-auto px-8 py-4">
-                <div className="flex items-center px-4 py-2 text-lg text-[#9FB3C8] uppercase tracking-widest font-bold border-b border-white/10 mb-2">
+              <div className={`flex-1 overflow-y-auto px-8 py-4 ${portrait.rankings}`}>
+                <div className={`flex items-center px-4 py-2 text-lg text-[#9FB3C8] uppercase tracking-widest font-bold border-b border-white/10 mb-2 ${portrait.columns}`}>
                   <span className="w-20 text-center">{tr('Rank')}</span>
                   <span className="flex-1 pl-3">{tr('Player')}</span>
                   <span className="w-44 text-right">{tr(board.scoreHeader)}</span>
@@ -745,14 +746,14 @@ export default function LeaderboardDisplay() {
                   return (
                     <Fragment key={`${board.id}-${i}`}>
                     <div
-                      className="lb-row cmd-tv-row flex items-center px-4 py-3 rounded-xl mb-1.5"
+                      className={`lb-row cmd-tv-row flex items-center px-4 py-3 rounded-xl mb-1.5 ${portrait.row}`}
                       data-rank={rank}
                       style={{
                         animationDelay: `${i * 45}ms`,
                       }}
                     >
                       {/* Rank */}
-                      <div className="w-20 flex items-center justify-center flex-shrink-0 gap-1">
+                      <div className={`w-20 flex items-center justify-center flex-shrink-0 gap-1 ${portrait.rank}`}>
                         {rank === 1 ? (
                           <span className="inline-flex items-center gap-1 text-2xl font-black text-[#F2F7FF]">
                             <Crown className="w-6 h-6" /> 1st
@@ -765,9 +766,9 @@ export default function LeaderboardDisplay() {
                       </div>
 
                       {/* Player */}
-                      <div className="flex-1 flex items-center gap-4 min-w-0 pl-2">
+                      <div className={`flex-1 flex items-center gap-4 min-w-0 pl-2 ${portrait.player}`}>
                         <div
-                          className="w-12 h-12 rounded-full flex-shrink-0 flex items-center justify-center overflow-hidden"
+                          className={`w-12 h-12 rounded-full flex-shrink-0 flex items-center justify-center overflow-hidden ${portrait.avatar}`}
                           style={{ background: mc ? `${mc}24` : 'rgba(255,255,255,0.08)', border: mc ? `2px solid ${mc}70` : '2px solid rgba(255,255,255,0.1)' }}
                         >
                           {entry.avatar
@@ -776,7 +777,7 @@ export default function LeaderboardDisplay() {
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-3 flex-wrap">
-                            <span className={`font-bold truncate ${isTop3 ? 'text-white text-3xl' : 'text-[#DCE8F5] text-2xl'}`}>
+                            <span className={`font-bold truncate ${isTop3 ? 'text-white text-3xl' : 'text-[#DCE8F5] text-2xl'} ${portrait.playerName}`}>
                               {entry.name}
                             </span>
                             {entry.tierBadge && (
@@ -803,7 +804,7 @@ export default function LeaderboardDisplay() {
                               </span>
                             )}
                           </div>
-                          {entry.detail && <p className="text-lg text-[#9FB3C8] truncate mt-0.5">{entry.detail}</p>}
+                          {entry.detail && <p className={`text-lg text-[#9FB3C8] truncate mt-0.5 ${portrait.playerDetail}`}>{entry.detail}</p>}
                           {entry.barPct > 0 && (
                             <div className="h-1.5 bg-white/10 rounded-full mt-1.5 overflow-hidden" style={{ maxWidth: '280px' }}>
                               <div
@@ -820,7 +821,7 @@ export default function LeaderboardDisplay() {
                       </div>
 
                       {/* Score */}
-                      <div className="w-44 text-right flex-shrink-0 pl-3">
+                      <div className={`w-44 text-right flex-shrink-0 pl-3 ${portrait.score}`}>
                         <div className={`font-mono font-extrabold ${isTop3 ? 'text-3xl' : 'text-2xl text-[#DCE8F5]'}`} style={mc ? { color: mc } : {}}>
                           {entry.scoreDisplay}
                         </div>
@@ -840,7 +841,7 @@ export default function LeaderboardDisplay() {
 
               {/* Right-Rail Prize Pool Payout Ladder */}
               {hasPrizeLadder && (
-                <div className="cmd-tv-side-rail w-80 cmd-tv-panel m-3 p-6 flex flex-col flex-shrink-0">
+                <div className={`cmd-tv-side-rail w-80 cmd-tv-panel m-3 p-6 flex flex-col flex-shrink-0 ${portrait.prizes}`}>
                   <div className="flex items-center gap-2 mb-4">
                     <Award className="w-6 h-6 text-[#F2F7FF]" />
                     <h2 className="text-xl font-extrabold uppercase tracking-wider text-[#F2F7FF]">
@@ -857,9 +858,9 @@ export default function LeaderboardDisplay() {
                     </div>
                   )}
 
-                  <div className="space-y-2 overflow-y-auto flex-1">
+                  <div className={`space-y-2 overflow-y-auto flex-1 ${portrait.prizeList}`}>
                     {asArray(board.prizes).map((p, idx) => (
-                      <div key={idx} className="bg-[#0A1829] border border-[#445E77]/60 rounded-xl px-4 py-3 flex items-center justify-between">
+                      <div key={idx} className={`bg-[#0A1829] border border-[#445E77]/60 rounded-xl px-4 py-3 flex items-center justify-between ${portrait.prize}`}>
                         <span className="text-lg font-bold text-[#BDD0E2]">{p.label}</span>
                         <span className="text-xl font-black text-[#F2F7FF] font-mono inline-flex items-center gap-0.5">
                           {p.amount > 0 ? <><DollarSign className="w-4 h-4" />{p.amount.toLocaleString()}</> : (p.text || 'Prize')}
@@ -879,7 +880,7 @@ export default function LeaderboardDisplay() {
         </div>
 
         {/* FOOTER */}
-        <div className="border-t border-white/10 px-6 py-2 flex items-center justify-between flex-shrink-0">
+        <div className={`border-t border-white/10 px-6 py-2 flex items-center justify-between flex-shrink-0 ${portrait.footer}`}>
           <p className="text-[#9FB3C8] text-lg">
             {boards.length > 1 ? `Board ${activeIdx + 1}/${boards.length} · ` : ''}
             {totalMembers > 0 ? `${totalMembers} Members · ` : ''}

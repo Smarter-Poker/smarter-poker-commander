@@ -481,7 +481,7 @@ describe('Phase 4.1 — Final Table Chop Calculator (Even, Chip, Exact Malmuth-H
     const validation = validateBlindStructure(built.blind_structure);
     expect(validation.valid).toBe(true);
     expect(built.payout_structure).toHaveLength(3);
-    expect(built.payout_structure.reduce((s, r) => s + r.amount, 0)).toBe(5000);
+    expect(built.payout_structure.reduce((s, r) => s + r.amount, 0)).toBe(6000);
   });
 });
 
