@@ -32,6 +32,16 @@ const KpiDrillDownDialog = dynamic(
   () => import('../../../src/components/commander/reports/KpiDrillDownDialog'),
   { ssr: false }
 );
+const ComplianceScanAuditFleetPanel = dynamic(
+  () => import('../../../src/components/commander/settings/ComplianceScanAuditFleetPanel'),
+  { ssr: false }
+);
+import {
+  HARDWARE_SCAN_EVENT,
+  isMemberCardScan,
+  isStaffBadgeScan,
+} from '../../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../../src/lib/commander/scanFeedback';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import CobaltWorkspace, { CobaltSection } from '../../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../../src/components/commander/shared/PageBar';
@@ -142,6 +152,60 @@ export default function StaffActivity() {
   const [auditPage, setAuditPage] = useState(1);
   const [auditHasMore, setAuditHasMore] = useState(false);
   const [auditFilters, setAuditFilters] = useState({ category: '', search: '', dateFrom: '', dateTo: '' });
+
+  // Scan Member QR or STAFF- Badge -> Instant In-Place Staff Activity / Audit Filter
+  useEffect(() => {
+    const vid = getStaffData()?.venue_id || null;
+    if (!vid) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!parsed) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      if (isStaffBadgeScan(parsed)) {
+        event.preventDefault();
+        playScanTone('success');
+        setAuditFilters((prev) => ({ ...prev, search: code }));
+        recordScanTelemetry({
+          venueId: vid,
+          eventType: 'report_qr_filter',
+          message: `Staff Activity Badge Filter: ${code}`,
+        });
+        return;
+      }
+      if (!isMemberCardScan(parsed)) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const member = apiData(json).member;
+        if (!res.ok || !json?.success || !member?.id) {
+          playScanTone('error');
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
+        if (fullName) {
+          playScanTone('success');
+          setAuditFilters((prev) => ({ ...prev, search: fullName }));
+          recordScanTelemetry({
+            venueId: vid,
+            eventType: 'report_qr_filter',
+            message: `Staff Activity QR Filter: ${fullName}`,
+            memberId: member.id,
+          });
+        }
+      } catch {
+        playScanTone('error');
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, []);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState('');
   const [auditLoaded, setAuditLoaded] = useState(false);
@@ -1033,6 +1097,7 @@ export default function StaffActivity() {
               )}
             </div>
           </section>
+          <ComplianceScanAuditFleetPanel venueId={getStaffData()?.venue_id || null} />
         </div>
         {drillDown && (
           <KpiDrillDownDialog

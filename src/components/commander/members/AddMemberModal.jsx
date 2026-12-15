@@ -91,6 +91,7 @@ import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 import DeskDisplayPairControl from './DeskDisplayPairControl';
 import useDeskDisplayLink from '../../../lib/commander/useDeskDisplayLink';
 import { makeDeskSessionNonce, counterSignatureToWaiverPayload } from '../../../lib/commander/deskDisplayMirror';
+import { HARDWARE_SCAN_EVENT, isWorldHubProfileScan } from '../../../lib/commander/hardwareWedge';
 
 const SCANNER_BAUD_PREF_KEY = 'commander_id_scanner_baud';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -369,6 +370,7 @@ export default function AddMemberModal({
   venueId,
   venueName = 'Club Commander',
   initialIdData = null,
+  initialWorldHubProfile = null,
   initialOpenScanner = false,
 }) {
   const router = useRouter();
@@ -1219,6 +1221,24 @@ export default function AddMemberModal({
       appliedInitialIdRef.current = null;
     }
     if (initialOpenScanner) setWedgeOpen(true);
+    if (initialWorldHubProfile && initialWorldHubProfile.id) {
+      setSelectedProfile(initialWorldHubProfile);
+      const rawName = String(
+        initialWorldHubProfile.display_full_name
+        || initialWorldHubProfile.full_name
+        || initialWorldHubProfile.display_name
+        || ''
+      ).trim();
+      const parts = rawName ? rawName.split(/\s+/) : [];
+      if (parts.length >= 2) {
+        setForm((prev) => ({
+          ...prev,
+          first_name: prev.first_name || parts[0],
+          last_name: prev.last_name || parts.slice(1).join(' '),
+          photo_url: prev.photo_url || initialWorldHubProfile.avatar_url || '',
+        }));
+      }
+    }
     if (initialIdData && initialIdData.fields && appliedInitialIdRef.current !== initialIdData) {
       appliedInitialIdRef.current = initialIdData;
       applyIdFields(
@@ -1234,7 +1254,48 @@ export default function AddMemberModal({
         },
       );
     }
-  }, [isOpen, initialIdData, initialOpenScanner, applyIdFields, clearPendingIdImages, clearWaiverSignature, resetModalFields]);
+  }, [isOpen, initialIdData, initialWorldHubProfile, initialOpenScanner, applyIdFields, clearPendingIdImages, clearWaiverSignature, resetModalFields]);
+
+  // Allow scanning a Smarter.Poker World Hub Player Profile QR while AddMemberModal is open
+  useEffect(() => {
+    if (!isOpen || !venueId) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isWorldHubProfileScan(parsed)) return;
+      const ref = String(parsed.profileRef || parsed.code || '').trim();
+      if (!ref) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch(
+          `/api/commander/members/profiles-search?q=${encodeURIComponent(ref)}&venue_id=${encodeURIComponent(venueId)}&limit=5`
+        );
+        const json = await res.json().catch(() => null);
+        if (!mountedRef.current || !res.ok || !json?.success) return;
+        const list = Array.isArray(apiData(json).profiles) ? apiData(json).profiles : [];
+        const lower = ref.toLowerCase();
+        const match = list.find((p) => (
+          String(p.id || '').toLowerCase() === lower || String(p.username || '').toLowerCase() === lower
+        )) || list[0];
+        if (!match) return;
+        setSelectedProfile(match);
+        const rawName = String(match.display_full_name || match.full_name || match.display_name || '').trim();
+        const parts = rawName ? rawName.split(/\s+/) : [];
+        if (parts.length >= 2) {
+          setForm((prev) => ({
+            ...prev,
+            first_name: prev.first_name || parts[0],
+            last_name: prev.last_name || parts.slice(1).join(' '),
+            photo_url: prev.photo_url || match.avatar_url || '',
+          }));
+        }
+      } catch {
+        /* ignore */
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [isOpen, venueId]);
 
   useEffect(() => {
     const supported = isWebSerialSupported();

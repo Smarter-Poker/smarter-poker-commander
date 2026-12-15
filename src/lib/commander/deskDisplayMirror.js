@@ -38,7 +38,7 @@ const PAIR_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const DESK_PAIR_CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
 export const DESK_CHANNEL_KEY_RE = /^[A-Za-z0-9_-]{22,64}$/;
 
-export const DESK_DISPLAY_MODES = Object.freeze(['idle', 'details', 'waiver', 'selfie', 'review', 'complete']);
+export const DESK_DISPLAY_MODES = Object.freeze(['idle', 'details', 'waiver', 'selfie', 'review', 'complete', 'checkin']);
 export const DESK_RESPONSE_TYPES = Object.freeze([
   'hello',
   'details_confirmed',
@@ -259,8 +259,8 @@ export function sanitizeDeskSnapshot(raw) {
       : '',
     waiver_signed: src.waiver_signed === true,
     selfie_photo_saved: src.selfie_photo_saved === true,
-    member_number: mode === 'complete' && MEMBER_NUMBER_RE.test(memberNumber) ? memberNumber : null,
-    digital_pass_url: mode === 'complete' ? cleanSafeUrl(src.digital_pass_url) : null,
+    member_number: (mode === 'complete' || mode === 'checkin') && MEMBER_NUMBER_RE.test(memberNumber) ? memberNumber : null,
+    digital_pass_url: (mode === 'complete' || mode === 'checkin') ? cleanSafeUrl(src.digital_pass_url) : null,
   };
 }
 

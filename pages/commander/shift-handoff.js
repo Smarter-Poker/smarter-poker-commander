@@ -34,6 +34,7 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
+import { isHardwareWedgeBurstActive } from '../../src/lib/commander/hardwareWedgeState';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -394,6 +395,7 @@ export default function ShiftHandoff() {
   useEffect(() => {
     if (!ackModalHandoff) return undefined;
     const onKeyDown = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || isHardwareWedgeBurstActive()) return;
       if (e.key >= '0' && e.key <= '9') {
         e.preventDefault();
         setAckPinError('');

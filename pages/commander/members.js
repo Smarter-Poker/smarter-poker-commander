@@ -72,8 +72,17 @@ import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
-import { HARDWARE_SCAN_EVENT, classifyHardwareScan, isDriverLicenseScan } from '../../src/lib/commander/hardwareWedge';
-import { consumePendingAamvaMember, playScanTone } from '../../src/lib/commander/scanFeedback';
+import {
+  HARDWARE_SCAN_EVENT,
+  classifyHardwareScan,
+  isDriverLicenseScan,
+  isWorldHubProfileScan,
+} from '../../src/lib/commander/hardwareWedge';
+import {
+  consumePendingAamvaMember,
+  consumePendingWorldHubProfile,
+  playScanTone,
+} from '../../src/lib/commander/scanFeedback';
 
 const TIER_COLORS = {
   daily: '#1054AE',
@@ -872,6 +881,22 @@ export default function MembersPage() {
     router.replace('/commander/members', undefined, { shallow: true }).catch(() => {});
   }, [router.isReady, router.query?.add_from_id, router, staff, canCreateMember]);
 
+  const [pendingWorldHubProfile, setPendingWorldHubProfile] = useState(null);
+
+  // Consume ephemeral World Hub profile QR handoff when navigated via ?link_hub_profile=1
+  useEffect(() => {
+    if (!staff || !router.isReady || String(router.query?.link_hub_profile || '') !== '1') return;
+    const profile = consumePendingWorldHubProfile(staff);
+    if (profile && canCreateMember) {
+      setSelectedMember(null);
+      setShowScanModal(false);
+      setOpenAddWithScanner(false);
+      setPendingWorldHubProfile(profile);
+      setShowAddModal(true);
+    }
+    router.replace('/commander/members', undefined, { shallow: true }).catch(() => {});
+  }, [router.isReady, router.query?.link_hub_profile, router, staff, canCreateMember]);
+
   const [batchPrintingCards, setBatchPrintingCards] = useState(false);
   const [pickupVerifyMode, setPickupVerifyMode] = useState(false);
   const [verifiedPickups, setVerifiedPickups] = useState([]);
@@ -958,6 +983,42 @@ export default function MembersPage() {
         event.preventDefault();
         playScanTone('success');
         handleScannedIdRecordRef.current?.(parsed.raw);
+        return;
+      }
+      if (isWorldHubProfileScan(parsed)) {
+        const ref = String(parsed.profileRef || parsed.code || '').trim();
+        if (!ref) return;
+        event.preventDefault();
+        try {
+          const res = await commanderFetch(
+            `/api/commander/members/profiles-search?q=${encodeURIComponent(ref)}&venue_id=${encodeURIComponent(venueId)}&limit=5`
+          );
+          const json = await readJson(res);
+          const profiles = asArray(apiData(json).profiles);
+          const lower = ref.toLowerCase();
+          const match = profiles.find((p) => (
+            String(p.id || '').toLowerCase() === lower || String(p.username || '').toLowerCase() === lower
+          )) || profiles[0];
+          if (!res.ok || !json?.success || !match) {
+            playScanTone('error');
+            setToast({ type: 'error', text: 'Smarter.Poker Profile Not Found' });
+            return;
+          }
+          if (match.linked_member?.id) {
+            playScanTone('success');
+            router.push(`/commander/members/${encodeURIComponent(match.linked_member.id)}`);
+            return;
+          }
+          if (canCreateMember) {
+            playScanTone('success');
+            setPendingWorldHubProfile(match);
+            setShowAddModal(true);
+            setToast({ type: 'success', text: `Linked Smarter.Poker Profile: ${match.display_full_name || match.full_name || match.display_name || match.username}` });
+          }
+        } catch {
+          playScanTone('error');
+          setToast({ type: 'error', text: 'Could Not Look Up Smarter.Poker Profile' });
+        }
         return;
       }
       if (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id') return;
@@ -2236,6 +2297,7 @@ export default function MembersPage() {
             onClose={() => {
               setShowAddModal(false);
               setPendingScannedId(null);
+              setPendingWorldHubProfile(null);
               setOpenAddWithScanner(false);
             }}
             onSubmit={handleMemberCreated}
@@ -2243,12 +2305,14 @@ export default function MembersPage() {
             onOpenExistingMember={(existing) => {
               setShowAddModal(false);
               setPendingScannedId(null);
+              setPendingWorldHubProfile(null);
               setOpenAddWithScanner(false);
               if (existing) openMemberDetail(existing);
             }}
             onHandoffNavigate={(url) => {
               setShowAddModal(false);
               setPendingScannedId(null);
+              setPendingWorldHubProfile(null);
               setOpenAddWithScanner(false);
               setTimeout(() => {
                 router.push(url).catch(() => {});
@@ -2257,6 +2321,7 @@ export default function MembersPage() {
             venueId={venueId}
             venueName={venueName}
             initialIdData={pendingScannedId}
+            initialWorldHubProfile={pendingWorldHubProfile}
             initialOpenScanner={openAddWithScanner}
           />
         )}

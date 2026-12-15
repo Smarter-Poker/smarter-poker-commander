@@ -23,6 +23,7 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { useCommanderSync } from '../../../lib/commander/useCommanderSync';
 import { canRoleAccessRoute } from '../../../lib/commander/roleAccess';
 import { apiData, asArray, asNumber, asObject, readJson } from '../../../lib/commander/apiShape';
+import { isHardwareWedgeBurstActive } from '../../../lib/commander/hardwareWedgeState';
 import styles from './DashboardPulseBar.module.css';
 
 const ACTIVE_TOURNAMENT_STATUSES = new Set([
@@ -212,7 +213,7 @@ export default function DashboardPulseBar({
     const handleKeyDown = (e) => {
       const tag = (e.target?.tagName || '').toLowerCase();
       const isEditable = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable;
-      if (e.key === '/' && !isEditable && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (e.key === '/' && !isEditable && !e.metaKey && !e.ctrlKey && !e.altKey && !isHardwareWedgeBurstActive()) {
         e.preventDefault();
         searchInputRef.current?.focus();
         searchInputRef.current?.select();

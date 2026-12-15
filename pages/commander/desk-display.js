@@ -703,6 +703,20 @@ export default function DeskDisplayPage() {
         {qrUrl && <p className="text-lg text-[#BDD0E2]">{deskT(lang, 'scan_card')}</p>}
       </div>
     );
+  } else if (snap.mode === 'checkin') {
+    body = (
+      <div className="w-full max-w-md space-y-5 text-center" data-testid="desk-checkin">
+        <h1 className="text-3xl font-bold text-[#F2F7FF]">{deskT(lang, 'checkin_title', { name: snap.first_name || '' })}</h1>
+        <div className="rounded-3xl p-6 space-y-4 border-2" style={{ borderColor: BLUE, background: '#0A1829' }}>
+          <p className="text-lg font-semibold text-[#F2F7FF]">{venueName}</p>
+          {qrUrl && <img src={qrUrl} alt="" data-testid="desk-checkin-qr" className="mx-auto w-56 h-56 rounded-xl bg-white p-2" />}
+          <p className="text-2xl font-bold text-[#F2F7FF]">{fullName}</p>
+          {snap.plan_name && <p className="text-lg text-[#BDD0E2]">{snap.plan_name}</p>}
+          {snap.member_number && <p className="text-lg text-[#BDD0E2]">{deskT(lang, 'member_number')}: <span className="font-mono text-[#F2F7FF]" data-testid="desk-checkin-member-number">{snap.member_number}</span></p>}
+        </div>
+        <p className="text-base text-[#BDD0E2]">{deskT(lang, 'checkin_sub')}</p>
+      </div>
+    );
   }
 
   return (
