@@ -220,7 +220,10 @@ async function setupLeagueRoom(context: BrowserContext, baseURL: string | undefi
             league: { id: LEAGUE_ID, name: leagues[0].name, season: leagues[0].season, sponsor: leagues[0].scoring_system.sponsor },
             sponsor: leagues[0].scoring_system.sponsor,
             summary: standingsBoard.summary,
-            standings: standingsBoard.standings.map(s => ({ ...s, player_name: s.player_name.split(' ')[0] + ' ' + s.player_name.split(' ')[1][0] + '.' })),
+            standings: standingsBoard.standings.map(s => {
+              const shortName = s.player_name.split(' ')[0] + ' ' + s.player_name.split(' ')[1][0] + '.';
+              return { ...s, name: shortName, player_name: shortName };
+            }),
             payout_ladder: standingsBoard.payout_ladder,
             secondary_awards: standingsBoard.secondary_awards,
             team_standings: [],
