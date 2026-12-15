@@ -233,6 +233,8 @@ export default function TournamentPublic() {
   const [preRegWaiver, setPreRegWaiver] = useState(false);
   const [preRegToken, setPreRegToken] = useState(null);
   const [breakChipSubmissions, setBreakChipSubmissions] = useState([]);
+  const [breakChipTelemetry, setBreakChipTelemetry] = useState(null);
+  const [serverLateRegLastCall, setServerLateRegLastCall] = useState(null);
   const [winLossPlayerName, setWinLossPlayerName] = useState('');
   const [winLossTaxYear, setWinLossTaxYear] = useState(() => String(new Date().getFullYear()));
 
@@ -282,6 +284,9 @@ export default function TournamentPublic() {
       }
 
       const cd = apiData(cRes);
+      const tSettings = asObject(tPayload.tournament?.settings);
+      const ctSettings = asObject(cd.tournament?.settings);
+      const wave5Tel = asObject(cd.wave5_telemetry || ctSettings.wave5_telemetry || tSettings.wave5_telemetry);
       if (Object.keys(cd).length > 0) {
         const cb = asObject(cd.currentBlind);
         const ck = asObject(cd.clock);
@@ -311,31 +316,53 @@ export default function TournamentPublic() {
         const moments = asArray(
           cd.wave4_telemetry?.feature_moments
           || cd.feature_moments
-          || ct.settings?.feature_moments
-          || ct.settings?.wave4_telemetry?.feature_moments
-          || tPayload.tournament?.settings?.feature_moments
-          || tPayload.tournament?.settings?.wave4_telemetry?.feature_moments
+          || ctSettings.feature_moments
+          || ctSettings.wave4_telemetry?.feature_moments
+          || tSettings.feature_moments
+          || tSettings.wave4_telemetry?.feature_moments
         );
         setFeatureMoments(moments);
-        const breakSubs = asArray(
-          cd.break_chip_counts
-          || cd.wave5?.break_chip_counts
-          || ct.settings?.break_chip_counts
-          || ct.settings?.wave5?.break_chip_counts
-          || tPayload.tournament?.settings?.break_chip_counts
-          || tPayload.tournament?.settings?.wave5?.break_chip_counts
-        );
-        setBreakChipSubmissions(breakSubs);
-      } else if (tPayload.tournament?.settings?.feature_moments || tPayload.tournament?.settings?.wave4_telemetry?.feature_moments) {
-        setFeatureMoments(asArray(
-          tPayload.tournament.settings.feature_moments
-          || tPayload.tournament.settings.wave4_telemetry?.feature_moments
-        ));
-        setBreakChipSubmissions(asArray(
-          tPayload.tournament?.settings?.break_chip_counts
-          || tPayload.tournament?.settings?.wave5?.break_chip_counts
-        ));
+        setServerLateRegLastCall(wave5Tel.late_reg_last_call || null);
+      } else {
+        if (tSettings.feature_moments || tSettings.wave4_telemetry?.feature_moments) {
+          setFeatureMoments(asArray(
+            tSettings.feature_moments
+            || tSettings.wave4_telemetry?.feature_moments
+          ));
+        }
+        setServerLateRegLastCall(wave5Tel.late_reg_last_call || null);
       }
+
+      const rawTelBreak = wave5Tel.break_chip_counts;
+      const telBreakObj = rawTelBreak && typeof rawTelBreak === 'object' && !Array.isArray(rawTelBreak)
+        ? rawTelBreak
+        : null;
+      const rawSettingsBreak = ctSettings.wave5_break_chips ?? tSettings.wave5_break_chips;
+      const settingsBreakObj = rawSettingsBreak && typeof rawSettingsBreak === 'object' && !Array.isArray(rawSettingsBreak)
+        ? rawSettingsBreak
+        : null;
+      const breakSubs = asArray(
+        telBreakObj?.submissions
+        || telBreakObj?.entries
+        || (Array.isArray(rawTelBreak) ? rawTelBreak : null)
+        || settingsBreakObj?.submissions
+        || settingsBreakObj?.entries
+        || (Array.isArray(rawSettingsBreak) ? rawSettingsBreak : null)
+        || cd.break_chip_counts
+        || cd.wave5?.break_chip_counts
+        || ctSettings.break_chip_counts
+        || ctSettings.wave5?.break_chip_counts
+        || tSettings.break_chip_counts
+        || tSettings.wave5?.break_chip_counts
+      );
+      setBreakChipSubmissions(breakSubs);
+      setBreakChipTelemetry(
+        telBreakObj && typeof telBreakObj.verified_count === 'number'
+          ? telBreakObj
+          : (settingsBreakObj?.summary && typeof settingsBreakObj.summary.verified_count === 'number'
+            ? settingsBreakObj.summary
+            : null)
+      );
 
       const ePayload = apiData(eRes);
       const loadedEntries = asArray(ePayload.entries).length > 0
@@ -401,52 +428,30 @@ export default function TournamentPublic() {
     return () => ctrl.abort();
   }, [tournament?.venue_id]);
 
-  // Verified Player Tournament Career Stats lookup when a player selects an entry
-  const loadPlayerCareerStats = useCallback(async (entry) => {
+  // Single-Event Public Player Summary (computed locally without calling staff-only endpoints)
+  const loadPlayerCareerStats = useCallback((entry) => {
     if (!entry) return;
     setSelectedCareerEntry(entry);
-    const pid = entry.player_id || entry.user_id || entry.metadata?.member_id || entry.id || '';
-    const mid = entry.metadata?.member_id || '';
-    const fallbackCashes = Number(entry.payout_amount) > 0 ? 1 : 0;
-    const fallbackWins = Number(entry.finish_position) === 1 ? 1 : 0;
-    const fallbackFinished = entry.finish_position ? 1 : 0;
-    const fallbackSummary = {
-      total_cashes: fallbackCashes,
-      total_wins: fallbackWins,
-      itm_pct: fallbackFinished > 0 ? Math.round((fallbackCashes / fallbackFinished) * 1000) / 10 : 0,
-      total_earnings: Number(entry.payout_amount) || 0,
-    };
-    if (!pid) {
-      setCareerStats(fallbackSummary);
-      return;
-    }
-    setCareerLoading(true);
-    try {
-      const qs = new URLSearchParams({
-        player_id: String(pid),
-        member_id: String(mid || pid),
-      });
-      const res = await commanderFetch(`/api/commander/tournaments/player-results?${qs.toString()}`);
-      const json = await res.json().catch(() => null);
-      if (res.ok && json?.success) {
-        const d = apiData(json);
-        const vcp = asObject(d.verified_career_profile);
-        const sum = asObject(d.summary);
-        setCareerStats({
-          total_cashes: Number(vcp.total_cashes ?? d.total_cashes ?? sum.total_cashes ?? sum.cashes ?? fallbackSummary.total_cashes) || 0,
-          total_wins: Number(vcp.total_wins ?? d.total_wins ?? sum.total_wins ?? sum.wins ?? fallbackSummary.total_wins) || 0,
-          itm_pct: Number(vcp.itm_pct ?? d.itm_pct ?? sum.itm_pct ?? sum.itm_rate ?? fallbackSummary.itm_pct) || 0,
-          total_earnings: Number(vcp.total_earnings ?? d.total_earnings ?? sum.total_earnings ?? sum.total_winnings ?? fallbackSummary.total_earnings) || 0,
-        });
-      } else {
-        setCareerStats(fallbackSummary);
-      }
-    } catch {
-      setCareerStats(fallbackSummary);
-    } finally {
-      setCareerLoading(false);
-    }
-  }, []);
+    setCareerLoading(false);
+    const targetName = getName(entry).trim().toLowerCase();
+    const targetPid = String(entry.player_id || entry.user_id || entry.metadata?.member_id || '').trim();
+    const matchingEntries = entries.filter((e) => {
+      if (targetPid && String(e.player_id || e.user_id || e.metadata?.member_id || '').trim() === targetPid) return true;
+      return Boolean(targetName && getName(e).trim().toLowerCase() === targetName);
+    });
+    const scoped = matchingEntries.length > 0 ? matchingEntries : [entry];
+    const totalCashes = scoped.filter((e) => Number(e.payout_amount) > 0).length;
+    const totalWins = scoped.filter((e) => Number(e.finish_position) === 1).length;
+    const finishedCount = scoped.filter((e) => Boolean(e.finish_position)).length;
+    const totalEarnings = scoped.reduce((sum, e) => sum + (Number(e.payout_amount) || 0), 0);
+    setCareerStats({
+      total_cashes: totalCashes,
+      total_wins: totalWins,
+      itm_pct: finishedCount > 0 ? Math.round((totalCashes / finishedCount) * 1000) / 10 : 0,
+      total_earnings: totalEarnings,
+      scope: 'single_event',
+    });
+  }, [entries]);
 
   const handleShare = async () => {
     const url = pageUrl || (typeof window !== 'undefined' ? window.location.href : '');
@@ -759,24 +764,83 @@ export default function TournamentPublic() {
   }));
   const findMySeatMatches = findPlayerSeatAssignment(seatLookupPool, findMySeatQuery);
 
-  // Wave 5: Late-Reg Last-Call countdown banner
+  // Wave 5: Late-Reg Last-Call countdown banner (pure server telemetry or liveLateReg.minutesRemaining; zero Date.now() in render)
   const lateRegMinutesLeft = (() => {
-    if (!liveLateReg?.isLateRegOpen) return 0;
-    if (liveLateReg.estimatedLateRegCloseIso) {
-      const diffMs = Date.parse(liveLateReg.estimatedLateRegCloseIso) - Date.now();
-      if (Number.isFinite(diffMs)) return Math.max(0, Math.ceil(diffMs / 60000));
+    if (serverLateRegLastCall && Number.isFinite(Number(serverLateRegLastCall.minutes_remaining))) {
+      return Math.max(0, Number(serverLateRegLastCall.minutes_remaining));
     }
+    if (!liveLateReg?.isLateRegOpen) return 0;
     return Math.max(0, Number(liveLateReg.minutesRemaining) || 0);
   })();
-  const lateRegLastCall = liveLateReg?.isLateRegOpen && lateRegMinutesLeft > 0
-    ? buildLateRegLastCallCampaign({
+  const lateRegLastCall = (() => {
+    if (serverLateRegLastCall && (serverLateRegLastCall.headline || Number(serverLateRegLastCall.minutes_remaining) > 0)) {
+      return serverLateRegLastCall;
+    }
+    if (liveLateReg?.isLateRegOpen && lateRegMinutesLeft > 0) {
+      return buildLateRegLastCallCampaign({
         minutesRemaining: lateRegMinutesLeft,
         guaranteedPool: Number(t.guaranteed_pool) || 0,
         currentPrizePool: prizePool,
         startingStack: Number(t.starting_chips) || 20000,
         currentBigBlind: currentBigBlind || 100,
-      })
-    : null;
+      });
+    }
+    return null;
+  })();
+
+  // Wave 5: QR Deep-Link query params (?prereg=, ?entry=, ?voucher=, ?payout_pass=)
+  const qrDeepLink = (() => {
+    const readParam = (v) => (Array.isArray(v) ? String(v[0] || '').trim() : String(v || '').trim());
+    const preregCode = readParam(router.query?.prereg);
+    if (preregCode) {
+      return {
+        kind: 'prereg',
+        code: preregCode,
+        badge: 'Fast-Track Pre-Reg Verified',
+        title: 'Pre-Registration Check-In Pass',
+        detail: 'Present This QR Code And Photo ID At The Tournament Cage Express Lane For 5-Second Seat Assignment.',
+      };
+    }
+    const entryCode = readParam(router.query?.entry);
+    if (entryCode) {
+      const matched = entries.find(
+        (e) => String(e.id || '') === entryCode
+          || String(e.entry_code || '') === entryCode
+          || String(e.wristband_code || '') === entryCode
+          || String(e.seat_code || '') === entryCode
+      );
+      return {
+        kind: 'entry',
+        code: entryCode,
+        badge: 'Entry Wristband Verified',
+        title: matched ? `${getName(matched)} · Table ${matched.table_number || 'TBD'} Seat ${matched.seat_number || 'TBD'}` : 'Festival Entry Wristband Pass',
+        detail: matched
+          ? `Active Stack: ${Number(matched.current_chips || 0).toLocaleString()} Chips. Keep Wristband Visible At Your Assigned Seat.`
+          : 'Verified Festival Entry Pass. Check Your Live Table And Seat Assignment Below.',
+      };
+    }
+    const voucherCode = readParam(router.query?.voucher);
+    if (voucherCode) {
+      return {
+        kind: 'voucher',
+        code: voucherCode,
+        badge: 'Satellite Voucher Verified',
+        title: 'Satellite Seat Award Voucher',
+        detail: 'Present This Verified Voucher Code And Photo ID At The Tournament Cage To Claim Your Target Event Seat.',
+      };
+    }
+    const payoutPassCode = readParam(router.query?.payout_pass);
+    if (payoutPassCode) {
+      return {
+        kind: 'payout_pass',
+        code: payoutPassCode,
+        badge: 'Express Payout Pass Verified',
+        title: 'ITM Express Cage Payout Pass',
+        detail: 'Present This Pass And Photo ID At The Tournament Cage Express Lane For Disbursement.',
+      };
+    }
+    return null;
+  })();
 
   // Wave 5: Live Break Chip Counts with Dealer-Verified badges
   const normalizedBreakSubmissions = breakChipSubmissions.length > 0
@@ -790,9 +854,12 @@ export default function TournamentPublic() {
           chip_count: Number(e.current_chips) || 0,
           dealer_verified: Boolean(e.dealer_verified || e.break_chip_verified || e.chip_count_verified),
         }));
-  const breakChipReconcile = reconcileBreakChipCounts(normalizedBreakSubmissions, {
+  const computedBreakReconcile = reconcileBreakChipCounts(normalizedBreakSubmissions, {
     totalChipsInPlay: totalChipsInPlayPublic,
   });
+  const breakChipReconcile = breakChipTelemetry && typeof breakChipTelemetry.verified_count === 'number'
+    ? { ...computedBreakReconcile, ...breakChipTelemetry }
+    : computedBreakReconcile;
 
   // Wave 5: Fast-Track Pre-Reg QR Symbol
   const preRegQrSymbol = (() => {
@@ -832,20 +899,39 @@ export default function TournamentPublic() {
 
   const handleDownloadAnnualWinLossCsv = () => {
     const targetName = winLossPlayerName.trim() || (selectedCareerEntry ? getName(selectedCareerEntry) : '') || 'Player';
+    const selectedYear = Number(winLossTaxYear) || new Date().getFullYear();
+    const parseValidDate = (val) => {
+      if (!val) return null;
+      const d = new Date(val);
+      return Number.isFinite(d.getTime()) ? d : null;
+    };
+    const eventDt = parseValidDate(t.scheduled_start || t.created_at);
     const matchedRows = entries
-      .filter((e) => !winLossPlayerName.trim() || getName(e).toLowerCase().includes(winLossPlayerName.trim().toLowerCase()))
-      .map((e) => ({
-        event_date: t.scheduled_start ? new Date(t.scheduled_start).toLocaleDateString('en-US') : '',
-        tournament_name: t.name || 'Tournament',
-        buyin_amount: Number(t.buyin_amount) || 0,
-        rebuy_amount: (Number(e.rebuy_count) || 0) * (Number(t.rebuy_amount) || Number(t.buyin_amount) || 0),
-        addon_amount: e.addon_taken ? (Number(t.addon_amount) || 0) : 0,
-        payout_amount: Number(e.payout_amount) || 0,
-        bounty_payout: Number(e.bounty_payout || e.bounty_winnings) || 0,
-      }));
+      .filter((e) => {
+        if (winLossPlayerName.trim() && !getName(e).toLowerCase().includes(winLossPlayerName.trim().toLowerCase())) {
+          return false;
+        }
+        const rowDt = parseValidDate(e.created_at || t.scheduled_start || t.created_at) || eventDt;
+        if (rowDt && rowDt.getFullYear() !== selectedYear) {
+          return false;
+        }
+        return true;
+      })
+      .map((e) => {
+        const rowDt = parseValidDate(e.created_at || t.scheduled_start || t.created_at) || eventDt;
+        return {
+          event_date: rowDt ? rowDt.toLocaleDateString('en-US') : '',
+          tournament_name: t.name || 'Tournament',
+          buyin_amount: Number(t.buyin_amount) || 0,
+          rebuy_amount: (Number(e.rebuy_count) || 0) * (Number(t.rebuy_amount) || Number(t.buyin_amount) || 0),
+          addon_amount: e.addon_taken ? (Number(t.addon_amount) || 0) : 0,
+          payout_amount: Number(e.payout_amount) || 0,
+          bounty_payout: Number(e.bounty_payout || e.bounty_winnings) || 0,
+        };
+      });
     const statement = buildAnnualPlayerWinLossStatement({
       playerName: targetName,
-      taxYear: Number(winLossTaxYear) || new Date().getFullYear(),
+      taxYear: selectedYear,
       entries: matchedRows,
     });
     try {
@@ -860,10 +946,10 @@ export default function TournamentPublic() {
       URL.revokeObjectURL(url);
       setToast({
         type: 'success',
-        text: `Downloaded ${statement.tax_year} Win/Loss CSV (${statement.total_events} Event Row${statement.total_events === 1 ? '' : 's'}).`,
+        text: `Downloaded ${statement.tax_year} Single-Event Win/Loss CSV (${statement.total_events} Row${statement.total_events === 1 ? '' : 's'}).`,
       });
     } catch {
-      setToast({ type: 'error', text: 'Could Not Download Annual Win/Loss CSV.' });
+      setToast({ type: 'error', text: 'Could Not Download Win/Loss CSV.' });
     }
   };
 
@@ -949,6 +1035,28 @@ export default function TournamentPublic() {
             {publicShotClock.enabled && <span>· Table-Tablet Shot Clock: {publicShotClock.seconds}s</span>}
           </div>
         </div>
+
+        {/* QR Deep-Link Verified Status Card (?prereg=, ?entry=, ?voucher=, ?payout_pass=) */}
+        {qrDeepLink && (
+          <div className="mx-4 mt-4">
+            <div
+              data-testid="public-qr-deeplink-card"
+              data-deeplink-kind={qrDeepLink.kind}
+              className="bg-[#0D192E] border-2 border-[#1054AE] rounded-2xl p-4 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="px-2.5 py-0.5 rounded-full bg-[#1054AE] text-[10px] font-extrabold uppercase tracking-wider text-[#FFFFFF]">
+                  {qrDeepLink.badge}
+                </span>
+                <span className="font-mono text-xs font-extrabold text-[#F2F7FF] bg-[#0A1829] border border-[#445E77] px-2.5 py-0.5 rounded-lg">
+                  {qrDeepLink.code}
+                </span>
+              </div>
+              <p className="text-sm font-extrabold text-[#FFFFFF]">{qrDeepLink.title}</p>
+              <p className="text-xs text-[#BDD0E2] leading-relaxed">{qrDeepLink.detail}</p>
+            </div>
+          </div>
+        )}
 
         {/* Live Clock (if running / paused / break / hand-for-hand / final table) */}
         {clock && isLive && (
@@ -1177,7 +1285,7 @@ export default function TournamentPublic() {
                   className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold border ${
                     mysteryVaultPublic.isActivated
                       ? 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF]'
-                      : 'bg-[#132240] border-[#445E77] text-[#A9BDD1]'
+                      : 'bg-[#0D192E] border-[#445E77] text-[#A9BDD1]'
                   }`}
                 >
                   {mysteryVaultPublic.activationLabel}
@@ -1210,7 +1318,7 @@ export default function TournamentPublic() {
                       key={`${tier.index}-${tier.amount}`}
                       className={`px-2.5 py-1 rounded-lg text-xs font-bold border tabular-nums ${
                         tier.remaining > 0
-                          ? 'bg-[#132240] border-[#1054AE] text-[#F2F7FF]'
+                          ? 'bg-[#0D192E] border-[#1054AE] text-[#F2F7FF]'
                           : 'bg-[#0D192E] border-[#1E3A5F] text-[#A9BDD1] line-through opacity-60'
                       }`}
                     >
@@ -1609,7 +1717,7 @@ export default function TournamentPublic() {
                             : `${g.waitlist_count} Waiting (~${g.estimated_wait_minutes}m)`}
                         </p>
                       </div>
-                      <span className="px-2 py-0.5 rounded bg-[#132240] border border-[#445E77] text-[10px] font-bold text-[#F2F7FF]">
+                      <span className="px-2 py-0.5 rounded bg-[#0D192E] border border-[#445E77] text-[10px] font-bold text-[#F2F7FF]">
                         {g.instant_seat_available ? 'Open Seat' : 'Waitlist'}
                       </span>
                     </div>
@@ -1699,7 +1807,7 @@ export default function TournamentPublic() {
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-extrabold text-[#FFFFFF]">{getName(selectedCareerEntry)}</span>
                     <span className="px-2 py-0.5 rounded-full bg-[#1054AE]/25 border border-[#1054AE] text-[10px] font-extrabold text-[#F2F7FF]">
-                      Verified Room Record
+                      Single-Event Public Summary
                     </span>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
@@ -1736,9 +1844,9 @@ export default function TournamentPublic() {
           >
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div>
-                <h2 className="text-sm font-extrabold text-[#FFFFFF]">Annual Win/Loss Statement</h2>
+                <h2 className="text-sm font-extrabold text-[#FFFFFF]">Event Win/Loss Summary CSV</h2>
                 <p className="text-xs text-[#9FB3C8]">
-                  Self-Service Tax-Year Tournament Buy-In &amp; Payout Summary CSV Download.
+                  Single-Event Public Buy-In &amp; Payout Summary Filtered By Selected Tax Year.
                 </p>
               </div>
               <span className="px-2.5 py-0.5 rounded-full bg-[#0D192E] border border-[#445E77] text-[10px] font-bold text-[#F2F7FF]">

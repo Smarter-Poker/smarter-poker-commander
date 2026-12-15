@@ -661,8 +661,8 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
     openingCash: Number(shiftCfg.opening_cash) || 0,
     buyinsCash: actualIn.total,
     payoutsCash: actualOut.total,
-    bountyLammersIssued: Number(shiftCfg.bounty_lammers_issued ?? bountyTokenAudit?.issued_tokens ?? 0) || 0,
-    bountyLammersRedeemed: Number(shiftCfg.bounty_lammers_redeemed ?? bountyTokenAudit?.redeemed_tokens ?? 0) || 0,
+    bountyLammersIssued: Number(shiftCfg.bounty_lammers_issued ?? bountyTokenAudit?.issuedTokens ?? bountyTokenAudit?.issued_tokens ?? 0) || 0,
+    bountyLammersRedeemed: Number(shiftCfg.bounty_lammers_redeemed ?? bountyTokenAudit?.redeemedAtCage ?? bountyTokenAudit?.redeemed_tokens ?? 0) || 0,
     promoVouchersValue: Number(shiftCfg.promo_vouchers_value) || 0,
     physicalCountedCash: shiftCfg.physical_counted_cash != null
       ? Number(shiftCfg.physical_counted_cash)

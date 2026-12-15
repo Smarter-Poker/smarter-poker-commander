@@ -652,9 +652,7 @@ export default function CommanderTournamentsPage() {
             venueId={venueId}
             venueName={venue?.name || 'Club Commander'}
             venueTz={venueTz}
-            festivalRollup={summarizeFestivalSeries(tournaments)}
-            tableConflicts={detectFestivalTableCapacityConflicts({ events: tournaments })}
-            drillAction="launch_sandbox_drill"
+            sandboxAction="launch_sandbox_drill"
             onToast={setToast}
             onDrillLaunched={(created) => {
               broadcastChange('tournaments');
@@ -670,7 +668,6 @@ export default function CommanderTournamentsPage() {
           mode="tournaments-dialog"
           potsOpen={potsModalOpen}
           onClosePots={() => setPotsModalOpen(false)}
-          tournaments={tournaments}
           onToast={setToast}
         />
 

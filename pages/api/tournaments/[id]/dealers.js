@@ -420,14 +420,40 @@ async function pushDealers(req, res, tournament, staff) {
     const tokePool = (req.body?.toke_pool !== undefined && req.body?.toke_pool !== null && Number.isFinite(Number(req.body.toke_pool)))
       ? Math.max(0, Number(req.body.toke_pool))
       : computedPool;
-    const seedRoster = Array.isArray(req.body?.roster) && req.body.roster.length > 0
-      ? req.body.roster.filter(Boolean).map((d, idx) => ({
+    const rawBodyRoster = [
+      req.body?.roster,
+      req.body?.assignments,
+      req.body?.settlement?.rows,
+    ].find((arr) => Array.isArray(arr) && arr.length > 0) || null;
+    let seedRoster = rawBodyRoster
+      ? rawBodyRoster.filter(Boolean).map((d, idx) => ({
           dealer_id: d.dealer_id || d.id || `dealer-${idx + 1}`,
           dealer_name: d.dealer_name || d.name || `Dealer ${idx + 1}`,
           downs_dealt: Math.max(0, Number(d.downs_dealt ?? d.downs ?? 0) || 0),
-          current_table: d.current_table != null ? Number(d.current_table) : null,
+          current_table: d.current_table != null
+            ? Number(d.current_table)
+            : (d.assigned_table != null ? Number(d.assigned_table) : null),
         }))
       : resolveDealerStringRoster({ settings: latestSettings }, rotations);
+    if (seedRoster.length === 0) {
+      const { data: venueDealers, error: vdErr } = await supabase
+        .from('commander_dealers')
+        .select('id, name')
+        .eq('venue_id', tournament.venue_id)
+        .eq('is_active', true)
+        .order('name', { ascending: true })
+        .limit(200);
+      if (vdErr) {
+        console.warn('[tournaments/dealers] venue dealer roster fallback warning:', vdErr.message || vdErr);
+      } else if (Array.isArray(venueDealers) && venueDealers.length > 0) {
+        seedRoster = venueDealers.map((d, idx) => ({
+          dealer_id: d.id || `dealer-${idx + 1}`,
+          dealer_name: d.name || `Dealer ${idx + 1}`,
+          downs_dealt: 0,
+          current_table: null,
+        }));
+      }
+    }
 
     if (action === 'advance_dealer_string') {
       if (seedRoster.length === 0) {

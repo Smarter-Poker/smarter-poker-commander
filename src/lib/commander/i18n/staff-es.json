@@ -3365,6 +3365,8 @@
   "Cost $": "Costo $",
   "Cost ($": "Costo ($",
   "Could Not Acknowledge Handoff": "No Se Pudo Confirmar El Relevo",
+  "Could Not Apply Jurisdiction Compliance Preset": "No Se Pudo Aplicar El Ajuste De Cumplimiento Jurisdiccional",
+  "Could Not Apply Jurisdiction Compliance Preset.": "No Se Pudo Aplicar El Ajuste De Cumplimiento Jurisdiccional.",
   "Could Not Apply Station Settings On This Computer": "No Se Pudo Aplicar La Configuración De La Estación En Esta Computadora",
   "Could Not Assign That Seat. Check Console": "No Se Pudo Asignar Ese Asiento. Revisa La Consola",
   "Could Not Authorize Restricted Printing": "No Se Pudo Autorizar La Impresión Restringida",

@@ -31,6 +31,19 @@
  * Pure ES module — zero external dependencies, deterministic, penny-exact.
  */
 
+function toNum(v, fallback = 0) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function asObj(input) {
+  return input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+}
+
+function asObjArray(input) {
+  return Array.isArray(input) ? input.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+}
+
 function toCents(amount) {
   const n = Number(amount);
   if (!Number.isFinite(n)) return 0;
@@ -74,18 +87,19 @@ export const FLOOR_DISPATCH_CATEGORIES = [
   { id: 'tda_ruling', label: 'TDA Ruling Log', defaultSlaSeconds: 120, priority: 1 },
 ];
 
-export function buildFloorDispatchTicket({
-  tableNumber,
-  category = 'floor_call',
-  requestedBy = 'Dealer Tablet',
-  notes = '',
-  rulingCode = '',
-  rulingSummary = '',
-  nowMs = Date.now(),
-} = {}) {
+export function buildFloorDispatchTicket(rawOpts) {
+  const {
+    tableNumber,
+    category = 'floor_call',
+    requestedBy = 'Dealer Tablet',
+    notes = '',
+    rulingCode = '',
+    rulingSummary = '',
+    nowMs = Date.now(),
+  } = asObj(rawOpts);
   const meta = FLOOR_DISPATCH_CATEGORIES.find((c) => c.id === category) || FLOOR_DISPATCH_CATEGORIES[0];
-  const tbl = Math.max(1, Number(tableNumber) || 1);
-  const ts = Number(nowMs) || Date.now();
+  const tbl = Math.max(1, toNum(tableNumber, 1) || 1);
+  const ts = toNum(nowMs, Date.now()) || Date.now();
   const id = `FD-${tbl}-${simpleHashHex(`${tbl}|${meta.id}|${ts}|${notes}`).slice(0, 6)}`;
   return {
     id,
@@ -105,17 +119,17 @@ export function buildFloorDispatchTicket({
   };
 }
 
-export function summarizeFloorDispatchQueue(tickets = [], { nowMs = Date.now() } = {}) {
-  const now = Number(nowMs) || Date.now();
-  const list = Array.isArray(tickets) ? tickets : [];
+export function summarizeFloorDispatchQueue(tickets = [], rawOpts) {
+  const { nowMs = Date.now() } = asObj(rawOpts);
+  const now = toNum(nowMs, Date.now()) || Date.now();
+  const list = asObjArray(tickets);
   const open = [];
   const rulingsLog = [];
   let overdueCount = 0;
 
   for (const t of list) {
-    if (!t || typeof t !== 'object') continue;
-    const elapsedSec = Math.max(0, Math.floor((now - (Number(t.created_at_ms) || now)) / 1000));
-    const sla = Math.max(30, Number(t.sla_seconds) || 120);
+    const elapsedSec = Math.max(0, Math.floor((now - (toNum(t.created_at_ms, now) || now)) / 1000));
+    const sla = Math.max(30, toNum(t.sla_seconds, 120) || 120);
     const isOverdue = t.status !== 'resolved' && elapsedSec > sla;
     if (isOverdue) overdueCount += 1;
     const enriched = { ...t, elapsed_seconds: elapsedSec, overdue: isOverdue };
@@ -147,20 +161,21 @@ export const TDA_PENALTY_TYPES = [
   { id: 'disqualified', label: 'Disqualified', mode: 'permanent', defaultUnits: 0 },
 ];
 
-export function evaluatePlayerPenaltyState({
-  penaltyType = '1_orbit',
-  tableSeats = 9,
-  handsElapsed = 0,
-  startedAtMs = 0,
-  nowMs = Date.now(),
-  priorPenaltyCount = 0,
-  reason = '',
-} = {}) {
+export function evaluatePlayerPenaltyState(rawOpts) {
+  const {
+    penaltyType = '1_orbit',
+    tableSeats = 9,
+    handsElapsed = 0,
+    startedAtMs = 0,
+    nowMs = Date.now(),
+    priorPenaltyCount = 0,
+    reason = '',
+  } = asObj(rawOpts);
   const spec = TDA_PENALTY_TYPES.find((p) => p.id === penaltyType) || TDA_PENALTY_TYPES[1];
-  const seats = clamp(Number(tableSeats) || 9, 2, 10);
-  const prior = Math.max(0, Number(priorPenaltyCount) || 0);
-  const now = Number(nowMs) || Date.now();
-  const start = Number(startedAtMs) || now;
+  const seats = clamp(toNum(tableSeats, 9) || 9, 2, 10);
+  const prior = Math.max(0, toNum(priorPenaltyCount, 0));
+  const now = toNum(nowMs, Date.now()) || Date.now();
+  const start = toNum(startedAtMs, now) || now;
 
   let handsRemaining = 0;
   let secondsRemaining = 0;
@@ -170,7 +185,7 @@ export function evaluatePlayerPenaltyState({
     isActive = true;
   } else if (spec.mode === 'hands') {
     const totalHands = spec.id === '1_orbit' ? seats : spec.defaultUnits;
-    handsRemaining = Math.max(0, totalHands - Math.max(0, Number(handsElapsed) || 0));
+    handsRemaining = Math.max(0, totalHands - Math.max(0, toNum(handsElapsed, 0)));
     isActive = handsRemaining > 0;
   } else {
     const elapsedSec = Math.max(0, Math.floor((now - start) / 1000));
@@ -206,23 +221,20 @@ export function evaluatePlayerPenaltyState({
 // 3. AUTOMATED ALTERNATE SEAT-HOLD TIMER & LOBBY CALL-UP
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function evaluateAlternateSeatHoldQueue(
-  alternates = [],
-  { holdSeconds = 180, openSeats = 1, nowMs = Date.now() } = {}
-) {
-  const now = Number(nowMs) || Date.now();
-  const hold = clamp(Number(holdSeconds) || 180, 30, 900);
-  const seats = Math.max(0, Number(openSeats) || 0);
-  const list = Array.isArray(alternates) ? alternates : [];
+export function evaluateAlternateSeatHoldQueue(alternates = [], rawOpts) {
+  const { holdSeconds = 180, openSeats = 1, nowMs = Date.now() } = asObj(rawOpts);
+  const now = toNum(nowMs, Date.now()) || Date.now();
+  const hold = clamp(toNum(holdSeconds, 180) || 180, 30, 900);
+  const seats = Math.max(0, toNum(openSeats, 0));
+  const list = asObjArray(alternates);
 
   const activeHolds = [];
   const expiredHolds = [];
   const waiting = [];
 
   for (const alt of list) {
-    if (!alt || typeof alt !== 'object') continue;
     if (alt.status === 'called' && alt.called_at_ms) {
-      const elapsed = Math.max(0, Math.floor((now - Number(alt.called_at_ms)) / 1000));
+      const elapsed = Math.max(0, Math.floor((now - toNum(alt.called_at_ms, now)) / 1000));
       const remaining = Math.max(0, hold - elapsed);
       if (remaining > 0) {
         activeHolds.push({ ...alt, remaining_seconds: remaining, expired: false });
@@ -261,35 +273,37 @@ export function evaluateAlternateSeatHoldQueue(
 // ═══════════════════════════════════════════════════════════════════════════
 
 export function planZoneAwareTableBreakOrder(zones = [], tables = []) {
-  const zoneList = Array.isArray(zones) && zones.length > 0
-    ? zones
+  const validZones = asObjArray(zones);
+  const zoneList = validZones.length > 0
+    ? validZones
     : [{ id: 'main', name: 'Main Poker Room', break_priority: 2, release_deadline: null }];
-  const zoneMap = Object.fromEntries(zoneList.map((z) => [String(z.id), z]));
-  const activeTables = (Array.isArray(tables) ? tables : []).filter((t) => (Number(t.active_players) || 0) > 0);
+  const zoneMap = Object.fromEntries(zoneList.map((z) => [String(z.id ?? 'main'), z]));
+  const activeTables = asObjArray(tables).filter((t) => toNum(t.active_players, 0) > 0);
 
   const breakOrder = [...activeTables]
     .map((t) => {
       const z = zoneMap[String(t.zone_id || 'main')] || zoneList[0];
       return {
-        table_number: Number(t.table_number) || 0,
-        zone_id: String(z.id),
-        zone_name: z.name || String(z.id),
-        break_priority: Number(z.break_priority) || 99,
-        active_players: Number(t.active_players) || 0,
-        max_seats: Math.max(2, Number(t.max_seats) || 9),
+        table_number: toNum(t.table_number, 0),
+        zone_id: String(z.id ?? 'main'),
+        zone_name: z.name || String(z.id ?? 'main'),
+        break_priority: toNum(z.break_priority, 99) || 99,
+        active_players: toNum(t.active_players, 0),
+        max_seats: Math.max(2, toNum(t.max_seats, 9) || 9),
       };
     })
     .sort((a, b) => (a.break_priority - b.break_priority) || (a.active_players - b.active_players) || (b.table_number - a.table_number));
 
   const zoneHeatMap = zoneList.map((z) => {
-    const zTables = activeTables.filter((t) => String(t.zone_id || 'main') === String(z.id));
-    const totalPlayers = zTables.reduce((s, t) => s + (Number(t.active_players) || 0), 0);
-    const totalCapacity = zTables.reduce((s, t) => s + Math.max(2, Number(t.max_seats) || 9), 0);
+    const zId = String(z.id ?? 'main');
+    const zTables = activeTables.filter((t) => String(t.zone_id || 'main') === zId);
+    const totalPlayers = zTables.reduce((s, t) => s + toNum(t.active_players, 0), 0);
+    const totalCapacity = zTables.reduce((s, t) => s + Math.max(2, toNum(t.max_seats, 9) || 9), 0);
     const occupancyPct = totalCapacity > 0 ? Math.round((totalPlayers / totalCapacity) * 100) : 0;
     return {
-      zone_id: String(z.id),
-      zone_name: z.name || String(z.id),
-      break_priority: Number(z.break_priority) || 99,
+      zone_id: zId,
+      zone_name: z.name || zId,
+      break_priority: toNum(z.break_priority, 99) || 99,
       release_deadline: z.release_deadline || null,
       active_tables: zTables.length,
       active_players: totalPlayers,
@@ -339,19 +353,23 @@ export const WAVE5_MIXED_GAME_ROTATIONS = {
   dealers_choice: ['Dealer\'s Choice'],
 };
 
-export function computeMixedGameRotationState({
-  rotationKey = 'horse',
-  customGames = null,
-  mode = 'hands',
-  handsPerGame = 8,
-  minutesPerGame = 30,
-  currentHandNumber = 1,
-  elapsedMinutes = 0,
-  dealerSelectedGame = '',
-} = {}) {
+export function computeMixedGameRotationState(rawOpts) {
+  const {
+    rotationKey = 'horse',
+    customGames = null,
+    mode = 'hands',
+    handsPerGame = 8,
+    minutesPerGame = 30,
+    currentHandNumber = 1,
+    elapsedMinutes = 0,
+    dealerSelectedGame = '',
+  } = asObj(rawOpts);
   const key = String(rotationKey || 'horse').toLowerCase();
-  const games = Array.isArray(customGames) && customGames.length > 0
-    ? customGames
+  const validCustom = Array.isArray(customGames)
+    ? customGames.filter((g) => g != null && String(g).trim() !== '').map(String)
+    : [];
+  const games = validCustom.length > 0
+    ? validCustom
     : (WAVE5_MIXED_GAME_ROTATIONS[key] || WAVE5_MIXED_GAME_ROTATIONS.horse);
 
   if (key === 'dealers_choice' && dealerSelectedGame) {
@@ -370,8 +388,8 @@ export function computeMixedGameRotationState({
   }
 
   if (mode === 'minutes') {
-    const step = Math.max(1, Number(minutesPerGame) || 30);
-    const elapsed = Math.max(0, Number(elapsedMinutes) || 0);
+    const step = Math.max(1, toNum(minutesPerGame, 30) || 30);
+    const elapsed = Math.max(0, toNum(elapsedMinutes, 0));
     const gameIdx = Math.floor(elapsed / step) % games.length;
     const nextIdx = (gameIdx + 1) % games.length;
     const minInGame = (elapsed % step) + 1;
@@ -390,8 +408,8 @@ export function computeMixedGameRotationState({
     };
   }
 
-  const perGame = Math.max(1, Number(handsPerGame) || 8);
-  const hand = Math.max(1, Number(currentHandNumber) || 1);
+  const perGame = Math.max(1, toNum(handsPerGame, 8) || 8);
+  const hand = Math.max(1, toNum(currentHandNumber, 1) || 1);
   const zeroBased = hand - 1;
   const gameIdx = Math.floor(zeroBased / perGame) % games.length;
   const nextIdx = (gameIdx + 1) % games.length;
@@ -415,23 +433,27 @@ export function computeMixedGameRotationState({
 // 6. PHYSICAL CHIP-SET INVENTORY & DENOMINATION SHORTFALL GUARD
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function auditPhysicalChipInventory({
-  projectedEntries = 100,
-  projectedReentries = 25,
-  projectedAddons = 0,
-  startingStackBreakdown = { 100: 10, 500: 6, 1000: 11, 5000: 3 },
-  addonBreakdown = {},
-  vaultInventory = {},
-  colorUpBufferPct = 15,
-} = {}) {
-  const totalBuyinStacks = Math.max(0, Number(projectedEntries) || 0) + Math.max(0, Number(projectedReentries) || 0);
-  const addons = Math.max(0, Number(projectedAddons) || 0);
-  const bufferMult = 1 + (Math.max(0, Number(colorUpBufferPct) || 0) / 100);
+export function auditPhysicalChipInventory(rawOpts) {
+  const {
+    projectedEntries = 100,
+    projectedReentries = 25,
+    projectedAddons = 0,
+    startingStackBreakdown = { 100: 10, 500: 6, 1000: 11, 5000: 3 },
+    addonBreakdown = {},
+    vaultInventory = {},
+    colorUpBufferPct = 15,
+  } = asObj(rawOpts);
+  const ssb = asObj(startingStackBreakdown);
+  const ab = asObj(addonBreakdown);
+  const vi = asObj(vaultInventory);
+  const totalBuyinStacks = Math.max(0, toNum(projectedEntries, 0)) + Math.max(0, toNum(projectedReentries, 0));
+  const addons = Math.max(0, toNum(projectedAddons, 0));
+  const bufferMult = 1 + (Math.max(0, toNum(colorUpBufferPct, 0)) / 100);
 
   const denoms = new Set([
-    ...Object.keys(startingStackBreakdown || {}),
-    ...Object.keys(addonBreakdown || {}),
-    ...Object.keys(vaultInventory || {}),
+    ...Object.keys(ssb),
+    ...Object.keys(ab),
+    ...Object.keys(vi),
   ]);
 
   const requiredByDenom = {};
@@ -439,12 +461,12 @@ export function auditPhysicalChipInventory({
   const adjustments = [];
   let sufficient = true;
 
-  for (const d of Array.from(denoms).sort((a, b) => Number(a) - Number(b))) {
-    const perStack = Math.max(0, Number(startingStackBreakdown?.[d]) || 0);
-    const perAddon = Math.max(0, Number(addonBreakdown?.[d]) || 0);
+  for (const d of Array.from(denoms).sort((a, b) => toNum(a, 0) - toNum(b, 0))) {
+    const perStack = Math.max(0, toNum(ssb[d], 0));
+    const perAddon = Math.max(0, toNum(ab[d], 0));
     const baseReq = (perStack * totalBuyinStacks) + (perAddon * addons);
     const reqWithBuffer = Math.ceil(baseReq * bufferMult);
-    const available = Math.max(0, Number(vaultInventory?.[d]) || 0);
+    const available = Math.max(0, toNum(vi[d], 0));
     const shortfall = Math.max(0, reqWithBuffer - available);
     requiredByDenom[d] = reqWithBuffer;
     shortfallByDenom[d] = shortfall;
@@ -467,20 +489,21 @@ export function auditPhysicalChipInventory({
 // 7. LIVE GUARANTEE OVERLAY RISK & SATELLITE FEEDER FORECASTER
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function forecastGuaranteeOverlayAndFeeders({
-  guaranteedPool = 0,
-  buyinPrizeContribution = 0,
-  currentEntries = 0,
-  flightsCompleted = 1,
-  totalFlights = 3,
-  satelliteSeatRatio = 10,
-} = {}) {
-  const gtdCents = toCents(guaranteedPool);
-  const perEntryCents = Math.max(1, toCents(buyinPrizeContribution || 1));
-  const entries = Math.max(0, Number(currentEntries) || 0);
-  const doneFlights = Math.max(1, Number(flightsCompleted) || 1);
-  const allFlights = Math.max(doneFlights, Number(totalFlights) || 1);
-  const satRatio = Math.max(2, Number(satelliteSeatRatio) || 10);
+export function forecastGuaranteeOverlayAndFeeders(rawOpts) {
+  const {
+    guaranteedPool = 0,
+    buyinPrizeContribution = 0,
+    currentEntries = 0,
+    flightsCompleted = 1,
+    totalFlights = 3,
+    satelliteSeatRatio = 10,
+  } = asObj(rawOpts);
+  const gtdCents = Math.max(0, toCents(guaranteedPool));
+  const perEntryCents = Math.max(0, toCents(buyinPrizeContribution));
+  const entries = Math.max(0, toNum(currentEntries, 0));
+  const doneFlights = Math.max(1, toNum(flightsCompleted, 1) || 1);
+  const allFlights = Math.max(doneFlights, toNum(totalFlights, 1) || 1);
+  const satRatio = Math.max(2, toNum(satelliteSeatRatio, 10) || 10);
 
   const currentPoolCents = entries * perEntryCents;
   const avgPerFlight = entries / doneFlights;
@@ -494,7 +517,9 @@ export function forecastGuaranteeOverlayAndFeeders({
   const coveragePct = gtdCents > 0 ? Math.round((currentPoolCents / gtdCents) * 1000) / 10 : 100;
   const projectedCoveragePct = gtdCents > 0 ? Math.round((projectedPoolCents / gtdCents) * 1000) / 10 : 100;
 
-  const seatsNeeded = projectedOverlayCents > 0 ? Math.ceil(projectedOverlayCents / perEntryCents) : 0;
+  const seatsNeeded = (projectedOverlayCents > 0 && perEntryCents > 0)
+    ? Math.ceil(projectedOverlayCents / perEntryCents)
+    : 0;
   const riskLevel = projectedOverlayCents === 0
     ? 'low'
     : (projectedCoveragePct >= 85 ? 'moderate' : 'high');
@@ -518,16 +543,17 @@ export function forecastGuaranteeOverlayAndFeeders({
 // 8. AUTO-TARGETED "FIND MY SEAT" DISPATCH & LOOKUP
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function buildSeatMoveNotifications(priorSeats = [], nextSeats = [], { eventLabel = 'Tournament' } = {}) {
+export function buildSeatMoveNotifications(priorSeats = [], nextSeats = [], rawOpts) {
+  const { eventLabel = 'Tournament' } = asObj(rawOpts);
   const priorMap = new Map();
-  for (const s of (Array.isArray(priorSeats) ? priorSeats : [])) {
-    if (s?.player_id) priorMap.set(String(s.player_id), s);
+  for (const s of asObjArray(priorSeats)) {
+    if (s.player_id) priorMap.set(String(s.player_id), s);
   }
   const notifications = [];
   let unchangedCount = 0;
 
-  for (const next of (Array.isArray(nextSeats) ? nextSeats : [])) {
-    if (!next?.player_id) continue;
+  for (const next of asObjArray(nextSeats)) {
+    if (!next.player_id) continue;
     const prev = priorMap.get(String(next.player_id));
     const moved = !prev
       || Number(prev.table_number) !== Number(next.table_number)
@@ -558,20 +584,20 @@ export function buildSeatMoveNotifications(priorSeats = [], nextSeats = [], { ev
 export function findPlayerSeatAssignment(seats = [], query = '') {
   const q = String(query || '').trim().toLowerCase();
   if (!q) return [];
-  return (Array.isArray(seats) ? seats : [])
+  return asObjArray(seats)
     .filter((s) => {
-      const name = String(s?.player_name || '').toLowerCase();
-      const code = String(s?.seat_code || s?.player_id || '').toLowerCase();
+      const name = String(s.player_name || '').toLowerCase();
+      const code = String(s.seat_code || s.player_id || '').toLowerCase();
       return name.includes(q) || code.includes(q);
     })
     .slice(0, 20)
     .map((s) => ({
       player_id: s.player_id || null,
       player_name: s.player_name || 'Player',
-      table_number: Number(s.table_number) || 0,
-      seat_number: Number(s.seat_number) || 0,
+      table_number: toNum(s.table_number, 0),
+      seat_number: toNum(s.seat_number, 0),
       zone_name: s.zone_name || 'Main Room',
-      chip_count: Number(s.chip_count) || 0,
+      chip_count: toNum(s.chip_count, 0),
     }));
 }
 
@@ -579,15 +605,16 @@ export function findPlayerSeatAssignment(seats = [], query = '') {
 // 9. FAST-TRACK SELF-SERVICE PRE-REGISTRATION & DIGITAL MEDIA WAIVER
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function buildPreRegistrationFastTrackToken({
-  venueId,
-  tournamentId,
-  playerName,
-  flightLabel = 'Flight A',
-  waiverAccepted = false,
-  waiverVersion = 'TDA-2026-V1',
-  buyinAmount = 0,
-} = {}) {
+export function buildPreRegistrationFastTrackToken(rawOpts) {
+  const {
+    venueId,
+    tournamentId,
+    playerName,
+    flightLabel = 'Flight A',
+    waiverAccepted = false,
+    waiverVersion = 'TDA-2026-V1',
+    buyinAmount = 0,
+  } = asObj(rawOpts);
   const payload = `${venueId || ''}|${tournamentId || ''}|${String(playerName || '').trim().toUpperCase()}|${flightLabel}|${waiverVersion}`;
   const sig = simpleHashHex(payload).slice(0, 8);
   const tokenCode = `PREREG-${sig.slice(0, 4)}-${sig.slice(4, 8)}`;
@@ -605,7 +632,7 @@ export function buildPreRegistrationFastTrackToken({
 }
 
 export function verifyPreRegistrationFastTrackToken(token = {}) {
-  if (!token || !token.token_code) {
+  if (!token || typeof token !== 'object' || Array.isArray(token) || !token.token_code) {
     return { valid: false, reason: 'Missing Pre-Registration Token Code' };
   }
   const expected = buildPreRegistrationFastTrackToken({
@@ -630,18 +657,19 @@ export function verifyPreRegistrationFastTrackToken(token = {}) {
 // 10. TAG-TEAM / PAIRS EVENT MODE & PRE-FINAL-TABLE ACTION-SWAP REGISTRY
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function evaluateTagTeamRosterState({
-  teamId,
-  members = [],
-  activeMemberId = null,
-  swapHistory = [],
-  mandatoryMinSwaps = 1,
-} = {}) {
-  const roster = Array.isArray(members) ? members.filter((m) => m && m.id) : [];
+export function evaluateTagTeamRosterState(rawOpts) {
+  const {
+    teamId,
+    members = [],
+    activeMemberId = null,
+    swapHistory = [],
+    mandatoryMinSwaps = 1,
+  } = asObj(rawOpts);
+  const roster = asObjArray(members).filter((m) => m.id);
   const validSize = roster.length >= 2 && roster.length <= 4;
   const active = roster.find((m) => String(m.id) === String(activeMemberId)) || roster[0] || null;
   const swaps = Array.isArray(swapHistory) ? swapHistory.length : 0;
-  const minSwaps = Math.max(0, Number(mandatoryMinSwaps) || 0);
+  const minSwaps = Math.max(0, toNum(mandatoryMinSwaps, 0));
   return {
     team_id: String(teamId || ''),
     valid_roster_size: validSize,
@@ -655,19 +683,19 @@ export function evaluateTagTeamRosterState({
 }
 
 export function buildPreFinalTableActionSwaps(swaps = [], totalPayoutDollars = 0) {
-  const list = Array.isArray(swaps) ? swaps : [];
+  const list = asObjArray(swaps);
   let totalPct = 0;
   const normalized = [];
   for (const s of list) {
-    const pct = Math.max(0, Number(s?.share_pct) || 0);
+    const pct = Math.max(0, toNum(s.share_pct, 0));
     totalPct += pct;
     normalized.push({
-      recipient_name: String(s?.recipient_name || 'Backer'),
+      recipient_name: String(s.recipient_name || 'Backer'),
       share_pct: Math.round(pct * 100) / 100,
     });
   }
   const valid = totalPct <= 100.0001;
-  const payoutCents = toCents(totalPayoutDollars);
+  const payoutCents = Math.max(0, toCents(totalPayoutDollars));
   const recipients = normalized.map((n) => ({
     ...n,
     gross_amount: fromCents(Math.round((payoutCents * n.share_pct) / 100)),
@@ -687,13 +715,14 @@ export function buildPreFinalTableActionSwaps(swaps = [], totalPayoutDollars = 0
 // 11. 1-CLICK HENDON MOB / GPI / POKERATLAS OFFICIAL RESULTS EXPORT
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function buildOfficialResultsExports(tournament = {}, entries = []) {
+export function buildOfficialResultsExports(rawTournament, entries = []) {
+  const tournament = asObj(rawTournament);
   const tName = tournament.name || 'Tournament';
   const eventDate = tournament.event_date || tournament.scheduled_start || '';
   const currency = String(tournament.currency || 'USD').toUpperCase();
-  const list = (Array.isArray(entries) ? entries : [])
-    .filter((e) => (Number(e?.finish_position) || 0) > 0)
-    .sort((a, b) => (Number(a.finish_position) || 99999) - (Number(b.finish_position) || 99999));
+  const list = asObjArray(entries)
+    .filter((e) => toNum(e.finish_position, 0) > 0)
+    .sort((a, b) => (toNum(a.finish_position, 99999) || 99999) - (toNum(b.finish_position, 99999) || 99999));
 
   let anonymizedCount = 0;
   const rows = list.map((e) => {
@@ -791,22 +820,23 @@ export function reconcileOfflineMutationQueue(queue = []) {
 // 13. AUTOMATED CAGE SHIFT-HANDOFF & DUAL-CUSTODY VAULT LEDGER
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function reconcileCageShiftHandoff({
-  openingCash = 0,
-  buyinsCash = 0,
-  payoutsCash = 0,
-  bountyLammersIssued = 0,
-  bountyLammersRedeemed = 0,
-  promoVouchersValue = 0,
-  physicalCountedCash = 0,
-  outgoingCashier = '',
-  incomingCashier = '',
-  varianceThreshold = 5,
-} = {}) {
+export function reconcileCageShiftHandoff(rawOpts) {
+  const {
+    openingCash = 0,
+    buyinsCash = 0,
+    payoutsCash = 0,
+    bountyLammersIssued = 0,
+    bountyLammersRedeemed = 0,
+    promoVouchersValue = 0,
+    physicalCountedCash = 0,
+    outgoingCashier = '',
+    incomingCashier = '',
+    varianceThreshold = 5,
+  } = asObj(rawOpts);
   const expectedCents = toCents(openingCash) + toCents(buyinsCash) - toCents(payoutsCash);
   const countedCents = toCents(physicalCountedCash);
   const varianceCents = countedCents - expectedCents;
-  const thresholdCents = toCents(Math.abs(varianceThreshold));
+  const thresholdCents = toCents(Math.abs(toNum(varianceThreshold, 5)));
   const requiresOverride = Math.abs(varianceCents) > thresholdCents;
   const dualSigned = Boolean(outgoingCashier && incomingCashier && outgoingCashier !== incomingCashier);
 
@@ -814,7 +844,7 @@ export function reconcileCageShiftHandoff({
     expected_cash: fromCents(expectedCents),
     physical_counted_cash: fromCents(countedCents),
     variance_dollars: fromCents(varianceCents),
-    bounty_lammers_outstanding: Math.max(0, (Number(bountyLammersIssued) || 0) - (Number(bountyLammersRedeemed) || 0)),
+    bounty_lammers_outstanding: Math.max(0, toNum(bountyLammersIssued, 0) - toNum(bountyLammersRedeemed, 0)),
     promo_vouchers_value: fromCents(toCents(promoVouchersValue)),
     requires_supervisor_override: requiresOverride,
     dual_custody_verified: dualSigned && !requiresOverride,
@@ -826,19 +856,20 @@ export function reconcileCageShiftHandoff({
 // 14. PROACTIVE CASH-FLOOR SURGE PREDICTOR
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function predictCashFloorSurgeFromTournament({
-  activePlayers = 0,
-  totalEntries = 0,
-  minutesToLateRegClose = 60,
-  playersToBubble = 20,
-  historicalCashConversionRate = 0.28,
-  avgSeatsPerCashTable = 9,
-} = {}) {
-  const active = Math.max(0, Number(activePlayers) || 0);
-  const minsLate = Math.max(0, Number(minutesToLateRegClose) || 0);
-  const toBubble = Math.max(0, Number(playersToBubble) || 0);
-  const conv = clamp(Number(historicalCashConversionRate) || 0.28, 0.05, 0.85);
-  const seatsPerTable = clamp(Number(avgSeatsPerCashTable) || 9, 6, 10);
+export function predictCashFloorSurgeFromTournament(rawOpts) {
+  const {
+    activePlayers = 0,
+    totalEntries = 0,
+    minutesToLateRegClose = 60,
+    playersToBubble = 20,
+    historicalCashConversionRate = 0.28,
+    avgSeatsPerCashTable = 9,
+  } = asObj(rawOpts);
+  const active = Math.max(0, toNum(activePlayers, 0));
+  const minsLate = Math.max(0, toNum(minutesToLateRegClose, 0));
+  const toBubble = Math.max(0, toNum(playersToBubble, 0));
+  const conv = clamp(toNum(historicalCashConversionRate, 0.28) || 0.28, 0.05, 0.85);
+  const seatsPerTable = clamp(toNum(avgSeatsPerCashTable, 9) || 9, 6, 10);
 
   let bustRate30m = 0.12;
   if (minsLate <= 30) bustRate30m = 0.22;
@@ -864,15 +895,18 @@ export function predictCashFloorSurgeFromTournament({
 // 15. CONFIGURABLE PLAYER-OF-THE-SERIES (POTS) / POY POINTS ENGINE
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function computeSeriesLeaderboardPoints(eventResults = [], { formula = 'wsop_weighted', bountyPointsEach = 5, day2BagBonus = 10 } = {}) {
+export function computeSeriesLeaderboardPoints(eventResults = [], rawOpts) {
+  const { formula = 'wsop_weighted', bountyPointsEach = 5, day2BagBonus = 10 } = asObj(rawOpts);
+  const bountyPts = toNum(bountyPointsEach, 0);
+  const day2Bonus = toNum(day2BagBonus, 0);
   const byPlayer = new Map();
-  for (const r of (Array.isArray(eventResults) ? eventResults : [])) {
-    if (!r || !r.player_id) continue;
+  for (const r of asObjArray(eventResults)) {
+    if (!r.player_id) continue;
     const pid = String(r.player_id);
-    const finish = Math.max(1, Number(r.finish_position) || 999);
-    const field = Math.max(finish, Number(r.field_size) || 20);
-    const buyin = Math.max(1, Number(r.buyin_amount) || 100);
-    const bounties = Math.max(0, Number(r.bounties_won) || 0);
+    const finish = Math.max(1, toNum(r.finish_position, 999) || 999);
+    const field = Math.max(finish, toNum(r.field_size, 20) || 20);
+    const buyin = Math.max(1, toNum(r.buyin_amount, 100) || 100);
+    const bounties = Math.max(0, toNum(r.bounties_won, 0));
     const baggedDay2 = Boolean(r.bagged_day2);
     const cashCents = toCents(r.payout_amount || 0);
 
@@ -880,12 +914,12 @@ export function computeSeriesLeaderboardPoints(eventResults = [], { formula = 'w
     if (formula === 'flat_finish') {
       pts = Math.max(1, 100 - ((finish - 1) * 8));
     } else if (formula === 'bounty_bonus') {
-      pts = Math.max(5, Math.round(Math.sqrt(field) * (10 / Math.sqrt(finish)))) + (bounties * bountyPointsEach);
+      pts = Math.max(5, Math.round(Math.sqrt(field) * (10 / Math.sqrt(finish)))) + (bounties * bountyPts);
     } else {
       // WSOP / GPI style buyin & field-weighted formula
       pts = Math.round((Math.sqrt(field * Math.log10(buyin + 10)) * 10) / Math.sqrt(finish));
     }
-    if (baggedDay2) pts += day2BagBonus;
+    if (baggedDay2) pts += day2Bonus;
 
     const cur = byPlayer.get(pid) || {
       player_id: pid,
@@ -931,21 +965,23 @@ export function computeSeriesLeaderboardPoints(eventResults = [], { formula = 'w
 // 16. AUTOMATED "LAST-CALL FOR LATE REG" COUNTDOWN & REGULAR NUDGE
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function buildLateRegLastCallCampaign({
-  minutesRemaining = 30,
-  guaranteedPool = 0,
-  currentPrizePool = 0,
-  startingStack = 20000,
-  currentBigBlind = 400,
-  eligibleRegularIds = [],
-  alreadyEnteredIds = [],
-} = {}) {
-  const mins = Math.max(0, Number(minutesRemaining) || 0);
+export function buildLateRegLastCallCampaign(rawOpts) {
+  const {
+    minutesRemaining = 30,
+    guaranteedPool = 0,
+    currentPrizePool = 0,
+    startingStack = 20000,
+    currentBigBlind = 400,
+    eligibleRegularIds = [],
+    alreadyEnteredIds = [],
+  } = asObj(rawOpts);
+  const mins = Math.max(0, toNum(minutesRemaining, 0));
   const overlayCents = Math.max(0, toCents(guaranteedPool) - toCents(currentPrizePool));
-  const bb = Math.max(1, Number(currentBigBlind) || 1);
-  const startingBbDepth = Math.round((Math.max(0, Number(startingStack) || 0) / bb) * 10) / 10;
-  const enteredSet = new Set((Array.isArray(alreadyEnteredIds) ? alreadyEnteredIds : []).map(String));
+  const bb = Math.max(1, toNum(currentBigBlind, 1) || 1);
+  const startingBbDepth = Math.round((Math.max(0, toNum(startingStack, 0)) / bb) * 10) / 10;
+  const enteredSet = new Set((Array.isArray(alreadyEnteredIds) ? alreadyEnteredIds : []).filter((x) => x != null).map(String));
   const targeted = (Array.isArray(eligibleRegularIds) ? eligibleRegularIds : [])
+    .filter((x) => x != null)
     .map(String)
     .filter((id) => !enteredSet.has(id));
 
@@ -965,10 +1001,11 @@ export function buildLateRegLastCallCampaign({
 // 17. SEATING CONFLICT-OF-INTEREST & MUTUAL-SEPARATION GUARD
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function auditAndResolveSeatingConflicts(seatAssignments = [], conflictPairs = [], { totalOpenTables = 2 } = {}) {
-  const seats = (Array.isArray(seatAssignments) ? seatAssignments : []).map((s) => ({ ...s }));
-  const pairs = Array.isArray(conflictPairs) ? conflictPairs : [];
-  const openTables = Math.max(1, Number(totalOpenTables) || 1);
+export function auditAndResolveSeatingConflicts(seatAssignments = [], conflictPairs = [], rawOpts) {
+  const { totalOpenTables = 2 } = asObj(rawOpts);
+  const seats = asObjArray(seatAssignments).map((s) => ({ ...s }));
+  const pairs = Array.isArray(conflictPairs) ? conflictPairs.filter(Boolean) : [];
+  const openTables = Math.max(1, toNum(totalOpenTables, 1) || 1);
 
   const detected = [];
   const resolvedSwaps = [];
@@ -1022,7 +1059,9 @@ export function auditAndResolveSeatingConflicts(seatAssignments = [], conflictPa
 // 18. MULTI-VENUE / TOUR MASTER TEMPLATE GOVERNANCE
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function validateMasterTourTemplateOverride(masterTemplate = {}, venueOverride = {}) {
+export function validateMasterTourTemplateOverride(rawMasterTemplate, rawVenueOverride) {
+  const masterTemplate = asObj(rawMasterTemplate);
+  const venueOverride = asObj(rawVenueOverride);
   const lockedFields = Array.isArray(masterTemplate.locked_fields)
     ? masterTemplate.locked_fields
     : ['blind_structure', 'starting_chips', 'level_duration_minutes'];
@@ -1034,9 +1073,9 @@ export function validateMasterTourTemplateOverride(masterTemplate = {}, venueOve
     }
   }
 
-  const minFee = Number(masterTemplate.min_house_fee ?? 0);
-  const maxFee = Number(masterTemplate.max_house_fee ?? 10000);
-  const localFee = venueOverride.house_fee != null ? Number(venueOverride.house_fee) : Number(masterTemplate.house_fee || 0);
+  const minFee = toNum(masterTemplate.min_house_fee, 0);
+  const maxFee = toNum(masterTemplate.max_house_fee, 10000);
+  const localFee = venueOverride.house_fee != null ? toNum(venueOverride.house_fee, 0) : toNum(masterTemplate.house_fee, 0);
   const feeWithinBounds = localFee >= minFee && localFee <= maxFee;
 
   const allowed = violated.length === 0 && feeWithinBounds;
@@ -1053,9 +1092,10 @@ export function validateMasterTourTemplateOverride(masterTemplate = {}, venueOve
 // 19. SELF-SERVICE PLAYER ANNUAL TOURNAMENT WIN/LOSS STATEMENT
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function buildAnnualPlayerWinLossStatement({ playerName = 'Player', taxYear = 2026, entries = [] } = {}) {
-  const yr = Number(taxYear) || 2026;
-  const list = Array.isArray(entries) ? entries : [];
+export function buildAnnualPlayerWinLossStatement(rawOpts) {
+  const { playerName = 'Player', taxYear = 2026, entries = [] } = asObj(rawOpts);
+  const yr = toNum(taxYear, 2026) || 2026;
+  const list = asObjArray(entries);
 
   let buyinCents = 0;
   let rebuyCents = 0;
@@ -1119,39 +1159,45 @@ export function buildAnnualPlayerWinLossStatement({ playerName = 'Player', taxYe
 // 20. PRE-FLIGHT TOURNAMENT HARDWARE READINESS EVALUATOR
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function evaluateTournamentHardwareReadiness({
-  tablets = [],
-  wallTvs = [],
-  printers = [],
-  minBatteryPct = 25,
-  maxHeartbeatStaleSec = 120,
-} = {}) {
+export function evaluateTournamentHardwareReadiness(rawOpts) {
+  const {
+    tablets = [],
+    wallTvs = [],
+    printers = [],
+    minBatteryPct = 25,
+    maxHeartbeatStaleSec = 120,
+  } = asObj(rawOpts);
+  const minBatt = toNum(minBatteryPct, 25);
+  const maxStale = toNum(maxHeartbeatStaleSec, 120);
+  const tabletList = asObjArray(tablets);
+  const tvList = asObjArray(wallTvs);
+  const printerList = asObjArray(printers);
   const lowBatteryTablets = [];
   const offlineTablets = [];
   const offlineTvs = [];
   const printerAlerts = [];
 
-  for (const t of (Array.isArray(tablets) ? tablets : [])) {
-    if (Number(t.heartbeat_age_sec ?? 0) > maxHeartbeatStaleSec || t.online === false) {
+  for (const t of tabletList) {
+    if (toNum(t.heartbeat_age_sec, 0) > maxStale || t.online === false) {
       offlineTablets.push(t);
-    } else if (t.battery_pct != null && Number(t.battery_pct) < minBatteryPct) {
+    } else if (t.battery_pct != null && toNum(t.battery_pct, 100) < minBatt) {
       lowBatteryTablets.push(t);
     }
   }
 
-  for (const tv of (Array.isArray(wallTvs) ? wallTvs : [])) {
-    if (Number(tv.heartbeat_age_sec ?? 0) > maxHeartbeatStaleSec || tv.online === false) {
+  for (const tv of tvList) {
+    if (toNum(tv.heartbeat_age_sec, 0) > maxStale || tv.online === false) {
       offlineTvs.push(tv);
     }
   }
 
-  for (const pr of (Array.isArray(printers) ? printers : [])) {
+  for (const pr of printerList) {
     if (pr.online === false || pr.paper_low === true) {
       printerAlerts.push(pr);
     }
   }
 
-  const totalDevices = (tablets?.length || 0) + (wallTvs?.length || 0) + (printers?.length || 0);
+  const totalDevices = tabletList.length + tvList.length + printerList.length;
   const issues = lowBatteryTablets.length + offlineTablets.length + offlineTvs.length + printerAlerts.length;
   const healthy = Math.max(0, totalDevices - issues);
   const score = totalDevices > 0 ? Math.round((healthy / totalDevices) * 100) : 100;
@@ -1171,29 +1217,31 @@ export function evaluateTournamentHardwareReadiness({
 // 21. LIVE BREAK CHIP-COUNT VERIFICATION QUEUE
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function reconcileBreakChipCounts(submissions = [], { totalChipsInPlay = 0, tolerancePct = 2 } = {}) {
-  const list = Array.isArray(submissions) ? submissions : [];
+export function reconcileBreakChipCounts(submissions = [], rawOpts) {
+  const { totalChipsInPlay = 0, tolerancePct = 2 } = asObj(rawOpts);
+  const tol = Math.max(0, toNum(tolerancePct, 2));
+  const list = asObjArray(submissions);
   let verifiedCount = 0;
   let pendingCount = 0;
   let reportedTotal = 0;
 
   const normalized = list.map((s) => {
-    const chips = Math.max(0, Number(s?.chip_count) || 0);
-    const verified = Boolean(s?.dealer_verified);
+    const chips = Math.max(0, toNum(s.chip_count, 0));
+    const verified = Boolean(s.dealer_verified);
     if (verified) verifiedCount += 1;
     else pendingCount += 1;
     reportedTotal += chips;
     return {
-      player_id: s?.player_id || null,
-      player_name: s?.player_name || 'Player',
-      table_number: Number(s?.table_number) || 0,
+      player_id: s.player_id || null,
+      player_name: s.player_name || 'Player',
+      table_number: toNum(s.table_number, 0),
       chip_count: chips,
       dealer_verified: verified,
       badge: verified ? 'Dealer-Verified' : 'Pending Dealer Confirm',
     };
   });
 
-  const expected = Math.max(0, Number(totalChipsInPlay) || 0);
+  const expected = Math.max(0, toNum(totalChipsInPlay, 0));
   const variance = reportedTotal - expected;
   const variancePct = expected > 0 ? Math.abs(variance / expected) * 100 : 0;
   const topStacks = [...normalized].sort((a, b) => b.chip_count - a.chip_count).slice(0, 10);
@@ -1205,7 +1253,7 @@ export function reconcileBreakChipCounts(submissions = [], { totalChipsInPlay = 
     expected_total_chips: expected,
     chip_variance: variance,
     variance_pct: Math.round(variancePct * 100) / 100,
-    within_tolerance: expected === 0 || variancePct <= tolerancePct,
+    within_tolerance: expected === 0 || variancePct <= tol,
     top_stacks: topStacks,
   };
 }
@@ -1251,34 +1299,39 @@ function allocatePennyExact(rawAmounts, targetCents) {
   return floors.map(fromCents);
 }
 
-export function buildFinalTableDealComparison({
-  players = [],
-  remainingPayouts = [],
-  leftToPlayPct = 10,
-  saverAmountEach = 0,
-  saverCount = 0,
-} = {}) {
-  const active = (Array.isArray(players) ? players : []).filter((p) => (Number(p?.chips) || 0) > 0);
-  const payouts = (Array.isArray(remainingPayouts) ? remainingPayouts : []).slice(0, active.length).map((p) => Math.max(0, Number(p) || 0));
+export function buildFinalTableDealComparison(rawOpts) {
+  const {
+    players = [],
+    remainingPayouts = [],
+    leftToPlayPct = 10,
+    saverAmountEach = 0,
+    saverCount = 0,
+  } = asObj(rawOpts);
+  const active = asObjArray(players).filter((p) => toNum(p.chips, 0) > 0);
+  const payouts = (Array.isArray(remainingPayouts) ? remainingPayouts : [])
+    .slice(0, active.length)
+    .map((p) => Math.max(0, toNum(p, 0)));
   const totalPoolCents = payouts.reduce((s, p) => s + toCents(p), 0);
-  const saversTotalCents = toCents(saverAmountEach) * Math.max(0, Number(saverCount) || 0);
+  const saversTotalCents = Math.max(0, toCents(saverAmountEach)) * Math.max(0, toNum(saverCount, 0));
   const afterSaversCents = Math.max(0, totalPoolCents - saversTotalCents);
-  const leftPct = clamp(Number(leftToPlayPct) || 0, 0, 50);
+  const leftPct = clamp(toNum(leftToPlayPct, 0), 0, 50);
   const leftToPlayCents = Math.round((afterSaversCents * leftPct) / 100);
   const distributableCents = Math.max(0, afterSaversCents - leftToPlayCents);
 
-  const totalChips = active.reduce((s, p) => s + Number(p.chips), 0);
+  const totalChips = active.reduce((s, p) => s + toNum(p.chips, 0), 0);
   const scaleFactor = totalPoolCents > 0 ? (distributableCents / totalPoolCents) : 0;
   const scaledPayouts = payouts.map((p) => p * scaleFactor);
 
   // Exact ICM for <= 7 players; chip-weighted approximation fallback for > 7
   const icmRaw = active.length <= 7
-    ? computeExactIcmShares(active.map((p) => Number(p.chips)), scaledPayouts)
-    : active.map((p) => (Number(p.chips) / totalChips) * fromCents(distributableCents));
+    ? computeExactIcmShares(active.map((p) => toNum(p.chips, 0)), scaledPayouts)
+    : active.map((p) => (totalChips > 0 ? (toNum(p.chips, 0) / totalChips) * fromCents(distributableCents) : 0));
 
-  const minPayout = scaledPayouts.length > 0 ? scaledPayouts[scaledPayouts.length - 1] : 0;
+  const minPayout = (scaledPayouts.length > 0 && scaledPayouts.length >= active.length)
+    ? Math.min(...scaledPayouts)
+    : 0;
   const surplusDollars = Math.max(0, fromCents(distributableCents) - (minPayout * active.length));
-  const chipChopRaw = active.map((p) => minPayout + ((Number(p.chips) / totalChips) * surplusDollars));
+  const chipChopRaw = active.map((p) => minPayout + (totalChips > 0 ? (toNum(p.chips, 0) / totalChips) * surplusDollars : 0));
   const hybridRaw = active.map((_, i) => (icmRaw[i] + chipChopRaw[i]) / 2);
 
   const icmExact = allocatePennyExact(icmRaw, distributableCents);
@@ -1311,27 +1364,31 @@ export function buildFinalTableDealComparison({
 // 23. 1-CLICK WINNER PRESS RELEASE & SOCIAL MEDIA RESULTS PACK
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function buildWinnerPressAndSocialPack({
-  tournamentName = 'Main Event',
-  venueName = 'Poker Room',
-  totalEntries = 0,
-  prizePool = 0,
-  durationMinutes = 0,
-  payouts = [],
-  featureMoments = [],
-} = {}) {
-  const sorted = [...(Array.isArray(payouts) ? payouts : [])]
-    .sort((a, b) => (Number(a.finish_position) || 999) - (Number(b.finish_position) || 999));
+export function buildWinnerPressAndSocialPack(rawOpts) {
+  const {
+    tournamentName = 'Main Event',
+    venueName = 'Poker Room',
+    totalEntries = 0,
+    prizePool = 0,
+    durationMinutes = 0,
+    payouts = [],
+    featureMoments = [],
+  } = asObj(rawOpts);
+  const sorted = asObjArray(payouts)
+    .sort((a, b) => (toNum(a.finish_position, 999) || 999) - (toNum(b.finish_position, 999) || 999));
   const winner = sorted[0] || { player_name: 'Champion', payout_amount: 0 };
-  const poolStr = `$${fromCents(toCents(prizePool)).toLocaleString('en-US')}`;
-  const winStr = `$${fromCents(toCents(winner.payout_amount || 0)).toLocaleString('en-US')}`;
-  const hrs = Math.floor((Number(durationMinutes) || 0) / 60);
-  const mins = (Number(durationMinutes) || 0) % 60;
+  const safeEntries = Math.max(0, Math.round(toNum(totalEntries, 0)));
+  const safePoolCents = Math.max(0, toCents(prizePool));
+  const poolStr = `$${fromCents(safePoolCents).toLocaleString('en-US')}`;
+  const winStr = `$${fromCents(Math.max(0, toCents(winner.payout_amount || 0))).toLocaleString('en-US')}`;
+  const safeDuration = Math.max(0, Math.round(toNum(durationMinutes, 0)));
+  const hrs = Math.floor(safeDuration / 60);
+  const mins = safeDuration % 60;
   const durLabel = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
 
-  const headline = `${winner.player_name} Wins ${tournamentName} At ${venueName} For ${winStr}`;
-  const pressRelease = `${winner.player_name} topped a field of ${totalEntries} entries in the ${tournamentName} at ${venueName}, capturing the top prize of ${winStr} from a ${poolStr} prize pool after ${durLabel} of play.`;
-  const socialCaption = `Champion Crowned: ${winner.player_name} Wins The ${tournamentName} (${totalEntries} Entries, ${poolStr} Prize Pool) For ${winStr}!`;
+  const headline = `${winner.player_name || 'Champion'} Wins ${tournamentName} At ${venueName} For ${winStr}`;
+  const pressRelease = `${winner.player_name || 'Champion'} topped a field of ${safeEntries} entries in the ${tournamentName} at ${venueName}, capturing the top prize of ${winStr} from a ${poolStr} prize pool after ${durLabel} of play.`;
+  const socialCaption = `Champion Crowned: ${winner.player_name || 'Champion'} Wins The ${tournamentName} (${safeEntries} Entries, ${poolStr} Prize Pool) For ${winStr}!`;
 
   return {
     headline,
@@ -1340,10 +1397,10 @@ export function buildWinnerPressAndSocialPack({
     final_table_results: sorted.slice(0, 9),
     featured_highlights: (Array.isArray(featureMoments) ? featureMoments : []).slice(0, 5),
     metrics_card_json: {
-      champion: winner.player_name,
-      first_place_prize: fromCents(toCents(winner.payout_amount || 0)),
-      total_entries: Number(totalEntries) || 0,
-      prize_pool: fromCents(toCents(prizePool)),
+      champion: winner.player_name || 'Champion',
+      first_place_prize: fromCents(Math.max(0, toCents(winner.payout_amount || 0))),
+      total_entries: safeEntries,
+      prize_pool: fromCents(safePoolCents),
       duration: durLabel,
     },
   };
@@ -1353,17 +1410,18 @@ export function buildWinnerPressAndSocialPack({
 // 24. OWNER EVENT NET P&L & TABLE-HOUR YIELD SCORECARD
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function computeOwnerEventPnlScorecard({
-  totalEntries = 0,
-  adminFeePerEntry = 0,
-  overlayAbsorbed = 0,
-  addedMoney = 0,
-  dealerDownCost = 0,
-  floorCageLaborCost = 0,
-  estimatedCashCrossoverRake = 0,
-  totalTableHours = 1,
-} = {}) {
-  const grossFeeCents = Math.max(0, Number(totalEntries) || 0) * toCents(adminFeePerEntry);
+export function computeOwnerEventPnlScorecard(rawOpts) {
+  const {
+    totalEntries = 0,
+    adminFeePerEntry = 0,
+    overlayAbsorbed = 0,
+    addedMoney = 0,
+    dealerDownCost = 0,
+    floorCageLaborCost = 0,
+    estimatedCashCrossoverRake = 0,
+    totalTableHours = 1,
+  } = asObj(rawOpts);
+  const grossFeeCents = Math.max(0, toNum(totalEntries, 0)) * toCents(adminFeePerEntry);
   const crossoverCents = toCents(estimatedCashCrossoverRake);
   const grossRevenueCents = grossFeeCents + crossoverCents;
 
@@ -1374,7 +1432,7 @@ export function computeOwnerEventPnlScorecard({
 
   const netMarginCents = grossRevenueCents - totalCostsCents;
   const marginPct = grossRevenueCents > 0 ? Math.round((netMarginCents / grossRevenueCents) * 1000) / 10 : 0;
-  const tableHours = Math.max(0.5, Number(totalTableHours) || 1);
+  const tableHours = Math.max(0.5, toNum(totalTableHours, 1) || 1);
   const netPerTableHour = fromCents(Math.round(netMarginCents / tableHours));
 
   let grade = 'C';

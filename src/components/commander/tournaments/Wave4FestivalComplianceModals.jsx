@@ -3,7 +3,7 @@
  * Jurisdiction Regulatory Compliance Presets & Cross-Venue Satellite Voucher Issuer.
  * Loaded lazily via next/dynamic({ ssr: false }) to keep route bundles lean.
  */
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   Layers,
   AlertTriangle,
@@ -346,7 +346,7 @@ export function FestivalMasterHubSection({
               />
             </label>
             <div className="rounded-lg p-2 bg-[#0A1829] border border-[#1E3A5F] text-xs text-[#A9BDD1]">
-              Drill Spec: <strong className="text-[#F2F7FF]">27 Seated Players · {drillPreview.tablesNeeded} Tables</strong> (is_test_data Isolated)
+              Drill Spec: <strong className="text-[#F2F7FF]">27 Seated Players · {drillPreview.tablesNeeded} Tables</strong> (Test Data Isolated)
             </div>
           </div>
         </div>
@@ -362,6 +362,12 @@ export function JurisdictionCompliancePresetsDialog({
   onApplyPreset,
 }) {
   const [chosenId, setChosenId] = useState(selectedPresetId || 'nevada_ngc');
+
+  useEffect(() => {
+    if (selectedPresetId) {
+      setChosenId(selectedPresetId);
+    }
+  }, [selectedPresetId, open]);
 
   const activePreset = useMemo(
     () => JURISDICTION_COMPLIANCE_PRESETS.find((p) => p.id === chosenId) || JURISDICTION_COMPLIANCE_PRESETS[0],
@@ -416,7 +422,7 @@ export function JurisdictionCompliancePresetsDialog({
             <div>
               <h3 className="text-sm font-bold text-[#F2F7FF]">{activePreset.name}</h3>
               <p className="text-xs text-[#A9BDD1]">
-                Profile Code: {activePreset.jurisdiction} · Preset Key: {activePreset.id}
+                Profile Code: {activePreset.jurisdiction}
               </p>
             </div>
             <span className="px-2.5 py-1 rounded bg-[#0D192E] border border-[#445E77] text-xs font-bold text-[#F2F7FF]">
@@ -485,6 +491,12 @@ export function CrossVenueSatelliteVoucherDialog({
   const [sourceTournamentId, setSourceTournamentId] = useState('');
   const [issuing, setIssuing] = useState(false);
   const [issuedVoucher, setIssuedVoucher] = useState(null);
+
+  useEffect(() => {
+    if (venueId && !targetVenueId) {
+      setTargetVenueId(String(venueId));
+    }
+  }, [venueId, targetVenueId]);
 
   const effectiveTargetVenue = targetVenueId.trim() || String(venueId || '');
 
@@ -599,7 +611,7 @@ export function CrossVenueSatelliteVoucherDialog({
             type="text"
             value={playerName}
             onChange={(e) => { setPlayerName(e.target.value); setIssuedVoucher(null); }}
-            placeholder="e.g. Jordan River"
+            placeholder="Player Full Name"
             className="w-full px-3 py-2 rounded-lg bg-[#0D192E] border border-[#1E3A5F] text-sm text-[#F2F7FF]"
           />
         </label>

@@ -9,7 +9,7 @@
  *
  * Loaded lazily via next/dynamic({ ssr: false }).
  */
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -22,13 +22,20 @@ import {
   X,
 } from 'lucide-react';
 import { SatinButton, SatinDialog } from '../shared/Satin';
-import { asArray } from '../../../lib/commander/apiShape';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData, apiFailed, asArray, readJson } from '../../../lib/commander/apiShape';
 import {
   auditPhysicalChipInventory,
   validateMasterTourTemplateOverride,
-  computeSeriesLeaderboardPoints,
   buildLateRegLastCallCampaign,
 } from '../../../lib/commander/tournamentOperationsWave5';
+
+function extractErr(json, fallback) {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+  if (typeof json.error?.message === 'string' && json.error.message.trim()) return json.error.message.trim();
+  return fallback;
+}
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * 1. PHYSICAL CHIP-SET INVENTORY & DENOMINATION SHORTFALL GUARD
@@ -36,6 +43,7 @@ import {
 export function Wave5ChipVaultInventoryModal({
   open = false,
   onClose,
+  venueId = null,
   onToast,
 }) {
   const [projectedEntries, setProjectedEntries] = useState(120);
@@ -45,6 +53,7 @@ export function Wave5ChipVaultInventoryModal({
   const [vaultT500, setVaultT500] = useState(1200);
   const [vaultT1000, setVaultT1000] = useState(2000);
   const [vaultT5000, setVaultT5000] = useState(600);
+  const [submitting, setSubmitting] = useState(false);
 
   const audit = useMemo(
     () => auditPhysicalChipInventory({
@@ -180,17 +189,47 @@ export function Wave5ChipVaultInventoryModal({
         <SatinButton
           size="sm"
           variant="primary"
-          onClick={() => {
-            onToast?.({
-              type: audit.sufficient ? 'success' : 'error',
-              text: audit.sufficient
-                ? 'Chip Vault Audit Passed For Projected Field.'
-                : `Chip Vault Audit Flagged ${audit.recommended_adjustments.length} Denomination Shortfall(s).`,
-            });
-            onClose?.();
+          disabled={submitting}
+          onClick={async () => {
+            if (submitting) return;
+            setSubmitting(true);
+            try {
+              const res = await commanderFetch('/api/commander/tournaments/templates', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  action: 'audit_chip_inventory',
+                  ...(venueId ? { venue_id: venueId } : {}),
+                  projected_entries: projectedEntries,
+                  projected_reentries: projectedReentries,
+                  projected_addons: 0,
+                  starting_stack_breakdown: { 100: 10, 500: 6, 1000: 11, 5000: 3 },
+                  vault_inventory: { 100: vaultT100, 500: vaultT500, 1000: vaultT1000, 5000: vaultT5000 },
+                  color_up_buffer_pct: colorUpBufferPct,
+                }),
+              });
+              const json = await readJson(res);
+              if (apiFailed(res, json)) {
+                onToast?.({ type: 'error', text: extractErr(json, 'Could Not Complete Chip Vault Audit.') });
+                return;
+              }
+              const d = apiData(json);
+              const serverAudit = d.chip_inventory_audit || d.wave5_chip_inventory || audit;
+              onToast?.({
+                type: serverAudit.sufficient ? 'success' : 'error',
+                text: serverAudit.sufficient
+                  ? 'Chip Vault Audit Passed For Projected Field.'
+                  : `Chip Vault Audit Flagged ${asArray(serverAudit.recommended_adjustments).length} Denomination Shortfall(s).`,
+              });
+              onClose?.();
+            } catch {
+              onToast?.({ type: 'error', text: 'Could Not Complete Chip Vault Audit.' });
+            } finally {
+              setSubmitting(false);
+            }
           }}
         >
-          Confirm Vault Audit
+          {submitting ? 'Auditing Vault...' : 'Confirm Vault Audit'}
         </SatinButton>
       </div>
     </SatinDialog>
@@ -203,6 +242,7 @@ export function Wave5ChipVaultInventoryModal({
 export function Wave5MasterTourGovernanceModal({
   open = false,
   onClose,
+  venueId = null,
   templates = [],
   onToast,
 }) {
@@ -215,6 +255,23 @@ export function Wave5MasterTourGovernanceModal({
   const [overrideStartingChips, setOverrideStartingChips] = useState(Number(firstTpl.starting_chips) || 30000);
   const [overrideLevelMins, setOverrideLevelMins] = useState(Number(firstTpl.level_duration_minutes) || 30);
   const [overrideHouseFee, setOverrideHouseFee] = useState(35);
+  const [submitting, setSubmitting] = useState(false);
+
+  // Sync defaults when venue templates finish loading asynchronously
+  useEffect(() => {
+    const tpl = asArray(templates)[0];
+    if (!tpl) return;
+    const chips = Number(tpl.starting_chips);
+    const mins = Number(tpl.level_duration_minutes);
+    if (Number.isFinite(chips) && chips > 0) {
+      setMasterStartingChips(chips);
+      setOverrideStartingChips(chips);
+    }
+    if (Number.isFinite(mins) && mins > 0) {
+      setMasterLevelMins(mins);
+      setOverrideLevelMins(mins);
+    }
+  }, [templates]);
 
   const governanceResult = useMemo(
     () => validateMasterTourTemplateOverride(
@@ -325,17 +382,56 @@ export function Wave5MasterTourGovernanceModal({
         <SatinButton
           size="sm"
           variant="primary"
-          onClick={() => {
-            onToast?.({
-              type: governanceResult.allowed ? 'success' : 'error',
-              text: governanceResult.allowed
-                ? `Validated Venue Override Against ${governanceResult.version_tag}.`
-                : 'Blocked Non-Compliant Tour Override.',
-            });
-            onClose?.();
+          disabled={submitting}
+          onClick={async () => {
+            if (submitting) return;
+            setSubmitting(true);
+            try {
+              const res = await commanderFetch('/api/commander/tournaments/templates', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  action: 'validate_master_tour_override',
+                  ...(venueId ? { venue_id: venueId } : {}),
+                  ...(firstTpl?.id ? { master_template_id: firstTpl.id } : {}),
+                  master_template: {
+                    version_tag: 'TOUR-2026-V1',
+                    locked_fields: ['starting_chips', 'level_duration_minutes'],
+                    starting_chips: masterStartingChips,
+                    level_duration_minutes: masterLevelMins,
+                    min_house_fee: minHouseFee,
+                    max_house_fee: maxHouseFee,
+                    house_fee: minHouseFee,
+                  },
+                  venue_override: {
+                    starting_chips: overrideStartingChips,
+                    level_duration_minutes: overrideLevelMins,
+                    house_fee: overrideHouseFee,
+                  },
+                }),
+              });
+              const json = await readJson(res);
+              if (apiFailed(res, json)) {
+                onToast?.({ type: 'error', text: extractErr(json, 'Could Not Validate Tour Governance Override.') });
+                return;
+              }
+              const d = apiData(json);
+              const serverRes = d.validation || d.wave5_master_tour_override || governanceResult;
+              onToast?.({
+                type: serverRes.allowed ? 'success' : 'error',
+                text: serverRes.allowed
+                  ? `Validated Venue Override Against ${serverRes.version_tag || governanceResult.version_tag}.`
+                  : 'Blocked Non-Compliant Tour Override.',
+              });
+              onClose?.();
+            } catch {
+              onToast?.({ type: 'error', text: 'Could Not Validate Tour Governance Override.' });
+            } finally {
+              setSubmitting(false);
+            }
           }}
         >
-          Apply Governance Check
+          {submitting ? 'Validating...' : 'Apply Governance Check'}
         </SatinButton>
       </div>
     </SatinDialog>
@@ -348,12 +444,13 @@ export function Wave5MasterTourGovernanceModal({
 export function Wave5PotsAndLastCallModal({
   open = false,
   onClose,
-  tournaments = [],
   onToast,
 }) {
   const [formula, setFormula] = useState('wsop_weighted');
   const [bountyPointsEach, setBountyPointsEach] = useState(5);
   const [day2BagBonus, setDay2BagBonus] = useState(10);
+  const [loadingStandings, setLoadingStandings] = useState(false);
+  const [leaderboard, setLeaderboard] = useState({ total_players: 0, standings: [] });
 
   const [minutesRemaining, setMinutesRemaining] = useState(25);
   const [guaranteedPool, setGuaranteedPool] = useState(25000);
@@ -361,31 +458,39 @@ export function Wave5PotsAndLastCallModal({
   const [startingStack, setStartingStack] = useState(25000);
   const [currentBigBlind, setCurrentBigBlind] = useState(500);
 
-  const sampleResults = useMemo(() => {
-    const list = asArray(tournaments).slice(0, 6);
-    if (list.length === 0) {
-      return [
-        { player_id: 'p1', player_name: 'Alex Rivera', finish_position: 1, field_size: 120, buyin_amount: 300, bounties_won: 4, bagged_day2: true, payout_amount: 8400 },
-        { player_id: 'p2', player_name: 'Jordan Chen', finish_position: 2, field_size: 120, buyin_amount: 300, bounties_won: 2, bagged_day2: true, payout_amount: 5100 },
-        { player_id: 'p3', player_name: 'Morgan Brooks', finish_position: 4, field_size: 120, buyin_amount: 300, bounties_won: 3, bagged_day2: false, payout_amount: 2400 },
-      ];
-    }
-    return list.map((t, idx) => ({
-      player_id: `ev-${idx + 1}`,
-      player_name: t.winner_name || `Series Leader #${idx + 1}`,
-      finish_position: (idx % 5) + 1,
-      field_size: Math.max(20, Number(t.current_entries || t.total_entries || 60)),
-      buyin_amount: Math.max(50, Number(t.buyin_amount || 200)),
-      bounties_won: idx % 3,
-      bagged_day2: idx % 2 === 0,
-      payout_amount: Number(t.prize_pool || 5000) * 0.2,
-    }));
-  }, [tournaments]);
-
-  const leaderboard = useMemo(
-    () => computeSeriesLeaderboardPoints(sampleResults, { formula, bountyPointsEach, day2BagBonus }),
-    [sampleResults, formula, bountyPointsEach, day2BagBonus]
-  );
+  useEffect(() => {
+    if (!open) return undefined;
+    const ctrl = new AbortController();
+    setLoadingStandings(true);
+    commanderFetch(`/api/commander/tournaments/leaderboards?formula=${encodeURIComponent(formula)}`, { signal: ctrl.signal })
+      .then((r) => (r.ok ? readJson(r) : null))
+      .then((json) => {
+        if (ctrl.signal.aborted) return;
+        if (!json?.success) {
+          setLeaderboard({ total_players: 0, standings: [] });
+          return;
+        }
+        const d = apiData(json);
+        const pots = d.wave5_pots_standings || asArray(d.leaderboards)[0]?.wave5_pots_standings || null;
+        if (pots && Array.isArray(pots.standings)) {
+          setLeaderboard({
+            total_players: Number(pots.total_players) || pots.standings.length,
+            standings: pots.standings,
+          });
+        } else {
+          setLeaderboard({ total_players: 0, standings: [] });
+        }
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) {
+          setLeaderboard({ total_players: 0, standings: [] });
+        }
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoadingStandings(false);
+      });
+    return () => ctrl.abort();
+  }, [open, formula]);
 
   const lastCall = useMemo(
     () => buildLateRegLastCallCampaign({
@@ -394,8 +499,8 @@ export function Wave5PotsAndLastCallModal({
       currentPrizePool,
       startingStack,
       currentBigBlind,
-      eligibleRegularIds: ['reg-1', 'reg-2', 'reg-3', 'reg-4', 'reg-5'],
-      alreadyEnteredIds: ['reg-1'],
+      eligibleRegularIds: [],
+      alreadyEnteredIds: [],
     }),
     [minutesRemaining, guaranteedPool, currentPrizePool, startingStack, currentBigBlind]
   );
@@ -465,12 +570,18 @@ export function Wave5PotsAndLastCallModal({
         </div>
 
         <div className="space-y-1">
-          {leaderboard.standings.slice(0, 5).map((row) => (
-            <div key={row.player_id} className="px-2.5 py-1.5 rounded bg-[#0D192E] border border-[#1E3A5F] flex items-center justify-between text-xs text-[#F2F7FF]">
-              <span className="font-semibold">#{row.rank} {row.player_name}</span>
-              <span className="font-mono font-bold">{row.points} Pts · {row.wins}W · {row.final_tables} FT</span>
-            </div>
-          ))}
+          {loadingStandings ? (
+            <p className="text-xs text-[#A9BDD1] py-1">Loading Series Leaderboard Standings...</p>
+          ) : asArray(leaderboard.standings).length === 0 ? (
+            <p className="text-xs text-[#A9BDD1] py-1">No Series Leaderboard Entries Yet</p>
+          ) : (
+            asArray(leaderboard.standings).slice(0, 5).map((row) => (
+              <div key={row.player_id} className="px-2.5 py-1.5 rounded bg-[#0D192E] border border-[#1E3A5F] flex items-center justify-between text-xs text-[#F2F7FF]">
+                <span className="font-semibold">#{row.rank} {row.player_name}</span>
+                <span className="font-mono font-bold">{row.points} Pts · {row.wins}W · {row.final_tables} FT</span>
+              </div>
+            ))
+          )}
         </div>
       </div>
 
@@ -528,7 +639,6 @@ export default function Wave5GovernanceModals(props) {
       <Wave5PotsAndLastCallModal
         open={Boolean(props.potsOpen)}
         onClose={props.onClosePots}
-        tournaments={props.tournaments}
         onToast={props.onToast}
       />
     );
@@ -538,11 +648,13 @@ export default function Wave5GovernanceModals(props) {
       <Wave5ChipVaultInventoryModal
         open={Boolean(props.chipVaultOpen)}
         onClose={props.onCloseChipVault}
+        venueId={props.venueId}
         onToast={props.onToast}
       />
       <Wave5MasterTourGovernanceModal
         open={Boolean(props.masterTourOpen)}
         onClose={props.onCloseMasterTour}
+        venueId={props.venueId}
         templates={props.templates}
         onToast={props.onToast}
       />

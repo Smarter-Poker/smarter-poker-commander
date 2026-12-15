@@ -203,6 +203,162 @@ function extractGlobalTimeBankBonus(settings) {
   return 0;
 }
 
+function normalizeDealerWave5Penalties(raw) {
+  if (Array.isArray(raw)) return raw.filter((item) => item && typeof item === 'object');
+  if (raw && typeof raw === 'object') {
+    if (Array.isArray(raw.active_penalties)) return raw.active_penalties.filter((item) => item && typeof item === 'object');
+    if (Array.isArray(raw.penalties)) return raw.penalties.filter((item) => item && typeof item === 'object');
+    return Object.values(raw).filter((item) => item && typeof item === 'object');
+  }
+  return [];
+}
+
+function isDealerPenaltyActiveRecord(pen) {
+  if (!pen || typeof pen !== 'object') return false;
+  if (pen.active === false || pen.is_active === false) return false;
+  const st = String(pen.status || '').trim().toLowerCase();
+  if (['cleared', 'expired', 'resolved', 'completed', 'cancelled', 'canceled'].includes(st)) return false;
+  return true;
+}
+
+function matchDealerPenaltyToSeat(seatNum, player, penalties, tableNum) {
+  const targetSeat = Number(seatNum);
+  const playerIds = [player?.player_id, player?.entry_id, player?.id]
+    .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
+    .map((v) => String(v).trim());
+  const playerName = String(player?.player_name || player?.name || '').trim().toLowerCase();
+
+  for (const pen of penalties) {
+    if (!isDealerPenaltyActiveRecord(pen)) continue;
+    const penTable = Number(pen.table_number);
+    if (Number.isInteger(penTable) && penTable > 0 && Number.isInteger(tableNum) && tableNum > 0 && penTable !== tableNum) {
+      continue;
+    }
+    const penSeat = Number(pen.seat_number);
+    if (Number.isInteger(penSeat) && penSeat > 0 && Number.isInteger(targetSeat) && targetSeat > 0 && penSeat === targetSeat) {
+      return pen;
+    }
+    const penIds = [pen.player_id, pen.entry_id]
+      .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
+      .map((v) => String(v).trim());
+    if (penIds.length > 0 && playerIds.some((idVal) => penIds.includes(idVal))) {
+      return pen;
+    }
+    const penName = String(pen.player_name || pen.name || '').trim().toLowerCase();
+    if (penName && playerName && penName === playerName) {
+      return pen;
+    }
+  }
+  return null;
+}
+
+function resolveDealerTagTeamRoster(wave5Telemetry, settings, tableNum) {
+  const tNum = Number(tableNum) || 0;
+  const teamKey = `table-${tNum || 1}`;
+  const sources = [
+    wave5Telemetry?.tag_team_rosters,
+    settings?.wave5_tag_team?.rosters,
+    settings?.wave5_tag_team,
+    settings?.tag_team?.rosters,
+    settings?.tag_team,
+    settings?.wave5?.tag_team,
+  ];
+  for (const src of sources) {
+    if (!src) continue;
+    if (Array.isArray(src)) {
+      const match = src.find(
+        (r) => r && typeof r === 'object' && (
+          String(r.team_id || '') === teamKey
+          || (tNum > 0 && Number(r.table_number) === tNum)
+        )
+      ) || src.find((r) => r && typeof r === 'object' && Array.isArray(r.members) && r.members.length >= 2);
+      if (match) return match;
+    } else if (typeof src === 'object') {
+      if (src[teamKey] && typeof src[teamKey] === 'object') return src[teamKey];
+      if (tNum > 0 && src[String(tNum)] && typeof src[String(tNum)] === 'object') return src[String(tNum)];
+      if (Array.isArray(src.teams)) {
+        const match = src.teams.find(
+          (r) => r && typeof r === 'object' && (
+            String(r.team_id || '') === teamKey
+            || (tNum > 0 && Number(r.table_number) === tNum)
+          )
+        ) || src.teams[0];
+        if (match) return match;
+      }
+      if (Array.isArray(src.members) || src.active_member_id || Array.isArray(src.swap_history)) {
+        return src;
+      }
+    }
+  }
+  return null;
+}
+
+async function readCompactDealerBagPhotoProof(file, tableNum) {
+  const cleanName = String(file?.name || 'bag.jpg').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 36);
+  const sizeBytes = Number(file?.size) || 0;
+  const modMs = Number(file?.lastModified) || 0;
+  const fallbackFingerprint = async () => {
+    try {
+      if (typeof file?.arrayBuffer === 'function' && typeof crypto !== 'undefined' && crypto.subtle?.digest) {
+        const buf = await file.arrayBuffer();
+        const hashBuf = await crypto.subtle.digest('SHA-256', buf);
+        const hex = Array.from(new Uint8Array(hashBuf)).slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('');
+        return `BAGPROOF-T${tableNum || '0'}-${hex}-${sizeBytes}B-${cleanName}`;
+      }
+    } catch { /* fall through to metadata fingerprint */ }
+    return `BAGPROOF-T${tableNum || '0'}-${sizeBytes}B-${modMs}-${cleanName}`;
+  };
+
+  if (typeof FileReader === 'undefined') {
+    return fallbackFingerprint();
+  }
+
+  const rawDataUrl = await new Promise((resolve) => {
+    try {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(file);
+    } catch {
+      resolve('');
+    }
+  });
+
+  if (rawDataUrl && rawDataUrl.startsWith('data:image/') && typeof document !== 'undefined' && typeof Image !== 'undefined') {
+    const thumb = await new Promise((resolve) => {
+      try {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const maxDim = 320;
+            const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round((img.width || maxDim) * scale));
+            canvas.height = Math.max(1, Math.round((img.height || maxDim) * scale));
+            const ctx = canvas.getContext('2d');
+            if (!ctx) { resolve(''); return; }
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            const compact = canvas.toDataURL('image/jpeg', 0.65);
+            resolve(compact && compact.length <= 48000 ? compact : '');
+          } catch {
+            resolve('');
+          }
+        };
+        img.onerror = () => resolve('');
+        img.src = rawDataUrl;
+      } catch {
+        resolve('');
+      }
+    });
+    if (thumb) return thumb;
+  }
+
+  if (rawDataUrl && rawDataUrl.length <= 48000) {
+    return rawDataUrl;
+  }
+  return fallbackFingerprint();
+}
+
 export default function DealerTablet() {
 
   useEffect(() => { busEmit.sessionStart('commander-dealer-tableNumber'); }, []);
@@ -420,7 +576,8 @@ export default function DealerTablet() {
 
   const dealerFreerollCutoffAlert = useMemo(() => {
     if (!Array.isArray(dealerFreerolls) || dealerFreerolls.length === 0) return null;
-    const nowMsVal = Number.isFinite(timerNowMs) && timerNowMs > 0 ? timerNowMs : Date.now();
+    if (!Number.isFinite(timerNowMs) || timerNowMs <= 0) return null;
+    const nowMsVal = timerNowMs;
     let best = null;
     for (const fr of dealerFreerolls) {
       const alert = computeCutoffCountdownAlert({ freeroll: fr, nowMs: nowMsVal, lang: tabletLang });
@@ -580,6 +737,7 @@ export default function DealerTablet() {
               on_break: tData?.alerts?.on_break === true,
               hand_for_hand: tData?.alerts?.hand_for_hand === true,
               clock: tData?.clock || null,
+              wave5_telemetry: tData?.wave5_telemetry || tData?.tournament?.wave5_telemetry || tData?.clock?.wave5_telemetry || null,
               tables: asArray(tData?.tables),
               alternates: asArray(tData?.alternates),
               breaking_order: asArray(tData?.breaking_order || tData?.alerts?.breaking_order || tData?.clock?.breaking_order),
@@ -1361,7 +1519,7 @@ export default function DealerTablet() {
   ]);
 
   // Store last sync timestamp for drift-free countdown
-  const lastSyncRef = useRef(Date.now());
+  const lastSyncRef = useRef(0);
   const serverSnapshotRef = useRef({});
   const playerSnapshotKey = seatedPlayers
     .map((p) => `${p.session_id || p.seat_number}:${p.seat_number}:${p.time_remaining ?? ''}:${p.session_status || p.status || ''}`)
@@ -3262,9 +3420,56 @@ export default function DealerTablet() {
     }
   }, [tournamentMode?.tournament_id, tableNumber, isPreview, breakReadinessBusy, breakReadiness, createDealerFetch]);
 
-  const dealerWave5MixedCfg = tournamentMode?.settings?.mixed_game
+  const dealerWave5Telemetry = tournamentMode?.wave5_telemetry
+    || tournamentMode?.clock?.wave5_telemetry
+    || tournamentMode?.settings?.wave5_telemetry
+    || {};
+
+  const dealerWave5MixedCfg = dealerWave5Telemetry.mixed_game_rotation
+    || tournamentMode?.settings?.wave5_mixed_game
+    || tournamentMode?.settings?.mixed_game
     || tournamentMode?.settings?.wave5?.mixed_game
     || {};
+
+  const dealerWave5TagRoster = useMemo(
+    () => resolveDealerTagTeamRoster(dealerWave5Telemetry, tournamentMode?.settings, tableNumber),
+    [dealerWave5Telemetry, tournamentMode?.settings, tableNumber]
+  );
+
+  const dealerActiveWave5Penalties = useMemo(() => {
+    const telPens = normalizeDealerWave5Penalties(dealerWave5Telemetry.active_penalties);
+    const setPens = normalizeDealerWave5Penalties(tournamentMode?.settings?.wave5_penalties);
+    return telPens.length > 0 ? telPens : setPens;
+  }, [dealerWave5Telemetry.active_penalties, tournamentMode?.settings?.wave5_penalties]);
+
+  useEffect(() => {
+    const mgHand = Number(
+      dealerWave5Telemetry.mixed_game_rotation?.current_hand_number
+      ?? tournamentMode?.settings?.wave5_mixed_game?.current_hand_number
+      ?? tournamentMode?.settings?.mixed_game?.current_hand_number
+      ?? tournamentMode?.settings?.wave5?.mixed_game?.current_hand_number
+    );
+    if (Number.isFinite(mgHand) && mgHand >= 1) {
+      setWave5MixedHandNum(mgHand);
+    }
+    if (dealerWave5TagRoster) {
+      const rosterMembers = asArray(dealerWave5TagRoster.members);
+      if (dealerWave5TagRoster.active_member_id && rosterMembers.length > 0) {
+        const idx = rosterMembers.findIndex((m) => String(m?.id) === String(dealerWave5TagRoster.active_member_id));
+        if (idx >= 0) setWave5TagTeamIdx(idx);
+      }
+      if (Array.isArray(dealerWave5TagRoster.swap_history)) {
+        setWave5TagTeamSwaps(dealerWave5TagRoster.swap_history);
+      }
+    }
+  }, [
+    dealerWave5Telemetry.mixed_game_rotation?.current_hand_number,
+    tournamentMode?.settings?.wave5_mixed_game?.current_hand_number,
+    tournamentMode?.settings?.mixed_game?.current_hand_number,
+    tournamentMode?.settings?.wave5?.mixed_game?.current_hand_number,
+    dealerWave5TagRoster,
+  ]);
+
   const dealerWave5MixedState = computeMixedGameRotationState({
     rotationKey: dealerWave5MixedCfg.rotation_key || dealerWave5MixedCfg.rotationKey || tournamentMode?.settings?.game_variant || 'horse',
     customGames: Array.isArray(dealerWave5MixedCfg.custom_games || dealerWave5MixedCfg.games)
@@ -3279,8 +3484,11 @@ export default function DealerTablet() {
   });
 
   const dealerWave5TagMembers = (() => {
+    const rosterMembers = asArray(dealerWave5TagRoster?.members);
+    if (rosterMembers.length >= 2) return rosterMembers;
     const cfgMembers = asArray(
-      tournamentMode?.settings?.tag_team?.members
+      tournamentMode?.settings?.wave5_tag_team?.members
+      || tournamentMode?.settings?.tag_team?.members
       || tournamentMode?.settings?.wave5?.tag_team?.members
     );
     if (cfgMembers.length >= 2) return cfgMembers;
@@ -3290,7 +3498,7 @@ export default function DealerTablet() {
     ];
   })();
   const dealerWave5TagState = evaluateTagTeamRosterState({
-    teamId: `table-${tableNumber || 1}`,
+    teamId: dealerWave5TagRoster?.team_id || `table-${tableNumber || 1}`,
     members: dealerWave5TagMembers,
     activeMemberId: dealerWave5TagMembers[wave5TagTeamIdx % dealerWave5TagMembers.length]?.id,
     swapHistory: wave5TagTeamSwaps,
@@ -3321,8 +3529,10 @@ export default function DealerTablet() {
       });
       const json = await readJson(res);
       if (res.ok && json?.success !== false) {
+        const respData = json ? apiData(json) : {};
+        const serverTicketId = respData?.ticket?.id || json?.ticket?.id || respData?.id || ticket.id;
         broadcastChange('tournaments');
-        setToast({ type: 'success', text: `${label} Dispatched For Table ${parsedTableNum} (${ticket.id})` });
+        setToast({ type: 'success', text: `${label} Dispatched For Table ${parsedTableNum} (${serverTicketId})` });
       } else {
         setToast({ type: 'error', text: apiMessage(json, `${label} Dispatch Failed.`) });
       }
@@ -3354,7 +3564,13 @@ export default function DealerTablet() {
       });
       const json = await readJson(res);
       if (res.ok && json?.success !== false) {
-        setWave5MixedHandNum(nextHand);
+        const respData = json ? apiData(json) : {};
+        const serverHand = Number(
+          respData?.mixed_game_rotation?.current_hand_number
+          ?? respData?.wave5_telemetry?.mixed_game_rotation?.current_hand_number
+          ?? nextHand
+        );
+        setWave5MixedHandNum(Number.isFinite(serverHand) && serverHand >= 1 ? serverHand : nextHand);
         broadcastChange('tournaments');
         setToast({ type: 'success', text: `Mixed Game Advanced To ${dealerWave5MixedState.next_game}` });
       } else {
@@ -3375,10 +3591,10 @@ export default function DealerTablet() {
       .filter((p) => p && p.status !== 'eliminated')
       .map((p) => ({
         player_id: p.player_id || p.entry_id || p.id || null,
-        player_name: p.player_name || `Seat ${p.seat_number}`,
+        player_name: String(p.player_name || `Seat ${p.seat_number || 0}`).trim(),
         table_number: parsedTableNum,
-        seat_number: Number(p.seat_number) || 0,
-        chip_count: Number(p.current_chips ?? p.chips ?? 0) || 0,
+        seat_number: Math.max(0, Number(p.seat_number) || 0),
+        chip_count: Math.max(0, Math.round(Number(p.current_chips ?? p.chips ?? 0) || 0)),
         dealer_verified: true,
       }));
     const reconciled = reconcileBreakChipCounts(submissions, {
@@ -3412,13 +3628,62 @@ export default function DealerTablet() {
     }
   }, [tournamentMode?.tournament_id, tournamentMode?.total_chips_in_play, tableNumber, isPreview, wave5ActionBusy, seatedPlayers, createDealerFetch]);
 
-  const handleDealerWave5TagTeamSwap = useCallback(() => {
+  const handleDealerWave5TagTeamSwap = useCallback(async () => {
+    const tid = tournamentMode?.tournament_id;
+    const parsedTableNum = parseInt(tableNumber, 10);
+    if (isPreview || !tid || !Number.isInteger(parsedTableNum) || parsedTableNum <= 0 || wave5ActionBusy) return;
+    const currentPartner = dealerWave5TagMembers[wave5TagTeamIdx % dealerWave5TagMembers.length];
     const nextIdx = (wave5TagTeamIdx + 1) % dealerWave5TagMembers.length;
     const nextPartner = dealerWave5TagMembers[nextIdx];
-    setWave5TagTeamIdx(nextIdx);
-    setWave5TagTeamSwaps((prev) => [...prev, { to_member_id: nextPartner?.id, at: Date.now() }]);
-    setToast({ type: 'success', text: `Tag-Team Active Player Swapped To ${nextPartner?.name || 'Partner'}` });
-  }, [wave5TagTeamIdx, dealerWave5TagMembers]);
+    const nextSwaps = [
+      ...wave5TagTeamSwaps,
+      {
+        from_member_id: currentPartner?.id || null,
+        to_member_id: nextPartner?.id || null,
+        at: new Date().toISOString(),
+      },
+    ];
+    const teamId = dealerWave5TagRoster?.team_id || `table-${parsedTableNum}`;
+    const firstActiveSeat = seatedPlayers.find((p) => p && p.status !== 'eliminated');
+    const seatNum = Number(dealerWave5TagRoster?.seat_number ?? firstActiveSeat?.seat_number ?? 1) || 1;
+    setWave5ActionBusy('tag_team_swap');
+    try {
+      const scopedFetch = createDealerFetch();
+      const res = await scopedFetch(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'tag_team_swap',
+          table_number: parsedTableNum,
+          seat_number: seatNum,
+          team_id: teamId,
+          members: dealerWave5TagMembers,
+          active_member_id: nextPartner?.id,
+          swap_history: nextSwaps,
+        }),
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success !== false) {
+        const respData = json ? apiData(json) : {};
+        const serverRoster = respData?.roster || respData?.tag_team_roster || null;
+        if (serverRoster?.active_member_id) {
+          const foundIdx = dealerWave5TagMembers.findIndex((m) => String(m?.id) === String(serverRoster.active_member_id));
+          setWave5TagTeamIdx(foundIdx >= 0 ? foundIdx : nextIdx);
+        } else {
+          setWave5TagTeamIdx(nextIdx);
+        }
+        setWave5TagTeamSwaps(Array.isArray(serverRoster?.swap_history) ? serverRoster.swap_history : nextSwaps);
+        broadcastChange('tournaments');
+        setToast({ type: 'success', text: `Tag-Team Active Player Swapped To ${nextPartner?.name || 'Partner'}` });
+      } else {
+        setToast({ type: 'error', text: apiMessage(json, 'Tag-Team Swap Failed.') });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Recording Tag-Team Swap.' });
+    } finally {
+      setWave5ActionBusy('');
+    }
+  }, [tournamentMode?.tournament_id, tableNumber, isPreview, wave5ActionBusy, wave5TagTeamIdx, dealerWave5TagMembers, wave5TagTeamSwaps, dealerWave5TagRoster, seatedPlayers, createDealerFetch]);
 
   const startDealerShotClock = useCallback((initialSecondsOverride = null) => {
     if (!effectiveDealerShotClockEnabled) return;
@@ -4559,8 +4824,16 @@ export default function DealerTablet() {
               const isPendingVerify = Boolean(tournamentMode && isTournamentSeatPending(player));
               const isIncomingMove = Boolean(tournamentMode && player?.incoming_move === true);
               const isAbsentBlinded = Boolean(tournamentMode && player?.absent_marked === true);
-              const rawSeatPenalty = tournamentMode ? (player?.penalty || player?.active_penalty || player?.metadata?.penalty || null) : null;
-              const seatPenaltyState = rawSeatPenalty
+              const rawSeatPenalty = tournamentMode
+                ? (
+                  player?.penalty
+                  || player?.active_penalty
+                  || player?.metadata?.penalty
+                  || matchDealerPenaltyToSeat(pos.seat, player, dealerActiveWave5Penalties, Number(tableNumber))
+                  || null
+                )
+                : null;
+              const seatPenaltyState = rawSeatPenalty && isDealerPenaltyActiveRecord(rawSeatPenalty)
                 ? evaluatePlayerPenaltyState({
                     penaltyType: rawSeatPenalty.penalty_type || rawSeatPenalty.type || '1_orbit',
                     tableSeats: Number(table?.max_seats || 9),
@@ -5424,6 +5697,8 @@ export default function DealerTablet() {
                   .map((pl) => pl.entry_id || pl.id)
                   .filter((idVal) => typeof idVal === 'string' && idVal.trim().length > 0);
                 const targetIds = bagProofEntryId ? [bagProofEntryId] : activeEntryIds;
+                const cleanedPhotoRef = bagProofPhotoRef.trim();
+                const isDataUrl = cleanedPhotoRef.startsWith('data:image/');
                 setBagProofSubmitting(true);
                 try {
                   const res = await createDealerFetch()(
@@ -5436,8 +5711,9 @@ export default function DealerTablet() {
                         table_number: Number(tableNumber),
                         bag_seal_number: bagProofSeal.trim() || undefined,
                         verified_chips: bagProofChips ? Number(bagProofChips) : undefined,
-                        bag_photo_ref: bagProofPhotoRef.trim() || undefined,
-                        photo_proof_ref: bagProofPhotoRef.trim() || undefined,
+                        bag_photo_ref: cleanedPhotoRef || undefined,
+                        photo_proof_ref: cleanedPhotoRef || undefined,
+                        ...(isDataUrl ? { bag_photo_data_url: cleanedPhotoRef } : {}),
                         dealer_verified_by: bagProofDealerBadge.trim(),
                         dealer_badge: bagProofDealerBadge.trim(),
                         player_confirmed: true,
@@ -5542,12 +5818,11 @@ export default function DealerTablet() {
                   type="file"
                   accept="image/*"
                   capture="environment"
-                  onChange={(e) => {
+                  onChange={async (e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
-                    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-                    const clean = String(file.name || 'bag.jpg').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 36);
-                    setBagProofPhotoRef(`BAGPHOTO-T${tableNumber}-${stamp}-${clean}`);
+                    const proof = await readCompactDealerBagPhotoProof(file, tableNumber);
+                    setBagProofPhotoRef(proof);
                   }}
                   className="block w-full text-xs text-[#A9BDD1]"
                 />
