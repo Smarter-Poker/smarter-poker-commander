@@ -149,7 +149,9 @@ export function countEventEntries(entries) {
  */
 export function applyEnrollment(results, config, memberKeys) {
   const mode = config?.enrollment_mode || 'auto';
-  if (mode === 'auto' || !memberKeys) return results;
+  const guestPolicy = config?.guest_policy || 'allow_all';
+  const filterGuests = mode !== 'auto' || guestPolicy === 'count_field_skip_points' || guestPolicy === 'members_only';
+  if (!filterGuests || !memberKeys) return results;
   const kept = results.filter(r => memberKeys.has(r.player_key));
   if (config.guest_rule !== 'compress_up') return kept;
   const placed = kept.filter(r => r.finish_position != null).sort((a, b) => a.finish_position - b.finish_position);
@@ -354,7 +356,9 @@ function leagueVenueIds(league) {
 
 /** Active league members (opt-in / paid leagues). Null means "everyone counts". */
 export async function readMemberKeys(supabase, league, cfg) {
-  if (!cfg || cfg.enrollment_mode === 'auto') return null;
+  const guestPolicy = cfg?.guest_policy || 'allow_all';
+  const needsMembers = cfg && (cfg.enrollment_mode !== 'auto' || guestPolicy === 'count_field_skip_points' || guestPolicy === 'members_only');
+  if (!needsMembers) return null;
   const { rows } = await readAllPages(
     () => supabase
       .from('commander_league_memberships')

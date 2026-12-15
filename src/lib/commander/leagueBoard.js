@@ -19,6 +19,12 @@ import {
 import { sortStandingsByTiebreakers, syncLeagueWithFinishedEvents } from './leagueStandings';
 import { removedFromBoard, cutLineTie, finalizationState, disputesFromAudit } from './leagueIntegrity';
 import { getExcludedPlayerIdsForVenue } from './selfExclusionGuard';
+import {
+  computeStreaksByPlayer,
+  decorateRowWithDivisionAndBadges,
+  getCachedLeagueBoard,
+  setCachedLeagueBoard,
+} from './leaguePhase6';
 
 export const LEAGUE_BOARD_SELECT = 'id, name, description, season, status, venue_id, venues, prize_pool, scoring_system, season_start, season_end, start_date, end_date, created_at';
 
@@ -301,7 +307,17 @@ export function titleCounts(hallOfFame) {
  * Read and assemble the full board for one league.
  * Options: sync (bring finished events in first), forceRecompute.
  */
-export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, forceRecompute = false, limit = 500, now = new Date(), includeIntegrity = true } = {}) {
+export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, forceRecompute = false, limit = 500, now = new Date(), includeIntegrity = true, useCache = false } = {}) {
+  const cacheKey = typeof leagueOrId === 'object' ? leagueOrId?.id : leagueOrId;
+  if (useCache && !sync && !forceRecompute && !includeIntegrity && cacheKey) {
+    const cached = getCachedLeagueBoard(cacheKey);
+    if (cached) {
+      return {
+        ...cached,
+        standings: (cached.standings || []).slice(0, Math.max(1, Math.min(Number(limit) || 500, 5000))),
+      };
+    }
+  }
   let league = leagueOrId;
   if (!league || typeof league !== 'object') {
     const { data, error } = await supabase.from('commander_leagues').select(LEAGUE_BOARD_SELECT).eq('id', leagueOrId).maybeSingle();
@@ -407,11 +423,14 @@ export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, force
   // Rank the WHOLE board first: the cut line, player counts and the prize
   // ladder are season facts and must not shrink when a caller asks for fewer
   // rows (the public widget asks for 100 of a 300-player league).
-  const allRanked = rankBoard(live, cfg, {
+  const allRankedRaw = rankBoard(live, cfg, {
     eventsHeld: tournamentIds.length,
     maxPerEvent: maxPointsPerEvent(cfg, { fieldSize: maxField, buyin: maxBuyin }),
     memberships,
   });
+  const cutN = cutLineCount(cfg, allRankedRaw.length);
+  const streakMap = computeStreaksByPlayer(eventRows, cfg.player_aliases);
+  const allRanked = allRankedRaw.map((row) => decorateRowWithDivisionAndBadges(row, row.rank, cutN, cfg, streakMap));
   const ranked = allRanked.slice(0, Math.max(1, Math.min(Number(limit) || 500, 5000)));
 
   const venueIds = [league.venue_id, ...(Array.isArray(league.venues) ? league.venues : [])];
@@ -429,8 +448,6 @@ export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, force
   const basePool = Number(league.prize_pool) || 0;
   const accrued = Math.round((withheld + (cfg.funding_source === 'dues' ? duesCollected : 0)) * 100) / 100;
   const pool = cfg.funding_source === 'withholding' || cfg.funding_source === 'dues' ? Math.max(basePool, accrued) : basePool;
-
-  const cutN = cutLineCount(cfg, allRanked.length);
 
   let auditRows = [];
   if (includeIntegrity) {
@@ -466,7 +483,7 @@ export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, force
     })
     .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
 
-  return {
+  const boardResult = {
     league,
     config: cfg,
     standings: ranked,
@@ -496,6 +513,11 @@ export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, force
       rules_digest: cfg.rules_locked ? computeLockedRulesDigest(league) : null,
       semi_final_enabled: Boolean(cfg.semi_final_enabled),
       semi_final_qualify_count: cfg.semi_final_enabled ? cfg.semi_final_qualify_count : null,
+      divisions_enabled: Boolean(cfg.divisions_enabled),
+      silver_qualify_count: cfg.divisions_enabled ? cfg.silver_qualify_count : 0,
+      wildcard_seats: Number(cfg.wildcard_seats) || 0,
+      guest_policy: cfg.guest_policy || 'allow_all',
+      automation: cfg.automation || null,
       parent_league_id: cfg.parent_league_id || null,
       sync_error: syncError ? 'Some Finished Events Could Not Be Brought In. Showing Stored Standings' : null,
     },
@@ -510,6 +532,10 @@ export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, force
     finalization,
     disputes,
   };
+  if (useCache && !includeIntegrity && league?.id) {
+    setCachedLeagueBoard(league.id, { ...boardResult, standings: allRanked });
+  }
+  return boardResult;
 }
 
 /**
