@@ -47,7 +47,7 @@ const STRUCTURED_SCAN_KINDS = new Set([
 ]);
 
 const MODIFIER_BRIDGE_KEYS = new Set(['Shift', 'CapsLock', 'Dead']);
-const STAFF_BADGE_PREFIX_RE = /^(?:STAFF|DLR|EMP)-[A-Za-z0-9-]{2,}$/i;
+const STAFF_BADGE_PREFIX_RE = /^(?:(?:STAFF|DLR|EMP)-[A-Za-z0-9-]{2,}|GUEST-DEALER\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i;
 
 /**
  * True when a parsed hardware scan represents a member card / QR / RFID code.
@@ -399,6 +399,31 @@ export function isCustodyTicketScan(parsed) {
   return Boolean(extractCustodyTicketToken(parsed.token || parsed.code || parsed.raw || ''));
 }
 
+const SIGNED_SEAT_READY_TOKEN_RE = /^SEATREADY1\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}$/;
+
+export function extractSeatReadyPassToken(raw) {
+  const value = String(raw || '').replace(/[\x00-\x1F\x7F]+/g, '').trim();
+  if (!value) return '';
+  if (SIGNED_SEAT_READY_TOKEN_RE.test(value)) return value;
+  if (/^seatready1\./i.test(value)) {
+    const fixed = `SEATREADY1.${value.slice(11)}`;
+    if (SIGNED_SEAT_READY_TOKEN_RE.test(fixed)) return fixed;
+  }
+  const qMatch = value.match(/[?&]seat_ready=([^&#]+)/i);
+  if (qMatch && qMatch[1]) {
+    let decoded = qMatch[1].trim();
+    try { decoded = decodeURIComponent(decoded).trim(); } catch { /* keep raw */ }
+    if (decoded && decoded !== value) return extractSeatReadyPassToken(decoded);
+  }
+  return '';
+}
+
+export function isSeatReadyPassScan(parsed) {
+  if (!parsed) return false;
+  if (parsed.kind === 'seat_ready_pass') return true;
+  return Boolean(extractSeatReadyPassToken(parsed.token || parsed.code || parsed.raw || ''));
+}
+
 export const SCANNER_HEALTH_EVENT = 'commander:scanner-health';
 
 /**
@@ -590,6 +615,19 @@ export function classifyHardwareScan(raw) {
       profileRef: hubProfileRef,
       code: hubProfileRef,
       lookupQuery: hubProfileRef,
+    };
+  }
+
+  // Signed SMS "Seat Ready" Express QR Pass (`SEATREADY1.<payload>.<sig>` or `?seat_ready=...`)
+  const seatReadyToken = extractSeatReadyPassToken(value);
+  if (seatReadyToken) {
+    return {
+      kind: 'seat_ready_pass',
+      raw: value,
+      token: seatReadyToken,
+      code: seatReadyToken,
+      signed: true,
+      lookupQuery: seatReadyToken,
     };
   }
 
@@ -1225,6 +1263,8 @@ export default {
   isSeatPlaqueScan,
   extractCustodyTicketToken,
   isCustodyTicketScan,
+  extractSeatReadyPassToken,
+  isSeatReadyPassScan,
   isDriverLicenseScan,
   extractReceiptVerifyToken,
   isReceiptVerifyScan,

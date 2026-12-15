@@ -8,7 +8,7 @@
  *  - Edit Mode with 20px Snap-To-Grid toggle, rotation, Auto-Arrange Grid, and single-batch layout save
  *  - Quick Table Action Sheet (View Table, Dealer View, Open Game, Assign Dealer, Floor Call, Close Table)
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, memo } from 'react';
 import dynamic from 'next/dynamic';
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
@@ -143,6 +143,335 @@ function formatCallBadge(reason) {
   if (reason === 'dealer_relief') return 'Relief';
   return 'Floor Call';
 }
+
+const EMPTY_ARR = [];
+const DEFAULT_POS = { x: 0, y: 0 };
+
+function computeLowTimeCount(tableSessions) {
+  let count = 0;
+  for (const sess of tableSessions) {
+    if (sess.is_tournament) continue;
+    const rem = sess.time_remaining;
+    if ((rem != null && Number.isFinite(Number(rem)) && Number(rem) < 900) || sess.is_expired || sess.is_critical) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function computeSeatDots(table, tableSessions, seatSessionsMissing) {
+  const maxSeats = table.max_seats || 9;
+  const heldMap = (table.features && typeof table.features.held_seats === 'object' && table.features.held_seats) || {};
+  const occupiedSeatsFallback = new Set(
+    (Array.isArray(table.seats) ? table.seats : [])
+      .filter((s) => s.status === 'occupied')
+      .map((s) => Number(s.seat_number))
+  );
+
+  const knownOccupied = new Set([...occupiedSeatsFallback, ...tableSessions.map((session) => Number(session.seat_number))]);
+  const seatsUnconfirmed = knownOccupied.size < (table.current_players || 0) || seatSessionsMissing;
+  const dots = [];
+  for (let s = 1; s <= maxSeats; s++) {
+    const sess = tableSessions.find((item) => Number(item.seat_number) === s);
+    let seatState = seatsUnconfirmed ? 'Unconfirmed' : 'Open';
+    if (sess) {
+      const st = sess.session_status || sess.status || 'active';
+      if (st === 'meal_break' || st === 'paused') seatState = 'Break';
+      else if (sess.is_expired || sess.is_critical) seatState = 'Alert';
+      else seatState = 'Seated';
+    } else if (occupiedSeatsFallback.has(s)) {
+      seatState = 'Seated';
+    } else if (heldMap[String(s)]) {
+      seatState = 'Held';
+    }
+    const info = seatStateInfo(seatState);
+    const angle = ((s - 1) / maxSeats) * 2 * Math.PI - Math.PI / 2;
+    dots.push({
+      seat: s,
+      state: seatState,
+      color: info.color,
+      shape: info.shape,
+      mark: info.mark,
+      leftPct: 50 + 49 * Math.cos(angle),
+      topPct: 50 + 49 * Math.sin(angle),
+    });
+  }
+  return dots;
+}
+
+const FloorTableNode = memo(function FloorTableNode({
+  table,
+  pos,
+  rot,
+  zoom,
+  editMode,
+  saving,
+  isDragging,
+  anyDragging,
+  isSelected,
+  dealerName,
+  activeCalls,
+  tableSessions,
+  seatSessionsMissing,
+  heatmapMode,
+  onSelect,
+  onDragStart,
+  onRotate,
+}) {
+  const tNum = table.table_number ?? table.number;
+  const status = table.status || 'available';
+  const cfg = STATUS_CONFIG[status] || STATUS_CONFIG.available;
+  const gameType = (table.game_type || '').toUpperCase();
+  const gameColor = GAME_COLORS[gameType] || '#BDD0E2';
+  const maxSeats = table.max_seats || 9;
+  const occupied = table.current_players || 0;
+  const isActive = status === 'in_use';
+  const hasCall = activeCalls.length > 0;
+  const openMaintenanceIssue = table.features?.maintenance_issue && !table.features.maintenance_issue.resolved_at
+    ? table.features.maintenance_issue
+    : null;
+  const hasMaintenanceBadge = status === 'maintenance' || Boolean(openMaintenanceIssue);
+  const seatDots = computeSeatDots(table, tableSessions, seatSessionsMissing);
+  const lowTimeCount = computeLowTimeCount(tableSessions);
+  const heatmapStyle = getTableHeatmapStyle(heatmapMode, {
+    status,
+    isActive,
+    maxSeats,
+    occupiedSeats: occupied,
+    openSeats: Math.max(0, maxSeats - occupied),
+    lowTimeCount,
+    floorCallCount: activeCalls.length,
+  });
+  const ovalBorderColor = heatmapStyle.active && heatmapStyle.borderColor
+    ? heatmapStyle.borderColor
+    : (hasCall ? '#EF4444' : isSelected ? '#1054AE' : cfg.color);
+  const ovalBorderSuffix = (heatmapStyle.active || isActive || hasCall || isSelected) ? '' : '88';
+  const statusGlow = heatmapStyle.active
+    ? heatmapStyle.glow
+    : hasCall ? '0 0 18px rgba(239,68,68,0.65)' : cfg.glow;
+  const ovalBoxShadow = [
+    'var(--sd-key-depth)',
+    isDragging && (heatmapStyle.active || !hasCall) && '0 8px 32px rgba(0,0,0,0.55)',
+    statusGlow,
+  ].filter(layer => layer && layer !== 'none').join(', ');
+
+  return (
+    <div
+      id={`floor-table-${table.id}`}
+      role={editMode ? undefined : 'button'}
+      tabIndex={editMode ? undefined : 0}
+      aria-label={editMode ? undefined : `Table ${table.table_number ?? table.number} Details`}
+      aria-describedby={`floor-table-seats-${table.id}`}
+      aria-expanded={editMode ? undefined : isSelected}
+      onKeyDown={event => {
+        if (!editMode && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault();
+          onSelect(table.id);
+        }
+      }}
+      onMouseDown={(e) => onDragStart(e, table.id)}
+      onTouchStart={(e) => onDragStart(e, table.id)}
+      onClick={() => {
+        if (!editMode && !anyDragging) {
+          onSelect(table.id);
+        }
+      }}
+      style={{
+        position: 'absolute',
+        touchAction: editMode ? 'none' : 'auto',
+        left: pos.x * zoom,
+        top: pos.y * zoom,
+        width: TABLE_WIDTH * zoom,
+        height: TABLE_HEIGHT * zoom,
+        transform: rot ? `rotate(${rot}deg)` : undefined,
+        transformOrigin: 'center center',
+        cursor: editMode ? (isDragging ? 'grabbing' : 'grab') : 'pointer',
+        zIndex: isDragging ? 100 : hasCall ? 20 : (heatmapStyle.active && heatmapStyle.opacity === 1) ? 16 : isSelected ? 15 : isActive ? 2 : 1,
+        opacity: heatmapStyle.opacity,
+        contain: 'layout style',
+        userSelect: 'none',
+        WebkitUserSelect: 'none',
+      }}
+    >
+      {/* Live per-seat marks around oval perimeter: shape and letter, not colour alone */}
+      <span id={`floor-table-seats-${table.id}`} className="sr-only">
+        {seatDots.map((dot) => seatAriaLabel(dot.seat, dot.state)).join(', ')}
+      </span>
+      {seatDots.map((dot) => (
+        <SeatMark key={dot.seat} dot={dot} zoom={zoom} />
+      ))}
+
+      {/* Table oval */}
+      <div
+        data-floor-table-face=""
+        data-dark-surface=""
+        style={{
+          width: '100%', height: '100%',
+          borderRadius: '50%',
+          background: isActive
+            ? 'radial-gradient(ellipse, rgba(16, 78, 128, 0.92) 0%, rgba(10, 24, 41, 0.96) 100%)'
+            : status === 'reserved'
+              ? 'radial-gradient(ellipse, rgba(14, 116, 144, 0.45) 0%, rgba(10, 24, 41, 0.9) 100%)'
+              : status === 'maintenance'
+                ? 'radial-gradient(ellipse, rgba(42, 69, 96, 0.45) 0%, rgba(10, 24, 41, 0.85) 100%)'
+                : 'radial-gradient(ellipse, rgba(19, 42, 66, 0.75) 0%, rgba(10, 24, 41, 0.92) 100%)',
+          border: `2.5px solid ${ovalBorderColor}${ovalBorderSuffix}`,
+          boxShadow: ovalBoxShadow,
+          display: 'flex', flexDirection: 'column',
+          alignItems: 'center', justifyContent: 'center',
+          padding: `${6 * zoom}px`,
+          position: 'relative',
+          overflow: 'hidden',
+        }}
+      >
+        {/* Table number */}
+        <div style={{ fontSize: Math.max(11, 16 * zoom), fontWeight: 800, color: '#F2F7FF', lineHeight: 1.05, textShadow: '0 1px 3px rgba(0,0,0,0.5)' }}>
+          T{tNum}
+        </div>
+
+        {/* Game type + stakes (active) or status (idle) */}
+        {isActive && gameType ? (
+          <div style={{ fontSize: Math.max(8, 10 * zoom), fontWeight: 700, color: gameColor, marginTop: 2 * zoom }}>
+            {gameType} {table.stakes || ''}
+          </div>
+        ) : (
+          <div style={{ fontSize: Math.max(7, 9 * zoom), fontWeight: 600, color: cfg.color, marginTop: 2 * zoom }}>
+            {cfg.label}
+          </div>
+        )}
+
+        {/* Seat count */}
+        <div style={{ fontSize: Math.max(8, 10 * zoom), color: isActive ? '#F2F7FF' : '#9FB3C8', fontWeight: 700, marginTop: 2 * zoom, display: 'flex', alignItems: 'center', gap: 3 * zoom }}>
+          <Users size={Math.max(8, 10 * zoom)} /> {occupied}/{maxSeats}
+        </div>
+
+        {/* Tournament badge */}
+        {(table.mode || table.table_purpose) === 'tournament' && (
+          <div style={{
+            position: 'absolute', top: 6 * zoom, right: 14 * zoom,
+            fontSize: Math.max(7, 8 * zoom), fontWeight: 800,
+            color: '#F2F7FF', background: 'rgba(16, 84, 174,0.18)',
+            padding: `${1 * zoom}px ${4 * zoom}px`, borderRadius: 4 * zoom,
+            border: '1px solid rgba(16, 84, 174,0.45)',
+            lineHeight: 1.1,
+          }}>T</div>
+        )}
+      </div>
+
+      {/* Active Dealer Badge */}
+      {dealerName && (
+        <div style={{
+          position: 'absolute', bottom: -10 * zoom, left: '50%',
+          transform: 'translateX(-50%)',
+          background: '#0A1829', border: '1px solid #1054AE',
+          borderRadius: 999, padding: `${1.5 * zoom}px ${7 * zoom}px`,
+          fontSize: Math.max(8, 9 * zoom), fontWeight: 700, color: '#F2F7FF',
+          whiteSpace: 'nowrap', zIndex: 8,
+          boxShadow: '0 2px 6px rgba(0,0,0,0.5)',
+          pointerEvents: 'none',
+        }}>
+          D · {getDealerInitials(dealerName)}
+        </div>
+      )}
+
+      {/* Pulsing Floor Call / Chip Fill Alert Pill */}
+      {hasCall && (
+        <div
+          className="floor-call-pulse"
+          style={{
+            position: 'absolute', top: -12 * zoom, left: '50%',
+            transform: 'translateX(-50%)',
+            background: '#EF4444', border: '1px solid #F2F7FF',
+            borderRadius: 999, padding: `${2 * zoom}px ${8 * zoom}px`,
+            fontSize: Math.max(8, 9 * zoom), fontWeight: 800, color: '#fff',
+            whiteSpace: 'nowrap', zIndex: 12,
+            display: 'flex', alignItems: 'center', gap: 3,
+            boxShadow: '0 0 12px rgba(239,68,68,0.8)',
+            pointerEvents: 'none',
+          }}
+        >
+          <Bell size={Math.max(8, 9 * zoom)} /> {(activeCalls.some(call => call.priority === 'urgent') ? 'Urgent · ' : '') + formatCallBadge(activeCalls[0]?.reason)}{activeCalls.length > 1 ? ` (${activeCalls.length})` : ''}
+        </div>
+      )}
+
+      {/* Maintenance Issue Badge */}
+      {hasMaintenanceBadge && !hasCall && (
+        <div
+          data-maintenance-badge=""
+          style={{
+            position: 'absolute', top: -12 * zoom, left: '50%',
+            transform: 'translateX(-50%)',
+            background: '#0A1829', border: '1.5px solid #EF4444',
+            borderRadius: 999, padding: `${2 * zoom}px ${8 * zoom}px`,
+            fontSize: Math.max(8, 9 * zoom), fontWeight: 800, color: '#EF4444',
+            whiteSpace: 'nowrap', zIndex: 12,
+            display: 'flex', alignItems: 'center', gap: 3,
+            boxShadow: '0 2px 8px rgba(239,68,68,0.45)',
+            pointerEvents: 'none',
+          }}
+        >
+          <Wrench size={Math.max(8, 9 * zoom)} aria-hidden="true" /> {formatMaintenanceBadge(openMaintenanceIssue)}
+        </div>
+      )}
+
+      {/* Active Heatmap Layer Badge */}
+      {heatmapStyle.active && heatmapStyle.badgeText && !(heatmapMode === 'floor_calls' && hasCall) && (
+        <div
+          style={{
+            position: 'absolute',
+            top: hasCall ? undefined : -12 * zoom,
+            bottom: hasCall ? (dealerName ? -28 * zoom : -12 * zoom) : undefined,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            background: heatmapStyle.badgeColor || '#132A42',
+            border: '1px solid #040D18',
+            borderRadius: 999,
+            padding: `${2 * zoom}px ${8 * zoom}px`,
+            fontSize: Math.max(12, 12 * zoom),
+            fontWeight: 800,
+            color: heatmapStyle.badgeTextColor || '#F2F7FF',
+            whiteSpace: 'nowrap',
+            zIndex: 11,
+            boxShadow: '0 2px 8px rgba(0,0,0,0.55)',
+            pointerEvents: 'none',
+          }}
+        >
+          {heatmapStyle.badgeText}
+        </div>
+      )}
+
+      {/* Edit mode: drag handle + rotate button */}
+      {editMode && (
+        <>
+          <div style={{
+            position: 'absolute', top: -4, right: -4,
+            width: 14, height: 14, borderRadius: 7,
+            background: '#1054AE', border: '2px solid #040D18',
+            boxShadow: '0 1px 4px rgba(0,0,0,0.4)', zIndex: 14,
+          }} />
+          <SatinButton
+            variant="primary"
+            disabled={saving}
+            aria-label={`Rotate Table ${tNum}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onRotate(table.id);
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            style={{
+              position: 'absolute', bottom: -16, right: -10,
+              width: 44, height: 44, minHeight: 44, borderRadius: 22,
+              zIndex: 14, padding: 0,
+            }}
+          >
+            <RotateCw size={12} color="#fff" />
+          </SatinButton>
+        </>
+      )}
+    </div>
+  );
+});
 
 export default function FloorMap() {
   const router = useRouter();
@@ -764,20 +1093,6 @@ export default function FloorMap() {
   const totalWaiting = Object.values(waitlists || {}).reduce((s, n) => s + n, 0);
   const totalActiveCalls = Object.values(floorCallsMap || {}).reduce((s, arr) => s + arr.length, 0);
 
-  const getLowTimeCount = (table) => {
-    const tNum = table.table_number ?? table.number;
-    const tableSessions = asArray(sessionsMap[tNum]);
-    let count = 0;
-    for (const sess of tableSessions) {
-      if (sess.is_tournament) continue;
-      const rem = sess.time_remaining;
-      if ((rem != null && Number.isFinite(Number(rem)) && Number(rem) < 900) || sess.is_expired || sess.is_critical) {
-        count += 1;
-      }
-    }
-    return count;
-  };
-
   const selectedTable = tables.find((t) => t.id === selectedTableId) || null;
 
   // Resolve incoming tableId or table number query links against the room's current tables.
@@ -798,14 +1113,18 @@ export default function FloorMap() {
 
   useEffect(() => {
     if (!selectedTableId) return;
-    const node = document.getElementById(`floor-table-${selectedTableId}`);
-    const canvas = canvasRef.current;
-    if (canvas && node) {
-      canvas.scrollTo({
-        left: node.offsetLeft - (canvas.clientWidth - node.offsetWidth) / 2,
-        top: node.offsetTop - (canvas.clientHeight - node.offsetHeight) / 2,
-      });
-    }
+    let rafId = requestAnimationFrame(() => {
+      const node = document.getElementById(`floor-table-${selectedTableId}`);
+      const canvas = canvasRef.current;
+      if (canvas && node) {
+        const targetLeft = node.offsetLeft - (canvas.clientWidth - node.offsetWidth) / 2;
+        const targetTop = node.offsetTop - (canvas.clientHeight - node.offsetHeight) / 2;
+        if (Math.abs(canvas.scrollLeft - targetLeft) > 2 || Math.abs(canvas.scrollTop - targetTop) > 2) {
+          canvas.scrollTo({ left: targetLeft, top: targetTop });
+        }
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
   }, [selectedTableId, zoom]);
 
   const getElapsed = (startedAt) => {
@@ -817,48 +1136,31 @@ export default function FloorMap() {
     return h > 0 ? `${h}h ${m}m` : `${m}m`;
   };
 
-  // Compute seat dot statuses for a table oval
+  const seatSessionsMissing = missingFeeds.some((f) => String(f).toLowerCase() === 'seat sessions');
   const getSeatDots = (table) => {
-    const maxSeats = table.max_seats || 9;
     const tNum = table.table_number ?? table.number;
-    const tableSessions = sessionsMap[tNum] || [];
-    const heldMap = (table.features && typeof table.features.held_seats === 'object' && table.features.held_seats) || {};
-    const occupiedSeatsFallback = new Set(
-      (Array.isArray(table.seats) ? table.seats : [])
-        .filter((s) => s.status === 'occupied')
-        .map((s) => Number(s.seat_number))
-    );
-
-    const knownOccupied = new Set([...occupiedSeatsFallback, ...tableSessions.map(session => Number(session.seat_number))]);
-    const seatsUnconfirmed = knownOccupied.size < (table.current_players || 0) || missingFeeds.some((f) => String(f).toLowerCase() === 'seat sessions');
-    const dots = [];
-    for (let s = 1; s <= maxSeats; s++) {
-      const sess = tableSessions.find((item) => Number(item.seat_number) === s);
-      let seatState = seatsUnconfirmed ? 'Unconfirmed' : 'Open';
-      if (sess) {
-        const st = sess.session_status || sess.status || 'active';
-        if (st === 'meal_break' || st === 'paused') seatState = 'Break';
-        else if (sess.is_expired || sess.is_critical) seatState = 'Alert';
-        else seatState = 'Seated';
-      } else if (occupiedSeatsFallback.has(s)) {
-        seatState = 'Seated';
-      } else if (heldMap[String(s)]) {
-        seatState = 'Held';
-      }
-      const info = seatStateInfo(seatState);
-      const angle = ((s - 1) / maxSeats) * 2 * Math.PI - Math.PI / 2;
-      dots.push({
-        seat: s,
-        state: seatState,
-        color: info.color,
-        shape: info.shape,
-        mark: info.mark,
-        leftPct: 50 + 49 * Math.cos(angle),
-        topPct: 50 + 49 * Math.sin(angle),
-      });
-    }
-    return dots;
+    return computeSeatDots(table, sessionsMap[tNum] || EMPTY_ARR, seatSessionsMissing);
   };
+
+  const handleDragStartRef = useRef(null);
+  handleDragStartRef.current = handleDragStart;
+  const onDragStartTable = useCallback((e, tableId) => {
+    handleDragStartRef.current?.(e, tableId);
+  }, []);
+
+  const handleRotateTableRef = useRef(null);
+  handleRotateTableRef.current = (tableId) => {
+    pushUndoSnapshot(cloneLayoutSnapshot(positions, rotations));
+    stageTable(tableId);
+    setRotations((prev) => ({ ...prev, [tableId]: ((prev[tableId] || 0) + 90) % 360 }));
+  };
+  const onRotateTable = useCallback((tableId) => {
+    handleRotateTableRef.current?.(tableId);
+  }, []);
+
+  const onSelectTable = useCallback((tableId) => {
+    setSelectedTableId((prev) => (prev === tableId ? null : tableId));
+  }, []);
 
   const canvasWidth = Math.max(1060, ...Object.values(positions || {}).map((p) => p.x + TABLE_WIDTH + 80));
   const canvasHeight = Math.max(640, ...Object.values(positions || {}).map((p) => p.y + TABLE_HEIGHT + 80));
@@ -980,6 +1282,18 @@ export default function FloorMap() {
               </span>
             )}
 
+            {venueId && !editMode && (
+              <SatinButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setConciergeOpen((prev) => !prev)}
+                data-testid="floor-toggle-concierge-queue"
+                style={{ ...btnStyle, width: 'auto', padding: '0 10px' }}
+              >
+                {conciergeOpen ? 'Hide Requests' : 'Requests'}
+              </SatinButton>
+            )}
             <SatinButton onClick={() => fetchAll()} style={btnStyle} aria-label="Refresh Floor Map">
               <RefreshCw size={15} color="#BDD0E2" />
             </SatinButton>
@@ -1119,275 +1433,27 @@ export default function FloorMap() {
             <div style={{ width: canvasWidth * zoom, height: canvasHeight * zoom, position: 'relative', transformOrigin: '0 0' }}>
               {visibleTables.map((table) => {
                 const tNum = table.table_number ?? table.number;
-                const status = table.status || 'available';
-                const cfg = STATUS_CONFIG[status] || STATUS_CONFIG.available;
-                const gameType = (table.game_type || '').toUpperCase();
-                const gameColor = GAME_COLORS[gameType] || '#BDD0E2';
-                const maxSeats = table.max_seats || 9;
-                const occupied = table.current_players || 0;
-                const isActive = status === 'in_use';
-                const pos = positions[table.id] || { x: 0, y: 0 };
-                const rot = rotations[table.id] || 0;
-                const isDragging = draggingId === table.id;
-                const dealerName = dealerMap[tNum] || '';
-                const activeCalls = floorCallsMap[tNum] || [];
-                const hasCall = activeCalls.length > 0;
-                const openMaintenanceIssue = table.features?.maintenance_issue && !table.features.maintenance_issue.resolved_at
-                  ? table.features.maintenance_issue
-                  : null;
-                const hasMaintenanceBadge = status === 'maintenance' || Boolean(openMaintenanceIssue);
-                const seatDots = getSeatDots(table);
-                const isSelected = selectedTableId === table.id;
-                const lowTimeCount = getLowTimeCount(table);
-                const heatmapStyle = getTableHeatmapStyle(heatmapMode, {
-                  status,
-                  isActive,
-                  maxSeats,
-                  occupiedSeats: occupied,
-                  openSeats: Math.max(0, maxSeats - occupied),
-                  lowTimeCount,
-                  floorCallCount: activeCalls.length,
-                });
-                const ovalBorderColor = heatmapStyle.active && heatmapStyle.borderColor
-                  ? heatmapStyle.borderColor
-                  : (hasCall ? '#EF4444' : isSelected ? '#1054AE' : cfg.color);
-                const ovalBorderSuffix = (heatmapStyle.active || isActive || hasCall || isSelected) ? '' : '88';
-                const statusGlow = heatmapStyle.active
-                  ? heatmapStyle.glow
-                  : hasCall ? '0 0 18px rgba(239,68,68,0.65)' : cfg.glow;
-                const ovalBoxShadow = [
-                  'var(--sd-key-depth)',
-                  isDragging && (heatmapStyle.active || !hasCall) && '0 8px 32px rgba(0,0,0,0.55)',
-                  statusGlow,
-                ].filter(layer => layer && layer !== 'none').join(', ');
-
                 return (
-                  <div
+                  <FloorTableNode
                     key={table.id}
-                    id={`floor-table-${table.id}`}
-                    role={editMode ? undefined : 'button'}
-                    tabIndex={editMode ? undefined : 0}
-                    aria-label={editMode ? undefined : `Table ${table.table_number ?? table.number} Details`}
-                    aria-describedby={`floor-table-seats-${table.id}`}
-                    aria-expanded={editMode ? undefined : isSelected}
-                    onKeyDown={event => {
-                      if (!editMode && (event.key === 'Enter' || event.key === ' ')) {
-                        event.preventDefault();
-                        setSelectedTableId(isSelected ? null : table.id);
-                      }
-                    }}
-                    onMouseDown={(e) => handleDragStart(e, table.id)}
-                    onTouchStart={(e) => handleDragStart(e, table.id)}
-                    onClick={() => {
-                      if (!editMode && !draggingId) {
-                        setSelectedTableId(isSelected ? null : table.id);
-                      }
-                    }}
-                    style={{
-                      position: 'absolute',
-                      touchAction: editMode ? 'none' : 'auto',
-                      left: pos.x * zoom,
-                      top: pos.y * zoom,
-                      width: TABLE_WIDTH * zoom,
-                      height: TABLE_HEIGHT * zoom,
-                      transform: rot ? `rotate(${rot}deg)` : undefined,
-                      transformOrigin: 'center center',
-                      cursor: editMode ? (isDragging ? 'grabbing' : 'grab') : 'pointer',
-                      zIndex: isDragging ? 100 : hasCall ? 20 : (heatmapStyle.active && heatmapStyle.opacity === 1) ? 16 : isSelected ? 15 : isActive ? 2 : 1,
-                      opacity: heatmapStyle.opacity,
-                      transition: isDragging ? 'none' : 'box-shadow 0.2s, transform 0.25s, opacity 0.2s',
-                      userSelect: 'none',
-                      WebkitUserSelect: 'none',
-                    }}
-                  >
-                    {/* Live per-seat marks around oval perimeter: shape and letter, not colour alone */}
-                    <span id={`floor-table-seats-${table.id}`} className="sr-only">
-                      {seatDots.map((dot) => seatAriaLabel(dot.seat, dot.state)).join(', ')}
-                    </span>
-                    {seatDots.map((dot) => (
-                      <SeatMark key={dot.seat} dot={dot} zoom={zoom} />
-                    ))}
-
-                    {/* Table oval */}
-                    <div
-                      data-floor-table-face=""
-                      data-dark-surface=""
-                      style={{
-                        width: '100%', height: '100%',
-                        borderRadius: '50%',
-                        background: isActive
-                          ? 'radial-gradient(ellipse, rgba(16, 78, 128, 0.92) 0%, rgba(10, 24, 41, 0.96) 100%)'
-                          : status === 'reserved'
-                            ? 'radial-gradient(ellipse, rgba(14, 116, 144, 0.45) 0%, rgba(10, 24, 41, 0.9) 100%)'
-                            : status === 'maintenance'
-                              ? 'radial-gradient(ellipse, rgba(42, 69, 96, 0.45) 0%, rgba(10, 24, 41, 0.85) 100%)'
-                              : 'radial-gradient(ellipse, rgba(19, 42, 66, 0.75) 0%, rgba(10, 24, 41, 0.92) 100%)',
-                        border: `2.5px solid ${ovalBorderColor}${ovalBorderSuffix}`,
-                        boxShadow: ovalBoxShadow,
-                        display: 'flex', flexDirection: 'column',
-                        alignItems: 'center', justifyContent: 'center',
-                        padding: `${6 * zoom}px`,
-                        position: 'relative',
-                        overflow: 'hidden',
-                      }}
-                    >
-                      {/* Inner rail accent */}
-                      {isActive && (
-                        <div style={{
-                          position: 'absolute', inset: 4, borderRadius: '50%',
-                          border: '1px solid rgba(16, 84, 174, 0.3)',
-                          pointerEvents: 'none',
-                        }} />
-                      )}
-
-                      {/* Table number */}
-                      <div style={{ fontSize: Math.max(11, 16 * zoom), fontWeight: 800, color: '#F2F7FF', lineHeight: 1.05, textShadow: '0 1px 3px rgba(0,0,0,0.5)' }}>
-                        T{tNum}
-                      </div>
-
-                      {/* Game type + stakes (active) or status (idle) */}
-                      {isActive && gameType ? (
-                        <div style={{ fontSize: Math.max(8, 10 * zoom), fontWeight: 700, color: gameColor, marginTop: 2 * zoom }}>
-                          {gameType} {table.stakes || ''}
-                        </div>
-                      ) : (
-                        <div style={{ fontSize: Math.max(7, 9 * zoom), fontWeight: 600, color: cfg.color, marginTop: 2 * zoom }}>
-                          {cfg.label}
-                        </div>
-                      )}
-
-                      {/* Seat count */}
-                      <div style={{ fontSize: Math.max(8, 10 * zoom), color: isActive ? '#F2F7FF' : '#9FB3C8', fontWeight: 700, marginTop: 2 * zoom, display: 'flex', alignItems: 'center', gap: 3 * zoom }}>
-                        <Users size={Math.max(8, 10 * zoom)} /> {occupied}/{maxSeats}
-                      </div>
-
-                      {/* Tournament badge */}
-                      {(table.mode || table.table_purpose) === 'tournament' && (
-                        <div style={{
-                          position: 'absolute', top: 6 * zoom, right: 14 * zoom,
-                          fontSize: Math.max(7, 8 * zoom), fontWeight: 800,
-                          color: '#F2F7FF', background: 'rgba(16, 84, 174,0.18)',
-                          padding: `${1 * zoom}px ${4 * zoom}px`, borderRadius: 4 * zoom,
-                          border: '1px solid rgba(16, 84, 174,0.45)',
-                          lineHeight: 1.1,
-                        }}>T</div>
-                      )}
-                    </div>
-
-                    {/* Active Dealer Badge */}
-                    {dealerName && (
-                      <div style={{
-                        position: 'absolute', bottom: -10 * zoom, left: '50%',
-                        transform: 'translateX(-50%)',
-                        background: '#0A1829', border: '1px solid #1054AE',
-                        borderRadius: 999, padding: `${1.5 * zoom}px ${7 * zoom}px`,
-                        fontSize: Math.max(8, 9 * zoom), fontWeight: 700, color: '#F2F7FF',
-                        whiteSpace: 'nowrap', zIndex: 8,
-                        boxShadow: '0 2px 6px rgba(0,0,0,0.5)',
-                        pointerEvents: 'none',
-                      }}>
-                        D · {getDealerInitials(dealerName)}
-                      </div>
-                    )}
-
-                    {/* Pulsing Floor Call / Chip Fill Alert Pill */}
-                    {hasCall && (
-                      <div
-                        className="floor-call-pulse"
-                        style={{
-                          position: 'absolute', top: -12 * zoom, left: '50%',
-                          transform: 'translateX(-50%)',
-                          background: '#EF4444', border: '1px solid #F2F7FF',
-                          borderRadius: 999, padding: `${2 * zoom}px ${8 * zoom}px`,
-                          fontSize: Math.max(8, 9 * zoom), fontWeight: 800, color: '#fff',
-                          whiteSpace: 'nowrap', zIndex: 12,
-                          display: 'flex', alignItems: 'center', gap: 3,
-                          boxShadow: '0 0 12px rgba(239,68,68,0.8)',
-                          pointerEvents: 'none',
-                        }}
-                      >
-                        <Bell size={Math.max(8, 9 * zoom)} /> {(activeCalls.some(call => call.priority === 'urgent') ? 'Urgent · ' : '') + formatCallBadge(activeCalls[0]?.reason)}{activeCalls.length > 1 ? ` (${activeCalls.length})` : ''}
-                      </div>
-                    )}
-
-                    {/* Maintenance Issue Badge */}
-                    {hasMaintenanceBadge && !hasCall && (
-                      <div
-                        data-maintenance-badge=""
-                        style={{
-                          position: 'absolute', top: -12 * zoom, left: '50%',
-                          transform: 'translateX(-50%)',
-                          background: '#0A1829', border: '1.5px solid #EF4444',
-                          borderRadius: 999, padding: `${2 * zoom}px ${8 * zoom}px`,
-                          fontSize: Math.max(8, 9 * zoom), fontWeight: 800, color: '#EF4444',
-                          whiteSpace: 'nowrap', zIndex: 12,
-                          display: 'flex', alignItems: 'center', gap: 3,
-                          boxShadow: '0 2px 8px rgba(239,68,68,0.45)',
-                          pointerEvents: 'none',
-                        }}
-                      >
-                        <Wrench size={Math.max(8, 9 * zoom)} aria-hidden="true" /> {formatMaintenanceBadge(openMaintenanceIssue)}
-                      </div>
-                    )}
-
-                    {/* Active Heatmap Layer Badge */}
-                    {heatmapStyle.active && heatmapStyle.badgeText && !(heatmapMode === 'floor_calls' && hasCall) && (
-                      <div
-                        style={{
-                          position: 'absolute',
-                          top: hasCall ? undefined : -12 * zoom,
-                          bottom: hasCall ? (dealerName ? -28 * zoom : -12 * zoom) : undefined,
-                          left: '50%',
-                          transform: 'translateX(-50%)',
-                          background: heatmapStyle.badgeColor || '#132A42',
-                          border: '1px solid #040D18',
-                          borderRadius: 999,
-                          padding: `${2 * zoom}px ${8 * zoom}px`,
-                          fontSize: Math.max(12, 12 * zoom),
-                          fontWeight: 800,
-                          color: heatmapStyle.badgeTextColor || '#F2F7FF',
-                          whiteSpace: 'nowrap',
-                          zIndex: 11,
-                          boxShadow: '0 2px 8px rgba(0,0,0,0.55)',
-                          pointerEvents: 'none',
-                        }}
-                      >
-                        {heatmapStyle.badgeText}
-                      </div>
-                    )}
-
-                    {/* Edit mode: drag handle + rotate button */}
-                    {editMode && (
-                      <>
-                        <div style={{
-                          position: 'absolute', top: -4, right: -4,
-                          width: 14, height: 14, borderRadius: 7,
-                          background: '#1054AE', border: '2px solid #040D18',
-                          boxShadow: '0 1px 4px rgba(0,0,0,0.4)', zIndex: 14,
-                        }} />
-                        <SatinButton
-                          variant="primary"
-                          disabled={saving}
-                          aria-label={`Rotate Table ${tNum}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            pushUndoSnapshot(cloneLayoutSnapshot(positions, rotations));
-                            stageTable(table.id);
-                            setRotations((prev) => ({ ...prev, [table.id]: ((prev[table.id] || 0) + 90) % 360 }));
-                          }}
-                          onMouseDown={(e) => e.stopPropagation()}
-                          onTouchStart={(e) => e.stopPropagation()}
-                          style={{
-                            position: 'absolute', bottom: -16, right: -10,
-                            width: 44, height: 44, minHeight: 44, borderRadius: 22,
-                            zIndex: 14, padding: 0,
-                          }}
-                        >
-                          <RotateCw size={12} color="#fff" />
-                        </SatinButton>
-                      </>
-                    )}
-                  </div>
+                    table={table}
+                    pos={positions[table.id] || DEFAULT_POS}
+                    rot={rotations[table.id] || 0}
+                    zoom={zoom}
+                    editMode={editMode}
+                    saving={saving}
+                    isDragging={draggingId === table.id}
+                    anyDragging={Boolean(draggingId)}
+                    isSelected={selectedTableId === table.id}
+                    dealerName={dealerMap[tNum] || ''}
+                    activeCalls={floorCallsMap[tNum] || EMPTY_ARR}
+                    tableSessions={sessionsMap[tNum] || EMPTY_ARR}
+                    seatSessionsMissing={seatSessionsMissing}
+                    heatmapMode={heatmapMode}
+                    onSelect={onSelectTable}
+                    onDragStart={onDragStartTable}
+                    onRotate={onRotateTable}
+                  />
                 );
               })}
             </div>
@@ -1419,22 +1485,9 @@ export default function FloorMap() {
         )}
 
         {/* Lazy-Loaded Live Seat-Plaque Concierge Queue (mounted on demand to preserve 4x-CPU tablet latency) */}
-        {venueId && !editMode && (
+        {venueId && !editMode && conciergeOpen && (
           <div style={{ maxWidth: 1200, margin: '8px auto 0', padding: '0 16px' }}>
-            <SatinButton
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => setConciergeOpen((prev) => !prev)}
-              data-testid="floor-toggle-concierge-queue"
-            >
-              {conciergeOpen ? 'Hide Seat-Plaque Requests' : 'Seat-Plaque Requests'}
-            </SatinButton>
-            {conciergeOpen && (
-              <div className="mt-2">
-                <TableConciergeQueuePanel venueId={venueId} />
-              </div>
-            )}
+            <TableConciergeQueuePanel venueId={venueId} />
           </div>
         )}
 
@@ -1574,20 +1627,22 @@ function SeatMark({ dot, zoom = 1, legend = false }) {
         zIndex: 6,
         pointerEvents: 'none',
         boxSizing: 'border-box',
+        fontSize: showMark ? Math.round(size * 0.6) : undefined,
+        fontWeight: 800,
+        lineHeight: 1,
+        color: filled ? '#040D18' : dot.color,
         ...shapeStyle,
       }}
     >
-      {showMark && (
-        <span aria-hidden="true" style={{
-          fontSize: Math.round(size * 0.6),
-          fontWeight: 800,
-          lineHeight: 1,
-          color: filled ? '#040D18' : dot.color,
-          transform: turn ? 'rotate(-45deg)' : undefined,
-        }}>
-          {dot.mark}
-        </span>
-      )}
+      {showMark ? (
+        turn ? (
+          <span aria-hidden="true" style={{ transform: 'rotate(-45deg)' }}>
+            {dot.mark}
+          </span>
+        ) : (
+          dot.mark
+        )
+      ) : null}
     </span>
   );
 }

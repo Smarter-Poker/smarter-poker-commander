@@ -28,6 +28,8 @@ export const BOUNTY_ENVELOPE_SUBKEY_LABEL = 'bounty-envelope-v1';
 export const CUSTODY_TICKET_VERSION = 'CUST1';
 export const CUSTODY_TICKET_SUBKEY_LABEL = 'custody-ticket-v1';
 export const CUSTODY_TICKET_TYPES = Object.freeze(['table_fill', 'table_credit', 'chip_runner', 'drop_box']);
+export const SEAT_READY_PASS_VERSION = 'SEATREADY1';
+export const SEAT_READY_PASS_SUBKEY_LABEL = 'seat-ready-pass-v1';
 export const DEFAULT_SIGNING_KID = 'k1';
 export const VERIFY_RECEIPT_PATH = '/commander/verify-receipt';
 export const DEFAULT_COMMANDER_PUBLIC_ORIGIN = 'https://commander.smarter.poker';
@@ -783,6 +785,96 @@ export function verifyCustodyTicketToken(rawToken) {
 }
 
 /**
+ * Sign a short-lived SMS "Seat Ready" Express QR Pass: `SEATREADY1.<payload>.<sig>`.
+ * Payload schema: `{ wid, v, t, exp, kid? }` (waitlistId, venueId, tableNumber, expEpochSec).
+ */
+export function signSeatReadyPassToken({
+  waitlistId,
+  wid,
+  venueId,
+  v,
+  tableNumber = 0,
+  t,
+  ttlSeconds = 900,
+  nowMs = Date.now(),
+} = {}) {
+  const resolvedWid = String(wid ?? waitlistId ?? '').trim();
+  if (!resolvedWid || resolvedWid.length > MAX_ID_LENGTH) {
+    throw new Error('Valid Waitlist ID Required');
+  }
+  const resolvedVenue = normalizeVenueId(v ?? venueId);
+  if (resolvedVenue === null) {
+    throw new Error('Valid Venue ID Required');
+  }
+  const rawTable = Number(t ?? tableNumber ?? 0);
+  const resolvedTable = Number.isInteger(rawTable) && rawTable >= 0 ? rawTable : 0;
+  const safeTtl = Math.min(3600, Math.max(60, Math.round(Number(ttlSeconds) || 900)));
+  const exp = Math.floor(nowMs / 1000) + safeTtl;
+  const activeEntry = getActiveSigningEntry(SEAT_READY_PASS_SUBKEY_LABEL);
+  const payload = {
+    wid: resolvedWid,
+    v: resolvedVenue,
+    t: resolvedTable,
+    exp,
+    ...(activeEntry.kid !== DEFAULT_SIGNING_KID ? { kid: activeEntry.kid } : {}),
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sigB64 = crypto
+    .createHmac('sha256', activeEntry.key)
+    .update(`${SEAT_READY_PASS_VERSION}.${payloadB64}`, 'utf8')
+    .digest('base64url');
+  return `${SEAT_READY_PASS_VERSION}.${payloadB64}.${sigB64}`;
+}
+
+/**
+ * Verify a short-lived `SEATREADY1.<payload>.<sig>` Express QR Pass.
+ * Enforces constant-time HMAC verification and expiry (`exp`). Fails closed.
+ */
+export function verifySeatReadyPassToken(rawToken, { nowMs = Date.now() } = {}) {
+  if (typeof rawToken !== 'string') return { valid: false, reason: 'MISSING_TOKEN' };
+  const token = rawToken.trim();
+  if (!token || token.length > MAX_TOKEN_LENGTH) return { valid: false, reason: 'INVALID_TOKEN_FORMAT' };
+  const parts = token.split('.');
+  if (parts.length !== 3) return { valid: false, reason: 'INVALID_TOKEN_FORMAT' };
+  const [version, payloadB64, sigB64] = parts;
+  if (version !== SEAT_READY_PASS_VERSION || !B64URL_RE.test(payloadB64) || !B64URL_RE.test(sigB64)) {
+    return { valid: false, reason: 'INVALID_TOKEN_FORMAT' };
+  }
+  const sigCheck = verifyHmacAcrossRing(
+    SEAT_READY_PASS_SUBKEY_LABEL,
+    `${version}.${payloadB64}`,
+    sigB64,
+    extractPayloadKid(payloadB64),
+  );
+  if (!sigCheck.matched) return { valid: false, reason: sigCheck.reason };
+  let parsed;
+  try {
+    parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+  } catch {
+    return { valid: false, reason: 'INVALID_PAYLOAD' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { valid: false, reason: 'INVALID_PAYLOAD' };
+  }
+  const wid = typeof parsed.wid === 'string' && parsed.wid.trim() ? parsed.wid.trim() : null;
+  const v = normalizeVenueId(parsed.v);
+  const t = Number.isInteger(parsed.t) && parsed.t >= 0 ? parsed.t : null;
+  const exp = Number.isInteger(parsed.exp) && parsed.exp > 0 ? parsed.exp : null;
+  if (!wid || v === null || t === null || exp === null) {
+    return { valid: false, reason: 'INVALID_PAYLOAD' };
+  }
+  if (exp < Math.floor(nowMs / 1000)) {
+    return { valid: false, reason: 'EXPIRED_TOKEN' };
+  }
+  return {
+    valid: true,
+    kid: sigCheck.kid,
+    rotatedKeyUsed: sigCheck.rotatedKeyUsed,
+    payload: { wid, v, t, exp },
+  };
+}
+
+/**
  * Sign a deterministic End-of-Shift Scan Reconciliation summary digest.
  */
 export function signScanReconciliationDigest(canonicalPayloadString) {
@@ -829,5 +921,9 @@ export default {
   CUSTODY_TICKET_TYPES,
   signCustodyTicketToken,
   verifyCustodyTicketToken,
+  SEAT_READY_PASS_VERSION,
+  SEAT_READY_PASS_SUBKEY_LABEL,
+  signSeatReadyPassToken,
+  verifySeatReadyPassToken,
   signScanReconciliationDigest,
 };
