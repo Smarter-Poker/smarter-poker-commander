@@ -206,7 +206,7 @@ export function FestivalMasterHubSection({
               <span
                 className="px-2 py-0.5 rounded-full text-[11px] font-bold"
                 style={{
-                  background: capacityReport.hasConflicts ? '#EF4444' : '#132240',
+                  background: capacityReport.hasConflicts ? '#EF4444' : '#0D192E',
                   color: '#F2F7FF',
                   border: '1px solid #1E3A5F',
                 }}
@@ -250,7 +250,7 @@ export function FestivalMasterHubSection({
             </SatinButton>
             <span
               className="px-2 py-1 rounded text-[10px] font-bold uppercase tracking-wider"
-              style={{ background: '#132240', border: '1px solid #445E77', color: '#F2F7FF' }}
+              style={{ background: '#0D192E', border: '1px solid #445E77', color: '#F2F7FF' }}
             >
               Test Data Isolated
             </span>
@@ -419,7 +419,7 @@ export function JurisdictionCompliancePresetsDialog({
                 Profile Code: {activePreset.jurisdiction} · Preset Key: {activePreset.id}
               </p>
             </div>
-            <span className="px-2.5 py-1 rounded bg-[#132240] border border-[#445E77] text-xs font-bold text-[#F2F7FF]">
+            <span className="px-2.5 py-1 rounded bg-[#0D192E] border border-[#445E77] text-xs font-bold text-[#F2F7FF]">
               {PRESET_SHORT_BADGES[activePreset.id] || activePreset.jurisdiction}
             </span>
           </div>
@@ -656,7 +656,7 @@ export function CrossVenueSatelliteVoucherDialog({
           <span className="text-xs font-bold uppercase tracking-wider text-[#A9BDD1]">
             {issuedVoucher ? 'Issued Official Voucher' : 'Live Checksum Preview'}
           </span>
-          <span className="px-2 py-0.5 rounded bg-[#132240] border border-[#445E77] text-[11px] font-bold text-[#F2F7FF]">
+          <span className="px-2 py-0.5 rounded bg-[#0D192E] border border-[#445E77] text-[11px] font-bold text-[#F2F7FF]">
             {verificationCheck.valid ? 'Checksum Verified' : 'Pending Verification'}
           </span>
         </div>

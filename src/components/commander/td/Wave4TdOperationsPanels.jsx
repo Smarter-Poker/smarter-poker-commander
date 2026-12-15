@@ -299,7 +299,7 @@ export function TdClockWave4Panel({
           <span
             className="px-2 py-0.5 rounded text-[11px] font-bold"
             style={{
-              background: paceTelemetry.overflowAlert ? '#EF4444' : '#132240',
+              background: paceTelemetry.overflowAlert ? '#EF4444' : '#0D192E',
               color: '#F2F7FF',
               border: '1px solid #1E3A5F',
             }}
@@ -1064,7 +1064,7 @@ export function TdPayoutsWave4Section({
             <span
               className="px-2 py-0.5 rounded text-[11px] font-bold"
               style={{
-                background: taxSummary.requiresForm5754 ? '#EF4444' : '#132240',
+                background: taxSummary.requiresForm5754 ? '#EF4444' : '#0D192E',
                 color: '#F2F7FF',
               }}
             >
@@ -1082,7 +1082,7 @@ export function TdPayoutsWave4Section({
                   </span>
                 </div>
                 <div className="flex items-center gap-2 font-mono">
-                  <span className="px-2 py-0.5 rounded bg-[#132240] text-[#F2F7FF] font-bold">{r.form_type}</span>
+                  <span className="px-2 py-0.5 rounded bg-[#0D192E] text-[#F2F7FF] font-bold">{r.form_type}</span>
                   {r.withholding_amount > 0 && (
                     <span className="text-[#EF4444] font-bold">Withhold ${r.withholding_amount.toLocaleString()}</span>
                   )}
@@ -1191,7 +1191,7 @@ export function TdReportsWave4Section({
           <span
             className="px-2 py-0.5 rounded text-[11px] font-bold"
             style={{
-              background: escrowLedger.settled ? '#132240' : '#1054AE',
+              background: escrowLedger.settled ? '#0D192E' : '#1054AE',
               color: '#F2F7FF',
             }}
           >
@@ -1249,7 +1249,7 @@ export function TdReportsWave4Section({
           <span
             className="px-2 py-0.5 rounded text-[11px] font-bold"
             style={{
-              background: bountyReconciliation.balanced ? '#132240' : '#EF4444',
+              background: bountyReconciliation.balanced ? '#0D192E' : '#EF4444',
               color: '#F2F7FF',
             }}
           >
@@ -1414,7 +1414,7 @@ export function TdResultsStructureAutoTunerPanel({
         <span
           className="px-2.5 py-0.5 rounded-full text-xs font-bold"
           style={{
-            background: debrief.needsTuning ? '#1054AE' : '#132240',
+            background: debrief.needsTuning ? '#1054AE' : '#0D192E',
             color: '#F2F7FF',
           }}
         >
