@@ -872,3 +872,47 @@
 [data-tablet-theme="arctic-steel"] .tt-icon-aces {transform:translate(-8px,19px) rotate(-20deg) scale(.70)}
 [data-tablet-theme="arctic-steel"] {--tt-inlay:none}
 [data-tablet-theme="cobalt-edge"] .tt-icon-back {--tt-card:var(--tt-ink,#111923);--tt-rank:none;--tt-pip:var(--tt-shine,#fff)}
+/* Align live text to the separators in each header. The Cobalt divider
+   is 18% from the left, independent of the length of the table number. */
+@media (min-width:761px) {
+  .tt-premium[data-tablet-theme="cobalt-edge"] .tt-header-identity {
+    display:grid;grid-template-columns:15.2vw minmax(0,1fr);gap:1.15vw;padding-right:1.85vw;
+  }
+  .tt-premium[data-tablet-theme="cobalt-edge"] .tt-header-identity .tt-header-venue {
+    text-align:center;overflow-wrap:anywhere;font-size:clamp(10px,1.31vw,23px);
+  }
+  .tt-premium:is([data-tablet-theme="midnight-reserve"],[data-tablet-theme="emerald-club"]) .tt-header-game {
+    font-size:clamp(12px,1.75vw,30px);
+  }
+  .tt-premium:is([data-tablet-theme="midnight-reserve"],[data-tablet-theme="emerald-club"]) .tt-header-identity {
+    padding-left:4vw;gap:2.2vw;
+  }
+  .tt-premium:is([data-tablet-theme="midnight-reserve"],[data-tablet-theme="emerald-club"]) .tt-header-identity .tt-header-venue {
+    text-align:center;letter-spacing:.1em;
+  }
+  .tt-premium .tt-header .tt-header-status {padding-right:1.95vw}
+  .tt-premium:is([data-tablet-theme="midnight-reserve"],[data-tablet-theme="emerald-club"]) .tt-header .tt-header-status {padding-right:2.95vw}
+  .tt-premium[data-tablet-theme="arena-command"] .tt-header .tt-header-status:not(:has(.tt-manager-actions)) {padding-right:4.5vw}
+}
+@media (min-width:1152px) {
+  .tt-premium[data-tablet-theme="arena-command"] .tt-header .tt-header-status {padding-right:4.5vw}
+}
+@media (min-width:761px) and (max-width:1050px) {
+  .tt-premium[data-tablet-theme] .tt-header .tt-header-status:has(.tt-manager-actions) {
+    padding:0 .85vw 0 .45vw;gap:2px;
+  }
+  .tt-premium[data-tablet-theme] .tt-header .tt-header-status:has(.tt-manager-actions) .tt-occupancy {
+    min-width:0;white-space:normal;line-height:1.12;flex:1 1 0;
+  }
+}
+/* Both layers of the Arena lock follow the same cut corners. */
+.tt-premium[data-tablet-theme="arena-command"] .tt-kiosk-unlock button {
+  position:relative;isolation:isolate;border:0!important;
+  background:linear-gradient(165deg,#FFF,#626F7B 28%,#252932 52%,#AAB7C5)!important;
+}
+.tt-premium[data-tablet-theme="arena-command"] .tt-kiosk-unlock button::after {
+  content:"";position:absolute;inset:2px;clip-path:inherit;pointer-events:none;z-index:-1;
+  background:linear-gradient(#454C57,#252932 46%,#11151D);
+  box-shadow:inset 0 1px 1px #FFF6,inset 0 -2px 2px #0009;
+}
+.tt-premium[data-tablet-theme="arena-command"] .tt-kiosk-unlock button:focus-visible::after {inset:4px}
