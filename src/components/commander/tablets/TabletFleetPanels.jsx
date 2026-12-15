@@ -1771,7 +1771,7 @@ export function FullscreenTableChrome({
               <ArrowLeft size={18} color="#F2F7FF" aria-hidden="true" /> Back To Table
             </SatinButton>
             <iframe
-              src={'/commander/tournaments/' + lockedTournamentId + '/clock-display?view=dealer'}
+              src={'/commander/tournaments/' + lockedTournamentId + '/clock-display?view=dealer&muted=1'}
               style={{ flex: 1, minHeight: 0, width: '100%', border: 'none', display: 'block' }}
               allow="autoplay; fullscreen"
               title="Tournament Clock"

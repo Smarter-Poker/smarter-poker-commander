@@ -36,6 +36,7 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
+import { playClockWarning } from '../../../src/lib/commander/soundEngine';
 import useWakeLock from '../../../src/hooks/useWakeLock';
 import useClientNow, { formatClientTime, formatClientDate } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
@@ -60,6 +61,11 @@ import {
   loadTvBoardSnapshot,
   formatSnapshotAgeLabel,
 } from '../../../src/lib/commander/tvOfflineSnapshot';
+import {
+  computeCutoffCountdownAlert,
+  normalizeFreerollLang,
+  tFreeroll,
+} from '../../../src/lib/commander/freerollBilingual';
 
 const ROTATE_INTERVAL_MS = 20000;
 const BURN_IN_CYCLE_MS = 60000;
@@ -148,6 +154,27 @@ function isEventDaySeatClaimWindow(event, nowDate) {
   if (Number.isNaN(target.getTime())) return false;
   const diffMs = target.getTime() - nowDate.getTime();
   return diffMs <= 60 * 60 * 1000 && diffMs >= -15 * 60 * 1000;
+}
+
+function formatAlternateCallCountdown(expiresAt, nowDate) {
+  if (!expiresAt || !nowDate) return null;
+  const expiresMs = Date.parse(String(expiresAt));
+  if (!Number.isFinite(expiresMs)) return null;
+  const diffMs = expiresMs - nowDate.getTime();
+  if (diffMs <= 0) return null;
+  const totalSec = Math.ceil(diffMs / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function playSoftCutoffChime() {
+  if (typeof window === 'undefined') return;
+  try {
+    playClockWarning();
+  } catch {
+    // Ignore muted / headless TV audio restrictions
+  }
 }
 
 export function buildTvWallboardSlides(activeEvent, isSeatClaimMode = false) {
@@ -308,7 +335,21 @@ function normalizePublicFreeroll(raw) {
     0,
     Number(fr.effective_prize_pool ?? raw.effective_prize_pool) || prizePool + progressivePoolAccrued
   );
-  const payoutRows = computePayoutBreakdown(effectivePrizePool, settings.payout_config);
+  const liveAddonRebuyTotal = Math.max(
+    0,
+    Number(fr.live_addon_rebuy_total ?? raw.live_addon_rebuy_total ?? settings.live_addon_rebuy_total) || 0
+  );
+  const livePrizePool = Math.max(
+    effectivePrizePool,
+    Number(fr.live_prize_pool ?? raw.live_prize_pool) || effectivePrizePool + liveAddonRebuyTotal
+  );
+  const alternateCallState =
+    (fr.alternate_call_state && typeof fr.alternate_call_state === 'object' ? fr.alternate_call_state : null) ||
+    (raw.alternate_call_state && typeof raw.alternate_call_state === 'object' ? raw.alternate_call_state : null) ||
+    (settings.alternate_call_state && typeof settings.alternate_call_state === 'object'
+      ? settings.alternate_call_state
+      : null);
+  const payoutRows = computePayoutBreakdown(livePrizePool || effectivePrizePool, settings.payout_config);
 
   const qualifiedCount = Number(fr.qualified_count ?? raw.qualified_count ?? enrichedQualifiers.length) || 0;
   const checkedInCount =
@@ -359,9 +400,13 @@ function normalizePublicFreeroll(raw) {
     name: String(fr.name || 'Club Free Roll'),
     status: String(fr.status || 'qualifying').toLowerCase(),
     scheduledDate: fr.scheduled_date || null,
+    qualificationEnd: fr.qualification_end || raw.qualification_end || null,
     prizePool,
     progressivePoolAccrued,
     effectivePrizePool,
+    liveAddonRebuyTotal,
+    livePrizePool,
+    alternateCallState,
     payoutRows,
     prizeDescription: fr.prize_description || '',
     qualificationRulesText: fr.qualification_rules_text || '',
@@ -406,6 +451,7 @@ export default function FreerollsDisplay() {
   const [now, setNow] = useClientNow();
   const [venueId, setVenueId] = useState(null);
   const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
+  const [manualLang, setManualLang] = useState('');
 
   useWakeLock();
   const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'freerolls' });
@@ -418,6 +464,7 @@ export default function FreerollsDisplay() {
   boardLoadedRef.current = boardLoaded;
   const prevQualIdsByEventRef = useRef(new Map());
   const flashTimerRef = useRef(null);
+  const lastChimeKeyRef = useRef('');
 
   const triggerLiveCelebration = useCallback((displayName, tierLabel = 'Qualified') => {
     const clean = String(displayName || '').trim();
@@ -672,6 +719,137 @@ export default function FreerollsDisplay() {
   const activeEvent = freerolls[currentIndex] || null;
   const isSeatClaimMode = isEventDaySeatClaimWindow(activeEvent, now);
 
+  // Resolve active EN/ES language: manual toggle > ?lang query > tv_display.default_language > venue bilingual
+  const queryLang = typeof router.query.lang === 'string' ? router.query.lang.trim() : '';
+  const defaultEventLang = activeEvent?.settings?.tv_display?.default_language || '';
+  const tvLang = useMemo(() => {
+    if (manualLang) return normalizeFreerollLang(manualLang);
+    if (queryLang) return normalizeFreerollLang(queryLang);
+    if (defaultEventLang) return normalizeFreerollLang(defaultEventLang);
+    if (bilingual?.mode === 'es') return 'es';
+    return 'en';
+  }, [manualLang, queryLang, defaultEventLang, bilingual?.mode]);
+
+  const tx = useCallback(
+    (key, fallback) => {
+      if (tvLang === 'es') return tFreeroll('es', key, fallback || key);
+      return tr(fallback || key);
+    },
+    [tvLang, tr]
+  );
+
+  // Layer 3: Cross-device Supabase Realtime push for <1s updates across separate physical devices
+  const activeFreerollId = activeEvent?.id || queryFreerollId || '';
+  useEffect(() => {
+    if (typeof window === 'undefined' || !venueId) return undefined;
+    let active = true;
+    let sbClient = null;
+    let channel = null;
+
+    import('../../../src/lib/supabase')
+      .then((mod) => {
+        if (!active) return;
+        const client = mod?.supabase || mod?.default;
+        if (!client || typeof client.channel !== 'function') return;
+        sbClient = client;
+        try {
+          const chName = `display-freerolls-rt-${venueId}-${activeFreerollId || 'all'}-${Date.now()}`;
+          let builder = client
+            .channel(chName)
+            .on(
+              'postgres_changes',
+              {
+                event: '*',
+                schema: 'public',
+                table: 'commander_freerolls',
+                filter: `venue_id=eq.${venueId}`,
+              },
+              () => {
+                fetchData();
+              }
+            );
+
+          const qualFilter = activeFreerollId
+            ? {
+                event: '*',
+                schema: 'public',
+                table: 'commander_freeroll_qualifications',
+                filter: `freeroll_id=eq.${activeFreerollId}`,
+              }
+            : {
+                event: '*',
+                schema: 'public',
+                table: 'commander_freeroll_qualifications',
+              };
+
+          builder = builder.on('postgres_changes', qualFilter, (payload) => {
+            const nextRow = payload?.new;
+            const prevRow = payload?.old;
+            if (nextRow?.is_qualified && !prevRow?.is_qualified && (nextRow.player_name || nextRow.display_name)) {
+              const masked = maskWallboardPlayer(nextRow);
+              triggerLiveCelebration(masked, nextRow.tier_label || 'Qualified');
+            }
+            fetchData();
+          });
+
+          channel = builder.subscribe();
+        } catch {
+          // Ignore realtime subscription failures on restricted networks
+        }
+      })
+      .catch(() => {
+        // Ignore dynamic supabase load failures
+      });
+
+    return () => {
+      active = false;
+      if (sbClient && channel) {
+        try {
+          sbClient.removeChannel(channel);
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    };
+  }, [venueId, activeFreerollId, fetchData, triggerLiveCelebration]);
+
+  // Event-Day Alternate Call-Up 5-minute countdown state
+  const alternateCallRemaining = useMemo(() => {
+    const callState = activeEvent?.alternateCallState;
+    if (!callState || !callState.active) return null;
+    return formatAlternateCallCountdown(callState.expires_at, now);
+  }, [activeEvent?.alternateCallState, now]);
+
+  const alternateCallPlayerName = useMemo(() => {
+    const callState = activeEvent?.alternateCallState;
+    if (!callState || !callState.active) return '';
+    return maskWallboardPlayer({
+      display_name: callState.display_name,
+      masked_name: callState.masked_name,
+      player_name: callState.player_name || 'Alternate',
+    });
+  }, [activeEvent?.alternateCallState]);
+
+  // Synchronized 30m / 15m / 5m cutoff & check-in countdown alert
+  const cutoffAlert = useMemo(
+    () =>
+      computeCutoffCountdownAlert({
+        freeroll: activeEvent,
+        nowMs: now ? now.getTime() : 0,
+        lang: tvLang,
+      }),
+    [activeEvent, now, tvLang]
+  );
+
+  // Optional Web Audio chime when entering a cutoff/check-in alert tier
+  useEffect(() => {
+    if (!cutoffAlert || !activeEvent?.settings?.tv_display?.cutoff_chime_enabled) return;
+    const chimeKey = `${activeEvent.id}:${cutoffAlert.level}`;
+    if (lastChimeKeyRef.current === chimeKey) return;
+    lastChimeKeyRef.current = chimeKey;
+    playSoftCutoffChime();
+  }, [cutoffAlert, activeEvent?.id, activeEvent?.settings?.tv_display?.cutoff_chime_enabled]);
+
   const tvSlides = useMemo(
     () => buildTvWallboardSlides(activeEvent, isSeatClaimMode),
     [activeEvent, isSeatClaimMode]
@@ -881,10 +1059,10 @@ export default function FreerollsDisplay() {
                 </div>
                 <div className="min-w-0">
                   <p className="text-xs sm:text-sm font-extrabold uppercase tracking-[0.2em] text-[#F2F7FF] truncate">
-                    {clubName || 'Poker Room'} - {tr('FREE ROLL QUALIFICATION BOARD')}
+                    {clubName || 'Poker Room'} - {tx('FREE ROLL QUALIFICATION BOARD')}
                   </p>
                   <h1 className="text-lg sm:text-2xl lg:text-3xl font-black text-[#FFFFFF] leading-tight truncate">
-                    {activeEvent ? activeEvent.name : tr('Club Free Rolls')}
+                    {activeEvent ? activeEvent.name : tx('Club Free Rolls')}
                   </h1>
                 </div>
               </div>
@@ -895,7 +1073,7 @@ export default function FreerollsDisplay() {
                   {activeEvent.effectivePrizePool > 0 && (
                     <div className="rounded-xl bg-[#0D192E] border-2 border-[#BDD0E2]/60 px-4 py-1.5 text-center">
                       <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#BDD0E2]">
-                        {tr('Guaranteed Prize Pool')}
+                        {tx('Guaranteed Prize Pool')}
                       </p>
                       <p className="text-xl sm:text-2xl font-black text-[#FFFFFF] leading-tight">
                         {formatMoney(activeEvent.effectivePrizePool)} GTD
@@ -914,7 +1092,7 @@ export default function FreerollsDisplay() {
                   <div className="rounded-xl bg-[#0D192E] border border-[#445E77] px-3.5 py-1.5 text-center">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-[#9FB3C8] flex items-center justify-center gap-1">
                       <Clock className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
-                      <span>{tr('Countdown')}</span>
+                      <span>{tx('Countdown')}</span>
                     </p>
                     <p className="text-base sm:text-xl font-extrabold font-mono text-[#FFFFFF] leading-tight">
                       {formatCountdown(activeEvent.scheduledDate, now)}
@@ -934,16 +1112,77 @@ export default function FreerollsDisplay() {
                 </div>
               )}
 
-              {/* Room Clock */}
-              <div className="text-right hidden xl:block flex-shrink-0">
-                <p className="text-2xl font-bold font-mono text-[#FFFFFF] leading-none">
-                  {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
-                </p>
-                <p className="text-xs font-semibold text-[#F2F7FF] mt-1">
-                  {formatClientDate(now, { weekday: 'short', month: 'short', day: 'numeric' })}
-                </p>
+              {/* Bilingual EN / ES Toggle + Room Clock */}
+              <div className="flex items-center gap-3 flex-shrink-0">
+                <SatinButton
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  data-testid="tv-lang-toggle"
+                  aria-label={tvLang === 'es' ? 'Switch Display Language To English' : 'Cambiar Idioma A Espanol'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setManualLang(tvLang === 'es' ? 'en' : 'es');
+                  }}
+                  className="px-3 py-1.5 rounded-lg text-xs font-extrabold tracking-wider"
+                >
+                  {tvLang === 'es' ? 'ES / EN' : 'EN / ES'}
+                </SatinButton>
+                <div className="text-right hidden xl:block flex-shrink-0">
+                  <p className="text-2xl font-bold font-mono text-[#FFFFFF] leading-none">
+                    {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
+                  </p>
+                  <p className="text-xs font-semibold text-[#F2F7FF] mt-1">
+                    {formatClientDate(now, { weekday: 'short', month: 'short', day: 'numeric' })}
+                  </p>
+                </div>
               </div>
             </header>
+
+            {/* Event-Day Alternate Call-Up 5-Minute Countdown Banner */}
+            {activeEvent && alternateCallRemaining && alternateCallPlayerName && (
+              <div
+                role="alert"
+                data-testid="tv-alternate-callup-banner"
+                className="shrink-0 bg-[#C62828] border-b-2 border-[#FFFFFF]/80 px-5 py-2 flex flex-wrap items-center justify-center gap-3 text-sm sm:text-lg font-black uppercase tracking-wider text-[#FFFFFF]"
+              >
+                <AlertTriangle className="w-5 h-5 text-[#FFFFFF] flex-shrink-0" aria-hidden="true" />
+                <span>
+                  {tvLang === 'es'
+                    ? `${tx('Seat Open')} · ${tx('Alternate Called')}: ${alternateCallPlayerName} · ${alternateCallRemaining} ${tx('To Claim At Podium')}`
+                    : `SEAT OPEN · ALTERNATE CALLED: ${alternateCallPlayerName} · ${alternateCallRemaining} TO CLAIM AT PODIUM`}
+                </span>
+              </div>
+            )}
+
+            {/* Synchronized 30m / 15m / 5m Cutoff & Check-In Countdown Banner */}
+            {activeEvent && cutoffAlert && (
+              <div
+                role="status"
+                data-testid="tv-cutoff-alert-banner"
+                data-cutoff-level={cutoffAlert.level}
+                className={`shrink-0 border-b border-[#BDD0E2]/60 px-5 py-1.5 flex flex-wrap items-center justify-center gap-2.5 text-xs sm:text-sm font-extrabold text-[#FFFFFF] ${
+                  cutoffAlert.level === 'cutoff_5m' ? 'bg-[#C62828]' : 'bg-[#132240]'
+                }`}
+              >
+                <Clock className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" aria-hidden="true" />
+                <span>{cutoffAlert.headline}</span>
+                <span className="text-[#BDD0E2] font-semibold">· {cutoffAlert.subtext}</span>
+              </div>
+            )}
+
+            {/* Live Event-Day Prize Pool Ticker (GTD + Add-Ons = Live Prize Pool) */}
+            {activeEvent && activeEvent.liveAddonRebuyTotal > 0 && (
+              <div
+                data-testid="tv-live-prize-ticker"
+                className="shrink-0 bg-[#0D192E] border-b border-[#1054AE] px-5 py-1.5 flex flex-wrap items-center justify-center gap-2 text-xs sm:text-sm font-black text-[#F2F7FF]"
+              >
+                <DollarSign className="w-4 h-4 text-[#FFFFFF] flex-shrink-0" aria-hidden="true" />
+                <span>
+                  {`${formatMoney(activeEvent.effectivePrizePool)} GTD + ${formatMoney(activeEvent.liveAddonRebuyTotal)} ${tx('Add-Ons')} = ${formatMoney(activeEvent.livePrizePool)} ${tx('Live Prize Pool')}`}
+                </span>
+              </div>
+            )}
 
             {/* Optional Sponsor Banner */}
             {activeEvent?.sponsor && (
@@ -961,9 +1200,9 @@ export default function FreerollsDisplay() {
                       }}
                     />
                   )}
-                <span className="font-extrabold uppercase tracking-wider text-[#FFFFFF]">
-                  {tr('Presented By')} {activeEvent.sponsor.name}
-                </span>
+                  <span className="font-extrabold uppercase tracking-wider text-[#FFFFFF]">
+                    {tx('Presented By')} {activeEvent.sponsor.name}
+                  </span>
                 {activeEvent.sponsor.tagline && (
                   <span className="text-[#BDD0E2] font-medium">{activeEvent.sponsor.tagline}</span>
                 )}
@@ -1023,7 +1262,7 @@ export default function FreerollsDisplay() {
                   <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-3 border-b border-[#445E77]/70 shrink-0">
                     <h2 className="text-xl sm:text-2xl font-black uppercase tracking-wide text-[#FFFFFF] flex items-center gap-2.5">
                       <Flame className="w-6 h-6 text-[#F2F7FF]" aria-hidden="true" />
-                      <span>{tr('Bubble Watch Spotlight')}</span>
+                      <span>{tx('Bubble Watch Spotlight')}</span>
                     </h2>
                     <div className="flex items-center gap-2.5">
                       {offPeakMult > 1 && (
@@ -1090,7 +1329,7 @@ export default function FreerollsDisplay() {
                     <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-[#445E77]/70 shrink-0">
                       <h2 className="text-xl sm:text-2xl font-black uppercase tracking-wide text-[#FFFFFF] flex items-center gap-2">
                         <DollarSign className="w-6 h-6 text-[#F2F7FF]" aria-hidden="true" />
-                        <span>{tr('Prize Breakdown & Payout Schedule')}</span>
+                        <span>{tx('Prize Breakdown & Payout Schedule')}</span>
                       </h2>
                       <span className="text-sm font-black px-3.5 py-1 rounded-full bg-[#1054AE] text-[#FFFFFF]">
                         {activeEvent.effectivePrizePool > 0
@@ -1142,7 +1381,7 @@ export default function FreerollsDisplay() {
                     <div className="space-y-3 min-h-0 overflow-hidden">
                       <h2 className="text-lg sm:text-xl font-black uppercase tracking-wide text-[#FFFFFF] flex items-center gap-2">
                         <Shield className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
-                        <span>{tr('Official Rules & Stack Tiers')}</span>
+                        <span>{tx('Official Rules & Stack Tiers')}</span>
                       </h2>
 
                       <div className="grid grid-cols-2 gap-2">
@@ -1206,7 +1445,7 @@ export default function FreerollsDisplay() {
                     <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-[#445E77]/70 shrink-0">
                       <h2 className="text-lg sm:text-xl font-black uppercase tracking-wide text-[#FFFFFF] flex items-center gap-2">
                         <Trophy className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
-                        <span>{tr('Top Qualifiers Leaderboard')}</span>
+                        <span>{tx('Top Qualifiers Leaderboard')}</span>
                       </h2>
                       <div className="flex items-center gap-2">
                         {currentSlide && currentSlide.totalQualPages > 1 && (
@@ -1219,7 +1458,7 @@ export default function FreerollsDisplay() {
                         )}
                         <span className="text-xs sm:text-sm font-bold px-3 py-1 rounded-full bg-[#1054AE] text-[#FFFFFF]">
                           {activeEvent.qualifiedCount}
-                          {activeEvent.maxQualifiers > 0 ? ` / ${activeEvent.maxQualifiers}` : ''} {tr('Qualified')}
+                          {activeEvent.maxQualifiers > 0 ? ` / ${activeEvent.maxQualifiers}` : ''} {tx('Qualified')}
                         </span>
                       </div>
                     </div>
@@ -1287,7 +1526,7 @@ export default function FreerollsDisplay() {
                         <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#445E77]/70 shrink-0">
                           <h2 className="text-base sm:text-lg font-black uppercase tracking-wide text-[#FFFFFF] flex items-center gap-2">
                             <UserCheck className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
-                            <span>{tr('Seat-Claim Countdown')}</span>
+                            <span>{tx('Seat-Claim Countdown')}</span>
                           </h2>
                           <span className="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-[#1054AE] text-[#FFFFFF]">
                             {activeEvent.status === 'running' ? tr('Event Live') : tr('Check-In Open')}
@@ -1367,7 +1606,7 @@ export default function FreerollsDisplay() {
                         <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#445E77]/70 shrink-0">
                           <h2 className="text-base sm:text-lg font-black uppercase tracking-wide text-[#FFFFFF] flex items-center gap-2">
                             <Flame className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
-                            <span>{tr('On The Bubble Watch')}</span>
+                            <span>{tx('On The Bubble Watch')}</span>
                           </h2>
                           <span className="text-xs font-bold text-[#BDD0E2]">{tr('Closest To Seat')}</span>
                         </div>
@@ -1408,7 +1647,7 @@ export default function FreerollsDisplay() {
                     >
                       <h2 className="text-sm sm:text-base font-black uppercase tracking-wide text-[#FFFFFF] flex items-center gap-2">
                         <Sparkles className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
-                        <span>{tr('Starting Stack Tiers & Bonus Chips')}</span>
+                        <span>{tx('Starting Stack Tiers & Bonus Chips')}</span>
                       </h2>
 
                       {offPeakMult > 1 && (

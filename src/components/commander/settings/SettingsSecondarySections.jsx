@@ -306,6 +306,7 @@ export function SettingsAlertsSection({
 
 export function SettingsFloorSection({
   AnnouncerClockSettingsPanel,
+  onStreamDeckRotated,
   AppearanceThemePanel,
   FLOOR_PERMISSION_ROWS,
   FLOOR_ROLE_COLUMNS,
@@ -425,6 +426,11 @@ export function SettingsFloorSection({
                   controlsDisabled={controlsDisabled}
                   onChange={handleChange}
                   onError={setError}
+                  onSuccess={(msg) => {
+                    setSuccess(msg);
+                    setTimeout(() => setSuccess(null), 3500);
+                  }}
+                  onStreamDeckRotated={onStreamDeckRotated}
                 />
               </div>
             </section>

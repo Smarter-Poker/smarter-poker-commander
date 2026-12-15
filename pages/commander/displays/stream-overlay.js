@@ -27,6 +27,7 @@ import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { apiData, asArray, asObject, asNumber } from '../../../src/lib/commander/apiShape';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { AUTO_DETECT_RETRY_MS, pickOverlayTournament } from '../../../src/lib/commander/streamSettings';
+import { clampStreamDelaySeconds, createStreamDelayBuffer } from '../../../src/lib/commander/streamDelayBuffer';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import {
   formatPublicPlayerAlias,
@@ -170,6 +171,7 @@ function ClassicStreamOverlay() {
   const queryTableNumber = parsedTableNum && parsedTableNum >= 1 && parsedTableNum <= 500 ? parsedTableNum : null;
   const bgMode = firstQueryValue(router.query.bg).toLowerCase() === 'chroma' ? 'chroma' : 'transparent';
   const positionMode = firstQueryValue(router.query.position).toLowerCase() === 'top' ? 'top' : 'bottom';
+  const delaySec = clampStreamDelaySeconds(firstQueryValue(router.query.delay_sec || router.query.delaySec));
   const rawWidget = firstQueryValue(router.query.widget).toLowerCase().replace(/_/g, '-');
   const normalizedWidget = rawWidget === 'heads-up'
     ? 'headsup'
@@ -184,8 +186,23 @@ function ClassicStreamOverlay() {
   const [overlayData, setOverlayData] = useState(null);
   const [cashOverlay, setCashOverlay] = useState(null);
   const [remainingSeconds, setRemainingSeconds] = useState(null);
+  const [bufferingSecondsLeft, setBufferingSecondsLeft] = useState(0);
   const [loadError, setLoadError] = useState('');
   const [detectAttempt, setDetectAttempt] = useState(0);
+  const delayBufferRef = useRef(createStreamDelayBuffer(0));
+  const appliedDelayAtRef = useRef(0);
+
+  useEffect(() => {
+    delayBufferRef.current = createStreamDelayBuffer(delaySec);
+    appliedDelayAtRef.current = 0;
+    if (delaySec > 0) {
+      setOverlayData(null);
+      setRemainingSeconds(null);
+      setBufferingSecondsLeft(delaySec);
+    } else {
+      setBufferingSecondsLeft(0);
+    }
+  }, [delaySec, resolvedTournamentId]);
   const { deviceId, deviceConfig } = useDisplayHeartbeat({
     venueId: resolvedVenueId || queryVenueId || null,
     currentScreen: 'stream_overlay',
@@ -470,18 +487,7 @@ function ClassicStreamOverlay() {
       const rawRemaining = asNumber(clockInfo.timeRemaining, 0);
       const adjustedSec = running ? Math.max(0, Math.round(rawRemaining - oneWaySec)) : rawRemaining;
 
-      isRunningRef.current = running;
-      if (running) {
-        clockAnchorRef.current = {
-          remainingSeconds: adjustedSec,
-          syncedServerMs: reqEndMs + serverOffsetRef.current,
-        };
-      } else {
-        clockAnchorRef.current = null;
-      }
-      setRemainingSeconds(adjustedSec);
-
-      setOverlayData({
+      const nextOverlayPayload = {
         tournament: mergedTournament,
         clock: clockInfo,
         isBba: Boolean(cData.is_bba),
@@ -503,14 +509,46 @@ function ClassicStreamOverlay() {
         mixedGameState,
         potsLeaderboard: computedPots,
         breakChipSummary,
-      });
+      };
+
+      if (delaySec > 0) {
+        delayBufferRef.current.push({
+          overlayData: nextOverlayPayload,
+          remainingSeconds: adjustedSec,
+          running,
+          capturedAtMs: reqEndMs,
+        }, reqEndMs);
+        const delayed = delayBufferRef.current.readState(reqEndMs);
+        setBufferingSecondsLeft(delayed.bufferingSecondsLeft || 0);
+        if (delayed.snapshot && delayed.snapshot.capturedAtMs !== appliedDelayAtRef.current) {
+          appliedDelayAtRef.current = delayed.snapshot.capturedAtMs;
+          isRunningRef.current = delayed.snapshot.running;
+          clockAnchorRef.current = delayed.snapshot.running
+            ? { remainingSeconds: delayed.snapshot.remainingSeconds, capturedAtMs: delayed.snapshot.capturedAtMs }
+            : null;
+          setOverlayData(delayed.snapshot.overlayData);
+          setRemainingSeconds(delayed.snapshot.remainingSeconds);
+        }
+      } else {
+        isRunningRef.current = running;
+        if (running) {
+          clockAnchorRef.current = {
+            remainingSeconds: adjustedSec,
+            syncedServerMs: reqEndMs + serverOffsetRef.current,
+          };
+        } else {
+          clockAnchorRef.current = null;
+        }
+        setRemainingSeconds(adjustedSec);
+        setOverlayData(nextOverlayPayload);
+      }
       setLoadError('');
     } catch (err) {
       if (err?.name !== 'AbortError') {
         setLoadError('Reconnecting To Live Feed');
       }
     }
-  }, [resolvedTournamentId]);
+  }, [resolvedTournamentId, delaySec]);
 
   // Initial fetch with AbortController cleanup
   useEffect(() => {
@@ -535,11 +573,42 @@ function ClassicStreamOverlay() {
     poll: { fastMs: POLL_FAST_MS, slowMs: POLL_SLOW_MS },
   });
 
-  // Drift-corrected 250ms timer tick with cleanup on unmount
+  // Drift-corrected 250ms timer tick with cleanup on unmount (plus delayed-stream buffer playback)
   useEffect(() => {
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
+    }
+    if (delaySec > 0 && !isCashTableMode) {
+      timerRef.current = setInterval(() => {
+        const tickNow = Date.now();
+        const delayed = delayBufferRef.current.readState(tickNow);
+        setBufferingSecondsLeft(delayed.bufferingSecondsLeft || 0);
+        if (delayed.snapshot) {
+          if (delayed.snapshot.capturedAtMs !== appliedDelayAtRef.current) {
+            appliedDelayAtRef.current = delayed.snapshot.capturedAtMs;
+            isRunningRef.current = delayed.snapshot.running;
+            clockAnchorRef.current = delayed.snapshot.running
+              ? { remainingSeconds: delayed.snapshot.remainingSeconds, capturedAtMs: delayed.snapshot.capturedAtMs }
+              : null;
+            setOverlayData(delayed.snapshot.overlayData);
+          }
+          if (delayed.snapshot.running) {
+            const virtualNow = tickNow - delaySec * 1000;
+            const elapsedSec = Math.max(0, Math.floor((virtualNow - delayed.snapshot.capturedAtMs) / 1000));
+            const computed = Math.max(0, delayed.snapshot.remainingSeconds - elapsedSec);
+            setRemainingSeconds((prev) => (prev !== computed ? computed : prev));
+          } else {
+            setRemainingSeconds(delayed.snapshot.remainingSeconds);
+          }
+        }
+      }, 250);
+      return () => {
+        if (timerRef.current) {
+          clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
+      };
     }
     const running = Boolean(overlayData?.clock?.isRunning);
     isRunningRef.current = running;
@@ -563,7 +632,7 @@ function ClassicStreamOverlay() {
         timerRef.current = null;
       }
     };
-  }, [overlayData?.clock?.isRunning]);
+  }, [overlayData?.clock?.isRunning, delaySec, isCashTableMode]);
 
   const tournament = overlayData?.tournament || {};
   const currentBlind = overlayData?.currentBlind || null;
@@ -1225,6 +1294,23 @@ function ClassicStreamOverlay() {
                   16:9 Broadcast Source
                 </span>
               </div>
+            ) : delaySec > 0 && !overlayData && bufferingSecondsLeft > 0 ? (
+              <div className="px-6 py-4 flex items-center justify-between gap-4" data-testid="classic-overlay-delay-buffering">
+                <div className="flex items-center gap-3">
+                  <Clock className="w-5 h-5 text-[#F2F7FF]" />
+                  <div>
+                    <p className="text-sm font-bold text-[#FFFFFF]">
+                      Buffering Delayed Stream ({formatOverlayClock(bufferingSecondsLeft)})
+                    </p>
+                    <p className="text-xs text-[#BDD0E2]">
+                      Time-Shifting Live Clock To Match {delaySec >= 60 && delaySec % 60 === 0 ? `${delaySec / 60} Min` : `${delaySec}s`} Broadcast Delay.
+                    </p>
+                  </div>
+                </div>
+                <span className="px-3 py-1 rounded-md bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]">
+                  Delayed Sync Active
+                </span>
+              </div>
             ) : (
               <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-4">
                 {/* Identity + Hand-For-Hand Badge */}
@@ -1236,6 +1322,16 @@ function ClassicStreamOverlay() {
                     {handForHand && (
                       <span className="px-2.5 py-0.5 rounded bg-[#DC2626] text-[11px] font-extrabold uppercase tracking-wider text-[#FFFFFF] animate-pulse">
                         Hand-For-Hand
+                      </span>
+                    )}
+                    {overlayData?.clock?.finalHands?.active && (
+                      <span className="px-2.5 py-0.5 rounded bg-[#132A42] border border-[#1054AE] text-[11px] font-extrabold uppercase tracking-wider text-[#F2F7FF]">
+                        {`Final ${overlayData.clock.finalHands.total} Hands · Hand ${overlayData.clock.finalHands.current} Of ${overlayData.clock.finalHands.total}`}
+                      </span>
+                    )}
+                    {delaySec > 0 && (
+                      <span className="px-2 py-0.5 rounded bg-[#0A1829] border border-[#2A4560] text-[10px] font-bold text-[#BDD0E2]">
+                        {delaySec >= 60 && delaySec % 60 === 0 ? `${delaySec / 60}m Delay` : `${delaySec}s Delay`}
                       </span>
                     )}
                     {isPaused && !onBreak && (

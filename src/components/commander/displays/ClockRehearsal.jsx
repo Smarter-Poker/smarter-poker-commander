@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Pause, Play, RotateCcw, X } from 'lucide-react';
+import { Pause, Play, RotateCcw, Volume2, VolumeX, X } from 'lucide-react';
 import TournamentClockBoard, {
   ClockChipDenominations, ClockDisplayHeader, clockAccessibleTheme, clockBackdropStyle, clockLogoPosition, clockThemeStyle,
 } from './TournamentClockBoard';
@@ -12,7 +12,22 @@ import {
 } from '../../../lib/commander/clockRehearsalSim';
 import { clockScreenView, hasClockScreens, resolveClockScreen } from '../../../lib/commander/clockScreens';
 import { clockMomentSettings, clockMomentSnapshot, createClockMomentLedger, stepClockMoments } from '../../../lib/commander/clockMoments';
+import { announceCustom } from '../../../lib/commander/paAnnouncer';
+import * as voiceLib from '../../../lib/commander/announcementVoices';
 import ClockMomentLayer from './ClockMomentLayer';
+
+const REHEARSAL_AUDIO_CUES = Object.freeze({
+  start: { clipKey: 'tournament_starting', text: 'Attention Players, Welcome To The Tournament. Shuffle Up And Deal.' },
+  level_up: { clipKey: 'level_up', text: 'Attention Players, Blinds Are Now Up. New Blind Level Is Underway.' },
+  break: { clipKey: 'break_started', text: 'Attention Players, Tournament Break Has Started.' },
+  break_start: { clipKey: 'break_started', text: 'Attention Players, Tournament Break Has Started.' },
+  color_up: { clipKey: 'color_up', text: 'Attention Players, Chip Color Up Is In Progress.' },
+  break_end: { clipKey: 'clock_resumed', text: 'Attention Players, The Tournament Clock Has Resumed.' },
+  late_reg_closes: { clipKey: 'registration_closing', text: 'Attention Players, Late Registration Is Closing Soon.' },
+  bubble: { clipKey: 'hand_for_hand', text: 'Attention Players, We Are Now Hand For Hand.' },
+  in_money: { clipKey: 'in_the_money', text: 'Congratulations Players, You Are Now In The Money.' },
+  final_table: { clipKey: 'final_table', text: 'Congratulations Players, We Have Reached The Final Table.' },
+});
 
 const hms = s => {
   const v = Math.floor(s), h = Math.floor(v / 3600), m = Math.floor((v % 3600) / 60);
@@ -30,9 +45,30 @@ export default function ClockRehearsal({ preset, venueName, venueLogo, venueFall
   const [elapsed, setElapsed] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [speed, setSpeed] = useState(60);
+  const [audioPreview, setAudioPreview] = useState(false);
+  const audioPreviewRef = useRef(false);
+  audioPreviewRef.current = audioPreview;
   const last = useRef(null);
   const theme = preset?.theme || {};
   const options = useMemo(() => preset?.display_options || {}, [preset]);
+  const resolveVoiceId = useCallback(() => {
+    const raw = options?.announcer_voice || voiceLib.getSelectedAnnouncerVoice?.() || 'gideon';
+    const clean = String(raw || '').trim().toLowerCase();
+    if (clean === 'mateo') return 'mateo';
+    return typeof voiceLib.normalizeAnnouncerVoice === 'function' ? voiceLib.normalizeAnnouncerVoice(clean) : 'gideon';
+  }, [options?.announcer_voice]);
+  const triggerPreviewCue = useCallback((cueKey, hasColorUp = false) => {
+    if (!audioPreviewRef.current) return;
+    const effectiveKey = cueKey === 'break_start' && hasColorUp ? 'color_up' : cueKey;
+    const cue = REHEARSAL_AUDIO_CUES[effectiveKey];
+    if (!cue) return;
+    announceCustom(cue.text, {
+      force: true,
+      playChime: true,
+      clipKey: cue.clipKey,
+      voiceId: resolveVoiceId(),
+    });
+  }, [resolveVoiceId]);
 
   useEffect(() => {
     if (!playing) { last.current = null; return undefined; }
@@ -71,8 +107,14 @@ export default function ClockRehearsal({ preset, venueName, venueLogo, venueFall
     const next = JSON.parse(snapKey);
     const play = stepClockMoments(momentLedger.current, momentSnap.current, next, clockMomentSettings(options));
     momentSnap.current = next;
-    if (play.length) setMoments(queue => [...queue, ...play].slice(-2));
-  }, [snapKey, options]);
+    if (play.length) {
+      setMoments(queue => [...queue, ...play].slice(-2));
+      if (audioPreviewRef.current) {
+        const primary = play.find(m => REHEARSAL_AUDIO_CUES[m.kind]) || play[0];
+        if (primary) triggerPreviewCue(primary.kind, Boolean(primary.colorUp));
+      }
+    }
+  }, [snapKey, options, triggerPreviewCue]);
   const freshMoments = () => { momentLedger.current = createClockMomentLedger(null, 'rehearsal'); setMoments([]); };
   const nowMs = Date.now();
   const base = rehearsalBoardProps(state, options, nowMs);
@@ -83,7 +125,12 @@ export default function ClockRehearsal({ preset, venueName, venueLogo, venueFall
   const { board: props, facts: simulated } = pick ? rehearsalBoardProps(state, view, nowMs) : base;
   const facts = slideImages ? { ...simulated, slideImages } : simulated;
   const backdrop = clockBackdropStyle(view.layout, facts.slideImages);
-  const jump = moment => { last.current = null; freshMoments(); setElapsed(moment.at); };
+  const jump = moment => {
+    last.current = null;
+    freshMoments();
+    setElapsed(moment.at);
+    if (audioPreviewRef.current) triggerPreviewCue(moment.id, moment.id === 'color_up');
+  };
   const reached = REHEARSAL_MOMENTS.filter(m => m.at <= state.elapsed).pop();
   const image = options.background_image_url;
 
@@ -116,6 +163,23 @@ export default function ClockRehearsal({ preset, venueName, venueLogo, venueFall
             {playing ? <><Pause size={16} /> Pause</> : <><Play size={16} /> Play</>}
           </SatinButton>
           <SatinButton onClick={() => { last.current = null; freshMoments(); momentSnap.current = null; setElapsed(0); }}><RotateCcw size={16} /> Restart</SatinButton>
+          <SatinButton
+            variant={audioPreview ? 'primary' : 'secondary'}
+            pressed={audioPreview}
+            aria-pressed={audioPreview}
+            data-testid="rehearsal-audio-preview"
+            onClick={() => {
+              const next = !audioPreview;
+              setAudioPreview(next);
+              audioPreviewRef.current = next;
+              const unlockRoomSpeakers = voiceLib.armRoomAudio;
+              if (next && typeof unlockRoomSpeakers === 'function') {
+                unlockRoomSpeakers(resolveVoiceId());
+              }
+            }}
+          >
+            {audioPreview ? <><Volume2 size={16} /> Audio Preview</> : <><VolumeX size={16} /> Audio Preview</>}
+          </SatinButton>
           <div className={rh.speeds} role="group" aria-label="Speed">
             {REHEARSAL_SPEEDS.map(s => <SatinChip key={s} className={rh.chip} selected={speed === s} onClick={() => setSpeed(s)}>{s}x</SatinChip>)}
           </div>
