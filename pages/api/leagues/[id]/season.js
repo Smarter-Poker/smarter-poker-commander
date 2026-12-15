@@ -2502,14 +2502,15 @@ async function actSendSegmentedBroadcast(req, res, league, staff, body) {
     return sendError(res, 503, 'RG_CHECK_UNAVAILABLE', 'Self-Exclusion Check Unavailable. Broadcast Halted');
   }
 
-  const [board, { data: prefRows, error: prefErr }] = await Promise.all([
+  const [board, { rows: prefRows }] = await Promise.all([
     loadLeagueBoard(sb, league, { sync: false, limit: 1000, includeIntegrity: false }),
-    sb.from('commander_league_notification_prefs')
-      .select('user_id, reminders_enabled, cutline_alerts_enabled, dispute_updates_enabled, quiet_hours_start, quiet_hours_end')
-      .eq('league_id', league.id)
-      .limit(2000),
+    readAllPages(
+      () => sb.from('commander_league_notification_prefs')
+        .select('user_id, reminders_enabled, cutline_alerts_enabled, dispute_updates_enabled, quiet_hours_start, quiet_hours_end')
+        .eq('league_id', league.id),
+      { maxRows: 5000 }
+    ),
   ]);
-  if (prefErr) throw prefErr;
 
   const prefsByUserId = new Map((prefRows || []).map((r) => [String(r.user_id), r]));
   const { timeZone } = await fetchVenueBusinessContext(sb, venueId);

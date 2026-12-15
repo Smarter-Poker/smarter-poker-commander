@@ -1,6 +1,9 @@
+-- @live-proof: SELECT to_regclass('public.commander_league_board_snapshots') IS NOT NULL AND to_regclass('public.commander_league_sponsor_events') IS NOT NULL AND to_regclass('public.commander_league_notification_prefs') IS NOT NULL AND to_regclass('public.commander_league_roster_requests') IS NOT NULL AND to_regprocedure('public.commander_league_sponsor_roi(uuid)') IS NOT NULL
 -- Phase 7: Normalized Postgres tables for League Board Snapshots, Sponsor Events,
 -- Player Notification Preferences, and Team Captain Roster Requests + Sponsor ROI RPC.
 -- Applied live to kuklfnapbkmacvwxktbh on 2026-12-15.
+
+SET LOCAL lock_timeout = '5s';
 
 -- 1. Persistent DB-backed league board snapshots (replaces volatile serverless RAM cache)
 CREATE TABLE IF NOT EXISTS public.commander_league_board_snapshots (
