@@ -58,6 +58,11 @@ export function publicStandingRow(s, viewerId) {
     championship_chips: s.championship_chips ?? null,
     team_name: s.team_name || null,
     titles: Number(s.titles) || 0,
+    division: s.division || 'open',
+    wildcard_seat: Boolean(s.wildcard_seat),
+    streak_weeks: Number(s.streak_weeks) || 0,
+    defending_champion: Boolean(s.defending_champion),
+    badges: Array.isArray(s.badges) ? s.badges : [],
   };
 }
 
@@ -130,10 +135,31 @@ export default async function handler(req, res) {
     const anonymous = !viewerId;
     // Rows keep their own (already safe) shape; the viewer's own row keeps
     // their full name and id so the page can say "you".
-    const standings = board.standings.map(s => {
+    const allPublicStandings = board.standings.map(s => {
       const row = publicStandingRow(s, viewerId);
       return anonymous ? { ...row, player_name: shortName(row.player_name) } : row;
     });
+    const searchQ = String(req.query.q || '').trim().toLowerCase();
+    const filteredStandings = searchQ
+      ? allPublicStandings.filter(r =>
+          String(r.player_name || '').toLowerCase().includes(searchQ)
+          || String(r.team_name || '').toLowerCase().includes(searchQ)
+        )
+      : allPublicStandings;
+    const reqPage = Number(req.query.page);
+    const reqLimit = Number(req.query.limit);
+    const hasPagination = (Number.isFinite(reqPage) && reqPage >= 1) || (Number.isFinite(reqLimit) && reqLimit >= 1);
+    const pageNum = hasPagination ? Math.max(1, Math.floor(reqPage || 1)) : 1;
+    const pageLimit = hasPagination ? Math.max(1, Math.min(200, Math.floor(reqLimit || 50))) : filteredStandings.length || 50;
+    const standings = hasPagination
+      ? filteredStandings.slice((pageNum - 1) * pageLimit, pageNum * pageLimit)
+      : filteredStandings;
+    const pagination = {
+      page: pageNum,
+      limit: pageLimit,
+      total: filteredStandings.length,
+      total_pages: Math.max(1, Math.ceil(filteredStandings.length / Math.max(1, pageLimit))),
+    };
     const rest = publicPayload({
       league: { id: board.league.id, name: board.league.name, season: board.league.season || '', sponsor: board.config.sponsor },
       summary: {
@@ -150,7 +176,12 @@ export default async function handler(req, res) {
         prize_pool: board.summary.prize_pool,
         finalized: Boolean(board.finalization.finalized),
         review_until: board.finalization.finalized ? board.finalization.review_until : null,
+        divisions_enabled: Boolean(board.summary.divisions_enabled),
+        silver_qualify_count: Number(board.summary.silver_qualify_count) || 0,
+        wildcard_seats: Number(board.summary.wildcard_seats) || 0,
+        guest_policy: board.summary.guest_policy || 'allow_all',
       },
+      pagination,
       secondary_awards: awards,
       team_standings: board.team_standings,
       hall_of_fame: board.hall_of_fame,
