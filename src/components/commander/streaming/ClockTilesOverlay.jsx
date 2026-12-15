@@ -16,6 +16,7 @@ import InlineStyle from '../shared/InlineStyle';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 import { tvTranslate } from '../../../lib/commander/tvBilingual';
 import { pickOverlayTournament } from '../../../lib/commander/streamSettings';
+import { clampStreamDelaySeconds, createStreamDelayBuffer } from '../../../lib/commander/streamDelayBuffer';
 import {
   OVERLAY_SAFE,
   formatPublicClock,
@@ -44,16 +45,28 @@ export default function ClockTilesOverlay() {
   const queryVenue = String(first(router.query.venueId || router.query.venue_id || router.query.venue)).trim();
   const chroma = String(first(router.query.bg)).toLowerCase() === 'chroma';
   const locale = String(first(router.query.lang)).toLowerCase() === 'es' ? 'es' : 'en';
+  const delaySec = clampStreamDelaySeconds(first(router.query.delay_sec || router.query.delaySec));
   const tr = useCallback(text => tvTranslate(text, locale), [locale]);
 
   const [tournamentId, setTournamentId] = useState('');
   const [view, setView] = useState(null);
   const [confirmedAt, setConfirmedAt] = useState(0);
+  const [bufferingSecondsLeft, setBufferingSecondsLeft] = useState(0);
   const [now, setNow] = useState(0);
   const [scale, setScale] = useState(1);
   const [error, setError] = useState('');
   const eventRef = useRef(null);
   const tilesRef = useRef(null);
+  const delayBufferRef = useRef(createStreamDelayBuffer(0));
+  const appliedAnchorRef = useRef(0);
+
+  useEffect(() => {
+    delayBufferRef.current = createStreamDelayBuffer(delaySec);
+    appliedAnchorRef.current = 0;
+    setView(null);
+    setConfirmedAt(0);
+    setBufferingSecondsLeft(delaySec);
+  }, [delaySec, tournamentId]);
 
   // The tournament named in the URL, else the room's live one.
   useEffect(() => {
@@ -89,14 +102,28 @@ export default function ClockTilesOverlay() {
       const placed = layoutTileIds(next.layout);
       const firstRead = tilesRef.current === null;
       tilesRef.current = placed;
-      setView(next);
-      setConfirmedAt(Date.now());
+      const capturedAt = Date.now();
+      delayBufferRef.current.push({ view: next, confirmedAt: capturedAt }, capturedAt);
+      if (delaySec <= 0) {
+        appliedAnchorRef.current = capturedAt;
+        setView(next);
+        setConfirmedAt(capturedAt);
+        setBufferingSecondsLeft(0);
+      } else {
+        const delayed = delayBufferRef.current.readState(capturedAt);
+        setBufferingSecondsLeft(delayed.bufferingSecondsLeft || 0);
+        if (delayed.snapshot && delayed.snapshot.confirmedAt !== appliedAnchorRef.current) {
+          appliedAnchorRef.current = delayed.snapshot.confirmedAt;
+          setView(delayed.snapshot.view);
+          setConfirmedAt(delayed.snapshot.confirmedAt);
+        }
+      }
       setError('');
       if (firstRead && !options.tiles.length && publicClockQuery(placed, { presetId: options.presetId }) !== query) load(signal);
     } catch (err) {
       if (err?.name !== 'AbortError') setError('Reconnecting');
     }
-  }, [tournamentId, options.tiles, options.presetId]);
+  }, [tournamentId, options.tiles, options.presetId, delaySec]);
 
   useEffect(() => {
     if (!tournamentId) return undefined;
@@ -107,9 +134,21 @@ export default function ClockTilesOverlay() {
   }, [tournamentId, load]);
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 250);
+    const timer = setInterval(() => {
+      const tickNow = Date.now();
+      setNow(tickNow);
+      if (delaySec > 0) {
+        const delayed = delayBufferRef.current.readState(tickNow);
+        setBufferingSecondsLeft(delayed.bufferingSecondsLeft || 0);
+        if (delayed.snapshot && delayed.snapshot.confirmedAt !== appliedAnchorRef.current) {
+          appliedAnchorRef.current = delayed.snapshot.confirmedAt;
+          setView(delayed.snapshot.view);
+          setConfirmedAt(delayed.snapshot.confirmedAt);
+        }
+      }
+    }, 250);
     return () => clearInterval(timer);
-  }, []);
+  }, [delaySec]);
 
   // One 1920 x 1080 stage, scaled to the browser source.
   useEffect(() => {
@@ -119,7 +158,8 @@ export default function ClockTilesOverlay() {
     return () => window.removeEventListener('resize', fit);
   }, []);
 
-  const remaining = view ? liveRemaining(view, confirmedAt, now) : null;
+  const virtualNow = delaySec > 0 ? Math.max(0, now - delaySec * 1000) : now;
+  const remaining = view ? liveRemaining(view, confirmedAt, virtualNow) : null;
   const cards = view ? overlayCards(view, { tiles: options.tiles, position: options.position, layout: options.tiles.length ? null : view.layout }) : [];
   const accent = /^#[0-9a-f]{6}$/i.test(String(view?.theme?.accent || '')) ? view.theme.accent : '#1054AE';
   const css = `html, body, #__next { background: ${chroma ? '#0000FF' : 'transparent'} !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; }
@@ -129,7 +169,7 @@ body.cmd-sd::before, body.cmd-sd::after { display: none !important; }`;
     <div className={`${styles.card} ${styles.clock}`} data-overlay-card="clock">
       <span className={styles.level}>{view.onBreak ? tr('Break') : view.level ? tr(`Level ${view.level}`) : tr('Tournament')}</span>
       <strong className={styles.timer} role="timer" aria-label="Tournament Countdown">{formatPublicClock(remaining)}</strong>
-      {view.paused && <span className={styles.paused}>{tr('Clock Paused')}</span>}
+      {view.paused && <span className={styles.paused}>{tr('Clock Paused')}{view.pauseReason ? ` · ${view.pauseReason}` : ''}</span>}
     </div>
   );
   const blindsCard = view && (
@@ -157,7 +197,18 @@ body.cmd-sd::before, body.cmd-sd::after { display: none !important; }`;
               <header className={styles.event}>
                 <span className={styles.eventName}>{view.tournament.name}</span>
                 <span className={styles.badge} data-status={view.status}>{tr(view.status)}</span>
+                {view.paused && view.pauseReason && <span className={styles.badge} data-testid="overlay-pause-reason">{view.pauseReason}</span>}
                 {view.handForHand && <span className={`${styles.badge} ${styles.h4h}`}>{tr('Hand For Hand')}</span>}
+                {view.finalHands?.active && (
+                  <span className={`${styles.badge} ${styles.h4h}`} data-testid="overlay-final-hands">
+                    {`Final ${view.finalHands.total} Hands · Hand ${view.finalHands.current} Of ${view.finalHands.total}`}
+                  </span>
+                )}
+                {delaySec > 0 && (
+                  <span className={styles.badge} data-testid="overlay-delay-badge">
+                    {delaySec >= 60 && delaySec % 60 === 0 ? `${delaySec / 60}m Delay` : `${delaySec}s Delay`}
+                  </span>
+                )}
                 {error && <span className={`${styles.badge} ${styles.stale}`}>{tr(error)}</span>}
               </header>
               <div className={styles.row}>
@@ -177,7 +228,11 @@ body.cmd-sd::before, body.cmd-sd::after { display: none !important; }`;
               </div>
             </section>
           ) : (
-            error ? <p className={styles.waiting} role="status">{tr(error)}</p> : null
+            error
+              ? <p className={styles.waiting} role="status">{tr(error)}</p>
+              : (delaySec > 0 && bufferingSecondsLeft > 0
+                ? <p className={styles.waiting} role="status" data-testid="overlay-delay-buffering">{`${tr('Buffering Stream Delay')} (${formatPublicClock(bufferingSecondsLeft)})`}</p>
+                : null)
           )}
         </div>
       </div>

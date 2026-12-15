@@ -1,5 +1,5 @@
 /**
- * Room-Wide TV Takeover Overlay & Remote Fleet Reload Listener
+ * Room-Wide TV Takeover Overlay, Visual PA Closed-Caption Banner & Remote Fleet Reload Listener
  * Mounts inside full-screen room TV displays.
  *
  * - Shares the deduplicated venue takeover poller (tvTakeoverStore) + <1s
@@ -7,8 +7,10 @@
  * - Detects remote reload_nonce changes from initial mount and reloads cleanly.
  * - Plays soundEngine cue once per takeover ID, optionally fires per-TV
  *   voice callouts when enabled, and auto-dismisses at expires_at.
+ * - Displays a sleek, high-contrast closed-caption bar across ALL room TVs
+ *   (including muted secondary screens) on PA_CAPTION_EVENT or fresh pa_callout.
  */
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Trophy, Sparkles, Clock, Megaphone, ShieldAlert } from 'lucide-react';
 import { useCommanderSync } from '../../../lib/commander/useCommanderSync';
 import { useTvRealtime } from '../../../lib/commander/tvRealtime';
@@ -20,9 +22,13 @@ import { playUrgentFloorCall, playLevelEnd } from '../../../lib/commander/soundE
 import { triggerTvAudioAlert, playZonePaCallout } from '../../../lib/commander/tvAudio';
 import { matchesTvZone } from '../../../lib/commander/tvZones';
 import { getSyncedServerNowMs } from '../../../lib/commander/tvClockSync';
+import { PA_CAPTION_EVENT, ensurePaCaptionBridge } from '../../../lib/commander/paQueueArbiter';
+import { getAnnouncementCaptionText } from '../../../lib/commander/announcementVoices';
 import InlineStyle from '../shared/InlineStyle';
 
 export const TV_TAKEOVER_EMERGENCY_Z_INDEX = 110;
+export const PA_CAPTION_FRESH_WINDOW_MS = 7000;
+export const PA_CAPTION_DISPLAY_MS = 5500;
 
 export function isEmergencyTakeover(takeover) {
   if (!takeover || typeof takeover !== 'object') return false;
@@ -86,12 +92,106 @@ const KIND_THEMES = {
 export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
   const [takeover, setTakeover] = useState(null);
   const [remainingMs, setRemainingMs] = useState(0);
+  const [paCaption, setPaCaption] = useState(null);
   const initialNonceRef = useRef(undefined);
   const playedIdRef = useRef(null);
   const lastActiveSnapRef = useRef(null);
+  const captionTimerRef = useRef(null);
+  const shownCaptionKeysRef = useRef(new Set());
   const deviceConfigRef = useRef(deviceConfig);
   deviceConfigRef.current = deviceConfig;
   const currentDeviceZone = String(deviceConfig?.config?.zone || deviceConfig?.zone || '').trim().toLowerCase();
+
+  const showPaCaption = useCallback((text, id = null, durationMs = PA_CAPTION_DISPLAY_MS) => {
+    const cleanText = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!cleanText) return;
+    const safeDuration = Number.isFinite(Number(durationMs)) && Number(durationMs) > 0
+      ? Math.min(20000, Math.round(Number(durationMs)))
+      : PA_CAPTION_DISPLAY_MS;
+    if (captionTimerRef.current) {
+      clearTimeout(captionTimerRef.current);
+      captionTimerRef.current = null;
+    }
+    setPaCaption({ id: id || `cap-${Date.now()}`, text: cleanText });
+    captionTimerRef.current = setTimeout(() => {
+      captionTimerRef.current = null;
+      setPaCaption(null);
+    }, safeDuration);
+  }, []);
+
+  const maybeShowPaCalloutCaption = useCallback((callout, devCfg) => {
+    if (!callout || typeof callout !== 'object') return;
+    const targetZone = String(callout.target_zone || '').trim();
+    if (targetZone && devCfg && !matchesTvZone(devCfg, targetZone)) return;
+
+    const nowMs = getSyncedServerNowMs();
+    if (callout.expires_at) {
+      const expMs = new Date(callout.expires_at).getTime();
+      if (!Number.isFinite(expMs) || expMs <= nowMs) return;
+    }
+    const trigMs = callout.triggered_at ? new Date(callout.triggered_at).getTime() : NaN;
+    if (!Number.isFinite(trigMs)) return;
+    const ageMs = nowMs - trigMs;
+    if (ageMs > PA_CAPTION_FRESH_WINDOW_MS || ageMs < -30000) return;
+
+    const voiceHint = String(callout.voice_id || devCfg?.config?.zone_voice || '').trim().toLowerCase();
+    const clipText = callout.clip_key ? getAnnouncementCaptionText(callout.clip_key, voiceHint) : '';
+    const rawMsg = typeof callout.message === 'string' && callout.message.trim()
+      ? callout.message.trim()
+      : (typeof callout.text === 'string' && callout.text.trim() ? callout.text.trim() : '');
+    const resolvedText = (voiceHint === 'mateo' && clipText ? clipText : (rawMsg || clipText))
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!resolvedText) return;
+
+    const dedupeKey = String(callout.id || `${callout.triggered_at}|${resolvedText}`);
+    if (shownCaptionKeysRef.current.has(dedupeKey)) return;
+    if (shownCaptionKeysRef.current.size >= 64) {
+      shownCaptionKeysRef.current.clear();
+    }
+    shownCaptionKeysRef.current.add(dedupeKey);
+    showPaCaption(resolvedText, dedupeKey, PA_CAPTION_DISPLAY_MS);
+  }, [showPaCaption]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    ensurePaCaptionBridge();
+
+    const onPaCaptionEvent = (evt) => {
+      const detail = evt?.detail;
+      if (!detail || !detail.text) return;
+      showPaCaption(detail.text, detail.id || null, detail.durationMs || PA_CAPTION_DISPLAY_MS);
+    };
+    const onRemotePaCallout = (evt) => {
+      if (evt?.detail) {
+        maybeShowPaCalloutCaption(evt.detail, deviceConfigRef.current);
+      }
+    };
+
+    window.addEventListener(PA_CAPTION_EVENT, onPaCaptionEvent);
+    window.addEventListener('commander-tv-pa-callout', onRemotePaCallout);
+    return () => {
+      window.removeEventListener(PA_CAPTION_EVENT, onPaCaptionEvent);
+      window.removeEventListener('commander-tv-pa-callout', onRemotePaCallout);
+      if (captionTimerRef.current) {
+        clearTimeout(captionTimerRef.current);
+        captionTimerRef.current = null;
+      }
+    };
+  }, [showPaCaption, maybeShowPaCalloutCaption]);
+
+  useEffect(() => {
+    const cfgCallout = deviceConfig?.config?.pa_callout;
+    if (cfgCallout && typeof cfgCallout === 'object') {
+      maybeShowPaCalloutCaption(cfgCallout, deviceConfig);
+    }
+  }, [
+    deviceConfig,
+    deviceConfig?.config?.pa_callout?.id,
+    deviceConfig?.config?.pa_callout?.triggered_at,
+    deviceConfig?.config?.pa_callout?.message,
+    maybeShowPaCalloutCaption,
+  ]);
 
   useEffect(() => {
     if (!venueId) return undefined;
@@ -107,6 +207,7 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
       }
 
       if (snap.activePaCallout && snap.activePaCallout.id) {
+        maybeShowPaCalloutCaption(snap.activePaCallout, deviceConfigRef.current);
         playZonePaCallout(snap.activePaCallout, deviceConfigRef.current, {
           now: getSyncedServerNowMs(),
           timeZone: deviceConfigRef.current?.time_zone,
@@ -171,14 +272,14 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
       setRemainingMs(0);
     });
     return () => unsubscribe();
-  }, [venueId]);
+  }, [venueId, maybeShowPaCalloutCaption]);
 
   useCommanderSync(venueId, () => refreshTvTakeoverStore(venueId), {
     entities: ['displays', 'settings', 'announcements'],
   });
 
   useTvRealtime(venueId, () => refreshTvTakeoverStore(venueId), {
-    events: ['takeover', 'force_reload'],
+    events: ['takeover', 'force_reload', 'pa_callout'],
     enabled: Boolean(venueId),
   });
 
@@ -225,17 +326,22 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
     return () => clearInterval(timer);
   }, [takeover?.id, takeover?.expires_at]);
 
-  if (!takeover || remainingMs <= 0) return null;
+  const hasActiveTakeover = Boolean(takeover && remainingMs > 0);
+  if (!hasActiveTakeover && !paCaption) return null;
 
-  const isEmergency = isEmergencyTakeover(takeover);
-  const theme = isEmergency ? KIND_THEMES.emergency : (KIND_THEMES[takeover.kind] || KIND_THEMES.announcement);
+  const isEmergency = hasActiveTakeover ? isEmergencyTakeover(takeover) : false;
+  const theme = hasActiveTakeover
+    ? (isEmergency ? KIND_THEMES.emergency : (KIND_THEMES[takeover.kind] || KIND_THEMES.announcement))
+    : KIND_THEMES.announcement;
   const Icon = theme.Icon;
-  const badgeLabel = isEmergency
-    ? (EMERGENCY_CATEGORY_LABELS[String(takeover.category || 'general').toLowerCase()] || theme.label)
+  const badgeLabel = hasActiveTakeover
+    ? (isEmergency
+      ? (EMERGENCY_CATEGORY_LABELS[String(takeover.category || 'general').toLowerCase()] || theme.label)
+      : theme.label)
     : theme.label;
-  const totalMs = Math.max(1000, (Number(takeover.duration_seconds) || 15) * 1000);
-  const progressPct = Math.max(0, Math.min(100, (remainingMs / totalMs) * 100));
-  const secondsLeft = Math.max(1, Math.ceil(remainingMs / 1000));
+  const totalMs = hasActiveTakeover ? Math.max(1000, (Number(takeover.duration_seconds) || 15) * 1000) : 15000;
+  const progressPct = hasActiveTakeover ? Math.max(0, Math.min(100, (remainingMs / totalMs) * 100)) : 0;
+  const secondsLeft = hasActiveTakeover ? Math.max(1, Math.ceil(remainingMs / 1000)) : 0;
 
   return (
     <>
@@ -244,96 +350,134 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
           from { opacity: 0; transform: scale(0.96); }
           to { opacity: 1; transform: scale(1); }
         }
+        @keyframes tvPaCaptionIn {
+          from { opacity: 0; transform: translateY(12px); }
+          to { opacity: 1; transform: translateY(0); }
+        }
         .tv-takeover-card { animation: tvTakeoverIn 0.35s ease-out; }
+        .tv-pa-caption-bar { animation: tvPaCaptionIn 0.24s ease-out; }
       `} />
-      <div
-        role="alert"
-        aria-live="assertive"
-        data-tv-emergency={isEmergency ? 'true' : undefined}
-        onClick={(e) => e.stopPropagation()}
-        style={isEmergency ? { zIndex: TV_TAKEOVER_EMERGENCY_Z_INDEX } : undefined}
-        className={`fixed inset-0 ${isEmergency ? 'z-[110] bg-[#040D18]' : 'z-[90] bg-[#040D18]/95 backdrop-blur-md'} flex items-center justify-center p-6 sm:p-10 font-sans select-none`}
-      >
+      {hasActiveTakeover && (
         <div
-          className={`tv-takeover-card relative w-full max-w-5xl rounded-3xl ${isEmergency ? 'bg-[#2A0A0A]' : 'bg-[#0A1829]'} overflow-hidden text-center`}
-          style={{
-            border: `${isEmergency ? 4 : 3}px solid ${theme.border}`,
-            boxShadow: theme.glow,
-          }}
+          role="alert"
+          aria-live="assertive"
+          data-tv-emergency={isEmergency ? 'true' : undefined}
+          onClick={(e) => e.stopPropagation()}
+          style={isEmergency ? { zIndex: TV_TAKEOVER_EMERGENCY_Z_INDEX } : undefined}
+          className={`fixed inset-0 ${isEmergency ? 'z-[110] bg-[#040D18]' : 'z-[90] bg-[#040D18]/95 backdrop-blur-md'} flex items-center justify-center p-6 sm:p-10 font-sans select-none`}
         >
-          {/* Countdown Progress Bar */}
-          <div className="w-full h-3 bg-[#132A42]">
-            <div
-              className="h-full transition-[width] duration-100 ease-linear"
-              style={{
-                width: `${progressPct}%`,
-                backgroundColor: theme.accent,
-              }}
-            />
-          </div>
-
-          <div className="px-8 py-10 sm:px-14 sm:py-14 flex flex-col items-center">
-            {/* Kind Badge */}
-            <div
-              className="inline-flex items-center gap-3 px-6 py-2.5 rounded-full mb-6"
-              style={{
-                backgroundColor: theme.badgeBg,
-                border: `2px solid ${theme.accent}`,
-              }}
-            >
-              <Icon className="w-6 h-6 text-[#F2F7FF]" aria-hidden="true" />
-              <span
-                className="text-lg font-extrabold uppercase tracking-[0.2em] text-[#F2F7FF]"
-              >
-                {badgeLabel}
-              </span>
+          <div
+            className={`tv-takeover-card relative w-full max-w-5xl rounded-3xl ${isEmergency ? 'bg-[#2A0A0A]' : 'bg-[#0A1829]'} overflow-hidden text-center`}
+            style={{
+              border: `${isEmergency ? 4 : 3}px solid ${theme.border}`,
+              boxShadow: theme.glow,
+            }}
+          >
+            {/* Countdown Progress Bar */}
+            <div className="w-full h-3 bg-[#132A42]">
+              <div
+                className="h-full transition-[width] duration-100 ease-linear"
+                style={{
+                  width: `${progressPct}%`,
+                  backgroundColor: theme.accent,
+                }}
+              />
             </div>
 
-            {/* Headline */}
-            <h2
-              className="font-black text-[#F2F7FF] leading-tight mb-4 max-w-4xl break-words"
-              style={{ fontSize: 'clamp(40px, 6vw, 84px)' }}
-            >
-              {takeover.headline}
-            </h2>
-
-            {/* Optional Amount Badge */}
-            {takeover.amount && (
+            <div className="px-8 py-10 sm:px-14 sm:py-14 flex flex-col items-center">
+              {/* Kind Badge */}
               <div
-                className="inline-flex items-center justify-center px-10 py-3 rounded-2xl mb-5 bg-[#132A42]"
-                style={{ border: `2px solid ${theme.accent}` }}
+                className="inline-flex items-center gap-3 px-6 py-2.5 rounded-full mb-6"
+                style={{
+                  backgroundColor: theme.badgeBg,
+                  border: `2px solid ${theme.accent}`,
+                }}
               >
+                <Icon className="w-6 h-6 text-[#F2F7FF]" aria-hidden="true" />
                 <span
-                  className="font-black tabular-nums leading-none text-[#FFFFFF]"
-                  style={{
-                    fontSize: 'clamp(44px, 7.5vw, 96px)',
-                  }}
+                  className="text-lg font-extrabold uppercase tracking-[0.2em] text-[#F2F7FF]"
                 >
-                  {takeover.amount}
+                  {badgeLabel}
                 </span>
               </div>
-            )}
 
-            {/* Optional Subtext */}
-            {takeover.subtext && (
-              <p
-                className="text-[#BDD0E2] font-semibold max-w-3xl leading-relaxed mb-6"
-                style={{ fontSize: 'clamp(20px, 2.5vw, 32px)' }}
+              {/* Headline */}
+              <h2
+                className="font-black text-[#F2F7FF] leading-tight mb-4 max-w-4xl break-words"
+                style={{ fontSize: 'clamp(40px, 6vw, 84px)' }}
               >
-                {takeover.subtext}
-              </p>
-            )}
+                {takeover.headline}
+              </h2>
 
-            {/* Footer Countdown Pill */}
-            <div className="mt-2 inline-flex items-center gap-2.5 px-5 py-2 rounded-full bg-[#132A42] border border-[#445E77]">
-              <Clock className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
-              <span className="text-lg font-bold text-[#DCE8F5] tabular-nums">
-                Returning To Live Board In {secondsLeft}s
-              </span>
+              {/* Optional Amount Badge */}
+              {takeover.amount && (
+                <div
+                  className="inline-flex items-center justify-center px-10 py-3 rounded-2xl mb-5 bg-[#132A42]"
+                  style={{ border: `2px solid ${theme.accent}` }}
+                >
+                  <span
+                    className="font-black tabular-nums leading-none text-[#FFFFFF]"
+                    style={{
+                      fontSize: 'clamp(44px, 7.5vw, 96px)',
+                    }}
+                  >
+                    {takeover.amount}
+                  </span>
+                </div>
+              )}
+
+              {/* Optional Subtext */}
+              {takeover.subtext && (
+                <p
+                  className="text-[#BDD0E2] font-semibold max-w-3xl leading-relaxed mb-6"
+                  style={{ fontSize: 'clamp(20px, 2.5vw, 32px)' }}
+                >
+                  {takeover.subtext}
+                </p>
+              )}
+
+              {/* Footer Countdown Pill */}
+              <div className="mt-2 inline-flex items-center gap-2.5 px-5 py-2 rounded-full bg-[#132A42] border border-[#445E77]">
+                <Clock className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
+                <span className="text-lg font-bold text-[#DCE8F5] tabular-nums">
+                  Returning To Live Board In {secondsLeft}s
+                </span>
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      )}
+
+      {paCaption && (
+        <div
+          data-testid="tv-pa-closed-caption"
+          role="status"
+          aria-live="polite"
+          className="fixed inset-x-0 bottom-6 z-[115] flex justify-center px-6 pointer-events-none font-sans select-none"
+        >
+          <div
+            className="tv-pa-caption-bar w-full max-w-5xl rounded-2xl bg-[#040D18]/95 px-6 py-4 flex items-center gap-4"
+            style={{
+              border: '2px solid #1054AE',
+              boxShadow: '0 12px 40px rgba(4, 13, 24, 0.88)',
+            }}
+          >
+            <span
+              className="inline-flex items-center gap-2 shrink-0 px-3.5 py-1.5 rounded-full bg-[#0A1829] text-sm font-extrabold uppercase tracking-[0.14em] text-[#F2F7FF]"
+              style={{ border: '1.5px solid #1054AE' }}
+            >
+              <Megaphone className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
+              PA Announcement
+            </span>
+            <p
+              className="font-bold text-[#F2F7FF] leading-snug break-words"
+              style={{ fontSize: 'clamp(20px, 2.2vw, 30px)' }}
+            >
+              {paCaption.text}
+            </p>
+          </div>
+        </div>
+      )}
     </>
   );
 }

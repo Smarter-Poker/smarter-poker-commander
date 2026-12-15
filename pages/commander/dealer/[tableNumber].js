@@ -26,7 +26,7 @@ import TabletFeedbackControls from '../../../src/components/commander/tablets/Ta
 import { tabletControlFeedback, tabletFeedback } from '../../../src/lib/commander/tabletFeedback';
 import useTabletPlayerPress from '../../../src/hooks/useTabletPlayerPress';
 import useTabletCountdown from '../../../src/hooks/useTabletCountdown';
-import { CallClock, CashAlerts, TournamentClockButton } from '../../../src/components/commander/tablets/DealerTools';
+import { CallClock, CashAlerts, DealerTournamentStatusBanner, TournamentClockButton } from '../../../src/components/commander/tablets/DealerTools';
 import SeatPortrait from '../../../src/components/commander/tablets/SeatPortrait';
 import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
 import ClubArenaTableFelt, { clubArenaRoomStyle } from '../../../src/components/commander/shared/ClubArenaTable';
@@ -3823,6 +3823,16 @@ export default function DealerTablet() {
         )}
 
         <div className={!isDealerH4hActive ? 'tt-dealer-game' : ''}>
+        {tournamentMode && activeTournamentId && !isPreview && (
+          <div className="px-4 pt-2 flex-shrink-0">
+            <DealerTournamentStatusBanner
+              tournamentId={activeTournamentId}
+              tableNumber={tableNumber}
+              fetchFn={createDealerFetch()}
+              hideH4hAction={isDealerH4hActive}
+            />
+          </div>
+        )}
         {/* TOURNAMENT HEADER - level, blinds, level clock, field size */}
         {tournamentMode && (() => {
           const cb = tournamentMode.clock?.current_blinds || {};
