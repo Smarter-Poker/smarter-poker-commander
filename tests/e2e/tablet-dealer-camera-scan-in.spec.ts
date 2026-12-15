@@ -123,7 +123,7 @@ test('Dealer Scan-In camera decodes synthetic QR frame, shows push-string warnin
   // Open Camera -> synthetic stream decodes STAFF-... -> calls /api/commander/dealer/scan-in
   await page.getByRole('button', { name: /Open Scanner/i }).click();
 
-  await expect(page.getByText('Jane Dealer')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('Jane Dealer', { exact: true })).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText('Push String Expected Jane Dealer At Table 4')).toBeVisible();
   expect(scanInPayload).toMatchObject({
     venue_id: VENUE,
