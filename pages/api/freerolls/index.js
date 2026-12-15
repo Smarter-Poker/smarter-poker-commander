@@ -198,6 +198,7 @@ async function createFreeroll(req, res, guard) {
     status,
     is_public,
     parent_series_id,
+    feeder_target_freeroll_id,
     recurrence_rule,
     settings,
   } = req.body || {};
@@ -279,6 +280,17 @@ async function createFreeroll(req, res, guard) {
       });
     }
 
+    const resolvedFeederTargetId = feeder_target_freeroll_id || null;
+    if (resolvedFeederTargetId) {
+      const feederErr = await verifyFeederTargetFreeroll(supabase, venueId, resolvedFeederTargetId);
+      if (feederErr) {
+        return res.status(feederErr.status).json({
+          success: false,
+          error: { code: feederErr.code, message: feederErr.message },
+        });
+      }
+    }
+
     const resolvedRecurrenceRule = buildRecurrenceRuleFromSettings(recurrence_rule, normalizedSettings, req.body);
     const baseInsertRow = {
       venue_id: venueId,
@@ -300,6 +312,7 @@ async function createFreeroll(req, res, guard) {
       status: status || 'upcoming',
       is_public: Boolean(is_public),
       parent_series_id: parent_series_id || null,
+      ...(resolvedFeederTargetId !== null ? { feeder_target_freeroll_id: resolvedFeederTargetId } : {}),
       settings: normalizedSettings,
       created_by: guard.id || null,
     };
@@ -314,10 +327,11 @@ async function createFreeroll(req, res, guard) {
       .select()
       .maybeSingle();
 
-    if (error && resolvedRecurrenceRule !== undefined && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
+    if (error && (resolvedRecurrenceRule !== undefined || resolvedFeederTargetId !== null) && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
+      const { feeder_target_freeroll_id: _ft, ...fallbackRow } = baseInsertRow;
       const retry = await supabase
         .from('commander_freerolls')
-        .insert(baseInsertRow)
+        .insert(fallbackRow)
         .select()
         .maybeSingle();
       freeroll = retry.data;
@@ -410,6 +424,11 @@ export function freerollFieldError(b) {
       return 'Parent Series ID Must Be A Valid UUID';
     }
   }
+  if (b.feeder_target_freeroll_id !== undefined && b.feeder_target_freeroll_id !== null && b.feeder_target_freeroll_id !== '') {
+    if (typeof b.feeder_target_freeroll_id !== 'string' || !UUID_RE.test(b.feeder_target_freeroll_id)) {
+      return 'Feeder Target Freeroll ID Must Be A Valid UUID';
+    }
+  }
   if (b.recurrence_rule !== undefined && b.recurrence_rule !== null) {
     if (typeof b.recurrence_rule !== 'object' || Array.isArray(b.recurrence_rule)) {
       return 'Recurrence Rule Must Be An Object';
@@ -441,4 +460,35 @@ export function buildRecurrenceRuleFromSettings(explicitRule, normalizedSettings
     carry_progressive_pool: normalizedSettings.recurring.carry_progressive_pool !== false,
     next_spawned_freeroll_id: normalizedSettings.recurring.next_spawned_freeroll_id || null,
   };
+}
+
+export async function verifyFeederTargetFreeroll(supabase, venueId, feederTargetId, selfFreerollId = null) {
+  if (feederTargetId === undefined || feederTargetId === null || feederTargetId === '') return null;
+  if (typeof feederTargetId !== 'string' || !UUID_RE.test(feederTargetId)) {
+    return { status: 400, code: 'VALIDATION_ERROR', message: 'Valid feeder_target_freeroll_id UUID Required' };
+  }
+  if (selfFreerollId && String(feederTargetId) === String(selfFreerollId)) {
+    return {
+      status: 400,
+      code: 'VALIDATION_ERROR',
+      message: 'Feeder Target Freeroll Cannot Reference Itself',
+    };
+  }
+  const { data: targetFr, error: tErr } = await supabase
+    .from('commander_freerolls')
+    .select('id, venue_id')
+    .eq('id', feederTargetId)
+    .maybeSingle();
+  if (tErr) throw tErr;
+  if (!targetFr) {
+    return { status: 404, code: 'NOT_FOUND', message: 'Feeder Target Freeroll Not Found' };
+  }
+  if (parseInt(targetFr.venue_id, 10) !== parseInt(venueId, 10)) {
+    return {
+      status: 403,
+      code: 'FORBIDDEN',
+      message: 'Feeder Target Freeroll Does Not Belong To This Venue',
+    };
+  }
+  return null;
 }

@@ -20,6 +20,10 @@ const Wave4TdOperationsPanels = dynamic(
     () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
     { ssr: false }
 );
+const Wave5TdOperationsPanels = dynamic(
+    () => import('../../../../src/components/commander/td/Wave5TdOperationsPanels'),
+    { ssr: false }
+);
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
@@ -997,6 +1001,15 @@ export default function TDPayouts() {
                         expressEngine={buildBustToCashConversionOffer}
                         onFocusEntry={(eid) => setScannedPayoutEntryId({ id: String(eid), nonce: Date.now() })}
                         onRefresh={async () => { await fetchPayouts(); broadcastChange('tournaments'); }}
+                        onToast={setToast}
+                    />
+
+                    {/* Wave 5: Final-Table Deal / Chop Negotiation Suite & Form 5754 Action-Swap Registry */}
+                    <Wave5TdOperationsPanels
+                        mode="payouts"
+                        tournament={tournamentInfo}
+                        entries={entries}
+                        remainingPayouts={calcData?.payouts || []}
                         onToast={setToast}
                     />
 

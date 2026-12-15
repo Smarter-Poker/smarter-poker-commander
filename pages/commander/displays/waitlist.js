@@ -82,6 +82,7 @@ import { useTvRealtime, broadcastTvSignal } from '../../../src/lib/commander/tvR
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
 import { resolveSmartTvQr } from '../../../src/lib/commander/tvSmartQr';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
+import { isWithinOffPeakWindow } from '../../../src/lib/commander/freerollOperations';
 
 
 const ROTATE_INTERVAL = 10000;
@@ -101,7 +102,7 @@ function gameLabel(type, stakes) {
   return [String(type || 'Open').trim().toUpperCase(), normalizeWaitStakes(stakes)].filter(Boolean).join(' ');
 }
 
-function resolveWaitlistFreerollBadge(gameHeading, freerolls) {
+export function resolveWaitlistFreerollBadge(gameHeading, freerolls, nowIso = new Date().toISOString()) {
   if (!gameHeading || !Array.isArray(freerolls) || freerolls.length === 0) return '';
   const headingNorm = String(gameHeading).trim().toLowerCase();
   const headingCompact = headingNorm.replace(/\$/g, '').replace(/\s+/g, ' ');
@@ -141,7 +142,8 @@ function resolveWaitlistFreerollBadge(gameHeading, freerolls) {
       fr.off_peak_bonus?.enabled ? Number(fr.off_peak_bonus?.multiplier) || 0 : 0,
       fr.settings?.off_peak_bonus?.enabled ? Number(fr.settings?.off_peak_bonus?.multiplier) || 0 : 0
     );
-    if (offPeakMult > bestMult) {
+    const offPeakSchedule = fr.settings?.off_peak_schedule || fr.off_peak_schedule || '';
+    if (offPeakMult > bestMult && isWithinOffPeakWindow(nowIso, offPeakSchedule)) {
       bestMult = offPeakMult;
       bestUnit = unitText;
     }
@@ -1060,7 +1062,11 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
             const waiting = entries.filter(e => e.status === 'waiting');
             const estWaitMin = groupWaitMinutes(waiting);
             const tableNums = getTableNums(label);
-            const freerollBadge = resolveWaitlistFreerollBadge(label, activeFreerolls);
+            const freerollBadge = resolveWaitlistFreerollBadge(
+              label,
+              activeFreerolls,
+              now ? now.toISOString() : new Date().toISOString()
+            );
             const firstRow = Math.min(offset, Math.max(0, (Math.ceil(entries.length / capacity.rows) - 1) * capacity.rows));
             const visible = entries.slice(firstRow, firstRow + capacity.rows);
             return <article key={label} aria-label={label} className={styles.card}>

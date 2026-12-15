@@ -144,6 +144,67 @@ const STATUS_LABELS = {
   cancelled: 'Cancelled',
 };
 
+export function normalizeWinnerRecap(rawRecap) {
+  if (!rawRecap || typeof rawRecap !== 'object' || Array.isArray(rawRecap)) return null;
+  const rawWinners =
+    asArray(rawRecap.winners_summary).length > 0
+      ? asArray(rawRecap.winners_summary)
+      : asArray(rawRecap.winners);
+
+  const winnersSummary = rawWinners
+    .filter((w) => w && typeof w === 'object')
+    .map((w, idx) => {
+      const finishPosition = Math.max(1, Number(w.finish_position ?? w.place) || idx + 1);
+      const rawName = String(w.display_name || w.masked_name || w.player_name || '').trim();
+      const displayName = rawName
+        ? displayPlayerName(rawName, false) || rawName
+        : `Finisher #${finishPosition}`;
+      const payoutAmount = Math.max(0, Number(w.payout_amount ?? w.payout) || 0);
+      return {
+        finish_position: finishPosition,
+        display_name: displayName,
+        payout_amount: payoutAmount,
+      };
+    })
+    .sort((a, b) => a.finish_position - b.finish_position);
+
+  const rawChampName = String(
+    rawRecap.champion_display_name ||
+      rawRecap.champion_name ||
+      rawRecap.winner_name ||
+      rawRecap.champion ||
+      ''
+  ).trim();
+  const championName = rawChampName
+    ? displayPlayerName(rawChampName, false) || rawChampName
+    : winnersSummary[0]?.display_name || 'Event Champion';
+
+  const championPayout = Math.max(
+    0,
+    Number(
+      rawRecap.champion_payout ??
+        rawRecap.first_place_payout ??
+        rawRecap.payout ??
+        winnersSummary[0]?.payout_amount
+    ) || 0
+  );
+
+  const totalField = Math.max(0, Number(rawRecap.total_field) || winnersSummary.length || 0);
+  const totalPrizePool = Math.max(0, Number(rawRecap.total_prize_pool) || 0);
+  const chopMethod = rawRecap.chop_method ? String(rawRecap.chop_method).trim() : '';
+  const summaryText = String(rawRecap.summary || rawRecap.headline || '').trim();
+
+  return {
+    champion_name: championName,
+    champion_payout: championPayout,
+    total_field: totalField,
+    total_prize_pool: totalPrizePool,
+    chop_method: chopMethod,
+    summary: summaryText,
+    winners_summary: winnersSummary,
+  };
+}
+
 function normalizePublicStandings(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const fr = raw.freeroll && typeof raw.freeroll === 'object' ? { ...raw, ...raw.freeroll } : raw;
@@ -185,12 +246,13 @@ function normalizePublicStandings(raw) {
     (settings.alternate_call_state && typeof settings.alternate_call_state === 'object'
       ? settings.alternate_call_state
       : null);
-  const winnerRecapPayload =
+  const rawWinnerRecap =
     (fr.winner_recap_payload && typeof fr.winner_recap_payload === 'object' ? fr.winner_recap_payload : null) ||
     (raw.winner_recap_payload && typeof raw.winner_recap_payload === 'object' ? raw.winner_recap_payload : null) ||
     (settings.winner_recap_payload && typeof settings.winner_recap_payload === 'object'
       ? settings.winner_recap_payload
       : null);
+  const winnerRecapPayload = normalizeWinnerRecap(rawWinnerRecap);
 
   const rawQualifiers = asArray(
     raw.top_qualifiers ||
@@ -903,34 +965,121 @@ export default function PublicFreerollStandingsPage() {
                 </div>
               )}
 
-              {/* Winner Spotlight Recap Banner */}
-              {event.winnerRecapPayload && (
-                <div
+              {/* Official Final Results Spotlight Card (Completed Events With Winner Recap Payload) */}
+              {event.status === 'completed' && event.winnerRecapPayload && (
+                <section
+                  aria-label="Official Final Results"
                   data-testid="public-winner-recap-banner"
-                  className={`rounded-xl border-2 border-[#1054AE] px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 ${
+                  className={`rounded-xl border-2 border-[#1054AE] p-4 space-y-3 ${
                     isLightTheme ? 'bg-[#EBF3FF] text-[#0D192E]' : 'bg-[#132240] text-[#FFFFFF]'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <Trophy className={`w-5 h-5 flex-shrink-0 ${isLightTheme ? 'text-[#1054AE]' : 'text-[#F2F7FF]'}`} aria-hidden="true" />
-                    <div className="min-w-0">
-                      <p className={`text-[11px] font-extrabold uppercase tracking-wider ${subtleTextClass}`}>
-                        {tx('Winner Spotlight')}
-                      </p>
-                      <p className={`text-sm sm:text-base font-black ${headingTextClass} [overflow-wrap:anywhere]`}>
-                        {event.winnerRecapPayload.winner_name || event.winnerRecapPayload.champion || 'Event Champion'}
-                        {Number(event.winnerRecapPayload.first_place_payout || event.winnerRecapPayload.payout) > 0
-                          ? ` · ${formatMoney(event.winnerRecapPayload.first_place_payout || event.winnerRecapPayload.payout)}`
-                          : ''}
-                      </p>
+                  <div className="flex flex-wrap items-start justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-[#1054AE] flex items-center justify-center flex-shrink-0">
+                        <Trophy className="w-5 h-5 text-[#FFFFFF]" aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className={`text-[11px] font-extrabold uppercase tracking-wider ${subtleTextClass}`}>
+                            Official Final Results
+                          </p>
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#1054AE] text-[#FFFFFF]">
+                            {tx('Winner Spotlight')}
+                          </span>
+                          {event.winnerRecapPayload.chop_method && (
+                            <span
+                              className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                                isLightTheme
+                                  ? 'bg-[#FFFFFF] border-[#BDD0E2] text-[#0D192E]'
+                                  : 'bg-[#0D192E] border-[#445E77] text-[#F2F7FF]'
+                              }`}
+                            >
+                              {event.winnerRecapPayload.chop_method} Chop
+                            </span>
+                          )}
+                        </div>
+                        <p
+                          data-testid="public-final-results-champion"
+                          className={`text-base sm:text-lg font-black ${headingTextClass} [overflow-wrap:anywhere] mt-0.5`}
+                        >
+                          {event.winnerRecapPayload.champion_name}
+                          {event.winnerRecapPayload.champion_payout > 0
+                            ? ` · ${formatMoney(event.winnerRecapPayload.champion_payout)}`
+                            : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {event.winnerRecapPayload.total_field > 0 && (
+                        <span
+                          data-testid="public-final-results-field"
+                          className={`text-xs font-bold px-2.5 py-1 rounded-full border inline-flex items-center gap-1 ${
+                            isLightTheme
+                              ? 'bg-[#FFFFFF] border-[#BDD0E2] text-[#0D192E]'
+                              : 'bg-[#0D192E] border-[#445E77] text-[#F2F7FF]'
+                          }`}
+                        >
+                          <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>
+                            {event.winnerRecapPayload.total_field}{' '}
+                            {event.winnerRecapPayload.total_field === 1 ? 'Player' : 'Players'}
+                          </span>
+                        </span>
+                      )}
+                      {event.winnerRecapPayload.champion_payout > 0 && (
+                        <span
+                          data-testid="public-final-results-payout"
+                          className="text-xs font-extrabold px-2.5 py-1 rounded-full bg-[#0C55C0] text-[#FFFFFF]"
+                        >
+                          1st Place: {formatMoney(event.winnerRecapPayload.champion_payout)}
+                        </span>
+                      )}
                     </div>
                   </div>
-                  {(event.winnerRecapPayload.summary || event.winnerRecapPayload.headline) && (
-                    <span className={`text-xs font-semibold ${mutedTextClass} [overflow-wrap:anywhere]`}>
-                      {event.winnerRecapPayload.summary || event.winnerRecapPayload.headline}
-                    </span>
+
+                  {event.winnerRecapPayload.winners_summary.length > 0 && (
+                    <div
+                      data-testid="public-final-results-winners"
+                      className={`rounded-xl border divide-y ${
+                        isLightTheme
+                          ? 'bg-[#FFFFFF] border-[#BDD0E2] divide-[#BDD0E2]'
+                          : 'bg-[#0D192E] border-[#445E77]/70 divide-[#445E77]/40'
+                      }`}
+                    >
+                      <div
+                        className={`grid grid-cols-12 gap-2 px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-wider ${subtleTextClass}`}
+                      >
+                        <span className="col-span-2">Place</span>
+                        <span className="col-span-6">{tx('Player')}</span>
+                        <span className="col-span-4 text-right">Payout</span>
+                      </div>
+                      {event.winnerRecapPayload.winners_summary.map((w) => (
+                        <div
+                          key={`${w.finish_position}-${w.display_name}`}
+                          className={`grid grid-cols-12 gap-2 items-center px-3 py-2 text-xs sm:text-sm ${
+                            w.finish_position === 1
+                              ? isLightTheme
+                                ? 'bg-[#EBF3FF]/70'
+                                : 'bg-[#0C55C0]/20'
+                              : ''
+                          }`}
+                        >
+                          <span className={`col-span-2 font-black font-mono ${headingTextClass}`}>
+                            #{w.finish_position}
+                          </span>
+                          <span className={`col-span-6 font-bold ${headingTextClass} truncate`}>
+                            {w.display_name}
+                          </span>
+                          <span className={`col-span-4 text-right font-mono font-extrabold ${headingTextClass}`}>
+                            {formatMoney(w.payout_amount)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   )}
-                </div>
+                </section>
               )}
 
               {/* Sponsor Banner (strict https:// or relative path check, privacy-safe impression/click beacon) */}
