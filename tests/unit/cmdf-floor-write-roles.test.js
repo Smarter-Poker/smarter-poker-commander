@@ -277,6 +277,8 @@ describe('POST /api/dealer/sessions/[id]/add-time: minutes are bounded', () => {
   }
   for (const good of [30, 60, '120', 720]) {
     it(`allowed: ${JSON.stringify(good)} minutes are added, as the tablet sends them`, async () => {
+      harness.db.tables.commander_table_sessions[0].member_id = 'member-bo';
+      harness.db.tables.commander_members = [{ id: 'member-bo', venue_id: 12, membership_status: 'active', membership_tier: 'standard', time_balance_minutes: 1000 }];
       const res = await add(good);
       expect(res.statusCode).toBe(200);
       expect(res.body.data.minutes_added).toBe(Number(good));

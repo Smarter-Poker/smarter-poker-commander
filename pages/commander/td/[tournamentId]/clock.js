@@ -48,6 +48,7 @@ import {
   evaluateFinalTableStructureAdjustment,
   estimateTournamentFinishTime,
   summarizeMysteryBountyVault,
+  normalizeShotClockConfig,
   PRESET_FLOOR_ANNOUNCEMENTS,
   computeLivePaceDriftAndOverflow,
   evaluateBubbleProtectionAndVipAlerts,
@@ -352,6 +353,7 @@ export default function TDClock() {
   const [shotClockPreset, setShotClockPreset] = useState(30);
   const [shotClockRemaining, setShotClockRemaining] = useState(30);
   const [shotClockRunning, setShotClockRunning] = useState(false);
+  const shotClockConfig = useMemo(() => normalizeShotClockConfig(floor?.tournament || {}), [floor?.tournament]);
   // Voice PA Announcements toggle & selected human announcer voice (persisted in localStorage)
   const [paEnabled, setPaEnabled] = useState(false);
   const [announcerVoice, setAnnouncerVoice] = useState(DEFAULT_ANNOUNCER_VOICE);
@@ -752,8 +754,15 @@ export default function TDClock() {
 
   // Optional Shot Clock countdown
   useEffect(() => {
+    setShotClockRunning(false);
+    setShotClockPreset(shotClockConfig.seconds);
+    setShotClockRemaining(shotClockConfig.seconds);
+    if (!shotClockConfig.enabled) setShotClockOpen(false);
+  }, [tournamentId, shotClockConfig.enabled, shotClockConfig.seconds]);
+
+  useEffect(() => {
     if (shotTimerRef.current) clearInterval(shotTimerRef.current);
-    if (!shotClockRunning) return;
+    if (!shotClockConfig.enabled || !shotClockRunning) return;
     shotTimerRef.current = setInterval(() => {
       setShotClockRemaining(prev => {
         if (prev <= 1) {
@@ -766,7 +775,7 @@ export default function TDClock() {
       });
     }, 1000);
     return () => { if (shotTimerRef.current) clearInterval(shotTimerRef.current); };
-  }, [shotClockRunning]);
+  }, [shotClockRunning, shotClockConfig.enabled]);
 
   const clockAction = useCallback(async (action, extra = {}) => {
     if (actionBusyRef.current) return false;
@@ -2350,8 +2359,10 @@ export default function TDClock() {
               <ActionChip icon={Star} label="Final" onClick={triggerFinalTable}
                 active={floor?.tournament?.status === 'final_table'} activeColor="#1054AE"
                 disabled={stats.players_remaining > 10} />
-              <ActionChip icon={Clock} label="Table-Tablet Shot Clock" onClick={() => setShotClockOpen(v => !v)}
-                active={shotClockOpen} activeColor="#0C55C0" />
+              {shotClockConfig.enabled && (
+                <ActionChip icon={Clock} label="Table-Tablet Shot Clock" onClick={() => setShotClockOpen(v => !v)}
+                  active={shotClockOpen} activeColor="#0C55C0" />
+              )}
               <ActionChip icon={BookOpen} label="TDA 2024 & Penalties" onClick={() => setTdaDrawerOpen(v => !v)}
                 active={tdaDrawerOpen} activeColor="#1054AE" />
               <ActionChip icon={Volume2} label="Announce" onClick={() => setShowMessage(true)} />
@@ -2703,7 +2714,7 @@ export default function TDClock() {
             )}
 
             {/* Optional Shot Clock Widget */}
-            {shotClockOpen && (
+            {shotClockConfig.enabled && shotClockOpen && (
               <div className="w-full max-w-lg mt-4 p-4 rounded-2xl bg-[#0A1829] border-2 border-[#1054AE]/40">
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-2">
@@ -2735,10 +2746,10 @@ export default function TDClock() {
                       {shotClockRunning ? 'Pause' : 'Start'}
                     </SatinButton>
                     <SatinButton variant="primary"
-                      onClick={() => setShotClockRemaining(r => r + 30)}
+                      onClick={() => setShotClockRemaining(r => r + shotClockConfig.time_bank_seconds)}
                       className="min-h-[44px] px-3 rounded-xl text-white text-xs font-bold"
                     >
-                      +30s Time Bank
+                      +{shotClockConfig.time_bank_seconds}s Time Bank
                     </SatinButton>
                     <SatinButton variant="secondary"
                       onClick={() => { setShotClockRunning(false); setShotClockRemaining(shotClockPreset); }}
@@ -2750,7 +2761,7 @@ export default function TDClock() {
                   </div>
                 </div>
                 {/* TD Fleet Table-Tablet Shot Clock Controls (Table Tablets ONLY, Never TVs) */}
-                {toolSwitches.isOn('shot_clock_fleet') && (
+                {shotClockConfig.enabled && toolSwitches.isOn('shot_clock_fleet') && (
                 <div className="mt-3 pt-3 border-t border-[#1E3A5F] space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-[#F2F7FF]">
@@ -2774,7 +2785,7 @@ export default function TDClock() {
                       size="sm"
                       disabled={!!actionLoading}
                       onClick={() => clockAction('fleet_time_bank_grant', {
-                        delta_time_banks: 3,
+                        count: 3,
                         target: 'table_tablets_only',
                       })}
                     >

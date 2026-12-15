@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import CommanderMetricCard from '../../src/components/commander/shared/CommanderMetricCard';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace, { CobaltSection } from '../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
@@ -335,6 +336,7 @@ export default function ChurnPrediction() {
 
   return (
     <CommanderLayout title="Churn Prediction" backHref="/commander/reports">
+      <CobaltWorkspace section="reports">
       <SEOHead
         title="Commander - Churn Prediction"
         description="Club Commander Poker Room Management Tool."
@@ -531,6 +533,9 @@ export default function ChurnPrediction() {
             )}
           </div>
 
+          <CobaltSection title="Find Players For Outreach" actions={
+            <span className="text-xs text-[#BDD0E2]" role="status">{filtered.length} Of {predictions.length} Players</span>
+          }>
           {/* Search, Sort & Risk Filter */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[200px]">
@@ -556,7 +561,7 @@ export default function ChurnPrediction() {
             </select>
           </div>
 
-          <div className="flex gap-2 overflow-x-auto pb-1">
+          <div className="flex gap-2 overflow-x-auto pt-3 pb-1" role="group" aria-label="Player Risk Filters">
             {[
               { v: 'all', l: 'All Players' },
               { v: 'high', l: 'High Risk' },
@@ -575,6 +580,8 @@ export default function ChurnPrediction() {
               </SatinChip>
             ))}
           </div>
+
+          </CobaltSection>
 
           {/* List */}
           {loading ? (
@@ -818,6 +825,7 @@ export default function ChurnPrediction() {
           />
         )}
       </main>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

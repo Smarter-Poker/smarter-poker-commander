@@ -1,14 +1,17 @@
 import { apiData, isPlainObject } from '../../../lib/commander/apiShape';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { TABLET_BACKGROUNDS, tabletBackground, tabletRoomStyle } from '../../../lib/commander/tabletBackground';
+import { DEFAULT_TABLET_THEME, isTabletTheme, tabletTheme } from '../../../lib/commander/tabletTheme';
 import { commanderFetchJSON } from '../../../lib/commander/commanderFetch';
 import { broadcastChange, useCommanderSync } from '../../../lib/commander/useCommanderSync';
 import { SatinButton } from '../shared/Satin';
+import TabletThemeChoices from './TabletThemeChoices';
 
 export function useTabletBackground(venueId) {
   const [saved, setSaved] = useState(null);
   const version = useRef(0);
   const current = saved?.venueId === venueId ? saved.key : null;
+  const theme = saved?.venueId === venueId ? saved.theme : DEFAULT_TABLET_THEME;
   const url = '/api/commander/settings?venue_id=' + encodeURIComponent(venueId);
   const [loadFailed, setLoadFailed] = useState(false);
   const scope = useRef(venueId);
@@ -27,9 +30,10 @@ export function useTabletBackground(venueId) {
         return;
       }
       const key = tabletBackground(desk?.tablet_ops?.table_background);
+      const design = tabletTheme(desk?.tablet_ops?.table_theme);
       setLoadFailed(false);
-      setSaved({ venueId, key });
-      return key;
+      setSaved({ venueId, key, theme: design });
+      return { key, theme: design, stored: desk?.tablet_ops || {} };
     } catch {
       if (request === version.current) setLoadFailed(true);
     }
@@ -47,36 +51,48 @@ export function useTabletBackground(venueId) {
     };
   }, [refresh, venueId]);
 
-  async function save(key) {
-    if (!current || scope.current !== venueId || loadFailed) throw new Error('Background Save Was Not Confirmed');
+  async function savePreference(field, value) {
+    const isDesign = field === 'table_theme';
+    const stateKey = isDesign ? 'theme' : 'key';
+    const failure = isDesign ? 'Table Design Save Was Not Confirmed' : 'Background Save Was Not Confirmed';
+    if (!current || scope.current !== venueId || loadFailed
+        || (isDesign ? !isTabletTheme(value) : tabletBackground(value) !== value)) {
+      throw new Error(failure);
+    }
     try {
       const json = await commanderFetchJSON(url, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ desk_customization: { tablet_ops: { table_background: key } } }),
+        body: JSON.stringify({ desk_customization: { tablet_ops: { [field]: value } } }),
       });
       const data = apiData(json);
       if (json?.success !== true || String(data.venue_id) !== String(venueId)
-          || data.desk_customization?.tablet_ops?.table_background !== key) {
-        throw new Error('Background Save Was Not Confirmed');
+          || data.desk_customization?.tablet_ops?.[field] !== value) {
+        throw new Error(failure);
       }
     } catch (error) {
       // A dropped reply may follow a committed write. Read before offering another save.
-      if (await refresh() !== key) throw error;
+      const confirmed = await refresh();
+      if (confirmed?.stored?.[field] !== value) throw error;
     }
     if (scope.current !== venueId) return;
     version.current++;
-    setSaved({ venueId, key });
+    setSaved((prev) => prev?.venueId === venueId ? { ...prev, [stateKey]: value } : prev);
     setLoadFailed(false);
     broadcastChange('settings');
   }
-  return { current, save, loadFailed, refresh };
+  const save = (key) => savePreference('table_background', key);
+  const saveTheme = (key) => savePreference('table_theme', key);
+  return { current, theme, save, saveTheme, loadFailed, refresh };
 }
 
-export default function BackgroundPicker({ current, save, close, loadFailed, refresh }) {
+export default function BackgroundPicker({ current, theme, save, saveTheme, close, loadFailed, refresh }) {
   const [choice, setChoice] = useState(null);
+  const [themeChoice, setThemeChoice] = useState(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [themeFeedback, setThemeFeedback] = useState(null);
   const selected = choice || current;
+  const selectedTheme = themeChoice || theme || DEFAULT_TABLET_THEME;
   async function apply() {
     setBusy(true);
     setFailed(false);
@@ -88,7 +104,34 @@ export default function BackgroundPicker({ current, save, close, loadFailed, ref
       setBusy(false);
     }
   }
-  return <section className="tt-backgrounds" aria-label="Table Backgrounds">
+  async function applyTheme() {
+    setBusy(true);
+    setThemeFeedback(null);
+    try {
+      await saveTheme(selectedTheme);
+      setThemeChoice(null);
+      setThemeFeedback({ error: false, text: 'Table Design Saved' });
+    } catch {
+      setThemeFeedback({ error: true, text: 'Could Not Save Table Design' });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <section className="tt-backgrounds" aria-label="Table Designs And Backgrounds">
+    <h2>Table Tablet Design</h2>
+    <p>Choose One Of Five Designs For All Cash And Tournament Tablets In This Venue.</p>
+    <div className="my-4">
+      <TabletThemeChoices
+        value={selectedTheme}
+        disabled={busy || loadFailed || !current}
+        onChange={(key) => { setThemeChoice(key); setThemeFeedback(null); }}
+      />
+    </div>
+    {themeFeedback && <p role={themeFeedback.error ? 'alert' : 'status'}>{themeFeedback.text}</p>}
+    <div className="flex justify-end mb-6">
+      <SatinButton size="lg" variant="primary" disabled={busy || loadFailed || !current || selectedTheme === theme}
+        onClick={applyTheme}>Save Theme</SatinButton>
+    </div>
     <h2>Table Backgrounds</h2>
     <p>Choose A Background For All Table Tablets In This Club.</p>
     <div className="tt-swatches">

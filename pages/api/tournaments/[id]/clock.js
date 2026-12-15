@@ -10,6 +10,7 @@ import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBra
  */
 import { fetchTournamentToolSwitches, isToolOn, TOOL_OFF_BODY } from '../../../../src/lib/commander/tournamentToolSwitches';
 import { applyTournamentSettingsPatch } from '../../../../src/lib/commander/tournamentSettingsPatch';
+import { requireTournamentShotClock, validateTournamentShotClockSettings } from '../../../../src/lib/commander/tournamentShotClock';
 import { toFloorCageRadarEntries } from '../../../../src/lib/commander/floorCageRadarEntries';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../src/lib/commander/auth';
@@ -1030,7 +1031,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         ? settings.break_readiness_checks
         : {},
       fleet_shot_clock: {
-        active: Boolean(settings.fleet_shot_clock_active),
+        active: normalizeShotClockConfig(settings).enabled && Boolean(settings.fleet_shot_clock_active),
         time_bank_grants: Array.isArray(settings.global_time_bank_grants) ? settings.global_time_bank_grants : [],
       },
     };
@@ -1493,19 +1494,21 @@ async function handleClockAction(req, res, tournamentId, staff) {
       let computePatch = null;
 
       if (action === 'fleet_shot_clock_activate') {
+        const requestedClock = Object.fromEntries(['seconds', 'time_bank_chips', 'time_bank_seconds']
+          .filter((field) => req.body?.[field] !== undefined)
+          .map((field) => [field, req.body[field]]));
+        const shotClockError = validateTournamentShotClockSettings({ shot_clock: requestedClock });
+        if (shotClockError) {
+          return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: shotClockError } });
+        }
         computePatch = (fresh) => {
+          // Recheck the fresh row on every compare-and-set attempt. A fleet
+          // action cannot opt an event in or undo a director's concurrent off.
+          requireTournamentShotClock(fresh);
           const baseShotClock = normalizeShotClockConfig({ ...tournament, settings: fresh });
-          const seconds = req.body?.seconds !== undefined
-            ? Math.max(10, Math.min(120, Number(req.body.seconds) || baseShotClock.seconds))
-            : baseShotClock.seconds;
-          const timeBankChips = req.body?.time_bank_chips !== undefined
-            ? Math.max(0, Math.min(20, Number(req.body.time_bank_chips) || 0))
-            : baseShotClock.time_bank_chips;
           const nextShotClock = {
             ...baseShotClock,
-            enabled: true,
-            seconds,
-            time_bank_chips: timeBankChips,
+            ...requestedClock,
             device_target: 'table_tablet',
           };
           responseExtra = { fleet_shot_clock: { active: true, shot_clock: nextShotClock } };
@@ -1514,11 +1517,15 @@ async function handleClockAction(req, res, tournamentId, staff) {
             shot_clock_enabled: true,
             shot_clock_seconds: nextShotClock.seconds,
             shot_clock_time_banks: nextShotClock.time_bank_chips,
+            shot_clock_time_bank_seconds: nextShotClock.time_bank_seconds,
             shot_clock: nextShotClock,
           };
         };
       } else if (action === 'fleet_time_bank_grant') {
-        const grantCount = Math.max(1, Math.min(20, Math.round(Number(req.body?.count) || 1)));
+        const grantCount = req.body?.count === undefined ? 1 : req.body.count;
+        if (!Number.isInteger(grantCount) || grantCount < 1 || grantCount > 20) {
+          return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Time Bank Grant Must Be A Whole Number From 1 To 20' } });
+        }
         const grantReason = (typeof req.body?.reason === 'string' && req.body.reason.trim())
           ? req.body.reason.trim().slice(0, 200)
           : 'Director Time Bank Grant';
@@ -1530,6 +1537,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
           granted_by: staff.display_name || staff.name || null,
         };
         computePatch = (fresh) => {
+          requireTournamentShotClock(fresh);
           const prevGrants = Array.isArray(fresh.global_time_bank_grants) ? fresh.global_time_bank_grants : [];
           const nextGrants = [...prevGrants, grant].slice(-100);
           responseExtra = { grant, time_bank_grants: nextGrants };
@@ -1658,6 +1666,9 @@ async function handleClockAction(req, res, tournamentId, staff) {
           return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'The Tournament Kept Changing. Nothing Was Saved, Please Try Again' } });
         }
         if (patched.error) {
+          if (patched.error.code === 'SHOT_CLOCK_DISABLED') {
+            return res.status(409).json({ success: false, error: { code: patched.error.code, message: patched.error.message } });
+          }
           console.warn(`[clock.js] ${action} update failed:`, patched.error.message || patched.error);
           return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Save Tournament Clock Setting' } });
         }

@@ -22,6 +22,8 @@ import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAut
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
+import CobaltWorkspace, { CobaltMetrics, CobaltSection } from '../../src/components/commander/shared/CobaltWorkspace';
+import cobaltStyles from '../../src/components/commander/displays/CobaltDisplayControls.module.css';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { browserTimeZone, businessDateKey, endOfMonthKey } from '../../src/lib/commander/businessDate';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
@@ -635,7 +637,7 @@ export default function LeaderboardBuilder() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans p-4 sm:p-5">
+      <CobaltWorkspace section="displays" className={cobaltStyles.workspace}>
         {/* Toast */}
         {toast && (
           <div className={`fixed top-20 right-5 z-50 px-5 py-3 rounded-xl font-semibold text-sm shadow-2xl border ${
@@ -647,7 +649,7 @@ export default function LeaderboardBuilder() {
           </div>
         )}
 
-        <div className="max-w-5xl mx-auto space-y-5">
+        <div className={`${cobaltStyles.content} space-y-5`}>
           <PageBar
             title="Leaderboard Builder"
             summary="Create A Board, Review Its Rankings, Then Activate It For The TV Rotation."
@@ -697,6 +699,13 @@ export default function LeaderboardBuilder() {
             </div>
           </PageBar>
 
+          <CobaltMetrics items={[
+            { label: 'Total Boards', value: loading ? 'Loading...' : boards.length, icon: Trophy },
+            { label: 'Active', value: loading ? 'Loading...' : boards.filter((board) => board.status === 'active').length, icon: Tv },
+            { label: 'Upcoming', value: loading ? 'Loading...' : boards.filter((board) => board.status === 'upcoming').length, icon: Clock },
+            { label: 'Completed', value: loading ? 'Loading...' : boards.filter((board) => board.status === 'completed').length, icon: CheckCircle2 },
+          ]} />
+
           {showPoyEngine && (
             <SeriesPoyPanel
               venueId={venueId}
@@ -709,7 +718,8 @@ export default function LeaderboardBuilder() {
           )}
 
           {/* Status Filter Pills & Search */}
-          <div className="flex flex-wrap items-center gap-3">
+          <CobaltSection title="Find A Leaderboard" icon={Search}>
+          <div className={cobaltStyles.filters}>
             <div className="relative flex-1 min-w-[200px]">
               <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
@@ -717,6 +727,7 @@ export default function LeaderboardBuilder() {
                 value={boardSearch}
                 onChange={e => setBoardSearch(e.target.value)}
                 placeholder="Search Leaderboards..."
+                aria-label="Search Leaderboards"
                 className="w-full min-h-[44px] pl-10 pr-3 rounded-xl bg-[#0A1829] border border-[#2A4560] text-sm text-white placeholder-[#93A9C0] focus:border-[#1054AE] focus:outline-none"
               />
             </div>
@@ -742,6 +753,7 @@ export default function LeaderboardBuilder() {
               ))}
             </div>
           </div>
+          </CobaltSection>
 
           {/* CREATE / EDIT BOARD MODAL */}
           {showBoardForm && (
@@ -1399,7 +1411,7 @@ export default function LeaderboardBuilder() {
             </div>
           </div>
         </div>
-      </div>
+      </CobaltWorkspace>
       <ConfirmDialog />
     </CommanderLayout>
   );

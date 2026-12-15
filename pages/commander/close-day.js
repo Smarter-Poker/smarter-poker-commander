@@ -16,6 +16,7 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import { Loader2, RefreshCw, Vault } from 'lucide-react';
 import { busEmit } from '../../src/engine/EventBus';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace from '../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
@@ -714,9 +715,11 @@ export default function CloseDay() {
   if (!staff || loading) {
     return (
       <CommanderLayout title="Close Day" backHref="/commander/dashboard">
+      <CobaltWorkspace section="reports">
         <SEOHead title="Commander - Close Day" description="Club Commander Poker Room Management Tool." noindex={true} />
         <div className="min-h-screen bg-[#040D18] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" /></div>
-      </CommanderLayout>
+      </CobaltWorkspace>
+    </CommanderLayout>
     );
   }
 
@@ -741,6 +744,7 @@ export default function CloseDay() {
 
   return (
     <CommanderLayout title="Close Day" backHref="/commander/dashboard">
+      <CobaltWorkspace section="reports">
       <SEOHead title="Commander - Close Day" description="Club Commander Poker Room Management Tool." noindex={true} />
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
@@ -831,6 +835,7 @@ export default function CloseDay() {
           </SatinButton>
         </div>
       )}
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

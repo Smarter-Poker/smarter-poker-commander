@@ -15,6 +15,17 @@
  */
 import { isToolOn } from '../../../src/lib/commander/tournamentToolSwitches';
 import { tabletRoomStyle } from '../../../src/lib/commander/tabletBackground';
+import { sameCashSitting } from '../../../src/lib/commander/tabletPlayerIdentity';
+import { saveCashChipCount } from '../../../src/lib/commander/saveCashChipCount';
+import { tabletTheme } from '../../../src/lib/commander/tabletTheme';
+import { tabletTournamentTitle } from '../../../src/lib/commander/tabletTournamentTitle';
+import TabletFeltIdentity from '../../../src/components/commander/tablets/TabletFeltIdentity';
+import CashChipCountEditor from '../../../src/components/commander/tablets/CashChipCountEditor';
+import TabletClockDial, { useTabletClockFeedback } from '../../../src/components/commander/tablets/TabletClockDial';
+import TabletFeedbackControls from '../../../src/components/commander/tablets/TabletFeedbackControls';
+import { tabletControlFeedback, tabletFeedback } from '../../../src/lib/commander/tabletFeedback';
+import useTabletPlayerPress from '../../../src/hooks/useTabletPlayerPress';
+import useTabletCountdown from '../../../src/hooks/useTabletCountdown';
 import { CallClock, CashAlerts, TournamentClockButton } from '../../../src/components/commander/tablets/DealerTools';
 import SeatPortrait from '../../../src/components/commander/tablets/SeatPortrait';
 import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
@@ -49,6 +60,7 @@ import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffSession, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { DEALER_REQUESTS, OPEN_REQUESTS } from '../../../src/lib/commander/dealerRequests';
+import { cashClockUrgent } from '../../../src/lib/commander/cashClockUrgent';
 import { floorOperationKey, finishFloorOperation } from '../../../src/lib/commander/floorOperationKey';
 import { resilientWrite } from '../../../src/lib/commander/resilientWrite';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
@@ -224,7 +236,9 @@ export default function DealerTablet() {
   const animFrameRef = useRef(null);
   const detectorRef = useRef(null);
   const stopNfcRef = useRef(null);
-  const longPressRef = useRef(null);
+  const playerPress = useTabletPlayerPress(JSON.stringify([queryVenue, tableNumber]));
+  const playerHandoffHandled = useRef(null);
+  const [tournamentDetails, setTournamentDetails] = useState(null);
   const [addTimePlayer, setAddTimePlayer] = useState(null);
   const [addTimeMinutes, setAddTimeMinutes] = useState('60');
   const [addingTime, setAddingTime] = useState(false);
@@ -308,13 +322,12 @@ export default function DealerTablet() {
   const [tabletLang, setTabletLang] = useState('en');
   const langInitRef = useRef(false);
   const [powerModeCommand, setPowerModeCommand] = useState(null);
-  const [dealerShotClockSec, setDealerShotClockSec] = useState(null);
+  const dealerClock = useTabletCountdown(JSON.stringify([queryVenue, tableNumber, tournamentMode?.tournament_id]));
+  const dealerShotClockSec = dealerClock.remaining;
+  useTabletClockFeedback(dealerShotClockSec, dealerClock.phase === 'running' || dealerClock.phase === 'expired', dealerClock.cycle);
   const [dealerShotClockCollapsed, setDealerShotClockCollapsed] = useState(false);
   const [dealerSeatTimeBanks, setDealerSeatTimeBanks] = useState({});
   const [dealerActiveTimeBankSeat, setDealerActiveTimeBankSeat] = useState(null);
-  const dealerShotClockRef = useRef(null);
-  const dealerShotClockResetRef = useRef(null);
-  const dealerShotClockVoiceRef = useRef(false);
   const prevGlobalGrantRef = useRef({ tid: null, bonus: 0 });
   const prevFleetShotClockRef = useRef({ tid: null, active: false });
   const [breakReadiness, setBreakReadiness] = useState({
@@ -818,6 +831,7 @@ export default function DealerTablet() {
       setIncomingHolds(asArray(d.incoming_holds));
       setRunnerRequests(asArray(d.runner_requests));
       setHighHandTicker(d.high_hand_ticker || d.high_hand || null);
+      setTournamentDetails(d.tournament || null);
       setTabletOps(d.tablet_ops && typeof d.tablet_ops === 'object' ? d.tablet_ops : {});
       setTabletToolSwitches(d.tournament_tools && typeof d.tournament_tools === 'object' ? d.tournament_tools : {});
       setNextTournament(d.next_tournament || null);
@@ -988,10 +1002,6 @@ export default function DealerTablet() {
       if (dealerLongPressRef.current && dealerLongPressRef.current !== 'fired') {
         clearTimeout(dealerLongPressRef.current);
         dealerLongPressRef.current = null;
-      }
-      if (longPressRef.current && longPressRef.current !== 'fired') {
-        clearTimeout(longPressRef.current);
-        longPressRef.current = null;
       }
       if (animFrameRef.current) {
         clearTimeout(animFrameRef.current);
@@ -2142,22 +2152,30 @@ export default function DealerTablet() {
     return true;
   }, [openDealerPinModal]);
 
-  const removePlayer = async (sessionId) => {
-    if (isPreview) return;
+  const removePlayer = async (player) => {
+    if (isPreview || !player) return;
+    if (!(player.is_untimed_seat ? player.occupancy_id : player.session_id)) {
+      setToast({ type: 'error', text: 'Player Changed. Reopen The Player Menu And Try Again.' });
+      return;
+    }
     setRemovingPlayer(true);
     try {
       const dFetch = createDealerFetch();
       // A player seated from the waitlist holds a seat with no time-billing
-      // session; that seat is released by table and seat number.
-      const untimed = seatedPlayers.find(p => p.session_id === sessionId && p.is_untimed_seat);
-      const res = untimed
+      // session; retain the selected occupancy even if the live roster changes.
+      const res = player.is_untimed_seat
         ? await dFetch('/api/commander/dealer/player-unseat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ table_number: untimed.table_number, seat_number: untimed.seat_number, venue_id: effectiveVenueId || undefined }),
+          body: JSON.stringify({
+            table_number: player.table_number || parseInt(tableNumber, 10), seat_number: player.seat_number,
+            venue_id: effectiveVenueId || undefined, expected_occupancy_id: player.occupancy_id,
+          }),
         })
-        : await dFetch(`/api/commander/dealer/sessions/${sessionId}/end`, {
-          method: 'POST'
+        : await dFetch(`/api/commander/dealer/sessions/${player.session_id}/end`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expected_session_id: player.session_id }),
         });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
@@ -2192,7 +2210,7 @@ export default function DealerTablet() {
       const res = await createDealerFetch()(`/api/commander/dealer/sessions/${addTimePlayer.session_id}/add-time`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ minutes: mins })
+        body: JSON.stringify({ minutes: mins, expected_session_id: addTimePlayer.session_id })
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
@@ -2212,27 +2230,53 @@ export default function DealerTablet() {
     }
   };
 
+  const updateCashChipCount = async (player, chipCount) => {
+    if (isPreview) throw new Error('Chip Counts Cannot Be Changed In Preview');
+    try {
+      const saved = await saveCashChipCount(createDealerFetch(), { venueId: effectiveVenueId, tableNumber, player, chipCount });
+      const updateSamePlayer = (rows) => rows.map((candidate) => sameCashSitting(candidate, player) ? { ...candidate, current_chips: saved.current_chips, last_chip_count_at: saved.last_chip_count_at } : candidate);
+      setSeatedPlayers(updateSamePlayer);
+      setDisplayPlayers(updateSamePlayer);
+      broadcastChange('tables');
+      fetchTable();
+      return saved;
+    } catch (error) {
+      maybePromptStaffPinOnAuthError({ status: error.status }, error.response, 'Update Chip Count');
+      throw error;
+    }
+  };
+
   // Cash Seat Lifecycle Controls (Pause / Resume / Meal Break / Missed Blinds / Move Seat)
   const handleCashSessionAction = async (player, action, extra = {}) => {
     if (isPreview || !player) return;
+    if (!(player.is_untimed_seat ? player.occupancy_id : player.session_id)) {
+      setToast({ type: 'error', text: 'Player Changed. Reopen The Player Menu And Try Again.' });
+      return;
+    }
     setCashActionBusy(action);
     try {
+      const payload = {
+        ...extra, table_number: parseInt(tableNumber, 10), seat_number: player.seat_number,
+        venue_id: effectiveVenueId || undefined, action,
+        expected_session_id: player.is_untimed_seat ? null : player.session_id,
+        expected_occupancy_id: player.is_untimed_seat ? player.occupancy_id : null,
+      };
+      const moveOperation = `cash-move-${tableNumber}-${player.seat_number}`;
+      if (action === 'move') {
+        delete payload.expected_chip_count;
+        payload.request_id = floorOperationKey(effectiveVenueId, moveOperation, payload);
+      }
       const res = await createDealerFetch()('/api/commander/dealer/session-action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          table_number: parseInt(tableNumber, 10),
-          seat_number: player.seat_number,
-          venue_id: effectiveVenueId || undefined,
-          action,
-          ...extra
-        })
+        body: JSON.stringify(payload)
       });
       const json = await readJson(res);
-      if (!res.ok || json?.success === false) {
+      if (!res.ok || json?.success !== true) {
         setToast({ type: 'error', text: apiMessage(json, 'Seat Action Failed.') });
         return;
       }
+      if (action === 'move') finishFloorOperation(effectiveVenueId, moveOperation);
       const d = apiData(json);
       const actionLabels = {
         pause: player.is_untimed_seat ? `${player.player_name} Marked Away` : `${player.player_name} Timer Paused`,
@@ -2526,6 +2570,9 @@ export default function DealerTablet() {
       const results = await Promise.all(
         seatedPlayers.map(async (player) => {
           try {
+            if (!(player.is_untimed_seat ? player.occupancy_id : player.session_id)) {
+              return { ok: false, status: 409, json: null, error: 'Player Changed. Refresh This Table Before Retrying.' };
+            }
             const res = player.is_untimed_seat
               ? await dFetch('/api/commander/dealer/player-unseat', {
                 method: 'POST',
@@ -2534,10 +2581,13 @@ export default function DealerTablet() {
                   table_number: player.table_number || parseInt(tableNumber, 10),
                   seat_number: player.seat_number,
                   venue_id: effectiveVenueId || undefined,
+                  expected_occupancy_id: player.occupancy_id,
                 }),
               })
               : await dFetch(`/api/commander/dealer/sessions/${player.session_id}/end`, {
                 method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ expected_session_id: player.session_id }),
               });
             const json = await readJson(res);
             return {
@@ -3062,34 +3112,16 @@ export default function DealerTablet() {
     || dealerTournamentSettings.shot_clock?.fleet_shot_clock_active
   );
   const dealerGlobalTimeBankBonus = extractGlobalTimeBankBonus(dealerTournamentSettings);
-  const effectiveDealerShotClockEnabled = Boolean(dealerShotClockCfg.enabled || dealerFleetShotClockActive);
+  const effectiveDealerShotClockEnabled = Boolean(dealerShotClockCfg.enabled);
   const effectiveDealerTimeBankChips = dealerShotClockCfg.time_bank_chips + dealerGlobalTimeBankBonus;
-
-  const clearDealerShotClockTimers = useCallback(() => {
-    if (dealerShotClockRef.current) {
-      clearInterval(dealerShotClockRef.current);
-      dealerShotClockRef.current = null;
-    }
-    if (dealerShotClockResetRef.current) {
-      clearTimeout(dealerShotClockResetRef.current);
-      dealerShotClockResetRef.current = null;
-    }
-  }, []);
 
   useEffect(() => {
     setDealerSeatTimeBanks({});
     setDealerActiveTimeBankSeat(null);
     prevGlobalGrantRef.current = { tid: tournamentMode?.tournament_id || null, bonus: dealerGlobalTimeBankBonus };
     prevFleetShotClockRef.current = { tid: tournamentMode?.tournament_id || null, active: dealerFleetShotClockActive };
-    if (!tournamentMode?.tournament_id || !effectiveDealerShotClockEnabled) {
-      clearDealerShotClockTimers();
-      setDealerShotClockSec(null);
-      setDealerShotClockCollapsed(false);
-    }
-    return () => {
-      clearDealerShotClockTimers();
-    };
-  }, [tournamentMode?.tournament_id, effectiveDealerShotClockEnabled, dealerShotClockCfg.time_bank_chips, clearDealerShotClockTimers]);
+    if (!effectiveDealerShotClockEnabled) { dealerClock.clear(); setDealerShotClockCollapsed(false); }
+  }, [tournamentMode?.tournament_id, effectiveDealerShotClockEnabled, dealerShotClockCfg.time_bank_chips, dealerClock.clear]);
 
   // Apply live global TD +N time-bank refills to already-tracked seats without resetting spent chips
   useEffect(() => {
@@ -3170,57 +3202,28 @@ export default function DealerTablet() {
   }, [tournamentMode?.tournament_id, tableNumber, isPreview, breakReadinessBusy, breakReadiness, createDealerFetch]);
 
   const startDealerShotClock = useCallback((initialSecondsOverride = null) => {
+    if (!effectiveDealerShotClockEnabled) return;
     const baseDur = dealerShotClockCfg.seconds || 30;
     const startVal = Number.isFinite(initialSecondsOverride) && initialSecondsOverride > 0 ? initialSecondsOverride : baseDur;
-    clearDealerShotClockTimers();
-    dealerShotClockVoiceRef.current = false;
-    setDealerShotClockSec(startVal);
+    dealerClock.start(startVal);
     setDealerShotClockCollapsed(false);
-    dealerShotClockRef.current = setInterval(() => {
-      setDealerShotClockSec((prev) => {
-        if (prev === null || prev <= 0) return prev;
-        if (prev <= 1) {
-          if (dealerShotClockResetRef.current) clearTimeout(dealerShotClockResetRef.current);
-          dealerShotClockResetRef.current = setTimeout(() => {
-            dealerShotClockResetRef.current = null;
-            dealerShotClockVoiceRef.current = false;
-            setDealerShotClockSec(baseDur);
-          }, 1500);
-          return 0;
-        }
-        if (prev === 6 && !dealerShotClockVoiceRef.current) {
-          dealerShotClockVoiceRef.current = true;
-          try {
-            const u = new SpeechSynthesisUtterance('5 seconds');
-            u.rate = 1.1; u.pitch = 1.0; u.volume = 1.0;
-            window.speechSynthesis?.speak(u);
-          } catch { /* speech unavailable */ }
-        }
-        return prev - 1;
-      });
-    }, 1000);
-  }, [dealerShotClockCfg.seconds, clearDealerShotClockTimers]);
+  }, [dealerShotClockCfg.seconds, effectiveDealerShotClockEnabled, dealerClock.start]);
 
   // Sync live global TD fleet shot clock activation
   useEffect(() => {
     const tid = tournamentMode?.tournament_id || null;
     if (!tid) return;
     const prev = prevFleetShotClockRef.current;
-    if (prev.tid === tid && !prev.active && dealerFleetShotClockActive) {
+    if (effectiveDealerShotClockEnabled && prev.tid === tid && !prev.active && dealerFleetShotClockActive) {
       setToast({ type: 'success', text: 'TD Activated Fleet Shot Clock For All Tables' });
-      if (dealerShotClockSec === null) {
-        startDealerShotClock();
-      }
     }
     prevFleetShotClockRef.current = { tid, active: dealerFleetShotClockActive };
-  }, [tournamentMode?.tournament_id, dealerFleetShotClockActive, dealerShotClockSec, startDealerShotClock]);
+  }, [tournamentMode?.tournament_id, dealerFleetShotClockActive, dealerShotClockSec, startDealerShotClock, effectiveDealerShotClockEnabled]);
 
   const stopDealerShotClock = useCallback(() => {
-    clearDealerShotClockTimers();
-    dealerShotClockVoiceRef.current = false;
-    setDealerShotClockSec(null);
+    dealerClock.clear();
     setDealerShotClockCollapsed(false);
-  }, [clearDealerShotClockTimers]);
+  }, [dealerClock.clear]);
 
   const getDealerSeatTimeBanksLeft = useCallback((seatNum) => {
     const key = String(seatNum);
@@ -3237,23 +3240,43 @@ export default function DealerTablet() {
       : effectiveDealerTimeBankChips;
     if (current <= 0) return;
     const addSecs = dealerShotClockCfg.time_bank_seconds || 30;
-    if (dealerShotClockResetRef.current) {
-      clearTimeout(dealerShotClockResetRef.current);
-      dealerShotClockResetRef.current = null;
-    }
-    dealerShotClockVoiceRef.current = false;
     setDealerSeatTimeBanks((prev) => ({ ...prev, [key]: Math.max(0, current - 1) }));
     setDealerActiveTimeBankSeat(seatNum);
     if (dealerShotClockSec === null) {
       startDealerShotClock((dealerShotClockCfg.seconds || 30) + addSecs);
     } else {
-      setDealerShotClockSec((prev) => (prev === null ? ((dealerShotClockCfg.seconds || 30) + addSecs) : prev + addSecs));
+      dealerClock.extend(addSecs);
     }
     setToast({
       type: 'success',
       text: `${playerName || `Seat ${seatNum}`} Used +${addSecs}s Time Bank (${current - 1} Left)`,
     });
-  }, [dealerSeatTimeBanks, effectiveDealerTimeBankChips, dealerShotClockCfg, dealerShotClockSec, startDealerShotClock]);
+  }, [dealerSeatTimeBanks, effectiveDealerTimeBankChips, dealerShotClockCfg, dealerShotClockSec, startDealerShotClock, dealerClock.extend]);
+
+  useEffect(() => {
+    if (!loading && addTimePlayer && !seatedPlayers.some((player) => sameCashSitting(player, addTimePlayer))) {
+      setAddTimePlayer(null);
+      setToast({ type: 'error', text: 'This Seat Changed. Select The Current Player To Continue.' });
+    }
+  }, [loading, seatedPlayers, addTimePlayer]);
+
+  useEffect(() => {
+    if (loading || !router.isReady || !getStaffSession()) return;
+    const q = router.query;
+    const seat = Number(q.player_seat);
+    if (!Number.isInteger(seat) || seat < 1) return;
+    const signature = JSON.stringify([tableNumber, q.player_seat, q.player_session, q.player_occupancy, q.player_entry, q.player_member]);
+    if (playerHandoffHandled.current === signature) return;
+    const expected = [['player_session', 'session_id'], ['player_occupancy', 'occupancy_id'], ['player_entry', 'entry_id'], ['player_member', 'member_id']]
+      .filter(([key]) => typeof q[key] === 'string' && q[key]);
+    const player = seatedPlayers.find((candidate) => Number(candidate.seat_number) === seat);
+    playerHandoffHandled.current = signature;
+    if (player && expected.length && expected.every(([key, field]) => String(player[field] || (field === 'entry_id' ? player.id : '') || '') === q[key])) {
+      if (tournamentMode) setTournamentActionPlayer(player); else setAddTimePlayer(player);
+    } else {
+      setToast({ type: 'success', text: `Select The Current Player At Seat ${seat}` });
+    }
+  }, [loading, router.isReady, router.query, tableNumber, seatedPlayers, tournamentMode]);
 
   if (loading) return <div className="min-h-screen bg-[#040D18] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" /></div>;
 
@@ -3340,7 +3363,7 @@ export default function DealerTablet() {
         .time-warn { animation: pulse-warn 1.5s ease-in-out infinite; }
         @keyframes ping-flash { 0%, 100% { border-color: #1054AE; box-shadow: 0 0 0 0 rgba(16,84,174,0.35); } 50% { border-color: #1054AE; box-shadow: 0 0 42px 8px rgba(16,84,174,0.75); } }
       `} />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col relative" style={kioskRootStyle}>
+      <div className="tt-premium min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col relative" data-tablet-theme={tabletTheme(tabletOps?.table_theme)} onClickCapture={tabletControlFeedback} style={kioskRootStyle}>
         <TabletStatusStrip
           syncStatus={syncStatus}
           isOnline={isOnline}
@@ -3366,7 +3389,7 @@ export default function DealerTablet() {
               {clubName && clubName !== 'Poker Room' ? <><span className="text-[#F2F7FF] font-semibold">{clubName}</span>{' · '}</> : null}
               <span className="font-bold text-white">T{tableNumber}</span>{' · '}
               {tournamentMode
-                ? <><span className="text-[#F2F7FF] font-semibold">{tournamentMode.name}</span> - {seatedPlayers.length}/{maxSeats}</>
+                ? <><span className="text-[#F2F7FF] font-semibold">{tabletTournamentTitle(tournamentDetails || tournamentMode, tournamentMode.name)}</span> - {seatedPlayers.length}/{maxSeats}</>
                 : table?.mode === 'cash'
                   ? <>{String(table?.game_type || 'NLH').toUpperCase()} {table?.stakes || '$1/$2'} - {seatedPlayers.length}/{maxSeats}</>
                   : table?.mode === 'inactive' || !table?.mode
@@ -3375,7 +3398,7 @@ export default function DealerTablet() {
               }
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2"><TabletFeedbackControls />
             {effectiveVenueId && <ActiveFreerollTicker venueId={effectiveVenueId} variant="dealer" />}
             <CallClock key={requestScope + activeTournamentId} players={displayPlayers} tableNumber={tableNumber} />
             {table?.game?.is_must_move && (
@@ -3835,7 +3858,7 @@ export default function DealerTablet() {
                 </SatinButton>
                 {effectiveDealerShotClockEnabled && (
                   <SatinButton
-                    variant={dealerShotClockSec !== null && dealerShotClockSec <= 5 ? 'danger' : 'primary'}
+                    variant={dealerShotClockSec !== null && dealerShotClockSec <= 10 ? 'danger' : 'primary'}
                     size="sm"
                     onClick={() => {
                       if (dealerShotClockSec !== null) {
@@ -4078,16 +4101,16 @@ export default function DealerTablet() {
         })()}
 
         {/* SEAT MAP */}
-        <div className="tt-dealer-map" style={clubArenaRoomStyle(tabletRoomStyle(tabletOps?.table_background))}>
+        <div className="tt-dealer-map" style={tabletOps?.table_background && tabletOps.table_background !== 'black-diamond' ? clubArenaRoomStyle(tabletRoomStyle(tabletOps.table_background)) : undefined}>
           <div className="tt-dealer-board">
-            <ClubArenaTableFelt />
+            <ClubArenaTableFelt tabletTheme={tabletTheme(tabletOps?.table_theme)} />
             <div className="tt-dealer-person" style={{ left: dealerPos.left }}>
               <SeatPortrait player={{ avatar_url: currentDealer?.photo_url }} />
-              <b>{currentDealer?.name || 'Dealer'}</b>
+              <b>{currentDealer?.name || 'Dealer'}</b><span className="tt-dealer-label">Dealer</span>
             </div>
             {/* Dealer Position - center of table */}
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center flex flex-col items-center gap-2">
-              <p className="text-[9px] text-[#BDD0E2] uppercase tracking-wider">T{tableNumber}</p>
+              <TabletFeltIdentity venueName={clubName} tournament={tournamentDetails || tournamentMode} tournamentName={tournamentMode?.name} isTournament={Boolean(tournamentMode)} gameName={table?.game_type} stakes={table?.stakes} />
               {breakTimer && <p className="text-sm font-mono font-bold text-[#F2F7FF]">Break {Math.floor(breakSeconds / 60)}:{(breakSeconds % 60).toString().padStart(2, '0')}</p>}
               {/* Dealer Scan Button - unified Pointer Events (zero touch+mouse double-fire) */}
               <SatinButton variant="primary"
@@ -4165,10 +4188,6 @@ export default function DealerTablet() {
                   </SatinButton>
                   {currentDealer && (
                     <>
-                      <SatinButton variant="primary" onClick={() => handleDealerRotationAction('break')} disabled={isPreview || quickCallBusy !== ''}
-                        className="w-full py-2.5 rounded-lg border border-[#1054AE]/40 text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1054AE]/25 disabled:opacity-50">
-                        <Coffee className="w-4 h-4" /> Send To Break
-                      </SatinButton>
                       <SatinButton variant="secondary" onClick={() => handleDealerRotationAction('push')} disabled={isPreview || quickCallBusy !== ''}
                         className="w-full py-2.5 rounded-lg border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
                         <ArrowRightLeft className="w-4 h-4" /> Push Off Table
@@ -4186,7 +4205,7 @@ export default function DealerTablet() {
               const pos = { seat: index + 1 };
               const player = displayPlayers.find(p => p.seat_number === pos.seat);
               const isEmpty = !player;
-              const t = player?.time_remaining;
+              const t = player?.has_time_clock === true ? player.time_remaining : null;
               const pStatus = player?.session_status || player?.status || 'active';
               const isPaused = pStatus === 'paused';
               const isMealBreak = pStatus === 'meal_break';
@@ -4217,9 +4236,14 @@ export default function DealerTablet() {
                 : null;
               const seatTimerExpired = Boolean(activeSeatTimer && timerNowMs !== null && seatTimerRem <= 0);
               return (
-                <div key={pos.seat} className="tt-dealer-seat absolute flex flex-col items-center" data-seat={pos.seat}
+                <div key={pos.seat} className="tt-dealer-seat absolute flex flex-col items-center" data-seat={pos.seat} data-empty={isEmpty}
+                  {...playerPress(`seat:${pos.seat}`, () => { tabletFeedback('tap'); if (tournamentMode) setTournamentActionPlayer(player); else setAddTimePlayer(player); }, isEmpty)}
+                  role={player ? 'button' : undefined} tabIndex={player ? 0 : undefined} aria-haspopup={player ? 'dialog' : undefined}
+                  aria-label={player ? `Seat ${pos.seat}: ${player.player_name}. Hold For Player Actions` : undefined}
+                  onKeyDown={(event) => { if (player && event.target === event.currentTarget && ['Enter', ' '].includes(event.key)) { event.preventDefault(); if (tournamentMode) setTournamentActionPlayer(player); else setAddTimePlayer(player); } }}
                   data-rail={top === '41%' ? 'upper' : top === '59%' ? 'lower' : undefined}
                   style={{ left, top: ((parseFloat(top) - 18) / 64 * 100) + '%', transform: 'translate(-50%, -50%)' }}>
+                  <span className="tt-seat-number">{pos.seat}</span>
                   {isEmpty ? (
                     <SatinButton variant="secondary" onClick={() => tournamentMode ? setEmptySeatAction(pos.seat) : openScanner(pos.seat)}
                       aria-label={tournamentMode ? `Seat ${pos.seat} Open - Seat Actions` : `Seat ${pos.seat} Open - Scan A Player In`}
@@ -4234,37 +4258,14 @@ export default function DealerTablet() {
                     <SatinButton variant={seatVariant}
                       aria-label={`Seat ${pos.seat} - ${player.player_name || 'Player'}${isPendingVerify ? ' - Awaiting Arrival Check' : isMealBreak ? ' - Meal Break' : isPaused ? ' - Paused' : ''}`}
                       style={isPendingVerify ? { borderColor: '#FCA5A5', boxShadow: '0 0 0 2px rgba(239,68,68,0.55)' } : undefined}
-                      onPointerDown={() => {
-                        if (tournamentMode) {
-                          longPressRef.current = setTimeout(() => {
-                            longPressRef.current = 'fired';
-                            setTournamentActionPlayer(player);
-                          }, 450);
-                        }
-                      }}
-                      onPointerUp={() => {
-                        if (tournamentMode) {
-                          if (longPressRef.current !== 'fired') {
-                            clearTimeout(longPressRef.current);
-                            setTournamentActionPlayer(player);
-                          }
-                          longPressRef.current = null;
-                        } else {
-                          setAddTimePlayer(player);
-                        }
-                      }}
-                      onPointerCancel={() => {
-                        clearTimeout(longPressRef.current);
-                        longPressRef.current = null;
-                      }}
-                      onContextMenu={e => e.preventDefault()}
-                      className={`relative w-14 h-14 rounded-full flex items-center justify-center border-2 select-none ${isPendingVerify
+                      onClick={() => tournamentMode ? setTournamentActionPlayer(player) : setAddTimePlayer(player)}
+                      className={`tt-player-avatar relative w-14 h-14 rounded-full flex items-center justify-center border-2 select-none ${isPendingVerify
                         ? 'border-[#FCA5A5]'
                         : tournamentMode
                           ? 'border-[#1054AE]/60'
                           : isPaused || isMealBreak ? 'border-[#1054AE]/60'
-                            : isExpired ? 'border-[#EF4444]/80 time-warn'
-                              : isCritical ? 'border-[#EF4444]/60 time-warn'
+                            : isExpired ? 'border-[#EF4444]/80'
+                              : isCritical ? 'border-[#EF4444]/60'
                                 : isLow ? 'border-[#FCA5A5]/70'
                                   : 'border-[#1054AE]/60'
                         }`}>
@@ -4375,14 +4376,14 @@ export default function DealerTablet() {
                   )}
                   {/* Cash mode: time remaining */}
                   {!tournamentMode && player && t !== null && t !== undefined && (
-                    <span className={`text-xs font-mono font-bold ${isPaused || isMealBreak ? 'text-[#F2F7FF]' : isExpired ? 'text-[#EF4444] time-warn' : isCritical ? 'text-[#EF4444]' : isLow ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
+                    <span data-urgent={cashClockUrgent(player, t, pStatus)} className={`tt-cash-time text-xs font-mono font-bold ${isPaused || isMealBreak ? 'text-[#F2F7FF]' : isExpired ? 'text-[#EF4444]' : isCritical ? 'text-[#EF4444]' : isLow ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                       {isExpired ? 'EXPIRED' : formatCountdown(t)}
                     </span>
                   )}
                   {/* Tournament mode: chip count & live PKO bounty value */}
-                  {tournamentMode && player && Number(player.current_chips) > 0 && (
+                  {player && player.current_chips != null && Number.isFinite(Number(player.current_chips)) && (
                     <span className="text-xs font-mono text-[#F2F7FF]">
-                      {Number(player.current_chips) >= 1000 ? `${(Number(player.current_chips) / 1000).toFixed(0)}K` : Number(player.current_chips)}
+                      {Number(player.current_chips).toLocaleString()} Chips
                     </span>
                   )}
                   {tournamentMode && player && resolveSeatBountyValue(player) > 0 && (
@@ -4393,10 +4394,10 @@ export default function DealerTablet() {
                       Bounty {formatTournamentCurrency(resolveSeatBountyValue(player), tournamentCurrency)}
                     </span>
                   )}
-                  {!tournamentMode && player?.membership_tier && player.membership_tier !== 'standard' && (
+                  {!tournamentMode && player?.membership_required === true && player?.membership_tier && player.membership_tier !== 'standard' && (
                     <div className="w-2 h-2 rounded-full absolute -top-0.5 -right-0.5" style={{ backgroundColor: TIER_COLORS[player.membership_tier] || '#BDD0E2' }} />
                   )}
-                  {isEmpty && !tournamentMode && <span className="text-xs text-[#BDD0E2]/50 mt-0.5">{pos.seat}</span>}
+                  {isEmpty && <><span className="tt-dealer-name">Open Seat</span><span className="tt-seat-open-hint">Tap To Seat</span></>}
                 </div>
               );
             })}
@@ -4507,21 +4508,21 @@ export default function DealerTablet() {
                             {player.session_status === 'meal_break' ? 'Meal' : 'Paused'}
                           </span>
                         )}
-                        {player.membership_tier && (
+                        {player.membership_required === true && player.membership_tier && (
                           <span className="text-xs px-1.5 py-0.5 rounded-full"
                             style={{ backgroundColor: (TIER_COLORS[player.membership_tier] || '#BDD0E2') + '20', color: TIER_COLORS[player.membership_tier] }}>
                             {player.membership_tier?.toUpperCase()}
                           </span>
                         )}
-                        <span className={`text-sm font-mono font-bold w-16 text-right ${isExpired ? 'text-[#EF4444] time-warn' : isCritical ? 'text-[#EF4444]' : isLow ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
+                        {player.has_time_clock === true && <span data-urgent={cashClockUrgent(player, t)} className={`tt-cash-time text-sm font-mono font-bold w-16 text-right ${isExpired ? 'text-[#EF4444]' : isCritical ? 'text-[#EF4444]' : isLow ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                           {t === null || t === undefined ? '--:--' : isExpired ? 'OUT' : formatCountdown(t)}
-                        </span>
+                        </span>}
                         <SatinButton variant="primary" onClick={(e) => { e.stopPropagation(); setAddTimePlayer(player); }}
                           aria-label={`Manage ${player.player_name}`}
                           className="w-11 h-11 rounded-full flex items-center justify-center active:bg-[#1054AE]/30">
                           <Plus className="w-4 h-4 text-[#F2F7FF]" />
                         </SatinButton>
-                        <SatinButton variant="danger" onClick={(e) => { e.stopPropagation(); removePlayer(player.session_id); }}
+                        <SatinButton variant="danger" onClick={(e) => { e.stopPropagation(); removePlayer(player); }}
                           disabled={removingPlayer}
                           aria-label={`Remove ${player.player_name}`}
                           className="w-11 h-11 rounded-full flex items-center justify-center active:bg-[#EF4444]/30 disabled:opacity-50">
@@ -4573,7 +4574,7 @@ export default function DealerTablet() {
             })}
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             <SatinButton variant="primary" disabled={isPreview} onClick={async () => {
               if (isPreview) return;
               setHandCount(h => h + 1);
@@ -4600,22 +4601,13 @@ export default function DealerTablet() {
               data-tone={floorRequested ? 'primary' : 'danger'} className={`cmd-device-key py-4 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 ${floorRequested ? 'animate-pulse' : ''}`}>
               <Bell className="w-5 h-5" /> {floorRequested ? 'Called' : 'Floor!'}
             </button>
-            <button onClick={() => breakTimer ? handleDealerRotationAction('return') : handleDealerRotationAction('break')}
-              disabled={isPreview || quickCallBusy !== ''}
-              data-tone={breakTimer ? 'primary' : undefined} className="cmd-device-key py-4 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50">
-              <Coffee className="w-5 h-5" /> {breakTimer ? 'End Break' : 'Break'}
-            </button>
           </div>
 
           {/* Table Captain Dealer Quick-Action Tray */}
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             <SatinButton variant="secondary" onClick={() => sendQuickFloorCall('chip_fill')} disabled={quickCallBusy !== ''}
               className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
               <Coins className="w-4 h-4 text-[#F2F7FF]" /> Chip Runner
-            </SatinButton>
-            <SatinButton variant="secondary" onClick={() => sendQuickFloorCall('brush')} disabled={quickCallBusy !== ''}
-              className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
-              <Users className="w-4 h-4 text-[#F2F7FF]" /> Brush
             </SatinButton>
             <SatinButton variant="secondary" onClick={sendFoodDrinkRequest} disabled={quickCallBusy !== ''}
               className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
@@ -4708,8 +4700,10 @@ export default function DealerTablet() {
                 setHandCount(0);
               } catch (err) { console.warn('Hand reset error:', err); setToast({ type: 'error', text: 'Action Failed: Hand Reset. Please Try Again.' }); }
             }} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-xs font-medium flex items-center justify-center gap-1 active:bg-[#1B3753]"><RotateCcw className="w-3.5 h-3.5" /> Reset</SatinButton>
+            {!tournamentMode && displayPlayers.some((player) => player.has_time_clock === true) && (
             <SatinButton variant="secondary" onClick={() => sendQuickFloorCall('time_collection')} disabled={quickCallBusy !== ''}
               className="flex-1 py-2.5 rounded-lg text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#1B3753] disabled:opacity-50"><Clock className="w-3.5 h-3.5" /> Time Collect</SatinButton>
+            )}
             <SatinButton variant="secondary" onClick={handleExitDealer} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-xs font-medium active:bg-[#1B3753]">Exit</SatinButton>
           </div>
         </div>
@@ -4719,12 +4713,8 @@ export default function DealerTablet() {
           const secs = dealerShotClockSec;
           const scDuration = dealerShotClockCfg.seconds || 30;
           const tbSeconds = dealerShotClockCfg.time_bank_seconds || 30;
-          const isUrgent = secs <= 5;
+          const isUrgent = dealerClock.phase !== 'paused' && secs <= 10;
           const isExpired = secs <= 0;
-          const pct = Math.max(0, Math.min(1, secs / Math.max(scDuration, secs || 1)));
-          const radius = 96;
-          const circumference = 2 * Math.PI * radius;
-          const dashOffset = circumference * (1 - pct);
           const activeSeats = [...displayPlayers]
             .filter((pl) => pl && pl.status !== 'eliminated')
             .sort((a, b) => (Number(a.seat_number) || 0) - (Number(b.seat_number) || 0));
@@ -4748,11 +4738,10 @@ export default function DealerTablet() {
             <SatinDialog
               id="dealer-shot-clock"
               open={true}
-              onClose={() => setDealerShotClockCollapsed(true)}
+              onDismiss={() => setDealerShotClockCollapsed(true)}
               labelledBy="dealer-shot-clock-title"
-              data-testid="dealer-shot-clock-overlay"
-              className="w-full max-w-2xl max-h-[92vh] overflow-y-auto p-5 flex flex-col items-center justify-center rounded-2xl"
-              style={{ background: isExpired ? 'rgba(239,68,68,0.96)' : isUrgent ? 'rgba(30,10,10,0.98)' : 'rgba(10,24,41,0.98)' }}
+              className="tt-premium-clock"
+              sheetClassName="tt-decision w-full max-w-2xl max-h-[92vh] overflow-y-auto p-5 flex flex-col items-center justify-center"
             >
               <div className="text-center mb-3">
                 <p id="dealer-shot-clock-title" className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#9FB3C8]">
@@ -4762,26 +4751,10 @@ export default function DealerTablet() {
                   {isExpired ? "Time's Up" : 'Shot Clock'}
                 </p>
               </div>
-              <div className="relative w-56 h-56 flex items-center justify-center flex-shrink-0">
-                <svg width="224" height="224" style={{ position: 'absolute', transform: 'rotate(-90deg)' }}>
-                  <circle cx="112" cy="112" r={radius} fill="none" stroke="rgba(255,255,255,0.1)" strokeWidth="8" />
-                  <circle
-                    cx="112" cy="112" r={radius} fill="none"
-                    stroke={isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#1054AE'}
-                    strokeWidth="8" strokeLinecap="round"
-                    strokeDasharray={circumference} strokeDashoffset={dashOffset}
-                    style={{ transition: 'stroke-dashoffset 1s linear, stroke 0.3s' }}
-                  />
-                </svg>
-                <div className="flex flex-col items-center">
-                  <span className={`font-mono font-black leading-none tabular-nums ${isExpired ? 'text-5xl text-white' : isUrgent ? 'text-7xl text-[#EF4444]' : 'text-7xl text-white'}`}>
-                    {secs}
-                  </span>
-                  <span className="text-xs font-bold uppercase tracking-widest text-[#9FB3C8] mt-1">Seconds</span>
-                </div>
-              </div>
+              <TabletClockDial seconds={secs} duration={dealerClock.totalSeconds} paused={dealerClock.phase === 'paused'} label="Shot Clock" />
 
               <div className="mt-4 flex items-center justify-center gap-3 flex-wrap">
+                {secs > 0 && <SatinButton variant="secondary" size="md" onClick={dealerClock.phase === 'paused' ? dealerClock.resume : dealerClock.pause}>{dealerClock.phase === 'paused' ? 'Resume' : 'Pause'}</SatinButton>}
                 <SatinButton
                   variant="secondary"
                   size="md"
@@ -4796,7 +4769,7 @@ export default function DealerTablet() {
                   style={{ minHeight: 44 }}
                   onClick={() => startDealerShotClock(scDuration)}
                 >
-                  Reset ({scDuration}s)
+                  Next Player ({scDuration}s)
                 </SatinButton>
                 <SatinButton
                   variant="danger"
@@ -5323,7 +5296,7 @@ export default function DealerTablet() {
               </div>
               <div className="p-4 space-y-4">
                 {scanError && <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl flex items-center gap-2"><AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" /><p className="text-sm text-[#EF4444]">{scanError}</p></div>}
-                {scanLoading && <div className="text-center py-8"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin mx-auto mb-2" /><p className="text-sm text-[#BDD0E2]">Checking Membership...</p></div>}
+                {scanLoading && <div className="text-center py-8"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin mx-auto mb-2" /><p className="text-sm text-[#BDD0E2]">Checking Player...</p></div>}
                 {scannedMember && !scanLoading && (
                   <div className="space-y-3">
                     <div className="bg-[#040D18] rounded-xl p-4">
@@ -5333,7 +5306,7 @@ export default function DealerTablet() {
                           <h4 className="text-lg font-bold text-white">{scannedMember.member?.first_name} {scannedMember.member?.last_name}</h4>
                           <div className="flex items-center gap-2">
                             <span className="text-xs font-mono text-[#F2F7FF]">{scannedMember.member?.member_number}</span>
-                            {scannedMember.member?.membership_tier && (
+                            {scannedMember.membership_required === true && scannedMember.member?.membership_tier && (
                               <span className="text-xs px-2 py-0.5 rounded-full font-medium"
                                 style={{ backgroundColor: (TIER_COLORS[scannedMember.member.membership_tier] || '#BDD0E2') + '20', color: TIER_COLORS[scannedMember.member.membership_tier] }}>
                                 {scannedMember.member.membership_tier?.toUpperCase()}
@@ -5343,22 +5316,22 @@ export default function DealerTablet() {
                         </div>
                       </div>
                       <div className="grid grid-cols-2 gap-2">
-                        <div className={`p-3 rounded-xl flex items-center gap-2 ${scannedMember.membership_active ? 'bg-[#1054AE]/10' : 'bg-[#EF4444]/10'}`}>
+                        {scannedMember.membership_required === true && <div className={`p-3 rounded-xl flex items-center gap-2 ${scannedMember.membership_active ? 'bg-[#1054AE]/10' : 'bg-[#EF4444]/10'}`}>
                           <Shield className={`w-5 h-5 ${scannedMember.membership_active ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`} />
                           <div><p className={`text-sm font-bold ${scannedMember.membership_active ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`}>{scannedMember.membership_active ? 'ACTIVE' : 'INACTIVE'}</p><p className="text-[10px] text-[#BDD0E2]">Membership</p></div>
-                        </div>
-                        <div className={`p-3 rounded-xl flex items-center gap-2 ${(scannedMember.time_balance_minutes || 0) > 0 ? 'bg-[#1054AE]/10' : 'bg-[#EF4444]/10'}`}>
+                        </div>}
+                        {scannedMember.has_time_clock === true && <div className={`p-3 rounded-xl flex items-center gap-2 ${(scannedMember.time_balance_minutes || 0) > 0 ? 'bg-[#1054AE]/10' : 'bg-[#EF4444]/10'}`}>
                           <Timer className={`w-5 h-5 ${(scannedMember.time_balance_minutes || 0) > 0 ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`} />
                           <div><p className={`text-sm font-bold ${(scannedMember.time_balance_minutes || 0) > 0 ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`}>{scannedMember.time_balance_minutes || 0} MIN</p><p className="text-[10px] text-[#BDD0E2]">Time Balance</p></div>
-                        </div>
+                        </div>}
                       </div>
                     </div>
-                    {!scannedMember.membership_active ? (
+                    {scannedMember.membership_required === true && !scannedMember.membership_active ? (
                       <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl p-4 text-center">
                         <p className="text-[#EF4444] font-medium">Membership Not Active</p>
                         <p className="text-xs text-[#BDD0E2] mt-1">Player Needs To Renew At The Front Desk</p>
                       </div>
-                    ) : venueType === 'texas' && (scannedMember.time_balance_minutes || 0) <= 0 ? (
+                    ) : scannedMember.has_time_clock === true && (scannedMember.time_balance_minutes || 0) <= 0 ? (
                       <div className="bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl p-4 text-center">
                         <p className="text-[#F2F7FF] font-medium">No Time On Card</p>
                         <p className="text-xs text-[#BDD0E2] mt-1">Player Needs To Add Time At The Front Desk</p>
@@ -5375,7 +5348,7 @@ export default function DealerTablet() {
                           </div>
                         )}
                         <SatinButton variant="primary" onClick={seatPlayer} disabled={isPreview} className="w-full py-4 rounded-xl text-white text-lg font-semibold flex items-center justify-center gap-2 active:bg-[#22558D]">
-                          <CheckCircle2 className="w-5 h-5" /> {venueType === 'texas' ? `Seat At S${targetSeat}, ${scannedMember.time_balance_minutes} Min` : `Seat At S${targetSeat}`}
+                          <CheckCircle2 className="w-5 h-5" /> {scannedMember.has_time_clock === true ? `Seat At S${targetSeat}, ${scannedMember.time_balance_minutes} Min` : `Seat At S${targetSeat}`}
                         </SatinButton>
                       </>
                     )}
@@ -5457,16 +5430,12 @@ export default function DealerTablet() {
 
         {/* CASH SEAT ACTION & ADD TIME MODAL */}
         {addTimePlayer && (() => {
-          const livePlayer = displayPlayers.find(
-            (p) => (addTimePlayer.session_id && p.session_id === addTimePlayer.session_id)
-              || (addTimePlayer.seat_number != null && p.seat_number === addTimePlayer.seat_number)
-          ) || seatedPlayers.find(
-            (p) => (addTimePlayer.session_id && p.session_id === addTimePlayer.session_id)
-              || (addTimePlayer.seat_number != null && p.seat_number === addTimePlayer.seat_number)
-          ) || addTimePlayer;
+          const currentSitting = displayPlayers.find((player) => sameCashSitting(player, addTimePlayer))
+            || seatedPlayers.find((player) => sameCashSitting(player, addTimePlayer));
+          const livePlayer = currentSitting || addTimePlayer;
           const pStatus = livePlayer.session_status || livePlayer.status || 'active';
           const isPaused = pStatus === 'paused' || pStatus === 'meal_break';
-          const busy = addingTime || removingPlayer || cashActionBusy !== '';
+          const busy = !currentSitting || addingTime || removingPlayer || cashActionBusy !== '';
           const rawCardBank = livePlayer.member_time_balance_minutes ?? livePlayer.time_balance_minutes ?? addTimePlayer.member_time_balance_minutes ?? addTimePlayer.time_balance_minutes;
           const cardBankMinutes = typeof rawCardBank === 'number' && Number.isFinite(rawCardBank)
             ? Math.max(0, Math.round(rawCardBank))
@@ -5478,13 +5447,13 @@ export default function DealerTablet() {
                   <div>
                     <h3 className="text-lg font-bold text-white">S{livePlayer.seat_number} · {livePlayer.player_name}</h3>
                     <p className="text-sm text-[#BDD0E2]">
-                      {livePlayer.is_untimed_seat
+                      {livePlayer.has_time_clock !== true
                         ? <span className="font-semibold text-white">Seated · No Time Clock</span>
-                        : <>Time: <span className="font-mono font-bold text-white">{formatCountdown(livePlayer.time_remaining)}</span></>}
+                        : <>Time: <span className="tt-cash-time font-mono font-bold text-white" data-urgent={cashClockUrgent(livePlayer, livePlayer.time_remaining, pStatus)}>{formatCountdown(livePlayer.time_remaining)}</span></>}
                       {isPaused ? <span className="ml-2 text-xs font-bold text-[#F2F7FF] uppercase">{pStatus === 'meal_break' ? 'Meal Break' : 'Paused'}</span> : null}
                       {(livePlayer.missed_blinds || 0) > 0 ? <span className="ml-2 text-xs font-bold text-[#EF4444]">MB {livePlayer.missed_blinds}</span> : null}
                     </p>
-                    {cardBankMinutes !== null && (
+                    {livePlayer.has_time_clock === true && cardBankMinutes !== null && (
                       <p className="text-xs text-[#BDD0E2] mt-0.5">
                         Card Bank: <span className="font-mono font-bold text-[#F2F7FF]">{Math.floor(cardBankMinutes / 60)}h {cardBankMinutes % 60}m</span>
                       </p>
@@ -5495,6 +5464,8 @@ export default function DealerTablet() {
                   </SatinButton>
                 </div>
 
+                <CashChipCountEditor player={livePlayer} disabled={busy || isPreview} onSave={(chipCount) => updateCashChipCount(livePlayer, chipCount)} onSaved={(saved) => setAddTimePlayer((current) => current ? { ...current, current_chips: saved.current_chips } : current)} />
+
                 {/* Cash-Game Seat Lifecycle Controls. Untimed (desk-seated) players
                     keep their away state and missed blinds on the seat row. */}
                 {(
@@ -5502,12 +5473,12 @@ export default function DealerTablet() {
                   {isPaused ? (
                     <button onClick={() => handleCashSessionAction(addTimePlayer, 'resume')} disabled={busy}
                       className="cmd-device-key py-3 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
-                      <Play className="w-4 h-4" /> {addTimePlayer.is_untimed_seat ? 'Back In Play' : 'Resume Timer'}
+                      <Play className="w-4 h-4" /> {livePlayer.has_time_clock === true ? 'Resume Timer' : 'Back In Play'}
                     </button>
                   ) : (
                     <button onClick={() => handleCashSessionAction(addTimePlayer, 'pause')} disabled={busy}
                       className="cmd-device-key py-3 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
-                      <Pause className="w-4 h-4" /> {addTimePlayer.is_untimed_seat ? 'Pause (Away)' : 'Pause Timer'}
+                      <Pause className="w-4 h-4" /> {livePlayer.has_time_clock === true ? 'Pause Timer' : 'Mark Away'}
                     </button>
                   )}
                   <SatinButton variant="secondary" onClick={() => handleCashSessionAction(addTimePlayer, 'meal_break')} disabled={busy}
@@ -5587,7 +5558,7 @@ export default function DealerTablet() {
                 })()}
 
                 {/* Add Time Controls (time-billing sessions only) */}
-                {!addTimePlayer.is_untimed_seat && (
+                {livePlayer.has_time_clock === true && (
                 <div className="border-t border-[#445E77]/60 pt-3 space-y-2.5">
                   <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider">Add Time</p>
                   <div className="grid grid-cols-4 gap-2">
@@ -5605,7 +5576,7 @@ export default function DealerTablet() {
                 </div>
                 )}
 
-                <button onClick={() => removePlayer(addTimePlayer.session_id)} disabled={busy}
+                <button onClick={() => removePlayer(addTimePlayer)} disabled={busy}
                   data-tone="danger" className="cmd-device-key w-full py-3 rounded-xl text-sm font-semibold disabled:opacity-50 flex items-center justify-center gap-2">
                   {removingPlayer ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserX className="w-4 h-4" />} Remove Player
                 </button>

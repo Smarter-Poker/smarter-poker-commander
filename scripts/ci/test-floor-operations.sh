@@ -307,7 +307,25 @@ END $$;
 ROLLBACK;
 SQL
 
-for migration in supabase/migrations/{20261211000100_commander_floor_operations,20261211022000_commander_floor_staff_transitions,20261211022100_commander_safe_cash_close,20261211033000_commander_atomic_table_break,20261212160626_commander_floor_wave3_atomic_rpcs,20261213094001_commander_waitlist_close_game,20261213094002_commander_tablet_end_cash_game,20261213104001_commander_waitlist_open_game,20261213110100_commander_waitlist_reorder,20261213170000_commander_r7_deadlock_constraints_and_invites_delete}.sql; do
+# Observational stack counts retain the established floor transaction guards.
+# Reproduce production's default service EXECUTE grant; the third migration
+# must remove direct execution of the trigger functions without breaking writes.
+psql -Xq -v ON_ERROR_STOP=1 -c 'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO service_role'
+psql -Xq -v ON_ERROR_STOP=1 \
+  -f supabase/migrations/20261214194000_commander_cash_chip_counts.sql \
+  -f supabase/migrations/20261214194001_commander_cash_chip_moves.sql \
+  -f supabase/migrations/20261214202500_commander_atomic_untimed_tablet_move.sql \
+  -f tests/fixtures/tablet-untimed-move-proof.sql \
+  -f tests/fixtures/tablet-cash-chip-moves-proof.sql \
+  -f tests/fixtures/floor-wave3-atomic-proof.sql \
+  -f tests/fixtures/floor-break-proof.sql
+createdb tabletchips
+psql -Xq -v ON_ERROR_STOP=1 --dbname=tabletchips \
+  -f tests/fixtures/tablet-cash-chips-schema.sql \
+  -f supabase/migrations/20261214194000_commander_cash_chip_counts.sql \
+  -f tests/fixtures/tablet-cash-chips-proof.sql
+
+for migration in supabase/migrations/{20261211000100_commander_floor_operations,20261211022000_commander_floor_staff_transitions,20261211022100_commander_safe_cash_close,20261211033000_commander_atomic_table_break,20261212160626_commander_floor_wave3_atomic_rpcs,20261213094001_commander_waitlist_close_game,20261213094002_commander_tablet_end_cash_game,20261213104001_commander_waitlist_open_game,20261213110100_commander_waitlist_reorder,20261213170000_commander_r7_deadlock_constraints_and_invites_delete,20261214194000_commander_cash_chip_counts,20261214194001_commander_cash_chip_moves,20261214202500_commander_atomic_untimed_tablet_move}.sql; do
   proof=$(sed -n '1s/^-- @live-proof: //p' "$migration")
   [[ -n "$proof" && $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $proof") == t ]] || {
     echo "@live-proof failed for $migration" >&2; exit 1;
@@ -315,4 +333,5 @@ for migration in supabase/migrations/{20261211000100_commander_floor_operations,
 done
 node tests/fixtures/floor-operations-races.mjs
 node tests/fixtures/floor-wave3-races.mjs
+node tests/fixtures/tablet-untimed-move-races.mjs
 node tests/fixtures/waitlist-close-race.mjs

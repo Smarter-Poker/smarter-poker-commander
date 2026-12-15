@@ -27,6 +27,7 @@ let mockTables = {};
 let mockInserts = [];
 let mockUpdates = [];
 const mockCardRpc = vi.fn();
+const { mockAuditLog } = vi.hoisted(() => ({ mockAuditLog: vi.fn() }));
 
 function createChain(tableName) {
   const state = {
@@ -90,6 +91,10 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
   }),
 }));
 
+// Audit uses its own shared-package client; these route tests retain the real
+// staff-action adapter but replace its external audit write with a spy.
+vi.mock('../../src/lib/commander/audit', () => ({ logAudit: mockAuditLog }));
+
 vi.mock('../../src/lib/commander/auth', () => ({
   guardStaff: vi.fn(async (_req, res) => {
     if (!mockStaffAuth) {
@@ -149,6 +154,7 @@ beforeEach(() => {
   mockTables = {};
   mockInserts = [];
   mockUpdates = [];
+  mockAuditLog.mockReset().mockResolvedValue(null);
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -721,6 +727,16 @@ describe('pages/api/membership-plans.js (Manager Auth, Allowlist & Subscriber Co
     expect(upd.venue_id).toBeUndefined();
     expect(upd.tier).toBeUndefined();
     expect(upd.secret_flag).toBeUndefined();
+    expect(mockAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+      venueId: 101,
+      action: 'membership_plan_update',
+      actionCategory: 'settings',
+      targetType: 'membership_plan',
+      targetId: 'plan-1',
+      changes: {
+        updated_fields: expect.arrayContaining(['name', 'price_monthly', 'comp_multiplier']),
+      },
+    }));
   });
 
   it('counts paid plans and excludes legacy rewards stock on GET', async () => {
@@ -912,5 +928,12 @@ describe('Member and membership plan form save operations', () => {
     expect(await send('Different')).toBe(409);
     expect(writes).toBe(1);
     expect(row.name).toBe('Updated');
+    expect(mockAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+      venueId: 101,
+      action: 'membership_plan_update',
+      targetType: 'membership_plan',
+      targetId: 'plan-1',
+      changes: { updated_fields: ['name'] },
+    }));
   });
 });
