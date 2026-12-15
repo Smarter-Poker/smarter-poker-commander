@@ -148,8 +148,26 @@ export default async function handler(req, res) {
         timeoutMinutes,
       });
 
+      const selfToken = signWaitlistSelfToken(entry.id);
+      let seatReadyPass = null;
+      try {
+        const srToken = signSeatReadyPassToken({
+          waitlistId: waitlist_id,
+          venueId: entry.venue_id,
+          tableNumber: Number(table_number || 0),
+          ttlSeconds: 900,
+        });
+        const origin = resolveReceiptPublicOrigin();
+        seatReadyPass = {
+          token: srToken,
+          url: `${origin}/commander/waitlist/status/${encodeURIComponent(String(waitlist_id))}?k=${encodeURIComponent(selfToken)}&seat_ready=${encodeURIComponent(srToken)}`,
+          expires_at: new Date(Date.now() + 900_000).toISOString(),
+        };
+      } catch { /* non-fatal when signing secret unset in unit mocks */ }
+
+      const smsPassSuffix = seatReadyPass?.url ? ` Express Pass: ${seatReadyPass.url}` : '';
       const smsStatus = await recordSeatSms(getSupabase(), data, {
-        message: `${plan.smsBody} (${gameLabel}${tableInfo})`, enabled: plan.sendSms && autoText
+        message: `${plan.smsBody} (${gameLabel}${tableInfo})${smsPassSuffix}`, enabled: plan.sendSms && autoText
       });
 
       let pushResult = null;
@@ -180,7 +198,9 @@ export default async function handler(req, res) {
               tag: `waitlist-call-${entry.id}`,
               requireInteraction: true,
               data: {
-                url: `/commander/waitlist/status/${entry.id}?k=${signWaitlistSelfToken(entry.id)}`,
+                url: seatReadyPass?.url
+                  ? `/commander/waitlist/status/${entry.id}?k=${encodeURIComponent(selfToken)}&seat_ready=${encodeURIComponent(seatReadyPass.token)}`
+                  : `/commander/waitlist/status/${entry.id}?k=${encodeURIComponent(selfToken)}`,
                 type: 'seat_ready',
                 waitlist_id: entry.id,
                 venue_id: entry.venue_id,
@@ -203,22 +223,6 @@ export default async function handler(req, res) {
           req
         });
       } catch { /* audit non-blocking */ }
-
-      let seatReadyPass = null;
-      try {
-        const srToken = signSeatReadyPassToken({
-          waitlistId: waitlist_id,
-          venueId: entry.venue_id,
-          tableNumber: Number(table_number || 0),
-          ttlSeconds: 900,
-        });
-        const origin = resolveReceiptPublicOrigin();
-        seatReadyPass = {
-          token: srToken,
-          url: `${origin}/commander/waitlist/status/${encodeURIComponent(String(waitlist_id))}?seat_ready=${encodeURIComponent(srToken)}`,
-          expires_at: new Date(Date.now() + 900_000).toISOString(),
-        };
-      } catch { /* non-fatal when signing secret unset in unit mocks */ }
 
       return res.status(200).json({
         success: true,

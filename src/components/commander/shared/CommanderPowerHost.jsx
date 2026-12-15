@@ -53,7 +53,7 @@ const ScanResultHud = dynamic(
 );
 import {
   currentClubOfflineActions,
-  enqueueOfflineAction,
+  enqueueIdbMutation,
   flushOfflineQueue,
   OFFLINE_QUEUE_EVENT,
 } from '../../../lib/commander/offlineQueue';
@@ -61,12 +61,16 @@ import { UNDO_EVENT } from '../../../lib/commander/undoBus';
 import {
   attachWindowHardwareWedge,
   HARDWARE_SCAN_EVENT,
+  isBountyEnvelopeScan,
+  isCustodyTicketScan,
   isDriverLicenseScan,
   isHardwareWedgeBurstActive,
   isHardwareWedgeIgnoredTarget,
   isMemberCardScan,
   isReceiptVerifyScan,
   isSatelliteVoucherScan,
+  isSeatPlaqueScan,
+  isSeatReadyPassScan,
   isStaffBadgeScan,
   isWorldHubProfileScan,
 } from '../../../lib/commander/hardwareWedge';
@@ -766,6 +770,16 @@ export default function CommanderPowerHost() {
   }, []);
 
   // Global Scan-Anywhere Hardware Wedge Listener (Bluetooth HID / Socket Mobile S740 / USB / MagStripe / AAMVA)
+  const HARD_STOP_ALERT_CODES = useRef(new Set(['BANNED', 'MEMBER_BANNED', 'SELF_EXCLUDED', 'CARD_VELOCITY_LOCKED', 'STATION_VELOCITY_LOCKED']));
+  const isHardStopHud = (hudObj) => Boolean(
+    hudObj && (
+      hudObj.hardStop
+      || (Array.isArray(hudObj.alerts) && hudObj.alerts.some((a) => HARD_STOP_ALERT_CODES.current.has(a?.code)))
+    )
+  );
+  const hardStopActiveRef = useRef(false);
+  hardStopActiveRef.current = isHardStopHud(scanHud);
+
   const routerRef = useRef(router);
   routerRef.current = router;
   useEffect(() => {
@@ -778,13 +792,19 @@ export default function CommanderPowerHost() {
       const alerts = Array.isArray(extraHud.extraAlerts)
         ? [...extraHud.extraAlerts, ...baseAlerts]
         : baseAlerts;
-      const hasDanger = alerts.some((a) => a.severity === 'danger');
-      const hasMtl = alerts.some((a) => a.code === 'MTL_WARNING' || a.code === 'ID_EXPIRED');
+      const hasMtl = alerts.some((a) => (
+        a.code === 'MTL_WARNING'
+        || a.code === 'ID_EXPIRED'
+        || a.code === 'TITLE31_APPROACHING_MTL'
+        || a.code === 'TITLE31_APPROACHING_CTR'
+      ));
+      const hasHardDanger = alerts.some((a) => a.severity === 'danger' && a.code !== 'TITLE31_APPROACHING_CTR');
       const hasWarn = alerts.some((a) => a.severity === 'warn');
       const hasVip = alerts.some((a) => a.code === 'VIP');
-      playScanTone(hasDanger ? 'error' : hasMtl ? 'mtl_warning' : hasWarn ? 'alert' : hasVip ? 'vip' : 'success');
+      playScanTone(hasHardDanger ? 'error' : hasMtl ? 'mtl_warning' : hasWarn ? 'alert' : hasVip ? 'vip' : 'success');
       setScanHud({
-        tone: hasDanger ? 'error' : 'success',
+        tone: hasHardDanger ? 'error' : 'success',
+        hardStop: alerts.some((a) => HARD_STOP_ALERT_CODES.current.has(a?.code)),
         title: fullName,
         subtitle: actionText,
         member: scannedMember,
@@ -1025,16 +1045,31 @@ export default function CommanderPowerHost() {
         // and queue an idempotent member_checkin into IndexedDB for automatic replay on reconnect.
         const snap = await lookupOfflineMemberSnapshot(venueId, code);
         if (active && snap?.member) {
+          if (snap.member.is_banned || snap.member.self_excluded) {
+            const blockCode = snap.member.self_excluded ? 'SELF_EXCLUDED' : 'MEMBER_BANNED';
+            playScanTone('error');
+            setScanHud({
+              tone: 'error',
+              hardStop: true,
+              member: snap.member,
+              title: snap.member.self_excluded ? 'Self-Excluded (Offline Cache)' : 'Member Banned (Offline Cache)',
+              subtitle: 'Check-In Refused Offline — Do Not Seat Or Admit',
+              alerts: [{ code: blockCode, severity: 'danger', label: snap.member.self_excluded ? 'Self-Excluded' : 'Banned' }],
+            });
+            return;
+          }
           if (snap.member.id) {
             try {
-              enqueueOfflineAction({
+              const idempKey = `offline-checkin-${snap.member.id}-${Math.floor(Date.now() / 60000)}`;
+              await enqueueIdbMutation({
+                idempotencyKey: idempKey,
                 actionType: 'member_checkin',
                 url: '/api/commander/members/checkin',
                 method: 'POST',
                 body: {
                   member_id: snap.member.id,
                   venue_id: venueId,
-                  idempotency_key: `offline-checkin-${snap.member.id}-${Math.floor(Date.now() / 60000)}`,
+                  idempotency_key: idempKey,
                 },
               });
             } catch { /* non-fatal */ }
@@ -1283,9 +1318,59 @@ export default function CommanderPowerHost() {
       window.__commanderPowerHostActive = true;
       try { window.dispatchEvent(new CustomEvent('commander-power-host-ready')); } catch { /* ignore */ }
     }
+    const resolveSeatReadyPassScan = async (parsed) => {
+      const token = parsed.token || parsed.code || parsed.raw;
+      if (!token) return;
+      try {
+        const res = await commanderFetch('/api/commander/waitlist/verify-seat-ready', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token }),
+        });
+        const json = await res.json().catch(() => null);
+        if (!active) return;
+        if (!res.ok || !json?.success) {
+          playScanTone('error');
+          const msg = typeof json?.error === 'string' ? json.error : (json?.error?.message || 'Seat Ready Pass Invalid Or Expired');
+          setScanHud({
+            tone: 'error',
+            title: 'Seat Ready Pass Rejected',
+            subtitle: msg,
+            alerts: [{ code: json?.code || 'EXPIRED_TOKEN', severity: 'danger', label: 'Seat Ready Pass Invalid' }],
+          });
+          return;
+        }
+        const entry = json.data?.entry || {};
+        const tNum = json.data?.table_number;
+        playScanTone('success');
+        setScanHud({
+          tone: 'success',
+          title: entry.player_name ? `${entry.player_name} — Seat Ready` : 'Seat Ready Express Pass Verified',
+          subtitle: `${entry.game_type || 'Cash'} ${entry.stakes || ''}${tNum ? ` · Table ${tNum}` : ''} (${entry.status || 'called'})`.trim(),
+          alerts: [{ code: 'SEAT_READY_VERIFIED', severity: 'info', label: tNum ? `Table ${tNum}` : 'Express Pass Verified' }],
+          actionLabel: 'Open Waitlist Desk',
+          actionHref: '/commander/waitlist/desk',
+          ...(tNum ? { secondaryActionLabel: `Open Table ${tNum}`, secondaryHref: `/commander/floor?table=${tNum}` } : {}),
+        });
+      } catch {
+        if (!active) return;
+        playScanTone('error');
+        setScanHud({
+          tone: 'error',
+          title: 'Seat Ready Verification Error',
+          subtitle: 'Could Not Verify Express Pass — Check Connection',
+          alerts: [],
+        });
+      }
+    };
+
     const detach = attachWindowHardwareWedge({
       shouldIgnoreTarget: isHardwareWedgeIgnoredTarget,
       onDuplicate: () => {
+        if (hardStopActiveRef.current) {
+          playScanTone('error');
+          return;
+        }
         playScanTone('duplicate');
         setScanHud({
           tone: 'duplicate',
@@ -1295,6 +1380,13 @@ export default function CommanderPowerHost() {
         });
       },
       onScan: (parsed) => {
+        // Ignore Socket Mobile S740 hardware configuration barcodes silently
+        if (parsed?.kind === 'scanner_command') return;
+        // Compliance hard-stop interlock: never let a subsequent scan overwrite an unacknowledged hard-stop modal
+        if (hardStopActiveRef.current) {
+          playScanTone('error');
+          return;
+        }
         // Staff Training / Sandbox Scan Mode: intercept scans locally with zero live API/DB writes
         if (isSandboxMode()) {
           const fixture = resolveSandboxScanFixture(parsed.code || parsed.raw);
@@ -1303,7 +1395,7 @@ export default function CommanderPowerHost() {
           const isBlocked = fixture.outcome === 'blocked';
           setScanHud({
             tone: isBlocked ? 'error' : 'success',
-            hardStop: isBlocked && ['MEMBER_BANNED', 'SELF_EXCLUDED', 'CARD_VELOCITY_LOCKED'].includes(fixture.blockCode),
+            hardStop: isBlocked && ['MEMBER_BANNED', 'SELF_EXCLUDED', 'CARD_VELOCITY_LOCKED', 'STATION_VELOCITY_LOCKED'].includes(fixture.blockCode),
             isSandbox: true,
             member: m,
             title: `[Sandbox] ${m.first_name} ${m.last_name}`.trim(),
@@ -1348,6 +1440,74 @@ export default function CommanderPowerHost() {
           resolveSatelliteVoucherScan(parsed);
           return;
         }
+        if (isSeatReadyPassScan(parsed)) {
+          resolveSeatReadyPassScan(parsed);
+          return;
+        }
+        if (isCustodyTicketScan(parsed)) {
+          playScanTone('alert');
+          setScanHud({
+            tone: 'success',
+            title: 'Custody Ticket QR Scanned',
+            subtitle: 'Open Cashier Fill & Runner Drawer To Complete 2-Scan Custody Handoff',
+            alerts: [{ code: 'CUSTODY_TICKET', severity: 'info', label: parsed.signed ? 'Signed CUST1 Ticket' : (parsed.code || 'Custody Ticket') }],
+            actionLabel: 'Open Cashier',
+            actionHref: '/commander/cashier',
+          });
+          return;
+        }
+        if (isBountyEnvelopeScan(parsed)) {
+          playScanTone('alert');
+          setScanHud({
+            tone: 'success',
+            title: 'Mystery Bounty Envelope Scanned',
+            subtitle: 'Open Tournament Director Console To Verify And Reveal Envelope',
+            alerts: [{ code: 'BOUNTY_ENVELOPE', severity: 'info', label: parsed.signed ? 'Signed BOUNTY1 Envelope' : (parsed.code || 'Bounty Envelope') }],
+            actionLabel: 'Open Tournaments',
+            actionHref: '/commander/tournaments',
+          });
+          return;
+        }
+        if (isSeatPlaqueScan(parsed)) {
+          const tNum = parsed.seatPlaque?.tableNumber;
+          const sNum = parsed.seatPlaque?.seatNumber;
+          playScanTone('success');
+          setScanHud({
+            tone: 'success',
+            title: `Table ${tNum} · Seat ${sNum}`,
+            subtitle: 'Seat Plaque QR Scanned — Jump Directly To Floor Map Or Table Tablet',
+            alerts: [{ code: 'SEAT_PLAQUE', severity: 'info', label: `T${tNum} S${sNum}` }],
+            actionLabel: `Open Table ${tNum}`,
+            actionHref: `/commander/floor?table=${tNum}`,
+            secondaryActionLabel: 'Table Tablet',
+            secondaryHref: `/commander/tablet/${tNum}`,
+          });
+          return;
+        }
+        if (parsed.kind === 'seat_transfer') {
+          playScanTone('alert');
+          setScanHud({
+            tone: 'success',
+            title: 'Seat Transfer Ticket Scanned',
+            subtitle: `Table ${parsed.transfer?.fromTable || '?'} -> Table ${parsed.transfer?.toTable || '?'} Seat ${parsed.transfer?.toSeat || '?'}`,
+            alerts: [{ code: 'SEAT_TRANSFER', severity: 'info', label: 'Must-Move / Break Ticket' }],
+            actionLabel: 'Open Must-Move',
+            actionHref: '/commander/must-move',
+          });
+          return;
+        }
+        if (parsed.kind === 'bag_tag') {
+          playScanTone('alert');
+          setScanHud({
+            tone: 'success',
+            title: 'Tournament Bag & Tag Scanned',
+            subtitle: parsed.code || 'Open Tournament Console To Record Bagged Stack',
+            alerts: [{ code: 'BAG_TAG', severity: 'info', label: parsed.code || 'Bag & Tag' }],
+            actionLabel: 'Open Tournaments',
+            actionHref: '/commander/tournaments',
+          });
+          return;
+        }
         if (isWorldHubProfileScan(parsed)) {
           resolveWorldHubProfileScan(parsed).then((handled) => {
             if (!handled && active) {
@@ -1385,6 +1545,8 @@ export default function CommanderPowerHost() {
 
   useEffect(() => {
     if (!scanHud) return undefined;
+    // Compliance hard-stop modals MUST NEVER auto-dismiss — require explicit staff acknowledgment.
+    if (isHardStopHud(scanHud)) return undefined;
     const ttlMs = scanHud.tone === 'error' ? 12000 : 5500;
     const t = setTimeout(() => setScanHud(null), ttlMs);
     return () => clearTimeout(t);

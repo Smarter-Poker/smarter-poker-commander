@@ -29,7 +29,10 @@ export default function SignedScanReconciliationPanel({ venueId }) {
       const res = await commanderFetch(`/api/commander/reports/scan-reconciliation?${qs.toString()}`);
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) {
-        setError(json?.error || 'Could Not Load Signed Scan Reconciliation');
+        const msg = typeof json?.error === 'string'
+          ? json.error
+          : (json?.error?.message || 'Could Not Load Signed Scan Reconciliation');
+        setError(msg);
         return;
       }
       setReport(json.data || null);
@@ -75,21 +78,24 @@ export default function SignedScanReconciliationPanel({ venueId }) {
       subtitle: `Shift Window: ${new Date(report.shift_from).toLocaleString()} - ${new Date(report.shift_to).toLocaleString()}`,
       sections: [
         {
-          heading: 'Cryptographic Witness',
+          title: 'Cryptographic Witness',
+          columns: ['Field', 'Value'],
           rows: [
-            { label: 'Signed By', value: `${report.signed_by?.name || 'Staff'} (${report.signed_by?.role || 'staff'})` },
-            { label: 'Key ID (Kid)', value: report.witness?.kid || 'k1' },
-            { label: 'SHA-256 Digest', value: report.witness?.sha256 || '' },
-            { label: 'HMAC-SHA256 Signature', value: report.witness?.signature || '' },
+            ['Signed By', `${report.signed_by?.name || 'Staff'} (${report.signed_by?.role || 'staff'})`],
+            ['Key ID (Kid)', report.witness?.kid || 'k1'],
+            ['SHA-256 Digest', report.witness?.sha256 || ''],
+            ['HMAC-SHA256 Signature', report.witness?.signature || ''],
           ],
         },
         {
-          heading: 'Scan Category Totals',
-          rows: (report.categories || []).map((c) => ({ label: c.label, value: String(c.count) })),
+          title: 'Scan Category Totals',
+          columns: ['Category', 'Count'],
+          rows: (report.categories || []).map((c) => [c.label, String(c.count)]),
         },
         {
-          heading: 'Active Stations',
-          rows: (report.stations || []).map((s) => ({ label: s.station, value: `${s.count} Scans` })),
+          title: 'Active Stations',
+          columns: ['Station', 'Scans'],
+          rows: (report.stations || []).map((s) => [s.station, `${s.count} Scans`]),
         },
       ],
     });

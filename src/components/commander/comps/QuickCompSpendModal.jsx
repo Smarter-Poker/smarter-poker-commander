@@ -63,6 +63,7 @@ export default function QuickCompSpendModal({ open, onClose, venueId, defaultTab
   useEffect(() => {
     if (!open) return undefined;
     const onHardwareScan = (ev) => {
+      if (ev?.defaultPrevented) return;
       const parsed = ev?.detail;
       if (!parsed || !isMemberCardScan(parsed)) return;
       ev.preventDefault();
@@ -107,7 +108,10 @@ export default function QuickCompSpendModal({ open, onClose, venueId, defaultTab
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) {
         playScanTone('error');
-        setError(json?.error || 'Comp Redemption Failed');
+        const msg = typeof json?.error === 'string'
+          ? json.error
+          : (json?.error?.message || 'Comp Redemption Failed');
+        setError(msg);
         return;
       }
       playScanTone('success');
@@ -117,6 +121,9 @@ export default function QuickCompSpendModal({ open, onClose, venueId, defaultTab
         message: `Table-Side F&B Comp Spend $${parsedAmt.toFixed(2)} (${tableTag})`,
         memberId: member.id,
       });
+      if (json?.data && Number.isFinite(Number(json.data.new_balance))) {
+        setMember((prev) => (prev ? { ...prev, comp_balance: Number(json.data.new_balance) } : prev));
+      }
       setReceipt(json.data || { amount: parsedAmt, itemLabel, tableTag });
       if (typeof onRedeemed === 'function') onRedeemed(json.data);
     } catch {

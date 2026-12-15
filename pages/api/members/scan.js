@@ -236,27 +236,34 @@ export default async function handler(req, res) {
     try {
       const fullName = [member.first_name, member.last_name].filter(Boolean).join(' ').trim();
       if (fullName) {
+        const escapedFullName = fullName.replace(/[\\%_]/g, '\\$&');
         const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
         const { data: txRows, error: txErr } = await getSupabase()
           .from('commander_cash_transactions')
-          .select('type, amount, voided_at, player_name')
+          .select('type, amount, voided_at, player_name, payment_method, notes')
           .eq('venue_id', effectiveVenueId)
-          .ilike('player_name', fullName)
+          .ilike('player_name', escapedFullName)
           .is('voided_at', null)
           .gte('created_at', since24h)
-          .limit(100);
+          .limit(500);
         if (txErr) {
           console.warn('[members/scan] title31 24h lookup warning:', txErr.message || txErr);
         } else if (Array.isArray(txRows) && txRows.length > 0) {
+          const CASH_IN_TYPES = new Set(['buy_in', 'buyin', 'add_on', 'addon', 'time_purchase', 'membership']);
+          const CASH_OUT_TYPES = new Set(['cash_out', 'cashout', 'payout']);
           let totalIn = 0;
           let totalOut = 0;
           for (const tx of txRows) {
+            const pm = String(tx?.payment_method || 'cash').toLowerCase();
+            if (pm !== 'cash') continue;
+            const notesUpper = String(tx?.notes || '').toUpperCase();
+            if (notesUpper.includes('[CHIP FILL]') || notesUpper.includes('[TABLE CREDIT]')) continue;
             const amt = Math.abs(Number(tx?.amount || 0));
             if (!Number.isFinite(amt) || amt <= 0) continue;
             const t = String(tx?.type || '').toLowerCase();
-            if (t.includes('cash_out') || t.includes('cashout') || t.includes('payout')) {
+            if (CASH_OUT_TYPES.has(t)) {
               totalOut += amt;
-            } else {
+            } else if (CASH_IN_TYPES.has(t)) {
               totalIn += amt;
             }
           }
@@ -304,6 +311,7 @@ export default async function handler(req, res) {
         active_seat_number: activeSeatNumber,
         ...(digitalPassUrl ? { digital_pass_url: digitalPassUrl } : {}),
         ...(anomalyWarning ? { anomaly_warning: anomalyWarning } : {}),
+        ...(title31Rolling24h ? { title31_rolling_24h: title31Rolling24h } : {}),
         milestones_awarded: milestonesAwarded,
         winback_redeemed: winbackRedeemed,
       },

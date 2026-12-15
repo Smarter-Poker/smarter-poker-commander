@@ -3,7 +3,7 @@
  * Venue-Wide Scanner & Station Health Dashboard + Audio Pack / Loud-Room Flash
  * controls + Staff Training Sandbox Scan Drill launcher.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, AlertTriangle, BatteryCharging, CheckCircle2, Radio, RefreshCw, Shield, Volume2 } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -27,21 +27,42 @@ export default function VenueScannerHealthDashboard({ venueId }) {
   const [serialScanners, setSerialScanners] = useState([]);
   const [bleBattery, setBleBattery] = useState(null);
   const [bleBusy, setBleBusy] = useState(false);
+  const [bleError, setBleError] = useState('');
+  const [bleSupported, setBleSupported] = useState(false);
+  const bleConnRef = useRef(null);
+
+  useEffect(() => {
+    setBleSupported(isBleBatterySupported());
+    return () => {
+      try { bleConnRef.current?.disconnect?.(); } catch { /* ignore */ }
+      bleConnRef.current = null;
+    };
+  }, []);
+
+  const handleDisconnectBleBattery = () => {
+    try { bleConnRef.current?.disconnect?.(); } catch { /* ignore */ }
+    bleConnRef.current = null;
+    setBleBattery(null);
+    setBleError('');
+  };
 
   const handlePairBleBattery = async () => {
-    if (!isBleBatterySupported() || bleBusy) return;
+    if (!bleSupported || bleBusy) return;
     setBleBusy(true);
-    setError('');
+    setBleError('');
     try {
+      try { bleConnRef.current?.disconnect?.(); } catch { /* ignore */ }
+      bleConnRef.current = null;
       const conn = await connectBleScannerBattery({
-        onBatteryLevel: (info) => setBleBattery(info),
-        onDisconnect: () => setBleBattery((prev) => prev ? { ...prev, disconnected: true } : null),
+        onBatteryLevel: (info) => setBleBattery({ ...info, disconnected: false }),
+        onDisconnect: () => setBleBattery((prev) => (prev ? { ...prev, disconnected: true } : null)),
       });
+      bleConnRef.current = conn;
       if (conn?.batteryPct != null) {
-        setBleBattery({ deviceName: conn.deviceName, batteryPct: conn.batteryPct, isLow: conn.isLow });
+        setBleBattery({ deviceName: conn.deviceName, batteryPct: conn.batteryPct, isLow: conn.isLow, disconnected: false });
       }
     } catch (err) {
-      setError(err?.message || 'Bluetooth Battery Pairing Cancelled');
+      setBleError(err?.message || 'Bluetooth Battery Pairing Cancelled');
     } finally {
       setBleBusy(false);
     }
@@ -58,7 +79,10 @@ export default function VenueScannerHealthDashboard({ venueId }) {
       const res = await commanderFetch(`/api/commander/reports/scanner-health?${qs.toString()}`);
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) {
-        setError(json?.error || 'Could Not Load Scanner Health');
+        const msg = typeof json?.error === 'string'
+          ? json.error
+          : (json?.error?.message || 'Could Not Load Scanner Health');
+        setError(msg);
         return;
       }
       setData(json.data || null);
@@ -123,21 +147,50 @@ export default function VenueScannerHealthDashboard({ venueId }) {
             <RefreshCw className={`w-3.5 h-3.5 mr-1 ${loading ? 'animate-spin' : ''}`} />
             Refresh
           </SatinButton>
-          {isBleBatterySupported() && (
-            <SatinButton
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={handlePairBleBattery}
-              disabled={bleBusy}
-              data-testid="pair-ble-scanner-battery-btn"
-            >
-              <BatteryCharging className="w-3.5 h-3.5 mr-1" />
-              {bleBattery ? `${bleBattery.deviceName}: ${bleBattery.batteryPct}%` : 'Pair S740 Battery'}
-            </SatinButton>
+          {bleSupported && (
+            <>
+              <SatinButton
+                type="button"
+                variant={bleBattery?.isLow && !bleBattery?.disconnected ? 'danger' : 'secondary'}
+                size="sm"
+                onClick={handlePairBleBattery}
+                disabled={bleBusy}
+                data-testid="pair-ble-scanner-battery-btn"
+              >
+                <BatteryCharging className="w-3.5 h-3.5 mr-1" />
+                {bleBattery
+                  ? (bleBattery.disconnected
+                    ? `${bleBattery.deviceName}: Disconnected (Re-Pair)`
+                    : `${bleBattery.deviceName}: ${bleBattery.batteryPct}%${bleBattery.isLow ? ' (Low!)' : ''}`)
+                  : 'Pair S740 Battery'}
+              </SatinButton>
+              {bleBattery && !bleBattery.disconnected && (
+                <SatinButton
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleDisconnectBleBattery}
+                  data-testid="disconnect-ble-scanner-battery-btn"
+                >
+                  Disconnect
+                </SatinButton>
+              )}
+            </>
           )}
         </div>
       </div>
+
+      {bleError && (
+        <div role="status" className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 text-xs text-[#F2F7FF]">
+          {bleError}
+        </div>
+      )}
+      {bleBattery?.isLow && !bleBattery?.disconnected && (
+        <div role="alert" className="rounded-xl border border-[#EF4444]/60 bg-[#EF4444]/15 px-3 py-2 text-xs font-bold text-[#F2F7FF] flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-[#EF4444]" />
+          <span>Low Scanner Battery: {bleBattery.deviceName} Is At {bleBattery.batteryPct}% — Dock S740 On Charger Soon.</span>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <div className="rounded-xl border border-[#2A4560] bg-[#0A1829] p-3">
