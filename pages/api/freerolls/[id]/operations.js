@@ -951,12 +951,16 @@ async function handleRolloverNext(req, res, supabase, freeroll, guard) {
     null;
 
   if (existingNextId) {
-    const { data: existingNext } = await supabase
+    const { data: existingNext, error: existingNextErr } = await supabase
       .from('commander_freerolls')
       .select('*')
       .eq('id', existingNextId)
       .eq('venue_id', freeroll.venue_id)
       .maybeSingle();
+
+    if (existingNextErr) {
+      console.warn('[freerolls/operations] rollover_next lookup warning:', existingNextErr.message);
+    }
 
     return res.status(200).json({
       success: true,
@@ -1090,7 +1094,7 @@ async function handleRolloverNext(req, res, supabase, freeroll, guard) {
         next_spawned_freeroll_id: created.id,
       },
     };
-    await supabase
+    const { error: parentStampErr } = await supabase
       .from('commander_freerolls')
       .update({
         settings: parentUpdatedSettings,
@@ -1098,6 +1102,9 @@ async function handleRolloverNext(req, res, supabase, freeroll, guard) {
       })
       .eq('id', freeroll.id)
       .eq('venue_id', freeroll.venue_id);
+    if (parentStampErr) {
+      console.warn('[freerolls/operations] rollover_next parent stamp warning:', parentStampErr.message);
+    }
   }
 
   await safeAudit('freeroll_rollover_next', {

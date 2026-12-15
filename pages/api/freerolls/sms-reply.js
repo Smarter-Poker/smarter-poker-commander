@@ -96,20 +96,29 @@ async function persistSmsOptStatus(supabase, e164, isActive) {
     if (!error) return;
   }
   if (typeof table.select === 'function') {
-    const { data: existing } = await table.select('id').eq('email', emailKey).limit(1);
+    const { data: existing, error: existingErr } = await table.select('id').eq('email', emailKey).limit(1);
+    if (existingErr) {
+      console.warn('[freerolls/sms-reply] newsletter_subscribers lookup warning:', existingErr.message);
+    }
     if (Array.isArray(existing) && existing.length > 0) {
       const updRef = supabase.from('newsletter_subscribers');
       if (updRef && typeof updRef.update === 'function') {
-        await updRef
+        const { error: updErr } = await updRef
           .update({ is_active: Boolean(isActive), updated_at: nowIso })
           .eq('email', emailKey);
+        if (updErr) {
+          console.warn('[freerolls/sms-reply] newsletter_subscribers update warning:', updErr.message);
+        }
         return;
       }
     }
   }
   const insRef = supabase.from('newsletter_subscribers');
   if (insRef && typeof insRef.insert === 'function') {
-    await insRef.insert(payload);
+    const { error: insErr } = await insRef.insert(payload);
+    if (insErr) {
+      console.warn('[freerolls/sms-reply] newsletter_subscribers insert warning:', insErr.message);
+    }
   }
 }
 
