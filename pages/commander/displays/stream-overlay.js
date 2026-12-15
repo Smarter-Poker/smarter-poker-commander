@@ -45,6 +45,9 @@ import {
   selectBreakSponsorSlideAndLogAirtime,
   computeLiveSeatAvailabilityMeter,
 } from '../../../src/lib/commander/tournamentOperationsWave6';
+import {
+  computeMysteryBountyPodiumState,
+} from '../../../src/lib/commander/tournamentOperationsWave8';
 
 export { formatPublicPlayerAlias, formatCashFeatureTableSummary };
 
@@ -186,6 +189,7 @@ function ClassicStreamOverlay() {
     'top10',
     'payouts',
     'mystery-vault',
+    'mystery-bounty',
     'headsup',
     'mixed-game',
     'pots-leaderboard',
@@ -379,6 +383,7 @@ function ClassicStreamOverlay() {
       const chipPlayers = asArray(chipsInfo.players);
       const wave5Telemetry = asObject(cData.wave5_telemetry || settingsObj.wave5_telemetry);
       const wave6Telemetry = asObject(cData.wave6_telemetry || settingsObj.wave6_telemetry);
+      const wave8Telemetry = asObject(cData.wave8_telemetry || settingsObj.wave8_telemetry);
       const wave5Obj = asObject(cData.wave5 || settingsObj.wave5 || settingsObj.wave5_state);
       const telBreakObj = wave5Telemetry.break_chip_counts && !Array.isArray(wave5Telemetry.break_chip_counts)
         ? asObject(wave5Telemetry.break_chip_counts)
@@ -562,6 +567,42 @@ function ClassicStreamOverlay() {
         avgBustsPerHour: asNumber(rawSeatAvail.avg_busts_per_hour ?? rawSeatAvail.avgBustsPerHour, 12) || 12,
       });
 
+      const rawPodiumCfg = asObject(wave8Telemetry.mystery_bounty_podium || settingsObj.mystery_bounty_podium);
+      const rawPodiumEnvelopes = (() => {
+        const direct = asArray(
+          rawPodiumCfg.envelopes
+          || wave8Telemetry.mystery_bounty_envelopes
+          || settingsObj.mystery_bounty?.envelopes
+        );
+        if (direct.length > 0) return direct;
+        const sourceTiers = asArray(rawPodiumCfg.tiers).length > 0 ? asArray(rawPodiumCfg.tiers) : rawMysteryTiers;
+        const expanded = [];
+        for (const tier of sourceTiers) {
+          const amt = asNumber(tier?.amount, 0);
+          const total = Math.max(0, Math.round(asNumber(tier?.total ?? tier?.count ?? tier?.total_count, 0)));
+          const claimedCnt = Math.max(0, Math.min(total, Math.round(asNumber(tier?.claimed ?? tier?.drawn ?? tier?.drawn_count, 0))));
+          for (let i = 0; i < total; i += 1) {
+            expanded.push({
+              id: `env-${amt}-${i + 1}`,
+              amount: amt,
+              claimed: i < claimedCnt,
+            });
+          }
+        }
+        return expanded;
+      })();
+      const rawPodiumReveal = asObject(
+        rawPodiumCfg.active_reveal
+        || wave8Telemetry.active_reveal
+        || wave8Telemetry.last_mystery_reveal
+        || settingsObj.mystery_bounty?.active_reveal
+        || settingsObj.mystery_bounty?.last_reveal
+      );
+      const mysteryBountyPodium = computeMysteryBountyPodiumState(
+        rawPodiumEnvelopes,
+        asNumber(rawPodiumReveal.amount, 0) > 0 ? rawPodiumReveal : null
+      );
+
       const nextOverlayPayload = {
         tournament: mergedTournament,
         clock: clockInfo,
@@ -581,6 +622,7 @@ function ClassicStreamOverlay() {
         topStacks,
         payoutPlaces,
         mysteryVault,
+        mysteryBountyPodium,
         mixedGameState,
         potsLeaderboard: computedPots,
         breakChipSummary,
@@ -882,6 +924,7 @@ function ClassicStreamOverlay() {
     const topStacks = asArray(overlayData?.topStacks);
     const payoutPlaces = asArray(overlayData?.payoutPlaces);
     const mv = overlayData?.mysteryVault || null;
+    const mbPodium = overlayData?.mysteryBountyPodium || computeMysteryBountyPodiumState([], null);
     const mg = overlayData?.mixedGameState || computeMixedGameRotationState();
     const overlayPots = overlayData?.potsLeaderboard || { formula: 'wsop_weighted', total_players: 0, standings: [] };
     const potsBoard = asArray(overlayPots.standings).length > 0
@@ -1132,6 +1175,93 @@ function ClassicStreamOverlay() {
                       </span>
                     ))}
                   </div>
+                )}
+              </div>
+            </aside>
+          )}
+
+          {widgetMode === 'mystery-bounty' && (
+            <aside
+              aria-label="Broadcast Mystery Bounty Live Podium Widget"
+              data-testid="stream-mystery-bounty-widget"
+              className="fixed top-6 right-6 z-20 w-[380px] rounded-xl border border-[#1054AE] bg-[#040D18]/94 shadow-2xl backdrop-blur-md overflow-hidden"
+            >
+              <div className="px-4 py-2.5 bg-gradient-to-r from-[#0C55C0] via-[#1054AE] to-[#0A1829] flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-[#FFFFFF] flex items-center gap-1.5">
+                  <Trophy className="w-4 h-4 text-[#F2F7FF]" />
+                  Mystery Bounty Podium
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-[#0D192E] border border-[#445E77] text-[10px] font-bold text-[#F2F7FF] tabular-nums">
+                  {mbPodium.remaining_envelopes}/{mbPodium.total_envelopes} Left
+                </span>
+              </div>
+              <div className="p-3.5 space-y-3">
+                {mbPodium.active_reveal && (
+                  <div
+                    data-testid="stream-mystery-bounty-reveal"
+                    className={`rounded-xl p-3 bg-[#0D192E] border-2 animate-pulse ${
+                      mbPodium.active_reveal.is_grand_prize ? 'border-[#EF4444]' : 'border-[#1054AE]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="px-2 py-0.5 rounded bg-[#0C55C0] text-[10px] font-extrabold uppercase tracking-wider text-[#FFFFFF]">
+                        Live Podium Reveal
+                      </span>
+                      {mbPodium.active_reveal.is_grand_prize && (
+                        <span className="px-2 py-0.5 rounded bg-[#EF4444] text-[10px] font-extrabold uppercase tracking-wider text-[#FFFFFF]">
+                          Grand Prize
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-base font-black text-[#FFFFFF] mt-1.5 truncate">
+                      {formatPublicPlayerAlias(mbPodium.active_reveal.player_name)}
+                    </p>
+                    <p className="text-2xl font-black text-[#F2F7FF] tabular-nums leading-tight">
+                      {formatCurrency(mbPodium.active_reveal.amount)}
+                    </p>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-lg bg-[#0D192E] border border-[#1E3A5F] p-2">
+                    <p className="text-[9px] font-bold uppercase text-[#9FB3C8]">Remaining Pool</p>
+                    <p className="text-sm font-black text-[#FFFFFF] tabular-nums">
+                      {formatCurrency(mbPodium.remaining_pool)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-[#0D192E] border border-[#1E3A5F] p-2">
+                    <p className="text-[9px] font-bold uppercase text-[#9FB3C8]">Top Bounty</p>
+                    <p className="text-sm font-black text-[#F2F7FF] tabular-nums">
+                      {formatCurrency(mbPodium.top_remaining_bounty)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-[#0D192E] border border-[#1E3A5F] p-2">
+                    <p className="text-[9px] font-bold uppercase text-[#9FB3C8]">Claimed</p>
+                    <p className="text-sm font-black text-[#F2F7FF] tabular-nums">
+                      {mbPodium.claimed_envelopes}
+                    </p>
+                  </div>
+                </div>
+
+                {asArray(mbPodium.tiers).length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {mbPodium.tiers.map((tier) => (
+                      <span
+                        key={`mb-tier-${tier.amount}`}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-extrabold border tabular-nums ${
+                          tier.remaining > 0
+                            ? 'bg-[#0D192E] border-[#1054AE] text-[#FFFFFF]'
+                            : 'bg-[#0A1829] border-[#1E3A5F] text-[#9FB3C8] line-through opacity-60'
+                        }`}
+                      >
+                        {tier.remaining}x {formatCurrency(tier.amount)}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs font-semibold text-[#A9BDD1] text-center py-1">
+                    {loadError || 'Waiting For Mystery Bounty Envelopes...'}
+                  </p>
                 )}
               </div>
             </aside>

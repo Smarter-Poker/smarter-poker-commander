@@ -26,3 +26,18 @@
 }
 .tools button, .return button { min-height: 46px; padding: 0 18px; touch-action: manipulation; }
 .return { inset: max(10px, env(safe-area-inset-top)) auto auto 50% !important; transform: translateX(-50%); }
+
+.cover .stage.stage { position: relative; }
+.cover .stage .audio.audio {
+  position: absolute;
+  top: max(2.7vmin, 12px, env(safe-area-inset-top));
+  right: max(2.7vmin, 12px, env(safe-area-inset-right));
+  z-index: 3;
+  width: 46px;
+  height: 46px;
+  min-width: 46px;
+  padding: 0;
+  touch-action: manipulation;
+  border-radius: 50%;
+  color: #f2f7ff;
+}

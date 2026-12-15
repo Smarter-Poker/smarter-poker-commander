@@ -41,6 +41,9 @@ import {
 import {
   buildRollingSngSatellitePlan,
 } from '../../../src/lib/commander/tournamentOperationsWave7';
+import {
+  cloneTournamentSeriesWithOffset,
+} from '../../../src/lib/commander/tournamentOperationsWave8';
 
 let _supabase = null;
 function getSupabase() {
@@ -616,6 +619,51 @@ async function createTournament(req, res, staff) {
             total_prize_pool: sngPlan.total_prize_pool,
             house_fees_total: sngPlan.house_fees_total,
           },
+        },
+      });
+    }
+
+    // Wave 8: One-Click Seasonal Series Cloning & Template Diff Preview
+    if (req.body?.action === 'clone_series') {
+      const cloneVenueId = req.body?.venue_id ?? staff.venue_id;
+      if (!cloneVenueId) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Venue ID Required For Series Cloning' },
+        });
+      }
+      if (denyCrossVenue(res, staff, { venue_id: cloneVenueId }, 'Tournament')) return;
+
+      let sourceEvents = Array.isArray(req.body?.events) ? req.body.events : [];
+      if (sourceEvents.length === 0 && (req.body?.series_id || req.body?.schedule_group_id)) {
+        let srcQuery = getSupabase()
+          .from('commander_tournaments')
+          .select('id, name, scheduled_start, buyin_amount, buyin_fee, starting_chips, blind_structure')
+          .eq('venue_id', cloneVenueId)
+          .neq('status', 'cancelled')
+          .order('scheduled_start', { ascending: true })
+          .limit(100);
+        if (req.body.series_id) {
+          srcQuery = srcQuery.eq('series_id', req.body.series_id);
+        } else {
+          srcQuery = srcQuery.eq('schedule_group_id', req.body.schedule_group_id);
+        }
+        const { data: dbEvents, error: srcErr } = await srcQuery;
+        if (srcErr) throw srcErr;
+        sourceEvents = dbEvents || [];
+      }
+
+      const clonePlan = cloneTournamentSeriesWithOffset(sourceEvents, {
+        offset_days: req.body?.offset_days ?? req.body?.offsetDays,
+        new_series_name: req.body?.new_series_name ?? req.body?.newSeriesName,
+        buyin_delta: req.body?.buyin_delta ?? req.body?.buyinDelta,
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          clone_plan: clonePlan,
+          ...clonePlan,
         },
       });
     }

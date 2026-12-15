@@ -19,6 +19,9 @@ import {
   buildRollingSngSatellitePlan,
   buildTabletKioskProvisioningProfile,
 } from '../../../lib/commander/tournamentOperationsWave7';
+import {
+  cloneTournamentSeriesWithOffset,
+} from '../../../lib/commander/tournamentOperationsWave8';
 
 function extractErr(json, fallback) {
   if (!json) return fallback;
@@ -66,6 +69,12 @@ export default function Wave6SeriesToolsModal({
   const [kioskTableNumber, setKioskTableNumber] = useState(1);
   const [kioskPlatform, setKioskPlatform] = useState('ipad_guided_access');
   const [kioskMode, setKioskMode] = useState('dealer');
+
+  // Wave 8 Clone Series state
+  const [cloneSeriesName, setCloneSeriesName] = useState('Next Season Championship Series');
+  const [cloneOffsetDays, setCloneOffsetDays] = useState(90);
+  const [cloneBuyinDelta, setCloneBuyinDelta] = useState(0);
+  const [cloningSeries, setCloningSeries] = useState(false);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.location?.origin) {
@@ -121,6 +130,15 @@ export default function Wave6SeriesToolsModal({
       mode: kioskMode,
     }),
     [venueId, kioskTableNumber, kioskPlatform, baseUrl, kioskMode]
+  );
+
+  const clonedSeriesPreview = useMemo(
+    () => cloneTournamentSeriesWithOffset(asArray(tournaments), {
+      offset_days: cloneOffsetDays,
+      new_series_name: cloneSeriesName,
+      buyin_delta: cloneBuyinDelta,
+    }),
+    [tournaments, cloneOffsetDays, cloneSeriesName, cloneBuyinDelta]
   );
 
   const copyValue = async (value, label) => {
@@ -187,6 +205,42 @@ export default function Wave6SeriesToolsModal({
     }
   };
 
+  const handleCloneSeries = async () => {
+    if (cloningSeries) return;
+    if (clonedSeriesPreview.cloned_count === 0) {
+      onToast?.({ type: 'error', text: 'No Scheduled Series Events Available To Clone.' });
+      return;
+    }
+    setCloningSeries(true);
+    try {
+      const res = await commanderFetch('/api/commander/tournaments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'clone_series',
+          venue_id: venueId || undefined,
+          new_series_name: clonedSeriesPreview.new_series_name,
+          offset_days: clonedSeriesPreview.offset_days,
+          buyin_delta: cloneBuyinDelta,
+          events: clonedSeriesPreview.events,
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        onToast?.({ type: 'error', text: extractErr(json, 'Failed To Clone Tournament Series.') });
+        return;
+      }
+      onToast?.({
+        type: 'success',
+        text: `Cloned ${clonedSeriesPreview.cloned_count} Event${clonedSeriesPreview.cloned_count === 1 ? '' : 's'} Into "${clonedSeriesPreview.new_series_name}" (+${clonedSeriesPreview.offset_days}d).`,
+      });
+    } catch {
+      onToast?.({ type: 'error', text: 'Network Error Cloning Tournament Series.' });
+    } finally {
+      setCloningSeries(false);
+    }
+  };
+
   return (
     <SatinDialog
       id="tournament-wave6-series-tools"
@@ -233,6 +287,14 @@ export default function Wave6SeriesToolsModal({
           data-testid="wave7-tab-kiosk"
         >
           <Tablet className="w-3.5 h-3.5" /> Tablet Kiosk Provisioning
+        </SatinButton>
+        <SatinButton
+          size="sm"
+          variant={activeTab === 'clone' ? 'primary' : 'secondary'}
+          onClick={() => setActiveTab('clone')}
+          data-testid="wave8-tab-clone-series"
+        >
+          <Copy className="w-3.5 h-3.5" /> Clone Series
         </SatinButton>
       </div>
 
@@ -555,6 +617,98 @@ export default function Wave6SeriesToolsModal({
               <Copy className="w-3.5 h-3.5" /> Copy Enrollment Link
             </SatinButton>
           </div>
+        </div>
+      )}
+
+      {activeTab === 'clone' && (
+        <div
+          className="rounded-xl p-4 space-y-3"
+          style={{ background: '#0D192E', border: '1px solid #445E77' }}
+          data-testid="wave8-clone-series-panel"
+        >
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <strong className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-1.5">
+              <Copy className="w-4 h-4 text-[#F2F7FF]" /> Clone Series With Date Offset &amp; Structure Hash
+            </strong>
+            <span
+              className="px-2 py-0.5 rounded text-[11px] font-bold"
+              style={{ background: '#1054AE', color: '#F2F7FF' }}
+            >
+              {clonedSeriesPreview.cloned_count} Event{clonedSeriesPreview.cloned_count === 1 ? '' : 's'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <label className="space-y-1 text-xs text-[#BDD0E2] sm:col-span-3">
+              <span>New Series Name</span>
+              <input
+                type="text"
+                value={cloneSeriesName}
+                onChange={(e) => setCloneSeriesName(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg text-xs font-bold text-[#F2F7FF]"
+                style={{ background: '#0A1829', border: '1px solid #445E77' }}
+              />
+            </label>
+            <label className="space-y-1 text-xs text-[#BDD0E2]">
+              <span>Date Offset (Days)</span>
+              <input
+                type="number"
+                value={cloneOffsetDays}
+                onChange={(e) => setCloneOffsetDays(Math.round(Number(e.target.value) || 0))}
+                className="w-full px-2.5 py-1.5 rounded-lg text-xs font-bold text-[#F2F7FF]"
+                style={{ background: '#0A1829', border: '1px solid #445E77' }}
+              />
+            </label>
+            <label className="space-y-1 text-xs text-[#BDD0E2]">
+              <span>Buy-In Delta ($)</span>
+              <input
+                type="number"
+                value={cloneBuyinDelta}
+                onChange={(e) => setCloneBuyinDelta(Number(e.target.value) || 0)}
+                className="w-full px-2.5 py-1.5 rounded-lg text-xs font-bold text-[#F2F7FF]"
+                style={{ background: '#0A1829', border: '1px solid #445E77' }}
+              />
+            </label>
+            <div className="rounded-lg p-2 flex flex-col justify-center" style={{ background: '#0A1829', border: '1px solid #445E77' }}>
+              <span className="text-[11px] text-[#BDD0E2]">Snapshot Integrity</span>
+              <span className="text-xs font-mono font-bold text-[#F2F7FF]">
+                {clonedSeriesPreview.events[0]?.immutable_structure_snapshot_hash || 'No Events'}
+              </span>
+            </div>
+          </div>
+
+          {clonedSeriesPreview.events.length > 0 && (
+            <div className="space-y-1.5 max-h-40 overflow-y-auto">
+              {clonedSeriesPreview.events.slice(0, 8).map((ev) => (
+                <div
+                  key={`${ev.source_event_id}-${ev.immutable_structure_snapshot_hash}`}
+                  className="rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs"
+                  style={{ background: '#0A1829', border: '1px solid #445E77' }}
+                >
+                  <div className="min-w-0">
+                    <p className="font-bold text-[#F2F7FF] truncate">{ev.name}</p>
+                    <p className="text-[11px] text-[#BDD0E2]">
+                      {ev.cloned_start.slice(0, 10)} · ${ev.cloned_buyin} ({ev.buyin_diff >= 0 ? `+${ev.buyin_diff}` : ev.buyin_diff})
+                    </p>
+                  </div>
+                  <span className="text-[10px] font-mono text-[#BDD0E2] shrink-0">
+                    #{ev.immutable_structure_snapshot_hash}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <SatinButton
+            size="sm"
+            variant="primary"
+            disabled={cloningSeries || clonedSeriesPreview.cloned_count === 0}
+            onClick={handleCloneSeries}
+            data-testid="wave8-clone-series-btn"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            {cloningSeries ? 'Cloning Series...' : `Clone ${clonedSeriesPreview.cloned_count} Event${clonedSeriesPreview.cloned_count === 1 ? '' : 's'} (+${clonedSeriesPreview.offset_days}d)`}
+          </SatinButton>
         </div>
       )}
     </SatinDialog>
