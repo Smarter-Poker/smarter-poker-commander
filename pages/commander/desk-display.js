@@ -434,10 +434,11 @@ export default function DeskDisplayPage() {
     };
   }, [channelKey, venueId]);
 
-  // A finished card returns to the welcome screen on its own.
+  // A finished card or check-in welcome returns to the welcome screen on its own.
   useEffect(() => {
-    if (snap.mode !== 'complete') return undefined;
-    const timer = setTimeout(() => setSnap((prev) => sanitizeDeskSnapshot({ mode: 'idle', venue_name: prev.venue_name, club_logo_url: prev.club_logo_url })), COMPLETE_TO_IDLE_MS);
+    if (snap.mode !== 'complete' && snap.mode !== 'checkin') return undefined;
+    const delayMs = snap.mode === 'checkin' ? 15000 : COMPLETE_TO_IDLE_MS;
+    const timer = setTimeout(() => setSnap((prev) => sanitizeDeskSnapshot({ mode: 'idle', venue_name: prev.venue_name, club_logo_url: prev.club_logo_url })), delayMs);
     return () => clearTimeout(timer);
   }, [snap.mode, snap.session_nonce]);
 
@@ -506,7 +507,7 @@ export default function DeskDisplayPage() {
 
   const venueName = snap.venue_name || pairing?.venue_name || '';
   const qrUrl = useMemo(() => {
-    if (snap.mode !== 'complete' || !snap.digital_pass_url) return '';
+    if ((snap.mode !== 'complete' && snap.mode !== 'checkin') || !snap.digital_pass_url) return '';
     try { return qrImageUrl(snap.digital_pass_url, { quietZone: 2 }); } catch { return ''; }
   }, [snap.mode, snap.digital_pass_url]);
 

@@ -265,6 +265,9 @@ export default function MembersPage() {
   const flatbedScannerRef = useRef(null);
   const flatbedDecodingRef = useRef(false);
   const showAddModalRef = useRef(false);
+  showAddModalRef.current = showAddModal;
+  const showScanModalRef = useRef(false);
+  showScanModalRef.current = showScanModal;
   const idLookupBusyRef = useRef(false);
 
   useEffect(() => { showAddModalRef.current = showAddModal; }, [showAddModal]);
@@ -856,6 +859,37 @@ export default function MembersPage() {
       const payload = apiData(json);
       const scanned = payload.member;
       const milestonesAwarded = asArray(payload.milestones_awarded);
+      // Mirror check-in welcome & digital pass QR to any paired counter Desk Display (best-effort, zero first-load impact)
+      if (scanned?.id && typeof window !== 'undefined') {
+        commanderFetch(`/api/commander/desk-display/pair?venue_id=${encodeURIComponent(venueId)}`)
+          .then((pr) => (pr.ok ? readJson(pr) : null))
+          .then(async (pJson) => {
+            const pair = apiData(pJson)?.device || apiData(pJson);
+            if (!pair?.channel_key) return;
+            const [{ createDeskDisplayChannel, makeDeskSessionNonce }, supaMod] = await Promise.all([
+              import('../../src/lib/commander/deskDisplayMirror'),
+              import('../../src/lib/supabase').catch(() => ({})),
+            ]);
+            const ch = createDeskDisplayChannel({
+              venueId,
+              channelKey: pair.channel_key,
+              supabase: supaMod?.supabase || null,
+            });
+            ch.sendSnapshot({
+              mode: 'checkin',
+              session_nonce: makeDeskSessionNonce(),
+              venue_name: venueName || staff?.venue_name || '',
+              first_name: scanned.first_name || '',
+              last_name: scanned.last_name || '',
+              member_number: scanned.member_number || '',
+              membership_tier: scanned.membership_tier || '',
+              membership_status: scanned.membership_status || 'active',
+              digital_pass_url: payload.digital_pass_url || scanned.digital_pass_url || '',
+            });
+            setTimeout(() => { try { ch.close(); } catch { /* ignore */ } }, 1500);
+          })
+          .catch(() => {});
+      }
       const winbackRedeemed = payload.winback_redeemed || null;
       if (scanned) {
         const scannedName = `${scanned.first_name || ''} ${scanned.last_name || ''}`.trim() || 'Member';
@@ -1017,6 +1051,7 @@ export default function MembersPage() {
     if (!venueId) return undefined;
     const onHardwareScan = async (event) => {
       if (event?.defaultPrevented) return;
+      if (showAddModalRef.current || showScanModalRef.current) return;
       const parsed = event?.detail;
       if (!parsed) return;
       if (isDriverLicenseScan(parsed) && parsed.raw) {
@@ -1054,6 +1089,9 @@ export default function MembersPage() {
             setPendingWorldHubProfile(match);
             setShowAddModal(true);
             setToast({ type: 'success', text: `Linked Smarter.Poker Profile: ${match.display_full_name || match.full_name || match.display_name || match.username}` });
+          } else {
+            playScanTone('error');
+            setToast({ type: 'error', text: 'Member Enrollment Is Not Available For Your Role' });
           }
         } catch {
           playScanTone('error');

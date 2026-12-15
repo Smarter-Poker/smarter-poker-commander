@@ -1970,12 +1970,23 @@ export default function DealerTablet() {
       if (handleBadgeScan(event?.detail)) event.preventDefault();
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareEvent);
-    const detachWedge = attachWindowHardwareWedge({ onScan: handleBadgeScan });
+    let detachWedge = null;
+    if (!window.__commanderPowerHostActive && !scannerOpen) {
+      detachWedge = attachWindowHardwareWedge({ onScan: handleBadgeScan });
+    }
+    const onPowerHostReady = () => {
+      if (detachWedge) {
+        detachWedge();
+        detachWedge = null;
+      }
+    };
+    window.addEventListener('commander-power-host-ready', onPowerHostReady);
     return () => {
       window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareEvent);
-      detachWedge();
+      window.removeEventListener('commander-power-host-ready', onPowerHostReady);
+      if (detachWedge) detachWedge();
     };
-  }, [isPreview, router.isReady, tableNumber, handleBackgroundDealerBadge]);
+  }, [isPreview, router.isReady, tableNumber, scannerOpen, handleBackgroundDealerBadge]);
 
   // Dealer scan-in handler
   const dealerScanIn = async (qrCode) => {

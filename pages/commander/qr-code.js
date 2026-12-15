@@ -75,10 +75,11 @@ const QR_MODES = [
     headline: 'Scan For Seat Concierge',
     subtitle: 'Order Food, Drinks, Chips, Or Floor Service Directly From Your Seat',
     icon: Armchair,
-    buildUrl: (_vid, opts = {}) => {
+    buildUrl: (vid, opts = {}) => {
       const t = Math.max(1, parseInt(opts.tableNumber || '1', 10) || 1);
       const s = Math.max(1, Math.min(10, parseInt(opts.seatNumber || '1', 10) || 1));
-      return `https://commander.smarter.poker/commander/player/${t}?seat=${s}`;
+      const vPart = vid ? `venue=${encodeURIComponent(String(vid))}&` : '';
+      return `https://commander.smarter.poker/commander/player/${t}?${vPart}seat=${s}`;
     },
     fileSuffix: 'seat-plaque-qr',
   },
@@ -335,7 +336,8 @@ export default function VenueQRCodePage() {
     const tNum = Math.max(1, parseInt(plaqueTableNum || '1', 10) || 1);
     const cards = Array.from({ length: 9 }, (_, idx) => {
       const seat = idx + 1;
-      const url = `https://commander.smarter.poker/commander/player/${tNum}?seat=${seat}`;
+      const vPart = venueId ? `venue=${encodeURIComponent(String(venueId))}&` : '';
+      const url = `https://commander.smarter.poker/commander/player/${tNum}?${vPart}seat=${seat}`;
       const imgSrc = qrImageUrl(url, { quietZone: 2 });
       return `<div class="plaque"><div class="club">${escapeXml(displayName)}</div><div class="seat">TABLE ${tNum} · SEAT ${seat}</div><img src="${escapeXml(imgSrc)}" alt="Table ${tNum} Seat ${seat} QR" /><div class="hint">Scan For Food, Chips &amp; Floor</div></div>`;
     }).join('');

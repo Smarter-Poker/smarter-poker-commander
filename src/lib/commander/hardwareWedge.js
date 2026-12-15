@@ -218,8 +218,7 @@ export function extractSatelliteVoucherToken(raw) {
   if (qMatch && qMatch[1]) {
     let decoded = qMatch[1].trim();
     try { decoded = decodeURIComponent(decoded).trim(); } catch { /* keep raw */ }
-    if (SIGNED_SATELLITE_TOKEN_RE.test(decoded)) return decoded;
-    if (LEGACY_SATELLITE_CODE_RE.test(decoded)) return decoded.toUpperCase();
+    if (decoded && decoded !== value) return extractSatelliteVoucherToken(decoded);
   }
   return '';
 }
@@ -261,8 +260,7 @@ export function extractBountyEnvelopeToken(raw) {
   if (qMatch && qMatch[1]) {
     let decoded = qMatch[1].trim();
     try { decoded = decodeURIComponent(decoded).trim(); } catch { /* keep raw */ }
-    if (SIGNED_BOUNTY_TOKEN_RE.test(decoded)) return decoded;
-    if (LEGACY_BOUNTY_CODE_RE.test(decoded)) return decoded.toUpperCase();
+    if (decoded && decoded !== value) return extractBountyEnvelopeToken(decoded);
   }
   return '';
 }
@@ -768,14 +766,13 @@ export function attachWindowHardwareWedge({
   let badgeOverrideActive = false;
   let badgeOverrideLastTs = 0;
 
+  const BADGE_PREFIXES = ['STAFF-', 'DLR-', 'EMP-'];
   const isBadgePrefixCandidate = (buf) => {
     const clean = String(buf || '').replace(/^[?\]~]+/, '').toUpperCase();
     if (!clean) return true;
-    const target = 'STAFF-';
-    if (clean.length <= target.length) {
-      return target.startsWith(clean);
-    }
-    return clean.startsWith(target);
+    return BADGE_PREFIXES.some((target) => (
+      clean.length <= target.length ? target.startsWith(clean) : clean.startsWith(target)
+    ));
   };
 
   const onKeyDown = (e) => {
@@ -802,11 +799,16 @@ export function attachWindowHardwareWedge({
       }
       if (!badgeOverrideActive) {
         // Only hijack a focused numeric PIN input when a hardware badge scan begins with
-        // 'S' (or scanner prefix noise like '?'/']'/'~') - never interfere with typed digits!
+        // 'S' (STAFF-), 'D' (DLR-), 'E' (EMP-), or scanner prefix noise - never interfere with typed digits!
         if (MODIFIER_BRIDGE_KEYS.has(key)) {
           return;
         }
-        if (key === 'S' || key === 's' || key === '?' || key === ']' || key === '~') {
+        if (
+          key === 'S' || key === 's'
+          || key === 'D' || key === 'd'
+          || key === 'E' || key === 'e'
+          || key === '?' || key === ']' || key === '~'
+        ) {
           badgeOverrideActive = true;
           badgeOverrideLastTs = now;
           detector.reset();
@@ -884,10 +886,16 @@ async function openSerialScannerPort(port, { onScan, onStatus, onError, baudRate
   }
   if (typeof onStatus === 'function') onStatus('connected');
 
-  const emitLine = (rawLine) => {
-    const cleaned = String(rawLine || '').replace(/[\r\n]+/g, '').trim();
+  let aamvaBuffer = '';
+  let aamvaTimer = null;
+
+  const emitLine = (rawLine, { preserveNewlines = false } = {}) => {
+    const cleaned = preserveNewlines
+      ? String(rawLine || '').trim()
+      : String(rawLine || '').replace(/[\r\n]+/g, '').trim();
     if (cleaned.length < DEFAULT_MIN_SCAN_LENGTH) return;
     const parsed = classifyHardwareScan(cleaned);
+    if (!parsed || parsed.kind === 'unknown') return;
     const payload = {
       ...parsed,
       source: 'direct_serial',
@@ -897,6 +905,18 @@ async function openSerialScannerPort(port, { onScan, onStatus, onError, baudRate
       onScan(payload);
     } else if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(HARDWARE_SCAN_EVENT, { detail: payload, cancelable: true }));
+    }
+  };
+
+  const flushAamva = () => {
+    if (aamvaTimer) {
+      clearTimeout(aamvaTimer);
+      aamvaTimer = null;
+    }
+    if (aamvaBuffer.trim()) {
+      const payload = aamvaBuffer;
+      aamvaBuffer = '';
+      emitLine(payload, { preserveNewlines: true });
     }
   };
 
@@ -910,15 +930,24 @@ async function openSerialScannerPort(port, { onScan, onStatus, onError, baudRate
         if (done) break;
         if (!value) continue;
         buffer += value;
+        if (aamvaBuffer || /ANSI\s*\d{6}|^@[\r\n]/i.test(buffer)) {
+          aamvaBuffer += buffer;
+          buffer = '';
+          if (aamvaTimer) clearTimeout(aamvaTimer);
+          aamvaTimer = setTimeout(flushAamva, DEFAULT_AAMVA_IDLE_FLUSH_MS);
+          continue;
+        }
         const parts = buffer.split(/[\r\n]+/);
         buffer = parts.pop() || '';
         for (const line of parts) emitLine(line);
       }
+      flushAamva();
       if (buffer.trim()) emitLine(buffer);
       await readableClosed;
     } catch (err) {
       if (!closed && typeof onError === 'function') onError(err);
     } finally {
+      if (aamvaTimer) clearTimeout(aamvaTimer);
       if (typeof onStatus === 'function') onStatus('disconnected');
     }
   };

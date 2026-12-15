@@ -137,8 +137,8 @@ export default function CashierSeatAndTournamentModal({
           : asArray(json?.data);
         const openList = list.filter((t) => t && OPEN_REG_STATUSES.has(String(t.status || '').toLowerCase()));
         setTournaments(openList);
-        // Smart default: if 0 tournaments are open and staff did not explicitly pick Tournament tab, switch to Cash Game Seating
-        if (openList.length === 0 && !manualModePickedRef.current && typeof onChangeMode === 'function') {
+        // Smart default: if 0 tournaments are open and staff did not explicitly pick Tournament tab (and no satellite voucher is active), switch to Cash Game Seating
+        if (openList.length === 0 && !manualModePickedRef.current && !initialVoucherToken && !voucherInfo && typeof onChangeMode === 'function') {
           setAutoSwitchNote('No Open Tournaments Today - Switched To Cash Game Seating');
           onChangeMode('seat_cash');
         }
@@ -1035,7 +1035,7 @@ export default function CashierSeatAndTournamentModal({
               </div>
               {String(voucherInfo.ticket.status || '').toLowerCase() !== 'redeemed' && (
                 <div className="space-y-2 pt-1">
-                  {tournaments.length > 1 && !voucherInfo.ticket.target_tournament_id && (
+                  {((voucherInfo.eligibleTournaments?.length > 0 ? voucherInfo.eligibleTournaments : tournaments).length > 1) && !voucherInfo.ticket.target_tournament_id && (
                     <select
                       aria-label="Target Tournament For Satellite Voucher"
                       value={voucherTargetId}
@@ -1043,7 +1043,7 @@ export default function CashierSeatAndTournamentModal({
                       className="w-full bg-[#040D18] border border-[#445E77] rounded-lg px-2.5 py-1.5 text-xs text-[#F2F7FF]"
                     >
                       <option value="">Select Target Tournament...</option>
-                      {tournaments.map((t) => (
+                      {(voucherInfo.eligibleTournaments?.length > 0 ? voucherInfo.eligibleTournaments : tournaments).map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.name} (${Number(t.buyin_amount || 0).toLocaleString()})
                         </option>

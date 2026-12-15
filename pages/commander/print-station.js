@@ -896,6 +896,9 @@ export default function PrintStation() {
       const nextAuto = savedAuto !== 'off';
       autoPrintRef.current = nextAuto;
       setAutoPrint(nextAuto);
+      const savedFollowMe = localStorage.getItem('commander_print_station_follow_me_v1') === '1';
+      followMeHoldRef.current = savedFollowMe;
+      setFollowMeHold(savedFollowMe);
       const savedChime = localStorage.getItem(CHIME_KEY);
       if (savedChime === 'off') setChimeOn(false);
     } catch { /* ignore */ }
@@ -1329,7 +1332,11 @@ export default function PrintStation() {
       );
       for (const job of ordered) {
         if (!mountedRef.current || popupBlockedRef.current || !autoPrintRef.current) break;
-        if (followMeHoldRef.current && ['payout', 'w2g', 'tax', 'jackpot'].includes(String(job?.job_type || '').toLowerCase())) {
+        const jobTypeLower = String(job?.job_type || '').toLowerCase();
+        const receipts = Array.isArray(job?.payload?.receipts) ? job.payload.receipts : [];
+        const isSensitive = ['payout', 'w2g', 'tax', 'jackpot'].includes(jobTypeLower)
+          || receipts.some((r) => ['w2g', 'payout_w2g_slip', 'tax_forms_5754', 'express_payout_pass', 'payout'].includes(String(r?.receipt_kind || '').toLowerCase()));
+        if (followMeHoldRef.current && isSensitive) {
           continue;
         }
         if (attemptedRef.current.has(job.id)) continue;
@@ -1341,7 +1348,7 @@ export default function PrintStation() {
       }
       autoBusyRef.current = false;
     })();
-  }, [autoPrint, popupBlocked, queued, printJob]);
+  }, [autoPrint, followMeHold, popupBlocked, queued, printJob]);
 
   const toggleAutoPrint = () => {
     const next = !autoPrint;

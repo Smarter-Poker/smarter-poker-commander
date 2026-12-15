@@ -1333,7 +1333,7 @@ export default function CommanderPowerHost() {
       if (typeof window !== 'undefined') window.__commanderPowerHostActive = false;
       detach();
     };
-  }, [venueId, staff, tabletKioskLocked]);
+  }, [venueId, tabletKioskLocked]);
 
   useEffect(() => {
     if (!scanHud) return undefined;

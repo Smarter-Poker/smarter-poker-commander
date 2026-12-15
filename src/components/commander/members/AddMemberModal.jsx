@@ -419,6 +419,7 @@ export default function AddMemberModal({
   const serialRef = useRef(null);
   const flatbedRef = useRef(null);
   const appliedInitialIdRef = useRef(null);
+  const appliedInitialHubProfileRef = useRef(null);
   // In-memory only (never persisted to device storage). Cleared on Clear,
   // modal close, unmount, and immediately after a successful private club DB upload.
   const pendingIdImagesRef = useRef(null);
@@ -1219,9 +1220,11 @@ export default function AddMemberModal({
     if (!wasOpen) {
       resetModalFields();
       appliedInitialIdRef.current = null;
+      appliedInitialHubProfileRef.current = null;
     }
     if (initialOpenScanner) setWedgeOpen(true);
-    if (initialWorldHubProfile && initialWorldHubProfile.id) {
+    if (initialWorldHubProfile && initialWorldHubProfile.id && appliedInitialHubProfileRef.current !== initialWorldHubProfile) {
+      appliedInitialHubProfileRef.current = initialWorldHubProfile;
       setSelectedProfile(initialWorldHubProfile);
       const rawName = String(
         initialWorldHubProfile.display_full_name
@@ -1230,14 +1233,12 @@ export default function AddMemberModal({
         || ''
       ).trim();
       const parts = rawName ? rawName.split(/\s+/) : [];
-      if (parts.length >= 2) {
-        setForm((prev) => ({
-          ...prev,
-          first_name: prev.first_name || parts[0],
-          last_name: prev.last_name || parts.slice(1).join(' '),
-          photo_url: prev.photo_url || initialWorldHubProfile.avatar_url || '',
-        }));
-      }
+      setForm((prev) => ({
+        ...prev,
+        first_name: prev.first_name || parts[0] || '',
+        last_name: prev.last_name || (parts.length >= 2 ? parts.slice(1).join(' ') : ''),
+        photo_url: prev.photo_url || initialWorldHubProfile.avatar_url || '',
+      }));
     }
     if (initialIdData && initialIdData.fields && appliedInitialIdRef.current !== initialIdData) {
       appliedInitialIdRef.current = initialIdData;

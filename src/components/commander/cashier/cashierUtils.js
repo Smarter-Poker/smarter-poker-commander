@@ -568,3 +568,19 @@ export function pricedMembershipTiers(membershipPlans) {
       };
     });
 }
+
+export async function signCashierReceiptUrl(fetchFn, txId, venueId) {
+  if (!txId || !venueId || typeof fetchFn !== 'function') return null;
+  try {
+    const res = await fetchFn('/api/commander/receipts/sign-cashier', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transaction_id: txId, venue_id: venueId }),
+    });
+    if (!res.ok) return null;
+    const json = await res.json().catch(() => null);
+    return json?.data?.verification_url || json?.verification_url || null;
+  } catch {
+    return null;
+  }
+}
