@@ -68,6 +68,10 @@ const Wave4TdOperationsPanels = dynamic(
   () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
   { ssr: false }
 );
+const Wave5TdOperationsPanels = dynamic(
+  () => import('../../../../src/components/commander/td/Wave5TdOperationsPanels'),
+  { ssr: false }
+);
 
 const TdWave2OperationsDrawer = dynamic(
   () => import('../../../../src/components/commander/td/TdWave2OperationsDrawer'),
@@ -2137,6 +2141,21 @@ export default function TDClock() {
                 'late_reg_closing',
                 `VIP Late-Reg Alert: ${Array.isArray(nudges) ? nudges.length : 1} Seated Cash Regular(s) Invited Before Cutoff.`
               )}
+              onToast={setToast}
+            />
+
+            {/* Wave 5: TD Command Bar (Floor Dispatch, TDA Penalties, Mixed-Game Rotation, Hotkeys, Voice & Hardware) */}
+            <Wave5TdOperationsPanels
+              mode="clock"
+              tournamentId={tournamentId}
+              tournament={tournament}
+              floor={floor}
+              isOnline={isOnline}
+              onToggleClock={() => clockAction(isRunning ? 'pause' : 'resume')}
+              onOpenBust={() => router.push(`/commander/td/${tournamentId}/players`)}
+              onOpenMoveSeat={() => router.push(`/commander/td/${tournamentId}/tables`)}
+              onToggleHandForHand={() => toggleH4H()}
+              onOpenAnnouncement={() => setShowMessage(true)}
               onToast={setToast}
             />
 

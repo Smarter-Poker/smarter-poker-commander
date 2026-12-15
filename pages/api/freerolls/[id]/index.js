@@ -11,6 +11,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { OWNER_MANAGER_ADMIN } from '../../../../src/lib/commander/promotionRoles';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import {
   FREEROLL_QUALIFICATION_TYPE_VALUES,
@@ -20,6 +21,7 @@ import {
   deepMergeSettings,
 } from '../../../../src/lib/commander/freerollTemplates';
 import {
+  isReservedJackpotPoolKey,
   verifySameOperatorSisterVenues,
   verifyVenueOwnedFreerollRefs,
   voucherConfigNeedsCompRole,
@@ -27,7 +29,11 @@ import {
 } from '../../../../src/lib/commander/freerollSecurity';
 import { QUALIFICATION_COLUMNS } from '../../../../src/lib/commander/rewardPointsRetirement';
 import { recordStaffAction } from '../../../../src/lib/commander/staffAudit';
-import { freerollFieldError, buildRecurrenceRuleFromSettings } from '../index';
+import {
+  freerollFieldError,
+  buildRecurrenceRuleFromSettings,
+  verifyFeederTargetFreeroll,
+} from '../index';
 
 let _supabase = null;
 function getSupabase() {
@@ -220,6 +226,9 @@ async function updateFreeroll(req, res, existing, guard) {
   if (body.frozen_at !== undefined) patch.frozen_at = body.frozen_at || null;
   if (body.rsvp_sent_at !== undefined) patch.rsvp_sent_at = body.rsvp_sent_at || null;
   if (body.parent_series_id !== undefined) patch.parent_series_id = body.parent_series_id || null;
+  if (body.feeder_target_freeroll_id !== undefined) {
+    patch.feeder_target_freeroll_id = body.feeder_target_freeroll_id || null;
+  }
   if (body.promo_fund_pool_key !== undefined) {
     patch.promo_fund_pool_key = body.promo_fund_pool_key ? String(body.promo_fund_pool_key).trim() : null;
   }
@@ -233,6 +242,41 @@ async function updateFreeroll(req, res, existing, guard) {
       denyUnlessRole(res, guard, VOUCHER_CONFIG_ROLES, 'Setting A Club Voucher Value')
     ) {
       return;
+    }
+  }
+
+  // Enforce OWNER_MANAGER_ADMIN & reserved-jackpot-pool guard on any promo_fund_pool_key update.
+  const prevPoolKey = String(
+    existing.promo_fund_pool_key ||
+      normalizeFreerollSettings(existing.settings)?.progressive_pool?.promo_fund_pool_key ||
+      ''
+  ).trim();
+  const topPoolKeyProvided = body.promo_fund_pool_key !== undefined;
+  const settingsPoolKeyProvided = body.settings?.progressive_pool?.promo_fund_pool_key !== undefined;
+  if (topPoolKeyProvided || settingsPoolKeyProvided) {
+    const nextPoolKey = topPoolKeyProvided
+      ? String(patch.promo_fund_pool_key || '').trim()
+      : String(patch.settings?.progressive_pool?.promo_fund_pool_key || '').trim();
+    if (nextPoolKey && nextPoolKey.length > 80) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Promo Fund Pool Key Must Be 80 Characters Or Fewer' },
+      });
+    }
+    if (nextPoolKey && !/^[a-zA-Z0-9_:-]{1,80}$/.test(nextPoolKey)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Promo Fund Pool Key Contains Invalid Characters' },
+      });
+    }
+    if (nextPoolKey && isReservedJackpotPoolKey(nextPoolKey)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Freeroll Promo Fund Cannot Be A Jackpot Pool' },
+      });
+    }
+    if (nextPoolKey !== prevPoolKey || (topPoolKeyProvided && nextPoolKey !== '')) {
+      if (denyUnlessRole(res, guard, OWNER_MANAGER_ADMIN, 'Updating Freeroll Promo Fund Pool Key')) return;
     }
   }
   if (
@@ -288,6 +332,21 @@ async function updateFreeroll(req, res, existing, guard) {
       success: false,
       error: { code: refError.code, message: refError.message },
     });
+  }
+
+  if (body.feeder_target_freeroll_id !== undefined && patch.feeder_target_freeroll_id) {
+    const feederErr = await verifyFeederTargetFreeroll(
+      getSupabase(),
+      existing.venue_id,
+      patch.feeder_target_freeroll_id,
+      existing.id
+    );
+    if (feederErr) {
+      return res.status(feederErr.status).json({
+        success: false,
+        error: { code: feederErr.code, message: feederErr.message },
+      });
+    }
   }
 
   // When transitioning to 'closed' without an existing freeze timestamp,

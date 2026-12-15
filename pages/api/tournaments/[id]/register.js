@@ -40,6 +40,12 @@ import {
   reconcileSplitTenderSettlement,
   verifyCrossVenueSatelliteVoucher,
 } from '../../../../src/lib/commander/tournamentAnalytics';
+import {
+  buildPreRegistrationFastTrackToken,
+  verifyPreRegistrationFastTrackToken,
+  evaluateTagTeamRosterState,
+  findPlayerSeatAssignment,
+} from '../../../../src/lib/commander/tournamentOperationsWave5';
 
 
 
@@ -58,6 +64,8 @@ export default async function handler(req, res) {
   try {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (!applyRateLimit(req, res, LIMITS.read)) {
+      return;
     }
 
     // Auth guard: require staff auth
@@ -67,7 +75,9 @@ export default async function handler(req, res) {
 
     const { id } = req.query;
 
-    if (req.method === 'POST') {
+    if (req.method === 'GET') {
+      return handleFindMySeat(req, res, id, _staff);
+    } else if (req.method === 'POST') {
       return handleRegister(req, res, id, _staff);
     } else if (req.method === 'DELETE') {
       return handleUnregister(req, res, id, _staff);
@@ -133,7 +143,117 @@ async function resolveCashierStaffId(staff) {
   return data.id;
 }
 
+async function handleFindMySeat(req, res, tournamentId, staff) {
+  if (!tournamentId) {
+    return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Tournament ID Required' } });
+  }
+  const { data: tournament, error: tErr } = await getSupabase()
+    .from('commander_tournaments')
+    .select('id, venue_id, name, settings')
+    .eq('id', tournamentId)
+    .maybeSingle();
+  if (tErr) {
+    return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Load Tournament' } });
+  }
+  if (!tournament) {
+    return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+  }
+  if (denyCrossVenue(res, staff, tournament, 'Tournament')) return;
+
+  const { data: seatedRows, error: sErr } = await getSupabase()
+    .from('commander_tournament_entries')
+    .select('id, player_id, player_name, table_number, seat_number, current_chips, status')
+    .eq('tournament_id', tournamentId)
+    .in('status', LIVE_SEAT_STATUSES)
+    .limit(1000);
+  if (sErr) {
+    return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Load Seat Assignments' } });
+  }
+
+  const tSettings = (tournament.settings && typeof tournament.settings === 'object') ? tournament.settings : {};
+  const zones = Array.isArray(tSettings.wave5_zones) ? tSettings.wave5_zones : [];
+  const zoneNameById = new Map(zones.map((z) => [String(z.id), z.name || String(z.id)]));
+  const tableZones = (tSettings.table_zones && typeof tSettings.table_zones === 'object') ? tSettings.table_zones : {};
+
+  const seats = (seatedRows || [])
+    .filter((e) => Number(e.table_number) > 0)
+    .map((e) => {
+      const zId = tableZones[String(e.table_number)] || 'main';
+      return {
+        player_id: e.player_id || e.id,
+        seat_code: e.id,
+        player_name: e.player_name || 'Player',
+        table_number: Number(e.table_number),
+        seat_number: Number(e.seat_number) || 0,
+        zone_name: zoneNameById.get(String(zId)) || 'Main Room',
+        chip_count: Number(e.current_chips) || 0,
+      };
+    });
+
+  const query = String(req.query.find_my_seat ?? req.query.q ?? req.query.query ?? '').trim();
+  const matches = findPlayerSeatAssignment(seats, query);
+  return res.status(200).json({
+    success: true,
+    data: {
+      tournament_id: tournament.id,
+      query,
+      matches,
+      count: matches.length,
+    },
+  });
+}
+
 async function handleRegister(req, res, tournamentId, staff) {
+  if (req.body?.action === 'issue_pre_reg_token') {
+    if (!tournamentId) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Tournament ID Required' } });
+    }
+    const { data: tournament, error: tErr } = await getSupabase()
+      .from('commander_tournaments')
+      .select('id, venue_id, name, buyin_amount, buyin_fee, flight_label, settings')
+      .eq('id', tournamentId)
+      .maybeSingle();
+    if (tErr) {
+      return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Load Tournament' } });
+    }
+    if (!tournament) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+    }
+    if (denyCrossVenue(res, staff, tournament, 'Tournament')) return;
+
+    const token = buildPreRegistrationFastTrackToken({
+      venueId: tournament.venue_id,
+      tournamentId: tournament.id,
+      playerName: req.body.player_name || '',
+      flightLabel: req.body.flight_label || tournament.flight_label || 'Flight A',
+      waiverAccepted: Boolean(req.body.waiver_accepted),
+      waiverVersion: req.body.waiver_version || 'TDA-2026-V1',
+      buyinAmount: req.body.buyin_amount ?? ((Number(tournament.buyin_amount) || 0) + (Number(tournament.buyin_fee) || 0)),
+    });
+
+    const prevSettings = (tournament.settings && typeof tournament.settings === 'object' && !Array.isArray(tournament.settings))
+      ? tournament.settings
+      : {};
+    const existingTokens = Array.isArray(prevSettings.wave5_pre_reg_tokens) ? prevSettings.wave5_pre_reg_tokens : [];
+    const nextTokens = [
+      ...existingTokens.filter((t) => t?.token_code !== token.token_code),
+      { ...token, issued_at: new Date().toISOString(), issued_by: staff.id || null },
+    ].slice(-500);
+    const { error: updErr } = await getSupabase()
+      .from('commander_tournaments')
+      .update({ settings: { ...prevSettings, wave5_pre_reg_tokens: nextTokens } })
+      .eq('id', tournament.id)
+      .eq('venue_id', tournament.venue_id);
+    if (updErr) {
+      console.warn('[tournaments/register] pre-reg token persist warning:', updErr.message || updErr);
+    }
+
+    return res.status(201).json({
+      success: true,
+      data: { pre_reg_token: token },
+    });
+  }
+
   const result = await registerPlayerForTournament({
     tournamentId,
     body: req.body || {},
@@ -817,6 +937,47 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       };
     }
 
+    // Wave 5: Fast-Track Pre-Registration Token Verification & Tag-Team Roster Evaluation
+    let preRegVerification = null;
+    if (body?.pre_reg_token && typeof body.pre_reg_token === 'object') {
+      preRegVerification = verifyPreRegistrationFastTrackToken({
+        venue_id: tournament.venue_id,
+        tournament_id: tournament.id,
+        ...body.pre_reg_token,
+      });
+      if (!preRegVerification.valid) {
+        return _result(400, {
+          success: false,
+          error: {
+            code: 'INVALID_PRE_REG_TOKEN',
+            message: preRegVerification.reason || 'Invalid Pre-Registration Token',
+          },
+        });
+      }
+    }
+
+    let tagTeamRosterState = null;
+    if (body?.tag_team_roster && typeof body.tag_team_roster === 'object') {
+      const rosterPayload = body.tag_team_roster;
+      tagTeamRosterState = evaluateTagTeamRosterState({
+        teamId: rosterPayload.team_id ?? rosterPayload.teamId ?? '',
+        members: rosterPayload.members,
+        activeMemberId: rosterPayload.active_member_id ?? rosterPayload.activeMemberId ?? null,
+        swapHistory: rosterPayload.swap_history ?? rosterPayload.swapHistory ?? [],
+        mandatoryMinSwaps: rosterPayload.mandatory_min_swaps ?? rosterPayload.mandatoryMinSwaps ?? 1,
+      });
+      if (!tagTeamRosterState.valid_roster_size) {
+        return _result(400, {
+          success: false,
+          error: {
+            code: 'INVALID_TAG_TEAM_ROSTER',
+            message: 'Tag-Team Roster Must Have Between 2 And 4 Members',
+          },
+          data: { tag_team_roster: tagTeamRosterState },
+        });
+      }
+    }
+
     // Wave 4.3: Cross-Venue Satellite Seat Voucher Verification & Redemption
     let crossVenueSettlement = null;
     const rawCrossVoucher = body?.cross_venue_voucher;
@@ -1342,6 +1503,8 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         ...(freerollQualification ? { freeroll_qualification: freerollQualification } : {}),
         ...(splitTenderSettlement ? { split_tender_settlement: splitTenderSettlement } : {}),
         ...(crossVenueSettlement ? { cross_venue_settlement: crossVenueSettlement } : {}),
+        ...(preRegVerification ? { pre_reg_verification: preRegVerification } : {}),
+        ...(tagTeamRosterState ? { tag_team_roster: tagTeamRosterState } : {}),
         message: registerAsAlternate
           ? 'Field Is Full. Player Added To The Alternates List.'
           : seatAssignment

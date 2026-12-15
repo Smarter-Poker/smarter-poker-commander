@@ -754,11 +754,14 @@ function getWalletSigningKey() {
     process.env.FREEROLL_RSVP_SIGNING_SECRET ||
     process.env.CRON_SECRET ||
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    'commander-freeroll-wallet-pass-fallback';
+    '';
+  if (!secret) return null;
   return crypto.createHash('sha256').update(`commander-freeroll-wallet-v1:${secret}`).digest();
 }
 
 export function createWalletPassVerificationToken({ freerollId, qualificationId, playerId, venueId } = {}) {
+  const key = getWalletSigningKey();
+  if (!key) return null;
   const body = Buffer.from(
     JSON.stringify({
       f: String(freerollId || ''),
@@ -768,16 +771,17 @@ export function createWalletPassVerificationToken({ freerollId, qualificationId,
       iat: Math.floor(Date.now() / 1000),
     })
   ).toString('base64url');
-  const sig = crypto.createHmac('sha256', getWalletSigningKey()).update(body).digest('base64url');
+  const sig = crypto.createHmac('sha256', key).update(body).digest('base64url');
   return `${body}.${sig}`;
 }
 
 export function verifyWalletPassToken(token) {
-  if (!token || typeof token !== 'string') return null;
+  const key = getWalletSigningKey();
+  if (!key || !token || typeof token !== 'string') return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [body, sig] = parts;
-  const expected = crypto.createHmac('sha256', getWalletSigningKey()).update(body).digest('base64url');
+  const expected = crypto.createHmac('sha256', key).update(body).digest('base64url');
   const a = Buffer.from(sig);
   const b = Buffer.from(expected);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
@@ -829,6 +833,13 @@ export function buildNativeWalletPassPayload({
   const appleTeamId = process.env.APPLE_WALLET_TEAM_ID || 'SMARTERPKR';
   const googleIssuerId = process.env.GOOGLE_WALLET_ISSUER_ID || '3388000000022200000';
 
+  const verificationToken = createWalletPassVerificationToken({
+    freerollId,
+    qualificationId,
+    playerId,
+    venueId: freeroll?.venue_id || venue?.id || 0,
+  });
+
   const signingStatus = {
     apple_signing_configured: Boolean(
       process.env.APPLE_WALLET_PASS_TYPE_ID &&
@@ -838,14 +849,8 @@ export function buildNativeWalletPassPayload({
     google_signing_configured: Boolean(
       process.env.GOOGLE_WALLET_ISSUER_ID && process.env.GOOGLE_WALLET_SERVICE_ACCOUNT_KEY
     ),
+    verification_signing_configured: Boolean(verificationToken),
   };
-
-  const verificationToken = createWalletPassVerificationToken({
-    freerollId,
-    qualificationId,
-    playerId,
-    venueId: freeroll?.venue_id || venue?.id || 0,
-  });
 
   const applePassJson = {
     formatVersion: 1,

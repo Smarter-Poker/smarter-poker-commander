@@ -469,7 +469,9 @@ export default function FreerollOpsPanel({
   const [enterpriseRoiLoading, setEnterpriseRoiLoading] = useState(false);
 
   // Phase 5: Alternate Call-Up 5-Minute Countdown
-  const [activeCallup, setActiveCallup] = useState(null);
+  const [activeCallup, setActiveCallup] = useState(() =>
+    freeroll?.alternate_call_state?.active ? freeroll.alternate_call_state : null
+  );
   const [callupNowMs, setCallupNowMs] = useState(0);
 
   // Phase 5: Safe "Simulate Event Day" Dry-Run Drawer
@@ -488,7 +490,7 @@ export default function FreerollOpsPanel({
   const [optimizerLoading, setOptimizerLoading] = useState(false);
 
   // Phase 5: Winner Spotlight Recap & Sponsor ROI
-  const [winnerRecap, setWinnerRecap] = useState(null);
+  const [winnerRecap, setWinnerRecap] = useState(() => freeroll?.winner_recap_payload || null);
   const [sponsorStats, setSponsorStats] = useState(() => ({
     impressions: Number(freeroll?.sponsor_impressions ?? freeroll?.settings?.sponsor?.impressions ?? 0) || 0,
     clicks: Number(freeroll?.sponsor_clicks ?? freeroll?.settings?.sponsor?.clicks ?? 0) || 0,
@@ -612,11 +614,19 @@ export default function FreerollOpsPanel({
         if (Array.isArray(d.completed_winners) && d.completed_winners.length > 0) {
           setSyncedWinners(d.completed_winners);
         }
-        const callupObj = d.active_alternate_callup || d.alternate_callup || d.active_callup || null;
+        const callupObj =
+          (d.alternate_call_state?.active ? d.alternate_call_state : null) ||
+          d.active_alternate_callup ||
+          d.alternate_callup ||
+          d.active_callup ||
+          null;
         if (callupObj && typeof callupObj === 'object' && (callupObj.player_name || callupObj.qualification_id)) {
           setActiveCallup(callupObj);
-        } else if (d.active_alternate_callup === null) {
+        } else if (d.alternate_call_state?.active === false || d.active_alternate_callup === null) {
           setActiveCallup(null);
+        }
+        if (d.winner_recap_payload && typeof d.winner_recap_payload === 'object') {
+          setWinnerRecap(d.winner_recap_payload);
         }
         if (d.sponsor_impressions !== undefined || d.sponsor_clicks !== undefined) {
           setSponsorStats({
@@ -699,6 +709,21 @@ export default function FreerollOpsPanel({
     fetchDisputes(true);
   }, [fetchOperations, fetchDisputes]);
 
+  // Sync Alternate Call-Up & Winner Recap when freeroll prop updates
+  useEffect(() => {
+    if (freeroll?.alternate_call_state?.active) {
+      setActiveCallup(freeroll.alternate_call_state);
+    } else if (freeroll?.alternate_call_state && freeroll.alternate_call_state.active === false) {
+      setActiveCallup(null);
+    }
+  }, [freeroll?.alternate_call_state]);
+
+  useEffect(() => {
+    if (freeroll?.winner_recap_payload) {
+      setWinnerRecap(freeroll.winner_recap_payload);
+    }
+  }, [freeroll?.winner_recap_payload]);
+
   // Live 1-second tick for Alternate Call-Up countdown
   useEffect(() => {
     if (!activeCallup?.expires_at) return undefined;
@@ -727,7 +752,15 @@ export default function FreerollOpsPanel({
   const handleCallNextAlternate = async () => {
     const d = await runOperation('call_next_alternate', 'Next Alternate Paged With Live Claim Countdown');
     if (!d) return;
-    const called = d.called_alternate || d.active_alternate_callup || d.alternate_callup || d.callup || d.alternate || null;
+    const called =
+      (d.alternate_call_state?.active ? d.alternate_call_state : null) ||
+      d.called ||
+      d.called_alternate ||
+      d.active_alternate_callup ||
+      d.alternate_callup ||
+      d.callup ||
+      d.alternate ||
+      null;
     if (called && typeof called === 'object') {
       setActiveCallup(called);
     } else if (d.player_name) {
@@ -754,7 +787,14 @@ export default function FreerollOpsPanel({
       qualification_id: activeCallup?.qualification_id || undefined,
     });
     if (!d) return;
-    const nextCalled = d.next_alternate || d.called_alternate || d.active_alternate_callup || d.callup || null;
+    const nextCalled =
+      (d.alternate_call_state?.active ? d.alternate_call_state : null) ||
+      d.called ||
+      d.next_alternate ||
+      d.called_alternate ||
+      d.active_alternate_callup ||
+      d.callup ||
+      null;
     setActiveCallup(nextCalled && typeof nextCalled === 'object' ? nextCalled : null);
   };
 
@@ -811,16 +851,71 @@ export default function FreerollOpsPanel({
     }
   };
 
-  const handleOpenComplianceUrl = (url, label) => {
-    if (typeof window === 'undefined' || !url) return;
-    window.open(url, '_blank', 'noopener,noreferrer');
-    notify('success', `${label} Opened`);
+  const handleOpenComplianceUrl = async (url, label) => {
+    if (typeof window === 'undefined' || !url || busyAction) return;
+    const isCsv = /[?&]format=(iris_csv|csv)\b/i.test(url);
+    const isHtml = /[?&]format=(html|tax_form_html)\b/i.test(url);
+    setBusyAction(`compliance_${label}`);
+    try {
+      const res = await commanderFetch(url);
+      if (!res || !res.ok) {
+        const json = await readJson(res).catch(() => null);
+        notify('error', extractError(json, `Could Not Load ${label}`));
+        return;
+      }
+      const text = await res.text();
+      const slug =
+        String(freeroll?.name || 'freeroll')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '') || 'freeroll';
+
+      if (isCsv) {
+        const disposition = res.headers?.get?.('content-disposition') || '';
+        const matchName = disposition.match(/filename="?([^";]+)"?/i);
+        const defaultName = url.includes('iris_csv')
+          ? `${slug}-irs-iris-tax-batch.csv`
+          : `${slug}-dealer-toke-pool.csv`;
+        const filename = matchName?.[1] || defaultName;
+        const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
+        const blobUrl = URL.createObjectURL(blob);
+        try {
+          const link = document.createElement('a');
+          link.href = blobUrl;
+          link.download = filename;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+        } finally {
+          URL.revokeObjectURL(blobUrl);
+        }
+        notify('success', `${label} Downloaded`);
+        return;
+      }
+
+      if (isHtml || !isCsv) {
+        const blob = new Blob([text], { type: 'text/html;charset=utf-8' });
+        const blobUrl = URL.createObjectURL(blob);
+        const opened = window.open(blobUrl, '_blank', 'noopener,noreferrer');
+        if (!opened) {
+          URL.revokeObjectURL(blobUrl);
+          notify('error', `Pop-Up Blocked While Opening ${label}`);
+          return;
+        }
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+        notify('success', `${label} Opened`);
+      }
+    } catch {
+      notify('error', `Network Error Loading ${label}`);
+    } finally {
+      setBusyAction(null);
+    }
   };
 
   const handleGenerateWinnerRecap = async () => {
     const d = await runOperation('generate_winner_recap', 'Winner Spotlight Recap Generated');
     if (d) {
-      setWinnerRecap(d.recap || d.winner_recap || d);
+      setWinnerRecap(d.winner_recap_payload || d.recap || d.winner_recap || d);
     }
   };
 
@@ -1254,6 +1349,39 @@ export default function FreerollOpsPanel({
     }
   };
 
+  const handleLinkPromoFund = () => {
+    const execute = () =>
+      runOperation('link_promo_fund', 'Promo Fund Linked & Progressive Pool Synced', {
+        promo_fund_pool_key: settings.progressive_pool?.promo_fund_pool_key || undefined,
+      });
+    if (onRequestConfirm) {
+      onRequestConfirm(
+        'Link Venue Promo Fund Ledger And Sync Progressive Prize Pool Accrual For This Free Roll?',
+        execute,
+        { confirmLabel: 'Link Promo Fund', variant: 'primary' }
+      );
+    } else {
+      execute();
+    }
+  };
+
+  const handleAdvanceFeederSeats = () => {
+    const execute = () =>
+      runOperation('advance_feeder_seats', 'Top Feeder Seats Advanced To Championship Roster', {
+        target_freeroll_id: settings.feeder_ladder?.target_freeroll_id || undefined,
+        top_n: settings.feeder_ladder?.top_n_advance || undefined,
+      });
+    if (onRequestConfirm) {
+      onRequestConfirm(
+        'Advance Top Finishing Qualifiers From This Feeder Into The Target Championship Free Roll?',
+        execute,
+        { confirmLabel: 'Advance Feeder Seats', variant: 'primary' }
+      );
+    } else {
+      execute();
+    }
+  };
+
   const handleSaveTemplate = async () => {
     if (!onSaveVenueTemplate || busyAction) return;
     setBusyAction('save_template');
@@ -1408,11 +1536,33 @@ export default function FreerollOpsPanel({
       enterpriseRoi ||
       {};
     return {
-      totalHours: Number(t.total_cash_hours ?? t.total_hours_logged ?? roi.totalHoursLogged) || 0,
-      promoSpend: Number(t.total_promo_spend ?? t.net_house_cost ?? roi.netHouseCost) || 0,
-      addonRevenue: Number(t.total_addon_revenue ?? t.dealer_addon_revenue ?? roi.dealerAddonRevenue) || 0,
-      estRoomRevenue: Number(t.estimated_room_revenue ?? roi.estimatedRoomRevenue) || 0,
-      roiRatio: t.roi_ratio ?? roi.roiRatio ?? null,
+      totalHours:
+        Number(
+          t.total_qualifying_cash_hours ??
+            t.total_cash_hours ??
+            t.total_hours_logged ??
+            roi.totalHoursLogged
+        ) || 0,
+      promoSpend:
+        Number(
+          t.net_house_promo_spend ??
+            t.total_promo_spend ??
+            t.net_house_cost ??
+            roi.netHouseCost
+        ) || 0,
+      addonRevenue:
+        Number(
+          t.dealer_addon_revenue ??
+            t.total_addon_revenue ??
+            roi.dealerAddonRevenue
+        ) || 0,
+      estRoomRevenue:
+        Number(
+          t.estimated_incremental_room_revenue ??
+            t.estimated_room_revenue ??
+            roi.estimatedRoomRevenue
+        ) || 0,
+      roiRatio: t.net_roi_ratio ?? t.roi_ratio ?? roi.roiRatio ?? null,
     };
   }, [enterpriseRoi, roi]);
 
@@ -1669,6 +1819,38 @@ export default function FreerollOpsPanel({
             <GitMerge className="w-3.5 h-3.5" />
             Merge Day 1 Flights
             {showMergeDrawer ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </SatinButton>
+
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            disabled={Boolean(busyAction)}
+            data-testid="link-promo-fund-btn"
+            onClick={handleLinkPromoFund}
+            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+          >
+            {busyAction === 'link_promo_fund' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <DollarSign className="w-3.5 h-3.5" />
+            )}
+            Link Promo Fund
+          </SatinButton>
+
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            disabled={Boolean(busyAction)}
+            data-testid="advance-feeder-seats-btn"
+            onClick={handleAdvanceFeederSeats}
+            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+          >
+            {busyAction === 'advance_feeder_seats' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <GitMerge className="w-3.5 h-3.5" />
+            )}
+            Advance Feeder Seats
           </SatinButton>
 
           <SatinButton
@@ -1960,6 +2142,7 @@ export default function FreerollOpsPanel({
               <SatinButton
                 variant="secondary"
                 size="sm"
+                disabled={Boolean(busyAction)}
                 data-testid="open-closeout-packet-btn"
                 onClick={() =>
                   handleOpenComplianceUrl(
@@ -1975,6 +2158,7 @@ export default function FreerollOpsPanel({
               <SatinButton
                 variant="secondary"
                 size="sm"
+                disabled={Boolean(busyAction)}
                 data-testid="download-iris-csv-btn"
                 onClick={() =>
                   handleOpenComplianceUrl(
@@ -1990,6 +2174,7 @@ export default function FreerollOpsPanel({
               <SatinButton
                 variant="secondary"
                 size="sm"
+                disabled={Boolean(busyAction)}
                 data-testid="open-tax-form-html-btn"
                 onClick={() =>
                   handleOpenComplianceUrl(
@@ -2005,6 +2190,7 @@ export default function FreerollOpsPanel({
               <SatinButton
                 variant="secondary"
                 size="sm"
+                disabled={Boolean(busyAction)}
                 data-testid="open-toke-report-html-btn"
                 onClick={() =>
                   handleOpenComplianceUrl(
@@ -2020,6 +2206,7 @@ export default function FreerollOpsPanel({
               <SatinButton
                 variant="secondary"
                 size="sm"
+                disabled={Boolean(busyAction)}
                 data-testid="download-toke-report-csv-btn"
                 onClick={() =>
                   handleOpenComplianceUrl(
@@ -2164,7 +2351,14 @@ export default function FreerollOpsPanel({
                   <div className="p-2 rounded-lg bg-[#132240] border border-[#445E77]">
                     <p className="text-[10px] uppercase font-semibold text-[#BDD0E2]">Tables &amp; Dealers</p>
                     <p className="text-xs font-bold text-[#FFFFFF] mt-0.5">
-                      {Number(dryRunResult.tables_needed ?? 0)} Tables · {Number(dryRunResult.dealers_needed ?? dryRunResult.dealers_recommended ?? 0)} Dealers
+                      {Number(dryRunResult.staffing_forecast?.tablesNeeded ?? dryRunResult.tables_needed ?? 0)} Tables ·{' '}
+                      {Number(
+                        dryRunResult.staffing_forecast?.dealersRecommended ??
+                          dryRunResult.dealers_needed ??
+                          dryRunResult.dealers_recommended ??
+                          0
+                      )}{' '}
+                      Dealers
                     </p>
                   </div>
                   <div className="p-2 rounded-lg bg-[#132240] border border-[#445E77]">
@@ -2181,9 +2375,9 @@ export default function FreerollOpsPanel({
                     </p>
                   </div>
                 </div>
-                {asArray(dryRunResult.payout_splits || dryRunResult.payouts).length > 0 && (
+                {asArray(dryRunResult.payout_breakdown || dryRunResult.payout_splits || dryRunResult.payouts).length > 0 && (
                   <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                    {asArray(dryRunResult.payout_splits || dryRunResult.payouts).slice(0, 6).map((p, idx) => {
+                    {asArray(dryRunResult.payout_breakdown || dryRunResult.payout_splits || dryRunResult.payouts).slice(0, 6).map((p, idx) => {
                       const amt = Number(p.amount ?? p.payout_amount ?? 0);
                       const taxLabel = amt >= 5000 ? 'W-2G' : amt >= 600 ? '1099-MISC' : null;
                       return (
@@ -2232,7 +2426,8 @@ export default function FreerollOpsPanel({
                   >
                     Calibrated Show-Up Rate:{' '}
                     {Number(
-                      optimizerData.calibrated_show_up_rate_pct ??
+                      optimizerData.calibration?.overall_show_rate_pct ??
+                        optimizerData.calibrated_show_up_rate_pct ??
                         optimizerData.historical_show_up_rate_pct ??
                         optimizerData.show_up_rate_pct ??
                         78
@@ -2317,13 +2512,28 @@ export default function FreerollOpsPanel({
                           Qualifiers: <strong className="text-[#FFFFFF]">{sc.projected_qualifiers ?? sc.qualifiers ?? 0}</strong>
                         </span>
                         <span>
-                          Tables: <strong className="text-[#FFFFFF]">{sc.projected_tables ?? sc.tables_needed ?? 0}</strong>
+                          Tables:{' '}
+                          <strong className="text-[#FFFFFF]">
+                            {sc.projected_tables_needed ?? sc.projected_tables ?? sc.tables_needed ?? 0}
+                          </strong>
                         </span>
                         <span>
-                          Expected: <strong className="text-[#FFFFFF]">{sc.expected_turnout ?? sc.projected_turnout ?? sc.projected_qualifiers ?? 0}</strong>
+                          Expected:{' '}
+                          <strong className="text-[#FFFFFF]">
+                            {sc.projected_expected_turnout ??
+                              sc.expected_turnout ??
+                              sc.projected_turnout ??
+                              sc.projected_qualifiers ??
+                              0}
+                          </strong>
                         </span>
                         <span>
-                          Est. ROI: <strong className="text-[#F2F7FF]">{sc.roi_ratio != null ? `${sc.roi_ratio}x` : 'N/A'}</strong>
+                          Est. ROI:{' '}
+                          <strong className="text-[#F2F7FF]">
+                            {(sc.projected_roi_ratio ?? sc.roi_ratio) != null
+                              ? `${sc.projected_roi_ratio ?? sc.roi_ratio}x`
+                              : 'N/A'}
+                          </strong>
                         </span>
                       </div>
                     </div>
@@ -3095,16 +3305,54 @@ export default function FreerollOpsPanel({
                         <strong className="text-white">{club.venue_name || club.name || `Sister Club #${idx + 1}`}</strong>
                         <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#BDD0E2]">
                           <span>
-                            Hours: <strong className="text-white">{Number(club.total_hours_logged ?? club.cash_hours ?? 0).toLocaleString()}</strong>
+                            Hours:{' '}
+                            <strong className="text-white">
+                              {Number(
+                                club.total_qualifying_cash_hours ??
+                                  club.total_hours_logged ??
+                                  club.cash_hours ??
+                                  0
+                              ).toLocaleString()}
+                            </strong>
                           </span>
                           <span>
-                            Spend: <strong className="text-white">${Number(club.promo_spend ?? club.net_house_cost ?? 0).toLocaleString()}</strong>
+                            Spend:{' '}
+                            <strong className="text-white">
+                              ${Number(
+                                club.net_house_promo_spend ??
+                                  club.promo_spend ??
+                                  club.net_house_cost ??
+                                  0
+                              ).toLocaleString()}
+                            </strong>
                           </span>
                           <span>
-                            Add-Ons: <strong className="text-[#F2F7FF]">${Number(club.addon_revenue ?? club.dealer_addon_revenue ?? 0).toLocaleString()}</strong>
+                            Add-Ons:{' '}
+                            <strong className="text-[#F2F7FF]">
+                              ${Number(
+                                club.dealer_addon_revenue ??
+                                  club.addon_revenue ??
+                                  0
+                              ).toLocaleString()}
+                            </strong>
                           </span>
                           <span>
-                            ROI: <strong className="text-white">{club.roi_ratio != null ? `${club.roi_ratio}x` : 'N/A'}</strong>
+                            Room Rev:{' '}
+                            <strong className="text-[#F2F7FF]">
+                              ${Number(
+                                club.estimated_incremental_room_revenue ??
+                                  club.estimated_room_revenue ??
+                                  0
+                              ).toLocaleString()}
+                            </strong>
+                          </span>
+                          <span>
+                            ROI:{' '}
+                            <strong className="text-white">
+                              {(club.net_roi_ratio ?? club.roi_ratio) != null
+                                ? `${club.net_roi_ratio ?? club.roi_ratio}x`
+                                : 'N/A'}
+                            </strong>
                           </span>
                         </div>
                       </div>

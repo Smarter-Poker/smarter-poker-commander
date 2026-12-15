@@ -13,11 +13,12 @@ import {
   tFreeroll,
   computeCutoffCountdownAlert,
 } from '../../src/lib/commander/freerollBilingual';
+import { isWithinOffPeakWindow } from '../../src/lib/commander/freerollOperations';
 
 const ROOT = process.cwd();
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
-function extractPureFunction(relPath, startMarker, endMarker, fnName) {
+function extractPureFunction(relPath, startMarker, endMarker, fnName, bindings = {}) {
   const src = read(relPath);
   const start = src.indexOf(startMarker);
   const end = src.indexOf(endMarker, start);
@@ -28,14 +29,17 @@ function extractPureFunction(relPath, startMarker, endMarker, fnName) {
   const transpiled = ts.transpileModule(`${slice}\nreturn ${fnName};`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  return new Function(transpiled)();
+  const keys = Object.keys(bindings);
+  const values = keys.map((k) => bindings[k]);
+  return new Function(...keys, transpiled)(...values);
 }
 
 const resolveWaitlistFreerollBadge = extractPureFunction(
   'pages/commander/displays/waitlist.js',
   'function resolveWaitlistFreerollBadge',
   'function queuePages',
-  'resolveWaitlistFreerollBadge'
+  'resolveWaitlistFreerollBadge',
+  { isWithinOffPeakWindow }
 );
 
 const formatFreerollQuickLookupStatus = extractPureFunction(
@@ -148,11 +152,12 @@ describe('Free Rolls Phase 5 - Waitlist 2x Badges & Floor Cmd+K Formatting', () 
         status: 'qualifying',
         qualification_type: 'cash_hours',
         qualification_game_types: ['nlh', 'plo'],
-        settings: { off_peak_multiplier: 2 },
+        settings: { off_peak_multiplier: 2, off_peak_schedule: 'Mon-Thu 10:00-14:00' },
       },
     ];
-    expect(resolveWaitlistFreerollBadge('NLH $1/$2', offPeakFreerolls)).toBe('2x Freeroll Hours Active');
-    expect(resolveWaitlistFreerollBadge('LHE $4/$8', offPeakFreerolls)).toBe('');
+    const inWindowIso = '2026-12-14T11:30:00Z';
+    expect(resolveWaitlistFreerollBadge('NLH $1/$2', offPeakFreerolls, inWindowIso)).toBe('2x Freeroll Hours Active');
+    expect(resolveWaitlistFreerollBadge('LHE $4/$8', offPeakFreerolls, inWindowIso)).toBe('');
 
     const stakeFreerolls = [
       {

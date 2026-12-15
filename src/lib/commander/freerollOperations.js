@@ -269,19 +269,25 @@ export function computeFreerollRoi(freeroll, rows = [], { estimatedHourlyRoomRev
 export function computeProgressivePool(freeroll, totalHoursLogged = 0) {
   const settings = normalizeFreerollSettings(freeroll?.settings);
   const basePool = Math.max(0, Number(freeroll?.prize_pool) || 0);
+  const persistedAccrued = Math.max(0, Number(freeroll?.progressive_pool_accrued) || 0);
   const cfg = settings.progressive_pool || {};
   if (!cfg.enabled) {
     return {
       enabled: false,
       basePool,
-      accruedAmount: Math.max(0, Number(freeroll?.progressive_pool_accrued) || 0),
+      accruedAmount: persistedAccrued,
       effectivePrizePool: basePool,
     };
   }
   const rate = Math.max(0, Number(cfg.rate_per_hour) || 0);
   const cap = Math.max(0, Number(cfg.cap) || 0);
-  const rawAccrued = Math.round(Math.max(0, Number(totalHoursLogged) || 0) * rate * 100) / 100;
-  const accruedAmount = cap > 0 ? Math.min(cap, rawAccrued) : rawAccrued;
+  const hours = Math.max(0, Number(totalHoursLogged) || 0);
+  const rawAccrued = Math.round(hours * rate * 100) / 100;
+  const computedAccrued = cap > 0 ? Math.min(cap, rawAccrued) : rawAccrued;
+  const accruedAmount =
+    hours <= 0
+      ? Math.max(computedAccrued, persistedAccrued)
+      : computedAccrued;
   return {
     enabled: true,
     basePool,
