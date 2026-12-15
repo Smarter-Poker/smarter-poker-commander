@@ -268,6 +268,9 @@ test('staff Season Console operates Standings, Direct Schedule, Offline Finish S
 
   await expect(page.getByText('Austin Championship League').first()).toBeVisible();
 
+  // Expand the Austin Championship League card to reveal the Season Console button
+  await page.getByText('Austin Championship League').first().click();
+
   // Open the Season Console for Austin Championship League
   const consoleBtn = page.getByRole('button', { name: /Season Console/i }).first();
   await expect(consoleBtn).toBeVisible();
