@@ -206,14 +206,16 @@ export function buildReportCSV(tab, reportData, tournamentId) {
     }
 
     if (tab === 'bounties') {
-        const lines = [['Rank', 'Player', 'Knockouts', 'Bounty Winnings', 'Current Head Value', 'Status'].map(csvCell).join(',')];
+        const mystery = reportData.summary?.tournament_type === 'mystery_bounty';
+        const lines = [['Rank', 'Player', 'Knockouts', 'Bounty Winnings',
+            ...(mystery ? ['Finish Prize', 'Total Payout'] : ['Current Head Value']), 'Status'].map(csvCell).join(',')];
         (reportData.bounty_leaderboard || []).forEach((b, idx) => {
             lines.push([
                 idx + 1,
                 b.player_name || 'Player',
                 Number(b.knockouts) || 0,
                 Number(b.bounty_winnings) || 0,
-                Number(b.bounty_value) || 0,
+                ...(mystery ? [b.finish_prize, b.total_payout] : [Number(b.bounty_value) || 0]),
                 b.status || ''
             ].map(csvCell).join(','));
         });
@@ -505,12 +507,14 @@ export default function TDReports() {
             return;
         }
         const tName = reportData?.tournament_name || 'Tournament';
+        const mystery = reportData?.summary?.tournament_type === 'mystery_bounty';
         const rowsHtml = leaders.map((b, i) => `<tr>
             <td class="num">${i + 1}</td>
             <td>${escapeHtml(b.player_name)}</td>
             <td class="num">${Number(b.knockouts) || 0}</td>
             <td class="num">${escapeHtml(formatMoney(b.bounty_winnings))}</td>
-            <td class="num">${escapeHtml(formatMoney(b.bounty_value))}</td>
+            ${mystery ? `<td class="num">${escapeHtml(formatMoney(b.finish_prize))}</td>` : ''}
+            <td class="num">${escapeHtml(formatMoney(mystery ? b.total_payout : b.bounty_value))}</td>
         </tr>`).join('');
         pw.document.write(`<!DOCTYPE html><html><head><title>Bounty Leaderboard Sheet</title>
 <style>
@@ -526,7 +530,7 @@ td.num, th.num { text-align: right; }
 <h1>Bounty Leaderboard</h1>
 <div class="meta"><strong>${escapeHtml(tName)}</strong> &middot; Bounty Pool ${escapeHtml(formatMoney(reportData?.summary?.bounty_pool))} &middot; Paid On Knockouts ${escapeHtml(formatMoney(reportData?.summary?.total_bounty_winnings))} &middot; ${escapeHtml(new Date().toLocaleString())}</div>
 <table>
-  <thead><tr><th class="num">#</th><th>Player</th><th class="num">Knockouts</th><th class="num">Bounty Winnings</th><th class="num">Head Value</th></tr></thead>
+  <thead><tr><th class="num">#</th><th>Player</th><th class="num">Knockouts</th><th class="num">Bounty Winnings</th>${mystery ? '<th class="num">Finish Prize</th><th class="num">Total Payout</th>' : '<th class="num">Head Value</th>'}</tr></thead>
   <tbody>${rowsHtml}</tbody>
 </table>
 </body></html>`);
@@ -931,12 +935,13 @@ td.num, th.num { text-align: right; }
                                                         <p className="text-sm font-medium text-[#F2F7FF] truncate">{b.player_name}</p>
                                                         <p className="text-xs text-[#BDD0E2]">
                                                             {Number(b.knockouts) || 0} Knockout{Number(b.knockouts) === 1 ? '' : 's'}
+                                                            {b.total_payout != null && <> · <span>Prize</span> {formatMoney(b.finish_prize)} · <span>Bounty Winnings</span> {formatMoney(b.bounty_winnings)}</>}
                                                             {Number(b.bounty_value) > 0 ? ` · Head ${formatMoney(b.bounty_value)}` : ''}
                                                             {b.table_number ? ` · T${b.table_number}-S${b.seat_number ?? '-'}` : ''}
                                                         </p>
                                                     </div>
                                                     <span className="text-sm font-bold text-[#F2F7FF] flex-shrink-0">
-                                                        {formatMoney(b.bounty_winnings)}
+                                                        {b.total_payout != null ? <><span>Total Payout</span> {formatMoney(b.total_payout)}</> : formatMoney(b.bounty_winnings)}
                                                     </span>
                                                 </div>
                                             ))}

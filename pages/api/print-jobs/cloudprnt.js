@@ -51,12 +51,39 @@ function timingSafeHexEquals(a, b) {
   }
 }
 
-function extractToken(req) {
-  const auth = String(req.headers.authorization || '').trim();
-  if (/^Bearer\s+/i.test(auth)) return auth.replace(/^Bearer\s+/i, '').trim();
-  const hdr = String(req.headers['x-cloudprnt-token'] || '').trim();
-  if (hdr) return hdr;
-  return String(req.query.token || '').trim();
+const voucherPattern = /^([a-f\d-]{36})\.([a-f\d]{24})$/i;
+
+function printerTokens(req) {
+  // Star appends token=<job> to the configured URL, which can already
+  // contain token=<venue>. The printer must still authenticate separately.
+  const bearer = /^Bearer\s+(.+)$/i.exec(String(req.headers.authorization || '').trim());
+  const query = Array.isArray(req.query.token) ? [...req.query.token] : [req.query.token];
+  const token = String(bearer?.[1] || req.headers['x-cloudprnt-token'] || query.shift() || '').trim();
+  const jobToken = String(req.query.jobToken || req.query.token_job || query.pop() || '').trim();
+  return { token, jobToken };
+}
+
+// The voucher already has its event currency, selected prize and running
+// bounties formatted. Preserve them verbatim, including the full reference.
+function voucherText(receipt, reprint, width, center, rule) {
+  const clean = (value) => String(value ?? '').replace(/[\p{Cc}\s]+/gu, ' ').trim();
+  const lines = [];
+  if (reprint || receipt.isReprint) lines.push(center('*** REPRINT ***'));
+  lines.push(center(clean(receipt.venueName).toUpperCase()), center(clean(receipt.title)), rule);
+  for (const field of receipt.lines) {
+    const label = clean(field.label) + ':';
+    const value = clean(field.value);
+    if (label.length + value.length + 1 <= width) {
+      lines.push(label + ' ' + value);
+    } else {
+      lines.push(label);
+      const characters = Array.from(value);
+      for (let i = 0; i < characters.length; i += width) lines.push(characters.slice(i, i + width).join(''));
+    }
+  }
+  lines.push(rule, center(clean(receipt.copyLabel)));
+  for (const note of receipt.footer) lines.push(center(clean(note)));
+  return lines.join('\n');
 }
 
 export function formatPrintJobForCloudPrntText(job) {
@@ -82,6 +109,10 @@ export function formatPrintJobForCloudPrntText(job) {
     ].join('\n'));
   } else {
     for (const r of receipts) {
+      if (job.payload.mystery_bounty_voucher) {
+        blocks.push(voucherText(r, job.source === 'reprint', width, center, rule));
+        continue;
+      }
       const lines = [];
       if (r.venue_name || r.venueName) lines.push(center(String(r.venue_name || r.venueName).toUpperCase()));
       lines.push(center(String(r.title || job?.title || 'RECEIPT').toUpperCase()));
@@ -126,7 +157,7 @@ export default async function handler(req, res) {
     }
 
     const venueId = Number(req.query.venue_id);
-    const token = extractToken(req);
+    const { token, jobToken } = printerTokens(req);
     if (!Number.isInteger(venueId) || venueId <= 0 || !token || token.length < 16) {
       return res.status(401).json({ success: false, error: 'Unauthorized CloudPRNT Request' });
     }
@@ -150,9 +181,20 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
+      // A paper-out interruption may be followed by a poll carrying the
+      // previous job token, without a DELETE. Resume only its active claim.
+      const resume = voucherPattern.exec(req.body?.jobToken || '');
+      if (resume && !req.body.printingInProgress && /^2/.test(req.body.statusCode)) {
+        const { data: active, error } = await supabase.from('commander_print_jobs')
+          .select('id').eq('id', resume[1]).eq('venue_id', venueId).eq('status', 'printing')
+          .eq('payload->>cloudprnt_claim', resume[2]).is('payload->>print_delivery_review', null)
+          .maybeSingle();
+        if (error) throw error;
+        if (active) return res.status(200).json({ jobReady: true, jobToken: resume[0], mediaTypes: ['text/plain'] });
+      }
       const { data: queuedJobs, error: qErr } = await supabase
         .from('commander_print_jobs')
-        .select('id, created_at')
+        .select('id, created_at, mystery_bounty_voucher:payload->mystery_bounty_voucher')
         .eq('venue_id', venueId)
         .eq('status', 'queued')
         .order('created_at', { ascending: true })
@@ -166,23 +208,28 @@ export default async function handler(req, res) {
       if (!nextJob) {
         return res.status(200).json({ jobReady: false });
       }
+      // Two printers can poll before either fetches. Bind the winning
+      // voucher claim to one opaque token, with retries for that token only.
+      const voucher = nextJob.mystery_bounty_voucher || nextJob.payload?.mystery_bounty_voucher;
       return res.status(200).json({
         jobReady: true,
-        jobToken: String(nextJob.id),
+        jobToken: voucher ? `${nextJob.id}.${crypto.randomBytes(12).toString('hex')}` : String(nextJob.id),
         mediaTypes: ['text/plain'],
       });
     }
 
-    const jobToken = String(req.query.jobToken || req.query.token_job || '').trim();
     if (!jobToken) {
       return res.status(400).json({ success: false, error: 'Job Token Required' });
     }
+    const voucherToken = voucherPattern.exec(jobToken);
+    const jobId = voucherToken?.[1] || jobToken;
+    const claim = voucherToken?.[2];
 
     if (req.method === 'GET') {
       const { data: job, error: jErr } = await supabase
         .from('commander_print_jobs')
         .select('*')
-        .eq('id', jobToken)
+        .eq('id', jobId)
         .eq('venue_id', venueId)
         .maybeSingle();
 
@@ -190,7 +237,23 @@ export default async function handler(req, res) {
         return res.status(404).json({ success: false, error: 'Print Job Not Found' });
       }
 
-      if (job.status === 'queued') {
+      if (job.payload?.mystery_bounty_voucher || claim) {
+        const conflict = () => res.status(409).json({ success: false, error: 'Voucher Unavailable For This Claim' });
+        if (!claim || !job.payload?.mystery_bounty_voucher || job.payload.print_delivery_review) return conflict();
+        if (job.status === 'queued' && job.payload.cloudprnt_claim !== claim) {
+          const { data: claimed, error } = await supabase.from('commander_print_jobs')
+            .update({
+              status: 'printing', claimed_at: new Date().toISOString(), error: null,
+              payload: { ...job.payload, cloudprnt_claim: claim },
+            })
+            .eq('id', job.id).eq('venue_id', venueId).eq('status', 'queued')
+            .select('id').maybeSingle();
+          if (error) throw error;
+          if (!claimed) return conflict();
+        } else if (job.status !== 'printing' || job.payload.cloudprnt_claim !== claim) {
+          return conflict();
+        }
+      } else if (job.status === 'queued') {
         const { error: claimErr } = await supabase
           .from('commander_print_jobs')
           .update({ status: 'printing', claimed_at: new Date().toISOString() })
@@ -208,21 +271,38 @@ export default async function handler(req, res) {
 
     // DELETE (Star CloudPRNT completion ack)
     const code = String(req.query.code || '200').trim();
-    const ok = /^2\d\d/.test(code);
+    const ok = /^2\d\d/.test(code) || code.toUpperCase() === 'OK';
     const updatePatch = ok
       ? { status: 'printed', printed_at: new Date().toISOString(), error: null }
       : { status: 'queued', error: `CloudPRNT Status ${code.slice(0, 40)}` };
 
-    const { error: ackErr } = await supabase
+    const ack = supabase
       .from('commander_print_jobs')
       .update(updatePatch)
-      .eq('id', jobToken)
+      .eq('id', jobId)
       .eq('venue_id', venueId);
 
-    if (ackErr) {
-      return res.status(500).json({ success: false, error: 'Failed To Update Print Job Status' });
+    if (claim) {
+      const { data: completed, error } = await ack.eq('status', 'printing')
+        .eq('payload->>cloudprnt_claim', claim).is('payload->>print_delivery_review', null)
+        .select('id').maybeSingle();
+      if (error) throw error;
+      let acknowledged = Boolean(completed);
+      if (!acknowledged && ok) {
+        // A lost response to a successful DELETE must not create a new job.
+        const { data: printed, error: readError } = await supabase.from('commander_print_jobs')
+          .select('id').eq('id', jobId).eq('venue_id', venueId).eq('status', 'printed')
+          .eq('payload->>cloudprnt_claim', claim).maybeSingle();
+        if (readError) throw readError;
+        acknowledged = Boolean(printed);
+      }
+      if (!acknowledged) return res.status(409).json({ success: false, error: 'Voucher Claim Has Changed' });
+    } else {
+      const { error: ackErr } = await ack.is('payload->>mystery_bounty_voucher', null);
+      if (ackErr) {
+        return res.status(500).json({ success: false, error: 'Failed To Update Print Job Status' });
+      }
     }
-
     return res.status(200).json({ success: true, status: updatePatch.status });
   } catch (err) {
     try {

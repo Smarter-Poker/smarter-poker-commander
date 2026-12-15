@@ -318,7 +318,8 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   // ── Expected out ─────────────────────────────────────────────────────────
   const expectedPayouts = money(live.reduce((s, e) => s + (Number(e.payout_amount) || 0), 0));
   const expectedBountyWinnings = money(
-    hasBounties(tournament) ? live.reduce((s, e) => s + entryBountyWinnings(e), 0) : 0
+    hasBounties(tournament) || tournament.tournament_type === 'mystery_bounty'
+      ? live.reduce((s, e) => s + entryBountyWinnings(e), 0) : 0
   );
   // 2026-08-22: bounty money is handed over AT THE TABLE from the dealer's
   // rack the moment a knockout happens, not from the cage drawer at the end,

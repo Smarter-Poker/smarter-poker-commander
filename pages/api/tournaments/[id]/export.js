@@ -28,6 +28,7 @@ import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
 import { buildReconciliation } from './reconciliation';
 import { readTournamentRows } from '../../../../src/lib/commander/readTournamentRows';
 import { buildHendonMobCSV, buildHendonMobJSON } from '../../exports/hendon-mob';
+import { mysteryPayouts } from '../../../../src/lib/commander/mysteryPayouts';
 import { entryBountyWinnings, entryBountyValue, hasBounties } from '../../../../src/lib/commander/tournamentBounty';
 import { assessEntryW2G, entryTotalInvested } from '../../../../src/lib/commander/taxEvents';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
@@ -326,7 +327,8 @@ function buildStructurePlayed(tournament) {
 function buildPacket({ tournament, venue, entries, reconciliation, taxEvents }) {
   const live = entries.filter(e => e.status !== 'cancelled');
   const nameOf = (e) => e?.profiles?.display_name || e?.player_name || 'Player';
-  const bounties = hasBounties(tournament);
+  const mystery = tournament.tournament_type === 'mystery_bounty';
+  const bounties = mystery || hasBounties(tournament);
 
   const finishingOrder = live
     .filter(e => Number(e.finish_position) > 0)
@@ -445,6 +447,7 @@ function buildPacket({ tournament, venue, entries, reconciliation, taxEvents }) 
     },
     payout_structure: tournament.payout_structure || null,
     finishing_order: finishingOrder,
+    ...(mystery ? { player_payouts: mysteryPayouts(live) } : {}),
     still_in_or_unranked: unfinished,
     w2g: {
       threshold_rule: 'Net Of That Entry Buy-In, More Than $5,000',
@@ -537,6 +540,14 @@ function buildFinishingOrderCSV(packet) {
       csvCell(r.eliminated_at || ''),
       r.w2g_required ? 'Yes' : 'No'
     ].join(','));
+  }
+
+  if (packet.player_payouts?.length) {
+    lines.push('');
+    lines.push(['Player', 'Entries', 'Table Bounties', 'Finish Prize', 'Total Payout'].map(csvCell).join(','));
+    for (const r of packet.player_payouts) {
+      lines.push([csvCell(r.player_name), r.entries, r.bounty_winnings, r.finish_prize, r.total_payout].join(','));
+    }
   }
 
   if (packet.still_in_or_unranked.length > 0) {
