@@ -3365,7 +3365,7 @@ const headers = { 'Content-Type': 'application/json' };
                                 data-testid="open-quick-pair-btn"
                                 style={{ minHeight: 44 }}
                             >
-                                <Tablet size={16} aria-hidden="true" /> Assign This Tablet
+                                Assign This Tablet
                             </SatinButton>
                             <SatinButton
                                 variant="secondary"
@@ -3374,7 +3374,7 @@ const headers = { 'Content-Type': 'application/json' };
                                 data-testid="open-qr-scanner-btn"
                                 style={{ minHeight: 44 }}
                             >
-                                <ScanLine size={16} aria-hidden="true" /> Scan Pairing QR
+                                Scan Pairing QR
                             </SatinButton>
                             <SatinButton variant={showAssignPanel ? 'secondary' : 'primary'} size="lg"
                                 pressed={!showAssignPanel} onClick={() => setShowAssignPanel(false)}>Live Tables</SatinButton>

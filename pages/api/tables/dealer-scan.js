@@ -14,11 +14,10 @@ import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { LIVE_SEAT_STATUSES } from '../../../src/lib/commander/tournamentSeating';
 import {
-  parseScanPayload,
-  assertCardMatchesVenue,
-  escapeIlikeExact,
-  lookupVenueMemberByScan,
-} from '../../../src/lib/commander/memberQrLookup';
+  resolveStaffByQrScan,
+  isDealerEligibleRole,
+  matchActiveDealerRow,
+} from '../../../src/lib/commander/staffQrResolver';
 import {
   resolveTableTabletCaller,
   denyWrongDeviceTable,
@@ -67,15 +66,6 @@ export default async function handler(req, res) {
           if (!qr_code || typeof qr_code !== 'string') {
               return res.status(400).json({ success: false, error: 'QR Code Is Required' });
           }
-          const lookupCode = parseScanPayload(qr_code);
-          if (!lookupCode || lookupCode.length > 128) {
-              return res.status(400).json({ success: false, error: 'Invalid QR Code Format' });
-          }
-          const otherClub = assertCardMatchesVenue(lookupCode, venue_id);
-          if (otherClub) {
-              return res.status(403).json({ success: false, code: otherClub.code, error: otherClub.error });
-          }
-          const exactPattern = escapeIlikeExact(lookupCode);
           if (caller.access === 'device') {
               if (game_id) {
                   return res.status(403).json({
@@ -89,71 +79,30 @@ export default async function handler(req, res) {
               table_number = caller.tableNumber;
           }
 
-          // Look up dealer by QR code (exact index hit first, then case-insensitive fallback, strictly scoped to venue_id)
-          let { data: staffList, error: staffListErr } = await getSupabase()
-              .from('commander_staff')
-              .select('id, user_id, display_name, role, venue_id')
-              .eq('qr_code', lookupCode)
-              .eq('venue_id', venue_id)
-              .eq('is_active', true)
-              .limit(1);
-          if (staffListErr) throw staffListErr;
-
-          let staff = staffList?.[0];
-
-          if (!staff) {
-              const { data: staffCi, error: staffCiErr } = await getSupabase()
-                  .from('commander_staff')
-                  .select('id, user_id, display_name, role, venue_id')
-                  .ilike('qr_code', exactPattern)
-                  .eq('venue_id', venue_id)
-                  .eq('is_active', true)
-                  .limit(1);
-              if (staffCiErr) throw staffCiErr;
-              staff = staffCi?.[0];
-          }
-
-          // Fallback: authoritative member lookup (handles static CMD-, rotating CMDV2.,
-          // member_number, CARD_REVOKED, and CARD_OTHER_VENUE cleanly)
-          if (!staff) {
-              const memberLookup = await lookupVenueMemberByScan(getSupabase(), {
-                  venueId: venue_id,
-                  rawInput: qr_code,
-                  detectOtherClubQr: true,
-              });
-              if (!memberLookup.ok && (memberLookup.status === 403 || memberLookup.status === 503 || (memberLookup.status === 409 && memberLookup.code === 'CARD_REPLACED'))) {
-                  return res.status(memberLookup.status).json({
+          // Resolve scanned QR / club number to an active staff member at this venue
+          // (supports STAFF- badges AND employee player cards linked by member_id, user_id, email, or phone)
+          const resolvedStaff = await resolveStaffByQrScan(getSupabase(), {
+              venueId: venue_id,
+              rawInput: qr_code,
+          });
+          if (!resolvedStaff.ok) {
+              if (resolvedStaff.status === 400 || resolvedStaff.status === 403 || resolvedStaff.status === 503 || (resolvedStaff.status === 409 && resolvedStaff.code === 'CARD_REPLACED')) {
+                  return res.status(resolvedStaff.status).json({
                       success: false,
-                      ...(memberLookup.code ? { code: memberLookup.code } : {}),
-                      error: memberLookup.error,
+                      ...(resolvedStaff.code ? { code: resolvedStaff.code } : {}),
+                      error: resolvedStaff.error,
                   });
               }
-              const matchedMember = memberLookup.ok ? memberLookup.member : null;
-              if (matchedMember) {
-                  if (matchedMember.membership_status === 'banned' || matchedMember.membership_status === 'suspended') {
-                      return res.status(403).json({
-                          success: false,
-                          code: matchedMember.membership_status === 'banned' ? 'MEMBER_BANNED' : 'MEMBER_SUSPENDED',
-                          error: 'Employee Account Is Suspended Or Banned',
-                      });
-                  }
-                  const { data: linkedStaff, error: linkedStaffErr } = await getSupabase()
-                      .from('commander_staff')
-                      .select('id, user_id, display_name, role, venue_id')
-                      .eq('member_id', matchedMember.id)
-                      .eq('venue_id', venue_id)
-                      .eq('is_active', true)
-                      .limit(1);
-                  if (linkedStaffErr) throw linkedStaffErr;
-                  staff = linkedStaff?.[0];
-              }
+              return res.status(404).json({ success: false, error: 'Staff Member Not Found For This QR Code' });
           }
+          const staff = resolvedStaff.staff;
+          const matchedMember = resolvedStaff.member;
 
           if (!staff) {
               return res.status(404).json({ success: false, error: 'Staff Member Not Found For This QR Code' });
           }
 
-          if (!['dealer', 'dualrate', 'floor', 'manager', 'owner', 'admin'].includes(staff.role)) {
+          if (!isDealerEligibleRole(staff.role)) {
               return res.status(400).json({ success: false, error: `${staff.display_name} Is A ${staff.role}, Not A Dealer` });
           }
 
@@ -220,7 +169,7 @@ export default async function handler(req, res) {
           const nowIso = new Date(nowMs).toISOString();
           const { data: dealerRows, error: dealerRowsErr } = await sb
               .from('commander_dealers')
-              .select('id, user_id, name')
+              .select('id, user_id, name, employee_id')
               .eq('venue_id', venue_id)
               .eq('is_active', true)
               .limit(200);
@@ -228,12 +177,7 @@ export default async function handler(req, res) {
               console.warn('[tables/dealer-scan] commander_dealers query error:', dealerRowsErr.message || dealerRowsErr);
               return res.status(500).json({ success: false, error: 'Failed To Verify Active Dealer Roster' });
           }
-          const dealerList = Array.isArray(dealerRows) ? dealerRows : [];
-          const targetName = String(staff.display_name || '').trim().toLowerCase();
-          const matchedDealer = dealerList.find((d) => String(d.id) === String(staff.id))
-              || (staff.user_id ? dealerList.find((d) => d.user_id && String(d.user_id) === String(staff.user_id)) : null)
-              || (targetName ? dealerList.find((d) => String(d.name || '').trim().toLowerCase() === targetName) : null)
-              || null;
+          const matchedDealer = matchActiveDealerRow(dealerRows, { staff, member: matchedMember });
           if (!matchedDealer?.id) {
               return res.status(422).json({
                   success: false,

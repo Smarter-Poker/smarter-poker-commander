@@ -24,11 +24,10 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import {
-  lookupVenueMemberByScan,
-  parseScanPayload,
-  assertCardMatchesVenue,
-  escapeIlikeExact,
-} from '../../../src/lib/commander/memberQrLookup';
+  resolveStaffByQrScan,
+  isDealerEligibleRole,
+  matchActiveDealerRow,
+} from '../../../src/lib/commander/staffQrResolver';
 import {
   resolveTableTabletCaller,
   denyWrongDeviceTable,
@@ -97,133 +96,102 @@ export default async function handler(req, res) {
               return res.status(404).json({ success: false, error: 'Table Not Found At This Venue' });
           }
 
-          // 1. Check official commander_staff.qr_code first (e.g., STAFF-<venueId>-<hex> badges)
-          const cleanCode = parseScanPayload(qr_code);
-          const staffVenueRefusal = assertCardMatchesVenue(cleanCode, resolvedVenueId);
-          if (staffVenueRefusal) {
-              return res.status(staffVenueRefusal.status).json({
+          // Resolve scanned QR / club number to an active staff member at this venue
+          // (supports STAFF- badges AND employee player cards with a different club number)
+          const resolved = await resolveStaffByQrScan(getSupabase(), {
+              venueId: resolvedVenueId,
+              rawInput: qr_code,
+              allowLegacyEmployeeMember: true,
+          });
+          if (!resolved.ok) {
+              return res.status(resolved.status).json({
                   success: false,
-                  code: staffVenueRefusal.code,
-                  error: staffVenueRefusal.error,
+                  ...(resolved.code ? { code: resolved.code } : {}),
+                  error: resolved.status === 404
+                      ? 'Employee Not Found. QR Code Not Recognized.'
+                      : resolved.error,
               });
           }
 
-          let member = null;
-          let staffBadge = null;
-          if (cleanCode && !cleanCode.includes('*')) {
-              const { data: staffRows, error: staffLookupErr } = await getSupabase()
-                  .from('commander_staff')
-                  .select('id, venue_id, display_name, role, is_active, member_id')
-                  .eq('venue_id', resolvedVenueId)
-                  .ilike('qr_code', escapeIlikeExact(cleanCode))
-                  .eq('is_active', true)
-                  .limit(1);
-              if (staffLookupErr) throw staffLookupErr;
-              staffBadge = staffRows?.[0] || null;
-          }
+          const staffBadge = resolved.staff;
+          let member = resolved.member;
 
           if (staffBadge) {
-              if (!['dealer', 'dualrate', 'floor', 'manager', 'owner', 'admin'].includes(String(staffBadge.role || '').toLowerCase())) {
+              if (!isDealerEligibleRole(staffBadge.role)) {
                   return res.status(403).json({
                       success: false,
                       error: `${staffBadge.display_name || 'Staff Member'} Is A ${staffBadge.role}, Not A Dealer`,
                   });
               }
-              const parts = String(staffBadge.display_name || 'Dealer').trim().split(/\s+/);
-              member = {
-                  id: staffBadge.member_id || staffBadge.id,
-                  member_id: staffBadge.member_id || null,
-                  _is_staff_badge: true,
-                  venue_id: staffBadge.venue_id,
-                  first_name: parts[0] || 'Dealer',
-                  last_name: parts.slice(1).join(' '),
-                  member_type: 'employee',
-                  membership_status: 'active',
-              };
-          } else {
-              // 2. Fallback: authoritative case-insensitive, venue-scoped member QR / CMDV2 / member_number lookup
-              const lookup = await lookupVenueMemberByScan(getSupabase(), {
-                  venueId: resolvedVenueId,
-                  rawInput: qr_code,
-                  detectOtherClubQr: true,
-              });
-              if (!lookup.ok) {
-                  return res.status(lookup.status).json({
-                      success: false,
-                      ...(lookup.code ? { code: lookup.code } : {}),
-                      error: lookup.status === 404
-                          ? 'Employee Not Found. QR Code Not Recognized.'
-                          : lookup.error,
-                  });
+              if (!member) {
+                  const parts = String(staffBadge.display_name || 'Dealer').trim().split(/\s+/);
+                  member = {
+                      id: staffBadge.member_id || staffBadge.id,
+                      member_id: staffBadge.member_id || null,
+                      user_id: staffBadge.user_id || null,
+                      _is_staff_badge: true,
+                      venue_id: staffBadge.venue_id,
+                      first_name: parts[0] || 'Dealer',
+                      last_name: parts.slice(1).join(' '),
+                      member_type: 'employee',
+                      membership_status: 'active',
+                  };
               }
-              member = lookup.member;
           }
 
-          if (denyCrossVenue(res, { venue_id: caller.venueId }, member, 'Employee')) return;
+          if (denyCrossVenue(res, { venue_id: caller.venueId }, staffBadge || member, 'Employee')) return;
 
-          // Verify this is an employee (dealer/staff), not a player
-          if (member.member_type !== 'employee' && member.member_type !== 'admin') {
-              return res.status(403).json({
-                  success: false,
-                  error: 'This Card Belongs To A Player, Not An Employee. Only Employees Can Scan In As Dealer.'
-              });
-          }
-
-          // Check membership is active
-          if (member.membership_status === 'suspended' || member.membership_status === 'banned') {
+          // Check membership is active when a member row is present
+          if (member && (member.membership_status === 'suspended' || member.membership_status === 'banned')) {
               return res.status(403).json({
                   success: false,
                   error: 'Employee Account Is Suspended Or Banned.'
               });
           }
 
-          const dealerName = `${member.first_name} ${member.last_name}`.trim();
+          const dealerName = (
+              (staffBadge?.display_name && String(staffBadge.display_name).trim()) ||
+              `${member?.first_name || ''} ${member?.last_name || ''}`.trim() ||
+              'Dealer'
+          );
           const venueId = resolvedVenueId;
 
           // Resolve the dealer record in commander_dealers (FK target)
-          // Try to find by name match or staff linkage
           let dealerId = null;
-          const safeFirst = escapeIlike(member.first_name);
-          const safeLast = escapeIlike(member.last_name);
-          const { data: existingDealer, error: existingDealerErr } = await getSupabase()
+          const { data: venueDealers, error: venueDealersErr } = await getSupabase()
               .from('commander_dealers')
-              .select('id')
+              .select('id, user_id, name, employee_id, is_active')
               .eq('venue_id', venueId)
-              .ilike('name', `%${safeFirst}%${safeLast}%`)
-              .limit(1);
-          if (existingDealerErr) throw existingDealerErr;
+              .eq('is_active', true)
+              .limit(200);
+          if (venueDealersErr) throw venueDealersErr;
 
-          if (existingDealer?.[0]) {
-              dealerId = existingDealer[0].id;
-          } else {
-              // Also try matching by first + last name parts
-              const { data: nameMatch, error: nameMatchErr } = await getSupabase()
+          const matchedDealer = matchActiveDealerRow(venueDealers, { staff: staffBadge, member });
+          if (matchedDealer?.id) {
+              dealerId = matchedDealer.id;
+          } else if (staffBadge && isDealerEligibleRole(staffBadge.role)) {
+              // Authenticated tablet/staff scan for a verified active venue staff member
+              // with a dealer-eligible role who does not yet have a commander_dealers row.
+              const { data: createdDealer, error: createDealerErr } = await getSupabase()
                   .from('commander_dealers')
-                  .select('id, name')
-                  .eq('venue_id', venueId);
-              if (nameMatchErr) throw nameMatchErr;
-
-              const matched = (nameMatch || []).find(d => {
-                  const dName = (d.name || '').toLowerCase();
-                  return dName.includes(member.first_name.toLowerCase()) &&
-                      dName.includes(member.last_name.toLowerCase());
+                  .insert({
+                      venue_id: venueId,
+                      name: dealerName,
+                      user_id: staffBadge.user_id || member?.user_id || null,
+                      employee_id: staffBadge.id,
+                      skill_level: 3,
+                      certified_games: ['nlh'],
+                      is_active: true,
+                  })
+                  .select('id')
+                  .maybeSingle();
+              if (createDealerErr) throw createDealerErr;
+              dealerId = createdDealer?.id || null;
+          } else {
+              return res.status(404).json({
+                  success: false,
+                  error: 'Employee Not Found. QR Code Not Recognized.'
               });
-
-              if (matched) {
-                  dealerId = matched.id;
-              } else {
-                  // 2026-07-28 audit fix: this branch used to INSERT a commander_dealers
-                  // row from an unauthenticated request whenever name matching failed.
-                  // The 2026-07-25 hardening prohibits exactly that ("an unauthenticated
-                  // endpoint must not create display rows for arbitrary venues"), so an
-                  // unregistered dealer now gets a generic 404 - the same way the display
-                  // heartbeat 404s an unregistered device. Dealer records are created
-                  // through the authenticated dealers API.
-                  return res.status(404).json({
-                      success: false,
-                      error: 'Employee Not Found. QR Code Not Recognized.'
-                  });
-              }
           }
 
           if (!dealerId) {

@@ -384,6 +384,35 @@ async function handlePost(req, res) {
       });
     }
 
+    // Ensure dealers & dualrate staff immediately exist in commander_dealers so
+    // dealer badge / player-card table scan-in never fails with missing roster row.
+    if (staff && ['dealer', 'dualrate'].includes(String(role || '').toLowerCase()) && display_name) {
+      try {
+        const { data: existingDealer } = await getSupabase()
+          .from('commander_dealers')
+          .select('id')
+          .eq('venue_id', venue_id)
+          .ilike('name', display_name.trim())
+          .eq('is_active', true)
+          .limit(1);
+        if (!existingDealer?.[0]) {
+          await getSupabase()
+            .from('commander_dealers')
+            .insert({
+              venue_id,
+              name: display_name.trim(),
+              user_id: user_id || null,
+              employee_id: staff.id,
+              skill_level: 3,
+              certified_games: ['nlh'],
+              is_active: true,
+            });
+        }
+      } catch (dealerSyncErr) {
+        console.warn('[staff] auto-create commander_dealers warning (non-critical):', dealerSyncErr?.message || dealerSyncErr);
+      }
+    }
+
     if (authResult.staff) {
       await logAction(AuditActions.STAFF_ADD, {
         venueId: venue_id,
