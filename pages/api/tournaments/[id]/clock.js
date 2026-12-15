@@ -69,6 +69,8 @@ import {
 } from '../../../../src/lib/commander/tableTabletAuth';
 import { lateRegistrationFeed, loadClockExtras, requestedClockExtras } from '../../../../src/lib/commander/clockExtras';
 import { loadScreenClockPreset } from '../../../../src/lib/commander/screenClockPreset';
+import { describeNextColorUp } from '../../../../src/lib/commander/colorUpDisplay';
+import { sanitizePaSchedule } from '../../../../src/lib/commander/paScheduler';
 
 /**
  * Whether the caller of the public clock may see full player names on the
@@ -230,8 +232,27 @@ const VALID_VOICE_TOURNAMENT_TYPES = new Set([
 ]);
 const CUSTOM_PA_CLIP_URL_RE = /^(?:https:\/\/[^\s"'<>]+|\/audio\/[A-Za-z0-9/_.-]+)\.(?:mp3|wav|ogg|m4a)$/i;
 
-function sanitizeVenueAnnouncerConfig(tcConfig) {
+const VALID_PA_CHIME_PRESETS = Object.freeze(['none', 'classic_chime', 'wsop_bell', 'soft_gong']);
+const VALID_PA_EQ_PRESETS = Object.freeze(['standard', 'crowded_room', 'large_hall']);
+const UNDOABLE_CLOCK_ACTIONS = new Set([
+  'pause',
+  'resume',
+  'next_level',
+  'prev_level',
+  'previous_level',
+  'add_time',
+  'subtract_time',
+  'adjust_time',
+  'set_time',
+  'start_final_hands',
+  'advance_final_hand',
+  'clear_final_hands',
+]);
+const CLOCK_UNDO_TTL_MS = 30 * 1000;
+
+function sanitizeVenueAnnouncerConfig(tcConfig, deskCustomization = null) {
   const tc = tcConfig && typeof tcConfig === 'object' && !Array.isArray(tcConfig) ? tcConfig : {};
+  const desk = deskCustomization && typeof deskCustomization === 'object' && !Array.isArray(deskCustomization) ? deskCustomization : {};
   const rawDefault = String(tc.default_announcer_voice || '').trim().toLowerCase();
   const defaultAnnouncerVoice = VALID_ANNOUNCER_VOICES.includes(rawDefault) ? rawDefault : null;
 
@@ -270,10 +291,21 @@ function sanitizeVenueAnnouncerConfig(tcConfig) {
     }
   }
 
+  const rawChime = String(tc.pa_chime_preset ?? desk.pa_chime_preset ?? '').trim().toLowerCase();
+  const paChimePreset = VALID_PA_CHIME_PRESETS.includes(rawChime) ? rawChime : 'classic_chime';
+  const rawEq = String(tc.pa_eq_preset ?? desk.pa_eq_preset ?? '').trim().toLowerCase();
+  const paEqPreset = VALID_PA_EQ_PRESETS.includes(rawEq) ? rawEq : 'standard';
+  const paSchedule = sanitizePaSchedule(tc.pa_schedule ?? desk.pa_schedule);
+  const shotClockCouplePause = Boolean(tc.shot_clock_couple_pause ?? desk.shot_clock_couple_pause ?? false);
+
   return {
     defaultAnnouncerVoice,
     voiceRouting: { byTournamentType, byZone },
     customPaClips,
+    paChimePreset,
+    paEqPreset,
+    paSchedule,
+    shotClockCouplePause,
   };
 }
 
@@ -281,6 +313,10 @@ const EMPTY_ANNOUNCER_CONFIG = Object.freeze({
   defaultAnnouncerVoice: null,
   voiceRouting: Object.freeze({ byTournamentType: {}, byZone: {} }),
   customPaClips: [],
+  paChimePreset: 'classic_chime',
+  paEqPreset: 'standard',
+  paSchedule: [],
+  shotClockCouplePause: false,
 });
 
 const VENUE_VOICE_CACHE_TTL_MS = 60 * 1000;
@@ -323,7 +359,7 @@ export async function getVenueAnnouncerConfig(venueId, sbClient = null) {
         customPaClips: [],
       };
     }
-    const config = sanitizeVenueAnnouncerConfig(vRow?.desk_customization?.tc_config);
+    const config = sanitizeVenueAnnouncerConfig(vRow?.desk_customization?.tc_config, vRow?.desk_customization);
     if (vRow) {
       if (_venueAnnouncerConfigCache.size > 500) _venueAnnouncerConfigCache.clear();
       _venueAnnouncerConfigCache.set(key, { config, at: now });
@@ -1073,6 +1109,33 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
     const defaultAnnouncerVoice = announcerConfig.defaultAnnouncerVoice;
     const voiceRouting = announcerConfig.voiceRouting;
     const customPaClips = announcerConfig.customPaClips;
+    const paChimePreset = announcerConfig.paChimePreset || 'classic_chime';
+    const paEqPreset = announcerConfig.paEqPreset || 'standard';
+    const paSchedule = Array.isArray(announcerConfig.paSchedule) ? announcerConfig.paSchedule : [];
+    const shotClockCouplePause = Boolean(announcerConfig.shotClockCouplePause);
+
+    const rawLastUndo = settings.last_clock_undo && typeof settings.last_clock_undo === 'object'
+      ? settings.last_clock_undo
+      : null;
+    const lastUndoExpiresMs = rawLastUndo?.expires_at ? Date.parse(String(rawLastUndo.expires_at)) : NaN;
+    const lastClockUndo = rawLastUndo && Number.isFinite(lastUndoExpiresMs) && lastUndoExpiresMs > serverNowMs
+      ? rawLastUndo
+      : null;
+    const clockAuditLog = Array.isArray(settings.clock_audit_log)
+      ? settings.clock_audit_log.slice(-50).map((entry) => ({
+          id: entry?.id || null,
+          action: entry?.action || null,
+          actor_name: entry?.actor_name || null,
+          at: entry?.at || null,
+          level: Number.isFinite(Number(entry?.level)) ? Number(entry.level) : null,
+          remaining_seconds: Number.isFinite(Number(entry?.remaining_seconds)) ? Number(entry.remaining_seconds) : null,
+          reason: entry?.reason || null,
+          client_paused_at: entry?.client_paused_at || null,
+          skew_ms: Number.isFinite(Number(entry?.skew_ms)) ? Number(entry.skew_ms) : null,
+        }))
+      : [];
+    const colorUpDetails = describeNextColorUp(blindStructure, currentLevel);
+    const syncBreakGroup = settings.sync_break_group || null;
     const isPaused = tournament.status === 'paused';
     const parsedResumeMs = (isPaused && clockState?.estimated_resume_at)
       ? Date.parse(clockState.estimated_resume_at)
@@ -1305,6 +1368,14 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         defaultAnnouncerVoice,
         voiceRouting,
         customPaClips,
+        paChimePreset,
+        paEqPreset,
+        paSchedule,
+        shotClockCouplePause,
+        lastClockUndo,
+        clockAuditLog,
+        colorUpDetails,
+        syncBreakGroup,
         server_now: new Date(serverNowMs).toISOString(),
         server_now_ms: serverNowMs,
         is_bba: isBba,
@@ -1902,9 +1973,65 @@ export async function handleClockAction(req, res, tournamentId, staff) {
       });
     }
 
+    // Snapshot previous state before mutating so 30s Undo and Clock Audit Log capture exact pre-change state.
+    const preActionNowMs = Date.now();
+    const preActionStructure = parseBlindStructure(tournament.blind_structure);
+    const preActionLevel = Number(tournament.current_level || 0);
+    const preActionBlind = preActionStructure[preActionLevel] || null;
+    const previousClockStateSnapshot = settings.clock_state && typeof settings.clock_state === 'object'
+      ? JSON.parse(JSON.stringify(settings.clock_state))
+      : null;
+    let preActionRemainingSeconds = null;
+    if (preActionBlind && clockState && clockState.levelStartedAt) {
+      const preDurationMs = (preActionBlind.duration ?? preActionBlind.duration_minutes ?? 0) * 60 * 1000;
+      const preElapsedMs = clockState.isRunning
+        ? preActionNowMs - new Date(clockState.levelStartedAt).getTime() - (clockState.pausedDuration || 0)
+        : clockState.pausedAt
+          ? new Date(clockState.pausedAt).getTime() - new Date(clockState.levelStartedAt).getTime() - (clockState.pausedDuration || 0)
+          : 0;
+      preActionRemainingSeconds = Math.floor(Math.max(0, preDurationMs - preElapsedMs) / 1000);
+    } else if (Number.isFinite(Number(tournament.level_time_remaining))) {
+      preActionRemainingSeconds = Number(tournament.level_time_remaining);
+    }
+
     let updates = {};
 
     switch (action) {
+      case 'undo_last': {
+        const undoRecord = settings.last_clock_undo && typeof settings.last_clock_undo === 'object'
+          ? settings.last_clock_undo
+          : null;
+        const undoExpiresMs = undoRecord?.expires_at ? Date.parse(String(undoRecord.expires_at)) : NaN;
+        if (!undoRecord || !Number.isFinite(undoExpiresMs) || Date.now() > undoExpiresMs) {
+          return res.status(409).json({
+            success: false,
+            error: { code: 'UNDO_EXPIRED', message: 'Last Clock Action Undo Window Has Expired' },
+          });
+        }
+        updates = {};
+        if (typeof undoRecord.previous_status === 'string' && undoRecord.previous_status) {
+          updates.status = undoRecord.previous_status;
+        }
+        if (Number.isInteger(Number(undoRecord.previous_level))) {
+          updates.current_level = Number(undoRecord.previous_level);
+        }
+        if (undoRecord.previous_time_remaining !== undefined && undoRecord.previous_time_remaining !== null) {
+          const prevRem = Number(undoRecord.previous_time_remaining);
+          if (Number.isFinite(prevRem) && prevRem >= 0) {
+            updates.level_time_remaining = Math.round(prevRem);
+          }
+        }
+        clockState = undoRecord.previous_clock_state && typeof undoRecord.previous_clock_state === 'object'
+          ? { ...undoRecord.previous_clock_state }
+          : {
+              isRunning: RUNNING_STATES.includes(undoRecord.previous_status),
+              levelStartedAt: new Date().toISOString(),
+              pausedAt: undoRecord.previous_status === 'paused' ? new Date().toISOString() : null,
+              pausedDuration: 0,
+            };
+        break;
+      }
+
       case 'start':
         if (['completed', 'cancelled'].includes(tournament.status)) {
           return res.status(400).json({
@@ -3117,6 +3244,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
     }
 
     const postNowMs = Date.now();
+    const postNowIso = new Date(postNowMs).toISOString();
     const postBlindStructure = parseBlindStructure(updated?.blind_structure ?? tournament.blind_structure);
     const postCurrentLevel = Number(updated?.current_level ?? updates.current_level ?? tournament.current_level ?? 0);
     const postCurrentBlind = postBlindStructure[postCurrentLevel] || null;
@@ -3132,14 +3260,82 @@ export async function handleClockAction(req, res, tournamentId, staff) {
     }
     const postRemainingSeconds = Math.floor(postRemainingMs / 1000);
 
+    // Persist 30s Undo snapshot and Clock Audit Log entry on clock mutations and undo_last.
+    let savedLastClockUndo = null;
+    let savedClockAuditLog = null;
+    if (UNDOABLE_CLOCK_ACTIONS.has(action) || action === 'undo_last') {
+      const actorName = staff?.display_name || staff?.name || null;
+      const rawClientPausedAt = req.body?.client_paused_at ?? null;
+      const parsedClientMs = parseClientPausedAtMs(rawClientPausedAt);
+      const skewMs = Number.isFinite(parsedClientMs) ? Math.round(postNowMs - parsedClientMs) : null;
+      const auditReason = sanitizePauseReason(req.body?.pause_reason ?? req.body?.reason)
+        || (action === 'undo_last' ? `Undid ${settings.last_clock_undo?.action || 'clock_action'}` : null);
+      const nextUndoRecord = action === 'undo_last'
+        ? null
+        : {
+            action,
+            actor_name: actorName,
+            saved_at: postNowIso,
+            expires_at: new Date(postNowMs + CLOCK_UNDO_TTL_MS).toISOString(),
+            previous_status: tournament.status,
+            previous_level: preActionLevel,
+            previous_time_remaining: preActionRemainingSeconds,
+            previous_clock_state: previousClockStateSnapshot,
+          };
+      const auditEntry = {
+        id: crypto.randomUUID(),
+        action,
+        actor_name: actorName,
+        at: postNowIso,
+        level: postCurrentLevel,
+        remaining_seconds: postRemainingSeconds,
+        reason: auditReason,
+        client_paused_at: rawClientPausedAt !== null && rawClientPausedAt !== '' ? String(rawClientPausedAt) : null,
+        skew_ms: skewMs,
+      };
+      savedLastClockUndo = nextUndoRecord;
+      const prevAuditFallback = Array.isArray(settings.clock_audit_log) ? settings.clock_audit_log : [];
+      savedClockAuditLog = [...prevAuditFallback, auditEntry].slice(-200);
+      try {
+        const metaPatched = await applyTournamentSettingsPatch(getSupabase(), {
+          tournamentId,
+          venueId: tournament.venue_id,
+          computePatch: (fresh) => {
+            const prevAudit = Array.isArray(fresh.clock_audit_log) ? fresh.clock_audit_log : [];
+            const nextAudit = [...prevAudit, auditEntry].slice(-200);
+            savedClockAuditLog = nextAudit;
+            return {
+              last_clock_undo: nextUndoRecord,
+              clock_audit_log: nextAudit,
+            };
+          },
+        });
+        if (metaPatched?.error) {
+          console.warn('[clock.js] Undo/audit settings patch warning:', metaPatched.error.message || metaPatched.error);
+        }
+      } catch (metaErr) {
+        console.warn('[clock.js] Undo/audit settings patch skipped:', metaErr?.message || metaErr);
+      }
+      if (updated && typeof updated === 'object') {
+        updated.settings = {
+          ...(updated.settings && typeof updated.settings === 'object' ? updated.settings : settings),
+          last_clock_undo: savedLastClockUndo,
+          clock_audit_log: savedClockAuditLog,
+        };
+      }
+    }
+
     return res.status(200).json({
       success: true,
       data: {
-        server_now: new Date(postNowMs).toISOString(),
+        server_now: postNowIso,
         server_now_ms: postNowMs,
         remaining_seconds: postRemainingSeconds,
         is_bba: isBigBlindAnte(postCurrentBlind),
         next_color_up: findNextColorUp(postBlindStructure, postCurrentLevel, postRemainingSeconds),
+        colorUpDetails: describeNextColorUp(postBlindStructure, postCurrentLevel),
+        lastClockUndo: savedLastClockUndo,
+        clockAuditLog: Array.isArray(savedClockAuditLog) ? savedClockAuditLog.slice(-50) : undefined,
         tournament: updated,
         clock: clockState,
         message: `Tournament ${action} Successful`,

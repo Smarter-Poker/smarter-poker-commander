@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { isSmsNumberSuppressed, smsStatusCallbackUrl } from './smsSafety';
+import { twilioSenderOptions } from './twilio';
 
 const permanentErrors = new Set([30004, 30005, 30006, 21211, 21610, 21614]);
 
@@ -62,8 +63,8 @@ async function calledWithReceipts(db, venueId, called) {
 async function sendSeatSms(db, phone, body) {
   const sid = process.env.TWILIO_ACCOUNT_SID;
   const token = process.env.TWILIO_AUTH_TOKEN;
-  const from = process.env.TWILIO_PHONE_NUMBER;
-  if (!sid || !token || !from) return { status: 'failed', retryable: true };
+  const sender = twilioSenderOptions();
+  if (!sid || !token || !sender) return { status: 'failed', retryable: true };
   const digits = String(phone || '').replace(/\D/g, '');
   const to = digits.length === 10 ? '+1' + digits : '+' + digits;
   if (!/^\+[1-9]\d{9,14}$/.test(to)) return { status: 'failed', retryable: false };
@@ -72,7 +73,10 @@ async function sendSeatSms(db, phone, body) {
     const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
       method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(`${sid}:${token}`).toString('base64'),
         'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ To: to, From: from, Body: body, StatusCallback: smsStatusCallbackUrl() }),
+      body: new URLSearchParams({
+        To: to, Body: body, StatusCallback: smsStatusCallbackUrl(),
+        ...(sender.messagingServiceSid ? { MessagingServiceSid: sender.messagingServiceSid } : { From: sender.from }),
+      }),
       signal: AbortSignal.timeout(10000),
     });
     const result = await response.json();

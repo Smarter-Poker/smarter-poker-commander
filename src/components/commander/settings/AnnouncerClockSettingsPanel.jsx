@@ -5,7 +5,7 @@
  * /commander/settings first-load JS budget headroom.
  */
 import { useState } from 'react';
-import { Volume2, Pause, Plus, Trash2, KeyRound, Copy, Radio, Sliders } from 'lucide-react';
+import { Volume2, Pause, Plus, Trash2, KeyRound, Copy, Radio, Sliders, Download, Clock } from 'lucide-react';
 import { SatinButton, SatinChip } from '../shared/Satin';
 import { apiData } from '../../../lib/commander/apiShape';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -14,6 +14,20 @@ import {
   DEFAULT_ANNOUNCER_VOICE,
   previewAnnouncerVoice,
 } from '../../../lib/commander/announcementVoices';
+import { buildStreamDeckProfile } from '../../../lib/commander/streamDeckProfile';
+
+const PA_CHIME_PRESETS = [
+  { value: 'none', label: 'None (Voice Only)' },
+  { value: 'classic_chime', label: 'Classic Chime' },
+  { value: 'wsop_bell', label: 'Tournament Bell' },
+  { value: 'soft_gong', label: 'Soft Gong' },
+];
+
+const PA_EQ_PRESETS = [
+  { value: 'standard', label: 'Standard Room' },
+  { value: 'crowded_room', label: 'Crowded Room (Voice Clarity Boost)' },
+  { value: 'large_hall', label: 'Large Hall (De-Boom + Presence)' },
+];
 
 const PANEL_VOICES = ANNOUNCER_VOICES.some((v) => v.id === 'mateo')
   ? ANNOUNCER_VOICES
@@ -83,11 +97,24 @@ export default function AnnouncerClockSettingsPanel({
     ? settings.voice_by_zone
     : {};
   const customClips = Array.isArray(settings.custom_pa_clips) ? settings.custom_pa_clips : [];
+  const paChimePreset = PA_CHIME_PRESETS.some((p) => p.value === settings.pa_chime_preset)
+    ? settings.pa_chime_preset
+    : 'classic_chime';
+  const paEqPreset = PA_EQ_PRESETS.some((p) => p.value === settings.pa_eq_preset)
+    ? settings.pa_eq_preset
+    : 'standard';
+  const shotClockCouplePause = Boolean(settings.shot_clock_couple_pause);
+  const scheduledAnnouncements = Array.isArray(settings.pa_schedule)
+    ? settings.pa_schedule
+    : (Array.isArray(settings.pa_scheduled_announcements) ? settings.pa_scheduled_announcements : []);
 
   const [newZoneName, setNewZoneName] = useState('');
   const [newZoneVoice, setNewZoneVoice] = useState('helena');
   const [newClipLabel, setNewClipLabel] = useState('');
   const [newClipUrl, setNewClipUrl] = useState('');
+  const [newSchedLabel, setNewSchedLabel] = useState('');
+  const [newSchedTime, setNewSchedTime] = useState('19:00');
+  const [newSchedMessage, setNewSchedMessage] = useState('');
   const [customRedrawCount, setCustomRedrawCount] = useState('');
   const [rotatingToken, setRotatingToken] = useState(false);
   const [issuedStreamDeckToken, setIssuedStreamDeckToken] = useState(null);
@@ -226,6 +253,77 @@ export default function AnnouncerClockSettingsPanel({
     } catch {
       onError?.('Clipboard Unavailable. Copy The Token Manually.');
     }
+  };
+
+  const handleDownloadStreamDeckProfile = () => {
+    try {
+      const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+      const profile = buildStreamDeckProfile({
+        baseUrl: origin,
+        venueId: settings.venue_id || '',
+        venueName: settings.venue_name || 'Club Commander',
+        token: issuedStreamDeckToken || 'YOUR_STREAM_DECK_TOKEN',
+        customClips,
+      });
+      const jsonText = typeof profile === 'string' ? profile : JSON.stringify(profile, null, 2);
+      const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'club-commander-stream-deck-profile.json';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      onSuccess?.('Stream Deck Profile Downloaded.');
+    } catch {
+      onError?.('Unable To Generate Stream Deck Profile.');
+    }
+  };
+
+  const handleAddScheduledAnnouncement = () => {
+    if (scheduledAnnouncements.length >= 16) {
+      onError?.('Maximum Of 16 Scheduled PA Announcements Reached.');
+      return;
+    }
+    const cleanLabel = newSchedLabel.trim().slice(0, 60);
+    const cleanTime = newSchedTime.trim();
+    const cleanMessage = newSchedMessage.trim().slice(0, 240);
+    if (!cleanLabel) {
+      onError?.('Enter A Label For The Scheduled PA Announcement.');
+      return;
+    }
+    if (!/^\d{2}:\d{2}$/.test(cleanTime)) {
+      onError?.('Enter Time In HH:MM 24-Hour Format.');
+      return;
+    }
+    if (!cleanMessage) {
+      onError?.('Enter The Spoken Message For The Scheduled PA Announcement.');
+      return;
+    }
+    const id = `pa_sched_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    onChange?.('pa_schedule', [
+      ...scheduledAnnouncements,
+      { id, label: cleanLabel, time_hhmm: cleanTime, message: cleanMessage, enabled: true },
+    ]);
+    setNewSchedLabel('');
+    setNewSchedMessage('');
+  };
+
+  const handleToggleScheduledAnnouncement = (schedId) => {
+    onChange?.(
+      'pa_schedule',
+      scheduledAnnouncements.map((item) => (
+        String(item.id) === String(schedId) ? { ...item, enabled: item.enabled === false } : item
+      ))
+    );
+  };
+
+  const handleRemoveScheduledAnnouncement = (schedId) => {
+    onChange?.(
+      'pa_schedule',
+      scheduledAnnouncements.filter((item) => String(item.id) !== String(schedId))
+    );
   };
 
   return (
@@ -588,6 +686,160 @@ export default function AnnouncerClockSettingsPanel({
         </div>
       </div>
 
+      {/* Pre-Announcement Chime, Room Acoustics EQ & Shot-Clock Coupling */}
+      <div className="pt-3 border-t border-[#445E77]/40 space-y-3">
+        <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+          <Sliders className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
+          Room PA Chime, Acoustics EQ &amp; Shot-Clock Coupling
+        </h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label htmlFor="pa-chime-preset-select" className="block text-xs font-semibold text-[#BDD0E2]">
+              Pre-Announcement Chime
+            </label>
+            <select
+              id="pa-chime-preset-select"
+              data-testid="settings-pa-chime-preset"
+              value={paChimePreset}
+              disabled={controlsDisabled}
+              onChange={(e) => onChange?.('pa_chime_preset', e.target.value)}
+              className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] disabled:opacity-50"
+            >
+              {PA_CHIME_PRESETS.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="pa-eq-preset-select" className="block text-xs font-semibold text-[#BDD0E2]">
+              Room Acoustics EQ
+            </label>
+            <select
+              id="pa-eq-preset-select"
+              data-testid="settings-pa-eq-preset"
+              value={paEqPreset}
+              disabled={controlsDisabled}
+              onChange={(e) => onChange?.('pa_eq_preset', e.target.value)}
+              className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] disabled:opacity-50"
+            >
+              {PA_EQ_PRESETS.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <label className="flex items-center gap-2.5 text-sm text-[#F2F7FF] cursor-pointer">
+          <input
+            type="checkbox"
+            data-testid="settings-shot-clock-couple-pause"
+            checked={shotClockCouplePause}
+            disabled={controlsDisabled}
+            onChange={(e) => onChange?.('shot_clock_couple_pause', e.target.checked)}
+            className="w-4 h-4 accent-[#1054AE]"
+          />
+          <span>Couple Table Shot-Clocks To Tournament Pause</span>
+        </label>
+      </div>
+
+      {/* Room PA Scheduler */}
+      <div className="pt-3 border-t border-[#445E77]/40 space-y-2.5" data-testid="settings-pa-scheduler">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+            <Clock className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
+            Room PA Scheduler
+          </h3>
+          <span className="text-xs text-[#9FB3C8]">{scheduledAnnouncements.length}/16 Scheduled</span>
+        </div>
+        <p className="text-xs text-[#BDD0E2]">
+          Schedule Daily Non-Clock Announcements (Promotions, High Hand Reminders, Or Kitchen Last Call) On The Primary PA TV.
+        </p>
+        {scheduledAnnouncements.length > 0 && (
+          <div className="space-y-1.5">
+            {scheduledAnnouncements.map((item) => {
+              const enabled = item.enabled !== false;
+              return (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#040D18] border border-[#2A4560] text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-[#F2F7FF] truncate">
+                      <span className="font-mono text-[#BDD0E2] mr-2">{item.time_hhmm || item.time}</span>
+                      {item.label}
+                    </div>
+                    <div className="text-[#9FB3C8] truncate">{item.message}</div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <SatinChip
+                      selected={enabled}
+                      disabled={controlsDisabled}
+                      onClick={() => handleToggleScheduledAnnouncement(item.id)}
+                      className="px-2.5 py-1 text-[11px] font-bold"
+                    >
+                      {enabled ? 'Active' : 'Paused'}
+                    </SatinChip>
+                    {!controlsDisabled && (
+                      <SatinButton
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        aria-label={`Remove ${item.label}`}
+                        onClick={() => handleRemoveScheduledAnnouncement(item.id)}
+                        className="px-1.5 py-1 text-xs"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      </SatinButton>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={newSchedLabel}
+            disabled={controlsDisabled || scheduledAnnouncements.length >= 16}
+            onChange={(e) => setNewSchedLabel(e.target.value)}
+            placeholder="Label (Example: High Hand)"
+            aria-label="Scheduled PA Label"
+            maxLength={60}
+            className="flex-1 min-w-[140px] min-h-[38px] px-3 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs text-[#F2F7FF] placeholder-[#9FB3C8] disabled:opacity-50"
+          />
+          <input
+            type="time"
+            value={newSchedTime}
+            disabled={controlsDisabled || scheduledAnnouncements.length >= 16}
+            onChange={(e) => setNewSchedTime(e.target.value)}
+            aria-label="Scheduled PA Time"
+            className="w-28 min-h-[38px] px-2.5 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-mono text-[#F2F7FF] disabled:opacity-50"
+          />
+          <input
+            type="text"
+            value={newSchedMessage}
+            disabled={controlsDisabled || scheduledAnnouncements.length >= 16}
+            onChange={(e) => setNewSchedMessage(e.target.value)}
+            placeholder="Spoken Announcement Message"
+            aria-label="Scheduled PA Message"
+            maxLength={240}
+            className="flex-[2] min-w-[200px] min-h-[38px] px-3 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs text-[#F2F7FF] placeholder-[#9FB3C8] disabled:opacity-50"
+          />
+          <SatinButton
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={controlsDisabled || scheduledAnnouncements.length >= 16}
+            data-testid="settings-pa-scheduler-add"
+            onClick={handleAddScheduledAnnouncement}
+            className="min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1"
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            Add Schedule
+          </SatinButton>
+        </div>
+      </div>
+
       {/* Physical Stream Deck / Bitfocus Companion Webhook */}
       <div className="pt-3 border-t border-[#445E77]/40 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -617,6 +869,17 @@ export default function AnnouncerClockSettingsPanel({
             {rotatingToken
               ? 'Generating...'
               : (settings.has_stream_deck_token ? 'Rotate Stream Deck Token' : 'Generate Stream Deck Token')}
+          </SatinButton>
+          <SatinButton
+            type="button"
+            variant="primary"
+            size="sm"
+            data-testid="settings-download-stream-deck-profile"
+            onClick={handleDownloadStreamDeckProfile}
+            className="min-h-[38px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
+          >
+            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+            Download Stream Deck Profile
           </SatinButton>
         </div>
         {issuedStreamDeckToken && (

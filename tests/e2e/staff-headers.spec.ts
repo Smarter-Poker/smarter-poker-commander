@@ -41,6 +41,7 @@ import { CENSUS_ROUTES, HEADLESS_STAFF_ROUTES } from '../../src/components/comma
 import nextConfig from '../../next.config.js';
 import { assertProbeSecrets } from './probeSession';
 import { tournamentTools } from './tournamentToolDestinations';
+import { expectSettledStaffMenu } from './staffMenuGeometry';
 
 const ROOT = join(__dirname, '..', '..');
 // On the canonical repository a missing secret fails the run (probeSession.ts).
@@ -515,6 +516,7 @@ test.describe('signed-in staff pages', () => {
             await network.send('Network.setCacheDisabled', { cacheDisabled: false });
             await network.detach();
           }
+          await expectSettledStaffMenu(drawer, path + ': menu at ' + width);
           await page.screenshot({ path: shotFile(path + '-menu-' + width) });
           await drawer.locator('.cmd-menu-close, .standalone-approved-menu__close').click();
           await expect(drawer).toBeHidden();
@@ -548,6 +550,7 @@ test.describe('signed-in staff pages', () => {
             const firstItem = drawer.locator('.cmd-menu-item:visible, .standalone-approved-menu__item:visible').first();
             await expect(firstItem).toBeVisible();
             await expectRaisedEdge(firstItem, path + ': menu item depth at ' + width);
+            await expectSettledStaffMenu(drawer, path + ': menu at ' + width);
             await page.screenshot({ path: shotFile(path + '-menu-' + width) });
             await drawer.locator('.cmd-menu-close, .standalone-approved-menu__close').click();
             await expect(drawer).toBeHidden();

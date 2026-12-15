@@ -10,6 +10,7 @@ import { supabase } from '../../../src/lib/supabase';
 import { Loader2, Trophy, Sparkles, AlertTriangle } from 'lucide-react';
 import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
 import CobaltDisplayPreviewTools from '../../../src/components/commander/displays/CobaltDisplayPreviewTools';
+import portrait from '../../../src/components/commander/displays/CobaltDisplayPortrait.module.css';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
@@ -514,19 +515,19 @@ export default function PromotionsDisplay() {
       >
       <div
         onClick={goFullscreen}
-        className="h-screen relative bg-black text-white font-sans select-none overflow-hidden flex flex-col"
+        className={`h-screen relative bg-black text-white font-sans select-none overflow-hidden flex flex-col ${portrait.preview}`}
       >
         {/* CLUB BRANDING HEADER */}
-        <div className="cmd-tv-header-stack" style={{
+        <div className={`cmd-tv-header-stack ${portrait.header}`} style={{
           background: 'var(--sd-cobalt, #1054AE)',
-          padding: '14px 32px',
+          padding: 'var(--cobalt-preview-header-padding, 14px 32px)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           borderBottom: '3px solid rgba(255,255,255,0.15)',
           flexShrink: 0,
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+          <div className={`${portrait.identity} ${portrait.heading}`} style={{ display: 'flex', alignItems: 'center', gap: 'var(--cobalt-preview-brand-gap, 16px)' }}>
             {isPreview && (
               <CobaltDisplayPreviewTools title="Promotions Display" manageHref="/commander/promotions" manageLabel="Manage Promotions">
                 <DisplayPreviewBackButton />
@@ -547,11 +548,11 @@ export default function PromotionsDisplay() {
                 </span>
               )}
             </div>
-            <div>
-              <h1 style={{ fontSize: 28, fontWeight: 900, color: '#fff', margin: 0, fontFamily: "var(--font-orbitron), sans-serif", letterSpacing: '2px', textTransform: 'uppercase' }}>
+            <div className={portrait.brandCopy}>
+              <h1 className={portrait.title} style={{ fontSize: 'var(--cobalt-preview-brand-title, 28px)', fontWeight: 900, color: '#fff', margin: 0, fontFamily: "var(--font-orbitron), sans-serif", letterSpacing: '2px', textTransform: 'uppercase' }}>
                 {clubName || 'Poker Room'}
               </h1>
-              <p style={{ fontSize: 18, color: '#F2F7FF', margin: '2px 0 0', fontWeight: 700, letterSpacing: '3px', textTransform: 'uppercase' }}>
+              <p className={portrait.subtitle} style={{ fontSize: 'var(--cobalt-preview-brand-subtitle, 18px)', color: '#F2F7FF', margin: '2px 0 0', fontWeight: 700, letterSpacing: 'var(--cobalt-preview-brand-tracking, 3px)', textTransform: 'uppercase' }}>
                 {tr('PROMOTIONS & HIGH HANDS')}
                 {bilingual.badgeLabel ? ` (${bilingual.badgeLabel})` : ''}
               </p>
@@ -567,7 +568,7 @@ export default function PromotionsDisplay() {
               padding: '8px 20px',
               textAlign: 'center',
             }}>
-              <div style={{ fontSize: 18, fontWeight: 800, color: '#F2F7FF', letterSpacing: 2, textTransform: 'uppercase' }}>
+              <div style={{ fontSize: 'var(--cobalt-preview-label, 18px)', fontWeight: 800, color: '#F2F7FF', letterSpacing: 2, textTransform: 'uppercase' }}>
                 {tr('BAD BEAT JACKPOT')}
               </div>
               <div style={{ fontSize: 28, fontWeight: 900, color: '#FFFFFF', lineHeight: 1.1 }}>
@@ -577,10 +578,10 @@ export default function PromotionsDisplay() {
           )}
 
           <div style={{ textAlign: 'right' }}>
-            <p style={{ fontSize: 38, fontWeight: 700, color: '#fff', margin: 0, fontFamily: "var(--font-orbitron), monospace", letterSpacing: '2px', fontVariantNumeric: 'tabular-nums' }}>
+            <p style={{ fontSize: 'var(--cobalt-preview-time, 38px)', fontWeight: 700, color: '#fff', margin: 0, fontFamily: "var(--font-orbitron), monospace", letterSpacing: '2px', fontVariantNumeric: 'tabular-nums' }}>
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
             </p>
-            <p style={{ fontSize: 18, color: '#F2F7FF', margin: 0, fontWeight: 600, letterSpacing: '1px' }}>
+            <p style={{ fontSize: 'var(--cobalt-preview-date, 18px)', color: '#F2F7FF', margin: 0, fontWeight: 600, letterSpacing: '1px' }}>
               {formatClientDate(now, { weekday: 'long', month: 'long', day: 'numeric' })}
             </p>
           </div>
@@ -594,7 +595,7 @@ export default function PromotionsDisplay() {
         )}
 
         {/* FULL-SCREEN PROMOTION / HIGH HAND DISPLAY */}
-        <div className="flex-1 flex items-center justify-center min-h-0" style={{ padding: '24px 32px' }}>
+        <div className={`flex-1 flex items-center justify-center min-h-0 ${portrait.promotionsMain}`} style={{ padding: 'var(--cobalt-preview-main-padding, 24px 32px)' }}>
           {loading ? (
             <div className="text-center">
               <Loader2 className="w-12 h-12 text-[#F2F7FF] animate-spin mx-auto" />
@@ -608,27 +609,27 @@ export default function PromotionsDisplay() {
           ) : currentSlide?.kind === 'high_hand' ? (
             <div
               key={currentSlide.id}
-              className="slide-in w-full cmd-tv-panel cmd-tv-panel--hero rounded-3xl text-center pulse-glow"
-              style={{ padding: '40px 56px', maxWidth: '100%' }}
+              className={`slide-in w-full cmd-tv-panel cmd-tv-panel--hero rounded-3xl text-center pulse-glow ${portrait.promotionSlide}`}
+              style={{ padding: 'var(--cobalt-preview-card-padding, 40px 56px)', maxWidth: '100%' }}
             >
-              <div className="inline-flex items-center gap-3 px-8 py-3 rounded-full mb-5" style={{ backgroundColor: '#0A1829', border: '2px solid rgba(16, 84, 174, 0.55)' }}>
+              <div className={`inline-flex items-center gap-3 px-8 py-3 rounded-full mb-5 ${portrait.promotionBadge}`} style={{ backgroundColor: '#0A1829', border: '2px solid rgba(16, 84, 174, 0.55)' }}>
                 <Trophy size={24} color="#1054AE" />
                 <p className="text-lg font-extrabold tracking-[0.25em] uppercase text-[#F2F7FF] m-0">
                   {tr('CURRENT HIGH HAND LEADER')}
                 </p>
               </div>
 
-              <h2 style={{ fontSize: 'clamp(40px, calc(var(--tv-stage-w, 100vw) * 0.055), 76px)', fontWeight: 900, color: '#FFFFFF', margin: '0 0 10px', lineHeight: 1.1 }}>
+              <h2 style={{ fontSize: 'var(--cobalt-preview-slide-title, clamp(40px, calc(var(--tv-stage-w, 100vw) * 0.055), 76px))', fontWeight: 900, color: '#FFFFFF', margin: '0 0 10px', lineHeight: 1.1 }}>
                 {stripPaidTag(currentSlide.highHand.hand_description || currentSlide.highHand.notes || '') || currentSlide.highHand.hand_rank || 'Qualifying High Hand'}
               </h2>
 
               {Number(currentSlide.highHand.prize_amount) > 0 && (
-                <p className="shimmer" style={{ fontSize: 'clamp(60px, calc(var(--tv-stage-w, 100vw) * 0.09), 112px)', fontWeight: 900, margin: '0 0 12px', lineHeight: 1, color: '#F2F7FF', textShadow: '0 0 40px rgba(16, 84, 174,0.4)' }}>
+                <p className="shimmer" style={{ fontSize: 'var(--cobalt-preview-prize, clamp(60px, calc(var(--tv-stage-w, 100vw) * 0.09), 112px))', fontWeight: 900, margin: '0 0 12px', lineHeight: 1, color: '#F2F7FF', textShadow: '0 0 40px rgba(16, 84, 174,0.4)' }}>
                   ${Number(currentSlide.highHand.prize_amount).toLocaleString()}
                 </p>
               )}
 
-              <div className="flex flex-wrap items-center justify-center gap-4 text-2xl font-bold text-[#F2F7FF] mt-2 mb-5">
+              <div className={`flex flex-wrap items-center justify-center gap-4 text-2xl font-bold text-[#F2F7FF] mt-2 mb-5 ${portrait.heroDetails}`}>
                 <span>{currentSlide.highHand.player_name || 'Player'}</span>
                 {currentSlide.highHand.table_number && (
                   <span className="px-4 py-1 rounded-full bg-[#132A42] text-[#F2F7FF] text-lg">
@@ -647,8 +648,8 @@ export default function PromotionsDisplay() {
           ) : currentSlide?.promo ? (
             <div
               key={currentSlide.id}
-              className={`slide-in w-full bg-gradient-to-br ${(PROMO_TYPE_STYLES[currentSlide.promo.promotion_type] || PROMO_TYPE_STYLES.default).bg} rounded-3xl text-center border border-white/10 pulse-glow`}
-              style={{ padding: '44px 60px', maxWidth: '100%' }}
+              className={`slide-in w-full bg-gradient-to-br ${(PROMO_TYPE_STYLES[currentSlide.promo.promotion_type] || PROMO_TYPE_STYLES.default).bg} rounded-3xl text-center border border-white/10 pulse-glow ${portrait.promotionSlide}`}
+              style={{ padding: 'var(--cobalt-preview-card-padding, 44px 60px)', maxWidth: '100%' }}
             >
               {currentSlide.promo.image_url && (
                 <div className="mb-6 rounded-2xl overflow-hidden mx-auto" style={{ maxHeight: 220, maxWidth: 800 }}>
@@ -657,7 +658,7 @@ export default function PromotionsDisplay() {
               )}
 
               <div
-                className="inline-block px-8 py-3 rounded-full mb-5"
+                className={`inline-block px-8 py-3 rounded-full mb-5 ${portrait.promotionBadge}`}
                 style={{
                   backgroundColor: `${(PROMO_TYPE_STYLES[currentSlide.promo.promotion_type] || PROMO_TYPE_STYLES.default).accent}28`,
                   border: `2px solid ${(PROMO_TYPE_STYLES[currentSlide.promo.promotion_type] || PROMO_TYPE_STYLES.default).accent}55`,
@@ -671,7 +672,7 @@ export default function PromotionsDisplay() {
                 </p>
               </div>
 
-              <h2 style={{ fontSize: 'clamp(36px, calc(var(--tv-stage-w, 100vw) * 0.05), 72px)', fontWeight: 900, color: '#fff', margin: '0 0 12px', lineHeight: 1.1, textShadow: '0 4px 16px rgba(0,0,0,0.4)' }}>
+              <h2 style={{ fontSize: 'var(--cobalt-preview-slide-title, clamp(36px, calc(var(--tv-stage-w, 100vw) * 0.05), 72px))', fontWeight: 900, color: '#fff', margin: '0 0 12px', lineHeight: 1.1, textShadow: '0 4px 16px rgba(0,0,0,0.4)' }}>
                 {currentSlide.promo.name}
               </h2>
 
@@ -679,7 +680,7 @@ export default function PromotionsDisplay() {
                 <p
                   className="shimmer"
                   style={{
-                    fontSize: 'clamp(64px, calc(var(--tv-stage-w, 100vw) * 0.1), 120px)',
+                    fontSize: 'var(--cobalt-preview-prize, clamp(64px, calc(var(--tv-stage-w, 100vw) * 0.1), 120px))',
                     fontWeight: 900,
                     margin: '0 0 12px',
                     lineHeight: 1,
@@ -720,7 +721,7 @@ export default function PromotionsDisplay() {
 
         {/* Interactive Pagination Dots */}
         {slides.length > 1 && (
-          <div className="flex justify-center gap-3 pb-3 flex-shrink-0">
+          <div className={`flex justify-center gap-3 pb-3 flex-shrink-0 ${portrait.slideControls}`}>
             {slides.map((s, i) => (
               <SatinButton variant={i === currentIndex ? 'primary' : 'secondary'}
                 key={s.id || i}
@@ -745,7 +746,7 @@ export default function PromotionsDisplay() {
         </div>
 
         {/* Branding and the room's public page */}
-        <footer aria-label="Promotions Display Footer" className="shrink-0 border-t border-[#445E77] bg-[#040D18] px-4 py-2 flex items-center justify-between gap-6 text-lg text-[#BDD0E2]">
+        <footer aria-label="Promotions Display Footer" className={`shrink-0 border-t border-[#445E77] bg-[#040D18] px-4 py-2 flex items-center justify-between gap-6 text-lg text-[#BDD0E2] ${portrait.footer}`}>
           <span>{tr('Powered By Smarter.Poker')}</span>
           {promotionsQrTarget && (
             <a href={promotionsQrTarget} onClick={e => e.stopPropagation()} className="inline-flex items-center gap-4 text-2xl font-bold text-[#F2F7FF] no-underline">

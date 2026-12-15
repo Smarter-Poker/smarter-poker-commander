@@ -12,9 +12,9 @@
  * download until they expire.
  *
  * Expired objects are removed through the Storage API (Storage refuses direct
- * deletes from storage.objects): purgeExpiredExportObjects is run hourly by
- * POST /api/internal/purge-expired-export-files and, for one room, after each
- * new export.
+ * deletes from storage.objects): the Hub's claimed morning digest runs
+ * purgeExpiredExportObjects daily through POST /api/internal/purge-expired-export-files
+ * and, for one room, it also runs after each new export.
  */
 
 export const EXPORT_BUCKET = 'commander-exports';

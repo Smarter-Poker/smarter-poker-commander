@@ -56,6 +56,12 @@ import { playSoundPack, playTone } from '../../../../src/lib/commander/soundEngi
 import { isWithinTvQuietHours, isTvSecondaryAudioMuted, resolveTvVoicePolicy } from '../../../../src/lib/commander/tvAudio';
 import { useVenueBilingualMode } from '../../../../src/lib/commander/tvBilingual';
 import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
+import { PA_PRIORITY } from '../../../../src/lib/commander/paQueueArbiter';
+import { precacheVoicePack } from '../../../../src/lib/commander/offlineAudioCache';
+import { isAudioAutoplayBlocked, onAudioAutoplayBlockedChange } from '../../../../src/lib/commander/paAudioEnhancer';
+import { playDynamicBlindAnnouncement } from '../../../../src/lib/commander/blindSpeechStitcher';
+import { findDueScheduledAnnouncements } from '../../../../src/lib/commander/paScheduler';
+import TvAudioUnlockBanner from '../../../../src/components/commander/displays/TvAudioUnlockBanner';
 import { getGameVariantLabel } from '../../../../src/components/commander/tournaments/tournamentTemplates';
 import {
   getActiveMixedGame,
@@ -439,6 +445,10 @@ export default function ClockDisplay() {
   const [venueDefaultVoice, setVenueDefaultVoice] = useState('');
   const [venueVoiceRouting, setVenueVoiceRouting] = useState(null);
   const [audioLockState, setAudioLockState] = useState('unknown');
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const [paChimePreset, setPaChimePreset] = useState('classic_chime');
+  const [paEqPreset, setPaEqPreset] = useState('standard');
+  const [paScheduledAnnouncements, setPaScheduledAnnouncements] = useState([]);
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
   const [showQr, setShowQr] = useState(true);
   const [publicOrigin, setPublicOrigin] = useState('');
@@ -527,6 +537,11 @@ export default function ClockDisplay() {
   const mutedRef = useRef(false);
   const voiceEnabledRef = useRef(false);
   const announcerVoiceRef = useRef(DEFAULT_ANNOUNCER_VOICE);
+  const paChimePresetRef = useRef('classic_chime');
+  paChimePresetRef.current = paChimePreset;
+  const paEqPresetRef = useRef('standard');
+  paEqPresetRef.current = paEqPreset;
+  const firedScheduledIdsRef = useRef(new Set());
   const warned60Ref = useRef(null);
   const warned30Ref = useRef(null);
   const warned10Ref = useRef(null);
@@ -594,6 +609,9 @@ export default function ClockDisplay() {
     if (voiceEnabledRef.current) {
       preloadAnnouncerVoice(resolvedVoice).catch(() => {});
     }
+    const clipKeys = Object.keys(announcementVoicesLib.ANNOUNCEMENT_CLIPS || {});
+    const voiceUrls = clipKeys.map((k) => `/audio/announcements/${resolvedVoice}/${k}.mp3`);
+    Promise.resolve(precacheVoicePack(resolvedVoice, voiceUrls)).catch(() => {});
     if (typeof window !== 'undefined') {
       const unlockState = getAudioUnlockState();
       window.__commanderTvTelemetry = {
@@ -601,10 +619,26 @@ export default function ClockDisplay() {
         voice_pa_enabled: voiceEnabledRef.current,
         announcer_voice: resolvedVoice,
         audio_unlocked: unlockState === 'armed',
+        audio_blocked: Boolean(audioBlocked),
+        drift_ms: Math.round(Number(serverOffsetRef.current || 0)),
         ...(getLastAnnouncementPlayedAt() ? { last_announcement_at: getLastAnnouncementPlayedAt() } : {}),
       };
     }
-  }, [isMuted, mutedParam, previewParam, voiceParam, voiceOverride, preset, announcerVoiceOverride, localAnnouncerVoice, venueDefaultVoice, venueVoiceRouting, data?.voiceRouting, data?.voice_routing, data?.defaultAnnouncerVoice, data?.default_announcer_voice, data?.tournament?.tournament_type, data?.tournament?.settings?.tournament_type, router.query.voice, router.query.voice_id, isSpanishLocale, deviceConfig, audioLockState]);
+  }, [isMuted, mutedParam, previewParam, voiceParam, voiceOverride, preset, announcerVoiceOverride, localAnnouncerVoice, venueDefaultVoice, venueVoiceRouting, data?.voiceRouting, data?.voice_routing, data?.defaultAnnouncerVoice, data?.default_announcer_voice, data?.tournament?.tournament_type, data?.tournament?.settings?.tournament_type, router.query.voice, router.query.voice_id, isSpanishLocale, deviceConfig, audioLockState, audioBlocked, serverOffsetMs]);
+
+  // Subscribe to browser autoplay lock state from paAudioEnhancer
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    try {
+      setAudioBlocked(Boolean(isAudioAutoplayBlocked()));
+    } catch { /* ignore */ }
+    const unsubscribe = onAudioAutoplayBlockedChange((blocked) => {
+      setAudioBlocked(Boolean(blocked));
+    });
+    return () => {
+      if (typeof unsubscribe === 'function') unsubscribe();
+    };
+  }, []);
 
   // Inherit venue default announcer voice when authenticated/paired (non-fatal 401 on public view)
   useEffect(() => {
@@ -613,14 +647,26 @@ export default function ClockDisplay() {
     commanderFetch(`/api/commander/settings?venue_id=${encodeURIComponent(resolvedVenueId)}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((json) => {
-        if (cancelled) return;
-        const v = json?.data?.default_announcer_voice;
+        if (cancelled || !json) return;
+        const sData = apiData(json);
+        const v = sData?.default_announcer_voice;
         if (typeof v === 'string' && v.trim()) {
           setVenueDefaultVoice(safeNormalizeVoiceId(v));
         }
-        const routing = json?.data?.voice_routing || json?.data?.announcer_voice_routing;
+        const routing = sData?.voice_routing || sData?.announcer_voice_routing;
         if (routing && typeof routing === 'object') {
           setVenueVoiceRouting(routing);
+        }
+        if (typeof sData?.pa_chime_preset === 'string' && sData.pa_chime_preset.trim()) {
+          setPaChimePreset(sData.pa_chime_preset.trim());
+        }
+        if (typeof sData?.pa_eq_preset === 'string' && sData.pa_eq_preset.trim()) {
+          setPaEqPreset(sData.pa_eq_preset.trim());
+        }
+        if (Array.isArray(sData?.pa_schedule)) {
+          setPaScheduledAnnouncements(sData.pa_schedule);
+        } else if (Array.isArray(sData?.pa_scheduled_announcements)) {
+          setPaScheduledAnnouncements(sData.pa_scheduled_announcements);
         }
       })
       .catch(() => {});
@@ -866,6 +912,7 @@ export default function ClockDisplay() {
             defaultAnnouncerVoice: cData.defaultAnnouncerVoice || null,
             voiceRouting: cData.voiceRouting || null,
             customPaClips: asArray(cData.customPaClips),
+            colorUpDetails: cData.colorUpDetails || cData.color_up_details || null,
             tournament: mergedTourney,
             clock: {
               current_level: mergedTourney.current_level ?? 0,
@@ -1075,16 +1122,42 @@ export default function ClockDisplay() {
             ? (bbVal > 0 && anteVal === bbVal ? `, Big Blind Ante ${anteVal}` : `, Ante ${anteVal}`)
             : '';
           const blindSpeech = bbVal > 0 ? ` Blinds Are Now ${sbVal} And ${bbVal}${anteVoice}.` : '';
-          announceCustom(`Level ${dispLevel}.${blindSpeech}`, {
-            force: true,
-            playChime: false,
-            delayMs: playedChime ? 450 : 0,
-            clipKey: 'level_up',
-            voiceId: announcerVoiceRef.current,
-            volume: voicePolicy.volume,
-            bilingualEs: bilingualEsRef.current,
-            dedupeKey: `clock:${id}:level:${currentLevel}`,
-          });
+          const rawTvVol = deviceConfigRef.current?.config?.pa_volume;
+          const tvVolScale = Number.isFinite(Number(rawTvVol))
+            ? (Number(rawTvVol) > 1 ? Math.min(1, Math.max(0, Number(rawTvVol) / 100)) : Math.min(1, Math.max(0, Number(rawTvVol))))
+            : 1;
+          const effectivePaVolume = Math.min(1, Math.max(0, (voicePolicy.volume ?? 1) * tvVolScale));
+          let dynamicPlayed = false;
+          try {
+            const dynamicRes = playDynamicBlindAnnouncement({
+              level: dispLevel,
+              smallBlind: sbVal,
+              bigBlind: bbVal,
+              ante: anteVal,
+              isBigBlindAnte: Boolean(bbVal > 0 && anteVal === bbVal),
+              voiceId: announcerVoiceRef.current,
+              locale: isSpanishLocale ? 'es' : 'en',
+              bilingual: bilingualEsRef.current,
+              chimePreset: paChimePresetRef.current,
+              eqPreset: paEqPresetRef.current,
+              volume: effectivePaVolume,
+            });
+            dynamicPlayed = Boolean(dynamicRes?.played);
+          } catch {
+            dynamicPlayed = false;
+          }
+          if (!dynamicPlayed) {
+            announceCustom(`Level ${dispLevel}.${blindSpeech}`, {
+              force: true,
+              playChime: false,
+              delayMs: playedChime ? 450 : 0,
+              clipKey: 'level_up',
+              voiceId: announcerVoiceRef.current,
+              volume: effectivePaVolume,
+              bilingualEs: bilingualEsRef.current,
+              dedupeKey: `clock:${id}:level:${currentLevel}`,
+            });
+          }
         }
       }
       if (breakKey && breakKey !== lastBreakAlertKeyRef.current) {
@@ -1292,12 +1365,63 @@ export default function ClockDisplay() {
       setLoadError('Clock Connection Lost.');
     };
     window.addEventListener('offline', disconnected);
+    const onVisibilityWake = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchData();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityWake);
+    }
     return () => {
       controller.abort();
       appliedRead.current = ++nextRead.current;
       window.removeEventListener('offline', disconnected);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityWake);
+      }
     };
   }, [router.isReady, id, previewParam, fetchData]);
+
+  // Primary PA TV: poll Room PA Scheduler every 20s and enqueue due announcements at PROMO priority
+  useEffect(() => {
+    if (previewParam || rehearsalScene || dealerView || paScheduledAnnouncements.length === 0) return undefined;
+    const isPrimaryPaTv = Boolean(
+      deviceConfig?.is_primary_pa
+      || deviceConfig?.config?.primary_pa
+      || deviceConfig?.config?.audio_profile?.primary_pa
+      || !deviceId
+    );
+    if (!isPrimaryPaTv) return undefined;
+    const runSchedulerCheck = () => {
+      if (!voiceEnabledRef.current || mutedRef.current) return;
+      const nowDate = new Date(Date.now() + serverOffsetRef.current);
+      const due = findDueScheduledAnnouncements(
+        paScheduledAnnouncements,
+        nowDate,
+        deviceConfig?.time_zone || null,
+        firedScheduledIdsRef.current
+      );
+      for (const item of asArray(due)) {
+        const key = item.fireKey || `${item.id || item.label}:${Math.floor(nowDate.getTime() / 60000)}`;
+        if (firedScheduledIdsRef.current.has(key)) continue;
+        firedScheduledIdsRef.current.add(key);
+        if (item?.message || item?.clip_key) {
+          announceCustom(item.message || item.label || 'Room Announcement', {
+            force: true,
+            preferClip: Boolean(item.clip_key),
+            ...(item.clip_key ? { clipKey: item.clip_key } : {}),
+            priority: PA_PRIORITY.PROMO,
+            voiceId: announcerVoiceRef.current,
+            dedupeKey: `pa_sched:${key}`,
+          });
+        }
+      }
+    };
+    runSchedulerCheck();
+    const timer = setInterval(runSchedulerCheck, 20000);
+    return () => clearInterval(timer);
+  }, [previewParam, rehearsalScene, dealerView, paScheduledAnnouncements, deviceConfig, deviceId]);
 
   // A cold start can fail before the response identifies the venue. Retry
   // while it is unknown, then hand polling to the established venue sync.
@@ -1907,6 +2031,7 @@ export default function ClockDisplay() {
 
 
   const nextColorUpLabel = resolveNextColorUp(clock, clockState, blindStructure, currentLevelIdx, data.next_color_up);
+  const colorUpDetails = data?.colorUpDetails || data?.color_up_details || clock?.colorUpDetails || clockState?.color_up_details || null;
 
   const secondaryAudioMuted = isTvSecondaryAudioMuted(deviceConfig);
   const currentVoicePolicy = resolveTvVoicePolicy(deviceConfig);
@@ -2690,6 +2815,53 @@ export default function ClockDisplay() {
                 <span>{currentMessage.text}</span>
               </div>
             )}
+          </div>
+        )}
+
+        {/* Wave 2 Autoplay Unlock Banner */}
+        {audioBlocked && !effectiveMuted && (
+          <TvAudioUnlockBanner
+            voiceId={effectiveAnnouncerVoice}
+            onUnlocked={() => {
+              setAudioBlocked(false);
+              setAudioLockState(getAudioUnlockState());
+            }}
+          />
+        )}
+
+        {/* Exact Chip Color-Up Badge During Break / Color-Up */}
+        {colorUpDetails?.label && (isBreak || currentRow?.is_break || colorUpDetails.active) && (
+          <div
+            role="status"
+            data-testid="clock-display-color-up-badge"
+            style={{
+              flexShrink: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 10,
+              padding: '8px 20px',
+              background: 'rgba(10, 24, 41, 0.94)',
+              borderBottom: '2px solid #1054AE',
+              color: '#F2F7FF',
+              fontSize: 18,
+              fontWeight: 800,
+              letterSpacing: '0.04em',
+              ...(hcStrip || {}),
+            }}
+          >
+            <span
+              aria-hidden="true"
+              style={{
+                width: 14,
+                height: 14,
+                borderRadius: '50%',
+                background: colorUpDetails.hex || colorUpDetails.color || '#1054AE',
+                border: '2px solid rgba(255,255,255,0.75)',
+                flexShrink: 0,
+              }}
+            />
+            <span>{colorUpDetails.label}</span>
           </div>
         )}
 
