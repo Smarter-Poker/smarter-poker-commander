@@ -120,3 +120,48 @@ describe('tournament payout and pay routes answer the roles of their screens', (
     expect(res.statusCode).toBe(200);
   });
 });
+
+describe('Mystery Bounty cash settlement', () => {
+  const openDraw = { id: 'draw-1', tournament_id: 't-1', winner_id: 'e-2', selected: null };
+  beforeEach(() => {
+    harness.db.tables.commander_tournaments[0].tournament_type = 'mystery_bounty';
+    harness.db.tables.commander_mystery_chest_draws = [{ ...openDraw }];
+  });
+
+  it('blocks cashier payment until every earned chest is picked', async () => {
+    harness.db.tables.commander_mystery_chest_draws.unshift({ ...openDraw, id: 'past', selected: 0 });
+    const res = await payPrize(CASHIER);
+    expect(res.statusCode).toBe(409);
+    expect(res.body.error.code).toBe('MYSTERY_DRAW_PENDING');
+    expect(cash()).toHaveLength(0);
+    expect(entry('e-2').payout_status).toBeUndefined();
+  });
+
+  it('blocks even forced re-payment before voiding the prior cash row', async () => {
+    cash().push({ id: 'old', venue_id: 12, tournament_id: 't-1', idempotency_key: 'tournament-payout:e-2',
+      type: 'cash_out', amount: 500, payment_method: 'cash', voided_at: null });
+    const res = await payPrize(MANAGER, { force: true });
+    expect(res.statusCode).toBe(409);
+    expect(res.body.error.code).toBe('MYSTERY_DRAW_PENDING');
+    expect(cash()).toHaveLength(1);
+    expect(cash()[0].voided_at).toBeNull();
+  });
+
+  it('fails closed before any drawer mutation if the pending draw cannot be verified', async () => {
+    harness.db.failTables.commander_mystery_chest_draws = true;
+    expect((await payPrize(MANAGER)).statusCode).toBe(503);
+    expect(cash()).toHaveLength(0);
+  });
+
+  it('allows this player to collect the posted prize and revealed bounty while other draws wait', async () => {
+    harness.db.tables.commander_mystery_chest_draws = [
+      { ...openDraw, selected: 0 },
+      { ...openDraw, id: 'other-player', winner_id: 'e-1' },
+      { ...openDraw, id: 'other-event', tournament_id: 't-2' },
+    ];
+    entry('e-2').bounty_winnings = 750;
+    expect((await payPrize(CASHIER, { amount: 1250 })).statusCode).toBe(200);
+    expect(cash()).toHaveLength(1);
+    expect(cash()[0].amount).toBe(1250);
+  });
+});

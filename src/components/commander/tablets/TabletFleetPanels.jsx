@@ -1143,9 +1143,9 @@ export function FullscreenTableChrome({
   const pickedUp = ['acknowledged', 'en_route'].includes(callFloorStatus);
   const toolScope = JSON.stringify([venueId, n, fullscreenTable.tournament_id, lockedTable]);
   const tournamentCurrency = fullscreenTable._tournamentData?.settings?.currency || 'USD';
+  const bountyType = String(fullscreenTable._tournamentData?.tournament_type || '').toLowerCase();
   const defaultBountyAmt = Number(fullscreenTable._tournamentData?.bounty_amount || 0);
-  const isBountyMode = defaultBountyAmt > 0
-    || ['bounty', 'pko', 'progressive_knockout'].includes(String(fullscreenTable._tournamentData?.tournament_type || '').toLowerCase());
+  const isBountyMode = defaultBountyAmt > 0 || ['bounty', 'pko', 'progressive_knockout'].includes(bountyType);
   const isH4hActive = Boolean(
     isTournamentTable(fullscreenTable)
     && fullscreenTable.tournament_id
@@ -1683,7 +1683,9 @@ export function FullscreenTableChrome({
                   {seatEntries.map((entry) => {
                     const seatNum = Number(entry.seat_number);
                     const remaining = getSeatTimeBanksLeft(seatNum);
-                    const liveBounty = Number(entry.bounty_value || 0) || (isBountyMode ? defaultBountyAmt : 0);
+                    // The mystery contribution funds the pool. Only the chest reveals a prize.
+                    const liveBounty = bountyType === 'mystery_bounty' ? 0
+                      : Number(entry.bounty_value || 0) || (isBountyMode ? defaultBountyAmt : 0);
                     const isActiveSeat = selectedTimeBankSeat === seatNum;
                     return (
                       <SatinButton
