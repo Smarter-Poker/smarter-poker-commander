@@ -7,6 +7,7 @@ export function cleanDisplayNotes(notes) {
     .replace(/\[?\bcommander-test-week(?:-[a-z0-9_]+)*\b\]?/gi, ' ')
     .replace(/\[(SOURCE|TC):[^\]]+\]/gi, '')
     .replace(/\[Table Break\]\s*/gi, 'Table Break: ')
+    .replace(/\[PRIORITY\]\s*/gi, '')
     .replace(/\[(Arrival Hold Expired|Player Self-Pass|On My Way[^\]]*)\]/gi, '')
     .replace(/\s+/g, ' ')
     .trim();

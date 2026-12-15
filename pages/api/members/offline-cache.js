@@ -22,10 +22,11 @@ import {
 } from '../../../src/lib/commander/selfExclusionGuard';
 import { extractRevokedQrCodesFromMember } from '../../../src/lib/commander/memberQrLookup';
 import { isPendingKioskMembership } from '../../../src/lib/commander/kioskMembership';
+import { readGraceHours } from '../../../src/lib/commander/membershipLifecycle';
 
 const OFFLINE_CACHE_MAX_MEMBERS = 50000;
 const MEMBER_OFFLINE_SELECT =
-  'id, venue_id, first_name, last_name, member_number, membership_tier, membership_status, membership_active, qr_code, card_version, previous_qr_codes, notes, user_id, time_balance_minutes, comp_balance';
+  'id, venue_id, first_name, last_name, member_number, membership_tier, membership_status, membership_active, membership_expires, earned_tier, earned_tier_label, earned_tier_color, qr_code, card_version, previous_qr_codes, notes, user_id, time_balance_minutes, comp_balance';
 const MEMBER_OFFLINE_SELECT_LEGACY =
   'id, venue_id, first_name, last_name, member_number, membership_tier, membership_status, membership_active, qr_code, notes, user_id, time_balance_minutes, comp_balance';
 
@@ -109,6 +110,31 @@ export default async function handler(req, res) {
     const nowMs = Date.now();
     const excludedIdSet = new Set((excludedIds || []).map(String));
 
+    // Best-effort enrichment for grace window, active holds, and earned-tier priority waitlist.
+    let graceMs = 0;
+    const activeHoldSet = new Set();
+    let priorityByTier = {};
+    try {
+      const [settingsRes, holdsRes, rulesRes] = await Promise.all([
+        sb.from('commander_venue_settings').select('desk_customization').eq('venue_id', effectiveVenueId).maybeSingle(),
+        sb.from('commander_membership_holds').select('member_id, ends_at').eq('venue_id', effectiveVenueId).is('ended_early_at', null).gt('ends_at', new Date(nowMs).toISOString()).limit(1000),
+        sb.from('commander_venue_reward_rules')
+          .select('enabled, gold_priority_waitlist, platinum_priority_waitlist, vip_priority_waitlist, tier5_priority_waitlist')
+          .eq('venue_id', effectiveVenueId).maybeSingle(),
+      ]);
+      graceMs = Math.max(0, readGraceHours(settingsRes?.data?.desk_customization)) * 3600 * 1000;
+      for (const h of holdsRes?.data || []) if (h?.member_id) activeHoldSet.add(String(h.member_id));
+      const r = rulesRes?.data;
+      if (r?.enabled) {
+        priorityByTier = {
+          Gold: Boolean(r.gold_priority_waitlist),
+          Platinum: Boolean(r.platinum_priority_waitlist),
+          VIP: Boolean(r.vip_priority_waitlist),
+          Tier5: Boolean(r.tier5_priority_waitlist),
+        };
+      }
+    } catch { /* non-fatal on legacy mocks */ }
+
     const entries = (membersPage?.rows || [])
       .filter((m) => !(
         String(m.notes || '').includes('[LAWFUL-ERASURE-TOMBSTONE:') ||
@@ -120,6 +146,9 @@ export default async function handler(req, res) {
         const dbExcluded =
           excludedIdSet.has(String(m.id)) ||
           (m.user_id && excludedIdSet.has(String(m.user_id)));
+        const expMs = m.membership_expires ? Date.parse(m.membership_expires) : NaN;
+        const inGracePeriod = status === 'active' && Number.isFinite(expMs) && expMs <= nowMs && graceMs > 0 && expMs + graceMs > nowMs;
+        const earnedTier = m.earned_tier || null;
         return {
           id: m.id,
           venue_id: m.venue_id,
@@ -128,6 +157,13 @@ export default async function handler(req, res) {
           member_number: m.member_number || '',
           membership_tier: m.membership_tier || 'standard',
           membership_status: status,
+          membership_expires: m.membership_expires || null,
+          in_grace_period: inGracePeriod,
+          on_membership_hold: activeHoldSet.has(String(m.id)),
+          earned_tier: earnedTier,
+          earned_tier_label: m.earned_tier_label || null,
+          earned_tier_color: m.earned_tier_color || null,
+          priority_waitlist: Boolean(earnedTier && priorityByTier[earnedTier]),
           qr_code: m.qr_code || '',
           card_version: Math.max(1, Number(m.card_version) || 1),
           previous_qr_codes: extractRevokedQrCodesFromMember(m),

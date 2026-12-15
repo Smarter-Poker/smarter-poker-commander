@@ -192,11 +192,28 @@ export async function readScheduledSections(sb, venueId, reports, period, timeZo
     return c && p ? { c, p } : { c: null, p: null };
   };
   const needMetrics = want.has('daily_summary') || want.has('revenue') || want.has('table_utilization');
-  const [m, cage, wl, tax] = await Promise.all([
+  const readRewards = async (w) => {
+    const [econRes, ptsRes] = await Promise.all([
+      sb.rpc('commander_membership_economics', { p_venue: Number(venueId), p_from: w.start, p_to: w.endInclusive }),
+      sb.rpc('commander_reward_points_outstanding', { p_venue: Number(venueId) }),
+    ]);
+    if (econRes.error) throw econRes.error;
+    const plans = Array.isArray(econRes.data?.plans) ? econRes.data.plans : [];
+    const sum = (k) => plans.reduce((s, p) => s + (Number(p?.[k]) || 0), 0);
+    return {
+      active_members: sum('active_members'),
+      monthly_recurring: money(sum('monthly_recurring')),
+      sales_paid: money(sum('sales_paid')),
+      lapses: Number(econRes.data?.lapses || 0),
+      points_outstanding: Number(ptsRes.data?.outstanding || 0),
+    };
+  };
+  const [m, cage, wl, tax, rw] = await Promise.all([
     needMetrics ? both((w) => computePeriodMetrics(sb, venueId, w.start, w.endInclusive)) : null,
     want.has('daily_summary') ? both((w) => readCageAndComps(sb, venueId, w)) : null,
     want.has('waitlist_metrics') ? both((w) => readWaitlist(sb, venueId, w)) : null,
     want.has('tax_compliance') ? both((_w, s, e) => readTax(sb, venueId, s, e)) : null,
+    want.has('rewards_memberships') ? both((w) => readRewards(w)) : null,
   ]);
   const f = (label, kind, src, pick) => ({ label, kind, current: src?.c ? pick(src.c) : null, previous: src?.p ? pick(src.p) : null });
   const rb = (k) => (x) => x.revenue_breakdown?.[k];
@@ -236,6 +253,13 @@ export async function readScheduledSections(sb, venueId, reports, period, timeZo
       f('Withholding', 'money', tax, (x) => x.withholding),
       f('W-2G Forms Generated', 'count', tax, (x) => x.forms_generated),
       f('W-2G Forms Still To Generate', 'count', tax, (x) => x.forms_pending),
+    ],
+    rewards_memberships: () => [
+      f('Active Paid Members', 'count', rw, (x) => x.active_members),
+      f('Monthly Recurring Revenue', 'money', rw, (x) => x.monthly_recurring),
+      f('Membership Sales Collected', 'money', rw, (x) => x.sales_paid),
+      f('Membership Lapses', 'count', rw, (x) => x.lapses),
+      f('Outstanding Reward Points', 'count', rw, (x) => x.points_outstanding),
     ],
   };
   return SCHEDULED_REPORTS.filter((r) => want.has(r.id)).map((r) => {

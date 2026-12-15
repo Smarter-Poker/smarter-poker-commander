@@ -42,7 +42,39 @@ export default async function handler(req, res) {
 
   try {
     let out;
-    if (ev.subscription) {
+    if (ev.app === 'club_commander_member_plan') {
+      if (ev.type === 'checkout.session.completed' && ev.session && ev.member_plan) {
+        const mp = ev.member_plan;
+        const paid = ev.session.payment_status === 'paid' || ev.session.status === 'complete';
+        const paidCents = Number(ev.session.amount_total_cents ?? mp.amount_cents);
+        if (!paid || !ev.venue_id || !mp.member_id || !mp.plan_id || !mp.operation_id || !Number.isInteger(paidCents) || paidCents < 50) {
+          out = { ok: true, status: 'member_plan_skipped' };
+        } else {
+          const { data: venueRow, error: venueErr } = await sb
+            .from('poker_venues')
+            .select('timezone')
+            .eq('id', Number(ev.venue_id))
+            .maybeSingle();
+          if (venueErr) console.warn('[billing-event] venue timezone warning:', venueErr.message || venueErr);
+          const tz = (venueRow?.timezone && String(venueRow.timezone).trim()) || 'America/Chicago';
+          const { data: fulfilled, error: rpcErr } = await sb.rpc('commander_fulfill_mobile_membership_checkout', {
+            p_venue: Number(ev.venue_id),
+            p_member: mp.member_id,
+            p_plan: mp.plan_id,
+            p_paid_cents: paidCents,
+            p_session_id: String(ev.session.id || ''),
+            p_operation: mp.operation_id,
+            p_timezone: tz,
+            p_promo_code: mp.promo_code || null,
+            p_apply_credit: mp.apply_credit === true,
+          });
+          if (rpcErr) throw rpcErr;
+          out = { ok: true, status: fulfilled?.replayed ? 'member_plan_replayed' : 'member_plan_fulfilled' };
+        }
+      } else {
+        out = { ok: true, status: 'member_plan_ignored' };
+      }
+    } else if (ev.subscription) {
       out = await applySubscription(sb, ev.venue_id || ev.subscription.venue_id, ev.subscription);
     } else if (ev.invoice) {
       out = await applyInvoice(sb, ev.venue_id, ev.invoice, ev.type);

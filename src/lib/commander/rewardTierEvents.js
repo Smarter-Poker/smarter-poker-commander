@@ -9,6 +9,9 @@
  */
 import { isEarnedRewardPlan, tierRank } from './venueRewards';
 import { isPendingKioskMembership } from './kioskMembership';
+import { readGraceHours } from './membershipLifecycle';
+import { applySisterTierFloor } from './sisterClubs';
+import { emitMemberEvent } from './memberEvents';
 
 /**
  * Authoritative active paid-membership check: a paid plan's perks (seat fee
@@ -29,15 +32,53 @@ export function isActivePaidMembership(member, nowMs = Date.now()) {
   return true;
 }
 
+const GRACE_CACHE_MS = 60 * 1000;
+const graceCache = new Map();
+const MAX_GRACE_MS = 72 * 60 * 60 * 1000;
+
+/** Venue grace hours (0/24/48/72) from desk_customization, cached for a minute. */
+async function readVenueGraceHours(db, venueId, nowMs) {
+  const key = String(venueId);
+  const hit = graceCache.get(key);
+  if (hit && nowMs - hit.at < GRACE_CACHE_MS) return hit.hours;
+  let hours = 0;
+  try {
+    const { data, error } = await db.from('commander_venue_settings')
+      .select('desk_customization').eq('venue_id', Number(venueId)).maybeSingle();
+    if (!error) hours = readGraceHours(data?.desk_customization);
+  } catch { /* fail closed: no grace */ }
+  graceCache.set(key, { hours, at: nowMs });
+  return hours;
+}
+
+/**
+ * A paid membership that lapsed inside the venue's grace window keeps its
+ * plan perks. Only an active status with a real expiry qualifies; the same
+ * pending-payment and status rules as an unexpired membership still apply.
+ */
+export async function isInVenueGrace(db, venueId, member, nowMs = Date.now()) {
+  const expMs = Date.parse(member?.membership_expires || '');
+  if (!Number.isFinite(expMs) || expMs > nowMs || nowMs - expMs >= MAX_GRACE_MS) return false;
+  // Only a member who would qualify inside the widest window costs a settings read.
+  if (!isActivePaidMembership({ ...member, membership_expires: new Date(expMs + MAX_GRACE_MS).toISOString() }, nowMs)) return false;
+  const hours = await readVenueGraceHours(db, venueId, nowMs);
+  if (!hours) return false;
+  const shifted = { ...member, membership_expires: new Date(expMs + hours * 3600 * 1000).toISOString() };
+  return isActivePaidMembership(shifted, nowMs);
+}
+
+export function __resetGraceCache() { graceCache.clear(); }
+
 const TIER_BY_RANK = { 1: 'Standard', 2: 'Gold', 3: 'Platinum', 4: 'VIP', 5: 'Tier5' };
 const RECENT_MILESTONE_MS = 7 * 24 * 60 * 60 * 1000;
+const ANNOUNCE_WINDOW_MS = 10 * 60 * 1000;
 
 /**
  * Record a deduplicated tier-up milestone when a member reaches a tier above
  * Standard under an enabled venue rewards program, and return the newest
  * unacknowledged milestone within the last 7 days (or null).
  */
-export async function syncMemberTierMilestone(db, { venueId, memberId, earned } = {}) {
+export async function syncMemberTierMilestone(db, { venueId, memberId, earned, onRecorded = null } = {}) {
   if (!db || !venueId || !memberId || !earned || typeof earned !== 'object') return null;
   if (earned.configured !== true || earned.enabled !== true) return null;
 
@@ -46,7 +87,7 @@ export async function syncMemberTierMilestone(db, { venueId, memberId, earned } 
   const bucket = String(earned.cadence_bucket || 'lifetime');
   try {
     const prevTier = TIER_BY_RANK[rank - 1] || 'Standard';
-    const { error: upsertErr } = await db
+    const upsert = db
       .from('commander_reward_tier_events')
       .upsert(
         {
@@ -60,8 +101,15 @@ export async function syncMemberTierMilestone(db, { venueId, memberId, earned } 
         },
         { onConflict: 'venue_id,member_id,new_tier,cadence_bucket', ignoreDuplicates: true }
       );
+    // With ignoreDuplicates, the returned rows are only the ones this call inserted.
+    const wantsRows = typeof onRecorded === 'function' && upsert && typeof upsert.select === 'function';
+    const { data: insertedRows, error: upsertErr } = await (wantsRows ? upsert.select('id') : upsert);
     if (upsertErr) {
       console.warn('[rewardTierEvents] upsert warning:', upsertErr.message || upsertErr);
+    } else if (wantsRows && Array.isArray(insertedRows) && insertedRows.length > 0) {
+      try { await onRecorded(insertedRows[0]); } catch (hookErr) {
+        console.warn('[rewardTierEvents] milestone hook warning:', hookErr?.message || hookErr);
+      }
     }
 
     const cutoffIso = new Date(Date.now() - RECENT_MILESTONE_MS).toISOString();
@@ -81,7 +129,21 @@ export async function syncMemberTierMilestone(db, { venueId, memberId, earned } 
       console.warn('[rewardTierEvents] read warning:', readErr.message || readErr);
       return null;
     }
-    return Array.isArray(events) && events.length > 0 ? events[0] : null;
+    const latest = Array.isArray(events) && events.length > 0 ? events[0] : null;
+    // A milestone recorded in the last few minutes is announced on the member
+    // event stream once (its id is the dedupe key); older ones were announced
+    // when they were recorded.
+    if (latest?.id && Date.now() - Date.parse(latest.created_at) < ANNOUNCE_WINDOW_MS) {
+      await emitMemberEvent(db, {
+        venueId, type: 'member.tier_upgraded', memberId, subjectId: latest.id,
+        dedupeKey: `member.tier_upgraded:earned:${latest.id}`,
+        payload: {
+          source: 'earned', previous_tier: latest.previous_tier, new_tier: latest.new_tier,
+          new_tier_label: latest.new_tier_label, points: latest.points_at_event, cadence_bucket: latest.cadence_bucket,
+        },
+      });
+    }
+    return latest;
   } catch (err) {
     console.warn('[rewardTierEvents] sync warning:', err?.message || err);
     return null;
@@ -121,7 +183,11 @@ export async function resolveEffectiveMemberPerks(
         p_member: memberId,
       });
       if (!rewardErr && rewardRow) {
-        const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
+        const evaluated = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
+        // Sister-club reciprocity: a linked room's earned tier is a minimum here.
+        const earned = evaluated && typeof evaluated === 'object'
+          ? await applySisterTierFloor(db, venueId, memberId, evaluated, member && member.user_id !== undefined ? { userId: member.user_id } : {})
+          : evaluated;
         if (earned && typeof earned === 'object') {
           result.earned_rewards = earned;
           if (earned.configured !== false && earned.enabled !== false) {
@@ -168,7 +234,13 @@ export async function resolveEffectiveMemberPerks(
     } catch { /* fail closed: do not grant paid plan perks when member status cannot be verified */ }
   }
 
-  if (isActivePaidMembership(authoritativeMember, nowMs) && typeof db.from === 'function') {
+  let paidActive = isActivePaidMembership(authoritativeMember, nowMs);
+  if (!paidActive && authoritativeMember && typeof db.from === 'function') {
+    paidActive = await isInVenueGrace(db, venueId, authoritativeMember, nowMs);
+    if (paidActive) result.in_grace_period = true;
+  }
+
+  if (paidActive && typeof db.from === 'function') {
     const paidTier = String(authoritativeMember.membership_tier).trim().toLowerCase();
     try {
       const { data: plan, error: planErr } = await db

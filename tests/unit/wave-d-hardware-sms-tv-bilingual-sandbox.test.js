@@ -286,7 +286,7 @@ describe('Wave D — src/lib/commander/sandboxMode.js', () => {
   });
 
   it('applyVendorPresetMapping accurately maps Table Captain and Bravo Poker CSV headers', () => {
-    expect(Object.keys(MIGRATION_VENDOR_PRESETS)).toEqual(['table_captain', 'bravo_poker', 'generic_csv']);
+    expect(Object.keys(MIGRATION_VENDOR_PRESETS)).toEqual(['poker_atlas', 'table_captain', 'bravo_poker', 'generic_csv']);
 
     const tcHeaders = [
       'FirstName', 'LastName', 'MobilePhone', 'EmailAddress', 'MemberID',
