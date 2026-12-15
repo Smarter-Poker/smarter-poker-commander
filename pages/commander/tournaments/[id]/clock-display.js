@@ -2044,6 +2044,10 @@ export default function ClockDisplay() {
   const secondaryAudioMuted = isTvSecondaryAudioMuted(deviceConfig);
   const currentVoicePolicy = resolveTvVoicePolicy(deviceConfig);
   const effectiveMuted = isMuted || mutedParam || previewParam || secondaryAudioMuted;
+  const chestVolume = effectiveMuted || !currentVoicePolicy.allowed
+    || String(displayOpts.sound_pack || '').toLowerCase() === 'silent'
+    || isWithinTvQuietHours(deviceConfig?.config?.audio_profile?.quiet_hours, new Date(), deviceConfig?.time_zone)
+    ? 0 : currentVoicePolicy.volume;
   const effectiveVoiceOn = Boolean(
     !effectiveMuted && currentVoicePolicy.allowed && (voiceOverride !== null ? voiceOverride : (voiceParam || displayOpts.voice_announcements))
   );
@@ -2242,7 +2246,7 @@ export default function ClockDisplay() {
         <SEOHead title="Commander - Dealer Clock" description="Club Commander Poker Room Management Tool." noindex={true} />
         <TvDisplayShell screenName="Dealer Clock" venueId={resolvedVenueId} venueName={t.venue_name || ''} deviceId={deviceId}
           deviceConfig={deviceConfig} queryOrientation={router.query.orientation} staleLabel={staleLabel} isPreview={previewParam} skipOverlays>
-          {isMysteryBountyEvent && !previewParam && !rehearsalScene && <MysteryChestOverlay tournamentId={id} role="display" />}
+          {isMysteryBountyEvent && !previewParam && !rehearsalScene && <MysteryChestOverlay tournamentId={id} role="display" tvVolume={chestVolume} />}
           <main className={`${compactStyles.dealer} h-screen`}>
             <CompactClock variant="dealer" testId="dealer-clock" theme={preset?.theme} title={t.name || tr('Tournament')}
               level={currentLevel} countdown={formatClock(displaySeconds)}
@@ -2272,7 +2276,7 @@ export default function ClockDisplay() {
   return (
     <>
       <SEOHead title="Commander - Clock Display" description="Club Commander Poker Room Management Tool." noindex={true} />
-      {isMysteryBountyEvent && !previewParam && !rehearsalScene && <MysteryChestOverlay tournamentId={id} role="display" />}
+      {isMysteryBountyEvent && !previewParam && !rehearsalScene && <MysteryChestOverlay tournamentId={id} role="display" tvVolume={chestVolume} />}
 
       <InlineStyle css={`
         html, body { overflow: hidden !important; overscroll-behavior: none !important; }
