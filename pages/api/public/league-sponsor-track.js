@@ -8,7 +8,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { parseLeagueConfig, sanitizeScoringSystemInput } from '../../../src/lib/commander/leagueConfig';
+import { parseLeagueConfig } from '../../../src/lib/commander/leagueConfig';
 import { PUBLIC_LEAGUE_STATUSES } from '../leagues/active';
 
 let _supabase = null;
@@ -48,7 +48,7 @@ export default async function handler(req, res) {
     const sb = getSupabase();
     const { data: league, error: lErr } = await sb
       .from('commander_leagues')
-      .select('id, status, scoring_system')
+      .select('id, venue_id, venues, status, scoring_system')
       .eq('id', leagueId)
       .maybeSingle();
     if (lErr) throw lErr;
@@ -60,36 +60,16 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, data: { tracked: false } });
     }
 
-    const rawSystem = typeof league.scoring_system === 'object' && league.scoring_system
-      ? league.scoring_system
-      : sanitizeScoringSystemInput(league.scoring_system);
-    const prevMetrics = rawSystem.sponsor_metrics && typeof rawSystem.sponsor_metrics === 'object'
-      ? rawSystem.sponsor_metrics
-      : {};
-    const prevSurfaces = prevMetrics.surfaces && typeof prevMetrics.surfaces === 'object'
-      ? { ...prevMetrics.surfaces }
-      : {};
-    const cur = prevSurfaces[surface] && typeof prevSurfaces[surface] === 'object'
-      ? { impressions: Number(prevSurfaces[surface].impressions) || 0, clicks: Number(prevSurfaces[surface].clicks) || 0 }
-      : { impressions: 0, clicks: 0 };
-
-    if (eventType === 'impression') cur.impressions += 1;
-    else cur.clicks += 1;
-    prevSurfaces[surface] = cur;
-
-    const nextScoring = sanitizeScoringSystemInput({
-      ...rawSystem,
-      sponsor_metrics: {
-        surfaces: prevSurfaces,
-        updated_at: new Date().toISOString(),
-      },
-    });
-
-    const { error: uErr } = await sb
-      .from('commander_leagues')
-      .update({ scoring_system: nextScoring })
-      .eq('id', league.id);
-    if (uErr) throw uErr;
+    const venueId = league.venue_id ?? (Array.isArray(league.venues) && league.venues.length ? Number(league.venues[0]) : null);
+    const { error: insErr } = await sb
+      .from('commander_league_sponsor_events')
+      .insert({
+        league_id: league.id,
+        venue_id: Number.isFinite(Number(venueId)) ? Number(venueId) : null,
+        event_type: eventType,
+        surface,
+      });
+    if (insErr) throw insErr;
 
     return res.status(200).json({ success: true, data: { tracked: true, surface, event_type: eventType } });
   } catch (err) {

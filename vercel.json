@@ -16,6 +16,10 @@
     {
       "path": "/api/cron/freeroll-automation",
       "schedule": "0 * * * *"
+    },
+    {
+      "path": "/api/cron/league-automation",
+      "schedule": "15 * * * *"
     }
   ],
   "headers": [
