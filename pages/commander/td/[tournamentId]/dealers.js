@@ -29,6 +29,8 @@ import {
   formatTournamentCurrency,
   computeDealerStringRotationAndTokes,
 } from '../../../../src/lib/commander/tournamentAnalytics';
+import { HARDWARE_SCAN_EVENT, isStaffBadgeScan } from '../../../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
 
 const Wave4TdOperationsPanels = dynamic(
   () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
@@ -115,6 +117,60 @@ export default function TDDealers() {
   const [toast, setToast] = useState(null);
   const [breakConfirm, setBreakConfirm] = useState(null);
   const [assignTable, setAssignTable] = useState(null);
+
+  // Direct STAFF- Dealer Badge QR Scan on Tournament Dealer Rotation
+  useEffect(() => {
+    if (!tournamentId) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isStaffBadgeScan(parsed)) return;
+      const code = String(parsed.code || parsed.raw || '').trim();
+      if (!code) return;
+      event.preventDefault();
+      if (assignTable) {
+        try {
+          const res = await commanderFetch('/api/commander/tables/dealer-scan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              qr_code: code,
+              table_number: Number(assignTable),
+              ...(venueId ? { venue_id: venueId } : {}),
+            }),
+          });
+          const json = await readJson(res);
+          if (!res.ok || !json?.success) {
+            playScanTone('error');
+            setToast({ type: 'error', text: extractError(json, 'Could Not Scan Dealer Into Tournament Table') });
+            return;
+          }
+          const d = apiData(json);
+          const dName = d.dealer_name || d.dealer?.name || 'Dealer';
+          playScanTone('success');
+          recordScanTelemetry({
+            venueId: venueId || getVenueId(),
+            eventType: 'dealer_rotation_qr_scan',
+            message: `TD Dealer Scan: ${dName} -> Table ${assignTable}`,
+            tableNumber: Number(assignTable),
+          });
+          setAssignTable(null);
+          broadcastChange('dealers');
+          broadcastChange('tables');
+          setToast({ type: 'success', text: `Dealer ${dName} Scanned Into Table ${assignTable}` });
+          fetchDealers();
+        } catch {
+          playScanTone('error');
+          setToast({ type: 'error', text: 'Network Error Scanning Dealer Badge' });
+        }
+        return;
+      }
+      playScanTone('alert');
+      setToast({ type: 'success', text: `Dealer Badge ${code} Scanned - Tap Assign On A Table First To Scan Directly Into Box` });
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [tournamentId, assignTable, venueId]);
 
   useEffect(() => {
     try {

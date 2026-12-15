@@ -3,9 +3,15 @@
  * Create, approve, pay (with dual-custody PIN support), void, preview felt photo
  * proof, and print thermal payout slips.
  */
+import { useEffect } from 'react';
 import {
   AlertTriangle, Award, Ban, Camera, DollarSign, Loader2, Plus, Printer, ShieldCheck, User, X,
 } from 'lucide-react';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { getVenueId } from '../../../lib/commander/clientAuth';
+import { apiData, readJson } from '../../../lib/commander/apiShape';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../lib/commander/hardwareWedge';
+import { playScanTone } from '../../../lib/commander/scanFeedback';
 import LoadError from '../shared/LoadError';
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 import { minimumReportingAmount } from '../../../lib/commander/w2gRules';
@@ -36,6 +42,48 @@ export default function PromotionAwardsModal({
   onAwardAction,
   onPreviewPhoto,
 }) {
+  useEffect(() => {
+    if (!open || !selectedPromoForAwards || !canRecordAward) return undefined;
+    const vid = getVenueId();
+    if (!vid) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const member = apiData(json).member;
+        if (!res.ok || !json?.success || !member?.id) {
+          playScanTone('error');
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
+        playScanTone('success');
+        setShowNewAwardForm?.(true);
+        setNewAwardForm?.((f) => ({
+          ...f,
+          player_name: fullName,
+          member_id: member.id,
+          ...(member.active_table_number && !f.prize_description
+            ? { prize_description: `Table ${member.active_table_number} Winner` }
+            : {}),
+        }));
+      } catch {
+        playScanTone('error');
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [open, selectedPromoForAwards, canRecordAward, setShowNewAwardForm, setNewAwardForm]);
+
   if (!open || !selectedPromoForAwards) return null;
   const canTakeAnyAwardAction = Boolean(canRecordAward || canApproveAward || canPayAward || canVoidAward);
 

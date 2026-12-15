@@ -34,6 +34,8 @@ import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
 import { stripW2gInternalTags } from '../../../src/lib/commander/irsEfileExport';
 import { buildRestrictedW2gWorksheet, closeRestrictedWorksheet, normalizeTaxpayerTin, printRestrictedWorksheet } from '../../../src/lib/commander/restrictedW2gWorksheet';
 import { canDo } from '../../../src/lib/commander/promotionRoles';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../../src/lib/commander/scanFeedback';
 
 const W2gFilingQueuePanel = dynamic(
   () => import('../../../src/components/commander/promotions/W2gFilingQueuePanel'),
@@ -72,6 +74,48 @@ export default function TaxCompliance() {
   const [filter, setFilter] = useState('all'); // all | pending | generated
   const [viewMode, setViewMode] = useState('events'); // events | ytd
   const [search, setSearch] = useState('');
+
+  // Scan Member Card QR -> Instant W-2G Tax Compliance Filter
+  useEffect(() => {
+    const vid = staff?.venue_id || getStaffData()?.venue_id || null;
+    if (!vid) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const member = apiData(json).member;
+        if (!res.ok || !json?.success || !member?.id) {
+          playScanTone('error');
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
+        if (fullName) {
+          playScanTone('success');
+          setSearch(fullName);
+          recordScanTelemetry({
+            venueId: vid,
+            eventType: 'report_qr_filter',
+            message: `Tax Compliance QR Filter: ${fullName}`,
+            memberId: member.id,
+          });
+        }
+      } catch {
+        playScanTone('error');
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [staff?.venue_id]);
 
   const [events, setEvents] = useState([]);
   const [ytdPlayers, setYtdPlayers] = useState([]);

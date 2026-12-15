@@ -24,6 +24,22 @@ import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { supabase } from '../../../src/lib/supabase';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
+import { qrImageUrl } from '../../../src/lib/commander/qrSymbol';
+
+const PAPERLESS_QR_CLEAR_MS = 15000;
+
+function sanitizeDisplayQrUrl(raw) {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s || s.length > 600) return '';
+  if (s.startsWith('/commander/')) return s;
+  try {
+    const u = new URL(s);
+    if (u.protocol === 'https:' || u.hostname === 'localhost' || u.hostname === '127.0.0.1') {
+      return u.toString();
+    }
+  } catch { /* ignore */ }
+  return '';
+}
 
 export const CASHIER_DISPLAY_CHANNEL = 'commander_cashier_customer_display';
 
@@ -96,6 +112,11 @@ function normalizeSnapshot(payload) {
         ? Number(payload.timeRemainingMinutes)
         : null,
     status: payload.status ? String(payload.status).toLowerCase() : 'active',
+    receiptVerificationUrl: sanitizeDisplayQrUrl(payload.receiptVerificationUrl || payload.receipt_verification_url),
+    digitalPassUrl: sanitizeDisplayQrUrl(payload.digitalPassUrl || payload.digital_pass_url),
+    autoClearMs: Number.isFinite(Number(payload.autoClearMs)) && Number(payload.autoClearMs) >= 3000
+      ? Number(payload.autoClearMs)
+      : PAPERLESS_QR_CLEAR_MS,
   };
 }
 
@@ -121,6 +142,18 @@ export default function CashierCustomerDisplay() {
   const wakeLockRef = useRef(null);
 
   const snapshot = receivedSnapshot?.venueId === resolvedVenueId ? receivedSnapshot.data : null;
+
+  // Auto-clear completed paperless receipt / digital pass QRs after 15s for privacy
+  useEffect(() => {
+    if (!snapshot || !resolvedVenueId) return undefined;
+    if (snapshot.status !== 'completed' || (!snapshot.receiptVerificationUrl && !snapshot.digitalPassUrl)) {
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setReceivedSnapshot({ venueId: resolvedVenueId, data: null });
+    }, snapshot.autoClearMs || PAPERLESS_QR_CLEAR_MS);
+    return () => clearTimeout(timer);
+  }, [snapshot, resolvedVenueId]);
 
   const applyRawSnapshot = useCallback((raw) => {
     if (!resolvedVenueId) return;
@@ -472,6 +505,51 @@ export default function CashierCustomerDisplay() {
                   </div>
                 )}
               </div>
+
+              {/* Paperless Digital Receipt QR & Digital Pass QR (15s auto-clear) */}
+              {(snapshot.receiptVerificationUrl || snapshot.digitalPassUrl) && (
+                <div
+                  data-testid="cashier-customer-qr-panel"
+                  className="px-8 pb-6 grid grid-cols-1 sm:grid-cols-2 gap-4"
+                >
+                  {snapshot.receiptVerificationUrl && (
+                    <div className="bg-[#040D18] border border-[#2A4560] rounded-2xl p-4 flex items-center gap-4">
+                      <img
+                        src={qrImageUrl(snapshot.receiptVerificationUrl, { quietZone: 2 })}
+                        alt="Digital Receipt QR"
+                        data-testid="cashier-customer-receipt-qr"
+                        className="w-24 h-24 rounded-xl bg-white p-1.5 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
+                          Paperless Receipt QR
+                        </p>
+                        <p className="text-xs text-[#BDD0E2] mt-1">
+                          Scan With Phone Camera To Save Verified Receipt
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                  {snapshot.digitalPassUrl && (
+                    <div className="bg-[#040D18] border border-[#2A4560] rounded-2xl p-4 flex items-center gap-4">
+                      <img
+                        src={qrImageUrl(snapshot.digitalPassUrl, { quietZone: 2 })}
+                        alt="Digital Member Pass QR"
+                        data-testid="cashier-customer-pass-qr"
+                        className="w-24 h-24 rounded-xl bg-white p-1.5 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
+                          Digital Member Pass
+                        </p>
+                        <p className="text-xs text-[#BDD0E2] mt-1">
+                          Scan To Open Your Mobile Poker Room Card
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Total Bar */}
               {snapshot.total && (

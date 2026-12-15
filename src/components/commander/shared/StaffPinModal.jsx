@@ -14,6 +14,7 @@ import { apiData, asObject, extractErrorMessage, readJson } from '../../../lib/c
 import { hasRole } from '../../../lib/commander/roleGuard';
 import { cacheVerifiedStaffPin } from '../../../lib/commander/staffPinCache';
 import { STAFF_PIN_ENTRY_MAX } from '../../../lib/commander/staffPinRules';
+import { isHardwareWedgeBurstActive } from '../../../lib/commander/hardwareWedgeState';
 
 const STAFF_PIN_LENGTH = STAFF_PIN_ENTRY_MAX;
 
@@ -247,7 +248,7 @@ export default function StaffPinModal({
     if (!open) return undefined;
 
     const onKeyDown = (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || isHardwareWedgeBurstActive()) return;
       const target = e.target;
       if (target && typeof target === 'object') {
         const tag = String(target.tagName || '').toUpperCase();

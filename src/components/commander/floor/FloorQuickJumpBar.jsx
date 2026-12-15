@@ -29,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { SatinButton, SatinDialog } from '../shared/Satin';
+import { isHardwareWedgeBurstActive } from '../../../lib/commander/hardwareWedgeState';
 
 export function isEditableTarget(target) {
   if (!target || typeof target !== 'object') return false;
@@ -273,7 +274,7 @@ export default function FloorQuickJumpBar({
         setOpen(!isOpen);
         return;
       }
-      if (!disableSlashShortcut && !mod && !e.altKey && e.key === '/' && !isOpen) {
+      if (!disableSlashShortcut && !mod && !e.altKey && e.key === '/' && !isOpen && !isHardwareWedgeBurstActive()) {
         e.preventDefault();
         setOpen(true);
       }

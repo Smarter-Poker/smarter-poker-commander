@@ -16,7 +16,11 @@ import {
   lookupVenueMemberByScan,
   checkMemberScanEligibility,
 } from '../../../src/lib/commander/memberQrLookup';
-import { emitBlockedScanSecurityAlert } from '../../../src/lib/commander/blockedScanAlert';
+import {
+  emitBlockedScanSecurityAlert,
+  evaluateCardSharingAnomaly,
+} from '../../../src/lib/commander/blockedScanAlert';
+import { buildMemberDigitalPassUrl } from '../../../src/lib/commander/memberPassToken';
 import {
   evaluateAndAwardMemberMilestones,
   attributeFrontDeskWinBackReturn,
@@ -157,10 +161,11 @@ export default async function handler(req, res) {
     // Best-effort active seat lookup (venue-scoped, works for all staff roles including security on floor-calls)
     let activeTableNumber = null;
     let activeSeatNumber = null;
+    let activeSeatStatus = null;
     try {
       const { data: activeSess, error: activeSessErr } = await getSupabase()
         .from('commander_table_sessions')
-        .select('table_number, seat_number')
+        .select('table_number, seat_number, status')
         .eq('venue_id', effectiveVenueId)
         .eq('member_id', member.id)
         .in('status', ['active', 'paused', 'meal_break'])
@@ -170,8 +175,35 @@ export default async function handler(req, res) {
       if (activeSess?.[0]?.table_number != null) {
         activeTableNumber = activeSess[0].table_number;
         activeSeatNumber = activeSess[0].seat_number ?? null;
+        activeSeatStatus = activeSess[0].status || 'active';
       }
     } catch { /* non-fatal */ }
+
+    let anomalyWarning = null;
+    try {
+      const hasStationHint = Boolean(
+        req.body?.station_id || req.body?.door_label || req.body?.source || req.body?.table_number != null
+      );
+      if (hasStationHint) {
+        anomalyWarning = await evaluateCardSharingAnomaly(getSupabase(), {
+          venueId: effectiveVenueId,
+          member,
+          stationId: req.body?.station_id || '',
+          doorLabel: req.body?.door_label || (req.body?.source === 'kiosk' ? 'Player Kiosk' : ''),
+          source: req.body?.source || '',
+          tableNumber: req.body?.table_number ?? null,
+          activeTableNumber,
+          activeSeatState: activeSeatStatus || 'active',
+        });
+      }
+    } catch { /* non-fatal */ }
+
+    let digitalPassUrl = null;
+    try {
+      digitalPassUrl = buildMemberDigitalPassUrl(member) || null;
+    } catch {
+      digitalPassUrl = null;
+    }
 
     const scannedPayload = memberRowFor(_authResult, record_visit !== false
       ? { ...visitedMember, comp_balance: latestCompBalance }
@@ -184,6 +216,12 @@ export default async function handler(req, res) {
         scannedPayload.active_table_number = activeTableNumber;
         scannedPayload.active_seat_number = activeSeatNumber;
       }
+      if (digitalPassUrl) {
+        scannedPayload.digital_pass_url = digitalPassUrl;
+      }
+      if (anomalyWarning) {
+        scannedPayload.anomaly_warning = anomalyWarning;
+      }
     }
 
     return res.status(200).json({
@@ -192,6 +230,8 @@ export default async function handler(req, res) {
         member: scannedPayload,
         active_table_number: activeTableNumber,
         active_seat_number: activeSeatNumber,
+        ...(digitalPassUrl ? { digital_pass_url: digitalPassUrl } : {}),
+        ...(anomalyWarning ? { anomaly_warning: anomalyWarning } : {}),
         milestones_awarded: milestonesAwarded,
         winback_redeemed: winbackRedeemed,
       },

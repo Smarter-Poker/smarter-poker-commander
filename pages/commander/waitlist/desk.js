@@ -10,7 +10,11 @@ import { CLUB_CHANGED, useConfirmationClub } from '../../../src/lib/commander/cl
  * - Split-brain-free exact table seating & normalized stakes matching
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { busEmit } from '../../../src/engine/EventBus';
+const emitDeskEvent = (method, ...args) => {
+  import('../../../src/engine/EventBus')
+    .then((m) => m.busEmit?.[method]?.(...args))
+    .catch(() => {});
+};
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
@@ -187,7 +191,7 @@ export default function WaitlistDesk() {
   const router = useRouter();
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
-  useEffect(() => { busEmit.sessionStart('commander-waitlist-desk'); }, []);
+  useEffect(() => { emitDeskEvent('sessionStart', 'commander-waitlist-desk'); }, []);
 
   const [tables, setTables] = useState([]);
   const [waitlists, setWaitlists] = useState([]);
@@ -703,10 +707,10 @@ export default function WaitlistDesk() {
         table_number: callPayload.entry?.called_table_number ?? entry.called_table_number ?? null,
         game_label: `${String(entry.game_type || '').toUpperCase()} ${entry.stakes || ''}`.trim(),
       });
-      busEmit.waitlistPlayerCalled(entry.player_name, entry.game_type);
+      emitDeskEvent('waitlistPlayerCalled', entry.player_name, entry.game_type);
       await fetchData();
       broadcastChange('waitlist');
-      busEmit.screenFlash('#1054AE', 300);
+      emitDeskEvent('screenFlash', '#1054AE', 300);
     } catch (err) {
       console.warn('Call error:', err);
       showBanner('none', 'Seat Call Status Unconfirmed');
@@ -887,8 +891,8 @@ export default function WaitlistDesk() {
       setWaitlists(prev => prev.filter(row => !removedIds.has(row.id)));
       setSeatModal(null);
       setSelectedPlayer(null);
-      busEmit.waitlistPlayerSeated(entry.player_name, tableNumber, seatNumber);
-      busEmit.celebration('confetti');
+      emitDeskEvent('waitlistPlayerSeated', entry.player_name, tableNumber, seatNumber);
+      emitDeskEvent('celebration', 'confetti');
       const result = [`${titleCase(entry.player_name)} Seated At Table ${tableNumber} Seat ${seatNumber}`];
       if (removed.length) result.push(`Removed From ${removed.map(signupGameLabel).join(', ')}`);
       if (remaining.length) result.push(`Still On ${remaining.map(signupGameLabel).join(', ')}`);
@@ -958,7 +962,7 @@ export default function WaitlistDesk() {
         return;
       }
       setWaitlists(prev => prev.filter(e => e.id !== entry.id));
-      busEmit.screenShake('light');
+      emitDeskEvent('screenShake', 'light');
       const { pushUndoAction } = await import('../../../src/lib/commander/undoBus');
       pushUndoAction({
         label: `Removed ${titleCase(entry.player_name)} From ${String(entry.game_type || 'Waitlist').toUpperCase()} ${entry.stakes || ''}`.trim(),
@@ -1063,7 +1067,7 @@ export default function WaitlistDesk() {
     }));
     const added = results.filter(result => result.status === 'Added');
     if (added.length) {
-      busEmit.waitlistPlayerAdded(playerData.player_name, added.map(r => r.label).join(', '));
+      emitDeskEvent('waitlistPlayerAdded', playerData.player_name, added.map(r => r.label).join(', '));
       await fetchData();
       broadcastChange('waitlist');
     }

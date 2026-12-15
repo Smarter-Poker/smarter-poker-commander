@@ -25,7 +25,9 @@ import {
   CheckCircle2, XCircle, Zap, Award, Sparkles, Calculator, Copy, Check, Vault
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
-import { getStaffData } from '../../../../src/lib/commander/clientAuth';
+import { getStaffData, getVenueId } from '../../../../src/lib/commander/clientAuth';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../../src/lib/commander/hardwareWedge';
+import { playScanTone } from '../../../../src/lib/commander/scanFeedback';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { calculateChipInventory } from '../../../../src/lib/commander/tournamentMath';
 import { calculateChipsetBreakdown } from '../../../../src/lib/commander/tournamentAnalytics';
@@ -88,6 +90,71 @@ export default function TDColorUp() {
   const { tournamentId } = router.query;
 
   const [floor, setFloor] = useState(null);
+
+  // Scan Player QR Card to Jump Straight to Their Odd-Chip Race Count Input
+  useEffect(() => {
+    if (!tournamentId) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      const vid = floor?.tournament?.venue_id || getVenueId();
+      if (!code || !vid) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const member = apiData(json).member;
+        if (!res.ok || !json?.success || !member?.id) {
+          playScanTone('error');
+          setToast({ type: 'error', text: extractError(json, 'Member Card Not Recognized') });
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
+        const normName = fullName.toLowerCase();
+        const targetIds = new Set([member.id, member.user_id].filter(Boolean).map(String));
+        let foundEntry = null;
+        for (const t of asArray(floor?.tables)) {
+          for (const p of asArray(t?.players)) {
+            const pUid = p.user_id || p.player_id;
+            if ((pUid && targetIds.has(String(pUid))) || (p.member_id && targetIds.has(String(p.member_id)))
+              || (normName && String(p.player_name || '').trim().toLowerCase() === normName)) {
+              foundEntry = { ...p, table_number: t.table_number };
+              break;
+            }
+          }
+          if (foundEntry) break;
+        }
+        if (!foundEntry?.entry_id) {
+          playScanTone('alert');
+          setToast({ type: 'error', text: `${fullName} Is Not Active On Any Tournament Table` });
+          return;
+        }
+        playScanTone('success');
+        setToast({
+          type: 'success',
+          text: `Focused Chip Race Count For ${foundEntry.player_name} (Table ${foundEntry.table_number})`,
+        });
+        if (typeof document !== 'undefined') {
+          const el = document.querySelector(`[data-colorup-entry="${CSS?.escape ? CSS.escape(foundEntry.entry_id) : foundEntry.entry_id}"]`);
+          if (el) {
+            el.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+            el.focus?.();
+            el.select?.();
+          }
+        }
+      } catch {
+        playScanTone('error');
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [tournamentId, floor]);
   const toolSwitches = useTournamentToolSwitches();
   // Tool usage for Tournament Settings (once per device per day while the tool is on).
   useToolShown('color_up_raceoff', toolSwitches.isOn('color_up_raceoff'));
@@ -1373,6 +1440,7 @@ ${raceOrder.map(r => `<tr>
                   type="text"
                   inputMode="numeric"
                   pattern="[0-9]*"
+                  data-colorup-entry={r.entry_id}
                   value={held[r.entry_id] ?? ''}
                   placeholder="0"
                   onChange={e => handleHeld(r.entry_id, e.target.value)}
