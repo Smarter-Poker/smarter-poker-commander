@@ -206,6 +206,24 @@ export default function FreerollsManagement() {
     setToast({ type, msg });
   }, []);
 
+  const [freerolls, setFreerolls] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+  const [featureDisabled, setFeatureDisabled] = useState(false);
+
+  const [showTemplates, setShowTemplates] = useState(true);
+  const [launchingTemplateId, setLaunchingTemplateId] = useState(null);
+  const [venueTemplates, setVenueTemplates] = useState([]);
+  const [deletingTemplateId, setDeletingTemplateId] = useState(null);
+
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingFreerollId, setEditingFreerollId] = useState(null);
+  const [form, setForm] = useState(createBlankForm);
+  const [submitting, setSubmitting] = useState(false);
+  const submitRef = useRef(false);
+
+  const [expandedId, setExpandedId] = useState(null);
+
   // Direct Member QR Scan on Freerolls -> Instant Qualification Check & 1-Scan Check-In
   useEffect(() => {
     const vid = staff?.venue_id || null;
@@ -274,24 +292,6 @@ export default function FreerollsManagement() {
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
   }, [staff?.venue_id, freerolls, expandedId, showToast]);
-
-  const [freerolls, setFreerolls] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const [featureDisabled, setFeatureDisabled] = useState(false);
-
-  const [showTemplates, setShowTemplates] = useState(true);
-  const [launchingTemplateId, setLaunchingTemplateId] = useState(null);
-  const [venueTemplates, setVenueTemplates] = useState([]);
-  const [deletingTemplateId, setDeletingTemplateId] = useState(null);
-
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editingFreerollId, setEditingFreerollId] = useState(null);
-  const [form, setForm] = useState(createBlankForm);
-  const [submitting, setSubmitting] = useState(false);
-  const submitRef = useRef(false);
-
-  const [expandedId, setExpandedId] = useState(null);
   const [qualifications, setQualifications] = useState({});
   const [qualsLoadingId, setQualsLoadingId] = useState(null);
   const [rosterErrors, setRosterErrors] = useState({});

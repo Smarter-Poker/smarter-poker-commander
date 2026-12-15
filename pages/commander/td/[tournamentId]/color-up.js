@@ -86,6 +86,10 @@ const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
 export default function TDColorUp() {
   useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-color-up'); }, []);
+  const router = useRouter();
+  const { tournamentId } = router.query;
+
+  const [floor, setFloor] = useState(null);
 
   // Scan Player QR Card to Jump Straight to Their Odd-Chip Race Count Input
   useEffect(() => {
@@ -151,10 +155,6 @@ export default function TDColorUp() {
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
   }, [tournamentId, floor]);
-  const router = useRouter();
-  const { tournamentId } = router.query;
-
-  const [floor, setFloor] = useState(null);
   const toolSwitches = useTournamentToolSwitches();
   // Tool usage for Tournament Settings (once per device per day while the tool is on).
   useToolShown('color_up_raceoff', toolSwitches.isOn('color_up_raceoff'));

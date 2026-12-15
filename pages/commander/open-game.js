@@ -84,6 +84,33 @@ function extractError(json, fallback) {
 
 export default function OpenGame() {
   useEffect(() => { busEmit.sessionStart('commander-open-game'); }, []);
+  const router = useRouter();
+
+  const [venueId, setVenueId] = useState(null);
+  const [step, setStep] = useState(1); // 1: game+stakes, 2: table, 3: confirm+call
+  const [catalog, setCatalog] = useState([]);
+  const [allTables, setAllTables] = useState([]);
+  const [activeGames, setActiveGames] = useState([]);
+  const [allWaitlist, setAllWaitlist] = useState([]);
+
+  const [selectedGame, setSelectedGame] = useState(null); // { type, name, color, min_buyin, max_buyin, max_players }
+  const [selectedStakes, setSelectedStakes] = useState(null);
+  const [customStakes, setCustomStakes] = useState('');
+  const [selectedTable, setSelectedTable] = useState(null);
+
+  // Must-Move Auto-Link state
+  const [linkMustMove, setLinkMustMove] = useState(false);
+  const [parentGameId, setParentGameId] = useState('');
+
+  // Step 3 Waitlist selection & Auto-Notify switch state
+  const [selectedWaitlistIds, setSelectedWaitlistIds] = useState([]);
+  const [showAnyStakes, setShowAnyStakes] = useState(false);
+  const [notifyOnOpen, setNotifyOnOpen] = useState(true);
+  const [notifyTopCount, setNotifyTopCount] = useState(9);
+  const [openedFromWaitlist, setOpenedFromWaitlist] = useState(false);
+  const [showQuickJump, setShowQuickJump] = useState(false);
+  const [scannedLineup, setScannedLineup] = useState([]); // [{ id, name, qr_code }]
+  const [scannedDealerBadge, setScannedDealerBadge] = useState('');
 
   // Rapid 9-Player Opening Lineup & Dealer STAFF- Badge QR Scanner
   useEffect(() => {
@@ -149,33 +176,6 @@ export default function OpenGame() {
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
   }, [venueId, allWaitlist]);
-  const router = useRouter();
-
-  const [venueId, setVenueId] = useState(null);
-  const [step, setStep] = useState(1); // 1: game+stakes, 2: table, 3: confirm+call
-  const [catalog, setCatalog] = useState([]);
-  const [allTables, setAllTables] = useState([]);
-  const [activeGames, setActiveGames] = useState([]);
-  const [allWaitlist, setAllWaitlist] = useState([]);
-
-  const [selectedGame, setSelectedGame] = useState(null); // { type, name, color, min_buyin, max_buyin, max_players }
-  const [selectedStakes, setSelectedStakes] = useState(null);
-  const [customStakes, setCustomStakes] = useState('');
-  const [selectedTable, setSelectedTable] = useState(null);
-
-  // Must-Move Auto-Link state
-  const [linkMustMove, setLinkMustMove] = useState(false);
-  const [parentGameId, setParentGameId] = useState('');
-
-  // Step 3 Waitlist selection & Auto-Notify switch state
-  const [selectedWaitlistIds, setSelectedWaitlistIds] = useState([]);
-  const [showAnyStakes, setShowAnyStakes] = useState(false);
-  const [notifyOnOpen, setNotifyOnOpen] = useState(true);
-  const [notifyTopCount, setNotifyTopCount] = useState(9);
-  const [openedFromWaitlist, setOpenedFromWaitlist] = useState(false);
-  const [showQuickJump, setShowQuickJump] = useState(false);
-  const [scannedLineup, setScannedLineup] = useState([]); // [{ id, name, qr_code }]
-  const [scannedDealerBadge, setScannedDealerBadge] = useState('');
 
   // Quick-Open Presets & Recent Games state
   const [savedPresets, setSavedPresets] = useState([]);

@@ -98,6 +98,21 @@ export default function TableAssignments() {
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
   useEffect(() => { busEmit.sessionStart('commander-table-assignments'); }, []);
+  const router = useRouter();
+  const assignmentRefresh = useRef(null);
+  const [venueId, setVenueId] = useState('');
+  const [tables, setTables] = useState([]);
+  const [tournaments, setTournaments] = useState([]);
+  const [gameTypesCatalog, setGameTypesCatalog] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+  const lastGood = useLastGoodData();
+  const [errorInfo, setErrorInfo] = useState(null); // { message, code, tournamentId }
+  const [success, setSuccess] = useState(null);
+
+  // Assignment modal state
+  const [selectedTable, setSelectedTable] = useState(null);
+  const [assignMode, setAssignMode] = useState('inactive');
 
   // Direct Hardware QR / Dealer Badge Scanner on Table Assignments
   useEffect(() => {
@@ -195,21 +210,6 @@ export default function TableAssignments() {
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
   }, [venueId, selectedTable, assignMode]);
-  const router = useRouter();
-  const assignmentRefresh = useRef(null);
-  const [venueId, setVenueId] = useState('');
-  const [tables, setTables] = useState([]);
-  const [tournaments, setTournaments] = useState([]);
-  const [gameTypesCatalog, setGameTypesCatalog] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const lastGood = useLastGoodData();
-  const [errorInfo, setErrorInfo] = useState(null); // { message, code, tournamentId }
-  const [success, setSuccess] = useState(null);
-
-  // Assignment modal state
-  const [selectedTable, setSelectedTable] = useState(null);
-  const [assignMode, setAssignMode] = useState('inactive');
   const [selectedTournament, setSelectedTournament] = useState(null);
   const [cashGameType, setCashGameType] = useState('NLH');
   const [cashStakes, setCashStakes] = useState('$1/$3');

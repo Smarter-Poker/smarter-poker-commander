@@ -95,6 +95,19 @@ function extractError(json, fallback) {
 
 export default function TDDealers() {
   useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-dealers'); }, []);
+  const router = useRouter();
+  const { tournamentId } = router.query;
+
+  const [venueId, setVenueId] = useState(null);
+  const [data, setData] = useState(null);
+  const [clockInfo, setClockInfo] = useState(null);
+  const [tournamentDetail, setTournamentDetail] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(null);
+  const [toast, setToast] = useState(null);
+  const [breakConfirm, setBreakConfirm] = useState(null);
+  const [assignTable, setAssignTable] = useState(null);
 
   // Direct STAFF- Dealer Badge QR Scan on Tournament Dealer Rotation
   useEffect(() => {
@@ -149,19 +162,6 @@ export default function TDDealers() {
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
   }, [tournamentId, assignTable, venueId]);
-  const router = useRouter();
-  const { tournamentId } = router.query;
-
-  const [venueId, setVenueId] = useState(null);
-  const [data, setData] = useState(null);
-  const [clockInfo, setClockInfo] = useState(null);
-  const [tournamentDetail, setTournamentDetail] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [busy, setBusy] = useState(null);
-  const [toast, setToast] = useState(null);
-  const [breakConfirm, setBreakConfirm] = useState(null);
-  const [assignTable, setAssignTable] = useState(null);
 
   useEffect(() => {
     try {

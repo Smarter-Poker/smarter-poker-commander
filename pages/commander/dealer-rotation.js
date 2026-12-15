@@ -113,6 +113,30 @@ export default function DealerRotation() {
 
   useEffect(() => { busEmit.sessionStart('commander-dealer-rotation'); }, []);
 
+  const [staff, setStaff] = useState(null);
+  const [venueId, setVenueId] = useState(null);
+  const [dealers, setDealers] = useState([]);
+  const [tables, setTables] = useState([]);
+  const [games, setGames] = useState([]);
+  const [rotations, setRotations] = useState([]);
+  const [history, setHistory] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+  const [now, setNow] = useClientNow({ asNumber: true });
+  const [pushTarget, setPushTarget] = useState(null);      // dealerId expanding Push picker
+  const [dealerQuery, setDealerQuery] = useState('');
+  const [assignTarget, setAssignTarget] = useState(null);  // dealerId expanding Assign picker
+  const [actionLoading, setActionLoading] = useState(null); // dealerId
+  const [showHistory, setShowHistory] = useState(false);
+  const [showOffDuty, setShowOffDuty] = useState(false);
+  // The push string advances through PushStringPanel only (server slot order,
+  // one request shape, one operation key). The page-level button calls the
+  // panel's own handler through this ref.
+  const pushAdvanceRef = useRef(null);
+  const [pushAdvance, setPushAdvance] = useState({ block: null, canAdvance: false, advancing: false });
+  const [panelRefreshKey, setPanelRefreshKey] = useState(0);
+  const [toast, setToast] = useState(null);
+
   // Direct STAFF- Dealer Badge QR Spotlight on Dealer Rotation Manager
   useEffect(() => {
     if (!venueId) return undefined;
@@ -159,30 +183,6 @@ export default function DealerRotation() {
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
   }, [venueId, dealers, rotations]);
-
-  const [staff, setStaff] = useState(null);
-  const [venueId, setVenueId] = useState(null);
-  const [dealers, setDealers] = useState([]);
-  const [tables, setTables] = useState([]);
-  const [games, setGames] = useState([]);
-  const [rotations, setRotations] = useState([]);
-  const [history, setHistory] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const [now, setNow] = useClientNow({ asNumber: true });
-  const [pushTarget, setPushTarget] = useState(null);      // dealerId expanding Push picker
-  const [dealerQuery, setDealerQuery] = useState('');
-  const [assignTarget, setAssignTarget] = useState(null);  // dealerId expanding Assign picker
-  const [actionLoading, setActionLoading] = useState(null); // dealerId
-  const [showHistory, setShowHistory] = useState(false);
-  const [showOffDuty, setShowOffDuty] = useState(false);
-  // The push string advances through PushStringPanel only (server slot order,
-  // one request shape, one operation key). The page-level button calls the
-  // panel's own handler through this ref.
-  const pushAdvanceRef = useRef(null);
-  const [pushAdvance, setPushAdvance] = useState({ block: null, canAdvance: false, advancing: false });
-  const [panelRefreshKey, setPanelRefreshKey] = useState(0);
-  const [toast, setToast] = useState(null);
   const lastGood = useLastGoodData();
   const { succeed: markLoaded, fail: keepLastGood } = lastGood;
 

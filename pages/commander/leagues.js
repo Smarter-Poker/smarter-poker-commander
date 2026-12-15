@@ -126,81 +126,6 @@ export default function LeaguesManagementPage() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Direct Member QR Scan on Leagues -> Instant Season Standings Spotlight
-  useEffect(() => {
-    if (!staff?.venue_id) return undefined;
-    const onHardwareScan = async (event) => {
-      if (event?.defaultPrevented) return;
-      const parsed = event?.detail;
-      if (!isMemberCardScan(parsed)) return;
-      const code = parsed.code || parsed.raw;
-      if (!code) return;
-      event.preventDefault();
-      try {
-        const res = await commanderFetch('/api/commander/members/scan', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ qr_code: code, venue_id: staff.venue_id, record_visit: false }),
-        });
-        const json = await readJson(res);
-        const member = apiData(json).member;
-        if (!res.ok || !json?.success || !member?.id) {
-          playScanTone('error');
-          setToast({ type: 'error', text: extractError(json, 'Member Card Not Recognized') });
-          return;
-        }
-        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
-        const normName = fullName.toLowerCase();
-        const targetIds = new Set([member.id, member.user_id].filter(Boolean).map(String));
-        const activeLeague = leagues.find((l) => String(l.status || '').toLowerCase() === 'active') || leagues[0];
-        if (!activeLeague?.id) {
-          playScanTone('alert');
-          setToast({ type: 'error', text: 'No Active Poker League Found' });
-          return;
-        }
-        let rows = asArray(standings[activeLeague.id]);
-        if (rows.length === 0) {
-          try {
-            const sRes = await commanderFetch(`/api/commander/leagues/${encodeURIComponent(activeLeague.id)}/standings`);
-            const sJson = await readJson(sRes);
-            if (!apiFailed(sRes, sJson)) {
-              rows = asArray(apiData(sJson).standings);
-              setStandings((prev) => ({ ...prev, [activeLeague.id]: rows }));
-            }
-          } catch { /* fallback */ }
-        }
-        const matched = rows.find((r) => (
-          (r.player_id && targetIds.has(String(r.player_id))) ||
-          (r.member_id && targetIds.has(String(r.member_id))) ||
-          (normName && String(r.player_name || '').trim().toLowerCase() === normName)
-        ));
-        playScanTone('success');
-        recordScanTelemetry({
-          venueId: staff.venue_id,
-          eventType: 'league_qr_scan',
-          message: `League QR Lookup: ${fullName} (${activeLeague.name})`,
-          memberId: member.id,
-        });
-        if (matched) {
-          setToast({
-            type: 'success',
-            text: `${fullName}: Rank #${matched.rank || '-'} · ${Number(matched.total_points || matched.points || 0).toLocaleString()} Pts In ${activeLeague.name}`,
-          });
-        } else {
-          setToast({
-            type: 'success',
-            text: `${fullName} Verified - Not Yet Ranked In ${activeLeague.name}`,
-          });
-        }
-      } catch {
-        playScanTone('error');
-        setToast({ type: 'error', text: 'Could Not Look Up League Standings' });
-      }
-    };
-    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-  }, [staff?.venue_id, leagues, standings]);
-
   const showToast = useCallback((type, msg) => {
     setToast({ type, msg });
   }, []);
@@ -230,6 +155,78 @@ export default function LeaguesManagementPage() {
   const templateLaunchRef = useRef(false);
   const closeLeagueRef = useRef(false);
   const [leagueForm, setLeagueForm] = useState(() => createBlankLeagueForm());
+
+  // Direct Member QR Scan on Leagues -> Instant Season Standings Spotlight
+  useEffect(() => {
+    if (!staff?.venue_id) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: staff.venue_id, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const member = apiData(json).member;
+        if (!res.ok || !json?.success || !member?.id) {
+          playScanTone('error');
+          showToast('error', extractError(json, 'Member Card Not Recognized'));
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
+        const normName = fullName.toLowerCase();
+        const targetIds = new Set([member.id, member.user_id].filter(Boolean).map(String));
+        const activeLeague = leagues.find((l) => String(l.status || '').toLowerCase() === 'active') || leagues[0];
+        if (!activeLeague?.id) {
+          playScanTone('alert');
+          showToast('error', 'No Active Poker League Found');
+          return;
+        }
+        let rows = asArray(standings[activeLeague.id]);
+        if (rows.length === 0) {
+          try {
+            const sRes = await commanderFetch(`/api/commander/leagues/${encodeURIComponent(activeLeague.id)}/standings`);
+            const sJson = await readJson(sRes);
+            if (!apiFailed(sRes, sJson)) {
+              rows = asArray(apiData(sJson).standings);
+              setStandings((prev) => ({ ...prev, [activeLeague.id]: rows }));
+            }
+          } catch { /* fallback */ }
+        }
+        const matched = rows.find((r) => (
+          (r.player_id && targetIds.has(String(r.player_id))) ||
+          (r.member_id && targetIds.has(String(r.member_id))) ||
+          (normName && String(r.player_name || '').trim().toLowerCase() === normName)
+        ));
+        playScanTone('success');
+        recordScanTelemetry({
+          venueId: staff.venue_id,
+          eventType: 'league_qr_scan',
+          message: `League QR Lookup: ${fullName} (${activeLeague.name})`,
+          memberId: member.id,
+        });
+        if (matched) {
+          showToast(
+            'success',
+            `${fullName}: Rank #${matched.rank || '-'} · ${Number(matched.total_points || matched.points || 0).toLocaleString()} Pts In ${activeLeague.name}`
+          );
+        } else {
+          showToast('success', `${fullName} Verified - Not Yet Ranked In ${activeLeague.name}`);
+        }
+      } catch {
+        playScanTone('error');
+        showToast('error', 'Could Not Look Up League Standings');
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [staff?.venue_id, leagues, standings, showToast]);
 
   /* ── Auth ── */
   useEffect(() => {
