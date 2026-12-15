@@ -1600,6 +1600,48 @@ test('dealer shot clock flashes at ten seconds, pauses and resumes, and holds ze
   await expect(instrument).toHaveAttribute('data-urgent', 'false');
 });
 
+test('tablet player actions keep Cancel reachable and the header clear on a short light-mode tablet', async ({ context, baseURL, page }) => {
+  await page.setViewportSize({ width: 1024, height: 700 });
+  const state = createWave4RoomState();
+  state.t4Players = [makeTournamentSeat({ entry_id: ENTRY_1, player_name: 'Sofia Mercado', seat_number: 7, verified: true, current_chips: 12000 })];
+  await attachWave4Context(context, baseURL, state, { tableNumber: 4 });
+  await page.goto('/commander/table-tablets?theme=light');
+  const card = page.getByTestId('table-card-telemetry-4').locator('..');
+  await expect(card).toBeVisible({ timeout: 25_000 });
+  const theme = page.locator('meta[name="theme-color"]').first();
+  const initialTint = await theme.getAttribute('content');
+  await card.click();
+  const fullscreen = page.locator('.tt-fullscreen');
+  await expect(fullscreen).toHaveCSS('transform', 'none');
+  await expect(theme).toHaveAttribute('content', '#040D18');
+  const avatar = fullscreen.locator('[data-seat="7"] .ca-seat__avatar');
+  const menu = page.getByRole('dialog', { name: 'Player Actions' });
+  await avatar.hover();
+  await page.mouse.down();
+  try {
+    await expect(menu).toBeVisible();
+  } finally {
+    await page.mouse.up();
+  }
+  await expect(menu.getByRole('button', { name: 'Add-On', exact: true })).toBeVisible();
+  await expect(menu.locator('..')).toHaveCSS('backdrop-filter', 'none');
+  await expect(fullscreen.locator('.tt-header')).toHaveCSS('backdrop-filter', 'none');
+  const cancel = menu.getByRole('button', { name: 'Cancel', exact: true });
+  await expect(cancel).toBeInViewport({ ratio: 1 });
+  const clipped = await menu.locator('button').evaluateAll(buttons => buttons.filter(button => {
+    const r = button.getBoundingClientRect();
+    return r.height < 44 || !button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  }).map(button => button.textContent));
+  expect(clipped).toEqual([]);
+  await menu.getByRole('button', { name: 'Update Chip Count', exact: true }).click();
+  await expect(cancel).toBeInViewport({ ratio: 1 });
+  await cancel.click();
+  await expect(menu).toHaveCount(0);
+  await fullscreen.getByRole('button', { name: 'Close Fullscreen' }).click();
+  await expect(fullscreen).toHaveCount(0);
+  await expect(theme).toHaveAttribute('content', initialTint!);
+});
+
 test('fleet Call Clock keeps the selected player, flashes at ten seconds, and holds expiry for the dealer', async ({ context, baseURL, page }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 832 });
   const state = createWave4RoomState();
@@ -1624,8 +1666,30 @@ test('fleet Call Clock keeps the selected player, flashes at ten seconds, and ho
   await dialog.getByRole('button', { name: 'Start Clock', exact: true }).click();
   const dial = dialog.getByRole('timer');
   const instrument = dialog.locator('.tt-clock-instrument');
+  const checkLayout = async () => {
+    const geometry = await dialog.evaluate(root => {
+      const bar = root.querySelector('.tt-call-toolbar')!.getBoundingClientRect();
+      const timer = root.querySelector('[role="timer"]')!.getBoundingClientRect();
+      const digits = root.querySelector('.tt-clock-dial__digits')!.getBoundingClientRect();
+      const row = [...root.querySelectorAll('button, h2, p, [role="status"]')].map(el => el.getBoundingClientRect());
+      return {
+        top: bar.top,
+        row: row.every(r => Math.abs((r.y + r.height / 2) - (bar.y + bar.height / 2)) < 2 && r.left >= 0 && r.right <= innerWidth),
+        available: Math.min(innerWidth, innerHeight - bar.bottom),
+        contained: timer.top >= bar.bottom && timer.bottom <= innerHeight && timer.left >= 0 && timer.right <= innerWidth,
+        diameter: timer.width, height: timer.height, digitHeight: digits.height,
+      };
+    });
+    expect(geometry.top).toBeLessThanOrEqual(1);
+    expect(geometry.row).toBe(true);
+    expect(geometry.contained).toBe(true);
+    expect(geometry.diameter).toBeCloseTo(geometry.height, 0);
+    expect(geometry.diameter).toBeGreaterThan(geometry.available * 0.93);
+    expect(geometry.digitHeight).toBeGreaterThan(geometry.diameter * 0.6);
+  };
   await expect(dialog.getByRole('heading', { name: 'Seat 1 · Hugh Jennings', exact: true })).toBeVisible();
   await expect(dial).toHaveAttribute('aria-label', 'Call Clock: 30 Seconds');
+  await checkLayout();
   await expect(instrument).toHaveAttribute('data-urgent', 'false');
   await page.clock.runFor(20_000);
   await expect(dial).toHaveAttribute('aria-label', 'Call Clock: 10 Seconds');
@@ -1637,12 +1701,14 @@ test('fleet Call Clock keeps the selected player, flashes at ten seconds, and ho
   await dialog.getByRole('button', { name: 'Pause', exact: true }).click();
   await page.clock.runFor(5_000);
   await expect(dial).toHaveAttribute('aria-label', 'Call Clock: 10 Seconds, Paused');
+  await checkLayout();
   await expect(instrument).toHaveAttribute('data-urgent', 'false');
   await dialog.getByRole('button', { name: 'Resume', exact: true }).click();
   await page.clock.runFor(10_000);
   await expect(dial).toHaveAttribute('aria-label', 'Call Clock: 0 Seconds');
   await expect(instrument).toHaveAttribute('data-expired', 'true');
   await expect(dialog.getByText("Time's Up. Awaiting Dealer.", { exact: true })).toBeVisible();
+  await checkLayout();
   await page.clock.runFor(5_000);
   await expect(dial).toHaveAttribute('aria-label', 'Call Clock: 0 Seconds');
   const expiredPath = testInfo.outputPath('fleet-call-clock-expired.png');

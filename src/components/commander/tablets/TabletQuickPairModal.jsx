@@ -43,6 +43,7 @@ import { acquireTabletCameraStream, formatCameraError } from '../../../lib/comma
 import {
   OFFLINE_TAKEOVER_MS,
   runTabletPreMountCheck,
+  toggleCameraTorch,
   triggerTabletScanFeedback,
 } from '../../../lib/commander/tabletKioskGuards';
 
@@ -57,16 +58,20 @@ export default function TabletQuickPairModal({
   claimingTable = null,
   onClaimTable,
   onTakeoverOfflineTable,
+  onReplaceActiveTable,
   onRedeemQrPairing,
   onRefreshStatus,
   onClose,
 }) {
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraFacing, setCameraFacing] = useState('environment');
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
   const [manualInput, setManualInput] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [redeemingQr, setRedeemingQr] = useState(false);
   const [takingOverTable, setTakingOverTable] = useState(null);
+  const [confirmReplaceTable, setConfirmReplaceTable] = useState(null);
   const [preMountCheck, setPreMountCheck] = useState(null);
 
   const videoRef = useRef(null);
@@ -97,6 +102,8 @@ export default function TabletQuickPairModal({
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
+    setTorchSupported(false);
+    setTorchOn(false);
     setCameraOpen(false);
   }, []);
 
@@ -178,6 +185,13 @@ export default function TabletQuickPairModal({
           return;
         }
         streamRef.current = stream;
+        try {
+          const track = stream.getVideoTracks?.()?.[0];
+          const caps = typeof track?.getCapabilities === 'function' ? track.getCapabilities() : null;
+          setTorchSupported(Boolean(caps?.torch));
+        } catch {
+          setTorchSupported(false);
+        }
         let attempts = 0;
         const attachVideo = () => {
           if (scannerGenRef.current !== gen) {
@@ -245,6 +259,7 @@ export default function TabletQuickPairModal({
       setManualInput('');
       setRedeemingQr(false);
       setTakingOverTable(null);
+      setConfirmReplaceTable(null);
       qrSubmitRef.current = false;
       return undefined;
     }
@@ -355,6 +370,34 @@ export default function TabletQuickPairModal({
     }
   };
 
+  const handleReplaceActive = async (tNum) => {
+    if (busy || checkingRegistry || !onReplaceActiveTable) return;
+    if (confirmReplaceTable !== tNum) {
+      setConfirmReplaceTable(tNum);
+      return;
+    }
+    setConfirmReplaceTable(null);
+    setErrorMsg('');
+    setTakingOverTable(tNum);
+    requestTabletFullscreen().catch(() => {});
+    try {
+      const ok = await onReplaceActiveTable(tNum);
+      triggerTabletScanFeedback(ok ? 'success' : 'error');
+      if (!ok) {
+        onRefreshStatus?.();
+      }
+    } finally {
+      setTakingOverTable(null);
+    }
+  };
+
+  const handleToggleTorch = async () => {
+    if (!streamRef.current) return;
+    const next = !torchOn;
+    const res = await toggleCameraTorch(streamRef.current, next);
+    if (res.supported) setTorchOn(res.enabled);
+  };
+
   const handleManualSubmit = async () => {
     if (!manualInput.trim() || busy) return;
     qrSubmitRef.current = true;
@@ -458,6 +501,15 @@ export default function TabletQuickPairModal({
           }}>
             {preMountCheck.wakeLock ? 'Wake Lock Supported' : 'Standard Screen Timer'}
           </span>
+          <SatinButton
+            variant="ghost"
+            size="sm"
+            data-testid="pre-mount-test-chime-btn"
+            onClick={() => triggerTabletScanFeedback('success')}
+            style={{ marginLeft: 'auto', minHeight: 34, padding: '2px 10px', fontSize: 11 }}
+          >
+            Test Chime
+          </SatinButton>
         </div>
       )}
 
@@ -512,6 +564,17 @@ export default function TabletQuickPairModal({
                   <Camera size={14} aria-hidden="true" />
                   {cameraFacing === 'environment' ? 'Switch To Front Camera' : 'Switch To Rear Camera'}
                 </SatinButton>
+                {torchSupported && (
+                  <SatinButton
+                    variant={torchOn ? 'primary' : 'secondary'}
+                    size="sm"
+                    onClick={handleToggleTorch}
+                    data-testid="quick-pair-torch-btn"
+                    style={{ minHeight: 44 }}
+                  >
+                    {torchOn ? 'Light On' : 'Light Off'}
+                  </SatinButton>
+                )}
                 <SatinButton
                   variant="ghost"
                   size="sm"
@@ -709,6 +772,22 @@ export default function TabletQuickPairModal({
                       style={{ minHeight: 44, width: '100%', fontSize: 12, fontWeight: 800 }}
                     >
                       {isTakingOverThis ? `Taking Over Table ${row.tNum}...` : `Take Over Offline Table ${row.tNum}`}
+                    </SatinButton>
+                  )}
+                  {row.takenByOther && !row.canTakeoverOffline && onReplaceActiveTable && (
+                    <SatinButton
+                      variant={confirmReplaceTable === row.tNum ? 'danger' : 'ghost'}
+                      size="sm"
+                      disabled={busy}
+                      data-testid={`quick-replace-active-btn-${row.tNum}`}
+                      onClick={() => handleReplaceActive(row.tNum)}
+                      style={{ minHeight: 44, width: '100%', fontSize: 12, fontWeight: 800 }}
+                    >
+                      {isTakingOverThis
+                        ? `Replacing Table ${row.tNum}...`
+                        : confirmReplaceTable === row.tNum
+                          ? `Confirm Replace Table ${row.tNum}`
+                          : `Replace Active Table ${row.tNum}`}
                     </SatinButton>
                   )}
                 </div>
