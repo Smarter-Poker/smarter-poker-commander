@@ -16,6 +16,10 @@ const MysteryBountyDrawer = dynamic(
     () => import('../../../../src/components/commander/td/MysteryBountyDrawer'),
     { ssr: false }
 );
+const Wave4TdOperationsPanels = dynamic(
+    () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
+    { ssr: false }
+);
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
@@ -29,7 +33,12 @@ import {
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { calculateICM, calculateChipChop, formatPrize } from '../../../../src/lib/commander/icm-utils';
-import { calculateIcmDeal } from '../../../../src/lib/commander/tournamentAnalytics';
+import {
+    calculateIcmDeal,
+    reconcileSplitTenderSettlement,
+    buildTaxComplianceFormsSummary,
+    buildBustToCashConversionOffer,
+} from '../../../../src/lib/commander/tournamentAnalytics';
 import { calculateSatellitePayouts } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import { roundPayoutsToDenomination } from '../../../../src/lib/commander/payoutRounding';
 import CagePayoutsCard from '../../../../src/components/commander/tournaments/CagePayoutsCard';
@@ -976,6 +985,20 @@ export default function TDPayouts() {
                             </p>
                         </div>
                     )}
+
+                    {/* Wave 4: ITM Bust-to-Cage Express Queue, Split-Tender Payouts & IRS Form W-2G / 1042-S / 5754 Split */}
+                    <Wave4TdOperationsPanels
+                        mode="payouts"
+                        tournamentId={tournamentId}
+                        tournament={tournamentInfo}
+                        cageRows={cageRows}
+                        splitEngine={reconcileSplitTenderSettlement}
+                        taxEngine={buildTaxComplianceFormsSummary}
+                        expressEngine={buildBustToCashConversionOffer}
+                        onFocusEntry={(eid) => setScannedPayoutEntryId({ id: String(eid), nonce: Date.now() })}
+                        onRefresh={async () => { await fetchPayouts(); broadcastChange('tournaments'); }}
+                        onToast={setToast}
+                    />
 
                     {/* Cage window: money actually leaving the drawer */}
                     <CagePayoutsCard

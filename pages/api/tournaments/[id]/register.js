@@ -35,6 +35,11 @@ import { lookupVenueMemberByScan, checkMemberScanEligibility } from '../../../..
 import { emitBlockedScanSecurityAlert } from '../../../../src/lib/commander/blockedScanAlert';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 import { resolveAuditActor } from '../../../../src/lib/commander/auditActor';
+import {
+  evaluateFreerollQualification,
+  reconcileSplitTenderSettlement,
+  verifyCrossVenueSatelliteVoucher,
+} from '../../../../src/lib/commander/tournamentAnalytics';
 
 
 
@@ -731,6 +736,131 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     const baseStartingChips = Math.max(0, Number(tournament.starting_chips) || 0);
     const openingChips = baseStartingChips > 0 ? baseStartingChips + bonusChipsTotal : bonusChipsTotal;
 
+    // Wave 4.7: Cash-Hours & League-Points Auto-Qualification Gate for Freerolls / Invitationals
+    const freerollRules = tournament.settings?.freeroll_qualification;
+    let freerollQualification = null;
+    if (Number(freerollRules?.min_cash_hours) > 0 && player_id) {
+      let memberIdForSessions = venueMemberId || null;
+      if (!memberIdForSessions) {
+        const { data: linkedMember, error: linkedMemberErr } = await getSupabase()
+          .from('commander_members')
+          .select('id')
+          .eq('venue_id', tournament.venue_id)
+          .eq('user_id', player_id)
+          .maybeSingle();
+        if (linkedMemberErr) {
+          console.warn('[register.js] Freeroll member link lookup warning:', linkedMemberErr.message || linkedMemberErr);
+        } else if (linkedMember?.id) {
+          memberIdForSessions = linkedMember.id;
+        }
+      }
+
+      let sessQuery = getSupabase()
+        .from('commander_table_sessions')
+        .select('id, member_id, duration_minutes, started_at, ended_at')
+        .eq('venue_id', tournament.venue_id)
+        .eq('member_id', memberIdForSessions || player_id);
+
+      const lookbackDays = Number(freerollRules?.lookback_days);
+      if (Number.isFinite(lookbackDays) && lookbackDays > 0) {
+        const sinceIso = new Date(Date.now() - lookbackDays * 24 * 3600 * 1000).toISOString();
+        sessQuery = sessQuery.gte('started_at', sinceIso);
+      }
+
+      const { data: sessionRows, error: sessErr } = await sessQuery.limit(500);
+      if (sessErr) {
+        console.warn('[register.js] Freeroll cash sessions lookup warning:', sessErr.message || sessErr);
+      }
+
+      const nowSessionMs = Date.now();
+      let cashMinutesPlayed = 0;
+      for (const s of sessionRows || []) {
+        const explicitMins = Number(s?.duration_minutes ?? s?.minutes_played ?? s?.minutes);
+        if (Number.isFinite(explicitMins) && explicitMins > 0) {
+          cashMinutesPlayed += explicitMins;
+        } else if (s?.started_at) {
+          const sMs = new Date(s.started_at).getTime();
+          const eMs = s?.ended_at ? new Date(s.ended_at).getTime() : nowSessionMs;
+          if (Number.isFinite(sMs) && Number.isFinite(eMs) && eMs > sMs) {
+            cashMinutesPlayed += Math.round((eMs - sMs) / 60000);
+          }
+        }
+      }
+
+      const effectiveFreerollRules = {
+        ...freerollRules,
+        strict_qualification_only: freerollRules.strict_qualification_only !== undefined
+          ? Boolean(freerollRules.strict_qualification_only)
+          : ((Number(tournament.buyin_amount) || 0) <= 0),
+      };
+      const qual = evaluateFreerollQualification({
+        cashMinutesPlayed,
+        leaguePoints: Number(body?.league_points ?? 0) || 0,
+        baseBuyin: Number(tournament.buyin_amount) || 0,
+        rules: effectiveFreerollRules,
+      });
+
+      if (!qual.qualified && !body?.override_qualification) {
+        return _result(403, {
+          success: false,
+          error: {
+            code: 'FREEROLL_HOURS_SHORTFALL',
+            message: `Player Has ${qual.hoursPlayed} Cash Hours (${qual.hoursShortfall} Hours Short Of Minimum Qualification).`,
+            qualification: qual,
+          },
+        });
+      }
+
+      freerollQualification = {
+        ...qual,
+        ...(body?.override_qualification && !qual.qualified ? { override_applied: true } : {}),
+      };
+    }
+
+    // Wave 4.3: Cross-Venue Satellite Seat Voucher Verification & Redemption
+    let crossVenueSettlement = null;
+    const rawCrossVoucher = body?.cross_venue_voucher;
+    const redeemedVouchersList = Array.isArray(tournament.settings?.redeemed_cross_venue_vouchers)
+      ? tournament.settings.redeemed_cross_venue_vouchers
+      : [];
+    if (rawCrossVoucher !== undefined && rawCrossVoucher !== null) {
+      const voucherVerdict = verifyCrossVenueSatelliteVoucher(rawCrossVoucher, tournament.venue_id);
+      if (!voucherVerdict.valid) {
+        return _result(400, {
+          success: false,
+          error: {
+            code: 'INVALID_CROSS_VENUE_VOUCHER',
+            message: voucherVerdict.reason || 'Invalid Cross-Venue Satellite Voucher',
+          },
+        });
+      }
+      const alreadyUsed = redeemedVouchersList.some(
+        (v) => v && String(v.voucher_code) === String(rawCrossVoucher.voucher_code)
+      );
+      if (alreadyUsed) {
+        return _result(400, {
+          success: false,
+          error: {
+            code: 'VOUCHER_ALREADY_REDEEMED',
+            message: 'Cross-Venue Satellite Voucher Has Already Been Redeemed',
+          },
+        });
+      }
+      crossVenueSettlement = {
+        voucher_code: rawCrossVoucher.voucher_code,
+        checksum: rawCrossVoucher.checksum,
+        source_venue_id: voucherVerdict.source_venue_id,
+        target_venue_id: voucherVerdict.target_venue_id,
+        source_tournament_id: rawCrossVoucher.source_tournament_id || null,
+        seat_value: voucherVerdict.seat_value,
+        inter_venue_receivable: voucherVerdict.inter_venue_receivable,
+        player_id: player_id || rawCrossVoucher.player_id || null,
+        player_name: trimmedName || rawCrossVoucher.player_name || null,
+        redeemed_at: new Date().toISOString(),
+        redeemed_by: staff?.id || null,
+      };
+    }
+
     // 2026-07-28: cashier attribution comes ONLY from the verified staff session
     // (guardStaff -> verifyStaffSession). It is never read from the request body,
     // which would make the control forgeable.
@@ -739,6 +869,29 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     // Resolve the receipt name before the atomic conversion. All existing
     // account, exclusion, member and spending checks above still apply.
     const totalAmount = (tournament.buyin_amount || 0) + (tournament.buyin_fee || 0);
+
+    // Wave 4.5: Split-Tender Atomic Buy-In Checkout Validation
+    let splitTenderSettlement = null;
+    if (Array.isArray(body?.split_tenders) && body.split_tenders.length > 0) {
+      const effectiveBuyinBase = freerollQualification && freerollQualification.discountApplied > 0
+        ? freerollQualification.effectiveBuyin
+        : (Number(tournament.buyin_amount) || 0);
+      const totalDueForTender = effectiveBuyinBase + (Number(tournament.buyin_fee) || 0) + dealerBonusCost;
+      splitTenderSettlement = reconcileSplitTenderSettlement({
+        totalDue: totalDueForTender,
+        tenders: body.split_tenders,
+      });
+      if (splitTenderSettlement.shortfall > 0) {
+        return _result(400, {
+          success: false,
+          error: {
+            code: 'UNBALANCED_SPLIT_TENDER',
+            message: `Split Tender Is Short By $${splitTenderSettlement.shortfall.toFixed(2)}.`,
+            settlement: splitTenderSettlement,
+          },
+        });
+      }
+    }
     let pName = trimmedName || null;
     if (totalAmount > 0) {
       let profile = null;
@@ -794,7 +947,13 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
             reentry_of: priorEntry.id,
             reentry_at: new Date().toISOString(),
             reentry_from_finish_position: priorEntry.finish_position ?? null
-          } : {})
+          } : {}),
+          ...(freerollQualification ? { freeroll_qualification: freerollQualification } : {}),
+          ...(splitTenderSettlement ? {
+            split_tenders: splitTenderSettlement.tenders,
+            split_tender_summary: splitTenderSettlement,
+          } : {}),
+          ...(crossVenueSettlement ? { cross_venue_settlement: crossVenueSettlement } : {}),
         }
       };
 
@@ -839,6 +998,31 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         code: error.code, message: error.message, details: error.details,
       });
       throw error;
+    }
+
+    if (crossVenueSettlement) {
+      const prevSettings = (tournament.settings && typeof tournament.settings === 'object' && !Array.isArray(tournament.settings))
+        ? tournament.settings
+        : {};
+      const nextRedeemed = [
+        ...redeemedVouchersList,
+        { ...crossVenueSettlement, entry_id: entry?.id || null },
+      ];
+      const { error: xvSaveErr } = await getSupabase()
+        .from('commander_tournaments')
+        .update({
+          settings: {
+            ...prevSettings,
+            redeemed_cross_venue_vouchers: nextRedeemed,
+          },
+        })
+        .eq('id', tournamentId)
+        .eq('venue_id', tournament.venue_id);
+      if (xvSaveErr) {
+        console.error('[tournaments/register] recording cross-venue voucher redemption failed', {
+          tournamentId, voucher_code: crossVenueSettlement.voucher_code, message: xvSaveErr.message,
+        });
+      }
     }
 
     // 2026-12-07 QA sweep (money): a re-entry used to leave the busted entry
@@ -1155,6 +1339,9 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         reentry_of: priorEntry ? priorEntry.id : undefined,
         original_finish_position: priorEntry ? (priorEntry.finish_position ?? null) : undefined,
         ...(crossEventWarning ? { cross_event_warning: crossEventWarning } : {}),
+        ...(freerollQualification ? { freeroll_qualification: freerollQualification } : {}),
+        ...(splitTenderSettlement ? { split_tender_settlement: splitTenderSettlement } : {}),
+        ...(crossVenueSettlement ? { cross_venue_settlement: crossVenueSettlement } : {}),
         message: registerAsAlternate
           ? 'Field Is Full. Player Added To The Alternates List.'
           : seatAssignment

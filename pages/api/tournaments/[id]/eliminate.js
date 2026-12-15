@@ -38,6 +38,8 @@ import { resolveAuditActor } from '../../../../src/lib/commander/auditActor';
 import {
   resolveSimultaneousBubbleBusts,
   detectMilestoneQualifiers,
+  buildBustToCashConversionOffer,
+  evaluateBubbleProtectionAndVipAlerts,
 } from '../../../../src/lib/commander/tournamentAnalytics';
 
 
@@ -618,6 +620,43 @@ export default async function handler(req, res) {
         ? Number(claim.entry.current_chips)
         : (Number.isFinite(Number(entry.current_chips)) ? Number(entry.current_chips) : null);
 
+      // Wave 4: Stone-bubble protection evaluation (finish_position === paying_places + 1)
+      const payingPlacesCount = (payoutTable?.rows || []).filter((r) => Number(r?.amount) > 0).length
+        || Number(tournament.paying_places)
+        || 0;
+      const bubbleProtectionEnabled = Boolean(tournament.settings?.bubble_protection_enabled);
+      let bubbleProtectionAward = null;
+      let bubbleProtectionVoucher = null;
+      if (bubbleProtectionEnabled && payingPlacesCount > 0 && finishPosition === payingPlacesCount + 1) {
+        const bubbleEval = evaluateBubbleProtectionAndVipAlerts({
+          bustedPosition: finishPosition,
+          payingPlaces: payingPlacesCount,
+          entryMeta: {
+            ...freshBaseMeta,
+            online_prereg: Boolean(freshBaseMeta?.online_prereg || freshBaseMeta?.converted_from_entry_id),
+            bubble_protection_enrolled: Boolean(
+              freshBaseMeta?.bubble_protection_enrolled
+              || tournament.settings?.bubble_protection_all_entries
+            ),
+          },
+          bubbleProtectionEnabled: true,
+          buyinAmount: Number(tournament.buyin_amount) || 0,
+        });
+        if (bubbleEval.bubbleProtectionAwarded) {
+          bubbleProtectionVoucher = {
+            voucher_code: `BUB-${String(tournamentId).slice(0, 6).toUpperCase()}-${String(entry_id).slice(0, 6).toUpperCase()}`,
+            value: bubbleEval.bubbleVoucherValue,
+            finish_position: finishPosition,
+            paying_places: payingPlacesCount,
+            issued_at: new Date().toISOString(),
+          };
+        }
+        bubbleProtectionAward = {
+          ...bubbleEval,
+          voucher: bubbleProtectionVoucher,
+        };
+      }
+
       const { data: eliminated, error: updateError } = await getSupabase()
         .from('commander_tournament_entries')
         .update({
@@ -630,6 +669,7 @@ export default async function handler(req, res) {
             ...freshBaseMeta,
             chips_at_bust: bustChips,
             ...(wonSeat ? { won_seat: true, seat_value: payoutAmount } : {}),
+            ...(bubbleProtectionVoucher ? { bubble_protection_voucher: bubbleProtectionVoucher } : {}),
             ...(killerEntry ? {
               eliminated_by_entry_id: killerEntry.id,
               eliminated_by_name: killerEntry.player_name || null,
@@ -1280,6 +1320,50 @@ export default async function handler(req, res) {
         }
       }
 
+      // Wave 4: 1-Tap Busted -> Cash Game Waitlist & Express Re-Entry / Payout Offer
+      let activeVenueCashGames = [];
+      if (activeTourney?.venue_id != null) {
+        try {
+          const { data: cgRows, error: cgErr } = await getSupabase()
+            .from('commander_games')
+            .select('id, venue_id, game_type, stakes, max_players, current_players, status')
+            .eq('venue_id', activeTourney.venue_id)
+            .neq('status', 'closed')
+            .limit(50);
+          if (cgErr) {
+            console.warn('[eliminate.js] cash games conversion lookup warning:', cgErr.message || cgErr);
+          } else if (Array.isArray(cgRows)) {
+            activeVenueCashGames = cgRows.map((g) => ({
+              ...g,
+              open_seats: g?.open_seats !== undefined
+                ? Number(g.open_seats) || 0
+                : Math.max(0, (Number(g?.max_players) || 9) - (Number(g?.current_players) || 0)),
+              waitlist_count: Number(g?.waitlist_count ?? g?.waiting_count ?? 0) || 0,
+            }));
+          }
+        } catch (cgCatchErr) {
+          console.warn('[eliminate.js] cash games conversion lookup skipped:', cgCatchErr?.message || cgCatchErr);
+        }
+      }
+      const lateRegOpenNow = Boolean(
+        activeTourney
+        && activeTourney.status !== 'completed'
+        && isWithinConfiguredRegistrationWindow(activeTourney)
+      );
+      const canReenterNow = Boolean(
+        lateRegOpenNow
+        && (activeTourney?.allows_rebuys || activeTourney?.settings?.allows_reentry !== false)
+      );
+      const bustConversionOffer = buildBustToCashConversionOffer({
+        tournament: activeTourney,
+        bustedEntry: eliminated || claim.entry || entry,
+        cashGames: activeVenueCashGames,
+        canReenter: canReenterNow,
+        lateRegOpen: lateRegOpenNow,
+        payoutAmount,
+        finishPosition,
+      });
+
       return res.status(200).json({
         success: true,
         data: {
@@ -1331,6 +1415,8 @@ export default async function handler(req, res) {
           } : undefined,
           // Included when a table was automatically broken - frontend uses this to print receipts
           auto_break: autoBreakResult || undefined,
+          bust_conversion_offer: bustConversionOffer,
+          ...(bubbleProtectionAward ? { bubble_protection_award: bubbleProtectionAward } : {}),
           ...(milestoneQualifiers !== undefined ? { milestone_qualifiers: milestoneQualifiers } : {})
         }
       });
