@@ -1228,7 +1228,7 @@ export function FullscreenTableChrome({
         </div>
       </header>
       {tournamentToolsOpen && (
-        <section id="tt-tournament-tools" className="tt-tournament-tools" aria-label={isTournamentTable(fullscreenTable) ? 'Tournament Tools' : 'Table Tools'}
+        <section id="tt-tournament-tools" className="tt-tournament-tools" data-scrollable="true" aria-label={isTournamentTable(fullscreenTable) ? 'Tournament Tools' : 'Table Tools'}
           onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setTournamentToolsOpen(false); } }}>
           <div className="tt-tournament-tools-heading"><strong>{isTournamentTable(fullscreenTable) ? 'Tournament Tools' : 'Table Tools'}</strong>
             <SatinButton size="sm" variant="secondary" aria-label={isTournamentTable(fullscreenTable) ? 'Close Tournament Tools' : 'Close Table Tools'} onClick={() => setTournamentToolsOpen(false)}><X size={18} aria-hidden="true" /></SatinButton>

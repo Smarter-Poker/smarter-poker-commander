@@ -110,6 +110,45 @@ function PlayerCard({ scope = 'a', onOpen }) {
     React.createElement('span', null, 'Player Name'), React.createElement('button', { onClick: onOpen, className: 'tt-player-avatar' }, 'Portrait'));
 }
 describe('hold anywhere on a player card', () => {
+  function startTouch(target, identifier = 1) {
+    fireEvent.pointerDown(target);
+    fireEvent.touchStart(target, { changedTouches: [{ identifier }] });
+  }
+  it('cancels only the held contact before its click can land on the new menu or backdrop', () => {
+    const open = vi.fn();
+    render(React.createElement(PlayerCard, { onOpen: open }));
+    const avatar = screen.getByRole('button');
+    startTouch(avatar);
+    act(() => vi.advanceTimersByTime(500));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(fireEvent.touchEnd(avatar, { changedTouches: [{ identifier: 2 }] })).toBe(true);
+    // Chromium sends pointerup before touchend, then hit-tests for a compatibility click.
+    fireEvent.pointerUp(avatar);
+    expect(fireEvent.touchEnd(avatar, { changedTouches: [{ identifier: 1 }] })).toBe(false);
+    fireEvent.click(avatar, { detail: 0 }); // A later keyboard activation must still work.
+    expect(open).toHaveBeenCalledTimes(2);
+
+    startTouch(avatar);
+    fireEvent.pointerUp(avatar);
+    expect(fireEvent.touchEnd(avatar, { changedTouches: [{ identifier: 1 }] })).toBe(true);
+    fireEvent.click(avatar);
+    expect(open).toHaveBeenCalledTimes(3);
+  });
+  it('disarms touch release protection on contact cancellation, table change and unmount', () => {
+    const { rerender, unmount } = render(React.createElement(PlayerCard, { onOpen: vi.fn() }));
+    const label = screen.getByText('Player Name');
+    const contact = { changedTouches: [{ identifier: 1 }] };
+    for (const reset of [
+      () => fireEvent.touchCancel(label, contact),
+      () => rerender(React.createElement(PlayerCard, { scope: 'b', onOpen: vi.fn() })),
+      unmount,
+    ]) {
+      startTouch(label);
+      act(() => vi.advanceTimersByTime(500));
+      reset();
+      expect(fireEvent.touchEnd(label, contact)).toBe(true);
+    }
+  });
   it('opens once from the name and consumes the follow-up click', () => {
     const open = vi.fn();
     render(React.createElement(PlayerCard, { onOpen: open }));
