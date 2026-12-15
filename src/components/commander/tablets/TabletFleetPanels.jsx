@@ -21,6 +21,7 @@ import { tabletTheme } from '../../../lib/commander/tabletTheme';
 import useTabletCountdown from '../../../hooks/useTabletCountdown';
 import TabletClockDial, { useTabletClockFeedback } from './TabletClockDial';
 import TabletFeedbackControls from './TabletFeedbackControls';
+import { TabletActionIcon } from './TabletActionIcon';
 import { tabletControlFeedback } from '../../../lib/commander/tabletFeedback';
 import { tabletTournamentTitle } from '../../../lib/commander/tabletTournamentTitle';
 import { qrSymbol } from '../../../lib/commander/qrSymbol';
@@ -36,8 +37,6 @@ import {
   CameraOff,
   CheckCircle,
   Clock,
-  Coffee,
-  Coins,
   Copy,
   ExternalLink,
   Hand,
@@ -52,12 +51,8 @@ import {
   ScanLine,
   Send,
   ShieldOff,
-  Sparkles,
   Tablet,
-  Timer,
-  Trophy,
   Users,
-  UtensilsCrossed,
   Wifi,
   WifiOff,
   X,
@@ -943,6 +938,8 @@ export function FullscreenTableChrome({
   broadcastChange,
   setToast,
   trayBusy,
+  highHandModal,
+  hhBusy,
   sendTrayFloorCall,
   sendTrayFoodRequest,
   setHhPlayerName,
@@ -1842,20 +1839,22 @@ export function FullscreenTableChrome({
                     size="sm"
                     disabled={Boolean(wave5Busy)}
                     data-testid="fullscreen-w5-call-floor"
+                    data-tablet-action="floor"
                     onClick={() => handleWave5FloorDispatch('floor_call', 'Floor Call')}
                     style={{ minHeight: 44, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
                   >
-                    <Bell size={13} aria-hidden="true" /> Call Floor
+                    <TabletActionIcon action="floor" state={wave5Busy === 'floor_call' ? 'busy' : 'idle'} /> Call Floor
                   </SatinButton>
                   <SatinButton
                     variant="secondary"
                     size="sm"
                     disabled={Boolean(wave5Busy)}
                     data-testid="fullscreen-w5-chip-fill"
+                    data-tablet-action="chips"
                     onClick={() => handleWave5FloorDispatch('chip_fill', 'Chip Fill')}
                     style={{ minHeight: 44, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
                   >
-                    <Coins size={13} aria-hidden="true" /> Chip Fill
+                    <TabletActionIcon action="chips" state={wave5Busy === 'chip_fill' ? 'busy' : 'idle'} /> Chip Fill
                   </SatinButton>
                   <SatinButton
                     variant="secondary"
@@ -1893,10 +1892,11 @@ export function FullscreenTableChrome({
                     size="sm"
                     disabled={Boolean(wave5Busy)}
                     data-testid="fullscreen-w5-break-chips"
+                    data-tablet-action="update-stacks"
                     onClick={handleWave5SubmitBreakChips}
                     style={{ minHeight: 44, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
                   >
-                    <CheckCircle size={13} aria-hidden="true" /> Break Chip Count
+                    <TabletActionIcon action="update-stacks" state={wave5Busy === 'submit_break_chips' ? 'busy' : 'idle'} /> Break Chip Count
                   </SatinButton>
                   <SatinButton
                     variant="secondary"
@@ -2069,24 +2069,25 @@ export function FullscreenTableChrome({
                 }
               }}
             >
-              <Bell size={18} aria-hidden="true" /> {pickedUp ? (callFloorStatus === 'en_route' ? 'Floor En Route' : 'Floor Claimed') : isA ? 'Cancel Floor' : 'Call Floor'}
+              <TabletActionIcon action="floor" state={callFloorSending ? 'busy' : pickedUp ? callFloorStatus : isA ? 'pending' : 'idle'} />
+              {pickedUp ? (callFloorStatus === 'en_route' ? 'Floor En Route' : 'Floor Claimed') : isA ? 'Cancel Floor' : 'Call Floor'}
             </SatinButton>
 
             <SatinButton data-tablet-action="chips" variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'chip_fill', 'Chip Runner'); }}>
-              <Coins size={16} color="#F2F7FF" aria-hidden="true" /> Chip Runner
+              <TabletActionIcon action="chips" state={trayBusy === 'chip_fill' ? 'busy' : 'idle'} /> Chip Runner
             </SatinButton>
 
             <SatinButton data-tablet-action="food" variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFoodRequest(n); }}>
-              <UtensilsCrossed size={16} color="#F2F7FF" aria-hidden="true" /> Food / Drink
+              <TabletActionIcon action="food" state={trayBusy === 'food' ? 'busy' : 'idle'} /> Food / Drink
             </SatinButton>
 
             <SatinButton data-tablet-action="high-hand" variant="secondary" size="md" style={{ minHeight: 46 }} onClick={() => { haptic(); setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}>
-              <Sparkles size={16} color="#F2F7FF" aria-hidden="true" /> High Hand
+              <TabletActionIcon action="high-hand" state={hhBusy ? 'busy' : highHandModal ? 'active' : 'idle'} /> High Hand
             </SatinButton>
 
             {!isTournamentTable(fullscreenTable) && fullscreenSeats.some((player) => player.has_time_clock === true) && (
               <SatinButton data-tablet-action="time-collect" variant="secondary" size="md" style={{ minHeight: 46 }} disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'time_collection', 'Time Collection'); }}>
-                <Clock size={16} color="#F2F7FF" aria-hidden="true" /> Time Collect
+                <TabletActionIcon action="time-collect" state={trayBusy === 'time_collection' ? 'busy' : 'idle'} /> Time Collect
               </SatinButton>
             )}
 
@@ -2107,7 +2108,7 @@ export function FullscreenTableChrome({
                   setShowTournamentClock(true);
                 }}
               >
-                <Trophy size={17} color="#F2F7FF" aria-hidden="true" /> Tournament Clock
+                <TabletActionIcon action="tournament-clock" state={tournamentClockPaused ? 'paused' : tournamentStatus === 'running' ? 'running' : 'idle'} /> Tournament Clock
               </SatinButton>
             )}
 
@@ -2128,7 +2129,7 @@ export function FullscreenTableChrome({
                 minHeight: 46,
               }}
             >
-              <Timer size={18} aria-hidden="true" />
+              <TabletActionIcon action="shot-clock" state={shotClock.phase} seconds={shotClockSeconds} duration={shotClock.totalSeconds || scDuration} />
               <span style={{ fontSize: 14, fontWeight: 800 }}>
                 {scActive ? `${shotClockSeconds}s` : `${scDuration}s Shot Clock`}
               </span>

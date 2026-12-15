@@ -9,9 +9,6 @@
  */
 import {
   Lock,
-  UtensilsCrossed,
-  Coffee,
-  Coins,
   X,
   CheckCircle2,
   Loader2,
@@ -22,6 +19,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
+import { TabletActionIcon } from './TabletActionIcon';
 import { STAFF_PIN_ENTRY_MAX } from '../../../lib/commander/staffPinRules';
 
 function handleBackdropKey(e, onClose) {
@@ -260,14 +258,15 @@ export default function TabletActionModals({
             )}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 8 }}>
               {[
-                { key: 'food', label: 'Food', Icon: UtensilsCrossed },
-                { key: 'drink', label: 'Drink', Icon: Coffee },
-                { key: 'chips', label: 'Chip Runner', Icon: Coins },
-                ...(data?.access === 'device' ? [{ key: 'floor', label: 'Call Floor', Icon: Bell }] : []),
-              ].map(({ key, label, Icon }) => (
+                { key: 'food', label: 'Food' },
+                { key: 'drink', label: 'Drink' },
+                { key: 'chips', label: 'Chip Runner' },
+                ...(data?.access === 'device' ? [{ key: 'floor', label: 'Call Floor' }] : []),
+              ].map(({ key, label }) => (
                 <button
                   key={key}
                   type="button"
+                  data-tablet-action={key}
                   onClick={() => setServiceType(key)}
                   className="cmd-device-key"
                   aria-pressed={serviceType === key}
@@ -278,7 +277,7 @@ export default function TabletActionModals({
                     display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6,
                   }}
                 >
-                  <Icon size={20} color="#1054AE" /> {label}
+                  <TabletActionIcon action={key} state={serviceType !== key ? 'idle' : serviceBusy ? 'busy' : 'active'} /> {label}
                 </button>
               ))}
             </div>
