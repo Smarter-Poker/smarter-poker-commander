@@ -49,6 +49,17 @@ import {
   broadcastLeagueUpdate,
 } from '../../../../src/lib/commander/leaguePhase6';
 import {
+  buildPreFinaleReadinessGate,
+  buildSeasonHealthMetrics,
+  buildBiggestMoversAndBubbleWatch,
+  buildAllTimeVenueLeaderboard,
+  selectBroadcastSegment,
+  isWithinEarlyBirdWindow,
+  invalidateDbBoardSnapshot,
+} from '../../../../src/lib/commander/leaguePhase7';
+import { sendPushNotification } from '../../../../src/lib/commander/pushNotifications';
+import { readHallOfFame } from '../../../../src/lib/commander/leagueBoard';
+import {
   applyTournamentToLeagues,
   rebuildLeagueStandings,
   scoreEventForLeague,
@@ -330,12 +341,114 @@ async function handleView(req, res, league, staff) {
   }
 
   if (view === 'sponsor_roi') {
-    return res.status(200).json({ success: true, data: summarizeSponsorRoi(cfg) });
+    const legacy = summarizeSponsorRoi(cfg);
+    const { data: rpcRows, error: rpcErr } = await sb.rpc('commander_league_sponsor_roi', { p_league_id: league.id });
+    if (rpcErr) {
+      return res.status(200).json({ success: true, data: legacy });
+    }
+    const mergedSurfaces = { ...(legacy.surfaces || {}) };
+    let totalImpressions = Number(legacy.total_impressions) || 0;
+    let totalClicks = Number(legacy.total_clicks) || 0;
+    for (const row of rpcRows || []) {
+      const surf = String(row.surface || 'hub');
+      const imp = Number(row.impressions) || 0;
+      const clk = Number(row.clicks) || 0;
+      const prev = mergedSurfaces[surf] || { impressions: 0, clicks: 0, ctr_pct: 0 };
+      const nextImp = (Number(prev.impressions) || 0) + imp;
+      const nextClk = (Number(prev.clicks) || 0) + clk;
+      mergedSurfaces[surf] = {
+        impressions: nextImp,
+        clicks: nextClk,
+        ctr_pct: nextImp > 0 ? Math.round((nextClk / nextImp) * 1000) / 10 : 0,
+      };
+      totalImpressions += imp;
+      totalClicks += clk;
+    }
+    return res.status(200).json({
+      success: true,
+      data: {
+        ...legacy,
+        total_impressions: totalImpressions,
+        total_clicks: totalClicks,
+        ctr_pct: totalImpressions > 0 ? Math.round((totalClicks / totalImpressions) * 1000) / 10 : 0,
+        surfaces: mergedSurfaces,
+        source: 'normalized_table',
+      },
+    });
   }
 
   if (view === 'roster_requests') {
-    const requests = Array.isArray(cfg.roster_requests) ? cfg.roster_requests : [];
-    return res.status(200).json({ success: true, data: { requests } });
+    const { data: dbReqs, error: rrErr } = await sb
+      .from('commander_league_roster_requests')
+      .select('id, team_name, captain_user_id, captain_name, request_type, target_player_name, replacing_player_name, notes, status, review_note, reviewed_by_staff, reviewed_at, created_at')
+      .eq('league_id', league.id)
+      .order('created_at', { ascending: false })
+      .limit(200);
+    if (rrErr) throw rrErr;
+    const legacyReqs = Array.isArray(cfg.roster_requests) ? cfg.roster_requests : [];
+    const seen = new Set((dbReqs || []).map((r) => String(r.id)));
+    const combined = [...(dbReqs || []), ...legacyReqs.filter((r) => !seen.has(String(r.id)))];
+    return res.status(200).json({ success: true, data: { requests: combined } });
+  }
+
+  if (view === 'readiness') {
+    const [board, evList] = await Promise.all([
+      loadLeagueBoard(sb, league, { sync: false, limit: 1000, includeIntegrity: true }),
+      seasonEvents(sb, league),
+    ]);
+    const gate = buildPreFinaleReadinessGate({
+      board,
+      disputes: board?.disputes || [],
+      unscoredEvents: evList || [],
+      duesMembers: board?.memberships || [],
+      payoutLadder: board?.payout_ladder || [],
+      cfgInput: cfg,
+    });
+    return res.status(200).json({ success: true, data: gate });
+  }
+
+  if (view === 'health') {
+    const board = await loadLeagueBoard(sb, league, { sync: false, limit: 1000, includeIntegrity: false });
+    const health = buildSeasonHealthMetrics({
+      board,
+      memberships: board?.memberships || [],
+      eventRows: board?.event_rows || [],
+      cfgInput: cfg,
+    });
+    return res.status(200).json({ success: true, data: health });
+  }
+
+  if (view === 'bubble_watch') {
+    const board = await loadLeagueBoard(sb, league, { sync: false, limit: 500, includeIntegrity: false });
+    const bw = buildBiggestMoversAndBubbleWatch(board?.standings || [], board?.summary?.cut_line_rank, { limit: 5 });
+    return res.status(200).json({ success: true, data: bw });
+  }
+
+  if (view === 'career') {
+    const venueId = leagueHomeVenue(league, staff);
+    const [{ data: byVenue, error: vErr }, { data: byArray, error: aErr }] = await Promise.all([
+      sb.from('commander_leagues').select('id, scoring_system').eq('venue_id', venueId).neq('status', 'cancelled').limit(200),
+      sb.from('commander_leagues').select('id, scoring_system').contains('venues', [venueId]).neq('status', 'cancelled').limit(200),
+    ]);
+    if (vErr) throw vErr;
+    if (aErr) throw aErr;
+    const ids = [...new Set([...(byVenue || []), ...(byArray || [])].filter((l) => !parseLeagueConfig(l.scoring_system).practice).map((l) => l.id))];
+    let standingRows = [];
+    for (let i = 0; i < ids.length; i += 25) {
+      const { rows } = await readAllPages(
+        () => sb.from('commander_league_standings')
+          .select('id, league_id, player_key, player_name, points, events_played, wins, cashes, final_tables, knockouts')
+          .in('league_id', ids.slice(i, i + 25)),
+        { maxRows: 25000 }
+      );
+      standingRows = standingRows.concat(rows || []);
+    }
+    const hallOfFame = await readHallOfFame(sb, [venueId]);
+    const leaderboard = buildAllTimeVenueLeaderboard({ standingRows, hallOfFame, limit: 100 });
+    return res.status(200).json({
+      success: true,
+      data: { venue_id: venueId, seasons_counted: ids.length, leaderboard },
+    });
   }
 
   if (view === 'live_projected') {
@@ -474,6 +587,11 @@ async function handleAction(req, res, league, staff) {
     import_csv: actImportCsv,
     merge_duplicate_alias: actMergeDuplicateAlias,
     review_roster_request: actReviewRosterRequest,
+    send_segmented_broadcast: actSendSegmentedBroadcast,
+    push_circuit_rules: actPushCircuitRules,
+    award_early_bird: actAwardEarlyBird,
+    pay_dues_comp: actPayDuesComp,
+    sync_cash_session: actSyncCashSession,
   };
   const fn = handlers[action];
   if (!fn) return sendError(res, 400, 'VALIDATION_ERROR', 'Unknown League Action');
@@ -491,7 +609,7 @@ async function handleAction(req, res, league, staff) {
 export const STANDINGS_CHANGING_ACTIONS = Object.freeze([
   'adjust', 'void_adjustment', 'import_standings', 'merge_players', 'undo_merge',
   'event_override', 'enroll', 'unenroll', 'cancel_week', 'restore_week', 'move_player',
-  'log_offline_event', 'import_csv', 'merge_duplicate_alias',
+  'log_offline_event', 'import_csv', 'merge_duplicate_alias', 'award_early_bird', 'sync_cash_session',
 ]);
 
 async function standingsArePublished(league) {
@@ -509,6 +627,7 @@ async function rebuildAndReply(res, league, payload = {}) {
   const sb = getSupabase();
   await rebuildLeagueStandings(sb, league);
   invalidateLeagueBoardCache(league.id);
+  await invalidateDbBoardSnapshot(sb, league.id);
   broadcastLeagueUpdate(sb, league.id, 'standings_updated').catch(() => {});
   return res.status(200).json({ success: true, data: payload });
 }
@@ -2256,7 +2375,7 @@ async function actMergeDuplicateAlias(req, res, league, staff, body) {
 }
 
 /**
- * 1-Tap Approve/Reject Team Captain Roster Request.
+ * 1-Tap Approve/Reject Team Captain Roster Request (normalized table + legacy JSONB fallback).
  */
 async function actReviewRosterRequest(req, res, league, staff, body) {
   if (!requireRole(res, staff, LEAGUE_SUPERVISOR_ROLES, 'Reviewing Roster Requests')) return;
@@ -2266,34 +2385,67 @@ async function actReviewRosterRequest(req, res, league, staff, body) {
     return sendError(res, 400, 'VALIDATION_ERROR', 'Request Id And Decision (approved Or rejected) Required');
   }
   const sb = getSupabase();
-  const rawSystem = typeof league.scoring_system === 'object' && league.scoring_system
-    ? league.scoring_system
-    : sanitizeScoringSystemInput(league.scoring_system);
-  const existing = Array.isArray(rawSystem.roster_requests) ? rawSystem.roster_requests : [];
-  const idx = existing.findIndex((r) => String(r.id) === requestId);
-  if (idx === -1) return sendError(res, 404, 'NOT_FOUND', 'Roster Request Not Found');
+  const reviewNote = cleanText(body.review_note, 200) || null;
+  const reviewedAt = new Date().toISOString();
+  const reviewer = staffName(staff);
 
-  const updatedReq = {
-    ...existing[idx],
-    status: decision,
-    review_note: cleanText(body.review_note, 200) || null,
-    reviewed_by_staff: staffName(staff),
-    reviewed_at: new Date().toISOString(),
-  };
-  const nextList = [...existing];
-  nextList[idx] = updatedReq;
+  let updatedReq = null;
+  if (UUID_RE.test(requestId)) {
+    const { data: dbRow, error: selErr } = await sb
+      .from('commander_league_roster_requests')
+      .select('*')
+      .eq('id', requestId)
+      .eq('league_id', league.id)
+      .maybeSingle();
+    if (selErr) throw selErr;
+    if (dbRow) {
+      const { data: updRow, error: updErr } = await sb
+        .from('commander_league_roster_requests')
+        .update({
+          status: decision,
+          review_note: reviewNote,
+          reviewed_by_staff: reviewer,
+          reviewed_at: reviewedAt,
+        })
+        .eq('id', requestId)
+        .eq('league_id', league.id)
+        .select('*')
+        .maybeSingle();
+      if (updErr) throw updErr;
+      updatedReq = updRow || { ...dbRow, status: decision, review_note: reviewNote, reviewed_by_staff: reviewer, reviewed_at: reviewedAt };
+    }
+  }
 
-  const { error: upErr } = await sb
-    .from('commander_leagues')
-    .update({ scoring_system: sanitizeScoringSystemInput({ ...rawSystem, roster_requests: nextList }) })
-    .eq('id', league.id);
-  if (upErr) throw upErr;
+  if (!updatedReq) {
+    const rawSystem = typeof league.scoring_system === 'object' && league.scoring_system
+      ? league.scoring_system
+      : sanitizeScoringSystemInput(league.scoring_system);
+    const existing = Array.isArray(rawSystem.roster_requests) ? rawSystem.roster_requests : [];
+    const idx = existing.findIndex((r) => String(r.id) === requestId);
+    if (idx === -1) return sendError(res, 404, 'NOT_FOUND', 'Roster Request Not Found');
+
+    updatedReq = {
+      ...existing[idx],
+      status: decision,
+      review_note: reviewNote,
+      reviewed_by_staff: reviewer,
+      reviewed_at: reviewedAt,
+    };
+    const nextList = [...existing];
+    nextList[idx] = updatedReq;
+
+    const { error: upErr } = await sb
+      .from('commander_leagues')
+      .update({ scoring_system: sanitizeScoringSystemInput({ ...rawSystem, roster_requests: nextList }) })
+      .eq('id', league.id);
+    if (upErr) throw upErr;
+  }
 
   if (decision === 'approved' && updatedReq.team_name && updatedReq.target_player_name) {
     const pKey = nameKey(updatedReq.target_player_name);
     if (updatedReq.request_type === 'remove_player') {
       const { error: rmErr } = await sb.from('commander_league_memberships')
-        .update({ team_name: null, updated_at: new Date().toISOString() })
+        .update({ team_name: null, updated_at: reviewedAt })
         .eq('league_id', league.id)
         .eq('player_key', pKey);
       if (rmErr) throw rmErr;
@@ -2305,7 +2457,7 @@ async function actReviewRosterRequest(req, res, league, staff, body) {
         player_name: updatedReq.target_player_name,
         team_name: updatedReq.team_name,
         enrolled: true,
-        updated_at: new Date().toISOString(),
+        updated_at: reviewedAt,
       }, { onConflict: 'league_id,player_key' });
       if (upsErr) throw upsErr;
     }
@@ -2321,5 +2473,463 @@ async function actReviewRosterRequest(req, res, league, staff, body) {
   );
 
   invalidateLeagueBoardCache(league.id);
+  await invalidateDbBoardSnapshot(sb, league.id);
   return res.status(200).json({ success: true, data: updatedReq });
+}
+
+/**
+ * Segmented League Broadcast Composer (Phase 7).
+ * Segments: all_active | bubble | unpaid_dues | qualifiers.
+ * Enforces fail-closed RG self-exclusion, player notification prefs, and quiet hours.
+ */
+async function actSendSegmentedBroadcast(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_SUPERVISOR_ROLES, 'Sending Segmented League Broadcasts')) return;
+  const validSegments = new Set(['all_active', 'bubble', 'unpaid_dues', 'qualifiers']);
+  const segment = validSegments.has(String(body.segment || '').trim()) ? String(body.segment).trim() : 'all_active';
+  const title = cleanText(body.title, 80) || `${league.name} Update`;
+  const message = cleanText(body.message, 320);
+  const dryRun = Boolean(body.dry_run);
+  if (!message) {
+    return sendError(res, 400, 'VALIDATION_ERROR', 'Broadcast Message Is Required');
+  }
+
+  const sb = getSupabase();
+  const venueId = leagueHomeVenue(league, staff);
+  let excludedIds;
+  try {
+    excludedIds = await getExcludedPlayerIdsForVenue(sb, venueId);
+  } catch {
+    return sendError(res, 503, 'RG_CHECK_UNAVAILABLE', 'Self-Exclusion Check Unavailable. Broadcast Halted');
+  }
+
+  const [board, { rows: prefRows }] = await Promise.all([
+    loadLeagueBoard(sb, league, { sync: false, limit: 1000, includeIntegrity: false }),
+    readAllPages(
+      () => sb.from('commander_league_notification_prefs')
+        .select('user_id, reminders_enabled, cutline_alerts_enabled, dispute_updates_enabled, quiet_hours_start, quiet_hours_end')
+        .eq('league_id', league.id),
+      { maxRows: 5000 }
+    ),
+  ]);
+
+  const prefsByUserId = new Map((prefRows || []).map((r) => [String(r.user_id), r]));
+  const { timeZone } = await fetchVenueBusinessContext(sb, venueId);
+  let nowMinutes = 12 * 60;
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: timeZone || 'America/Chicago', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date());
+    const hh = Number(parts.find((p) => p.type === 'hour')?.value || 12);
+    const mm = Number(parts.find((p) => p.type === 'minute')?.value || 0);
+    nowMinutes = (hh % 24) * 60 + mm;
+  } catch {
+    nowMinutes = 12 * 60;
+  }
+
+  const selection = selectBroadcastSegment({
+    segment,
+    standings: board?.standings || [],
+    memberships: board?.memberships || [],
+    prefsByUserId,
+    excludedUserIds: excludedIds instanceof Set ? excludedIds : new Set(),
+    cutLineRank: board?.summary?.cut_line_rank,
+    nowMinutes,
+  });
+
+  if (dryRun) {
+    return res.status(200).json({
+      success: true,
+      data: {
+        dry_run: true,
+        segment,
+        eligible_count: selection.eligible.length,
+        skipped_excluded: selection.skipped_excluded,
+        skipped_opt_out: selection.skipped_opt_out,
+        skipped_quiet_hours: selection.skipped_quiet_hours,
+        sample_recipients: selection.eligible.slice(0, 10),
+      },
+    });
+  }
+
+  let sentCount = 0;
+  for (const recipient of selection.eligible) {
+    try {
+      await sendPushNotification({
+        playerId: recipient.user_id,
+        venueId,
+        title,
+        body: message,
+        data: { league_id: league.id, segment, url: `/hub/commander/leagues/${league.id}` },
+      });
+      sentCount += 1;
+    } catch {
+      // Continue delivering to other eligible players
+    }
+  }
+
+  await writeLeagueAudit(
+    sb,
+    league,
+    staff,
+    'segmented_broadcast_sent',
+    `Sent "${segment}" broadcast to ${sentCount} player(s)`,
+    {
+      segment,
+      title,
+      eligible_count: selection.eligible.length,
+      sent_count: sentCount,
+      skipped_excluded: selection.skipped_excluded,
+      skipped_opt_out: selection.skipped_opt_out,
+      skipped_quiet_hours: selection.skipped_quiet_hours,
+    }
+  );
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      dry_run: false,
+      segment,
+      sent: sentCount,
+      sent_count: sentCount,
+      eligible_count: selection.eligible.length,
+      skipped_rg: selection.skipped_excluded,
+      skipped_excluded: selection.skipped_excluded,
+      skipped_opt_out: selection.skipped_opt_out,
+      skipped_quiet_hours: selection.skipped_quiet_hours,
+    },
+  });
+}
+
+/**
+ * Regional Circuit Commissioner: 1-Click Push Scoring Rules & Sponsor to All Feeders (Phase 7).
+ */
+async function actPushCircuitRules(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_MANAGER_ROLES, 'Pushing Regional Circuit Rules')) return;
+  const sb = getSupabase();
+  const pushScoring = body.push_scoring !== false;
+  const pushSponsor = (body.include_sponsor ?? body.push_sponsor) !== false;
+
+  const { data: feeders, error: fErr } = await sb
+    .from('commander_leagues')
+    .select('id, name, venue_id, scoring_system')
+    .eq('scoring_system->>parent_league_id', String(league.id))
+    .neq('status', 'cancelled')
+    .limit(100);
+  if (fErr) throw fErr;
+
+  if (!feeders || feeders.length === 0) {
+    return res.status(200).json({ success: true, data: { updated_count: 0, feeders: [] } });
+  }
+
+  const parentCfg = parseLeagueConfig(league.scoring_system);
+  const updatedIds = [];
+
+  for (const feeder of feeders) {
+    const rawFeeder = typeof feeder.scoring_system === 'object' && feeder.scoring_system
+      ? feeder.scoring_system
+      : sanitizeScoringSystemInput(feeder.scoring_system);
+    const nextFeeder = { ...rawFeeder };
+    if (pushScoring) {
+      nextFeeder.scoring_type = parentCfg.scoring_type;
+      nextFeeder.points_table = parentCfg.points_table;
+      nextFeeder.per_knockout = parentCfg.per_knockout;
+      nextFeeder.attendance_bonus = parentCfg.attendance_bonus;
+      nextFeeder.early_bird_bonus = parentCfg.early_bird_bonus;
+      nextFeeder.best_n_events = parentCfg.best_n_events;
+      nextFeeder.drop_lowest_n = parentCfg.drop_lowest_n;
+      nextFeeder.tiebreakers = parentCfg.tiebreakers;
+    }
+    if (pushSponsor && parentCfg.sponsor?.name) {
+      nextFeeder.sponsor = parentCfg.sponsor;
+    }
+    const { error: uErr } = await sb
+      .from('commander_leagues')
+      .update({ scoring_system: sanitizeScoringSystemInput(nextFeeder) })
+      .eq('id', feeder.id);
+    if (uErr) throw uErr;
+    invalidateLeagueBoardCache(feeder.id);
+    await invalidateDbBoardSnapshot(sb, feeder.id);
+    updatedIds.push({ id: feeder.id, name: feeder.name });
+  }
+
+  await writeLeagueAudit(
+    sb,
+    league,
+    staff,
+    'circuit_rules_pushed',
+    `Pushed circuit rules to ${updatedIds.length} feeder league(s)`,
+    { push_scoring: pushScoring, push_sponsor: pushSponsor, feeder_ids: updatedIds.map((f) => f.id) }
+  );
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      updated_count: updatedIds.length,
+      updated_feeders: updatedIds.length,
+      feeder_names: updatedIds.map((f) => f.name),
+      feeders: updatedIds,
+    },
+  });
+}
+
+/**
+ * Timed Early-Bird Check-In Bonus Validator & Adjustment (Phase 7).
+ */
+async function actAwardEarlyBird(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_SUPERVISOR_ROLES, 'Awarding Early-Bird Bonus')) return;
+  const p = playerFromBody(body);
+  if (!p) return sendError(res, 400, 'VALIDATION_ERROR', 'Player Required');
+  const tournamentId = String(body.tournament_id || '').trim();
+  const checkInAt = body.check_in_at || new Date().toISOString();
+  const cutoffMinutes = Math.max(0, Math.min(180, Number(body.cutoff_minutes ?? 15) || 15));
+  const cfg = parseLeagueConfig(league.scoring_system);
+  const bonusPoints = Math.max(1, intOr(body.points ?? cfg.early_bird_bonus, 5, 1, 500));
+
+  const sb = getSupabase();
+  if (UUID_RE.test(tournamentId)) {
+    const { data: tourn, error: tErr } = await sb
+      .from('commander_tournaments')
+      .select('id, name, scheduled_start')
+      .eq('id', tournamentId)
+      .maybeSingle();
+    if (tErr) throw tErr;
+    if (!tourn) return sendError(res, 404, 'NOT_FOUND', 'Tournament Not Found');
+    if (tourn.scheduled_start && !isWithinEarlyBirdWindow(checkInAt, tourn.scheduled_start, cutoffMinutes)) {
+      return sendError(res, 400, 'EARLY_BIRD_EXPIRED', `Check-In Was After The ${cutoffMinutes}-Minute Early-Bird Cutoff`);
+    }
+  }
+
+  const reason = `Early-Bird Check-In Bonus (${cutoffMinutes} Min Cutoff)${tournamentId ? ` [${tournamentId.slice(0, 8)}]` : ''}`;
+  const { data: adj, error: insErr } = await sb
+    .from('commander_league_adjustments')
+    .insert({
+      league_id: league.id,
+      venue_id: leagueHomeVenue(league, staff),
+      player_key: p.player_key,
+      player_id: p.player_id,
+      member_id: p.member_id,
+      player_name: p.player_name || 'Player',
+      adjustment_type: 'bonus',
+      points_delta: bonusPoints,
+      events_delta: 0,
+      wins_delta: 0,
+      cashes_delta: 0,
+      earnings_delta: 0,
+      knockouts_delta: 0,
+      reason,
+      staff_id: staffUuid(staff),
+      staff_name: staffName(staff),
+    })
+    .select('id')
+    .maybeSingle();
+  if (insErr) throw insErr;
+
+  await writeLeagueAudit(
+    sb,
+    league,
+    staff,
+    'early_bird_awarded',
+    `Awarded +${bonusPoints} Early-Bird points to ${p.player_name || p.player_key}`,
+    { adjustment_id: adj?.id || null, player_key: p.player_key, points: bonusPoints, tournament_id: tournamentId || null }
+  );
+
+  return rebuildAndReply(res, league, { adjustment_id: adj?.id || null, points_awarded: bonusPoints, player_key: p.player_key });
+}
+
+/**
+ * Atomic Comp-Balance Dues Checkout (Phase 7).
+ * Deducts season dues from `commander_members.comp_balance`, logs in
+ * `commander_member_comp_log`, marks `commander_league_memberships.dues_paid = true`,
+ * and records league audit receipt.
+ */
+async function actPayDuesComp(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_SUPERVISOR_ROLES, 'Collecting Comp-Balance League Dues')) return;
+  const memberId = String(body.member_id || '').trim();
+  if (!UUID_RE.test(memberId)) {
+    return sendError(res, 400, 'VALIDATION_ERROR', 'Valid member_id Required');
+  }
+  const cfg = parseLeagueConfig(league.scoring_system);
+  const amount = moneyOr(body.amount ?? cfg.season_dues, 0);
+  if (amount <= 0) {
+    return sendError(res, 400, 'VALIDATION_ERROR', 'Positive Dues Amount Required');
+  }
+
+  const sb = getSupabase();
+  const venueId = leagueHomeVenue(league, staff);
+  const { data: member, error: mErr } = await sb
+    .from('commander_members')
+    .select('id, venue_id, first_name, last_name, comp_balance, comp_lifetime_redeemed')
+    .eq('id', memberId)
+    .eq('venue_id', venueId)
+    .maybeSingle();
+  if (mErr) throw mErr;
+  if (!member) return sendError(res, 404, 'NOT_FOUND', 'Member Not Found At This Venue');
+
+  const curBalance = Number(member.comp_balance) || 0;
+  if (curBalance < amount) {
+    return sendError(res, 409, 'INSUFFICIENT_COMP_BALANCE', `Insufficient Comp Balance ($${curBalance.toFixed(2)} Available, $${amount.toFixed(2)} Required)`);
+  }
+
+  const nextBalance = Math.round((curBalance - amount) * 100) / 100;
+  const nextRedeemed = Math.round(((Number(member.comp_lifetime_redeemed) || 0) + amount) * 100) / 100;
+  const receiptRef = `COMP-DUES-${league.id.slice(0, 6).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
+  const fullName = [member.first_name, member.last_name].filter(Boolean).join(' ').trim() || 'Member';
+  const playerKey = `m:${member.id}`;
+  const nowIso = new Date().toISOString();
+
+  // Optimistic concurrency guard: only deduct if comp_balance still matches
+  const { data: updatedMember, error: balErr } = await sb
+    .from('commander_members')
+    .update({
+      comp_balance: nextBalance,
+      comp_lifetime_redeemed: nextRedeemed,
+    })
+    .eq('id', member.id)
+    .eq('venue_id', venueId)
+    .eq('comp_balance', curBalance)
+    .select('id, comp_balance')
+    .maybeSingle();
+  if (balErr) throw balErr;
+  if (!updatedMember) {
+    return sendError(res, 409, 'COMP_BALANCE_CONFLICT', 'Comp Balance Changed Concurrently. Retry Checkout');
+  }
+
+  const { error: logErr } = await sb.from('commander_member_comp_log').insert({
+    member_id: member.id,
+    venue_id: venueId,
+    type: 'redeem',
+    amount: -amount,
+    balance_after: nextBalance,
+    comp_category: 'league_dues',
+    reason: `League Season Dues: ${league.name}`,
+    processed_by: staffUuid(staff),
+    idempotency_key: `league_dues:${league.id}:${member.id}`,
+    notes: receiptRef,
+  });
+  if (logErr) throw logErr;
+
+  const { error: memErr } = await sb.from('commander_league_memberships').upsert(
+    {
+      league_id: league.id,
+      venue_id: venueId,
+      player_key: playerKey,
+      member_id: member.id,
+      player_name: fullName,
+      enrolled: true,
+      dues_paid: true,
+      dues_amount: amount,
+      dues_paid_at: nowIso,
+      dues_receipt_ref: receiptRef,
+      updated_at: nowIso,
+    },
+    { onConflict: 'league_id,player_key' }
+  );
+  if (memErr) throw memErr;
+
+  await writeLeagueAudit(
+    sb,
+    league,
+    staff,
+    'dues_paid_comp',
+    `Collected $${amount.toFixed(2)} season dues via comp balance for ${fullName}`,
+    { member_id: member.id, amount, balance_before: curBalance, balance_after: nextBalance, receipt_ref: receiptRef }
+  );
+
+  invalidateLeagueBoardCache(league.id);
+  await invalidateDbBoardSnapshot(sb, league.id);
+  return res.status(200).json({
+    success: true,
+    data: {
+      paid: true,
+      member_id: member.id,
+      player_key: playerKey,
+      player_name: fullName,
+      amount,
+      balance_before: curBalance,
+      balance_after: nextBalance,
+      remaining_comp_balance: nextBalance,
+      receipt_ref: receiptRef,
+    },
+  });
+}
+
+/**
+ * Automatic Cash-Session Close Hybrid Points Hook (Phase 7).
+ * Awards league points from a closed `commander_table_sessions` row based on
+ * hours played (`cash_points_per_hour` or body override), idempotently per session.
+ */
+async function actSyncCashSession(req, res, league, staff, body) {
+  if (!requireRole(res, staff, LEAGUE_SUPERVISOR_ROLES, 'Syncing Cash Session Points')) return;
+  const sessionId = String(body.session_id || '').trim();
+  if (!UUID_RE.test(sessionId)) {
+    return sendError(res, 400, 'VALIDATION_ERROR', 'Valid session_id Required');
+  }
+  const sb = getSupabase();
+  const { data: session, error: sErr } = await sb
+    .from('commander_table_sessions')
+    .select('id, member_id, player_name, duration_minutes, status, ended_at')
+    .eq('id', sessionId)
+    .maybeSingle();
+  if (sErr) throw sErr;
+  if (!session) return sendError(res, 404, 'NOT_FOUND', 'Table Session Not Found');
+
+  const cfg = parseLeagueConfig(league.scoring_system);
+  const ptsPerHour = Math.max(1, Number(body.points_per_hour ?? cfg.cash_points_per_hour ?? 5) || 5);
+  const durationMin = Math.max(0, Number(session.duration_minutes) || 0);
+  const hours = Math.round((durationMin / 60) * 100) / 100;
+  const pointsAwarded = Math.round(hours * ptsPerHour);
+  if (pointsAwarded <= 0) {
+    return res.status(200).json({ success: true, data: { awarded: false, reason: 'Zero Billable Hours', hours, points_awarded: 0 } });
+  }
+
+  const dedupeReason = `Cash Session Hybrid Points [${session.id.slice(0, 8)}] (${hours}h x ${ptsPerHour}/hr)`;
+  const { data: existingAdj, error: exErr } = await sb
+    .from('commander_league_adjustments')
+    .select('id')
+    .eq('league_id', league.id)
+    .ilike('reason', `%[${session.id.slice(0, 8)}]%`)
+    .maybeSingle();
+  if (exErr) throw exErr;
+  if (existingAdj) {
+    return res.status(200).json({ success: true, data: { awarded: false, already_synced: true, adjustment_id: existingAdj.id } });
+  }
+
+  const playerKey = session.member_id ? `m:${session.member_id}` : nameKey(session.player_name || 'Player');
+  const { data: adj, error: insErr } = await sb
+    .from('commander_league_adjustments')
+    .insert({
+      league_id: league.id,
+      venue_id: leagueHomeVenue(league, staff),
+      player_key: playerKey,
+      member_id: session.member_id || null,
+      player_name: session.player_name || 'Player',
+      adjustment_type: 'cash_session',
+      points_delta: pointsAwarded,
+      events_delta: 0,
+      wins_delta: 0,
+      cashes_delta: 0,
+      earnings_delta: 0,
+      knockouts_delta: 0,
+      reason: dedupeReason,
+      staff_id: staffUuid(staff),
+      staff_name: staffName(staff),
+    })
+    .select('id')
+    .maybeSingle();
+  if (insErr) throw insErr;
+
+  await writeLeagueAudit(
+    sb,
+    league,
+    staff,
+    'cash_session_synced',
+    `Awarded +${pointsAwarded} hybrid cash points to ${session.player_name || playerKey} (${hours}h)`,
+    { session_id: session.id, adjustment_id: adj?.id || null, hours, points_awarded: pointsAwarded }
+  );
+
+  return rebuildAndReply(res, league, {
+    awarded: true,
+    session_id: session.id,
+    adjustment_id: adj?.id || null,
+    hours,
+    points_awarded: pointsAwarded,
+  });
 }

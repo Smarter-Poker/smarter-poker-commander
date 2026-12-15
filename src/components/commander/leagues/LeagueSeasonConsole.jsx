@@ -19,6 +19,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowUp, ArrowDown, Minus, Lock, Unlock, Printer, Image as ImageIcon, Code, Trophy,
   Users, Calendar, ShieldCheck, History, Crown, Loader2, X, Download, AlertTriangle,
+  CheckCircle2, XCircle, Send,
 } from 'lucide-react';
 import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin';
 import { SatinInput, SatinSelect, SatinTextarea } from '../shared/SatinForms';
@@ -208,7 +209,7 @@ export default function LeagueSeasonConsole({ league, leagues = [], staff, timeZ
           <>
             {tab === 'standings' && <StandingsTab board={board} revision={revision} cfg={cfg} act={act} busy={busy} view={view} isManager={isManager} onRecalculate={() => loadBoard(true)} otherLeagues={leagues.filter(l => l.id !== league.id && l.status === 'active')} />}
             {tab === 'events' && <EventsTab league={league} cfg={cfg} act={act} busy={busy} view={view} staff={staff} timeZone={timeZone} showToast={showToast} />}
-            {tab === 'players' && <PlayersTab league={league} staff={staff} cfg={cfg} board={board} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} />}
+            {tab === 'players' && <PlayersTab league={league} staff={staff} cfg={cfg} board={board} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} showToast={showToast} />}
             {tab === 'championship' && <ChampionshipTab league={league} cfg={cfg} board={board} revision={revision} act={act} busy={busy} staff={staff} />}
             {tab === 'season' && <SeasonTab league={league} cfg={cfg} board={board} revision={revision} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} showToast={showToast} staff={staff} onTemplateSaved={onTemplateSaved} />}
             {tab === 'integrity' && <IntegrityTab league={league} cfg={cfg} board={board} act={act} busy={busy} view={view} isManager={isManager} confirm={confirm} />}
@@ -225,16 +226,87 @@ export default function LeagueSeasonConsole({ league, leagues = [], staff, timeZ
 function StandingsTab({ board, revision, cfg, act, busy, view, isManager, onRecalculate, otherLeagues = [] }) {
   const [openKey, setOpenKey] = useState(null);
   const [integrity, setIntegrity] = useState(null);
+  const [health, setHealth] = useState(null);
+  const [bubbleWatch, setBubbleWatch] = useState(null);
   const loadIntegrity = useCallback(() => {
     view('integrity').then(setIntegrity).catch(() => setIntegrity(null));
   }, [view]);
-  useEffect(() => { loadIntegrity(); }, [loadIntegrity, revision]);
+  useEffect(() => {
+    loadIntegrity();
+    view('health').then(setHealth).catch(() => setHealth(null));
+    view('bubble_watch').then(setBubbleWatch).catch(() => setBubbleWatch(null));
+  }, [loadIntegrity, view, revision]);
   const integrityIssues = asArray(integrity?.issues);
   const rows = board.standings || [];
   const cutRank = board.summary?.cut_line_rank || null;
   const open = rows.find(r => r.player_key === openKey) || null;
   return (
     <div className="space-y-3">
+      {health && (health.race_competitiveness !== undefined || health.dues_collection_pct !== undefined || health.repeat_retention_pct !== undefined) && (
+        <SatinPanel depth="inset" className="p-3 space-y-2" data-testid="league-season-health">
+          <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Owner Season Health</p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="p-2 rounded bg-[#0D192E] border border-[#1B3753]">
+              <p className="text-[10px] uppercase font-semibold text-[#9FB3C8]">Race Competitiveness</p>
+              <p className="text-sm font-bold text-[#F2F7FF] mt-0.5">{health.race_competitiveness || 'Balanced'}</p>
+              {health.leader_gap !== undefined && health.leader_gap !== null && (
+                <p className="text-[11px] text-[#9FB3C8]">Leader Gap: {health.leader_gap} Pts</p>
+              )}
+            </div>
+            <div className="p-2 rounded bg-[#0D192E] border border-[#1B3753]">
+              <p className="text-[10px] uppercase font-semibold text-[#9FB3C8]">Dues Collection</p>
+              <p className="text-sm font-bold text-[#F2F7FF] mt-0.5">{Number(health.dues_collection_pct || 0)}%</p>
+              <p className="text-[11px] text-[#9FB3C8]">{Number(health.dues_paid_count || 0)} Of {Number(health.enrolled_count || 0)} Paid</p>
+            </div>
+            <div className="p-2 rounded bg-[#0D192E] border border-[#1B3753]">
+              <p className="text-[10px] uppercase font-semibold text-[#9FB3C8]">Repeat Retention</p>
+              <p className="text-sm font-bold text-[#F2F7FF] mt-0.5">{Number(health.repeat_retention_pct || 0)}%</p>
+              <p className="text-[11px] text-[#9FB3C8]">{Number(health.one_and_done_count || 0)} One-And-Done</p>
+            </div>
+          </div>
+        </SatinPanel>
+      )}
+      {bubbleWatch && (asArray(bubbleWatch.top_climbers).length > 0 || asArray(bubbleWatch.bubble_players).length > 0 || asArray(bubbleWatch.newly_clinched).length > 0) && (
+        <SatinPanel depth="inset" className="p-3 space-y-2" data-testid="league-bubble-watch">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Biggest Movers &amp; Bubble Watch</p>
+            {bubbleWatch.leader?.player_name && (
+              <span className="text-[11px] text-[#F2F7FF] font-semibold">
+                Leader: {bubbleWatch.leader.player_name} ({bubbleWatch.leader.points} Pts)
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {asArray(bubbleWatch.top_climbers).length > 0 && (
+              <div className="p-2 rounded bg-[#0D192E] border border-[#1B3753] space-y-1">
+                <p className="text-[10px] uppercase font-semibold text-[#9FB3C8]">Top Climbers</p>
+                {asArray(bubbleWatch.top_climbers).slice(0, 4).map((c) => (
+                  <p key={`${c.rank}-${c.player_name}`} className="text-xs text-[#F2F7FF] flex justify-between gap-2">
+                    <span>#{c.rank} {c.player_name}</span>
+                    <span className="font-bold">Up {c.rank_delta}</span>
+                  </p>
+                ))}
+              </div>
+            )}
+            {asArray(bubbleWatch.bubble_players).length > 0 && (
+              <div className="p-2 rounded bg-[#0D192E] border border-[#1B3753] space-y-1">
+                <p className="text-[10px] uppercase font-semibold text-[#9FB3C8]">Bubble Players</p>
+                {asArray(bubbleWatch.bubble_players).slice(0, 4).map((b) => (
+                  <p key={`${b.rank}-${b.player_name}`} className="text-xs text-[#F2F7FF] flex justify-between gap-2">
+                    <span>#{b.rank} {b.player_name}</span>
+                    <span className="text-[#BDD0E2]">{b.qualified ? 'On Cut Line' : `${b.points_from_cut} Pts Back`}</span>
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>
+          {asArray(bubbleWatch.newly_clinched).length > 0 && (
+            <p className="text-[11px] text-[#BDD0E2]">
+              Newly Clinched: {asArray(bubbleWatch.newly_clinched).map((p) => `#${p.rank} ${p.player_name}`).join(' · ')}
+            </p>
+          )}
+        </SatinPanel>
+      )}
       {integrityIssues.length > 0 && (
         <SatinPanel
           depth="raised"
@@ -710,7 +782,7 @@ function OfflineFinishSheetPanel({ act, busy, onDone }) {
 
 // ─────────────────────────────────────────────────────────── Players ──
 
-function PlayersTab({ league, staff, cfg, board, act, busy, view, isManager, confirm }) {
+function PlayersTab({ league, staff, cfg, board, act, busy, view, isManager, confirm, showToast }) {
   const [members, setMembers] = useState(null);
   const [adjustments, setAdjustments] = useState([]);
   const [rosterRequests, setRosterRequests] = useState([]);
@@ -738,6 +810,29 @@ function PlayersTab({ league, staff, cfg, board, act, busy, view, isManager, con
   const collect = async (m) => {
     const r = await act({ action: 'collect_dues', player_key: m.player_key, player_name: m.player_name, amount: cfg.season_dues, payment_method: 'cash' }, { success: 'Dues Collected And Logged At The Cage' });
     if (r.ok) { setReceipt(r.data?.receipt || null); load(); }
+  };
+
+  const payWithComps = async (m) => {
+    const r = await act(
+      {
+        action: 'pay_dues_comp',
+        player_key: m.player_key,
+        player_name: m.player_name,
+        member_id: m.member_id,
+      },
+      { reload: true }
+    );
+    if (r.ok) {
+      const amt = r.data?.amount ?? cfg.season_dues;
+      const rem = r.data?.remaining_comp_balance;
+      showToast?.(
+        'success',
+        rem !== undefined && rem !== null
+          ? `Dues Paid With Comps (${money(amt)} · ${money(rem)} Remaining)`
+          : `Dues Paid With Comps (${money(amt)})`
+      );
+      load();
+    }
   };
 
   return (
@@ -799,7 +894,12 @@ function PlayersTab({ league, staff, cfg, board, act, busy, view, isManager, con
                 {m.team_name && <Badge tone="grey">{m.team_name}</Badge>}
                 {m.dues_paid ? <Badge tone="green">Paid {money(m.dues_amount)}</Badge> : cfg.season_dues > 0 && <Badge tone="amber">Unpaid</Badge>}
                 {cfg.season_dues > 0 && !m.dues_paid && m.enrolled && (
-                  <SatinButton size="sm" variant="primary" disabled={busy} onClick={() => collect(m)}>Collect {money(cfg.season_dues)}</SatinButton>
+                  <>
+                    <SatinButton size="sm" variant="primary" disabled={busy} onClick={() => collect(m)}>Collect {money(cfg.season_dues)}</SatinButton>
+                    {m.member_id && (
+                      <SatinButton size="sm" variant="secondary" disabled={busy} onClick={() => payWithComps(m)}>Pay With Comps</SatinButton>
+                    )}
+                  </>
                 )}
                 {cfg.teams_enabled && m.enrolled && (teamEdit.key === m.player_key ? (
                   <span className="inline-flex items-center gap-1">
@@ -1083,6 +1183,11 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
   const [checklist, setChecklist] = useState(null);
   const [regional, setRegional] = useState(null);
   const [sponsorRoi, setSponsorRoi] = useState(null);
+  const [readiness, setReadiness] = useState(null);
+  const [broadcastSegment, setBroadcastSegment] = useState('all_active');
+  const [broadcastMessage, setBroadcastMessage] = useState('');
+  const [broadcastResult, setBroadcastResult] = useState(null);
+  const [circuitPushResult, setCircuitPushResult] = useState(null);
   const [finale, setFinale] = useState({
     name: cfg.championship_name || `${league.name} TOC Finale`,
     scheduled_start: '',
@@ -1105,6 +1210,7 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
     view('checklist').then(setChecklist).catch(() => setChecklist(null));
     view('regional').then(setRegional).catch(() => setRegional(null));
     view('sponsor_roi').then(setSponsorRoi).catch(() => setSponsorRoi(null));
+    view('readiness').then(setReadiness).catch(() => setReadiness(null));
   }, [view, revision]);
   const loadPayouts = useCallback(() => { view('payouts').then(setPayouts).catch(() => setPayouts(null)); }, [view]);
   useEffect(() => {
@@ -1211,6 +1317,99 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
 
   return (
     <div className="space-y-4">
+      {readiness && asArray(readiness.checks).length > 0 && (
+        <SatinPanel depth="inset" className="p-3 space-y-2" data-testid="league-readiness-gate">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Pre-Finale Readiness Gate</p>
+            <Badge tone={readiness.ready ? 'green' : 'amber'}>
+              {readiness.ready ? 'Ready For Finale' : 'Action Needed'}
+            </Badge>
+          </div>
+          <div className="space-y-1.5">
+            {asArray(readiness.checks).map((chk) => (
+              <div
+                key={chk.id || chk.label}
+                className="flex items-start gap-2 px-2.5 py-1.5 rounded bg-[#0D192E] border border-[#1B3753] text-xs"
+              >
+                {chk.passed ? (
+                  <CheckCircle2 className="w-4 h-4 text-[#F2F7FF] shrink-0 mt-0.5" aria-label="Passed" />
+                ) : (
+                  <XCircle className="w-4 h-4 text-[#F87171] shrink-0 mt-0.5" aria-label="Failed" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-[#F2F7FF]">{chk.label}</p>
+                  {chk.detail && <p className="text-[11px] text-[#9FB3C8]">{chk.detail}</p>}
+                </div>
+              </div>
+            ))}
+          </div>
+          {asArray(readiness.w2g_alerts).length > 0 && (
+            <div className="p-2.5 rounded bg-[#0A1829] border border-[#DC2626]/60 space-y-1" data-testid="league-w2g-alert">
+              <p className="text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 text-[#DC2626]" aria-hidden="true" />
+                IRS Form W-2G Threshold Alert ($5,000+)
+              </p>
+              {asArray(readiness.w2g_alerts).map((a) => (
+                <p key={`${a.place}-${a.player_name}`} className="text-xs text-[#BDD0E2]">
+                  Place #{a.place} · {a.player_name} · {money(a.amount)}
+                </p>
+              ))}
+            </div>
+          )}
+        </SatinPanel>
+      )}
+
+      <SatinPanel depth="inset" className="p-3 space-y-2" data-testid="league-segmented-broadcast">
+        <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Segmented League Broadcast</p>
+        <p className="text-[11px] text-[#9FB3C8]">Send Targeted Updates To Specific Player Groups While Respecting Quiet Hours And Responsible Gaming Exclusions.</p>
+        <div className="grid sm:grid-cols-[200px_1fr_auto] gap-2 items-end">
+          <label className="text-[11px] text-[#9FB3C8]">Target Segment
+            <SatinSelect value={broadcastSegment} onChange={e => setBroadcastSegment(e.target.value)}>
+              <option value="all_active">All Active Players</option>
+              <option value="bubble">Bubble Players</option>
+              <option value="unpaid_dues">Unpaid Dues</option>
+              <option value="qualifiers">TOC Qualifiers</option>
+            </SatinSelect>
+          </label>
+          <label className="text-[11px] text-[#9FB3C8]">Broadcast Message
+            <SatinInput
+              value={broadcastMessage}
+              onChange={e => setBroadcastMessage(e.target.value)}
+              placeholder="Double Points Night Starts At 7 PM"
+            />
+          </label>
+          <SatinButton
+            size="sm"
+            variant="primary"
+            disabled={busy || !broadcastMessage.trim()}
+            onClick={async () => {
+              const r = await act(
+                {
+                  action: 'send_segmented_broadcast',
+                  segment: broadcastSegment,
+                  message: broadcastMessage.trim(),
+                },
+                { success: 'Segment Broadcast Sent', reload: false }
+              );
+              if (r.ok) {
+                setBroadcastResult(r.data || null);
+                setBroadcastMessage('');
+              }
+            }}
+          >
+            <span className="inline-flex items-center gap-1">
+              <Send className="w-3.5 h-3.5" aria-hidden="true" />
+              Send Segment Broadcast
+            </span>
+          </SatinButton>
+        </div>
+        {broadcastResult && (
+          <p className="text-xs font-semibold text-[#F2F7FF]">
+            Sent To {Number(broadcastResult.sent || 0)} Players · {Number(broadcastResult.skipped_quiet_hours || 0)} Quiet Hours · {Number(broadcastResult.skipped_rg || 0)} RG Skipped
+          </p>
+        )}
+      </SatinPanel>
+
       {/* Phase 6: 1-Click TOC Finale & Season Rollover + Sponsor ROI */}
       <div className="grid sm:grid-cols-2 gap-3">
         <SatinPanel depth="inset" className="p-3 space-y-2" data-testid="launch-toc-finale-card">
@@ -1384,8 +1583,29 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
       )}
 
       {regional && asArray(regional.feeder_leagues).length > 0 && (
-        <SatinPanel depth="inset" className="p-3 space-y-1">
-          <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Regional Circuit Rollup ({regional.feeder_leagues.length} Feeder Leagues)</p>
+        <SatinPanel depth="inset" className="p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <p className="text-xs font-semibold text-[#BDD0E2] uppercase">Regional Circuit Rollup ({regional.feeder_leagues.length} Feeder Leagues)</p>
+            <SatinButton
+              size="sm"
+              variant="primary"
+              disabled={busy || !isManager}
+              onClick={async () => {
+                const r = await act(
+                  { action: 'push_circuit_rules', include_sponsor: true },
+                  { success: 'Circuit Rules And Sponsor Pushed To Feeders', reload: false }
+                );
+                if (r.ok) setCircuitPushResult(r.data || null);
+              }}
+            >
+              Push Rules &amp; Sponsor To Feeders
+            </SatinButton>
+          </div>
+          {circuitPushResult && (
+            <p className="text-xs font-semibold text-[#F2F7FF]">
+              Updated {Number(circuitPushResult.updated_feeders || 0)} Feeders{asArray(circuitPushResult.feeder_names).length ? ` · ${asArray(circuitPushResult.feeder_names).join(', ')}` : ''}
+            </p>
+          )}
           {asArray(regional.standings).slice(0, 10).map(r => (
             <p key={r.player_key} className="text-sm text-[#F2F7FF] flex justify-between">
               <span>#{r.rank} {r.player_name} · {r.events_played} Events · {r.feeder_count} Rooms</span>
