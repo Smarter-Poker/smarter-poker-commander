@@ -97,17 +97,34 @@ const VENUE_TAKEN_MESSAGE = 'This Venue Is Already Registered On Club Commander.
  *
  * Returns { venue: null } | { venue, owned: boolean } | { refuse: { status, body } }.
  */
-export async function resolveVenueClaim(sb, { name, address, callerId }) {
+export async function resolveVenueClaim(sb, { name, address, callerId, venueId = null }) {
   const dbError = { refuse: { status: 500, body: { error: 'Database Error' } } };
   const taken = { refuse: { status: 409, body: { error: VENUE_TAKEN_MESSAGE, code: 'VENUE_ALREADY_CLAIMED' } } };
-  if (!address) return { venue: null };
+  const parsedVenueId = venueId != null && /^\d+$/.test(String(venueId).trim())
+    ? Number.parseInt(String(venueId).trim(), 10)
+    : null;
 
-  const { data: rows, error } = await sb
-    .from('poker_venues')
-    .select('id, claimed_by, is_claimed')
-    .eq('name', name)
-    .eq('address', address)
-    .limit(5);
+  let rows = null;
+  let error = null;
+  if (parsedVenueId != null && parsedVenueId > 0) {
+    const byId = await sb
+      .from('poker_venues')
+      .select('id, claimed_by, is_claimed')
+      .eq('id', parsedVenueId)
+      .limit(2);
+    rows = byId.data;
+    error = byId.error;
+  } else {
+    if (!address) return { venue: null };
+    const byNameAddr = await sb
+      .from('poker_venues')
+      .select('id, claimed_by, is_claimed')
+      .eq('name', name)
+      .eq('address', address)
+      .limit(5);
+    rows = byNameAddr.data;
+    error = byNameAddr.error;
+  }
   if (error) {
     console.error('[create-subscription] Venue lookup error:', error.message || error);
     return dbError;
@@ -377,10 +394,12 @@ export default async function handler(req, res) {
       const venueCity = clubInfo.city?.trim() || null;
       const venueState = clubInfo.state?.trim() || null;
       const venueZip = clubInfo.zip?.trim() || null;
+      const requestedVenueId = req.body?.venue_id ?? req.body?.venueId ?? clubInfo?.venue_id ?? null;
       const claim = await resolveVenueClaim(getSupabase(), {
         name: clubInfo.name,
         address: venueAddress,
         callerId: existingAccount ? userId : null,
+        venueId: requestedVenueId,
       });
       if (claim.refuse) return res.status(claim.refuse.status).json(claim.refuse.body);
       const existingVenue = claim.venue;

@@ -6,8 +6,10 @@ import dynamic from 'next/dynamic';
 import { ChevronRight } from 'lucide-react';
 
 const ScannerHardwarePanel = dynamic(() => import('./ScannerHardwarePanel'), { ssr: false });
+const DistributionHealthCard = dynamic(() => import('../DistributionHealthCard'), { ssr: false });
 
 const RELATED_PAGES = [
+  { label: 'QR Code & Poster Kit', sub: 'Printable Lobby Standees, Waitlist QR And Poker Near Me Links', href: '/commander/qr-code' },
   { label: 'Membership Plans', sub: 'Pricing For Daily, Weekly, Monthly And Yearly Access', href: '/commander/membership-plans' },
   { label: 'Game Types', sub: 'Games, Stakes, Buy-Ins And Rake', href: '/commander/game-types' },
   { label: 'Room Presets', sub: 'Saved Room Setups For A Quick Start', href: '/commander/room-presets' },
@@ -41,6 +43,7 @@ export default function SettingsMorePanel({ router, linkGridClass, linkTileClass
           </button>
         ))}
       </div>
+      <DistributionHealthCard />
       <ScannerHardwarePanel />
     </>
   );

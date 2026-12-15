@@ -103,7 +103,7 @@ export default async function handler(req, res) {
 
     const supabase = getSupabase();
 
-    const [venueRes, socialRes, gamesRes, tablesRes, waitlistRes] = await timer.time('db', () =>
+    const [venueRes, socialRes, gamesRes, tablesRes, waitlistRes, tournamentsRes, promosRes] = await timer.time('db', () =>
       Promise.all([
         supabase
           .from('poker_venues')
@@ -132,6 +132,19 @@ export default async function handler(req, res) {
           .eq('venue_id', venueId)
           .in('status', ['waiting', 'called'])
           .limit(500),
+        supabase
+          .from('commander_tournaments')
+          .select('id, status')
+          .eq('venue_id', venueId)
+          .eq('broadcast_to_smarter', true)
+          .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table'])
+          .limit(200),
+        supabase
+          .from('commander_promotions')
+          .select('id')
+          .eq('venue_id', venueId)
+          .eq('is_active', true)
+          .limit(100),
       ])
     );
 
@@ -162,6 +175,8 @@ export default async function handler(req, res) {
     const activeGames = Array.isArray(gamesRes.data) ? gamesRes.data : [];
     const tables = Array.isArray(tablesRes.data) ? tablesRes.data : [];
     const activeWaitlist = Array.isArray(waitlistRes.data) ? waitlistRes.data : [];
+    const broadcastTournaments = Array.isArray(tournamentsRes?.data) ? tournamentsRes.data : [];
+    const activePromotions = Array.isArray(promosRes?.data) ? promosRes.data : [];
 
     const health = evaluateDistributionHealth({
       venue,
@@ -203,6 +218,8 @@ export default async function handler(req, res) {
           active_tables: tables.filter((t) => t.status === 'in_use').length,
           active_games: activeGames.length,
           waitlist_count: activeWaitlist.length,
+          tournaments_broadcast_count: broadcastTournaments.length,
+          active_promotions_count: activePromotions.length,
           live: health.has_active_floor,
         },
         health: {
@@ -214,6 +231,7 @@ export default async function handler(req, res) {
           slug: health.canonical_slug,
           url: health.embed_url,
           html: health.embed_html,
+          calendar_feed_url: `webcal://smarter.poker/api/poker/calendar-feed?venue_id=${encodeURIComponent(String(venue.id))}`,
         },
       },
     });

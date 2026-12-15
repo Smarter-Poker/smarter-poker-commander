@@ -285,6 +285,22 @@ async function updateGroup(req, res, id) {
       return res.status(404).json({ success: false, error: 'Group Not Found' });
     }
 
+    // Keep linked social_pages.is_public in atomic lockstep with commander_home_groups.is_private
+    if (updates.is_private !== undefined) {
+      try {
+        const { error: syncError } = await getSupabase()
+          .from('social_pages')
+          .update({ is_public: !updated.is_private })
+          .eq('linked_entity_type', 'home_group')
+          .eq('linked_entity_id', String(id));
+        if (syncError) {
+          console.warn('[home-games/groups/[id]] social_pages visibility sync warning:', syncError.message || syncError);
+        }
+      } catch (syncErr) {
+        console.warn('[home-games/groups/[id]] social_pages visibility sync warning:', syncErr?.message || syncErr);
+      }
+    }
+
     return res.status(200).json({ success: true, group: toStaffGroup(updated) });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
