@@ -206,7 +206,7 @@ export function closeoutStandings(entries) {
 export async function buildReconciliation(tournamentId, staff, { includeStandings = false } = {}) {
   const { data: tournament, error: tErr } = await getSupabase()
     .from('commander_tournaments')
-    .select('*')
+    .select('*, poker_venues:venue_id (id, name)')
     .eq('id', tournamentId)
     .maybeSingle();
 
@@ -233,7 +233,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
     cashier_staff_id, rebuy_count, addon_taken, total_invested,
     finish_position, payout_amount, payout_position, payout_status, paid_at,
     bounties_collected, registered_at, eliminated_at, metadata,
-    profiles (id, display_name)`;
+    profiles (id, display_name, city, state, country)`;
 
   const entriesQuery = (columns) => readTournamentRows(options => getSupabase()
     .from('commander_tournament_entries')
@@ -746,6 +746,9 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   const wave6SatisfactionPulse = summarizePlayerSatisfactionPulse({
     responses: Array.isArray(tSettings.wave6_satisfaction_pulse) ? tSettings.wave6_satisfaction_pulse : [],
   });
+  const wave8State = (tSettings.wave8_state && typeof tSettings.wave8_state === 'object' && !Array.isArray(tSettings.wave8_state))
+    ? tSettings.wave8_state
+    : {};
   const wave6AuditBinder = buildFestivalAuditBinderManifest({
     festivalName: tSettings.festival_name || tournament.name || 'Tournament Festival',
     venueName: tournament.poker_venues?.name || 'Poker Room',
@@ -758,7 +761,9 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
         tax_forms_count: w2gFlaggedPayouts.length,
         tda_rulings_count: (Array.isArray(tSettings.wave5_floor_dispatch)
           ? tSettings.wave5_floor_dispatch.filter((t) => t?.ruling_code || t?.ruling_summary).length
-          : 0) + (Array.isArray(tSettings.wave5_penalties) ? tSettings.wave5_penalties.length : 0),
+          : 0)
+          + (Array.isArray(tSettings.wave5_penalties) ? tSettings.wave5_penalties.length : 0)
+          + (Array.isArray(wave8State.tda_penalties) ? wave8State.tda_penalties.length : 0),
         cage_handoffs_count: tSettings.wave5_cage_shift ? 1 : 0,
         closeout_verified: Boolean(balanced && tournament.status === 'completed'),
       },
@@ -766,9 +771,6 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   });
 
   // ── Wave 8: Hendon Mob Export, IRS Form 5754 Splits, Staff Toke Pool & FX Summary ──
-  const wave8State = (tSettings.wave8_state && typeof tSettings.wave8_state === 'object' && !Array.isArray(tSettings.wave8_state))
-    ? tSettings.wave8_state
-    : {};
   const wave8Currency = String(wave8State.currency_fx?.source_currency || tSettings.currency || 'USD').toUpperCase();
   const wave8TargetCurrency = String(wave8State.currency_fx?.target_currency || wave8Currency).toUpperCase();
   const wave8HendonMob = buildHendonMobResultsExport(
@@ -783,13 +785,13 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
     },
     live.map((e) => ({
       finish_position: Number(e.finish_position) || 0,
-      player_name: nameOf(e),
+      player_name: (e?.metadata?.privacy_opt_out || e?.metadata?.anonymous_results) ? 'Anonymous Player' : nameOf(e),
       city: e?.profiles?.city || '',
       state: e?.profiles?.state || '',
       country: e?.profiles?.country || 'US',
       payout_amount: money(e.payout_amount),
       bounty_payout: money(entryBountyWinnings(e)),
-      deal_made: Boolean(e?.metadata?.deal_made || tournament.final_payouts),
+      deal_made: Boolean(e?.metadata?.deal_made || (Array.isArray(tournament.final_payouts) && tournament.final_payouts.length > 0)),
     })),
     { currency: wave8Currency, venue_name: tournament.poker_venues?.name || 'Poker Room' }
   );

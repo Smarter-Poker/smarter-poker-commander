@@ -17,6 +17,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { getExcludedPlayerIdsForVenue } from '../../../src/lib/commander/selfExclusionGuard';
 import { applyTournamentSettingsPatch } from '../../../src/lib/commander/tournamentSettingsPatch';
 import { buildTournamentLifecycleCadencePlan } from '../../../src/lib/commander/tournamentOperationsWave7';
+import { sendPushNotification } from '../../../src/lib/commander/pushNotifications';
 
 let _supabase = null;
 function getSupabase() {
@@ -121,7 +122,15 @@ export default async function handler(req, res) {
     const nowMs = Date.now();
     const nowDate = new Date(nowMs);
     const nowIso = nowDate.toISOString();
-    const lookbackIso = new Date(nowMs - 72 * 3600 * 1000).toISOString();
+    const next26hIso = new Date(nowMs + 26 * 3600 * 1000).toISOString();
+    const next2hIso = new Date(nowMs + 2 * 3600 * 1000).toISOString();
+    const lookback74hIso = new Date(nowMs - 74 * 3600 * 1000).toISOString();
+    const lookback46hIso = new Date(nowMs - 46 * 3600 * 1000).toISOString();
+    const windowOrFilter = [
+      `and(status.in.(scheduled,registration,registering),scheduled_start.gte.${nowIso},scheduled_start.lte.${next26hIso})`,
+      `and(is_multi_day.eq.true,resume_time.gte.${nowIso},resume_time.lte.${next2hIso})`,
+      `and(status.eq.completed,ended_at.gte.${lookback74hIso},ended_at.lte.${lookback46hIso})`,
+    ].join(',');
 
     const tournaments = [];
     const pageSize = 200;
@@ -129,8 +138,8 @@ export default async function handler(req, res) {
       const { data: page, error } = await supabase
         .from('commander_tournaments')
         .select('id, venue_id, name, status, scheduled_start, resume_time, ended_at, is_multi_day, settings, poker_venues(id, timezone)')
-        .in('status', ['scheduled', 'registration', 'running', 'paused', 'completed'])
-        .gte('updated_at', lookbackIso)
+        .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table', 'completed'])
+        .or(windowOrFilter)
         .range(from, from + pageSize - 1);
       if (error) throw error;
       const list = page || [];
@@ -228,10 +237,42 @@ export default async function handler(req, res) {
           continue;
         }
 
+        // Best-effort push delivery per push-eligible recipient before marking stage sent
+        let deliveredCount = 0;
+        let failedCount = 0;
+        const recipientMetaById = new Map(recipients.map((r) => [String(r.player_id || r.id || ''), r]));
+        for (const recip of plan.recipients || []) {
+          if (!recip || recip.channel !== 'push') continue;
+          const rawRecip = recipientMetaById.get(String(recip.player_id || ''));
+          const pushToken = rawRecip?.push_token ? String(rawRecip.push_token) : '';
+          const extUserId = recip.player_id ? String(recip.player_id) : '';
+          if (!pushToken && !extUserId) continue;
+          try {
+            const pushRes = await sendPushNotification({
+              ...(pushToken ? { playerIds: [pushToken] } : { externalUserIds: [extUserId] }),
+              title: plan.stage_label || 'Tournament Update',
+              message: recip.message || `${plan.stage_label}: ${tournament.name || 'Tournament'}`,
+              url: `/hub/commander/tournament/${tournament.id}/my-status`,
+              data: {
+                type: 'tournament_lifecycle_cadence',
+                stage_id: stageId,
+                tournament_id: tournament.id,
+              },
+            });
+            if (pushRes?.success) deliveredCount += 1;
+            else failedCount += 1;
+          } catch (pushErr) {
+            failedCount += 1;
+            console.warn('[cron/tournament-lifecycle] Push delivery failed:', tournament.id, stageId, pushErr?.message || pushErr);
+          }
+        }
+
         const cadenceRecord = {
           id: `cron_${stageId}_${nowMs}`,
           source: 'vercel_cron_tournament_lifecycle',
           recorded_at: nowIso,
+          delivered_count: deliveredCount,
+          failed_count: failedCount,
           ...plan,
         };
 
@@ -257,6 +298,8 @@ export default async function handler(req, res) {
             stage_id: stageId,
             eligible_count: plan.eligible_count,
             suppressed_count: plan.suppressed_count,
+            delivered_count: deliveredCount,
+            failed_count: failedCount,
           });
         }
       }

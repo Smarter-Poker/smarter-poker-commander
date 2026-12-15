@@ -803,7 +803,11 @@ export default function PrintStation() {
     const rolePrinters = wave6RoleRoutes.map(({ key, label, route }) => {
       const resolvedName = route?.printer_name || `${label} Printer`;
       const isBrowserFallback = /browser|unassigned|none/i.test(resolvedName) && !thermalConnected && !selectedSystemPrinter;
-      const isPaperOut = key === 'floor' && Boolean(brotherRollStatus?.paper_out);
+      const isPaperOut = key === 'floor' && Boolean(
+        brotherRollStatus?.paper_out
+        || (brotherRollStatus && brotherRollStatus.ok === false)
+        || brotherRollStatus?.is62mm === false
+      );
       const isCoverOpen = key === 'floor' && Boolean(brotherRollStatus?.cover_open);
       return {
         id: `role-${key}`,
@@ -2951,13 +2955,23 @@ export default function PrintStation() {
                         }
                         setReplayingFleetQueue(true);
                         try {
+                          let succeededCount = 0;
                           for (const job of targets) {
-                            await printJob(job, { silent: false, isReprint: true });
+                            const ok = await printJob(job, { silent: false, isReprint: job?.source === 'reprint' });
+                            if (ok) succeededCount += 1;
                           }
-                          setToast({
-                            type: 'success',
-                            text: `Replayed ${targets.length} Queued Print Job${targets.length === 1 ? '' : 's'}.`,
-                          });
+                          if (succeededCount < targets.length) {
+                            const replayProgress = `${succeededCount}/${targets.length}`;
+                            setToast({
+                              type: 'error',
+                              text: `Replayed ${replayProgress} Queued Print Job${targets.length === 1 ? '' : 's'}.`,
+                            });
+                          } else {
+                            setToast({
+                              type: 'success',
+                              text: `Replayed ${succeededCount} Queued Print Job${succeededCount === 1 ? '' : 's'}.`,
+                            });
+                          }
                         } finally {
                           setReplayingFleetQueue(false);
                         }

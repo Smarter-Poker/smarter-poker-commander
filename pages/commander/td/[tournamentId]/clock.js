@@ -574,7 +574,7 @@ export default function TDClock() {
       // authoritative server_now_ms, is_bba, and next_color_up metadata.
       const [res, clockRes] = await Promise.all([
         commanderFetch(
-          `/api/commander/tournaments/${tournamentId}/floor-view?include=tournament,clock,stats,alerts`,
+          `/api/commander/tournaments/${tournamentId}/floor-view?include=tournament,clock,stats,alerts,tables,entries`,
           fetchOpts
         ),
         commanderFetch(
@@ -605,6 +605,7 @@ export default function TDClock() {
           wave5_telemetry: cData.wave5_telemetry || null,
           wave6_telemetry: cData.wave6_telemetry || null,
           wave7_telemetry: cData.wave7_telemetry || null,
+          wave8_telemetry: cData.wave8_telemetry || null,
           lastClockUndo: cData.lastClockUndo || cData.clock?.lastClockUndo || cData.last_clock_undo || null,
           clockAuditLog: asArray(cData.clockAuditLog || cData.clock_audit_log),
           colorUpDetails: cData.colorUpDetails || cData.color_up_details || cData.clock?.colorUpDetails || null,
@@ -2175,6 +2176,7 @@ export default function TDClock() {
               floor={floor}
               wave6Telemetry={clockMeta?.wave6_telemetry || null}
               wave7Telemetry={clockMeta?.wave7_telemetry || null}
+              wave8Telemetry={clockMeta?.wave8_telemetry || null}
               isOnline={isOnline}
               onToast={setToast}
               onRefresh={() => fetchFloor()}

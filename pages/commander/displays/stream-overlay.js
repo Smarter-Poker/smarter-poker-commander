@@ -549,11 +549,14 @@ function ClassicStreamOverlay() {
       const rawRemaining = asNumber(clockInfo.timeRemaining, 0);
       const adjustedSec = running ? Math.max(0, Math.round(rawRemaining - oneWaySec)) : rawRemaining;
 
+      const nonEmptySlides = (list) => (Array.isArray(list) && list.length > 0 ? list : null);
       const rawBreakSponsorSlides = asArray(
-        wave6Telemetry.break_sponsor_slides
-        || wave6Telemetry.sponsor_slides
-        || settingsObj.break_sponsor_slides
-        || settingsObj.sponsor_slides
+        nonEmptySlides(wave6Telemetry.break_sponsor_slides)
+        || nonEmptySlides(wave6Telemetry.sponsor_slides)
+        || nonEmptySlides(settingsObj.wave6_sponsor_slides)
+        || nonEmptySlides(settingsObj.break_sponsor_slides)
+        || nonEmptySlides(settingsObj.sponsor_slides)
+        || (wave6Telemetry.sponsor_rotator?.active_slide ? [wave6Telemetry.sponsor_rotator.active_slide] : [])
       );
       const rawSeatAvail = asObject(wave6Telemetry.seat_availability_meter || settingsObj.seat_availability_meter);
       const totalSeatsConfigured = asNumber(

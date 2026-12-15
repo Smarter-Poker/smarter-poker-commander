@@ -638,7 +638,7 @@ async function createTournament(req, res, staff) {
       if (sourceEvents.length === 0 && (req.body?.series_id || req.body?.schedule_group_id)) {
         let srcQuery = getSupabase()
           .from('commander_tournaments')
-          .select('id, name, scheduled_start, buyin_amount, buyin_fee, starting_chips, blind_structure')
+          .select('id, name, description, tournament_type, variant, scheduled_start, buyin_amount, buyin_fee, starting_chips, late_registration_levels, min_entries, max_entries, guaranteed_pool, blind_structure, break_schedule, payout_structure, paying_places, allows_rebuys, rebuy_amount, rebuy_chips, max_rebuys, rebuy_end_level, allows_addon, addon_amount, addon_chips, addon_at_break, bounty_amount, broadcast_to_smarter, is_multi_day, total_days, flight_label, settings')
           .eq('venue_id', cloneVenueId)
           .neq('status', 'cancelled')
           .order('scheduled_start', { ascending: true })
@@ -659,11 +659,101 @@ async function createTournament(req, res, staff) {
         buyin_delta: req.body?.buyin_delta ?? req.body?.buyinDelta,
       });
 
-      return res.status(200).json({
+      const isDryRun = req.body?.dry_run === true || req.body?.preview === true;
+      if (isDryRun || clonePlan.events.length === 0) {
+        return res.status(200).json({
+          success: true,
+          data: {
+            clone_plan: clonePlan,
+            ...clonePlan,
+            tournaments: [],
+            inserted_count: 0,
+            dry_run: isDryRun,
+          },
+        });
+      }
+
+      const cloneGroupId = req.body?.new_schedule_group_id || randomUUID();
+      const rowsToInsert = clonePlan.events.map((ev, idx) => {
+        const src = (sourceEvents[idx] && typeof sourceEvents[idx] === 'object') ? sourceEvents[idx] : {};
+        const srcSettings = (src.settings && typeof src.settings === 'object' && !Array.isArray(src.settings))
+          ? src.settings
+          : {};
+        return {
+          venue_id: cloneVenueId,
+          name: ev.name,
+          ...(src.description !== undefined ? { description: src.description } : {}),
+          tournament_type: src.tournament_type || 'freezeout',
+          ...(src.variant !== undefined ? { variant: src.variant } : {}),
+          buyin_amount: ev.cloned_buyin,
+          buyin_fee: Math.max(0, Number(src.buyin_fee) || 0),
+          starting_chips: Math.max(100, Number(src.starting_chips) || 20000),
+          scheduled_start: ev.cloned_start,
+          status: 'scheduled',
+          late_registration_levels: src.late_registration_levels ?? 6,
+          min_entries: src.min_entries || 2,
+          ...(src.max_entries !== undefined ? { max_entries: src.max_entries } : {}),
+          ...(src.guaranteed_pool !== undefined ? { guaranteed_pool: src.guaranteed_pool } : {}),
+          blind_structure: Array.isArray(src.blind_structure) ? normalizeStructure(src.blind_structure) : [],
+          break_schedule: Array.isArray(src.break_schedule) ? src.break_schedule : [],
+          payout_structure: Array.isArray(src.payout_structure) ? src.payout_structure : [],
+          ...(src.paying_places !== undefined ? { paying_places: src.paying_places } : {}),
+          allows_rebuys: Boolean(src.allows_rebuys),
+          ...(src.rebuy_amount !== undefined ? { rebuy_amount: src.rebuy_amount } : {}),
+          ...(src.rebuy_chips !== undefined ? { rebuy_chips: src.rebuy_chips } : {}),
+          ...(src.max_rebuys !== undefined ? { max_rebuys: src.max_rebuys } : {}),
+          ...(src.rebuy_end_level !== undefined ? { rebuy_end_level: src.rebuy_end_level } : {}),
+          allows_addon: Boolean(src.allows_addon),
+          ...(src.addon_amount !== undefined ? { addon_amount: src.addon_amount } : {}),
+          ...(src.addon_chips !== undefined ? { addon_chips: src.addon_chips } : {}),
+          ...(src.addon_at_break !== undefined ? { addon_at_break: src.addon_at_break } : {}),
+          ...(src.bounty_amount !== undefined ? { bounty_amount: src.bounty_amount } : {}),
+          broadcast_to_smarter: src.broadcast_to_smarter !== false,
+          schedule_group_id: cloneGroupId,
+          is_multi_day: Boolean(src.is_multi_day),
+          total_days: Number(src.total_days) || 1,
+          current_day: 1,
+          flight_label: src.flight_label || null,
+          settings: {
+            ...srcSettings,
+            festival_name: clonePlan.new_series_name,
+            cloned_from_tournament_id: src.id || null,
+            immutable_structure_snapshot_hash: ev.immutable_structure_snapshot_hash,
+          },
+          created_by: staff.role === 'owner' ? null : (staff.id || null),
+        };
+      });
+
+      const { data: insertedRows, error: cloneInsertErr } = await getSupabase()
+        .from('commander_tournaments')
+        .insert(rowsToInsert)
+        .select();
+      if (cloneInsertErr) throw cloneInsertErr;
+      const inserted = Array.isArray(insertedRows) ? insertedRows : [];
+
+      await logAction({ action: 'clone_tournament_series', category: 'tournament' }, {
+        venueId: cloneVenueId,
+        staffId: staff.id,
+        targetId: inserted[0]?.id || cloneGroupId,
+        targetType: 'commander_tournaments',
+        targetName: clonePlan.new_series_name,
+        metadata: {
+          schedule_group_id: cloneGroupId,
+          cloned_count: inserted.length,
+          offset_days: clonePlan.offset_days,
+        },
+        req,
+      });
+
+      return res.status(201).json({
         success: true,
         data: {
           clone_plan: clonePlan,
           ...clonePlan,
+          tournaments: inserted,
+          inserted_count: inserted.length,
+          schedule_group_id: cloneGroupId,
+          dry_run: false,
         },
       });
     }

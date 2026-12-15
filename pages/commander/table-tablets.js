@@ -963,11 +963,18 @@ export default function TableTabletsPage() {
                             if (validSignal?.aborted || tableRead.current !== readId) return;
                             const fPayload = apiData(fJson);
                             if (fJson?.success && Array.isArray(fPayload.tables)) {
+                                const hydratedTournament = fPayload.tournament
+                                    ? {
+                                        ...fPayload.tournament,
+                                        wave8_telemetry: fPayload?.wave8_telemetry || fPayload.tournament?.wave8_telemetry || null,
+                                    }
+                                    : (fPayload?.wave8_telemetry ? { wave8_telemetry: fPayload.wave8_telemetry } : fPayload.tournament);
                                 fPayload.tables.forEach(ft => {
                                     if (!Array.isArray(ft?.players)) return;
                                     tournamentEntriesByTable[`${tid}:${ft.table_number}`] = {
                                         tournament_id: tid,
-                                        tournament: fPayload.tournament,
+                                        tournament: hydratedTournament,
+                                        wave8_telemetry: fPayload?.wave8_telemetry || null,
                                         stats: fPayload.stats,
                                         players: ft.players || [] };
                                 });
