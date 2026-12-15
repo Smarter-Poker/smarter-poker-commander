@@ -30,6 +30,7 @@ import {
 } from '../../../../src/lib/commander/selfExclusionGuard';
 import { verifyVenueOwnedFreerollRefs } from '../../../../src/lib/commander/freerollSecurity';
 import { logAction } from '../../../../src/lib/commander/audit';
+import { recordStaffAction } from '../../../../src/lib/commander/staffAudit';
 import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { businessDateKey, isDateKey } from '../../../../src/lib/commander/businessDate';
 import { QUALIFICATION_COLUMNS } from '../../../../src/lib/commander/rewardPointsRetirement';
@@ -37,6 +38,7 @@ import {
   normalizeFreerollSettings,
   computeNextScheduledLocal,
   evaluateQualification,
+  computePayoutBreakdown,
 } from '../../../../src/lib/commander/freerollTemplates';
 import {
   computePreFlightReadiness,
@@ -44,6 +46,8 @@ import {
   computeRolloverHours,
   computeSeriesTrendMetrics,
   computeMultiFlightBagMerge,
+  computeFreerollChop,
+  computeProgressivePool,
 } from '../../../../src/lib/commander/freerollOperations';
 import {
   createSignedRsvpToken,
@@ -54,6 +58,7 @@ import { isMissingTableError } from '../../../../src/lib/commander/dedicatedLedg
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const W2G_WRITE_ROLES = ['owner', 'manager', 'admin', 'gm'];
+const FINAL_TABLE_CHOP_ROLES = ['owner', 'manager', 'admin', 'gm'];
 
 const REDEEM_ERRORS = {
   not_found: [404, 'NOT_FOUND', 'Qualification Not Found'],
@@ -234,6 +239,8 @@ export default async function handler(req, res) {
     if (action === 'sync_tournament_results') return handleSyncTournamentResults(req, res, supabase, freeroll, guard);
     if (action === 'merge_flights') return handleMergeFlights(req, res, supabase, freeroll, guard);
     if (action === 'link_promo_fund') return handleLinkPromoFund(req, res, supabase, freeroll, guard);
+    if (action === 'sync_day1_bags') return handleSyncDay1Bags(req, res, supabase, freeroll, guard);
+    if (action === 'record_final_table_chop') return handleRecordFinalTableChop(req, res, supabase, freeroll, guard);
 
     return sendError(res, 400, 'INVALID_ACTION', 'Unknown Freeroll Operation Action');
   } catch (err) {
@@ -1467,6 +1474,393 @@ async function handleLinkPromoFund(req, res, supabase, freeroll, guard) {
     data: {
       promo_fund_pool_key: poolKey || null,
       accrual_recorded: accrualRecorded,
+    },
+  });
+}
+
+function normalizeDayEndBagMap(rawDayEndCounts) {
+  const byEntryId = new Map();
+  const byName = new Map();
+  if (Array.isArray(rawDayEndCounts)) {
+    for (const row of rawDayEndCounts) {
+      const chips = Math.max(0, Math.round(Number(row?.chips ?? row?.chip_count) || 0));
+      if (chips <= 0) continue;
+      if (row?.entry_id) byEntryId.set(String(row.entry_id), chips);
+      const nameKey = String(row?.player_name || '').trim().toLowerCase();
+      if (nameKey) byName.set(nameKey, Math.max(byName.get(nameKey) || 0, chips));
+    }
+  } else if (rawDayEndCounts && typeof rawDayEndCounts === 'object') {
+    for (const [entryKey, val] of Object.entries(rawDayEndCounts)) {
+      const chips = Math.max(
+        0,
+        Math.round(Number(typeof val === 'object' ? val?.chips ?? val?.chip_count : val) || 0)
+      );
+      if (chips <= 0) continue;
+      byEntryId.set(String(entryKey), chips);
+      const nameKey = String(val?.player_name || '').trim().toLowerCase();
+      if (nameKey) byName.set(nameKey, Math.max(byName.get(nameKey) || 0, chips));
+    }
+  }
+  return { byEntryId, byName };
+}
+
+async function handleSyncDay1Bags(req, res, supabase, freeroll, guard) {
+  const settings = normalizeFreerollSettings(freeroll.settings);
+  const tournamentId = req.body?.tournament_id || settings.linked_tournament_id || null;
+  if (!tournamentId) {
+    return sendError(res, 400, 'TOURNAMENT_NOT_LINKED', 'Link A Tournament Before Syncing Day 1 Chip Bags');
+  }
+
+  const refError = await verifyVenueOwnedFreerollRefs(supabase, freeroll.venue_id, {
+    linkedTournamentId: tournamentId,
+  });
+  if (refError) {
+    return sendError(res, refError.status, refError.code, refError.message);
+  }
+
+  const { data: tournament, error: tErr } = await supabase
+    .from('commander_tournaments')
+    .select('id, venue_id, name, status, day_end_chip_counts')
+    .eq('id', tournamentId)
+    .eq('venue_id', freeroll.venue_id)
+    .maybeSingle();
+  if (tErr) throw tErr;
+  if (!tournament) {
+    return sendError(res, 404, 'TOURNAMENT_NOT_FOUND', 'Linked Tournament Not Found');
+  }
+
+  const entries = [];
+  const pageSize = 500;
+  for (let from = 0; from < 5000; from += pageSize) {
+    const { data: page, error: entryErr } = await supabase
+      .from('commander_tournament_entries')
+      .select('id, player_id, player_name, status, current_chips, metadata')
+      .eq('tournament_id', tournamentId)
+      .range(from, from + pageSize - 1);
+    if (entryErr) throw entryErr;
+    const list = page || [];
+    entries.push(...list);
+    if (list.length < pageSize) break;
+  }
+
+  const { byEntryId: dayEndByEntry, byName: dayEndByName } = normalizeDayEndBagMap(
+    tournament.day_end_chip_counts
+  );
+
+  const bagByEntryId = new Map(dayEndByEntry);
+  const bagByQualId = new Map();
+  const bagByPlayerId = new Map();
+  const bagByName = new Map(dayEndByName);
+
+  for (const e of entries) {
+    if (!e || e.status === 'cancelled' || e.status === 'eliminated') continue;
+    const entryId = String(e.id || '');
+    const explicitDayEnd = entryId ? dayEndByEntry.get(entryId) : undefined;
+    const metaBag = Number(e?.metadata?.bagged_chips);
+    const liveChips = Number(e.current_chips);
+    const resolvedChips =
+      explicitDayEnd !== undefined
+        ? explicitDayEnd
+        : Number.isFinite(metaBag) && metaBag > 0
+          ? Math.round(metaBag)
+          : Number.isFinite(liveChips) && liveChips > 0
+            ? Math.round(liveChips)
+            : 0;
+
+    if (resolvedChips <= 0) continue;
+    if (entryId) bagByEntryId.set(entryId, resolvedChips);
+    if (e?.metadata?.qualification_id) {
+      const qid = String(e.metadata.qualification_id);
+      bagByQualId.set(qid, Math.max(bagByQualId.get(qid) || 0, resolvedChips));
+    }
+    if (e.player_id) {
+      const pid = String(e.player_id);
+      bagByPlayerId.set(pid, Math.max(bagByPlayerId.get(pid) || 0, resolvedChips));
+    }
+    const nameKey = String(e.player_name || '').trim().toLowerCase();
+    if (nameKey) {
+      bagByName.set(nameKey, Math.max(bagByName.get(nameKey) || 0, resolvedChips));
+    }
+  }
+
+  const qualifications = await loadAllQualificationsWithAttendance(supabase, freeroll.id);
+  const nowIso = new Date().toISOString();
+  const syncedPlayers = [];
+  let totalBaggedChips = 0;
+
+  for (const q of qualifications) {
+    const qId = String(q.id);
+    const seededId = q.seeded_entry_id ? String(q.seeded_entry_id) : null;
+    const pid = q.player_id ? String(q.player_id) : null;
+    const nameKey = String(q.player_name || '').trim().toLowerCase();
+
+    let baggedChips = 0;
+    if (seededId && bagByEntryId.has(seededId)) {
+      baggedChips = bagByEntryId.get(seededId);
+    } else if (bagByQualId.has(qId)) {
+      baggedChips = bagByQualId.get(qId);
+    } else if (pid && bagByPlayerId.has(pid)) {
+      baggedChips = bagByPlayerId.get(pid);
+    } else if (!pid && nameKey && bagByName.has(nameKey)) {
+      baggedChips = bagByName.get(nameKey);
+    }
+
+    if (baggedChips <= 0) continue;
+
+    const { error: updErr } = await supabase
+      .from('commander_freeroll_qualifications')
+      .update({
+        bagged_chips: baggedChips,
+        updated_at: nowIso,
+      })
+      .eq('id', q.id)
+      .eq('freeroll_id', freeroll.id);
+    if (updErr) throw updErr;
+
+    totalBaggedChips += baggedChips;
+    syncedPlayers.push({
+      qualification_id: q.id,
+      player_id: q.player_id || null,
+      player_name: q.player_name || 'Qualifier',
+      bagged_chips: baggedChips,
+    });
+  }
+
+  await safeAudit('freeroll_sync_day1_bags', {
+    venueId: freeroll.venue_id,
+    staffId: guard?.id || null,
+    targetType: 'commander_freerolls',
+    targetId: freeroll.id,
+    targetName: freeroll.name || 'Freeroll',
+    metadata: {
+      tournament_id: tournamentId,
+      synced_count: syncedPlayers.length,
+      total_bagged_chips: totalBaggedChips,
+    },
+    req,
+  });
+
+  try {
+    await recordStaffAction({
+      staff: guard,
+      req,
+      category: 'promotion',
+      action: 'freeroll_sync_day1_bags',
+      targetType: 'commander_freerolls',
+      targetId: freeroll.id,
+      targetName: freeroll.name || 'Freeroll',
+      message: `Synced ${syncedPlayers.length} Day 1 Chip Bag(s) For ${freeroll.name || 'Freeroll'}`,
+      metadata: {
+        tournament_id: tournamentId,
+        synced_count: syncedPlayers.length,
+        total_bagged_chips: totalBaggedChips,
+      },
+    });
+  } catch {
+    /* best-effort staff audit */
+  }
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      tournament_id: tournamentId,
+      synced_count: syncedPlayers.length,
+      total_bagged_chips: totalBaggedChips,
+      synced_players: syncedPlayers,
+    },
+  });
+}
+
+async function handleRecordFinalTableChop(req, res, supabase, freeroll, guard) {
+  if (denyUnlessRole(res, guard, FINAL_TABLE_CHOP_ROLES, 'Approving Final Table Chop Payouts')) return;
+
+  if (freeroll.status === 'cancelled') {
+    return sendError(res, 409, 'UNAVAILABLE', 'Cannot Record Final Table Chop On A Cancelled Freeroll');
+  }
+
+  const settings = normalizeFreerollSettings(freeroll.settings);
+  if (settings.payout_config?.chop_policy === 'no_chops' && !req.body?.override_no_chop_policy) {
+    return sendError(
+      res,
+      409,
+      'CHOP_NOT_PERMITTED',
+      'House Rules For This Freeroll Prohibit Final Table Chops'
+    );
+  }
+
+  const rawPlayers = req.body?.remaining_players ?? req.body?.players;
+  if (!Array.isArray(rawPlayers) || rawPlayers.length < 2 || rawPlayers.length > 10) {
+    return sendError(
+      res,
+      400,
+      'VALIDATION_ERROR',
+      'Final Table Chop Requires Between 2 And 10 Remaining Players'
+    );
+  }
+
+  for (const p of rawPlayers) {
+    const rawChips = p?.chips ?? p?.current_chips ?? p?.stack ?? p?.bagged_chips ?? 0;
+    const c = Number(rawChips);
+    if (!Number.isFinite(c) || c < 0 || c > 1000000000) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Each Remaining Player Must Have A Valid Non-Negative Chip Stack');
+    }
+  }
+
+  let remainingPayouts = req.body?.remaining_payouts;
+  if (Array.isArray(remainingPayouts) && remainingPayouts.length > 0) {
+    for (const rp of remainingPayouts) {
+      const amt = rp && typeof rp === 'object' ? Number(rp.amount ?? rp.payout) : Number(rp);
+      if (!Number.isFinite(amt) || amt < 0 || amt > 10000000) {
+        return sendError(res, 400, 'VALIDATION_ERROR', 'Remaining Payout Amounts Must Be Between 0 And 10,000,000');
+      }
+    }
+  } else {
+    const prog = computeProgressivePool(freeroll, 0);
+    const effectivePool = prog.enabled
+      ? prog.effectivePrizePool
+      : Math.max(0, (Number(freeroll.prize_pool) || 0) + Math.max(0, Number(freeroll.progressive_pool_accrued) || 0));
+    const fullBreakdown = computePayoutBreakdown(effectivePool, settings.payout_config);
+    remainingPayouts = fullBreakdown.slice(0, rawPlayers.length);
+  }
+
+  const chopResult = computeFreerollChop({
+    remainingPlayers: rawPlayers,
+    remainingPayouts,
+    method: req.body?.method || 'icm',
+    taxConfig: settings.tax_reporting,
+    guaranteeFloor: Boolean(req.body?.guarantee_floor),
+    capFirstPlace: Boolean(req.body?.cap_first_place),
+  });
+
+  if (chopResult.totalPool <= 0) {
+    return sendError(res, 400, 'VALIDATION_ERROR', 'Remaining Chop Prize Pool Must Be Greater Than Zero');
+  }
+
+  const shouldDebitPromo = Boolean(req.body?.debit_promo_fund);
+  const promoPoolKey = String(
+    req.body?.promo_fund_pool_key ||
+      freeroll.promo_fund_pool_key ||
+      settings.progressive_pool?.promo_fund_pool_key ||
+      ''
+  ).trim();
+
+  if (shouldDebitPromo && promoPoolKey) {
+    if (isReservedJackpotPoolKey(promoPoolKey)) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Freeroll Promo Fund Cannot Be A Jackpot Pool');
+    }
+    if (denyUnlessRole(res, guard, OWNER_MANAGER_ADMIN, 'Posting A Freeroll Chop Payout To The Promo Fund Ledger')) {
+      return;
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const completedWinners = chopResult.payouts.map((p) => ({
+    finish_position: p.finish_position,
+    player_id: p.player_id || null,
+    player_name: p.player_name,
+    qualification_id: p.qualification_id || null,
+    entry_id: p.entry_id || null,
+    chips: p.chips,
+    payout_amount: p.payout_amount,
+    chop_method: chopResult.method,
+    requires_1099: p.requires1099,
+    requires_w2g: p.requiresW2g,
+    tax_form: p.tax_form,
+  }));
+
+  const chopAgreement = {
+    method: chopResult.method,
+    agreed_at: nowIso,
+    approved_by: guard?.id || null,
+    approved_by_name: guard?.display_name || guard?.role || 'Manager',
+    total_pool: chopResult.totalPool,
+    total_chips: chopResult.totalChips,
+    remainder_distributed: chopResult.remainderDistributed,
+    has_1099: chopResult.has1099,
+    has_w2g: chopResult.hasW2g,
+    notes: req.body?.notes ? String(req.body.notes).trim().slice(0, 500) : null,
+    allocations: chopResult.payouts,
+  };
+
+  const updatePatch = {
+    chop_agreement: chopAgreement,
+    completed_winners: completedWinners,
+    completed_payout_total: chopResult.totalPool,
+    ...(req.body?.close_freeroll !== false ? { status: 'completed' } : {}),
+    updated_at: nowIso,
+  };
+
+  const { error: updErr } = await supabase
+    .from('commander_freerolls')
+    .update(updatePatch)
+    .eq('id', freeroll.id)
+    .eq('venue_id', freeroll.venue_id);
+  if (updErr) throw updErr;
+
+  let promoLedgerDebited = false;
+  if (shouldDebitPromo && promoPoolKey && chopResult.totalPool > 0) {
+    const ledgerRes = await recordPromoLedgerEntry(supabase, {
+      venueId: freeroll.venue_id,
+      poolKey: promoPoolKey,
+      entryType: 'payout',
+      amountDollars: chopResult.totalPool,
+      notes: `Freeroll Final Table Chop (${chopResult.method.toUpperCase()}): ${freeroll.name}`,
+      createdBy: guard?.display_name || guard?.role || 'Manager',
+      idempotencyKey: `freeroll-payout-${freeroll.id}`,
+    });
+    promoLedgerDebited = Boolean(ledgerRes.recorded);
+  }
+
+  const taxFlaggedWinners = chopResult.payouts.filter((p) => p.requires1099 || p.requiresW2g);
+
+  await safeAudit('freeroll_record_final_table_chop', {
+    venueId: freeroll.venue_id,
+    staffId: guard?.id || null,
+    targetType: 'commander_freerolls',
+    targetId: freeroll.id,
+    targetName: freeroll.name || 'Freeroll',
+    metadata: {
+      method: chopResult.method,
+      players_count: chopResult.payouts.length,
+      completed_payout_total: chopResult.totalPool,
+      tax_flagged_count: taxFlaggedWinners.length,
+      promo_fund_pool_key: shouldDebitPromo && promoPoolKey ? promoPoolKey : null,
+      promo_ledger_debited: promoLedgerDebited,
+    },
+    req,
+  });
+
+  try {
+    await recordStaffAction({
+      staff: guard,
+      req,
+      category: 'promotion',
+      action: 'freeroll_record_final_table_chop',
+      targetType: 'commander_freerolls',
+      targetId: freeroll.id,
+      targetName: freeroll.name || 'Freeroll',
+      message: `Recorded ${chopResult.method.toUpperCase()} Final Table Chop ($${chopResult.totalPool.toLocaleString('en-US')}) For ${freeroll.name || 'Freeroll'}`,
+      metadata: {
+        method: chopResult.method,
+        players_count: chopResult.payouts.length,
+        completed_payout_total: chopResult.totalPool,
+        tax_flagged_count: taxFlaggedWinners.length,
+        promo_ledger_debited: promoLedgerDebited,
+      },
+    });
+  } catch {
+    /* best-effort staff audit */
+  }
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      chop_agreement: chopAgreement,
+      chop: chopResult,
+      completed_winners: completedWinners,
+      completed_payout_total: chopResult.totalPool,
+      tax_flagged_winners: taxFlaggedWinners,
+      promo_ledger_debited: promoLedgerDebited,
     },
   });
 }

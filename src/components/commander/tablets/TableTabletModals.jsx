@@ -100,6 +100,8 @@ export default function TableTabletModals({
     streamRef,
     stopDealerCamera,
     startDealerCamera,
+    dealerCameraFacing = 'user',
+    onToggleDealerCamera,
     manualDealerCode,
     setManualDealerCode,
     handleDealerScan,
@@ -113,6 +115,18 @@ export default function TableTabletModals({
     pinLoading,
     handleUnlockAttempt,
 }) {
+    // Attach the dealer scanner MediaStream once when scanCameraActive flips true
+    // (or when the camera lens is flipped) without re-assigning srcObject on every
+    // 1-second table countdown tick.
+    useEffect(() => {
+        if (!scanCameraActive || !videoRef?.current || !streamRef?.current) return;
+        const el = videoRef.current;
+        if (el.srcObject !== streamRef.current) {
+            el.srcObject = streamRef.current;
+        }
+        el.play?.().catch?.(() => {});
+    }, [scanCameraActive, dealerCameraFacing, videoRef, streamRef]);
+
     useEffect(() => {
         const hasOpen = Boolean(
             showPinModal || scanningTable || highHandModal || crossTableMoveFor ||
@@ -847,18 +861,30 @@ export default function TableTabletModals({
                                 {scanCameraActive ? (
                                     <div style={{ textAlign: 'center' }}>
                                         <video
-                                            ref={(el) => { videoRef.current = el; if (el && streamRef.current) el.srcObject = streamRef.current; }}
+                                            ref={videoRef}
                                             autoPlay
                                             playsInline
+                                            muted
                                             style={{ width: '100%', borderRadius: 12, background: '#040D18', marginBottom: 12 }}
                                         />
-                                        <button
-                                            type="button"
-                                            onClick={() => { haptic(); stopDealerCamera(); }}
-                                            style={{ padding: '8px 20px', background: '#2A4560', color: '#F2F7FF', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600, fontSize: 13 }}
-                                        >
-                                            Cancel
-                                        </button>
+                                        <div style={{ display: 'flex', justifyContent: 'center', gap: 10 }}>
+                                            {typeof onToggleDealerCamera === 'function' && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => { haptic('light'); onToggleDealerCamera(); }}
+                                                    style={{ padding: '8px 16px', background: '#132A42', color: '#F2F7FF', border: '1px solid #445E77', borderRadius: 8, cursor: 'pointer', fontWeight: 600, fontSize: 13 }}
+                                                >
+                                                    {dealerCameraFacing === 'user' ? 'Switch To Rear Camera' : 'Switch To Front Camera'}
+                                                </button>
+                                            )}
+                                            <button
+                                                type="button"
+                                                onClick={() => { haptic(); stopDealerCamera(); }}
+                                                style={{ padding: '8px 20px', background: '#2A4560', color: '#F2F7FF', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600, fontSize: 13 }}
+                                            >
+                                                Cancel
+                                            </button>
+                                        </div>
                                     </div>
                                 ) : (
                                     <div style={{ textAlign: 'center' }}>
