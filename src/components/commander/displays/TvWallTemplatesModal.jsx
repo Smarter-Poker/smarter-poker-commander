@@ -308,6 +308,11 @@ export default function TvWallTemplatesModal({
                   <p className="text-[11px] text-[#9FB3C8]">
                     {asArray(tpl.slots).length} TV Slots · Bilingual: {tpl.room_settings?.bilingual_tv_mode || 'off'}
                   </p>
+                  {tpl.slot_warning && (
+                    <p data-testid="wall-template-slot-warning" className="text-[11px] font-semibold text-[#EF4444] mt-0.5">
+                      {tpl.slot_warning}
+                    </p>
+                  )}
                 </div>
                 <SatinButton
                   variant="secondary"

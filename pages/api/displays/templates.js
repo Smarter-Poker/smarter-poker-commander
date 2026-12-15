@@ -156,13 +156,23 @@ export default async function handler(req, res) {
         waitlistTheme: desk.waitlist_colors || null,
         displaySlides: Array.isArray(desk.display_slides) ? desk.display_slides : [],
       });
-      const savedTemplates = Array.isArray(desk.tv_wall_templates) ? desk.tv_wall_templates : [];
+      const currentTvCount = (Array.isArray(displaysRes.data) ? displaysRes.data : []).filter(
+        (d) => d && ['tv', 'monitor', 'projector', 'kiosk'].includes(String(d.device_type || '').toLowerCase())
+      ).length;
+      const savedTemplates = (Array.isArray(desk.tv_wall_templates) ? desk.tv_wall_templates : []).map((t) => {
+        const slotCount = Array.isArray(t?.slots) ? t.slots.length : 0;
+        const slotWarning = slotCount > currentTvCount
+          ? `Template Has ${slotCount} TV Slots, Room Currently Has ${currentTvCount}`
+          : null;
+        return slotWarning ? { ...t, slot_warning: slotWarning } : t;
+      });
 
       return res.status(200).json({
         success: true,
         data: {
           blueprint,
           saved_templates: savedTemplates,
+          current_tv_count: currentTvCount,
         },
       });
     }

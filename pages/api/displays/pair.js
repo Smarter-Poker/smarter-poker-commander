@@ -35,11 +35,16 @@ import {
 } from '../../../src/lib/commander/displayRegistration';
 import {
   DEVICE_CREDENTIAL_TTL_MS,
+  extractPairingId,
   signDeviceCredential,
   parseDeviceCredential,
   readDeviceCredentialVersion,
   revokeSingleDeviceCredential,
 } from '../../../src/lib/commander/deviceCredential';
+import {
+  pickRestorableTvConfig,
+  pruneRemovedDevicesFromFleetSnapshot,
+} from '../../../src/lib/commander/tvFleetCleanup';
 import {
   TV_ROTATIONS,
   TV_TEXT_SCALE_PCTS,
@@ -1589,6 +1594,49 @@ async function handleClaimPost(req, res, staff) {
   const nowIso = new Date(nowMs).toISOString();
   const supabase = getSupabase();
 
+  // Optional duplicate-free hardware replacement: migrate settings from an
+  // existing offline/old TV and cleanly retire the old duplicate row.
+  const replaceDeviceId = typeof body.replace_device_id === 'string'
+    ? body.replace_device_id.trim().slice(0, 128)
+    : '';
+  let replacedRow = null;
+  if (replaceDeviceId) {
+    if (isInternalPairingRow({ device_id: replaceDeviceId })) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Invalid Replacement Target TV' },
+      });
+    }
+    const { data: oldRow, error: oldErr } = await supabase
+      .from('commander_table_displays')
+      .select('id, venue_id, device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, clock_tournament_id, config')
+      .eq('device_id', replaceDeviceId)
+      .maybeSingle();
+    if (oldErr) throw oldErr;
+    if (!oldRow || isInternalPairingRow(oldRow)) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'TV To Replace Was Not Found' },
+      });
+    }
+    if (denyCrossVenue(res, staff, oldRow, 'Display')) return;
+    replacedRow = oldRow;
+  }
+
+  const effectiveDeviceName = (typeof body.device_name === 'string' && body.device_name.trim())
+    ? safeDeviceName
+    : (replacedRow?.device_name || safeDeviceName);
+  const effectiveMode = replacedRow && body.inherit_replaced_settings !== false && !body.override_replaced_mode
+    ? (cleanDisplayMode(replacedRow.display_mode) || safeMode)
+    : safeMode;
+  const effectiveScreens = replacedRow && body.inherit_replaced_settings !== false && Array.isArray(replacedRow.rotation_screens) && replacedRow.rotation_screens.length > 0
+    ? (cleanRotationScreens(replacedRow.rotation_screens) || safeScreens)
+    : safeScreens;
+  const effectiveInterval = replacedRow && body.inherit_replaced_settings !== false && Number.isFinite(Number(replacedRow.rotation_interval))
+    ? Math.min(300, Math.max(5, Number(replacedRow.rotation_interval)))
+    : safeInterval;
+  const effectiveTournamentId = clockTournamentId || (replacedRow && body.inherit_replaced_settings !== false ? (replacedRow.clock_tournament_id || null) : null);
+
   // Check whether an active waiting beacon exists for this 6-char code
   // (from /commander/displays/pair OR a /tv Fire TV Stick).
   const beaconRowId = pendingDeviceId(code);
@@ -1650,6 +1698,9 @@ async function handleClaimPost(req, res, staff) {
   }
 
   const useBeaconSecretHandoff = Boolean(waitingBeacon && waitingBeacon.cfg.source !== 'tv_short' && beaconTvToken);
+  const inheritedCfg = replacedRow && body.inherit_replaced_settings !== false
+    ? pickRestorableTvConfig(replacedRow.config)
+    : {};
   const baseCfg = existing?.config && typeof existing.config === 'object' && !Array.isArray(existing.config)
     ? existing.config
     : {};
@@ -1657,14 +1708,15 @@ async function handleClaimPost(req, res, staff) {
     ? baseCfg.pairing_id.trim()
     : null;
   const nextCfg = {
+    ...inheritedCfg,
     ...baseCfg,
     // Only arm GET ?code= pickup when the TV is on /tv (no poll_secret beacon);
     // for /commander/displays/pair TVs, credential delivery is protected by the
     // 256-bit poll_secret on POST action:'poll' so an unauthenticated GET cannot
     // race and steal a second credential.
     ...(useBeaconSecretHandoff ? {} : { pair_code: code, paired_at: nowIso }),
-    rotation_deg: normalizeTvRotation(rotDeg),
-    overscan_pct: overscanPct,
+    rotation_deg: body.rotation_deg !== undefined ? normalizeTvRotation(rotDeg) : (inheritedCfg.rotation_deg ?? normalizeTvRotation(rotDeg)),
+    overscan_pct: body.overscan_pct !== undefined ? overscanPct : (inheritedCfg.overscan_pct ?? overscanPct),
     ...(safeTextScale !== undefined ? { text_scale: safeTextScale } : {}),
     ...(rotDeg === 90 || rotDeg === 270 ? { orientation: 'portrait' } : {}),
     ...(beaconPairingId ? { pairing_id: beaconPairingId } : {}),
@@ -1678,12 +1730,12 @@ async function handleClaimPost(req, res, staff) {
       .from('commander_table_displays')
       .update({
         venue_id: venueId,
-        device_name: safeDeviceName,
+        device_name: effectiveDeviceName,
         device_type: safeDeviceType,
-        display_mode: safeMode,
-        rotation_screens: safeScreens,
-        rotation_interval: safeInterval,
-        clock_tournament_id: clockTournamentId,
+        display_mode: effectiveMode,
+        rotation_screens: effectiveScreens,
+        rotation_interval: effectiveInterval,
+        clock_tournament_id: effectiveTournamentId,
         config: nextCfg,
       })
       .eq('id', existing.id)
@@ -1710,12 +1762,12 @@ async function handleClaimPost(req, res, staff) {
         venue_id: venueId,
         table_id: null,
         device_id: rawDeviceId,
-        device_name: safeDeviceName,
+        device_name: effectiveDeviceName,
         device_type: safeDeviceType,
-        display_mode: safeMode,
-        rotation_screens: safeScreens,
-        rotation_interval: safeInterval,
-        clock_tournament_id: clockTournamentId,
+        display_mode: effectiveMode,
+        rotation_screens: effectiveScreens,
+        rotation_interval: effectiveInterval,
+        clock_tournament_id: effectiveTournamentId,
         config: nextCfg,
         is_online: false,
         last_heartbeat: null,
@@ -1726,6 +1778,47 @@ async function handleClaimPost(req, res, staff) {
     if (insErr) throw insErr;
     savedDisplay = created;
     statusCode = 201;
+  }
+
+  // Retire the replaced duplicate TV row and revoke its old stick credentials cleanly.
+  if (replacedRow && replacedRow.device_id !== rawDeviceId && savedDisplay) {
+    const { error: delOldErr } = await supabase
+      .from('commander_table_displays')
+      .delete()
+      .eq('id', replacedRow.id)
+      .eq('venue_id', venueId);
+    if (delOldErr) {
+      console.warn('[displays/pair] delete replaced TV warning:', delOldErr.message || delOldErr);
+    } else {
+      const oldCfg = replacedRow.config && typeof replacedRow.config === 'object' ? replacedRow.config : null;
+      const oldRevokeIds = Array.from(new Set(
+        [oldCfg?.pairing_id, String(replacedRow.device_id || '')].filter((id) => id && extractPairingId(String(id)))
+      ));
+      for (const pid of oldRevokeIds) {
+        try {
+          await revokeSingleDeviceCredential(supabase, venueId, String(pid), { now: nowMs, updatedBy: staff?.id || null });
+        } catch (revErr) {
+          console.warn('[displays/pair] replaced TV revoke warning:', revErr?.message || revErr);
+        }
+      }
+      await pruneRemovedDevicesFromFleetSnapshot(supabase, venueId, [replacedRow.device_id], {
+        updatedBy: staff?.id || null,
+      });
+      try {
+        await logAction(
+          { action: 'tv_replaced_on_pair', category: 'settings' },
+          {
+            venueId,
+            staffId: staff?.id || null,
+            targetType: 'commander_device',
+            targetId: savedDisplay.device_id,
+            targetName: savedDisplay.device_name || savedDisplay.device_id,
+            metadata: { replaced_device_id: replacedRow.device_id, replaced_name: replacedRow.device_name || '' },
+            req,
+          }
+        );
+      } catch { /* non-fatal audit warning */ }
+    }
   }
 
   // Finalize cross-protocol handoff on any waiting beacon for this 6-char code.
@@ -1774,7 +1867,12 @@ async function handleClaimPost(req, res, staff) {
 
   return res.status(statusCode).json({
     success: true,
-    data: { display: savedDisplay, pair_code: code, device_id: rawDeviceId },
+    data: {
+      display: savedDisplay,
+      pair_code: code,
+      device_id: rawDeviceId,
+      ...(replacedRow ? { replaced_device_id: replacedRow.device_id } : {}),
+    },
   });
 }
 

@@ -347,7 +347,7 @@ describe('Wiring, zero-FOUC boot, print isolation, and dual-drawer parity', () =
     const dispConfigApi = read('pages/api/displays/[deviceId]/config.js');
     expect(dispConfigApi).toContain('body.theme_override');
 
-    const dispUi = read('pages/commander/displays/index.js');
+    const dispUi = `${read('pages/commander/displays/index.js')}\n${read('src/components/commander/displays/TvDeviceCard.jsx')}`;
     expect(dispUi).toContain('data-tv-theme-override');
     expect(dispUi).toContain('theme_override');
 
@@ -430,7 +430,7 @@ describe('Wiring, zero-FOUC boot, print isolation, and dual-drawer parity', () =
     expect(settingsApi).toContain('staff_theme_prefs: _omitStp');
 
     // 4. TV clone_from preserves per-TV theme_override
-    const dispApi = read('pages/api/displays/[deviceId]/config.js');
+    const dispApi = `${read('pages/api/displays/[deviceId]/config.js')}\n${read('src/lib/commander/tvFleetCleanup.js')}`;
     expect(dispApi).toMatch(/CLONEABLE_KEYS\s*=\s*\[[\s\S]*?'theme_override'/);
 
     // 5. AppearanceThemePanel Night Shift switch stays toggleable and computes combined state

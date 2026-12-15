@@ -33,6 +33,12 @@ import { normalizeTvZone } from '../../../../src/lib/commander/tvZones';
 import { logAction } from '../../../../src/lib/commander/audit';
 import { cleanTvClockView } from '../../../../src/lib/commander/clockTvView';
 import {
+  CLONEABLE_TV_CONFIG_KEYS,
+  sanitizeLocationNote,
+  normalizeSortOrder,
+  pruneRemovedDevicesFromFleetSnapshot,
+} from '../../../../src/lib/commander/tvFleetCleanup';
+import {
   readExpectedUpdatedAt,
   timestampsMatch,
   nextUpdatedAt,
@@ -298,7 +304,7 @@ async function handlePatch(req, res, deviceId, staff) {
     // venue - a valid session at any venue could previously edit any display.
     const { data: existing, error: loadError } = await getSupabase()
       .from('commander_table_displays')
-      .select('id, venue_id, device_id, device_type, config, display_mode, rotation_screens, rotation_interval, clock_tournament_id, updated_at')
+      .select('id, venue_id, device_id, device_name, device_type, config, display_mode, rotation_screens, rotation_interval, clock_tournament_id, updated_at')
       .eq('device_id', deviceId)
       .maybeSingle();
 
@@ -681,12 +687,7 @@ async function handlePatch(req, res, deviceId, staff) {
       const srcCfg = srcRow.config && typeof srcRow.config === 'object' && !Array.isArray(srcRow.config)
         ? srcRow.config
         : {};
-      const CLONEABLE_KEYS = [
-        'orientation', 'rotation_deg', 'overscan_pct', 'text_scale', 'zone', 'zone_voice', 'dim_mode',
-        'wall_slice', 'fallback_screen', 'theme_override', 'tv_schedule', 'standard',
-        'audio_chimes', 'voice_callouts', 'audio_profile', 'sync_playlist',
-        'playlist_offset', 'stream_overlay', 'custom_slides', 'clock_view',
-      ];
+      const CLONEABLE_KEYS = CLONEABLE_TV_CONFIG_KEYS;
       const merged = { ...(nextConfig || baseConfig) };
       for (const k of CLONEABLE_KEYS) {
         if (srcCfg[k] !== undefined) merged[k] = srcCfg[k];
@@ -784,6 +785,22 @@ async function handlePatch(req, res, deviceId, staff) {
       nextConfig = { ...(nextConfig || baseConfig) };
       if (view) nextConfig.clock_view = view;
       else delete nextConfig.clock_view;
+    }
+    if (body.location_note !== undefined) {
+      nextConfig = { ...(nextConfig || baseConfig) };
+      const cleanedNote = sanitizeLocationNote(body.location_note);
+      if (cleanedNote) nextConfig.location_note = cleanedNote;
+      else delete nextConfig.location_note;
+    }
+    if (body.sort_order !== undefined) {
+      if (body.sort_order === null || body.sort_order === '') {
+        nextConfig = { ...(nextConfig || baseConfig) };
+        delete nextConfig.sort_order;
+      } else {
+        const ord = normalizeSortOrder(body.sort_order);
+        if (ord === null) return bad('Sort Order Must Be A Valid Number');
+        nextConfig = { ...(nextConfig || baseConfig), sort_order: ord };
+      }
     }
     if (body.custom_slides !== undefined) {
       if (body.custom_slides === null) {
@@ -991,6 +1008,22 @@ async function handlePatch(req, res, deviceId, staff) {
         );
       } catch { /* non-fatal audit warning */ }
     }
+    if (updates.device_name !== undefined && updates.device_name !== existing.device_name) {
+      try {
+        await logAction(
+          { action: 'tv_renamed', category: 'settings' },
+          {
+            venueId: existing.venue_id,
+            staffId: staff?.id || null,
+            targetType: 'commander_device',
+            targetId: display.device_id,
+            targetName: display.device_name || display.device_id,
+            metadata: { previous_name: existing.device_name || '', new_name: display.device_name || '' },
+            req,
+          }
+        );
+      } catch { /* non-fatal audit warning */ }
+    }
 
     return res.status(200).json({
       success: true,
@@ -1095,6 +1128,10 @@ async function handleDelete(req, res, deviceId, staff) {
         console.warn('[displays/config] Release primary_audio_only warning:', relErr?.message || relErr);
       }
     }
+
+    await pruneRemovedDevicesFromFleetSnapshot(getSupabase(), existing.venue_id, [existing.device_id], {
+      updatedBy: staff?.id || null,
+    });
 
     try {
       await logAction(

@@ -286,7 +286,7 @@ describe('Primary Audio TV Synchronization & TV Fleet Health', () => {
   });
 
   it('wires Primary Audio TV toggle and opt-in lazy Live Wall Previews in pages/commander/displays/index.js', () => {
-    const hub = read('pages/commander/displays/index.js');
+    const hub = `${read('pages/commander/displays/index.js')}\n${read('src/components/commander/displays/TvDeviceCard.jsx')}`;
     expect(hub).toContain('data-testid="toggle-live-wall-previews"');
     expect(hub).toContain('data-testid="live-wall-preview-grid"');
     expect(hub).toContain('preview=1&muted=1');

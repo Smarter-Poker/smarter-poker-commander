@@ -24,6 +24,7 @@ export default function TvWallGridOverview({
   onReloadCanary,
   onStaggeredReload,
   canOperateReloads = true,
+  canManageDisplays = true,
   busy = false,
 }) {
   const [gridExpanded, setGridExpanded] = useState(null);
@@ -391,31 +392,32 @@ export default function TvWallGridOverview({
                   </div>
                 )}
 
-                <div className="flex items-center gap-1.5 pt-1 border-t border-[#445E77]/30">
-                  <button
-                    type="button"
-                    disabled={busy}
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#445E77]/30">
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={busy || !canManageDisplays}
                     onClick={() => onIdentify?.(dev)}
-                    className="flex-1 px-2 py-1 rounded bg-[#0A1829] border border-[#445E77]/70 text-[11px] font-semibold text-[#F2F7FF] hover:border-[#1054AE] inline-flex items-center justify-center gap-1"
+                    className="flex-1 min-h-[30px] px-2 py-1 text-[11px] font-semibold inline-flex items-center justify-center gap-1"
                   >
                     <Tv className="w-3 h-3" aria-hidden="true" />
                     Identify
-                  </button>
-                  <button
-                    type="button"
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
                     onClick={() => onFocusDevice?.(dev.device_id)}
-                    className="flex-1 px-2 py-1 rounded bg-[#0A1829] border border-[#445E77]/70 text-[11px] font-semibold text-[#BDD0E2] hover:text-white"
+                    className="flex-1 min-h-[30px] px-2 py-1 text-[11px] font-semibold inline-flex items-center justify-center"
                   >
                     Configure
-                  </button>
+                  </SatinButton>
                   {typeof onRemove === 'function' && (
                     <SatinButton
                       variant="danger"
                       size="sm"
-                      type="button"
-                      disabled={busy}
+                      disabled={busy || !canManageDisplays}
                       data-testid={`tv-wall-remove-btn-${dev.device_id}`}
-                      title={`Remove ${dev.device_name || dev.device_id}`}
+                      title={!canManageDisplays ? 'Display Management Requires Owner, Manager, Floor, Or Brush Role' : `Remove ${dev.device_name || dev.device_id}`}
                       aria-label={`Remove ${dev.device_name || dev.device_id}`}
                       onClick={() => onRemove(dev)}
                       className="min-h-[30px] px-2 py-1 text-[11px] font-semibold inline-flex items-center justify-center gap-1"
