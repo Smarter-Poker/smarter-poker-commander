@@ -519,9 +519,9 @@ async function resolveDeviceTableNumber(supabase, venueId, { pairingId = null, r
  * Best-effort removal of revoked tablet heartbeat row(s) from commander_table_displays
  * so Fleet Status, Needs Attention, and Closeout Checklist update immediately.
  */
-async function cleanupDisplayRows(supabase, venueId, { tableNumber = null, pairingId = null, cutoff = null }) {
+async function cleanupDisplayRows(supabase, venueId, { tableNumber = null, pairingId = null, cutoff = null, all = false }) {
   try {
-    if (!pairingId && tableNumber === null) return;
+    if (!all && !pairingId && tableNumber === null) return;
     // Fetch bounded venue tablet rows and match exact pairing_id or table_number in JS
     // so SQL LIKE metacharacters (`_`, `%`) in a pairingId can never wildcard-delete other tablets.
     const { data: rows, error: listErr } = await supabase
@@ -536,6 +536,7 @@ async function cleanupDisplayRows(supabase, venueId, { tableNumber = null, pairi
     }
     const matchedIds = (Array.isArray(rows) ? rows : [])
       .filter((row) => {
+        if (all) return Boolean(row?.id);
         const devId = String(row?.device_id || '');
         if (!devId) return false;
         if (pairingId) {
@@ -1329,6 +1330,26 @@ function resolveVerifiedCallerTablePairingId(req, venueId, tableNumber, revocati
   return cred.pairing_id || null;
 }
 
+/**
+ * If the physical tablet switching tables presents a cryptographically valid,
+ * non-revoked credential for a DIFFERENT table in the same venue, return its
+ * pairing_id and table_number so the server can release the old table position
+ * cleanly upon claiming/redeeming the new table.
+ */
+function resolveVerifiedPreviousTableDevice(req, body, venueId, nextTableNumber, revocationState, nowMs = Date.now()) {
+  const rawHeader = req?.headers?.['x-previous-device-credential'] ?? body?.previous_device_credential;
+  const token = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+  if (typeof token !== 'string' || !token.trim()) return null;
+  const parsed = parseDeviceCredential(token.trim(), nowMs);
+  if (parsed.error || !parsed.credential) return null;
+  const cred = parsed.credential;
+  if (cred.kind !== 'tablet') return null;
+  if (String(cred.venue_id) !== String(venueId)) return null;
+  if (Number(cred.table_number) === Number(nextTableNumber)) return null;
+  if (isDeviceCredentialRevoked(cred, revocationState, nowMs).revoked) return null;
+  return cred.pairing_id ? { pairing_id: cred.pairing_id, table_number: Number(cred.table_number) } : null;
+}
+
 async function findActivePairedTableDevices(
   sb,
   venueId,
@@ -1463,6 +1484,7 @@ async function handleClaimTable(req, res) {
   }
 
   const callerPairingId = resolveVerifiedCallerTablePairingId(req, staff.venue_id, tableNumber, current, nowMs);
+  const previousTableDevice = resolveVerifiedPreviousTableDevice(req, body, staff.venue_id, tableNumber, current, nowMs);
   const activeCheck = await findActivePairedTableDevices(sb, staff.venue_id, tableNumber, current, nowMs, {
     excludePairingId: callerPairingId,
   });
@@ -1541,6 +1563,51 @@ async function handleClaimTable(req, res) {
       success: false,
       error: { code: 'DB_ERROR', message: 'Could Not Register Table Tablet Assignment' },
     });
+  }
+
+  // Post-upsert TOCTOU race guard: re-verify no concurrent tablet also claimed
+  // this table during the read-then-write window. Deterministic tie-breaker:
+  // earlier issued_at (or lexicographically smaller device_id) wins; loser rolls back.
+  const postRaceCheck = await findActivePairedTableDevices(sb, staff.venue_id, tableNumber, current, nowMs, {
+    excludePairingId: pairingId,
+    excludeDeviceId: finalDeviceId,
+  });
+  if (!postRaceCheck.error && postRaceCheck.devices.length > 0) {
+    const rival = postRaceCheck.devices.find((d) => {
+      const rivalIssued = Number(d.issued_at || 0);
+      if (rivalIssued > 0 && rivalIssued !== issuedAt) return rivalIssued < issuedAt;
+      return String(d.device_id || '') < String(finalDeviceId);
+    });
+    if (rival) {
+      await cleanupDisplayRows(sb, staff.venue_id, { pairingId });
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'TABLE_ALREADY_TAKEN',
+          message: `Table ${tableNumber} Was Just Claimed By Another Tablet`,
+          table_number: tableNumber,
+          pairing_label: rival.pairing_label || null,
+        },
+      });
+    }
+  }
+
+  // If this physical tablet switched from another table, release its old table back to Open.
+  if (previousTableDevice?.pairing_id) {
+    try {
+      const updatedBy = staff.linked_user_id || staff.user_id || null;
+      await revokeSingleDeviceCredential(sb, staff.venue_id, previousTableDevice.pairing_id, { updatedBy });
+      await syncRevokedRegistries(sb, staff.venue_id, { pairingId: previousTableDevice.pairing_id }, updatedBy);
+      await cleanupDisplayRows(sb, staff.venue_id, { pairingId: previousTableDevice.pairing_id });
+      broadcastTableSync({
+        venueId: staff.venue_id,
+        tableNumber: previousTableDevice.table_number,
+        reason: 'device_revoked',
+        event_type: 'device_revoked',
+      });
+    } catch (prevErr) {
+      console.warn('[dealer/device-token] previous table release warning:', prevErr?.message || prevErr);
+    }
   }
 
   await recordPairedDeviceBestEffort(sb, staff.venue_id, {
@@ -1893,7 +1960,7 @@ async function handleDelete(req, res) {
     });
   }
 
-  // 3. Room-wide revocation (unchanged behavior)
+  // 3. Room-wide revocation (unchanged behavior + clean up stale display rows)
   const raised = await raiseDeviceCredentialVersion(sb, manager.venue_id);
   if (raised.error) {
     console.warn('[dealer/device-token] unpair failed:', raised.error?.message || raised.error);
@@ -1902,6 +1969,7 @@ async function handleDelete(req, res) {
       error: { code: 'DB_ERROR', message: 'Could Not Unpair Devices - Nothing Was Changed, Try Again' },
     });
   }
+  await cleanupDisplayRows(sb, manager.venue_id, { all: true });
   broadcastTableSync({
     venueId: manager.venue_id,
     tableNumber: null,
