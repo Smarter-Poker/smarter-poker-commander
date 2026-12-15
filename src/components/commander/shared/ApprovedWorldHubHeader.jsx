@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { useRouter } from 'next/router';
+import { ArrowLeft, Bell, Building2, ChevronDown, Crown, Gem, Menu, MessageCircle, Spade } from 'lucide-react';
+import styles from './CommanderHeader.module.css';
 import { approvedHeaderAssets, approvedHeaderAssetVars, HEADER_DEFAULT_AVATAR } from './approvedHeaderSkin';
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
@@ -7,10 +9,8 @@ const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffec
 const HUB = 'https://smarter.poker';
 
 /**
- * World Hub Global Header rendered across Club Commander staff pages and
- * sub-pages. Matches World Hub's ApprovedHeaderSurface pixel-for-pixel while
- * wiring the Menu button to Commander's layout drawer, Back to router.back(),
- * and Hub/Profile/Wallet/VIP/Messages/Notifications to Smarter.Poker World Hub.
+ * Commander staff navigation uses its independent Cobalt header. Existing
+ * account destinations and the Commander layout drawer remain wired.
  * Non-display public player screens/kiosks render branding only; TV displays
  * and display pages never mount this header.
  */
@@ -18,6 +18,7 @@ export default function ApprovedWorldHubHeader({
   profileAvatar,
   onOpenMenu,
   publicScreen = false,
+  dashboardVenueName,
 }) {
   const router = useRouter();
   const [isVip, setIsVip] = useState(false);
@@ -57,8 +58,6 @@ export default function ApprovedWorldHubHeader({
     return () => { alive = false; };
   }, [publicScreen]);
 
-  const prefix = 'approved-global-header';
-  const buttonClass = (name) => `${prefix}__button ${prefix}__${name} sp-header-button`;
   const avatarSrc = profileAvatar || HEADER_DEFAULT_AVATAR;
 
   if (publicScreen) {
@@ -81,114 +80,17 @@ export default function ApprovedWorldHubHeader({
     );
   }
 
+  const landing = router.pathname === '/commander/dashboard';
   return (
-    <header
-      className="approved-global-header"
-      data-artwork="approved-global-header"
-      style={approvedHeaderAssetVars}
-    >
-      {Object.entries(approvedHeaderAssets).map(([name, asset]) => (
-        <link key={name} rel="preload" as="image" href={asset.avif} type="image/avif" fetchPriority="high" />
-      ))}
-      <div className="sp-header-frame" data-membership={isVip ? 'vip' : 'standard'}>
-        <div className="sp-header-left">
-          <button
-            type="button"
-            data-compact="true"
-            className={buttonClass('menu')}
-            onClick={onOpenMenu}
-            aria-label="Open Menu"
-          >
-            <span className="sp-header-nav-art sp-header-nav-art--menu" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            data-compact="true"
-            className={buttonClass('back')}
-            onClick={() => router.back()}
-            aria-label="Go Back"
-          >
-            <span className="sp-header-nav-art sp-header-nav-art--back" aria-hidden="true" />
-          </button>
-          <a
-            data-compact="true"
-            href={`${HUB}/hub`}
-            className={buttonClass('hub')}
-            aria-label="Go To The Hub"
-            title="Go To The Hub"
-          >
-            <span className="sp-header-nav-art sp-header-nav-art--hub" aria-hidden="true" />
-          </a>
-        </div>
-
-        <div className="sp-header-brand" role="img" aria-label="Smarter.Poker">
-          <span className="sp-header-brand-art" aria-hidden="true" />
-        </div>
-
-        <div className="sp-header-actions">
-          <a
-            data-compact="true"
-            href={`${HUB}/hub/profile`}
-            className={buttonClass('profile')}
-            aria-label="My Profile"
-            title="My Profile"
-          >
-            <span className={`${prefix}__avatar-slot sp-header-avatar-slot`} aria-hidden="true">
-              <img
-                src={avatarSrc}
-                alt=""
-                width="64"
-                height="64"
-                decoding="async"
-                className={`${prefix}__avatar sp-header-avatar`}
-                onError={(event) => {
-                  if (event.currentTarget.src !== HEADER_DEFAULT_AVATAR) {
-                    event.currentTarget.src = HEADER_DEFAULT_AVATAR;
-                  }
-                }}
-              />
-            </span>
-          </a>
-          <a
-            data-compact="true"
-            href={`${HUB}/hub/diamond-store`}
-            className={buttonClass('wallet')}
-            aria-label="Diamond Wallet"
-            title="Diamond Wallet"
-          >
-            <span className="sp-header-icon sp-header-icon--wallet" aria-hidden="true" />
-          </a>
-          {isVip && (
-            <a
-              data-compact="true"
-              href={`${HUB}/hub/vip-membership`}
-              className={`${buttonClass('vip')} ${prefix}__vip--active`}
-              aria-label="VIP Membership Active"
-              title="VIP Membership"
-              data-vip-active="true"
-            >
-              <span className="sp-header-icon sp-header-icon--vip" aria-hidden="true" />
-            </a>
-          )}
-          <a
-            data-compact="true"
-            href={`${HUB}/hub/messenger`}
-            className={buttonClass('messenger')}
-            aria-label="Messages"
-            title="Messages"
-          >
-            <span className="sp-header-icon sp-header-icon--messages" aria-hidden="true" />
-          </a>
-          <a
-            data-compact="true"
-            href={`${HUB}/hub/notifications`}
-            className={buttonClass('notifications')}
-            aria-label="Notifications"
-            title="Notifications"
-          >
-            <span className="sp-header-icon sp-header-icon--alerts" aria-hidden="true" />
-          </a>
-        </div>
+    <header className={`approved-global-header ${styles.header}`} data-artwork="approved-global-header" data-cobalt-global-header="" data-commander-header={landing ? 'landing' : 'subpage'}>
+      <div className={styles.frame}>
+        <button type="button" className={styles.icon} onClick={onOpenMenu} aria-label="Open Menu"><Menu aria-hidden="true" size={24} /></button>
+        {landing ? <a className={styles.hub} href={`${HUB}/hub`} aria-label="Smarter.Poker" title="Go To The Hub"><Spade aria-hidden="true" size={27} /><span>Smarter.Poker&reg;</span></a> : <button type="button" className={styles.icon} onClick={() => router.back()} aria-label="Go Back"><ArrowLeft aria-hidden="true" size={22} /></button>}
+        <a href="/commander/dashboard" className={styles.brand} aria-label="Club Commander Dashboard">Club Commander<sup>&trade;</sup></a>
+        {landing && dashboardVenueName && <button className={styles.venue} type="button" aria-label={`Change Club: ${dashboardVenueName}`} onClick={onOpenMenu}><Building2 size={19} aria-hidden="true" /><span>{dashboardVenueName}</span><ChevronDown size={18} aria-hidden="true" /></button>}
+        <details className={styles.extras}><summary aria-label="Account Tools"><Gem size={18} aria-hidden="true" /></summary><div><a href={`${HUB}/hub/diamond-store`} aria-label="Diamond Wallet"><Gem size={18} />Diamond Wallet</a>{isVip && <a href={`${HUB}/hub/vip-membership`} aria-label="VIP Membership Active"><Crown size={18} />VIP Membership</a>}<a href={`${HUB}/hub/messenger`} aria-label="Messages"><MessageCircle size={18} />Messages</a></div></details>
+        <a className={styles.icon} href={`${HUB}/hub/notifications`} aria-label="Notifications"><Bell size={21} aria-hidden="true" /></a>
+        <a className={styles.profile} href={`${HUB}/hub/profile`} aria-label="My Profile"><img src={avatarSrc} alt="" width="36" height="36" onError={event => { if (event.currentTarget.getAttribute('src') !== HEADER_DEFAULT_AVATAR) event.currentTarget.src = HEADER_DEFAULT_AVATAR; }} /></a>
       </div>
     </header>
   );

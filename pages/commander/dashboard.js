@@ -13,7 +13,7 @@ import dynamic from 'next/dynamic';
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { ArrowRight, ChevronRight, Info, Lock, ShieldAlert, Sparkles } from 'lucide-react';
+import { ArrowRight, ChevronRight, Info, Lock, ShieldAlert, Sparkles, Home, Layers, Users, Monitor, ChartNoAxesColumn, Settings, BadgeHelp, Spade } from 'lucide-react';
 import PokerToolArtwork from '../../src/components/commander/dashboard/PokerToolArtwork';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
@@ -131,7 +131,6 @@ export const CARDS = [
   {
     id: 'waitlist',
     image: 'waitlist',
-    featuredHrefs: ['/commander/waitlist/desk', '/commander/members'],
     title: 'Waiting List & Player Management',
     subtitle: 'Players, Memberships, Kiosk',
     seal: '/images/smarterdesign/headers/players-seal.webp',
@@ -146,7 +145,6 @@ export const CARDS = [
   {
     id: 'tournaments',
     image: 'tournaments',
-    featuredHrefs: ['/commander/tournaments', '/commander/displays?filter=clock'],
     title: 'Tournaments & Events',
     subtitle: 'Tournaments, Leagues & Free Rolls, Clock',
     seal: '/images/smarterdesign/headers/poker_mtt-seal.webp',
@@ -162,7 +160,6 @@ export const CARDS = [
   {
     id: 'floor',
     image: 'floor',
-    featuredHrefs: ['/commander/floor', '/commander/table-assignments'],
     title: 'Tables & Floor',
     subtitle: 'Tables, Dealers, Floor Ops',
     seal: '/images/smarterdesign/headers/commander-tables-seal.webp',
@@ -177,7 +174,6 @@ export const CARDS = [
   {
     id: 'staff',
     image: 'operations',
-    featuredHrefs: ['/commander/cashier', '/commander/staff'],
     title: 'Staff & Operations',
     subtitle: 'Employees, Schedule, Config',
     seal: '/images/smarterdesign/headers/pnm-more-seal.webp',
@@ -195,7 +191,6 @@ export const CARDS = [
   {
     id: 'displays',
     image: 'displays',
-    featuredHrefs: ['/commander/displays', '/commander/comps'],
     title: 'Promotions & Displays',
     subtitle: 'TV Screens, Streaming, Alerts',
     seal: '/images/smarterdesign/headers/training-scenario-demo-seal.webp',
@@ -216,7 +211,6 @@ export const CARDS = [
   {
     id: 'reports',
     image: 'reports',
-    featuredHrefs: ['/commander/reports', '/commander/reports/daily-summary'],
     title: 'Reports & System',
     subtitle: 'Analytics, Settings, Data',
     seal: '/images/smarterdesign/headers/reports-seal.webp',
@@ -572,7 +566,7 @@ export default function CommanderDashboard() {
   if (!staff) {
     return (
       <PageHeaderSlotContext.Provider value={noImageHeader}>
-        <CommanderLayout title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true} dashboardCardIds={availableCardIds} dashboardOpenTools={openTools}>
+        <CommanderLayout dashboardVenueName={venueName} title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true} dashboardCardIds={availableCardIds} dashboardOpenTools={openTools}>
           <div className={styles.loading} role="status">Loading Dashboard...</div>
         </CommanderLayout>
       </PageHeaderSlotContext.Provider>
@@ -581,26 +575,22 @@ export default function CommanderDashboard() {
 
   return (
     <PageHeaderSlotContext.Provider value={noImageHeader}>
-      <CommanderLayout title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true} dashboardCardIds={availableCardIds} dashboardOpenTools={openTools}>
+      <CommanderLayout dashboardVenueName={venueName} title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true} dashboardCardIds={availableCardIds} dashboardOpenTools={openTools}>
         <SEOHead title="Commander Dashboard - Room Overview" description="Club Commander Poker Room Management Tool." noindex={true} />
         <div className={styles.dashboard} data-cobalt-dashboard="">
-          <header className={`sd-masthead cmd-sd-header ${styles.pageHeading}`} data-cobalt-page-header="">
-            <picture className="cmd-sd-header__scene-picture" aria-hidden="true">
-              <source
-                type="image/avif"
-                srcSet={`${ASSET_PREFIX}/images/smarterdesign/headers/commander-tables-scene-640.avif 640w, ${ASSET_PREFIX}/images/smarterdesign/headers/commander-tables-scene.avif 1080w`}
-                sizes="58vw"
-              />
-              <img className="cmd-sd-header__scene" src={`${ASSET_PREFIX}/images/smarterdesign/headers/commander-tables-scene.webp`}
-                srcSet={`${ASSET_PREFIX}/images/smarterdesign/headers/commander-tables-scene-640.webp 640w, ${ASSET_PREFIX}/images/smarterdesign/headers/commander-tables-scene.webp 1080w`}
-                sizes="58vw" alt="" width="1080" height="500" fetchPriority="high" />
-            </picture>
-            <span className="cmd-sd-header__seal" aria-hidden="true">
-              <img src={`${ASSET_PREFIX}/images/commander/poker-tools/poker-room.webp`} width="160" height="160" alt="" />
-            </span>
-            <div className="cmd-sd-header__copy"><div className="cmd-sd-header__parent">Club Commander</div><h1 className="cmd-sd-header__title">{venueName}</h1></div>
-            <PageHelp title="Dashboard" embedded summary="The Room At A Glance: Open Tables, Seated Players, The Waitlist And The Business Day. Open A Room Card To Access All Its Tools. Day Not Opened Means Games Are Running Before The Day Was Opened." />
-          </header>
+          <aside className={styles.sidebar} aria-label="Room Navigation">
+            <button type="button" className={styles.sidebarActive} onClick={() => { if (activeCard) closeTools(); setSearchQuery(''); }}><Home size={20} />Dashboard</button>
+            {availableCardIds.some(id => ['waitlist','tournaments','floor'].includes(id)) && <details className={styles.roomNav}><summary><Layers size={20} />Room Tools<ChevronRight size={16} /></summary>{filteredCards.filter(card => ['waitlist','tournaments','floor'].includes(card.id)).map(card => <button key={card.id} type="button" onClick={() => openTools(card.id)}>{card.title}</button>)}</details>}
+            {[[ 'staff', Users, 'Staff & Operations'], ['displays', Monitor, 'Promotions & Displays'], ['reports', ChartNoAxesColumn, 'Reports & System']].map(([id, Icon, title]) => availableCardIds.includes(id) && <button key={id} type="button" onClick={() => openTools(id)}><Icon size={20} />{title}<ChevronRight size={16} /></button>)}
+            {canRoleAccessRoute(staffRole, '/commander/settings') && <button type="button" onClick={() => router.push('/commander/settings')}><Settings size={20} />Settings<ChevronRight size={16} /></button>}
+            <button type="button" onClick={() => document.querySelector('[data-dashboard-help] button')?.click()}><BadgeHelp size={20} />Help &amp; Support<ChevronRight size={16} /></button>
+            <div className={styles.sidebarBrand} aria-hidden="true"><Spade size={92} strokeWidth={1.6} /><strong>Club Commander</strong><small>Powered By Smarter.Poker&reg;</small></div>
+          </aside>
+          <main className={styles.workspace}>
+          <div className={styles.venueHeading} data-cobalt-page-header="">
+            <h1>{venueName}</h1>
+            <span data-dashboard-help=""><PageHelp title="Dashboard" embedded summary="The Room At A Glance: Open Tables, Seated Players, The Waitlist And The Business Day. Open A Room Card To Access All Its Tools. Day Not Opened Means Games Are Running Before The Day Was Opened." /></span>
+          </div>
           {!staff.venue_id && <div className={styles.onboarding} role="status"><Info size={17} aria-hidden="true" /><span>No Venue Assigned Yet. Complete Venue Setup To Unlock Live Floor Tools.</span><button type="button" onClick={() => router.push('/commander/onboarding')}>Set Up Venue</button></div>}
           <DashboardPulseBar
             key={activeVenueKey}
@@ -623,21 +613,19 @@ export default function CommanderDashboard() {
           ) : (
             <div className={styles.cards}>
               {filteredCards.map((card, index) => {
-                const selected = card.featuredHrefs.map(href => card.features.find(feature => feature.href === href)).filter(Boolean);
-                const featured = [...selected, ...card.features.filter(feature => !selected.includes(feature))].slice(0, 2);
                 return (
-                  <section key={card.id} id={`dashboard-${card.id}`} className={`${styles.card} ${activeCard === card.id ? styles.target : ''}`} aria-labelledby={`dashboard-${card.id}-title`} data-room-card={card.id}>
+                  <section key={card.id} id={`dashboard-${card.id}`} className={`${styles.card} ${activeCard === card.id ? styles.target : ''}`} aria-labelledby={`dashboard-${card.id}-title`} data-room-card={card.id} style={{ '--room-icon': `url("${ASSET_PREFIX}/images/commander/cobalt-edge/${card.id}-approved-icon.webp")` }}>
                     <button type="button" className={styles.cardCover} aria-label={`Open ${card.title} Tools`} onClick={() => openTools(card.id)}>
-                      {card.id === 'displays' ? <DisplayWallArtwork assetPrefix={ASSET_PREFIX} className={styles.artwork} /> : card.id === 'waitlist' ? <VenueDeskArtwork venueId={activeVenueId} venueName={resolvedVenueName} assetPrefix={ASSET_PREFIX} className={styles.artwork} artRevision="venue-20261209" /> : <picture className={styles.artwork}><source srcSet={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-480.webp?v=venue-20261209 480w, ${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-960.webp?v=venue-20261209 960w`} sizes="(min-width: 1600px) 500px, (min-width: 1100px) 31vw, (min-width: 768px) 47vw, (max-width: 359px) 94vw, 47vw" /><img src={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-480.webp?v=venue-20261209`} alt="" width="960" height="400" loading={index < 2 ? 'eager' : 'lazy'} decoding="async" /></picture>}
+                      {card.id === 'displays' ? <DisplayWallArtwork assetPrefix={ASSET_PREFIX} className={styles.artwork} /> : card.id === 'waitlist' ? <VenueDeskArtwork venueId={activeVenueId} venueName={resolvedVenueName} assetPrefix={ASSET_PREFIX} className={styles.artwork} artRevision="venue-20261209" /> : <picture className={styles.artwork}><source srcSet={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-approved-480.webp?v=20261215 480w, ${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-approved-960.webp?v=20261215 960w`} sizes="(min-width: 1600px) 500px, (min-width: 1100px) 31vw, (min-width: 768px) 47vw, (max-width: 359px) 94vw, 47vw" /><img src={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-approved-480.webp?v=20261215`} alt="" width="960" height="400" fetchPriority="high" loading={index < 2 ? 'eager' : 'lazy'} decoding="async" /></picture>}
                       <h3 id={`dashboard-${card.id}-title`} className={styles.cardTitle} data-room-card-title="">{card.title}</h3>
                     </button>
-                    <div className={styles.featurePreview}>{featured.map(feature => renderFeature(feature))}</div>
                     <button type="button" className={styles.allTools} onClick={() => openTools(card.id)} aria-label={`All ${card.title} Tools`}>All Tools<ArrowRight size={17} aria-hidden="true" /></button>
                   </section>
                 );
               })}
             </div>
           )}
+          </main>
           {selectedCard && !showUpgradeModal && <DashboardToolsDialog card={selectedCard} staff={staff} tier={currentTier} onClose={closeTools} onSelect={handleFeatureClick} isLocked={featureIsLocked} badges={tileBadges} />}
           {showUpgradeModal && <DashboardUpgradeModal feature={showUpgradeModal} onClose={() => setShowUpgradeModal(null)} onViewPlans={() => { setShowUpgradeModal(null); router.push('/commander/settings?tab=subscription'); }} />}
           {showOpenRoomWizard && <OpenRoomWizardModal venueId={staff.venue_id || null} onClose={() => setShowOpenRoomWizard(false)} onOpened={() => fetchHardStop()} />}

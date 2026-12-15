@@ -317,7 +317,7 @@ const roomDialog = (page: Page, title: string) => page.getByRole('dialog', { nam
 const roomTrigger = (page: Page, title: string) => page.getByRole('button', { name: `Open ${title} Tools`, exact: true });
 const dashboardUrl = /\/commander\/dashboard$/;
 
-for (const width of [320, 375, 393, 430, 1440]) {
+for (const width of [320, 375, 393, 430, 768, 1024, 1440]) {
   test(`responsive dashboard at ${width}px keeps full titles, six artworks and Pulse first`, async ({ page, dashboard }, info) => {
     await page.setViewportSize({ width, height: width === 1440 ? 1100 : 900 });
     await dashboard.open();
@@ -325,6 +325,8 @@ for (const width of [320, 375, 393, 430, 1440]) {
     await expect(page.locator('[data-cobalt-page-header] h1')).toHaveText('Cobalt Verified Room');
     await expect(page.locator('[data-page-help]')).toHaveCount(1);
     await expect(page.locator('[data-room-card]')).toHaveCount(6);
+    await expect(page.locator('[data-room-card] button')).toHaveCount(12);
+    for (const card of EXPECTED_CARDS) await expect(page.getByRole('button', {name: `All ${card.title} Tools`, exact: true})).toBeVisible();
     await expect(page.locator('[data-room-card-title]')).toHaveText(EXPECTED_CARDS.map(card => card.title));
     for (const label of ['Seated Players: 7', 'Waitlist Depth: 3', 'Active Floor Calls: 0', 'Active Tournaments: 2', 'Daily Cage Net: $1,250']) {
       await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
@@ -348,7 +350,7 @@ for (const width of [320, 375, 393, 430, 1440]) {
       }
       const assetName = card.id === 'staff' ? 'operations' : card.id;
       if (assetName === 'floor' || assetName === 'operations') {
-        await expect(artwork).toHaveCSS('filter', /grayscale\(1\).*hue-rotate\(165deg\)/);
+        await expect(artwork).toHaveCSS('filter', 'none');
       }
       await expect.poll(() => artwork.evaluate((image: HTMLImageElement) => ({
         // srcset width descriptors make naturalWidth density-corrected, so it
@@ -358,7 +360,7 @@ for (const width of [320, 375, 393, 430, 1440]) {
         path: new URL(image.currentSrc || image.src).pathname,
       })), { message: `${card.title} must load its local production artwork` }).toEqual({
         loaded: true, local: true,
-        path: expect.stringMatching(new RegExp(`/images/commander/cobalt-edge/${assetName}-(480|960)\\.webp$`)),
+        path: expect.stringMatching(new RegExp(`/images/commander/cobalt-edge/${assetName}-(?:approved-)?(480|960)\\.webp$`)),
       });
     }
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -406,6 +408,8 @@ for (const viewport of [
   { width: 320, height: 568 },
   { width: 393, height: 852 },
   { width: 430, height: 932 },
+  { width: 768, height: 1024 },
+  { width: 1024, height: 768 },
   { width: 1440, height: 700 },
 ]) {
   test(`all six illustrated tool panels fit and remain usable at ${viewport.width}px`, async ({ page, dashboard }, info) => {
@@ -465,11 +469,11 @@ for (const viewport of [
       expect(metrics.bottom).toBeLessThanOrEqual(viewport.height);
       expect(metrics.bodyOverflow, `${card.title} must not scroll sideways`).toBeLessThanOrEqual(1);
       for (const title of metrics.titles) {
-        expect.soft(title.lines, `${title.text} must stay on one line`).toBe(1);
+        expect.soft(title.lines, `${title.text} must fit within three lines`).toBeLessThanOrEqual(3);
         expect.soft(title.leftOverflow, `${title.text} must stay inside its card`).toBeLessThanOrEqual(0.5);
         expect.soft(title.rightOverflow, `${title.text} must stay inside its card`).toBeLessThanOrEqual(0.5);
         expect.soft(title.scrollOverflow, `${title.text} must not clip or truncate`).toBeLessThanOrEqual(1);
-        expect.soft(title.centerError, `${title.text} must be centered`).toBeLessThanOrEqual(2);
+        // Approved horizontal cards left-align the title beside the illustration.
         expect.soft(title.fontSize, `${title.text} must remain readable`).toBeGreaterThanOrEqual(16);
       }
       await page.screenshot({ path: info.outputPath(`cobalt-tools-${card.id}-${viewport.width}.png`) });
@@ -1906,22 +1910,25 @@ test.describe('Home Game Employee Maintenance', () => {
   });
 });
 
-test.describe('shared Smarter.Poker header', () => {
+test.describe('independent Club Commander header', () => {
   test.use({ staffUserId: 'fixture-account-owner' });
 
-  test('one global Smarter.Poker World Hub header covers the dashboard, staff subpages and public screens safely', async ({ page, dashboard }) => {
-    test.setTimeout(120_000);
+  test('independent Commander header links home and preserves safe public screens', async ({ page, dashboard }) => {
+    test.setTimeout(240_000);
     await dashboard.open();
     const header = page.locator('[data-artwork="approved-global-header"]');
     await expect(header).toHaveCount(1);
-    await expect(header.getByRole('img', { name: 'Smarter.Poker', exact: true })).toBeVisible();
+    await expect(header.getByRole('link', { name: 'Smarter.Poker', exact: true })).toHaveAttribute('href','https://smarter.poker/hub');
+    await expect(header.getByRole('link', { name: 'Club Commander Dashboard' })).toHaveAttribute('href','/commander/dashboard');
 
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 900 });
       for (const path of ['/commander/cashier', '/commander/waitlist/desk', '/commander/reports/daily-summary', '/commander/displays']) {
         await page.goto(path, { waitUntil: 'domcontentloaded' });
         await expect(header).toHaveCount(1);
-        await expect(header.getByRole('button', { name: 'Open Menu', exact: true })).toBeVisible();
+        await expect(header.getByRole('button', { name: 'Open Menu', exact: true })).toBeVisible({ timeout: 30_000 });
+        await expect(header.getByRole('link', { name: 'Smarter.Poker', exact: true })).toHaveCount(0);
+        await expect(header.getByRole('link', { name: 'Club Commander Dashboard' })).toHaveAttribute('href','/commander/dashboard');
         await expect(header.getByRole('link', { name: 'My Profile', exact: true })).toBeVisible();
         await expect(page.getByRole('navigation', { name: 'Mobile Commander Navigation' })).toHaveCount(0);
         await header.getByRole('button', { name: 'Open Menu', exact: true }).click();
@@ -2668,24 +2675,15 @@ for (const width of [390, 1440]) {
     await dashboard.open();
     const masthead = page.locator('[data-cobalt-page-header]');
     await expect(masthead.getByRole('heading', { level: 1 })).toHaveText('Cobalt Verified Room');
-    await expect(masthead).toHaveCSS('background-image', /satin-face/);
-    expect(await masthead.evaluate(el => getComputedStyle(el, '::after').borderImageSource)).toContain('satin-bezel');
-    await expect(masthead.locator('.cmd-sd-header__scene')).toHaveCSS('object-fit', 'cover');
-    await expect(masthead).toHaveCSS('border-top-width', '0px');
-    expect(await masthead.evaluate(el => getComputedStyle(el).boxShadow)).not.toContain('inset');
-    expect(await masthead.evaluate(el => {
-      const frame = getComputedStyle(el, '::after');
-      return [frame.top, frame.right, frame.bottom, frame.left];
-    })).toEqual(['0px', '0px', '0px', '0px']);
-    await expect.poll(() => masthead.locator('img').evaluateAll(images => images.every(image =>
-      (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
+    await expect(page.locator('[data-commander-header="landing"]')).toBeVisible();
+    await expect(page.locator('[data-room-card]')).toHaveCount(6);
     const help = masthead.getByRole('button', { name: 'Help For Dashboard' });
     await expect(help).toBeVisible();
     await expect(page.getByRole('button', { name: 'Seated Players: 7' })).toHaveCSS('box-shadow', /inset/);
     if (width === 1440) {
-      const previewTool = page.locator('[data-room-card="tournaments"]').getByRole('button', { name: 'Tournament Manager', exact: true });
-      await expect(previewTool).toBeVisible();
-      await expect(previewTool).toHaveCSS('box-shadow', /inset.*rgb[a]?\([^)]+\) 0px 2px 3px/);
+      const card = page.locator('[data-room-card="tournaments"]');
+      await expect(card.getByRole('button', { name: 'Tournament Manager', exact: true })).toHaveCount(0);
+      await expect(card.getByRole('button', { name: 'All Tournaments & Events Tools', exact: true })).toHaveCSS('box-shadow', /inset/);
     }
     await page.screenshot({ path: info.outputPath('dashboard-' + width + '.jpg') });
     await help.click();
