@@ -26,6 +26,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { buildAnnualPlayerWinLossStatement } from '../../../src/lib/commander/tournamentOperationsWave5';
+import { evaluatePlayerSelfServiceSession } from '../../../src/lib/commander/tournamentOperationsWave6';
 
 let _supabase = null;
 function getSupabase() {
@@ -194,6 +195,15 @@ export default async function handler(req, res) {
       taxYear,
       entries: taxYearEntries,
     });
+    const wave6PlayerId = String(member.user_id || member.id);
+    const wave6SelfServiceSummary = evaluatePlayerSelfServiceSession({
+      playerId: wave6PlayerId,
+      taxYear,
+      entries: taxYearEntries.map((entryRow) => ({
+        ...entryRow,
+        player_id: wave6PlayerId,
+      })),
+    });
 
     return res.status(200).json({
       success: true,
@@ -203,6 +213,7 @@ export default async function handler(req, res) {
         summary: summarize(results),
         verified_career_profile: buildVerifiedCareerProfile(results),
         wave5_annual_win_loss: wave5AnnualWinLoss,
+        wave6_self_service_summary: wave6SelfServiceSummary,
       }
     });
 

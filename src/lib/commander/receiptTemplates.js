@@ -2449,7 +2449,7 @@ function printHtmlViaIframe(html, opts = {}) {
         const logos = new Map();
         Promise.allSettled(imgs.map(img => prepareBrowserPrintImage(img, logos))).then(() => {
           clearTimeout(safetyTimer);
-          once();
+          setTimeout(once, 0);
         });
         return true;
       }

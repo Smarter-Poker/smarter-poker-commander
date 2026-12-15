@@ -47,6 +47,10 @@ import {
   buildLateRegLastCallCampaign,
   buildAnnualPlayerWinLossStatement,
 } from '../../../../src/lib/commander/tournamentOperationsWave5';
+import {
+  computeLiveSeatAvailabilityMeter,
+  summarizePlayerSatisfactionPulse,
+} from '../../../../src/lib/commander/tournamentOperationsWave6';
 import { qrSymbol } from '../../../../src/lib/commander/qrSymbol';
 
 const parseBlinds = (raw) => {
@@ -238,6 +242,14 @@ export default function TournamentPublic() {
   const [winLossPlayerName, setWinLossPlayerName] = useState('');
   const [winLossTaxYear, setWinLossTaxYear] = useState(() => String(new Date().getFullYear()));
 
+  // Wave 6: Live Seat-Availability Meter & 1-Tap Player Satisfaction Pulse
+  const [wave6Telemetry, setWave6Telemetry] = useState(null);
+  const [pulseStructure, setPulseStructure] = useState(5);
+  const [pulseDealers, setPulseDealers] = useState(5);
+  const [pulseRoom, setPulseRoom] = useState(5);
+  const [pulseResponses, setPulseResponses] = useState([]);
+  const [pulseSubmitted, setPulseSubmitted] = useState(false);
+
   useEffect(() => {
     if (router.query?.lang && String(router.query.lang).toLowerCase() === 'es') {
       setPublicLang('es');
@@ -323,6 +335,10 @@ export default function TournamentPublic() {
         );
         setFeatureMoments(moments);
         setServerLateRegLastCall(wave5Tel.late_reg_last_call || null);
+        const wave6Tel = asObject(cd.wave6_telemetry || ctSettings.wave6_telemetry || tSettings.wave6_telemetry);
+        setWave6Telemetry(Object.keys(wave6Tel).length > 0 ? wave6Tel : null);
+        const existingPulse = asArray(wave6Tel.satisfaction_responses || ctSettings.satisfaction_responses || tSettings.satisfaction_responses);
+        if (existingPulse.length > 0) setPulseResponses(existingPulse);
       } else {
         if (tSettings.feature_moments || tSettings.wave4_telemetry?.feature_moments) {
           setFeatureMoments(asArray(
@@ -331,6 +347,8 @@ export default function TournamentPublic() {
           ));
         }
         setServerLateRegLastCall(wave5Tel.late_reg_last_call || null);
+        const wave6Tel = asObject(tSettings.wave6_telemetry);
+        setWave6Telemetry(Object.keys(wave6Tel).length > 0 ? wave6Tel : null);
       }
 
       const rawTelBreak = wave5Tel.break_chip_counts;
@@ -953,6 +971,45 @@ export default function TournamentPublic() {
     }
   };
 
+  // Wave 6: Live Late-Reg Seat-Availability & Wait-Time Meter
+  const seatAvailabilityMeter = (() => {
+    const serverMeter = wave6Telemetry?.seat_availability_meter;
+    if (serverMeter && typeof serverMeter === 'object' && serverMeter.label) {
+      return computeLiveSeatAvailabilityMeter({
+        totalSeatsConfigured: Number(serverMeter.total_seats_configured ?? serverMeter.totalSeatsConfigured ?? 0),
+        seatedPlayers: Number(serverMeter.seated_players ?? serverMeter.seatedPlayers ?? remainingCount),
+        alternatesWaiting: Number(serverMeter.alternates_waiting ?? serverMeter.alternatesWaiting ?? 0),
+        avgBustsPerHour: Number(serverMeter.avg_busts_per_hour ?? serverMeter.avgBustsPerHour ?? 12),
+      });
+    }
+    const maxCap = Number(t.max_entries || tSettings.total_seats_configured || (Math.max(1, Math.ceil((remainingCount || 1) / (publicTableMax || 9))) * (publicTableMax || 9)));
+    const alternatesWaiting = entries.filter((e) => String(e?.status || '').toLowerCase() === 'alternate').length;
+    return computeLiveSeatAvailabilityMeter({
+      totalSeatsConfigured: maxCap,
+      seatedPlayers: remainingCount,
+      alternatesWaiting,
+      avgBustsPerHour: Number(tSettings.avg_busts_per_hour) || 12,
+    });
+  })();
+
+  // Wave 6: 1-Tap Post-Event Player Satisfaction Pulse summary
+  const satisfactionSummary = summarizePlayerSatisfactionPulse({ responses: pulseResponses });
+
+  const handleSubmitSatisfactionPulse = () => {
+    const nextEntry = {
+      structure_rating: pulseStructure,
+      dealers_rating: pulseDealers,
+      room_rating: pulseRoom,
+    };
+    setPulseResponses((prev) => [...prev, nextEntry]);
+    setPulseSubmitted(true);
+    setToast({ type: 'success', text: 'Thank You For Rating This Tournament!' });
+  };
+
+  const icsSubscribeHref = t.venue_id
+    ? `/api/commander/tournaments?venue_id=${encodeURIComponent(String(t.venue_id))}&format=ics`
+    : '/api/commander/tournaments?format=ics';
+
   const pageTitle = t.name ? `${t.name} - ${isCompleted ? 'Results' : isLive ? 'Live' : 'Tournament'}` : 'Tournament';
   const pageDesc = `${t.name || 'Tournament'} - $${t.buyin_amount ?? 0} Buy-In | ${allEntries} Entries | $${prizePool.toLocaleString()} Prize Pool`;
 
@@ -1020,6 +1077,13 @@ export default function TournamentPublic() {
                 {publicLang === 'es' ? tr('Official Structure Sheet') : 'Structure Sheet'}
               </a>
             )}
+            <a
+              href={icsSubscribeHref}
+              data-testid="public-ics-subscribe-link"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#1054AE] bg-[#0D192E] text-[#F2F7FF] text-xs font-semibold hover:bg-[#1054AE]/25"
+            >
+              Subscribe To Schedule (.ics)
+            </a>
           </div>
           <div className="flex items-center justify-center gap-2 flex-wrap mt-2 text-xs text-[#BDD0E2]">
             <span className="px-2 py-0.5 rounded bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] font-semibold">
@@ -1836,6 +1900,48 @@ export default function TournamentPublic() {
           </div>
         )}
 
+        {/* Wave 6: Live Late-Reg Seat-Availability & Wait-Time Meter */}
+        <div className="px-4 mt-3">
+          <div
+            data-testid="public-seat-availability-meter"
+            className="bg-[#0A1829] border border-[#1054AE]/60 rounded-2xl p-4 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h2 className="text-sm font-extrabold text-[#FFFFFF]">
+                  Live Seat Availability &amp; Alternate Wait Meter
+                </h2>
+                <p className="text-xs text-[#9FB3C8]">
+                  Real-Time Capacity And Estimated Alternate Seating Time.
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full bg-[#0D192E] border border-[#1054AE] text-xs font-extrabold text-[#F2F7FF]">
+                {seatAvailabilityMeter.label}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-2.5">
+                <p className="text-[10px] font-bold uppercase text-[#9FB3C8]">Open Seats</p>
+                <p className="text-lg font-black text-[#FFFFFF] tabular-nums">
+                  {seatAvailabilityMeter.open_seats_now}
+                </p>
+              </div>
+              <div className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-2.5">
+                <p className="text-[10px] font-bold uppercase text-[#9FB3C8]">Alternates</p>
+                <p className="text-lg font-black text-[#F2F7FF] tabular-nums">
+                  {seatAvailabilityMeter.alternates_waiting}
+                </p>
+              </div>
+              <div className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-2.5">
+                <p className="text-[10px] font-bold uppercase text-[#9FB3C8]">Est. Wait</p>
+                <p className="text-lg font-black text-[#F2F7FF] tabular-nums">
+                  {seatAvailabilityMeter.est_wait_minutes === 0 ? 'Immediate' : `~${seatAvailabilityMeter.est_wait_minutes}m`}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
         {/* Wave 5: Self-Service Annual Win/Loss Statement CSV Download */}
         <div className="px-4 mt-3">
           <div
@@ -1881,6 +1987,75 @@ export default function TournamentPublic() {
               className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#F2F7FF]"
             >
               Download Annual Win/Loss CSV
+            </SatinButton>
+          </div>
+        </div>
+
+        {/* Wave 6: 1-Tap Post-Event Player Satisfaction Pulse */}
+        <div className="px-4 mt-3">
+          <div
+            data-testid="public-satisfaction-pulse-card"
+            className="bg-[#0A1829] border border-[#1054AE]/60 rounded-2xl p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h2 className="text-sm font-extrabold text-[#FFFFFF]">
+                  1-Tap Player Satisfaction Pulse
+                </h2>
+                <p className="text-xs text-[#9FB3C8]">
+                  Rate Structure, Dealers, And Room Experience To Improve Future Events.
+                </p>
+              </div>
+              {satisfactionSummary.response_count > 0 && (
+                <span
+                  data-testid="public-satisfaction-summary-badge"
+                  className="px-2.5 py-1 rounded-full bg-[#0D192E] border border-[#1054AE] text-xs font-extrabold text-[#F2F7FF] tabular-nums"
+                >
+                  Avg {satisfactionSummary.avg_overall} / 5 · NPS {satisfactionSummary.nps_score} ({satisfactionSummary.response_count})
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {[
+                { key: 'structure', label: 'Structure', value: pulseStructure, setValue: setPulseStructure },
+                { key: 'dealers', label: 'Dealers', value: pulseDealers, setValue: setPulseDealers },
+                { key: 'room', label: 'Room', value: pulseRoom, setValue: setPulseRoom },
+              ].map((cat) => (
+                <div key={cat.key} className="rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-[#F2F7FF]">{cat.label}</span>
+                    <span className="text-xs font-extrabold text-[#A9BDD1] tabular-nums">{cat.value}/5</span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {[1, 2, 3, 4, 5].map((star) => {
+                      const active = star <= cat.value;
+                      return (
+                        <SatinButton
+                          key={star}
+                          variant={active ? 'primary' : 'secondary'}
+                          size="sm"
+                          data-testid={`pulse-${cat.key}-star-${star}`}
+                          aria-label={`Rate ${cat.label} ${star} Out Of 5`}
+                          onClick={() => { cat.setValue(star); setPulseSubmitted(false); }}
+                          style={{ flex: 1, minHeight: 34, padding: '4px 6px', fontSize: 12, fontWeight: 900 }}
+                        >
+                          {star}★
+                        </SatinButton>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <SatinButton
+              variant="primary"
+              size="sm"
+              type="button"
+              data-testid="public-satisfaction-submit-btn"
+              onClick={handleSubmitSatisfactionPulse}
+              className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
+            >
+              {pulseSubmitted ? 'Rating Recorded · Tap To Submit Another' : 'Submit 1-Tap Rating'}
             </SatinButton>
           </div>
         </div>

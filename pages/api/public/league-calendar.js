@@ -38,7 +38,7 @@ export default async function handler(req, res) {
     const sb = getSupabase();
     const { data: league, error: lErr } = await sb
       .from('commander_leagues')
-      .select('id, name, season, status, venue_id, scoring_system, season_start, season_end')
+      .select('id, name, season, status, venue_id, venues, scoring_system, season_start, season_end')
       .eq('id', leagueId)
       .maybeSingle();
     if (lErr) throw lErr;
@@ -47,21 +47,31 @@ export default async function handler(req, res) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'League Not Found' } });
     }
 
+    const venueIds = [...new Set([league.venue_id, ...(Array.isArray(league.venues) ? league.venues : [])]
+      .filter((v) => v !== null && v !== undefined)
+      .map(Number)
+      .filter(Number.isFinite))];
+    const primaryVenueId = venueIds[0] || null;
+
     let venueName = 'Smarter.Poker Venue';
-    if (league.venue_id) {
-      const { data: venue, error: vErr } = await sb.from('poker_venues').select('name').eq('id', league.venue_id).maybeSingle();
+    if (primaryVenueId) {
+      const { data: venue, error: vErr } = await sb.from('poker_venues').select('name').eq('id', primaryVenueId).maybeSingle();
       if (vErr) console.warn('[public/league-calendar] venue lookup warning:', vErr.message || vErr);
       if (venue?.name) venueName = venue.name;
     }
 
-    const { data: tournaments, error: tErr } = await sb
-      .from('commander_tournaments')
-      .select('id, name, scheduled_start, status, settings')
-      .eq('venue_id', league.venue_id)
-      .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table'])
-      .order('scheduled_start', { ascending: true })
-      .limit(100);
-    if (tErr) throw tErr;
+    let tournaments = [];
+    if (venueIds.length > 0) {
+      const { data: tRows, error: tErr } = await sb
+        .from('commander_tournaments')
+        .select('id, name, scheduled_start, status, settings')
+        .in('venue_id', venueIds.slice(0, 25))
+        .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table'])
+        .order('scheduled_start', { ascending: true })
+        .limit(100);
+      if (tErr) throw tErr;
+      tournaments = tRows || [];
+    }
 
     const linked = (tournaments || []).filter(
       (t) => Array.isArray(t.settings?.league_ids) && t.settings.league_ids.map(String).includes(String(league.id))
