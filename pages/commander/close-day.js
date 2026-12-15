@@ -28,6 +28,7 @@ import useClientNow, { formatClientDate } from '../../src/hooks/useClientNow';
 import { apiData, asArray, asObject, asNumber, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 import { MANAGER_ROLES, hasRole } from '../../src/lib/commander/roleGuard';
 import { formatDateKey } from '../../src/lib/commander/businessDate';
+import { isHardwareWedgeBurstActive } from '../../src/lib/commander/hardwareWedgeState';
 import {
   DEFAULT_VARIANCE_THRESHOLD_USD,
   computeCageReconciliation,
@@ -605,6 +606,7 @@ export default function CloseDay() {
   useEffect(() => {
     if (step !== 3) return undefined;
     const onKeyDown = (e) => {
+      if (isHardwareWedgeBurstActive()) return;
       if (showReopenModal || showVaultMarkersDrawer || showAdjustmentPanel || showHistory) return;
       const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
       const targetEl = e?.target || activeEl;

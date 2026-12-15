@@ -1,4 +1,4 @@
-import { normalizeWaitStakes } from './waitEstimate';
+import { normalizeWaitStakes } from './waitEstimateClient';
 
 /**
  * Parse composite game labels cleanly without mangling multi-word game names

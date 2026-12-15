@@ -38,6 +38,12 @@ import {
   FloorWriteRecoveryBanner,
   isNetworkInterruptionError,
 } from '../../src/lib/commander/floorReconnectRecovery';
+import {
+  HARDWARE_SCAN_EVENT,
+  isMemberCardScan,
+  isStaffBadgeScan,
+} from '../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
 
 const FloorQuickJumpBar = dynamic(
   () => import('../../src/components/commander/floor/FloorQuickJumpBar'),
@@ -107,6 +113,103 @@ export default function TableAssignments() {
   // Assignment modal state
   const [selectedTable, setSelectedTable] = useState(null);
   const [assignMode, setAssignMode] = useState('inactive');
+
+  // Direct Hardware QR / Dealer Badge Scanner on Table Assignments
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!parsed) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+
+      if (isStaffBadgeScan(parsed)) {
+        if (!selectedTable) return;
+        const tNum = Number(selectedTable.table_number || selectedTable.number || 0);
+        if (!tNum) return;
+        event.preventDefault();
+        try {
+          const res = await commanderFetch('/api/commander/tables/dealer-scan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ qr_code: code, table_number: tNum, venue_id: venueId }),
+          });
+          const json = await res.json().catch(() => null);
+          if (!res.ok || !json?.success) {
+            playScanTone('error');
+            setErrorInfo(parseApiError(json, 'Could Not Scan Dealer Into Table'));
+            return;
+          }
+          const d = apiData(json);
+          const dName = d.dealer_name || d.dealer?.name || 'Dealer';
+          playScanTone('success');
+          recordScanTelemetry({
+            venueId,
+            eventType: 'dealer_rotation_qr_scan',
+            message: `Assigned Dealer ${dName} To Table ${tNum}`,
+            tableNumber: tNum,
+          });
+          broadcastChange('dealers');
+          broadcastChange('tables');
+          setSuccess(`Dealer ${dName} Scanned Into Table ${tNum}`);
+          assignmentRefresh.current?.();
+        } catch {
+          playScanTone('error');
+          setErrorInfo({ code: null, message: 'Network Error Scanning Dealer Badge', tournamentId: null });
+        }
+        return;
+      }
+
+      if (!isMemberCardScan(parsed)) return;
+      event.preventDefault();
+      try {
+        if (selectedTable && selectedTable.status === 'in_use' && assignMode === 'cash') {
+          const tNum = Number(selectedTable.table_number || selectedTable.number || 0);
+          const seatRes = await commanderFetch('/api/commander/dealer/player-scan-in', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ qr_code: code, table_number: tNum, venue_id: venueId }),
+          });
+          const seatJson = await seatRes.json().catch(() => null);
+          if (seatRes.ok && seatJson?.success) {
+            const d = apiData(seatJson);
+            playScanTone('success');
+            broadcastChange('tables');
+            setSuccess(`Seated ${d.player_name || 'Player'} At Table ${tNum} Seat ${d.seat_number || ''}`.trim());
+            assignmentRefresh.current?.();
+            return;
+          }
+        }
+        const scanRes = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: venueId, record_visit: false }),
+        });
+        const scanJson = await scanRes.json().catch(() => null);
+        const member = apiData(scanJson).member;
+        if (!scanRes.ok || !scanJson?.success || !member?.id) {
+          playScanTone('error');
+          setErrorInfo(parseApiError(scanJson, 'Member Card Not Recognized'));
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
+        if (member.active_table_number != null) {
+          playScanTone('success');
+          setTableQuery(String(member.active_table_number));
+          setFilterMode('all');
+          setSuccess(`${fullName} Is Seated At Table ${member.active_table_number}${member.active_seat_number ? ` Seat ${member.active_seat_number}` : ''}`);
+        } else {
+          playScanTone('alert');
+          setSuccess(`${fullName} Is Not Currently Seated - Open A Cash Table Card To Seat By QR`);
+        }
+      } catch {
+        playScanTone('error');
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [venueId, selectedTable, assignMode]);
   const [selectedTournament, setSelectedTournament] = useState(null);
   const [cashGameType, setCashGameType] = useState('NLH');
   const [cashStakes, setCashStakes] = useState('$1/$3');

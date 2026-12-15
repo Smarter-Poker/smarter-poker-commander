@@ -752,10 +752,11 @@ test.describe('Table Tablets QR Scan-In & Tournament Dealer Verification', () =>
     await expect(directiveInput).toBeHidden({ timeout: 5_000 });
 
     // 2. Open Table 4 fullscreen -> wait for lazy-loaded FullscreenTableChrome -> click unverified player Dana Cage -> verify Verify action exists
+    // Opening a table fullscreen unmounts the underlying CommanderLayout fleet grid so ONLY the Table Tablet screen renders.
     await page.getByText(/Table 4/i).first().click();
     await expect(page.getByRole('button', { name: /Close Fullscreen/i })).toBeVisible({ timeout: 10_000 });
     const danaSeats = page.locator('.ca-seat').filter({ hasText: /Dana Cage/i });
-    await expect(danaSeats).toHaveCount(2, { timeout: 10_000 });
+    await expect(danaSeats).toHaveCount(1, { timeout: 10_000 });
     await danaSeats.last().getByText(/Dana Cage/i).click();
 
     await expect(page.getByRole('button', { name: /\bVerify\b/i }).first()).toBeVisible({ timeout: 10_000 });

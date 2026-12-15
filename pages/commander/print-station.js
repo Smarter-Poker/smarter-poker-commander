@@ -109,6 +109,10 @@ const PrinterHealthBanner = dynamic(
   () => import('../../src/components/commander/print/PrinterHealthBanner'),
   { ssr: false }
 );
+const PrintStationQrBar = dynamic(
+  () => import('../../src/components/commander/print/PrintStationQrBar'),
+  { ssr: false }
+);
 
 const POLL_INTERVAL = 15000;
 const AUTO_PRINT_KEY = 'commander_print_station_autoprint';
@@ -679,6 +683,9 @@ export default function PrintStation() {
   const [tab, setTab] = useState('queue');
   const [toast, setToast] = useState(null);
   const [autoPrint, setAutoPrint] = useState(true);
+  const [followMeHold, setFollowMeHold] = useState(false);
+  const followMeHoldRef = useRef(false);
+  followMeHoldRef.current = followMeHold;
   const [chimeOn, setChimeOn] = useState(true);
   const [popupBlocked, setPopupBlocked] = useState(false);
   const [flash, setFlash] = useState(null);
@@ -1260,6 +1267,9 @@ export default function PrintStation() {
       );
       for (const job of ordered) {
         if (!mountedRef.current || popupBlockedRef.current || !autoPrintRef.current) break;
+        if (followMeHoldRef.current && ['payout', 'w2g', 'tax', 'jackpot'].includes(String(job?.job_type || '').toLowerCase())) {
+          continue;
+        }
         if (attemptedRef.current.has(job.id)) continue;
         attemptedRef.current.add(job.id);
         const ok = await printJob(job, { silent: true });
@@ -2479,6 +2489,16 @@ export default function PrintStation() {
 
             {/* Live Thermal Printer Hardware & Spool Alert Strip */}
             <PrinterHealthBanner />
+
+            {/* Follow-Me Secure Badge Release & 1-Tap QR Reprint Bar */}
+            <PrintStationQrBar
+              venueId={venueId}
+              venueName={getStaffData()?.venue_name || 'Club Commander'}
+              queued={queued}
+              recent={recent}
+              onPrintJob={(job) => printJob(job, { silent: false, isReprint: job?.status !== 'queued' })}
+              onFollowMeChange={setFollowMeHold}
+            />
 
             {/* Popup Blocked Banner */}
             {popupBlocked && (

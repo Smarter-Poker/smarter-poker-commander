@@ -22,7 +22,13 @@ import { Trophy, LayoutGrid, Users, Monitor, Loader2, RefreshCw, X, ArrowRightLe
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { buildThermalReceiptsForJob, printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
-import { getStaffData } from '../../../../src/lib/commander/clientAuth';
+import { getStaffData, getVenueId } from '../../../../src/lib/commander/clientAuth';
+import {
+  HARDWARE_SCAN_EVENT,
+  isMemberCardScan,
+  isStaffBadgeScan,
+} from '../../../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
 import { useConfirmAction } from "../../../../src/components/commander/shared/ConfirmModal";
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import { useDirectorFloorSafety } from '../../../../src/hooks/useDirectorFloorSafety';
@@ -162,6 +168,109 @@ export default function TDTablesMap() {
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
+
+  // Direct Hardware QR / Dealer Badge Scanner on TD Tables Map
+  useEffect(() => {
+    if (!tournamentId) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!parsed) return;
+      const vid = floor?.tournament?.venue_id || getVenueId();
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+
+      if (isStaffBadgeScan(parsed)) {
+        if (!selectedTable?.table_number) return;
+        event.preventDefault();
+        try {
+          const res = await commanderFetch('/api/commander/tables/dealer-scan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              qr_code: code,
+              table_number: Number(selectedTable.table_number),
+              ...(vid ? { venue_id: vid } : {}),
+            }),
+          });
+          const json = await readJson(res);
+          if (!res.ok || !json?.success) {
+            playScanTone('error');
+            setToast({ type: 'error', text: apiError(json, 'Could Not Scan Dealer Into Table') });
+            return;
+          }
+          const d = apiData(json);
+          const dName = d.dealer_name || d.dealer?.name || 'Dealer';
+          playScanTone('success');
+          broadcastChange('dealers');
+          broadcastChange('tables');
+          setToast({ type: 'success', text: `Dealer ${dName} Scanned Into Table ${selectedTable.table_number}` });
+        } catch {
+          playScanTone('error');
+          setToast({ type: 'error', text: 'Network Error Scanning Dealer Badge' });
+        }
+        return;
+      }
+
+      if (!isMemberCardScan(parsed) || !vid) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const member = apiData(json).member;
+        if (!res.ok || !json?.success || !member?.id) {
+          playScanTone('error');
+          setToast({ type: 'error', text: apiError(json, 'Member Card Not Found') });
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
+        const normName = fullName.toLowerCase();
+        const targetIds = new Set([member.id, member.user_id].filter(Boolean).map(String));
+        let matchedTable = null;
+        let matchedSeat = null;
+        for (const t of asArray(floor?.tables)) {
+          const found = asArray(t?.players).find((p) => {
+            const pUid = p.user_id || p.player_id;
+            if (pUid && targetIds.has(String(pUid))) return true;
+            if (p.member_id && targetIds.has(String(p.member_id))) return true;
+            return normName && String(p.player_name || '').trim().toLowerCase() === normName;
+          });
+          if (found) {
+            matchedTable = t;
+            matchedSeat = found.seat_number || null;
+            break;
+          }
+        }
+        if (matchedTable) {
+          playScanTone('success');
+          setSelectedTable(matchedTable);
+          recordScanTelemetry({
+            venueId: vid,
+            eventType: 'td_qr_scan',
+            message: `TD Tables QR Jump: ${fullName} -> Table ${matchedTable.table_number}`,
+            memberId: member.id,
+            tableNumber: Number(matchedTable.table_number),
+          });
+          setToast({
+            type: 'success',
+            text: `${fullName} Seated At Table ${matchedTable.table_number}${matchedSeat ? ` Seat ${matchedSeat}` : ''}`,
+          });
+        } else {
+          playScanTone('alert');
+          setToast({ type: 'error', text: `${fullName} Does Not Hold An Active Table Seat In This Tournament` });
+        }
+      } catch {
+        playScanTone('error');
+        setToast({ type: 'error', text: 'Could Not Look Up Tournament Seat' });
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [tournamentId, floor, selectedTable]);
 
   const floorRead = useRef(0);
   const fetchFloor = useCallback(async (signal) => {
