@@ -33,6 +33,14 @@ import {
   denyWrongDeviceTable,
   broadcastTableSync,
 } from '../../../src/lib/commander/tableTabletAuth';
+import { computePushStringMismatch } from '../../../src/lib/commander/dealerString';
+import {
+  isFloorRequestId,
+  floorStepKey,
+  claimFloorReceipt,
+  settleFloorReceipt,
+  receiptConflict,
+} from '../../../src/lib/commander/floorOperationServer';
 
 let _supabase = null;
 function getSupabase() {
@@ -118,6 +126,7 @@ export default async function handler(req, res) {
               if (!isDealerEligibleRole(staffBadge.role)) {
                   return res.status(403).json({
                       success: false,
+                      code: 'NON_DEALER_ROLE',
                       error: `${staffBadge.display_name || 'Staff Member'} Is A ${staffBadge.role}, Not A Dealer`,
                   });
               }
@@ -144,6 +153,7 @@ export default async function handler(req, res) {
           if (member && (member.membership_status === 'suspended' || member.membership_status === 'banned')) {
               return res.status(403).json({
                   success: false,
+                  code: 'STAFF_INACTIVE',
                   error: 'Employee Account Is Suspended Or Banned.'
               });
           }
@@ -184,6 +194,34 @@ export default async function handler(req, res) {
 
           if (!dealerId) {
               return res.status(500).json({ success: false, error: 'Could Not Resolve Dealer Record' });
+          }
+
+          // Optional Idempotency-Key deduplication for >60s offline Wi-Fi replay safety
+          const rawIdemHeader = req.headers?.['idempotency-key'] || req.headers?.['x-idempotency-key'] || '';
+          const rawIdem = String(Array.isArray(rawIdemHeader) ? rawIdemHeader[0] : rawIdemHeader || '').trim();
+          const receiptKey = rawIdem
+              ? (isFloorRequestId(rawIdem) ? rawIdem : floorStepKey(rawIdem, 'dealer_scan_in'))
+              : null;
+          let receiptClaimed = false;
+          if (receiptKey) {
+              try {
+                  const claim = await claimFloorReceipt(
+                      getSupabase(),
+                      venueId,
+                      receiptKey,
+                      'dealer_scan_in',
+                      { qr_code: String(qr_code || '').trim(), table_number: tableNum },
+                  );
+                  if (claim.state === 'replay' && claim.result) {
+                      return res.status(200).json({ success: true, data: { ...claim.result, replayed: true } });
+                  }
+                  if (claim.state === 'pending' || claim.state === 'changed') {
+                      return receiptConflict(res, claim);
+                  }
+                  receiptClaimed = true;
+              } catch (receiptErr) {
+                  console.warn('[dealer/scan-in] idempotency receipt warning (non-fatal):', receiptErr?.message || receiptErr);
+              }
           }
 
           // Capture outgoing dealer on this table so push completion is auditable
@@ -244,6 +282,41 @@ export default async function handler(req, res) {
               }
           }
 
+          // Live push-string mismatch check (using active rotations BEFORE closing prior table rotation)
+          let pushStringWarning = null;
+          try {
+              const { data: inUseTables, error: inUseTablesErr } = await getSupabase()
+                  .from('commander_tables')
+                  .select('table_number')
+                  .eq('venue_id', venueId)
+                  .eq('status', 'in_use')
+                  .limit(100);
+              if (inUseTablesErr) {
+                  console.warn('[dealer/scan-in] in-use tables read warning:', inUseTablesErr.message || inUseTablesErr);
+              }
+              const { data: dealerActiveRots, error: dealerActiveRotsErr } = await getSupabase()
+                  .from('commander_dealer_rotations')
+                  .select('dealer_id, table_number, ended_at')
+                  .eq('venue_id', venueId)
+                  .eq('dealer_id', dealerId)
+                  .is('ended_at', null)
+                  .limit(5);
+              if (dealerActiveRotsErr) {
+                  console.warn('[dealer/scan-in] active dealer rotation read warning:', dealerActiveRotsErr.message || dealerActiveRotsErr);
+              }
+              if (!inUseTablesErr && !dealerActiveRotsErr) {
+                  pushStringWarning = computePushStringMismatch({
+                      dealerId,
+                      dealerName,
+                      targetTableNumber: tableNum,
+                      inUseTables: Array.isArray(inUseTables) ? inUseTables : [],
+                      activeRotations: Array.isArray(dealerActiveRots) ? dealerActiveRots : [],
+                  });
+              }
+          } catch (psErr) {
+              console.warn('[dealer/scan-in] live push-string check warning:', psErr?.message || psErr);
+          }
+
           // End any remaining open rotation for this table or for this dealer at another table (with duration_minutes)
           const { data: dealerPriorRots, error: dealerPriorErr } = await getSupabase()
               .from('commander_dealer_rotations')
@@ -275,7 +348,6 @@ export default async function handler(req, res) {
 
           // Create new rotation assignment. rotation_date is the venue's
           // business date (honoring both venue timezone and rollover hour).
-          const pushStringWarning = null;
           const { timeZone: rotationTimeZone, rolloverHour: rotationRolloverHour } = await fetchVenueBusinessContext(getSupabase(), venueId);
           const { data: rotation, error: rotationError } = await getSupabase()
               .from('commander_dealer_rotations')
@@ -345,27 +417,37 @@ export default async function handler(req, res) {
               reason: 'dealer_scan_in',
           });
 
+          const responseData = {
+              // 2026-07-28 audit fix: minimum the screen needs. Dropped id,
+              // first_name, last_name, member_number and member_type - no caller
+              // reads them. The tablets render only name, photo_url, started_at.
+              dealer: {
+                  name: dealerName,
+                  photo_url: staffBadge?.photo_url || member?.photo_url || null,
+                  started_at: rotation.started_at
+              },
+              rotation_id: rotation.id,
+              table_number: tableNum,
+              started_at: rotation.started_at,
+              rotation_completed: true,
+              previous_dealer_ended: previousDealerEnded,
+              ...(pushStringWarning ? { push_string_warning: pushStringWarning } : {}),
+              message: previousDealerEnded
+                  ? `${dealerName} Replaced ${previousDealerEnded} At Table ${tableNum}`
+                  : `${dealerName} Is Now Dealing At Table ${tableNum}`
+          };
+
+          if (receiptClaimed && receiptKey) {
+              try {
+                  await settleFloorReceipt(getSupabase(), venueId, receiptKey, responseData);
+              } catch (settleErr) {
+                  console.warn('[dealer/scan-in] idempotency settle warning:', settleErr?.message || settleErr);
+              }
+          }
+
           return res.status(200).json({
               success: true,
-              data: {
-                  // 2026-07-28 audit fix: minimum the screen needs. Dropped id,
-                  // first_name, last_name, member_number and member_type - no caller
-                  // reads them. The tablets render only name, photo_url, started_at.
-                  dealer: {
-                      name: dealerName,
-                      photo_url: staffBadge?.photo_url || member?.photo_url || null,
-                      started_at: rotation.started_at
-                  },
-                  rotation_id: rotation.id,
-                  table_number: tableNum,
-                  started_at: rotation.started_at,
-                  rotation_completed: true,
-                  previous_dealer_ended: previousDealerEnded,
-                  ...(pushStringWarning ? { push_string_warning: pushStringWarning } : {}),
-                  message: previousDealerEnded
-                      ? `${dealerName} Replaced ${previousDealerEnded} At Table ${tableNum}`
-                      : `${dealerName} Is Now Dealing At Table ${tableNum}`
-              }
+              data: responseData
           });
       } catch (err) {
           console.warn('Dealer scan-in error:', err);

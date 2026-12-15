@@ -2105,9 +2105,10 @@ export default function TabletDisplay() {
                                 handleBackgroundDealerBadge(scan.value);
                                 return;
                             }
-                            setSeatScanTarget(firstOpenSeat);
+                            const isStaffFeltScan = scan?.kind === 'staff_badge' || /^(?:STAFF|DLR)-/i.test(String(scan?.value || ''));
+                            setSeatScanTarget(isStaffFeltScan ? null : firstOpenSeat);
                             setSeatScanInitialCode(scan.value);
-                            setSeatScanIntent('auto');
+                            setSeatScanIntent(isStaffFeltScan ? 'dealer' : 'auto');
                             setSeatScanOpen(true);
                         }}
                         onSessionUpdated={() => {
@@ -2404,6 +2405,16 @@ export default function TabletDisplay() {
                                         </div>
                                         {!preview && <div className="ca-seat__meta">Tap To Scan</div>}
                                     </div>
+                                    {dealer?.started_at && (() => {
+                                        const startMs = Date.parse(dealer.started_at);
+                                        if (!Number.isFinite(startMs)) return null;
+                                        const mins = Math.max(0, Math.floor((now - startMs) / 60000));
+                                        return (
+                                            <span style={{ fontSize: sp(10, 7), fontWeight: 700, color: mins >= 35 ? '#EF4444' : '#BDD0E2', marginTop: 1 }}>
+                                                {mins}m
+                                            </span>
+                                        );
+                                    })()}
                                 </div>
 
                                 {/* Seat badges (including Paused, Meal Break, Missed Blinds) */}

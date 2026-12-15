@@ -35,3 +35,42 @@ export function pickIncomingDealer({ dealers, dealingIds, goingToBreakId = null,
     .sort(byRest);
   return onBreak[0] || null;
 }
+
+/**
+ * Pure push-string verification helper.
+ * When a dealer is currently dealing on table T_i of the ordered active string
+ * `[T_1, T_2, ..., T_n]`, a normal push advances them to `T_{i+1}`.
+ * If they scan into a different table than `T_{i+1}`, returns a human-readable warning
+ * string; otherwise returns null.
+ */
+export function computePushStringMismatch({
+  dealerId,
+  dealerName,
+  targetTableNumber,
+  inUseTables = [],
+  activeRotations = [],
+}) {
+  if (!dealerId || !Number.isFinite(Number(targetTableNumber))) return null;
+  const targetNum = Number(targetTableNumber);
+  const orderedNums = Array.from(
+    new Set(
+      (Array.isArray(inUseTables) ? inUseTables : [])
+        .map((t) => Number(typeof t === 'object' ? t?.table_number : t))
+        .filter((n) => Number.isFinite(n) && n > 0)
+    )
+  ).sort((a, b) => a - b);
+  if (orderedNums.length < 2) return null;
+
+  const currentRot = (Array.isArray(activeRotations) ? activeRotations : []).find(
+    (r) => r && r.dealer_id && String(r.dealer_id) === String(dealerId) && !r.ended_at
+  );
+  if (!currentRot || currentRot.table_number == null) return null;
+  const currentNum = Number(currentRot.table_number);
+  if (!Number.isFinite(currentNum) || currentNum === targetNum) return null;
+
+  const idx = orderedNums.indexOf(currentNum);
+  if (idx === -1 || idx + 1 >= orderedNums.length) return null;
+  const expectedTable = orderedNums[idx + 1];
+  if (expectedTable === targetNum) return null;
+  return `Push String Expected ${String(dealerName || 'Dealer').trim()} At Table ${expectedTable}`;
+}

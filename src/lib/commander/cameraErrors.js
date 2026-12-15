@@ -132,3 +132,48 @@ export async function probeCameraPermissionState() {
   }
   return 'unknown';
 }
+
+// Lightweight, zero-PII camera & QR decode health metrics for tablet diagnostics
+const _scanMetrics = {
+  native_decodes: 0,
+  wasm_decodes: 0,
+  total_decode_ms: 0,
+  decode_samples: 0,
+  last_decode_ms: null,
+  error_counts: {},
+};
+
+export function recordCameraScanMetric({ engine = null, decodeMs = null, errorCode = null } = {}) {
+  if (engine === 'native') _scanMetrics.native_decodes += 1;
+  else if (engine === 'zxing-wasm' || engine === 'wasm') _scanMetrics.wasm_decodes += 1;
+  if (typeof decodeMs === 'number' && Number.isFinite(decodeMs) && decodeMs >= 0) {
+    _scanMetrics.total_decode_ms += decodeMs;
+    _scanMetrics.decode_samples += 1;
+    _scanMetrics.last_decode_ms = Math.round(decodeMs);
+  }
+  if (errorCode && typeof errorCode === 'string') {
+    const key = errorCode.trim().slice(0, 48);
+    if (key) _scanMetrics.error_counts[key] = (_scanMetrics.error_counts[key] || 0) + 1;
+  }
+}
+
+export function getCameraScanMetrics() {
+  return {
+    native_decodes: _scanMetrics.native_decodes,
+    wasm_decodes: _scanMetrics.wasm_decodes,
+    avg_decode_ms: _scanMetrics.decode_samples > 0
+      ? Math.round(_scanMetrics.total_decode_ms / _scanMetrics.decode_samples)
+      : null,
+    last_decode_ms: _scanMetrics.last_decode_ms,
+    error_counts: { ..._scanMetrics.error_counts },
+  };
+}
+
+export function resetCameraScanMetricsForTests() {
+  _scanMetrics.native_decodes = 0;
+  _scanMetrics.wasm_decodes = 0;
+  _scanMetrics.total_decode_ms = 0;
+  _scanMetrics.decode_samples = 0;
+  _scanMetrics.last_decode_ms = null;
+  _scanMetrics.error_counts = {};
+}
