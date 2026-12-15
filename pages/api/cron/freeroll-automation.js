@@ -19,6 +19,8 @@ import { getExcludedPlayerIdsForVenue } from '../../../src/lib/commander/selfExc
 import { QUALIFICATION_COLUMNS } from '../../../src/lib/commander/rewardPointsRetirement';
 import { normalizeFreerollSettings } from '../../../src/lib/commander/freerollTemplates';
 import {
+  createSignedRsvpToken,
+  buildRsvpDeepLink,
   createDualSignedRsvpLinks,
   deliverFreerollNotifications,
 } from '../../../src/lib/commander/freerollDelivery';
@@ -105,7 +107,7 @@ export default async function handler(req, res) {
       const { data: page, error } = await supabase
         .from('commander_freerolls')
         .select('*')
-        .in('status', ['upcoming', 'qualifying', 'closed', 'completed'])
+        .in('status', ['upcoming', 'qualifying', 'closed', 'running', 'completed'])
         .range(from, from + pageSize - 1);
       if (error) throw error;
       const list = page || [];
@@ -123,6 +125,7 @@ export default async function handler(req, res) {
     let rsvpBlasted = 0;
     let bubbleNudged = 0;
     let rolledOver = 0;
+    let expiredAlternateCalls = 0;
 
     for (const fr of freerolls) {
       const settings = normalizeFreerollSettings(fr.settings);
@@ -138,8 +141,18 @@ export default async function handler(req, res) {
       const hasRolloverAuto =
         fr.status === 'completed' &&
         Boolean(settings.recurring?.auto_rollover || fr.recurrence_rule?.auto_rollover);
+      const altState =
+        fr.alternate_call_state &&
+        typeof fr.alternate_call_state === 'object' &&
+        !Array.isArray(fr.alternate_call_state)
+          ? fr.alternate_call_state
+          : null;
+      const altExpMs = altState?.expires_at ? Date.parse(String(altState.expires_at)) : NaN;
+      const hasExpiredAlternateCall =
+        fr.status !== 'completed' &&
+        Boolean(altState?.active === true && Number.isFinite(altExpMs) && altExpMs <= nowMs);
 
-      if (!hasActiveAuto && !hasRolloverAuto) continue;
+      if (!hasActiveAuto && !hasRolloverAuto && !hasExpiredAlternateCall) continue;
 
       processed += 1;
 
@@ -427,6 +440,132 @@ export default async function handler(req, res) {
             rolledOver += 1;
           }
         }
+
+        // (f) Auto-Expire Stale Alternate Call-Ups & Advance Next Waiting Alternate
+        if (hasExpiredAlternateCall) {
+          const skippedIds = Array.isArray(altState.skipped_ids)
+            ? [...altState.skipped_ids.map((id) => String(id))]
+            : [];
+          if (altState.qualification_id && !skippedIds.includes(String(altState.qualification_id))) {
+            skippedIds.push(String(altState.qualification_id));
+          }
+          const skippedSet = new Set(skippedIds);
+          const countdownMinutes = Math.max(
+            1,
+            Math.min(60, Number(settings.alternate_callup?.claim_countdown_minutes ?? 5) || 5)
+          );
+
+          let nextAlt = null;
+          const autoAdvance = settings.alternate_callup?.auto_advance_on_expire !== false;
+          if (autoAdvance) {
+            let excludedSet = null;
+            try {
+              excludedSet = await getExcludedSetFailClosed();
+            } catch (exErr) {
+              console.warn(
+                '[cron/freeroll-automation] Alternate advance self-exclusion unavailable for venue',
+                fr.venue_id,
+                exErr?.message || exErr
+              );
+            }
+
+            if (excludedSet) {
+              const { data: altRows, error: altErr } = await supabase
+                .from('commander_freeroll_qualifications')
+                .select('id, freeroll_id, player_id, player_name, rsvp_status, seat_priority, points_earned, hours_logged')
+                .eq('freeroll_id', fr.id)
+                .eq('is_alternate', true)
+                .order('seat_priority', { ascending: true, nullsFirst: false })
+                .order('points_earned', { ascending: false, nullsFirst: false })
+                .order('hours_logged', { ascending: false, nullsFirst: false })
+                .limit(100);
+              if (altErr) throw altErr;
+
+              nextAlt =
+                (altRows || []).find(
+                  (a) =>
+                    a &&
+                    !skippedSet.has(String(a.id)) &&
+                    !['declined', 'no_show'].includes(String(a.rsvp_status || '').toLowerCase()) &&
+                    !(a.player_id && excludedSet.has(String(a.player_id)))
+                ) || null;
+            }
+          }
+
+          const nextState = nextAlt
+            ? {
+                active: true,
+                qualification_id: nextAlt.id,
+                player_id: nextAlt.player_id || null,
+                player_name: nextAlt.player_name || 'Alternate',
+                called_at: nowIso,
+                expires_at: new Date(nowMs + countdownMinutes * 60000).toISOString(),
+                claim_countdown_minutes: countdownMinutes,
+                skipped_ids: skippedIds,
+                expired_previous_at: nowIso,
+              }
+            : {
+                active: false,
+                qualification_id: null,
+                player_id: null,
+                player_name: null,
+                called_at: null,
+                expires_at: null,
+                claim_countdown_minutes: countdownMinutes,
+                skipped_ids: skippedIds,
+                expired_at: nowIso,
+                updated_at: nowIso,
+              };
+
+          const { error: altUpdErr } = await supabase
+            .from('commander_freerolls')
+            .update({ alternate_call_state: nextState, updated_at: nowIso })
+            .eq('id', fr.id)
+            .eq('venue_id', fr.venue_id);
+          if (altUpdErr) throw altUpdErr;
+
+          if (nextAlt && nextAlt.player_id) {
+            const rsvpToken = createSignedRsvpToken({
+              freerollId: fr.id,
+              qualificationId: nextAlt.id,
+              playerId: nextAlt.player_id,
+              venueId: fr.venue_id,
+              status: 'confirmed',
+            });
+            const actionUrl = buildRsvpDeepLink(rsvpToken);
+            await deliverFreerollNotifications(
+              supabase,
+              [
+                {
+                  venue_id: fr.venue_id,
+                  player_id: nextAlt.player_id,
+                  notification_type: 'promotion',
+                  channel: 'in_app',
+                  title: `Alternate Seat Open: ${fr.name}`,
+                  message: `You Are On The Clock For ${fr.name}! Report To The Podium Within ${countdownMinutes} Minutes To Claim Your Seat.`,
+                  status: 'sent',
+                  sent_at: nowIso,
+                  metadata: {
+                    kind: 'freeroll_alternate_callup',
+                    requested_type: 'freeroll_alternate_callup',
+                    freeroll_id: fr.id,
+                    qualification_id: nextAlt.id,
+                    expires_at: nextState.expires_at,
+                    action_url: actionUrl,
+                    auto_dispatched: true,
+                  },
+                },
+              ],
+              {
+                pushTag: 'freeroll-alternate-callup',
+                smsEnabled: Boolean(settings.alternate_callup?.auto_page_sms_push),
+              }
+            );
+          }
+
+          fr.alternate_call_state = nextState;
+          expiredAlternateCalls += 1;
+        }
       } catch (itemErr) {
         console.warn('[cron/freeroll-automation] item error for freeroll', fr.id, itemErr?.message || itemErr);
       }
@@ -442,6 +581,7 @@ export default async function handler(req, res) {
         rsvp_blasted: rsvpBlasted,
         bubble_nudged: bubbleNudged,
         rolled_over: rolledOver,
+        expired_alternate_calls: expiredAlternateCalls,
       },
     });
   } catch (err) {

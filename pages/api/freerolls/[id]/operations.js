@@ -52,6 +52,7 @@ import {
 import {
   createSignedRsvpToken,
   buildRsvpDeepLink,
+  createDualSignedRsvpLinks,
   deliverFreerollNotifications,
 } from '../../../../src/lib/commander/freerollDelivery';
 import { buildWinnerSpotlightRecap } from '../../../../src/lib/commander/freerollPhase5Engine';
@@ -462,6 +463,7 @@ async function handleGetOperations(res, supabase, freeroll) {
       series_trend: seriesTrend,
       sister_venues_options: sisterVenuesOptions,
       same_venue_flights: flightsRes.data || [],
+      alternate_call_state: freeroll.alternate_call_state || null,
     },
   });
 }
@@ -539,6 +541,7 @@ async function handleSendRsvpBlast(req, res, supabase, freeroll, guard) {
     return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', EXCLUSION_CHECK_UNAVAILABLE_MESSAGE);
   }
 
+  const settings = normalizeFreerollSettings(freeroll.settings);
   const qualifications = await loadAllQualificationsWithAttendance(supabase, freeroll.id);
   const qualified = qualifications.filter((r) => r.is_qualified && !r.is_alternate);
   const nowIso = new Date().toISOString();
@@ -553,14 +556,13 @@ async function handleSendRsvpBlast(req, res, supabase, freeroll, guard) {
       excludedBlockedCount += 1;
       continue;
     }
-    const rsvpToken = createSignedRsvpToken({
+    const links = createDualSignedRsvpLinks({
       freerollId: freeroll.id,
       qualificationId: q.id,
       playerId: q.player_id,
       venueId: freeroll.venue_id,
-      status: 'confirmed',
+      scheduledDate: freeroll.scheduled_date || null,
     });
-    const actionUrl = buildRsvpDeepLink(rsvpToken);
     notifications.push({
       venue_id: freeroll.venue_id,
       player_id: q.player_id,
@@ -569,7 +571,7 @@ async function handleSendRsvpBlast(req, res, supabase, freeroll, guard) {
       title: `RSVP Required: ${freeroll.name}`,
       message:
         customMessage ||
-        `You Have Qualified For ${freeroll.name}! Confirm Your RSVP To Lock In Your Seat And Starting Stack.`,
+        `You Have Qualified For ${freeroll.name}! Confirm Your Seat: ${links.confirmUrl} | Can't Make It: ${links.declineUrl}`,
       status: 'sent',
       sent_at: nowIso,
       metadata: {
@@ -578,16 +580,24 @@ async function handleSendRsvpBlast(req, res, supabase, freeroll, guard) {
         freeroll_id: freeroll.id,
         qualification_id: q.id,
         freeroll_name: freeroll.name,
-        action_url: actionUrl,
+        action_url: links.confirmUrl,
+        confirm_url: links.confirmUrl,
+        decline_url: links.declineUrl,
+        expires_at_ms: links.expiresAtMs,
       },
     });
   }
 
-  const { inAppCount: sentCount, pushSentCount } = await deliverFreerollNotifications(
-    supabase,
-    notifications,
-    { pushTag: 'freeroll-rsvp' }
-  );
+  const {
+    inAppCount: sentCount,
+    pushSentCount,
+    smsSentCount = 0,
+    emailSentCount = 0,
+  } = await deliverFreerollNotifications(supabase, notifications, {
+    pushTag: 'freeroll-rsvp',
+    smsEnabled: settings.messaging?.sms_enabled !== false,
+    emailEnabled: Boolean(settings.messaging?.email_enabled),
+  });
 
   const { error: updErr } = await supabase
     .from('commander_freerolls')
@@ -605,6 +615,8 @@ async function handleSendRsvpBlast(req, res, supabase, freeroll, guard) {
     metadata: {
       sent_count: sentCount,
       push_sent_count: pushSentCount,
+      sms_sent_count: smsSentCount,
+      email_sent_count: emailSentCount,
       excluded_blocked_count: excludedBlockedCount,
     },
     req,
@@ -615,6 +627,8 @@ async function handleSendRsvpBlast(req, res, supabase, freeroll, guard) {
     data: {
       sent_count: sentCount,
       push_sent_count: pushSentCount,
+      sms_sent_count: smsSentCount,
+      email_sent_count: emailSentCount,
       excluded_blocked_count: excludedBlockedCount,
       rsvp_sent_at: nowIso,
     },
@@ -930,6 +944,50 @@ async function handleRedeemOrRefund(req, res, supabase, freeroll, guard, action)
 
 async function handleRolloverNext(req, res, supabase, freeroll, guard) {
   const settings = normalizeFreerollSettings(freeroll.settings);
+  const existingNextId =
+    freeroll.recurrence_rule?.next_spawned_freeroll_id ||
+    settings.recurring?.next_spawned_freeroll_id ||
+    settings.next_spawned_freeroll_id ||
+    null;
+
+  if (existingNextId) {
+    const { data: existingNext, error: existingNextErr } = await supabase
+      .from('commander_freerolls')
+      .select('*')
+      .eq('id', existingNextId)
+      .eq('venue_id', freeroll.venue_id)
+      .maybeSingle();
+
+    if (existingNextErr) {
+      console.warn('[freerolls/operations] rollover_next lookup warning:', existingNextErr.message);
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        already_spawned: true,
+        next_freeroll_id: existingNextId,
+        freeroll: existingNext
+          ? { ...existingNext, settings: normalizeFreerollSettings(existingNext.settings) }
+          : null,
+        rollover_seeded_count: 0,
+        excluded_blocked_count: 0,
+      },
+    });
+  }
+
+  // Run fail-closed self-exclusion lookup BEFORE inserting the new freeroll row.
+  let excludedSet = null;
+  if (settings.hour_rollover?.enabled) {
+    try {
+      const excludedIds = await getExcludedPlayerIdsForVenue(supabase, freeroll.venue_id);
+      excludedSet = new Set(excludedIds.map((id) => String(id)));
+    } catch (exErr) {
+      console.warn('[freerolls/operations] rollover self-exclusion lookup unavailable:', exErr?.message || exErr);
+      return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', EXCLUSION_CHECK_UNAVAILABLE_MESSAGE);
+    }
+  }
+
   const cadence = settings.recurring?.cadence || freeroll.qualification_period || 'weekly';
   const nextScheduledDate =
     req.body?.scheduled_date ||
@@ -938,6 +996,11 @@ async function handleRolloverNext(req, res, supabase, freeroll, guard) {
   const clonedSettings = {
     ...settings,
     linked_tournament_id: null,
+    recurring: {
+      ...settings.recurring,
+      cadence,
+      next_spawned_freeroll_id: null,
+    },
   };
 
   const nextName = req.body?.name ? String(req.body.name).trim().slice(0, 120) : freeroll.name;
@@ -974,16 +1037,7 @@ async function handleRolloverNext(req, res, supabase, freeroll, guard) {
 
   let rolloverSeededCount = 0;
   let excludedBlockedCount = 0;
-  if (created?.id && settings.hour_rollover?.enabled) {
-    let excludedSet;
-    try {
-      const excludedIds = await getExcludedPlayerIdsForVenue(supabase, freeroll.venue_id);
-      excludedSet = new Set(excludedIds.map((id) => String(id)));
-    } catch (exErr) {
-      console.warn('[freerolls/operations] rollover self-exclusion lookup unavailable:', exErr?.message || exErr);
-      return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', EXCLUSION_CHECK_UNAVAILABLE_MESSAGE);
-    }
-
+  if (created?.id && settings.hour_rollover?.enabled && excludedSet) {
     const sourceQuals = await loadAllQualificationsWithAttendance(supabase, freeroll.id);
     const nowIso = new Date().toISOString();
     const rolloverRows = [];
@@ -1027,6 +1081,29 @@ async function handleRolloverNext(req, res, supabase, freeroll, guard) {
         .insert(rolloverRows);
       if (rollErr) throw rollErr;
       rolloverSeededCount = rolloverRows.length;
+    }
+  }
+
+  if (created?.id) {
+    const parentUpdatedSettings = {
+      ...settings,
+      next_spawned_freeroll_id: created.id,
+      recurring: {
+        ...settings.recurring,
+        cadence,
+        next_spawned_freeroll_id: created.id,
+      },
+    };
+    const { error: parentStampErr } = await supabase
+      .from('commander_freerolls')
+      .update({
+        settings: parentUpdatedSettings,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', freeroll.id)
+      .eq('venue_id', freeroll.venue_id);
+    if (parentStampErr) {
+      console.warn('[freerolls/operations] rollover_next parent stamp warning:', parentStampErr.message);
     }
   }
 
@@ -2280,7 +2357,10 @@ async function callNextWaitingAlternate({
           },
         },
       ],
-      { pushTag: 'freeroll-alternate-callup' }
+      {
+        pushTag: 'freeroll-alternate-callup',
+        smsEnabled: Boolean(settings?.alternate_callup?.auto_page_sms_push),
+      }
     );
     notified = true;
   }
@@ -2370,10 +2450,45 @@ async function handleClaimCalledAlternate(req, res, supabase, freeroll, guard) {
     freeroll.alternate_call_state && typeof freeroll.alternate_call_state === 'object'
       ? freeroll.alternate_call_state
       : {};
-  const qualId = req.body?.qualification_id || prevState.qualification_id || null;
+  const activeQualId = prevState.qualification_id ? String(prevState.qualification_id) : null;
+  const requestedQualId = req.body?.qualification_id ? String(req.body.qualification_id) : null;
 
-  if (!prevState.active || !qualId) {
+  if (!prevState.active || !activeQualId) {
     return sendError(res, 409, 'NO_ACTIVE_CALL', 'No Active Alternate Call-Up To Claim');
+  }
+  if (requestedQualId && requestedQualId !== activeQualId) {
+    return sendError(
+      res,
+      409,
+      'CALL_MISMATCH',
+      'Qualification ID Does Not Match The Currently Called Alternate'
+    );
+  }
+  const qualId = activeQualId;
+
+  // Fail-closed self-exclusion check before promoting called alternate
+  let targetPlayerId = prevState.player_id || null;
+  if (!targetPlayerId) {
+    const { data: qRow, error: qLookupErr } = await supabase
+      .from('commander_freeroll_qualifications')
+      .select('id, player_id')
+      .eq('id', qualId)
+      .eq('freeroll_id', freeroll.id)
+      .maybeSingle();
+    if (qLookupErr) throw qLookupErr;
+    targetPlayerId = qRow?.player_id || null;
+  }
+  if (targetPlayerId) {
+    const verdict = await checkPlayerSelfExclusion(supabase, {
+      playerId: targetPlayerId,
+      venueId: freeroll.venue_id,
+    });
+    if (verdict?.unavailable) {
+      return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', EXCLUSION_CHECK_UNAVAILABLE_MESSAGE);
+    }
+    if (verdict?.excluded) {
+      return sendError(res, 403, 'SELF_EXCLUDED', 'Player Is Self-Excluded Or Banned From This Venue');
+    }
   }
 
   const nowIso = new Date().toISOString();
@@ -2388,7 +2503,8 @@ async function handleClaimCalledAlternate(req, res, supabase, freeroll, guard) {
       updated_at: nowIso,
     })
     .eq('id', qualId)
-    .eq('freeroll_id', freeroll.id);
+    .eq('freeroll_id', freeroll.id)
+    .eq('is_alternate', true);
   if (promErr) throw promErr;
 
   const nextState = {
@@ -2553,6 +2669,14 @@ async function handleGenerateWinnerRecap(req, res, supabase, freeroll, guard) {
   }
 
   const venue = venueRes.data || null;
+  const venuePageId = venue?.social_hub_page_id ? String(venue.social_hub_page_id).trim() : null;
+  const requestedPageId =
+    req.body?.page_id !== undefined && req.body?.page_id !== null && String(req.body.page_id).trim() !== ''
+      ? String(req.body.page_id).trim()
+      : null;
+  if (requestedPageId && (!venuePageId || requestedPageId !== venuePageId)) {
+    return sendError(res, 403, 'FORBIDDEN', 'Requested Social Page Does Not Belong To This Venue');
+  }
   const qualList = Array.isArray(qualsRes.data) ? qualsRes.data : [];
   const nextEvent = Array.isArray(nextRes.data) && nextRes.data.length > 0 ? nextRes.data[0] : null;
 
@@ -2595,7 +2719,7 @@ async function handleGenerateWinnerRecap(req, res, supabase, freeroll, guard) {
 
   let socialDraftId = null;
   if (req.body?.queue_social_draft === true) {
-    const pageId = req.body?.page_id || venue?.social_hub_page_id || null;
+    const pageId = venuePageId;
     if (pageId) {
       const { data: postRow, error: postErr } = await supabase
         .from('social_page_posts')
