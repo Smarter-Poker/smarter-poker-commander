@@ -116,7 +116,7 @@ test('Dealer Scan-In camera decodes synthetic QR frame, shows push-string warnin
   await expect(page.getByText('Table 1', { exact: false }).first()).toBeVisible({ timeout: 15_000 });
 
   // Open Dealer Scan-In modal from table card / fullscreen dealer button
-  const scanBtn = page.getByRole('button', { name: /dealer|scan/i }).first();
+  const scanBtn = page.getByRole('button', { name: /dealer/i }).first();
   await scanBtn.click();
   await expect(page.getByText('Dealer Scan-In')).toBeVisible({ timeout: 10_000 });
 
