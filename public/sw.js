@@ -14,6 +14,7 @@
  */
 
 const CACHE_NAME = 'commander-shell-v4';
+const ZXING_WASM_CACHE_NAME = 'commander-qr-wasm-v1';
 const PRECACHE_URLS = [
   '/manifest.json',
   '/fonts/commander-tv-tabular.woff2',
@@ -182,7 +183,7 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key !== CACHE_NAME)
+            .filter((key) => key !== CACHE_NAME && key !== ZXING_WASM_CACHE_NAME)
             .map((key) => caches.delete(key))
         )
       )
@@ -235,12 +236,14 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for immutable Next.js static bundles, self-hosted TV fonts, and local TV keep-awake media
+  // Cache-first for immutable Next.js static bundles, self-hosted TV fonts, local TV keep-awake media, and ZXing QR WASM
   if (
     url.pathname.startsWith('/_next/static/') ||
     url.pathname.startsWith('/fonts/') ||
-    url.pathname.startsWith('/media/')
+    url.pathname.startsWith('/media/') ||
+    url.pathname.startsWith('/zxing/')
   ) {
+    const targetCache = url.pathname.startsWith('/zxing/') ? ZXING_WASM_CACHE_NAME : CACHE_NAME;
     event.respondWith(
       caches.match(request).then((cached) => {
         if (cached) return cached;
@@ -250,7 +253,7 @@ self.addEventListener('fetch', (event) => {
           if (response && response.ok && response.type === 'basic' && !isNoStore) {
             const copy = response.clone();
             caches
-              .open(CACHE_NAME)
+              .open(targetCache)
               .then((cache) => cache.put(request, copy))
               .catch(() => {});
           }

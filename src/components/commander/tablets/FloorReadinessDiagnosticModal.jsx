@@ -660,6 +660,27 @@ export default function FloorReadinessDiagnosticModal({
                         </span>
                       )}
 
+                      {/* Slow / Failing Camera Telemetry Badge */}
+                      {!t.camera_denied && t.slow_camera && (
+                        <span
+                          title={`Avg Decode ${t.camera_metrics?.avg_decode_ms ?? '?'}ms · Errors ${t.camera_metrics?.error_count ?? 0}`}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            padding: '3px 8px',
+                            borderRadius: 999,
+                            fontSize: 11,
+                            fontWeight: 700,
+                            background: 'rgba(16, 84, 174, 0.2)',
+                            border: '1px solid rgba(16, 84, 174, 0.65)',
+                            color: '#F2F7FF',
+                          }}
+                        >
+                          {t.camera_metrics?.avg_decode_ms ? `Slow Camera · ${t.camera_metrics.avg_decode_ms}ms` : 'Slow Camera'}
+                        </span>
+                      )}
+
                       {/* Battery Badge (Icon + Text, Never Color-Only) */}
                       {t.low_battery ? (
                         <span

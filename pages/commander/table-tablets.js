@@ -3159,6 +3159,15 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
     }, [stopSeatScannerMedia]);
 
     const handleSeatScan = async (qrData, tableNumber, seatNumber) => {
+        if (!qrData || !tableNumber) return;
+        const trimmedCode = String(qrData).trim();
+        if (/^(?:STAFF|DLR)-/i.test(trimmedCode)) {
+            closeSeatScanner();
+            seatSubmitRef.current = false;
+            setScanningTable(tableNumber);
+            await handleDealerScan(trimmedCode, tableNumber);
+            return;
+        }
         // Previously this cleared playerActionLoading at the end without ever
         // setting it, so seat-in showed no busy state and could re-enable
         // buttons belonging to a different in-flight action.
@@ -3204,7 +3213,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
             seatScannerTimeoutRef.current = null;
             if (scannerGenRef.current !== gen) return;
             try {
-                const { stream } = await acquireTabletCameraStream(facingMode);
+                const stream = await acquireTabletCameraStream(facingMode);
                 // If scanner was closed or flipped while getUserMedia was pending, release tracks immediately
                 if (scannerGenRef.current !== gen) {
                     stream.getTracks().forEach((t) => { try { t.onended = null; } catch { /* ignore */ } t.stop(); });

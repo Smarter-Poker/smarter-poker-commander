@@ -25,7 +25,7 @@ import { apiData, asArray, apiFailed, apiError, readJson } from '../../src/lib/c
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
-import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 import useClientNow, { formatClientTime, formatClientDate } from '../../src/hooks/useClientNow';
 import { HARDWARE_SCAN_EVENT, isStaffBadgeScan } from '../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
@@ -605,6 +605,9 @@ export default function DealersPage() {
   const [busyDealerId, setBusyDealerId] = useState(null);
   const [missingStaffDealers, setMissingStaffDealers] = useState([]);
   const [syncingRoster, setSyncingRoster] = useState(false);
+  const [testScanOpen, setTestScanOpen] = useState(false);
+  const [testScanCode, setTestScanCode] = useState('');
+  const [testScanResult, setTestScanResult] = useState(null);
   const [now, setNow] = useClientNow({ asNumber: true });
   const [toast, setToast] = useState(null);
 
@@ -1135,7 +1138,88 @@ export default function DealersPage() {
               Print Dealer Badges
             </button>
           )}
+          {dealers.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setTestScanCode('');
+                setTestScanResult(null);
+                setTestScanOpen(true);
+              }}
+              className="my-1.5 px-3 py-1.5 min-h-[36px] cmd-btn cmd-btn-secondary text-xs font-semibold whitespace-nowrap"
+            >
+              Test-Scan Badge
+            </button>
+          )}
         </div>
+
+        <SatinDialog
+          id="dealer-test-scan-modal"
+          open={testScanOpen}
+          onDismiss={() => setTestScanOpen(false)}
+          label="Test-Scan Dealer Badge"
+          sheetClassName="max-w-md w-full p-5"
+        >
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-[#F2F7FF]">Test-Scan Dealer Badge</h2>
+              <button type="button" onClick={() => setTestScanOpen(false)} className="text-xs text-[#BDD0E2] hover:text-white px-2 py-1">Close</button>
+            </div>
+            <p className="text-xs text-[#BDD0E2]">
+              Scan Or Paste A Printed STAFF- Dealer QR Code To Verify Active Roster Matching Before Going To The Floor.
+            </p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const norm = String(testScanCode || '').trim().toUpperCase();
+                if (!norm) return;
+                const suffix = norm.startsWith('STAFF-') ? norm.split('-').slice(2).join('-') : norm;
+                const match = dealers.find((d) => {
+                  if (!d) return false;
+                  const emp = String(d.employee_id || '').toUpperCase();
+                  const idPrefix = String(d.id || '').slice(0, 8).toUpperCase();
+                  return (emp && (emp === norm || emp === suffix || norm.includes(emp)))
+                    || (idPrefix && (norm.endsWith(idPrefix) || suffix === idPrefix));
+                });
+                if (match) {
+                  setTestScanResult({
+                    ok: match.is_active !== false,
+                    name: match.name,
+                    status: match.is_active !== false ? 'Ready For Table Tablets' : 'Dealer Inactive In Roster',
+                    games: Array.isArray(match.certified_games) && match.certified_games.length > 0 ? match.certified_games.join(', ').toUpperCase() : 'All Games',
+                  });
+                } else {
+                  setTestScanResult({
+                    ok: false,
+                    name: norm,
+                    status: 'Not Matched In Active Dealer Roster - Run Sync Staff Roster First',
+                    games: null,
+                  });
+                }
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="text"
+                value={testScanCode}
+                onChange={(e) => setTestScanCode(e.target.value)}
+                placeholder="STAFF-VENUE-CODE"
+                aria-label="Dealer Badge Code"
+                className="flex-1 px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-[#F2F7FF]"
+              />
+              <SatinButton type="submit" variant="primary" size="sm" className="px-4 py-2 text-xs font-semibold">
+                Verify
+              </SatinButton>
+            </form>
+            {testScanResult && (
+              <div role="status" className={`p-3 rounded-lg border text-xs ${testScanResult.ok ? 'bg-[#1054AE]/20 border-[#1054AE] text-[#F2F7FF]' : 'bg-[#EF4444]/15 border-[#EF4444]/60 text-[#FCA5A5]'}`}>
+                <p className="font-bold">{testScanResult.name}</p>
+                <p className="mt-0.5">{testScanResult.status}</p>
+                {testScanResult.games && <p className="mt-0.5 opacity-80">Certified: {testScanResult.games}</p>}
+              </div>
+            )}
+          </div>
+        </SatinDialog>
 
         <main className="max-w-4xl mx-auto px-4 py-6 space-y-6">
           {missingStaffDealers.length > 0 && (

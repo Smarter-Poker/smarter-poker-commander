@@ -5,7 +5,8 @@ import { createPortal } from 'react-dom';
 import { apiData } from '../../lib/commander/apiShape';
 import { deviceCredentialHeaders } from '../../lib/commander/tabletCredentialClient';
 import { SatinButton, SatinDialog } from './shared/Satin';
-import MysteryChestStage from './MysteryChestStage';
+import MysteryChestStage, { chestArtwork } from './MysteryChestStage';
+import useMysteryChestAudio from './useMysteryChestAudio';
 import s from './MysteryChestOverlay.module.css';
 
 export default function MysteryChestOverlay(props) {
@@ -24,7 +25,7 @@ export default function MysteryChestOverlay(props) {
   return <LiveRound key={scope + id} {...props} tournamentId={id} retained={retained} onEmpty={() => setLast(null)} />;
 }
 
-function LiveRound({ tournamentId, role, tableNumber, venueId, request, retained, onEmpty }) {
+function LiveRound({ tournamentId, role, tableNumber, venueId, tvVolume, request, retained, onEmpty }) {
   const [state, setState] = useState(null);
   const [sending, setSending] = useState('');
   const [notice, setNotice] = useState('');
@@ -43,6 +44,15 @@ function LiveRound({ tournamentId, role, tableNumber, venueId, request, retained
   const draw = state?.draw;
   const revealed = Number.isInteger(draw?.selected);
   const canPick = director || (tablet && Number(draw?.tableNumber) === Number(tableNumber));
+
+  const minimized = !!draw && hiddenId === draw.id && !revealed && !draw.paused;
+  const audio = useMysteryChestAudio({ draw, minimized, role, tableNumber, tvVolume, offline });
+
+  useEffect(() => {
+    // Warm the shared atlas before the first knockout, outside the pick path.
+    const art = new Image();
+    art.src = chestArtwork();
+  }, []);
 
   useEffect(() => {
     let closed = false;
@@ -113,6 +123,7 @@ function LiveRound({ tournamentId, role, tableNumber, venueId, request, retained
   async function command(action, pick) {
     if (!draw || busy.current || offline || !canPick || (action !== 'pick' && !director)) return;
     busy.current = true;
+    if (action === 'pick') audio.pick();
     ++generation.current;
     setSending(action);
     setNotice('');
@@ -149,7 +160,6 @@ function LiveRound({ tournamentId, role, tableNumber, venueId, request, retained
   }
 
   if (!draw || !host) return null;
-  const minimized = hiddenId === draw.id && !revealed && !draw.paused;
   const controls = director || (tablet && !revealed && !draw?.paused) || offline || notice;
   const dismiss = !revealed && !draw.paused && role !== 'display' ? () => setHiddenId(draw.id) : undefined;
   return createPortal(minimized ? (
@@ -169,6 +179,18 @@ function LiveRound({ tournamentId, role, tableNumber, venueId, request, retained
           {dismiss && <SatinButton disabled={!!sending} onClick={dismiss}>Minimize</SatinButton>}
         </div>}
       </MysteryChestStage>
+      {audio.visible && (
+        <SatinButton className={s.audio} variant="ghost" onClick={audio.toggle}
+          aria-label={audio.enabled ? 'Mute Audio Alerts' : 'Unmute Audio Alerts'}>
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor"
+            strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 9h4l5-4v14l-5-4H3z" />
+            {audio.enabled
+              ? <path d="M15.5 8a5.5 5.5 0 0 1 0 8m3-11a9.5 9.5 0 0 1 0 14" />
+              : <path d="m16 10 5 5m0-5-5 5" />}
+          </svg>
+        </SatinButton>
+      )}
     </SatinDialog>
   ), host);
 }

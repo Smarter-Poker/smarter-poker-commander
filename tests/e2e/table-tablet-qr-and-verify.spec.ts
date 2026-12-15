@@ -873,6 +873,7 @@ test('The dealer rail stays horizontal and player names stay below portraits in 
     const seats = surface.locator('[data-seat]');
     await expect(seats).toHaveCount(9, { timeout: 20000 });
     await expect(surface.locator('.tt-art').first()).toBeVisible();
+    await page.evaluate(() => (document.fullscreenElement ? document.exitFullscreen().catch(() => {}) : undefined));
     for (const [width,height] of [[1024,768],[768,1024],[1280,800],[800,480]]) {
       await page.setViewportSize({width,height});
       await expect(surface).toBeVisible();
