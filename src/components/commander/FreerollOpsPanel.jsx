@@ -28,13 +28,23 @@ import {
   ExternalLink,
   BarChart3,
   DollarSign,
+  Calculator,
+  Scale,
+  Download,
+  Share2,
+  Building2,
+  Plus,
+  Trash2,
+  Copy,
+  Check,
+  X,
 } from 'lucide-react';
+import * as freerollOpsLib from '../../lib/commander/freerollOperations';
 import {
-  computePreFlightReadiness,
-  computeFreerollRoi,
-  computeProgressivePool,
-} from '../../lib/commander/freerollOperations';
-import { normalizeFreerollSettings } from '../../lib/commander/freerollTemplates';
+  computePayoutBreakdown,
+  normalizeFreerollSettings,
+} from '../../lib/commander/freerollTemplates';
+import { playerStackSummary, qualificationReason, rosterStatus } from '../../lib/commander/freerollRoster';
 import {
   loadOfflineFreerollRoster,
   getOfflineCheckInQueue,
@@ -44,6 +54,12 @@ import { commanderFetch } from '../../lib/commander/commanderFetch';
 import { apiData, apiFailed, asArray, readJson } from '../../lib/commander/apiShape';
 import { broadcastChange } from '../../lib/commander/useCommanderSync';
 import { SatinButton } from './shared/Satin';
+
+const {
+  computePreFlightReadiness,
+  computeFreerollRoi,
+  computeProgressivePool,
+} = freerollOpsLib;
 
 function extractError(json, fallback) {
   if (!json) return fallback;
@@ -66,6 +82,20 @@ function formatSnapshotTime(iso) {
   });
 }
 
+function broadcastFreerollSync(freerollId, action = 'ops_update') {
+  if (typeof BroadcastChannel === 'undefined') return;
+  const payload = { type: 'freeroll_updated', freeroll_id: freerollId, action, ts: Date.now() };
+  for (const ch of ['commander_sync', 'commander-sync']) {
+    try {
+      const bc = new BroadcastChannel(ch);
+      bc.postMessage(payload);
+      bc.close();
+    } catch {
+      // Ignore BroadcastChannel errors
+    }
+  }
+}
+
 async function copyTextToClipboard(text) {
   if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
     await navigator.clipboard.writeText(text);
@@ -84,6 +114,297 @@ async function copyTextToClipboard(text) {
     return Boolean(ok);
   }
   return false;
+}
+
+function popcount(mask) {
+  let c = 0;
+  let m = mask;
+  while (m) {
+    c += m & 1;
+    m >>= 1;
+  }
+  return c;
+}
+
+/**
+ * Exact Final-Table ICM (Malmuth-Harville bitmask DP), TDA Chip-Chop, and Even-Split calculator
+ * for 2-9 finalists with automatic $600 (1099-MISC) / $5,000 (W-2G) IRS tax threshold flags.
+ */
+export function computeFinalTableChopSplit({
+  method = 'icm',
+  prizePool = 0,
+  payouts = [],
+  players = [],
+} = {}) {
+  const pool = Math.max(0, Math.round(Number(prizePool) || 0));
+  const cleanPlayers = (Array.isArray(players) ? players : [])
+    .slice(0, 9)
+    .map((p, idx) => ({
+      key: String(p?.key || p?.qualification_id || p?.id || `ft-${idx + 1}`),
+      qualification_id: p?.qualification_id || p?.id || null,
+      player_id: p?.player_id || null,
+      player_name: String(p?.player_name || `Finalist ${idx + 1}`).trim() || `Finalist ${idx + 1}`,
+      chips: Math.max(0, Number(p?.chips) || 0),
+    }));
+
+  const n = cleanPlayers.length;
+  if (n === 0) return [];
+
+  // Sort descending by chip stack for place assignment
+  const indexed = cleanPlayers
+    .map((p, origIdx) => ({ ...p, origIdx }))
+    .sort((a, b) => b.chips - a.chips || a.origIdx - b.origIdx);
+
+  const totalChips = indexed.reduce((s, p) => s + p.chips, 0);
+  const rawShares = new Array(n).fill(0);
+
+  if (pool <= 0) {
+    return indexed.map((p, idx) => ({
+      ...p,
+      place: idx + 1,
+      amount: 0,
+      sharePct: 0,
+      taxForm: null,
+    }));
+  }
+
+  if (method === 'even' || totalChips <= 0) {
+    for (let i = 0; i < n; i += 1) rawShares[i] = pool / n;
+  } else if (method === 'chip_chop') {
+    const rawPayoutAmounts = (Array.isArray(payouts) ? payouts : [])
+      .slice(0, n)
+      .map((r) => Math.max(0, Number(r?.amount ?? r) || 0));
+    const payoutSum = rawPayoutAmounts.reduce((s, v) => s + v, 0);
+    const scaledPayouts =
+      payoutSum > 0
+        ? rawPayoutAmounts.map((v) => (v / payoutSum) * pool)
+        : [];
+    const floorGuarantee =
+      scaledPayouts.length >= n && scaledPayouts[n - 1] * n < pool
+        ? scaledPayouts[n - 1]
+        : 0;
+    const remainderPool = Math.max(0, pool - floorGuarantee * n);
+    for (let i = 0; i < n; i += 1) {
+      rawShares[i] = floorGuarantee + (indexed[i].chips / totalChips) * remainderPool;
+    }
+  } else {
+    // Malmuth-Harville ICM via O(N * 2^N) bitmask DP
+    const rawPayoutAmounts = (Array.isArray(payouts) ? payouts : [])
+      .slice(0, n)
+      .map((r) => Math.max(0, Number(r?.amount ?? r) || 0))
+      .filter((v) => v > 0);
+    const effectivePayouts =
+      rawPayoutAmounts.length > 0
+        ? (() => {
+            const pSum = rawPayoutAmounts.reduce((s, v) => s + v, 0);
+            return rawPayoutAmounts.map((v) => (v / pSum) * pool);
+          })()
+        : [pool];
+
+    const kMax = Math.min(n, effectivePayouts.length);
+    const totalMasks = 1 << n;
+    const maskProb = new Float64Array(totalMasks);
+    maskProb[0] = 1.0;
+
+    for (let mask = 0; mask < totalMasks; mask += 1) {
+      const prob = maskProb[mask];
+      if (prob <= 0) continue;
+      const placed = popcount(mask);
+      if (placed >= kMax) continue;
+
+      let remChips = 0;
+      for (let i = 0; i < n; i += 1) {
+        if ((mask & (1 << i)) === 0) remChips += indexed[i].chips;
+      }
+
+      if (remChips <= 0) {
+        const remCount = n - placed;
+        const uniformP = prob / Math.max(1, remCount);
+        for (let i = 0; i < n; i += 1) {
+          if ((mask & (1 << i)) === 0) {
+            rawShares[i] += uniformP * effectivePayouts[placed];
+            maskProb[mask | (1 << i)] += uniformP;
+          }
+        }
+        continue;
+      }
+
+      for (let i = 0; i < n; i += 1) {
+        if ((mask & (1 << i)) === 0 && indexed[i].chips > 0) {
+          const pFinishHere = prob * (indexed[i].chips / remChips);
+          rawShares[i] += pFinishHere * effectivePayouts[placed];
+          maskProb[mask | (1 << i)] += pFinishHere;
+        }
+      }
+    }
+  }
+
+  // Round cleanly to whole dollars summing exactly to pool
+  const floored = rawShares.map((v) => Math.floor(v));
+  let remainder = pool - floored.reduce((s, v) => s + v, 0);
+  const byFraction = rawShares
+    .map((v, i) => ({ i, frac: v - floored[i] }))
+    .sort((a, b) => b.frac - a.frac || a.i - b.i);
+
+  for (let r = 0; r < byFraction.length && remainder > 0; r += 1) {
+    floored[byFraction[r].i] += 1;
+    remainder -= 1;
+  }
+
+  return indexed.map((p, idx) => {
+    const amount = Math.max(0, floored[idx]);
+    const sharePct = pool > 0 ? Math.round((amount / pool) * 1000) / 10 : 0;
+    const taxForm = amount >= 5000 ? 'W-2G' : amount >= 600 ? '1099-MISC' : null;
+    return {
+      ...p,
+      place: idx + 1,
+      amount,
+      sharePct,
+      taxForm,
+    };
+  });
+}
+
+function buildSocialBubbleCaption(freeroll, rows, progressivePool, venueName) {
+  const club = String(venueName || freeroll?.venue_name || 'Club Commander Poker Room').trim();
+  const name = String(freeroll?.name || 'Club Free Roll').trim();
+  const pool = Math.round(Number(progressivePool?.effectivePrizePool || freeroll?.prize_pool) || 0);
+  const poolText = pool > 0 ? `$${pool.toLocaleString('en-US')} GTD` : 'Free Entry';
+  const list = Array.isArray(rows) ? rows : [];
+  const qualCount = list.filter((r) => r?.is_qualified && !r?.is_alternate).length || Number(freeroll?.qualified_count) || 0;
+  const bubbleCount = list.filter((r) => !r?.is_qualified && !r?.is_alternate).length;
+  const threshold = Number(freeroll?.qualification_threshold) || 0;
+  const qType = freeroll?.qualification_type || 'cash_hours';
+  const unit = qType === 'tournament_points' ? 'Points' : qType === 'high_hand' ? 'High-Hand Hits' : 'Cash Hours';
+
+  const parts = [
+    `${club}: ${name} (${poolText})`,
+    `${qualCount} Seats Locked In${bubbleCount > 0 ? ` | ${bubbleCount} Players Chasing On The Bubble` : ''}.`,
+    threshold > 0 ? `Qualification Target: ${threshold} ${unit}.` : 'Open Qualification Race Live Now.',
+    'Track Your Live Hours & Confirm Your Seat In Smarter.Poker Club Commander. #SmarterPoker #PokerFreeroll',
+  ];
+  return parts.join(' ');
+}
+
+function downloadSocialStory9x16Fallback(freeroll, rows, progressivePool, venueName) {
+  if (typeof document === 'undefined') return { ok: false };
+  const W = 1080;
+  const H = 1920;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return { ok: false };
+
+  const club = String(venueName || freeroll?.venue_name || 'POKER ROOM').trim().toUpperCase();
+  const eventName = String(freeroll?.name || 'Club Free Roll').trim();
+  const pool = Math.round(Number(progressivePool?.effectivePrizePool || freeroll?.prize_pool) || 0);
+  const poolCallout = pool > 0 ? `$${pool.toLocaleString('en-US')} GTD` : 'FREE ENTRY';
+  const list = Array.isArray(rows) ? rows : [];
+  const qualCount = list.filter((r) => r?.is_qualified && !r?.is_alternate).length || Number(freeroll?.qualified_count) || 0;
+  const bubbleRows = list
+    .filter((r) => !r?.is_qualified && !r?.is_alternate)
+    .sort((a, b) => (Number(b.hours_logged) || 0) - (Number(a.hours_logged) || 0))
+    .slice(0, 4);
+
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#0D192E');
+  bg.addColorStop(0.5, '#132240');
+  bg.addColorStop(1, '#0D192E');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = '#1054AE';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(44, 44, W - 88, H - 88);
+
+  ctx.fillStyle = '#1054AE';
+  ctx.fillRect(80, 110, W - 160, 96);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 36px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(club.slice(0, 34), W / 2, 158);
+
+  ctx.fillStyle = '#BDD0E2';
+  ctx.font = '800 28px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText('LIVE FREE ROLL RACE & BUBBLE WATCH', W / 2, 275);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '900 58px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText(eventName.slice(0, 28), W / 2, 365);
+
+  ctx.fillStyle = '#1054AE';
+  ctx.fillRect(100, 450, W - 200, 220);
+  ctx.strokeStyle = '#BDD0E2';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(100, 450, W - 200, 220);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '900 104px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText(poolCallout, W / 2, 545);
+  ctx.fillStyle = '#F2F7FF';
+  ctx.font = '700 30px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText(`${qualCount} QUALIFIED SEATS LOCKED IN`, W / 2, 625);
+
+  ctx.fillStyle = '#F2F7FF';
+  ctx.font = '800 34px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText('ON THE BUBBLE SPOTLIGHT', W / 2, 770);
+
+  if (bubbleRows.length === 0) {
+    ctx.fillStyle = '#BDD0E2';
+    ctx.font = '700 30px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.fillText('Swipe In At Any Cash Table To Join The Race', W / 2, 920);
+  } else {
+    bubbleRows.forEach((b, idx) => {
+      const y = 835 + idx * 140;
+      ctx.fillStyle = '#132240';
+      ctx.fillRect(110, y, W - 220, 112);
+      ctx.strokeStyle = '#445E77';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(110, y, W - 220, 112);
+
+      const rawName = String(b.player_name || 'Member').trim();
+      const parts = rawName.split(/\s+/);
+      const masked = parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0]}.` : rawName;
+      const hrs = Number(b.hours_logged) || 0;
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '800 34px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.fillText(`#${idx + 1}  ${masked}`, 150, y + 56);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#BDD0E2';
+      ctx.font = '700 30px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.fillText(`${hrs.toFixed(1)} Hrs Logged`, W - 150, y + 56);
+    });
+  }
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#BDD0E2';
+  ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.fillText('Powered By Smarter.Poker Club Commander', W / 2, H - 110);
+
+  const slug =
+    eventName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || 'freeroll';
+  const filename = `${slug}-story-9x16.png`;
+  try {
+    const dataUrl = canvas.toDataURL('image/png');
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    return { ok: true, filename };
+  } catch {
+    return { ok: false, filename };
+  }
 }
 
 export default function FreerollOpsPanel({
@@ -121,6 +442,28 @@ export default function FreerollOpsPanel({
   const [showMergeDrawer, setShowMergeDrawer] = useState(false);
   const [selectedFlightIds, setSelectedFlightIds] = useState([]);
 
+  // Phase 4: Final-Table ICM / Chip-Chop Calculator Drawer
+  const [showChopDrawer, setShowChopDrawer] = useState(false);
+  const [chopMethod, setChopMethod] = useState('icm');
+  const [chopPoolInput, setChopPoolInput] = useState('');
+  const [chopPlayers, setChopPlayers] = useState([]);
+  const [chopEdited, setChopEdited] = useState(false);
+
+  // Phase 4: Missing-Hours Dispute Review Queue
+  const [showDisputesDrawer, setShowDisputesDrawer] = useState(false);
+  const [disputes, setDisputes] = useState([]);
+  const [disputesLoading, setDisputesLoading] = useState(false);
+  const [approvedMinutesById, setApprovedMinutesById] = useState({});
+  const [reviewingDisputeId, setReviewingDisputeId] = useState(null);
+
+  // Phase 4: Social Story & Caption Drawer
+  const [showSocialDrawer, setShowSocialDrawer] = useState(false);
+
+  // Phase 4: Multi-Venue Enterprise ROI Rollup
+  const [showEnterpriseRoi, setShowEnterpriseRoi] = useState(false);
+  const [enterpriseRoi, setEnterpriseRoi] = useState(null);
+  const [enterpriseRoiLoading, setEnterpriseRoiLoading] = useState(false);
+
   // Offline cache status & pending check-in queue
   const [offlineMeta, setOfflineMeta] = useState(null);
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
@@ -144,6 +487,59 @@ export default function FreerollOpsPanel({
     },
     [onToast]
   );
+
+  // Seed Chop finalists from checked-in or top qualified roster rows
+  useEffect(() => {
+    if (chopEdited) return;
+    const defaultPool = Math.round(progressivePool.effectivePrizePool || Number(freeroll?.prize_pool) || 0);
+    setChopPoolInput(String(defaultPool));
+
+    const checkedIn = rows.filter((r) => Boolean(r?.attendance?.checked_in_at || r?.checked_in_at));
+    const qualified = rows.filter((r) => Boolean(r?.is_qualified && !r?.is_alternate));
+    const source = checkedIn.length >= 2 ? checkedIn : qualified;
+
+    if (source.length >= 2) {
+      const seeded = source.slice(0, 9).map((r, idx) => {
+        const stack = playerStackSummary(freeroll, r);
+        return {
+          key: String(r.id || `ft-${idx + 1}`),
+          qualification_id: r.id || null,
+          player_id: r.player_id || null,
+          player_name: r.player_name || `Finalist ${idx + 1}`,
+          chips: String(Number(r.bagged_chips) > 0 ? Number(r.bagged_chips) : stack.totalChips || 15000),
+        };
+      });
+      setChopPlayers(seeded);
+    } else {
+      setChopPlayers([
+        { key: 'ft-1', qualification_id: null, player_id: null, player_name: 'Finalist 1', chips: '50000' },
+        { key: 'ft-2', qualification_id: null, player_id: null, player_name: 'Finalist 2', chips: '30000' },
+        { key: 'ft-3', qualification_id: null, player_id: null, player_name: 'Finalist 3', chips: '20000' },
+      ]);
+    }
+  }, [rows, freeroll, progressivePool.effectivePrizePool, chopEdited]);
+
+  const scheduledPayouts = useMemo(
+    () =>
+      computePayoutBreakdown(
+        Number(chopPoolInput) || progressivePool.effectivePrizePool || Number(freeroll?.prize_pool) || 0,
+        settings.payout_config
+      ),
+    [chopPoolInput, progressivePool.effectivePrizePool, freeroll?.prize_pool, settings.payout_config]
+  );
+
+  const chopPreview = useMemo(() => {
+    const pool = Math.max(
+      0,
+      Number(chopPoolInput) || progressivePool.effectivePrizePool || Number(freeroll?.prize_pool) || 0
+    );
+    return computeFinalTableChopSplit({
+      method: chopMethod,
+      prizePool: pool,
+      payouts: scheduledPayouts,
+      players: chopPlayers,
+    });
+  }, [chopMethod, chopPoolInput, progressivePool.effectivePrizePool, freeroll?.prize_pool, scheduledPayouts, chopPlayers]);
 
   const refreshOfflineStatus = useCallback(() => {
     if (!freeroll?.id) {
@@ -196,15 +592,92 @@ export default function FreerollOpsPanel({
     [freeroll?.id, notify]
   );
 
+  const fetchDisputes = useCallback(
+    async (silent = true) => {
+      if (!freeroll?.id) return;
+      setDisputesLoading(true);
+      try {
+        const res = await commanderFetch(
+          `/api/commander/freerolls/disputes?freeroll_id=${encodeURIComponent(freeroll.id)}`
+        );
+        if (res?.status === 404) {
+          setDisputes([]);
+          return;
+        }
+        const json = await readJson(res);
+        if (apiFailed(res, json)) {
+          if (!silent) notify('error', extractError(json, 'Could Not Load Missing-Hours Disputes'));
+          return;
+        }
+        const d = apiData(json);
+        const list =
+          asArray(d.disputes).length > 0
+            ? asArray(d.disputes)
+            : asArray(d.claims).length > 0
+              ? asArray(d.claims)
+              : asArray(json?.data);
+        setDisputes(list);
+        setApprovedMinutesById((prev) => {
+          const next = { ...prev };
+          for (const item of list) {
+            if (item?.id && next[item.id] === undefined) {
+              next[item.id] = String(item.claimed_minutes ?? 60);
+            }
+          }
+          return next;
+        });
+      } catch {
+        if (!silent) notify('error', 'Network Error Loading Disputes');
+      } finally {
+        setDisputesLoading(false);
+      }
+    },
+    [freeroll?.id, notify]
+  );
+
+  const fetchEnterpriseRoi = useCallback(async () => {
+    setEnterpriseRoiLoading(true);
+    try {
+      const res = await commanderFetch('/api/commander/freerolls/enterprise-roi');
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        notify('error', extractError(json, 'Could Not Load Enterprise Network ROI'));
+        return;
+      }
+      setEnterpriseRoi(apiData(json));
+    } catch {
+      notify('error', 'Network Error Loading Enterprise Network ROI');
+    } finally {
+      setEnterpriseRoiLoading(false);
+    }
+  }, [notify]);
+
   useEffect(() => {
     fetchOperations(true);
-  }, [fetchOperations]);
+    fetchDisputes(true);
+  }, [fetchOperations, fetchDisputes]);
 
   const handleToggleSnapshots = async () => {
     const next = !showSnapshots;
     setShowSnapshots(next);
     if (next && !snapshotsLoaded) {
       await fetchOperations(false);
+    }
+  };
+
+  const handleToggleDisputes = async () => {
+    const next = !showDisputesDrawer;
+    setShowDisputesDrawer(next);
+    if (next) {
+      await fetchDisputes(false);
+    }
+  };
+
+  const handleToggleEnterpriseRoi = async () => {
+    const next = !showEnterpriseRoi;
+    setShowEnterpriseRoi(next);
+    if (next && !enterpriseRoi) {
+      await fetchEnterpriseRoi();
     }
   };
 
@@ -225,6 +698,7 @@ export default function FreerollOpsPanel({
       const d = apiData(json);
       notify('success', json?.message || d?.message || successFallback);
       broadcastChange('freeroll-attendance');
+      broadcastFreerollSync(freeroll.id, action);
       if (action === 'freeze_snapshot' && showSnapshots) {
         await fetchOperations(true);
       }
@@ -233,6 +707,277 @@ export default function FreerollOpsPanel({
     } catch {
       notify('error', 'Network Error Running Operation');
       return null;
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRecordOfficialChop = async () => {
+    if (chopPlayers.length < 2 || chopPlayers.length > 9) {
+      notify('error', 'Final-Table Chop Requires Between 2 And 9 Remaining Players');
+      return;
+    }
+    const pool = Math.max(
+      0,
+      Number(chopPoolInput) || progressivePool.effectivePrizePool || Number(freeroll?.prize_pool) || 0
+    );
+    const d = await runOperation(
+      'record_final_table_chop',
+      `Official ${chopMethod.toUpperCase()} Chop Recorded For ${chopPreview.length} Finalists`,
+      {
+        chop_method: chopMethod,
+        method: chopMethod,
+        prize_pool: pool,
+        payouts: chopPreview.map((row) => ({
+          place: row.place,
+          qualification_id: row.qualification_id || null,
+          player_id: row.player_id || null,
+          player_name: row.player_name,
+          chips: row.chips,
+          amount: row.amount,
+          payout_amount: row.amount,
+          tax_form: row.taxForm,
+        })),
+      }
+    );
+    if (d) {
+      setSyncedWinners(
+        chopPreview.map((r) => ({
+          place: r.place,
+          finish_position: r.place,
+          player_id: r.player_id,
+          player_name: r.player_name,
+          payout_amount: r.amount,
+        }))
+      );
+      await fetchOperations(true);
+    }
+  };
+
+  const handleReviewDispute = async (dispute, decision) => {
+    if (reviewingDisputeId || !dispute?.id) return;
+    setReviewingDisputeId(dispute.id);
+    try {
+      const approvedMins =
+        decision === 'approved'
+          ? Math.max(0, Number(approvedMinutesById[dispute.id] ?? dispute.claimed_minutes ?? 0) || 0)
+          : 0;
+      const res = await commanderFetch('/api/commander/freerolls/disputes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'review',
+          dispute_id: dispute.id,
+          id: dispute.id,
+          freeroll_id: freeroll.id,
+          decision,
+          status: decision,
+          approved_minutes: approvedMins,
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        notify('error', extractError(json, 'Could Not Update Dispute Status'));
+        return;
+      }
+      notify(
+        'success',
+        decision === 'approved'
+          ? `Approved +${approvedMins} Minutes For ${dispute.player_name || 'Player'}`
+          : `Rejected Missing-Hours Claim For ${dispute.player_name || 'Player'}`
+      );
+      await fetchDisputes(true);
+      broadcastChange('freeroll-attendance');
+      broadcastFreerollSync(freeroll.id, 'dispute_reviewed');
+      if (onRefresh) await onRefresh();
+    } catch {
+      notify('error', 'Network Error Reviewing Dispute');
+    } finally {
+      setReviewingDisputeId(null);
+    }
+  };
+
+  const handleCpaCsvExport = async (kind) => {
+    if (busyAction) return;
+    setBusyAction(`csv_${kind}`);
+    try {
+      const exportsMod = await import('../../lib/commander/freerollExports');
+      const { downloadCsv } = await import('../../lib/commander/reportExport');
+      const slug =
+        String(freeroll?.name || 'freeroll')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '') || 'freeroll';
+
+      if (kind === 'qualifiers') {
+        if (typeof exportsMod.downloadQualifiersAuditCsv === 'function') {
+          await exportsMod.downloadQualifiersAuditCsv(freeroll, rows, venueName);
+        } else {
+          downloadCsv({
+            filename: `${slug}-qualifiers-audit.csv`,
+            headers: [
+              'Rank',
+              'Player Name',
+              'Player ID',
+              'Status',
+              'Tier',
+              'Hours Logged',
+              'Dispute Adjusted Minutes',
+              'Points Earned',
+              'Starting Chips',
+              'Bonus Chips',
+              'Total Stack',
+              'Seat Assignment',
+              'Integrity Score',
+              'Integrity Flags',
+              'Qualification Reason',
+            ],
+            rows: rows.map((r, idx) => {
+              const stack = playerStackSummary(freeroll, r);
+              const flags = Array.isArray(r.integrity_flags) ? r.integrity_flags.join('; ') : r.audit_flag || '';
+              const seat =
+                r.seat_draw_table && r.seat_draw_seat ? `T${r.seat_draw_table}-S${r.seat_draw_seat}` : '';
+              return [
+                r.seat_priority ?? idx + 1,
+                r.player_name || 'Player',
+                r.player_id || 'Walk-In',
+                rosterStatus(r),
+                stack.tierLabel,
+                Number(r.hours_logged) || 0,
+                Number(r.dispute_adjusted_minutes) || 0,
+                Number(r.points_earned) || 0,
+                stack.startingChips,
+                stack.bonusChips,
+                stack.totalChips,
+                seat,
+                r.integrity_score ?? 100,
+                flags,
+                qualificationReason(freeroll, r),
+              ];
+            }),
+          });
+        }
+        notify('success', 'Qualifiers Audit CSV Exported');
+      } else if (kind === 'financial') {
+        if (typeof exportsMod.downloadFinancialReconciliationCsv === 'function') {
+          await exportsMod.downloadFinancialReconciliationCsv(freeroll, rows, venueName);
+        } else {
+          downloadCsv({
+            filename: `${slug}-financial-reconciliation.csv`,
+            headers: [
+              'Venue',
+              'Event Name',
+              'Funding Source',
+              'Base Guarantee ($)',
+              'Progressive Accrued ($)',
+              'Effective Prize Pool ($)',
+              'Sponsor Offset ($)',
+              'Net House Cost ($)',
+              'Dealer Add-On Count',
+              'Dealer Add-On Collected ($)',
+              'Total Cash Hours Logged',
+              'Estimated Room Revenue ($)',
+              'ROI Ratio',
+            ],
+            rows: [
+              [
+                venueName,
+                freeroll?.name || 'Club Free Roll',
+                settings.funding_source || 'promo_fund',
+                progressivePool.basePool,
+                progressivePool.accruedAmount,
+                progressivePool.effectivePrizePool,
+                roi.sponsorContribution,
+                roi.netHouseCost,
+                roi.dealerAddonCount,
+                roi.dealerAddonRevenue,
+                roi.totalHoursLogged,
+                roi.estimatedRoomRevenue,
+                roi.roiRatio !== null ? `${roi.roiRatio}x` : 'N/A',
+              ],
+            ],
+          });
+        }
+        notify('success', 'Financial Reconciliation CSV Exported');
+      } else if (kind === 'tax') {
+        if (typeof exportsMod.downloadIrsTaxEventsCsv === 'function') {
+          await exportsMod.downloadIrsTaxEventsCsv(freeroll, syncedWinners, venueName);
+        } else {
+          const sourceWinners =
+            syncedWinners.length > 0
+              ? syncedWinners.map((w, idx) => ({
+                  place: w.finish_position ?? w.place ?? idx + 1,
+                  player_name: w.player_name || `Finish #${idx + 1}`,
+                  player_id: w.player_id || '',
+                  amount: Math.max(0, Number(w.payout_amount ?? w.amount ?? w.gross_amount) || 0),
+                }))
+              : scheduledPayouts.map((p) => ({
+                  place: p.place,
+                  player_name: `Projected Place #${p.place}`,
+                  player_id: '',
+                  amount: p.amount,
+                }));
+          downloadCsv({
+            filename: `${slug}-irs-tax-events.csv`,
+            headers: [
+              'Event Name',
+              'Finish Place',
+              'Player Name',
+              'Player ID',
+              'Gross Payout ($)',
+              'IRS Form Required',
+              'Reporting Threshold Flag',
+            ],
+            rows: sourceWinners.map((w) => {
+              const form = w.amount >= 5000 ? 'W-2G' : w.amount >= 600 ? '1099-MISC' : 'Exempt';
+              return [
+                freeroll?.name || 'Club Free Roll',
+                w.place,
+                w.player_name,
+                w.player_id,
+                w.amount,
+                form,
+                w.amount >= 600 ? 'Collect W-9 & Gov ID' : 'Below $600 Threshold',
+              ];
+            }),
+          });
+        }
+        notify('success', 'IRS Tax Events CSV Exported');
+      }
+    } catch (err) {
+      notify('error', err?.message || 'Could Not Export CSV Report');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const socialCaption = useMemo(
+    () => buildSocialBubbleCaption(freeroll, rows, progressivePool, venueName),
+    [freeroll, rows, progressivePool, venueName]
+  );
+
+  const handleCopySocialCaption = async () => {
+    try {
+      await copyTextToClipboard(socialCaption);
+      notify('success', 'Social Media Bubble Caption Copied To Clipboard');
+    } catch {
+      notify('error', 'Could Not Copy Social Caption');
+    }
+  };
+
+  const handleDownloadSocialStory = async () => {
+    if (busyAction) return;
+    setBusyAction('social_story');
+    try {
+      const exportsMod = await import('../../lib/commander/freerollExports');
+      if (typeof exportsMod.downloadFreerollSocialStory === 'function') {
+        await exportsMod.downloadFreerollSocialStory(freeroll, rows, venueName);
+      } else {
+        downloadSocialStory9x16Fallback(freeroll, rows, progressivePool, venueName);
+      }
+      notify('success', '9:16 Social Story Graphic Downloaded');
+    } catch (err) {
+      notify('error', err?.message || 'Could Not Generate 9:16 Social Story');
     } finally {
       setBusyAction(null);
     }
@@ -319,6 +1064,7 @@ export default function FreerollOpsPanel({
       notify('success', json?.message || `Seeded ${count} Checked-In Players Into Linked Tournament`);
       broadcastChange('tournaments');
       broadcastChange('freeroll-attendance');
+      broadcastFreerollSync(freeroll.id, 'seed_tournament');
       if (onRefresh) await onRefresh();
     } catch {
       notify('error', 'Network Error Seeding Tournament Roster');
@@ -423,6 +1169,7 @@ export default function FreerollOpsPanel({
       refreshOfflineStatus();
       if (res.replayed > 0) {
         broadcastChange('freeroll-attendance');
+        broadcastFreerollSync(freeroll.id, 'replay_offline');
         if (onRefresh) await onRefresh();
       }
       if (res.failed > 0) {
@@ -451,6 +1198,14 @@ export default function FreerollOpsPanel({
     }
   };
 
+  const pendingDisputes = useMemo(
+    () =>
+      disputes.filter(
+        (d) => !d?.status || String(d.status).toLowerCase() === 'pending'
+      ),
+    [disputes]
+  );
+
   const taxBadge = readiness.taxFlags.hasW2g
     ? {
         label: `W-2G Flag (${readiness.taxFlags.placesW2gCount})`,
@@ -469,6 +1224,30 @@ export default function FreerollOpsPanel({
   const taxGrossNum = Number(taxForm.gross_amount) || 0;
   const taxFormBadgeText =
     taxGrossNum >= 5000 ? 'W-2G Required ($5,000+)' : taxGrossNum >= 600 ? '1099-MISC Required ($600+)' : 'Below $600 Threshold';
+
+  const enterpriseClubs = useMemo(() => {
+    if (!enterpriseRoi || typeof enterpriseRoi !== 'object') return [];
+    return asArray(
+      enterpriseRoi.venues ||
+        enterpriseRoi.clubs ||
+        enterpriseRoi.sister_venues ||
+        enterpriseRoi.rollups
+    );
+  }, [enterpriseRoi]);
+
+  const enterpriseTotals = useMemo(() => {
+    const t =
+      (enterpriseRoi?.totals && typeof enterpriseRoi.totals === 'object' && enterpriseRoi.totals) ||
+      enterpriseRoi ||
+      {};
+    return {
+      totalHours: Number(t.total_cash_hours ?? t.total_hours_logged ?? roi.totalHoursLogged) || 0,
+      promoSpend: Number(t.total_promo_spend ?? t.net_house_cost ?? roi.netHouseCost) || 0,
+      addonRevenue: Number(t.total_addon_revenue ?? t.dealer_addon_revenue ?? roi.dealerAddonRevenue) || 0,
+      estRoomRevenue: Number(t.estimated_room_revenue ?? roi.estimatedRoomRevenue) || 0,
+      roiRatio: t.roi_ratio ?? roi.roiRatio ?? null,
+    };
+  }, [enterpriseRoi, roi]);
 
   return (
     <div className="space-y-3" data-testid="freeroll-ops-panel">
@@ -663,6 +1442,48 @@ export default function FreerollOpsPanel({
             variant="secondary"
             size="sm"
             disabled={Boolean(busyAction)}
+            data-testid="toggle-chop-drawer-btn"
+            onClick={() => setShowChopDrawer((v) => !v)}
+            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Calculator className="w-3.5 h-3.5" />
+            Final-Table Chop Calculator
+            {showChopDrawer ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </SatinButton>
+
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            disabled={Boolean(busyAction)}
+            data-testid="sync-day1-bags-btn"
+            onClick={() => runOperation('sync_day1_bags', 'Day 1 Flight Bags Synced Into Roster')}
+            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+          >
+            {busyAction === 'sync_day1_bags' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" />
+            )}
+            Sync Day 1 Flight Bags
+          </SatinButton>
+
+          <SatinButton
+            variant={pendingDisputes.length > 0 ? 'primary' : 'secondary'}
+            size="sm"
+            disabled={Boolean(busyAction)}
+            data-testid="toggle-disputes-drawer-btn"
+            onClick={handleToggleDisputes}
+            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Scale className="w-3.5 h-3.5" />
+            Missing-Hours Disputes ({pendingDisputes.length})
+            {showDisputesDrawer ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </SatinButton>
+
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            disabled={Boolean(busyAction)}
             onClick={() => setShowTaxDrawer((v) => !v)}
             className="px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
           >
@@ -809,6 +1630,18 @@ export default function FreerollOpsPanel({
           <SatinButton
             variant="secondary"
             size="sm"
+            data-testid="toggle-social-story-btn"
+            onClick={() => setShowSocialDrawer((v) => !v)}
+            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            Social Story & Caption
+            {showSocialDrawer ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </SatinButton>
+
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={handleOpenRoomTv}
             className="px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
           >
@@ -836,6 +1669,376 @@ export default function FreerollOpsPanel({
             Copy Embed Code
           </SatinButton>
         </div>
+
+        {/* Bookkeeper / CPA 1-Click CSV Export Pack */}
+        <div
+          data-testid="cpa-csv-export-pack"
+          className="pt-2.5 border-t border-[#1E3A5F] flex flex-wrap items-center justify-between gap-2"
+        >
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#9FB3C8]">
+            Bookkeeper & CPA 1-Click CSV Pack:
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              disabled={Boolean(busyAction)}
+              data-testid="export-qualifiers-audit-csv"
+              onClick={() => handleCpaCsvExport('qualifiers')}
+              className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Qualifiers Audit CSV
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              disabled={Boolean(busyAction)}
+              data-testid="export-financial-recon-csv"
+              onClick={() => handleCpaCsvExport('financial')}
+              className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Financial Reconciliation CSV
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              disabled={Boolean(busyAction)}
+              data-testid="export-irs-tax-csv"
+              onClick={() => handleCpaCsvExport('tax')}
+              className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1"
+            >
+              <Download className="w-3.5 h-3.5" />
+              IRS Tax Events CSV
+            </SatinButton>
+          </div>
+        </div>
+
+        {/* Inline Expandable Drawer: Final-Table ICM / Chip-Chop Calculator */}
+        {showChopDrawer && (
+          <div
+            data-testid="final-table-chop-drawer"
+            className="pt-3 mt-1 border-t border-[#1E3A5F] space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-white">
+                  Final-Table ICM / Chip-Chop Deal Calculator (2-9 Players)
+                </p>
+                <p className="text-[11px] text-[#9FB3C8]">
+                  Exact Dollar Splits With Automatic IRS $600 (1099-MISC) And $5,000 (W-2G) Compliance Flags.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Chop Method"
+                  value={chopMethod}
+                  onChange={(e) => setChopMethod(e.target.value)}
+                  className="px-2.5 py-1.5 bg-[#132240] border border-[#1E3A5F] rounded-lg text-white text-xs font-semibold"
+                >
+                  <option value="icm">ICM Chop</option>
+                  <option value="chip_chop">Chip Chop</option>
+                  <option value="even">Even Split</option>
+                </select>
+                <input
+                  type="number"
+                  min="0"
+                  step="50"
+                  aria-label="Chop Remaining Prize Pool"
+                  value={chopPoolInput}
+                  onChange={(e) => {
+                    setChopEdited(true);
+                    setChopPoolInput(e.target.value);
+                  }}
+                  placeholder="Prize Pool ($)"
+                  className="w-28 px-2.5 py-1.5 bg-[#132240] border border-[#1E3A5F] rounded-lg text-white text-xs"
+                />
+                {chopPlayers.length < 9 && (
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setChopEdited(true);
+                      setChopPlayers((prev) => [
+                        ...prev,
+                        {
+                          key: `ft-${Date.now()}-${prev.length + 1}`,
+                          qualification_id: null,
+                          player_id: null,
+                          player_name: `Finalist ${prev.length + 1}`,
+                          chips: '15000',
+                        },
+                      ]);
+                    }}
+                    className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Finalist
+                  </SatinButton>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              {chopPlayers.map((fp, idx) => {
+                const preview = chopPreview.find((p) => p.key === fp.key);
+                return (
+                  <div
+                    key={fp.key}
+                    className="grid grid-cols-12 gap-2 items-center p-2 rounded-lg bg-[#132240] border border-[#1E3A5F]"
+                  >
+                    <input
+                      type="text"
+                      aria-label={`Finalist ${idx + 1} Name`}
+                      value={fp.player_name}
+                      onChange={(e) => {
+                        setChopEdited(true);
+                        const val = e.target.value;
+                        setChopPlayers((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, player_name: val } : item))
+                        );
+                      }}
+                      className="col-span-4 px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      step="500"
+                      aria-label={`Finalist ${idx + 1} Chips`}
+                      value={fp.chips}
+                      onChange={(e) => {
+                        setChopEdited(true);
+                        const val = e.target.value;
+                        setChopPlayers((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, chips: val } : item))
+                        );
+                      }}
+                      placeholder="Chips"
+                      className="col-span-3 px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs font-mono"
+                    />
+                    <div className="col-span-4 flex flex-wrap items-center justify-end gap-1.5">
+                      <span className="text-xs font-extrabold font-mono text-white">
+                        ${(preview?.amount ?? 0).toLocaleString()}
+                      </span>
+                      <span className="text-[10px] font-mono text-[#9FB3C8]">
+                        ({preview?.sharePct ?? 0}%)
+                      </span>
+                      {preview?.taxForm && (
+                        <span
+                          data-testid={`chop-tax-badge-${idx + 1}`}
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                            preview.taxForm === 'W-2G'
+                              ? 'bg-[#EF4444]/10 border-[#EF4444]/40 text-[#EF4444]'
+                              : 'bg-[#1054AE]/25 border-[#1054AE]/60 text-[#F2F7FF]'
+                          }`}
+                        >
+                          {preview.taxForm}
+                        </span>
+                      )}
+                    </div>
+                    <div className="col-span-1 flex justify-end">
+                      <button
+                        type="button"
+                        disabled={chopPlayers.length <= 2}
+                        aria-label={`Remove Finalist ${idx + 1}`}
+                        onClick={() => {
+                          setChopEdited(true);
+                          setChopPlayers((prev) => prev.filter((_, i) => i !== idx));
+                        }}
+                        className="p-1 text-[#9FB3C8] hover:text-[#EF4444] disabled:opacity-30"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <SatinButton
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowChopDrawer(false)}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold"
+              >
+                Close
+              </SatinButton>
+              <SatinButton
+                variant="primary"
+                size="sm"
+                disabled={Boolean(busyAction)}
+                data-testid="record-official-chop-btn"
+                onClick={handleRecordOfficialChop}
+                className="px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5"
+              >
+                {busyAction === 'record_final_table_chop' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Check className="w-3.5 h-3.5" />
+                )}
+                Record Official Chop
+              </SatinButton>
+            </div>
+          </div>
+        )}
+
+        {/* Inline Expandable Drawer: Missing-Hours Dispute Review Queue */}
+        {showDisputesDrawer && (
+          <div
+            data-testid="disputes-review-section"
+            className="pt-3 mt-1 border-t border-[#1E3A5F] space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-white">
+                Missing-Hours Dispute Review Queue ({pendingDisputes.length} Pending)
+              </p>
+              <SatinButton
+                variant="ghost"
+                size="sm"
+                disabled={disputesLoading}
+                onClick={() => fetchDisputes(false)}
+                className="px-2 py-0.5 rounded text-[11px] font-semibold"
+              >
+                {disputesLoading ? 'Refreshing...' : 'Refresh Queue'}
+              </SatinButton>
+            </div>
+
+            {disputesLoading && disputes.length === 0 ? (
+              <div className="py-3 flex items-center justify-center">
+                <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" />
+              </div>
+            ) : disputes.length === 0 ? (
+              <p className="text-xs text-[#9FB3C8]">
+                No Missing-Hours Dispute Claims Submitted For This Free Roll.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-64 overflow-y-auto">
+                {disputes.map((d) => {
+                  const status = String(d.status || 'pending').toLowerCase();
+                  const isPending = status === 'pending';
+                  const isBusy = reviewingDisputeId === d.id;
+                  return (
+                    <div
+                      key={d.id}
+                      data-testid={`dispute-row-${d.id}`}
+                      className="p-2.5 rounded-lg bg-[#132240] border border-[#1E3A5F] flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="space-y-0.5 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <strong className="text-white">{d.player_name || 'Club Member'}</strong>
+                          <span className="text-[11px] text-[#BDD0E2]">
+                            {d.session_date || 'Session'} ·{' '}
+                            {d.table_number ? `Table ${d.table_number}` : 'Cash Table'} ·{' '}
+                            <strong>{d.claimed_minutes || 0} Min Claimed</strong>
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border ${
+                              status === 'approved'
+                                ? 'bg-[#1054AE]/25 border-[#1054AE]/60 text-[#F2F7FF]'
+                                : status === 'rejected'
+                                  ? 'bg-[#EF4444]/10 border-[#EF4444]/40 text-[#EF4444]'
+                                  : 'bg-[#0D192E] border-[#1E3A5F] text-[#BDD0E2]'
+                            }`}
+                          >
+                            {status}
+                          </span>
+                        </div>
+                        {(d.player_notes || d.notes) && (
+                          <p className="text-[11px] text-[#9FB3C8]">
+                            Note: {d.player_notes || d.notes}
+                          </p>
+                        )}
+                      </div>
+
+                      {isPending && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="number"
+                            min="1"
+                            max="720"
+                            aria-label={`Approved Minutes For ${d.player_name || d.id}`}
+                            value={approvedMinutesById[d.id] ?? String(d.claimed_minutes ?? 60)}
+                            onChange={(e) =>
+                              setApprovedMinutesById((prev) => ({
+                                ...prev,
+                                [d.id]: e.target.value,
+                              }))
+                            }
+                            className="w-20 px-2 py-1 bg-[#0D192E] border border-[#1E3A5F] rounded text-white text-xs font-mono"
+                          />
+                          <SatinButton
+                            variant="primary"
+                            size="sm"
+                            disabled={isBusy}
+                            data-testid={`approve-dispute-${d.id}`}
+                            onClick={() => handleReviewDispute(d, 'approved')}
+                            className="px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1"
+                          >
+                            <Check className="w-3 h-3" />
+                            Approve
+                          </SatinButton>
+                          <SatinButton
+                            variant="danger"
+                            size="sm"
+                            disabled={isBusy}
+                            data-testid={`reject-dispute-${d.id}`}
+                            onClick={() => handleReviewDispute(d, 'rejected')}
+                            className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1"
+                          >
+                            <X className="w-3 h-3" />
+                            Reject
+                          </SatinButton>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Inline Expandable Drawer: 1-Click Social Story & Bubble Caption */}
+        {showSocialDrawer && (
+          <div
+            data-testid="social-story-section"
+            className="pt-3 mt-1 border-t border-[#1E3A5F] space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-white">
+                1-Click 9:16 Social Story & Live Bubble Caption
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  data-testid="copy-social-caption-btn"
+                  onClick={handleCopySocialCaption}
+                  className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  Copy Social Caption
+                </SatinButton>
+                <SatinButton
+                  variant="primary"
+                  size="sm"
+                  disabled={Boolean(busyAction)}
+                  data-testid="download-social-story-btn"
+                  onClick={handleDownloadSocialStory}
+                  className="px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1"
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  Download 9:16 Social Story
+                </SatinButton>
+              </div>
+            </div>
+            <p className="p-2.5 rounded-lg bg-[#132240] border border-[#1E3A5F] text-xs text-[#BDD0E2] leading-relaxed">
+              {socialCaption}
+            </p>
+          </div>
+        )}
 
         {/* Inline Expandable Drawer: Record Winner Tax Events (1099-MISC / W-2G) */}
         {showTaxDrawer && (
@@ -1101,14 +2304,28 @@ export default function FreerollOpsPanel({
         )}
       </div>
 
-      {/* 3. Promo ROI & Lift Summary Strip */}
-      <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-2">
-        <div className="flex items-center gap-1.5">
-          <TrendingUp className="w-4 h-4 text-[#F2F7FF]" />
-          <h3 className="text-xs font-bold uppercase tracking-wider text-white">
-            Promo ROI & Lift Summary
-          </h3>
+      {/* 3. Promo ROI & Lift Summary Strip + Multi-Venue Enterprise ROI Rollup */}
+      <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <TrendingUp className="w-4 h-4 text-[#F2F7FF]" />
+            <h3 className="text-xs font-bold uppercase tracking-wider text-white">
+              Promo ROI & Lift Summary
+            </h3>
+          </div>
+          <SatinButton
+            variant="ghost"
+            size="sm"
+            data-testid="toggle-enterprise-roi-btn"
+            onClick={handleToggleEnterpriseRoi}
+            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1"
+          >
+            <Building2 className="w-3.5 h-3.5" />
+            Enterprise Network ROI Rollup
+            {showEnterpriseRoi ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </SatinButton>
         </div>
+
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-center">
           <div className="p-2 rounded-lg bg-[#132240] border border-[#1E3A5F]">
             <p className="text-[10px] uppercase font-semibold text-[#9FB3C8]">Net House Cost</p>
@@ -1143,6 +2360,97 @@ export default function FreerollOpsPanel({
             </p>
           </div>
         </div>
+
+        {/* Multi-Venue Enterprise ROI Rollup */}
+        {showEnterpriseRoi && (
+          <div
+            data-testid="enterprise-roi-section"
+            className="pt-3 mt-1 border-t border-[#1E3A5F] space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-white">
+                Multi-Venue Enterprise ROI Rollup Across Sister Clubs
+              </p>
+              <SatinButton
+                variant="ghost"
+                size="sm"
+                disabled={enterpriseRoiLoading}
+                onClick={fetchEnterpriseRoi}
+                className="px-2 py-0.5 rounded text-[11px] font-semibold"
+              >
+                {enterpriseRoiLoading ? 'Refreshing...' : 'Refresh Network'}
+              </SatinButton>
+            </div>
+
+            {enterpriseRoiLoading && !enterpriseRoi ? (
+              <div className="py-3 flex items-center justify-center">
+                <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" />
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
+                  <div className="p-2 rounded-lg bg-[#132240] border border-[#1054AE]/50">
+                    <p className="text-[10px] uppercase font-semibold text-[#9FB3C8]">Network Cash Hours</p>
+                    <p className="text-xs font-bold text-white mt-0.5">
+                      {enterpriseTotals.totalHours.toLocaleString()} Hrs
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-lg bg-[#132240] border border-[#1054AE]/50">
+                    <p className="text-[10px] uppercase font-semibold text-[#9FB3C8]">Network Promo Spend</p>
+                    <p className="text-xs font-bold text-white mt-0.5">
+                      ${enterpriseTotals.promoSpend.toLocaleString()}
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-lg bg-[#132240] border border-[#1054AE]/50">
+                    <p className="text-[10px] uppercase font-semibold text-[#9FB3C8]">Add-On Revenue</p>
+                    <p className="text-xs font-bold text-[#F2F7FF] mt-0.5">
+                      ${enterpriseTotals.addonRevenue.toLocaleString()}
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-lg bg-[#132240] border border-[#1054AE]/50">
+                    <p className="text-[10px] uppercase font-semibold text-[#9FB3C8]">Network Room Rev</p>
+                    <p className="text-xs font-bold text-[#F2F7FF] mt-0.5">
+                      ${enterpriseTotals.estRoomRevenue.toLocaleString()}
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-lg bg-[#132240] border border-[#1054AE]/50">
+                    <p className="text-[10px] uppercase font-semibold text-[#9FB3C8]">Network ROI</p>
+                    <p className="text-xs font-bold text-white mt-0.5">
+                      {enterpriseTotals.roiRatio !== null ? `${enterpriseTotals.roiRatio}x` : 'N/A'}
+                    </p>
+                  </div>
+                </div>
+
+                {enterpriseClubs.length > 0 && (
+                  <div className="space-y-1.5">
+                    {enterpriseClubs.map((club, idx) => (
+                      <div
+                        key={club.venue_id || club.id || idx}
+                        className="p-2 rounded-lg bg-[#132240] border border-[#1E3A5F] flex flex-wrap items-center justify-between gap-2 text-xs"
+                      >
+                        <strong className="text-white">{club.venue_name || club.name || `Sister Club #${idx + 1}`}</strong>
+                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#BDD0E2]">
+                          <span>
+                            Hours: <strong className="text-white">{Number(club.total_hours_logged ?? club.cash_hours ?? 0).toLocaleString()}</strong>
+                          </span>
+                          <span>
+                            Spend: <strong className="text-white">${Number(club.promo_spend ?? club.net_house_cost ?? 0).toLocaleString()}</strong>
+                          </span>
+                          <span>
+                            Add-Ons: <strong className="text-[#F2F7FF]">${Number(club.addon_revenue ?? club.dealer_addon_revenue ?? 0).toLocaleString()}</strong>
+                          </span>
+                          <span>
+                            ROI: <strong className="text-white">{club.roi_ratio != null ? `${club.roi_ratio}x` : 'N/A'}</strong>
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 4. Series-Over-Series Lift & Benchmark Strip */}

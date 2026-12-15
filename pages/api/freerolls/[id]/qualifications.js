@@ -11,6 +11,9 @@ import {
   normalizeFreerollSettings,
 } from '../../../../src/lib/commander/freerollTemplates';
 import { generateSeatDrawAssignments } from '../../../../src/lib/commander/freerollOperations';
+import * as freerollDelivery from '../../../../src/lib/commander/freerollDelivery';
+import { enqueueFreerollCloudPrntSlip } from '../../../../src/lib/commander/freerollCloudPrnt';
+import { isMissingTableError } from '../../../../src/lib/commander/dedicatedLedgerAdapter';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff, verifyStaffSession, verifyPin, getUser } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
@@ -144,6 +147,355 @@ async function enforcePlayerNotExcluded(res, playerId, venueId) {
   return false;
 }
 
+function extractVerifiedTokenJti(rawToken, verifiedRsvp) {
+  if (verifiedRsvp?.jti) return String(verifiedRsvp.jti);
+  if (!rawToken || typeof rawToken !== 'string') return null;
+  const body = rawToken.split('.')[0];
+  if (!body) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    const rawJti = parsed?.jti || parsed?.j;
+    return rawJti ? String(rawJti) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function consumeSingleUseRsvpNonce(supabase, rawToken, verifiedRsvp, freerollRow, targetStatus, nowIso) {
+  if (typeof freerollDelivery.consumeSignedRsvpNonce === 'function') {
+    const res = await freerollDelivery.consumeSignedRsvpNonce(supabase, {
+      ...verifiedRsvp,
+      jti: extractVerifiedTokenJti(rawToken, verifiedRsvp),
+      freerollId: freerollRow.id,
+      venueId: freerollRow.venue_id,
+      status: targetStatus,
+      actionStatus: targetStatus,
+    });
+    if (
+      res === false ||
+      res?.alreadyConsumed === true ||
+      res?.already_used === true ||
+      res?.status === 'already_used' ||
+      res?.code === 'TOKEN_ALREADY_USED' ||
+      (res && typeof res === 'object' && res.ok === false && !res.skipped)
+    ) {
+      return { alreadyUsed: true };
+    }
+    return { alreadyUsed: false };
+  }
+
+  const jti = extractVerifiedTokenJti(rawToken, verifiedRsvp);
+  if (!jti) return { alreadyUsed: false };
+
+  const expMs = Number(verifiedRsvp?.exp);
+  const expiresIso = Number.isFinite(expMs)
+    ? new Date(expMs).toISOString()
+    : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+
+  try {
+    const { error: nonceErr } = await supabase.from('commander_freeroll_rsvp_nonces').insert({
+      jti,
+      freeroll_id: freerollRow.id,
+      venue_id: Number(freerollRow.venue_id),
+      player_id: verifiedRsvp.playerId,
+      action_status: targetStatus,
+      consumed_at: nowIso,
+      expires_at: expiresIso,
+    });
+    if (nonceErr) {
+      if (
+        String(nonceErr.code || '') === '23505' ||
+        /duplicate key|unique constraint|already exists/i.test(nonceErr.message || '')
+      ) {
+        return { alreadyUsed: true };
+      }
+      if (isMissingTableError(nonceErr)) {
+        return { alreadyUsed: false };
+      }
+      throw nonceErr;
+    }
+  } catch (err) {
+    if (isMissingTableError(err)) return { alreadyUsed: false };
+    throw err;
+  }
+
+  return { alreadyUsed: false };
+}
+
+async function promoteNextWaitingAlternate(supabase, freerollRow, settings, nowIso) {
+  if (settings?.registration_rules?.alternates_allowed === false) return null;
+
+  const { data: candidates, error: altErr } = await supabase
+    .from('commander_freeroll_qualifications')
+    .select(QUALIFICATION_COLUMNS)
+    .eq('freeroll_id', freerollRow.id)
+    .eq('is_alternate', true)
+    .order('seat_priority', { ascending: true, nullsFirst: false })
+    .order('points_earned', { ascending: false })
+    .order('hours_logged', { ascending: false })
+    .limit(25);
+
+  if (altErr) throw altErr;
+  const sorted = [...(candidates || [])]
+    .filter((r) => r && r.is_alternate && r.rsvp_status !== 'declined' && r.rsvp_status !== 'no_show')
+    .sort((a, b) => {
+      const pa = a.seat_priority !== null && a.seat_priority !== undefined ? Number(a.seat_priority) : 999999;
+      const pb = b.seat_priority !== null && b.seat_priority !== undefined ? Number(b.seat_priority) : 999999;
+      if (pa !== pb) return pa - pb;
+      const ptsDiff = (Number(b.points_earned) || 0) - (Number(a.points_earned) || 0);
+      if (ptsDiff !== 0) return ptsDiff;
+      return (Number(b.hours_logged) || 0) - (Number(a.hours_logged) || 0);
+    });
+
+  for (const alt of sorted) {
+    if (alt.player_id) {
+      const verdict = await checkPlayerSelfExclusion(supabase, {
+        playerId: alt.player_id,
+        venueId: freerollRow.venue_id,
+      });
+      if (verdict?.unavailable) return null;
+      if (verdict?.excluded) continue;
+    }
+
+    const { data: promoted, error: promErr } = await supabase
+      .from('commander_freeroll_qualifications')
+      .update({
+        is_alternate: false,
+        is_qualified: true,
+        qualified_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq('id', alt.id)
+      .eq('freeroll_id', freerollRow.id)
+      .eq('is_alternate', true)
+      .select(QUALIFICATION_COLUMNS)
+      .maybeSingle();
+
+    if (promErr) throw promErr;
+    if (!promoted) continue;
+
+    if (promoted.player_id && typeof freerollDelivery.deliverFreerollNotifications === 'function') {
+      try {
+        const confirmToken =
+          typeof freerollDelivery.createSignedRsvpToken === 'function'
+            ? freerollDelivery.createSignedRsvpToken({
+                freerollId: freerollRow.id,
+                qualificationId: promoted.id,
+                playerId: promoted.player_id,
+                venueId: freerollRow.venue_id,
+                status: 'confirmed',
+              })
+            : null;
+        const actionUrl =
+          typeof freerollDelivery.buildRsvpDeepLink === 'function'
+            ? freerollDelivery.buildRsvpDeepLink(confirmToken)
+            : '/commander/my-promos';
+
+        await freerollDelivery.deliverFreerollNotifications(
+          supabase,
+          [
+            {
+              venue_id: freerollRow.venue_id,
+              player_id: promoted.player_id,
+              notification_type: 'promotion',
+              channel: 'in_app',
+              title: `Seat Opened: ${freerollRow.name || 'Club Free Roll'}`,
+              message: `A Seat Opened Up In ${freerollRow.name || 'The Free Roll'} — You Have Been Promoted From Alternate To Qualified Seat!`,
+              status: 'sent',
+              sent_at: nowIso,
+              metadata: {
+                kind: 'freeroll_alternate_promoted',
+                requested_type: 'freeroll_alternate_promoted',
+                freeroll_id: freerollRow.id,
+                qualification_id: promoted.id,
+                action_url: actionUrl,
+              },
+            },
+          ],
+          { pushTag: 'freeroll-promoted' }
+        );
+      } catch (notifErr) {
+        if (!isMissingTableError(notifErr)) {
+          console.warn('[freerolls/qualifications] alternate promotion notification warning:', notifErr?.message || notifErr);
+        }
+      }
+    }
+
+    return promoted;
+  }
+
+  return null;
+}
+
+async function handleSignedRsvpTokenRequest(req, res, freerollId, rawRsvpToken) {
+  if (!freerollId) {
+    return sendError(res, 400, 'MISSING_ID', 'Freeroll ID Required');
+  }
+  if (typeof freerollDelivery.verifySignedRsvpToken !== 'function') {
+    return sendError(res, 401, 'INVALID_TOKEN', 'Invalid Or Expired RSVP Link Token');
+  }
+
+  const verifiedRsvp = freerollDelivery.verifySignedRsvpToken(String(rawRsvpToken));
+  if (!verifiedRsvp) {
+    return sendError(res, 401, 'INVALID_TOKEN', 'Invalid Or Expired RSVP Link Token');
+  }
+  if (String(verifiedRsvp.freerollId) !== String(freerollId)) {
+    return sendError(res, 403, 'FORBIDDEN', 'RSVP Token Does Not Match This Freeroll');
+  }
+
+  const supabase = getSupabase();
+  const { data: freerollRow, error: frErr } = await supabase
+    .from('commander_freerolls')
+    .select('id, name, venue_id, qualification_type, qualification_threshold, settings, status')
+    .eq('id', freerollId)
+    .maybeSingle();
+  if (frErr) throw frErr;
+  if (!freerollRow) {
+    return sendError(res, 404, 'NOT_FOUND', 'Freeroll Not Found');
+  }
+  if (verifiedRsvp.venueId && Number(freerollRow.venue_id) !== Number(verifiedRsvp.venueId)) {
+    return sendError(res, 403, 'FORBIDDEN', 'RSVP Token Venue Mismatch');
+  }
+  if (['completed', 'cancelled'].includes(freerollRow.status)) {
+    return sendError(res, 409, 'UNAVAILABLE', 'Freeroll Is Already Completed Or Cancelled');
+  }
+
+  if (await enforcePlayerNotExcluded(res, verifiedRsvp.playerId, freerollRow.venue_id)) return;
+
+  const requestedStatus = req.body?.rsvp_status || req.query?.rsvp_status;
+  const targetStatus =
+    requestedStatus === 'confirmed' || requestedStatus === 'declined'
+      ? requestedStatus
+      : verifiedRsvp.status === 'declined'
+        ? 'declined'
+        : 'confirmed';
+  const nowIso = new Date().toISOString();
+
+  const nonceVerdict = await consumeSingleUseRsvpNonce(
+    supabase,
+    String(rawRsvpToken),
+    verifiedRsvp,
+    freerollRow,
+    targetStatus,
+    nowIso
+  );
+  if (nonceVerdict.alreadyUsed) {
+    return sendError(res, 409, 'TOKEN_ALREADY_USED', 'This Single-Use RSVP Link Was Already Used');
+  }
+
+  const { data: existingQual, error: readErr } = await supabase
+    .from('commander_freeroll_qualifications')
+    .select(QUALIFICATION_COLUMNS)
+    .eq('id', verifiedRsvp.qualificationId)
+    .eq('freeroll_id', freerollRow.id)
+    .maybeSingle();
+  if (readErr) throw readErr;
+  if (!existingQual) {
+    return sendError(res, 404, 'NOT_FOUND', 'Qualification Not Found');
+  }
+  if (existingQual.player_id && String(existingQual.player_id) !== String(verifiedRsvp.playerId)) {
+    return sendError(res, 403, 'FORBIDDEN', 'RSVP Token Player Mismatch');
+  }
+
+  const wasActiveQualified = Boolean(
+    existingQual.is_qualified && !existingQual.is_alternate && existingQual.rsvp_status !== 'declined'
+  );
+
+  const { data: updated, error: updErr } = await supabase
+    .from('commander_freeroll_qualifications')
+    .update({
+      rsvp_status: targetStatus,
+      rsvp_at: nowIso,
+      updated_at: nowIso,
+    })
+    .eq('id', existingQual.id)
+    .eq('freeroll_id', freerollRow.id)
+    .select(QUALIFICATION_COLUMNS)
+    .maybeSingle();
+  if (updErr) throw updErr;
+
+  let promotedAlternate = null;
+  if (targetStatus === 'declined' && wasActiveQualified) {
+    const settings = normalizeFreerollSettings(freerollRow.settings);
+    promotedAlternate = await promoteNextWaitingAlternate(supabase, freerollRow, settings, nowIso);
+  }
+
+  if (req.method === 'GET' && req.query?.redirect === '1' && typeof res.redirect === 'function') {
+    return res.redirect(
+      302,
+      `/commander/my-promos?rsvp_status=${encodeURIComponent(targetStatus)}&freeroll_id=${encodeURIComponent(freerollRow.id)}`
+    );
+  }
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      qualification: updated || { ...existingQual, rsvp_status: targetStatus, rsvp_at: nowIso },
+      rsvp_status: targetStatus,
+      promoted_alternate: promotedAlternate,
+    },
+  });
+}
+
+async function runPodiumCheckInAutomation(req, supabase, freerollId, freerollRow, settings, qualLookup, guard) {
+  let seatAssignment = null;
+  let printJobId = null;
+
+  const shouldAutoSeat =
+    (req.body?.auto_seat === true ||
+      (req.body?.auto_seat !== false && settings.podium?.auto_seat_on_checkin !== false)) &&
+    Boolean(settings.linked_tournament_id);
+
+  if (shouldAutoSeat) {
+    const baseChips = Math.max(0, Number(settings.stack_config?.base_chips) || 15000);
+    const maxSeatsPerTable = Number(settings.podium?.max_seats_per_table) || 9;
+    try {
+      const { data: seatRes, error: seatErr } = await supabase.rpc('commander_freeroll_podium_autoseat', {
+        p_venue_id: freerollRow.venue_id,
+        p_freeroll_id: freerollId,
+        p_qualification_id: qualLookup?.id || req.body?.qualification_id,
+        p_tournament_id: settings.linked_tournament_id,
+        p_default_chips: baseChips,
+        p_max_seats_per_table: maxSeatsPerTable,
+      });
+      if (!seatErr && seatRes && (seatRes.status === 'ok' || seatRes.status === 'already_seated')) {
+        seatAssignment = {
+          table_number: seatRes.table_number,
+          seat_number: seatRes.seat_number,
+          entry_id: seatRes.entry_id,
+          total_chips: seatRes.total_chips,
+        };
+      }
+    } catch (err) {
+      console.warn('[freerolls/qualifications] podium autoseat skipped:', err?.message || err);
+    }
+  }
+
+  const shouldQueueCloudPrnt =
+    req.body?.queue_cloudprnt === true ||
+    (req.body?.queue_cloudprnt !== false && settings.podium?.silent_cloudprnt === true);
+
+  if (shouldQueueCloudPrnt) {
+    try {
+      const printJob = await enqueueFreerollCloudPrntSlip(supabase, {
+        freeroll: freerollRow,
+        qualification: qualLookup || { id: req.body?.qualification_id },
+        venueName: guard?.venue_name || '',
+        tableNumber: seatAssignment?.table_number ?? qualLookup?.seat_draw_table,
+        seatNumber: seatAssignment?.seat_number ?? qualLookup?.seat_draw_seat,
+        totalChips: seatAssignment?.total_chips,
+        staffId: guard?.id || null,
+        staffName: guard?.display_name || guard?.role || 'Staff',
+      });
+      printJobId = printJob?.id || null;
+    } catch (err) {
+      console.warn('[freerolls/qualifications] silent cloudprnt skipped:', err?.message || err);
+    }
+  }
+
+  return { seatAssignment, printJobId };
+}
+
 // Auth: STAFF_WRITE - requires staff session for writes, venue-scoped
 export default async function handler(req, res) {
   try {
@@ -152,6 +504,11 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     } else if (!applyRateLimit(req, res, LIMITS.read)) {
       return;
+    }
+
+    const rawRsvpToken = req.query?.rsvp_token || req.body?.rsvp_token || null;
+    if (rawRsvpToken && ['GET', 'POST', 'PATCH'].includes(req.method)) {
+      return handleSignedRsvpTokenRequest(req, res, req.query.id, rawRsvpToken);
     }
 
     const guard = await guardWriteStaff(req, res);
@@ -183,7 +540,7 @@ export default async function handler(req, res) {
 
     const { data: freerollRow, error: frErr } = await getSupabase()
       .from('commander_freerolls')
-      .select('id, venue_id, qualification_type, qualification_threshold, settings, status')
+      .select('id, name, venue_id, qualification_type, qualification_threshold, settings, status')
       .eq('id', freerollId)
       .maybeSingle();
 
@@ -432,7 +789,7 @@ async function handlePatch(req, res, freerollId, freerollRow, guard) {
   if (action === 'register' || action === 'check_in' || action === 'kiosk_check_in') {
     const { data: qualLookup, error: lookupErr } = await getSupabase()
       .from('commander_freeroll_qualifications')
-      .select('id, player_id')
+      .select(QUALIFICATION_COLUMNS)
       .eq('id', qualification_id)
       .eq('freeroll_id', freerollId)
       .maybeSingle();
@@ -465,7 +822,26 @@ async function handlePatch(req, res, freerollId, freerollRow, guard) {
         const [status, code, message] = ATTENDANCE_ERRORS[ciRes] || ATTENDANCE_ERRORS.invalid_action;
         return sendError(res, status, code, message);
       }
-      return res.status(200).json({ success: true });
+      const { seatAssignment, printJobId } = await runPodiumCheckInAutomation(
+        req,
+        getSupabase(),
+        freerollId,
+        freerollRow,
+        settings,
+        qualLookup,
+        guard
+      );
+      return res.status(200).json({
+        success: true,
+        ...(seatAssignment ? { seat_assignment: seatAssignment } : {}),
+        ...(printJobId ? { print_job_id: printJobId } : {}),
+        data: {
+          checked_in: true,
+          qualification_id,
+          seat_assignment: seatAssignment,
+          print_job_id: printJobId,
+        },
+      });
     }
 
     const { data, error } = await getSupabase().rpc('commander_freeroll_mark_attendance', {
@@ -479,6 +855,30 @@ async function handlePatch(req, res, freerollId, freerollRow, guard) {
       const [status, code, message] = ATTENDANCE_ERRORS[data] || ATTENDANCE_ERRORS.invalid_action;
       return sendError(res, status, code, message);
     }
+
+    if (action === 'check_in') {
+      const { seatAssignment, printJobId } = await runPodiumCheckInAutomation(
+        req,
+        getSupabase(),
+        freerollId,
+        freerollRow,
+        settings,
+        qualLookup,
+        guard
+      );
+      return res.status(200).json({
+        success: true,
+        ...(seatAssignment ? { seat_assignment: seatAssignment } : {}),
+        ...(printJobId ? { print_job_id: printJobId } : {}),
+        data: {
+          checked_in: true,
+          qualification_id,
+          seat_assignment: seatAssignment,
+          print_job_id: printJobId,
+        },
+      });
+    }
+
     return res.status(200).json({ success: true });
   }
 
@@ -661,6 +1061,20 @@ async function handlePatch(req, res, freerollId, freerollRow, guard) {
     if (!rsvp_status || !VALID_RSVP_STATUSES.includes(rsvp_status)) {
       return sendError(res, 400, 'VALIDATION_ERROR', 'Valid rsvp_status Required (pending, confirmed, declined, no_show)');
     }
+    const { data: priorQual, error: priorErr } = await getSupabase()
+      .from('commander_freeroll_qualifications')
+      .select('id, is_qualified, is_alternate, rsvp_status')
+      .eq('id', qualification_id)
+      .eq('freeroll_id', freerollId)
+      .maybeSingle();
+    if (priorErr) throw priorErr;
+    if (!priorQual) {
+      return sendError(res, 404, 'NOT_FOUND', 'Qualification Not Found');
+    }
+    const wasActiveQualified = Boolean(
+      priorQual.is_qualified && !priorQual.is_alternate && priorQual.rsvp_status !== 'declined'
+    );
+
     const nowIso = new Date().toISOString();
     const { data: updated, error: updErr } = await getSupabase()
       .from('commander_freeroll_qualifications')
@@ -677,7 +1091,19 @@ async function handlePatch(req, res, freerollId, freerollRow, guard) {
     if (!updated) {
       return sendError(res, 404, 'NOT_FOUND', 'Qualification Not Found');
     }
-    return res.status(200).json({ success: true, data: { qualification: updated } });
+
+    let promotedAlternate = null;
+    if (rsvp_status === 'declined' && wasActiveQualified) {
+      promotedAlternate = await promoteNextWaitingAlternate(getSupabase(), freerollRow, settings, nowIso);
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        qualification: updated,
+        ...(promotedAlternate ? { promoted_alternate: promotedAlternate } : {}),
+      },
+    });
   }
 
   if (action === 'award_early_bird') {

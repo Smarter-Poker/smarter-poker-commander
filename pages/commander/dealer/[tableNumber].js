@@ -48,6 +48,7 @@ import {
   getPreferredTabletCameraFacing,
   setPreferredTabletCameraFacing,
 } from '../../../src/lib/commander/scanFeedback';
+import { acquireTabletCameraStream, formatCameraError } from '../../../src/lib/commander/cameraErrors';
 import { supabase } from '../../../src/lib/supabase';
 import {
   extractLocalDeviceId,
@@ -1492,16 +1493,7 @@ export default function DealerTablet() {
       return;
     }
     try {
-      let stream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: targetFacing }, width: { ideal: 640 }, height: { ideal: 480 } }
-        });
-      } catch {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 640 }, height: { ideal: 480 } }
-        });
-      }
+      const stream = await acquireTabletCameraStream(targetFacing);
       if (!mountedRef.current || !dealerMountedRef.current || !scannerOpenRef.current || cameraGenRef.current !== gen || dealerCameraSessionRef.current !== sessionId) {
         try { stream.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
         return;
@@ -1520,9 +1512,9 @@ export default function DealerTablet() {
       detectorRef.current = decodeQrFromSource;
       streamRef.current = stream;
       setScanning(true);
-    } catch {
+    } catch (err) {
       if (mountedRef.current && dealerMountedRef.current && cameraGenRef.current === gen && dealerCameraSessionRef.current === sessionId) {
-        setScanError('Camera Access Denied. Use Manual Entry Below.');
+        setScanError(formatCameraError(err, { manualHint: 'Use Manual Entry Below.' }));
       }
     }
   };
