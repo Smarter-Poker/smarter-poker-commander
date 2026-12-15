@@ -683,6 +683,10 @@ export default function CommanderTournamentsPage() {
           venueId={venueId}
           venueName={venue?.name || 'Club Commander'}
           onToast={setToast}
+          onSeriesMutated={() => {
+            fetchTournaments(true);
+            broadcastChange?.('tournaments');
+          }}
         />
 
         {!loadError && multiFlightSeries.length > 0 && (

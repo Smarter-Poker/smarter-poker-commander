@@ -61,13 +61,16 @@ export default async function handler(req, res) {
         .order('created_at', { ascending: false })
         .limit(1000),
       sb
-        .from('commander_displays')
-        .select('id, name, display_type, status, last_heartbeat, table_number')
+        .from('commander_table_displays')
+        .select('id, device_name, device_type, display_mode, is_online, last_heartbeat, table_id')
         .eq('venue_id', venueId)
         .limit(100),
     ]);
 
     if (activityRes.error) throw activityRes.error;
+    if (displaysRes.error) {
+      console.warn('[reports/scanner-health] display query warning:', displaysRes.error.message || displaysRes.error);
+    }
     const rows = Array.isArray(activityRes.data) ? activityRes.data : [];
     const displays = Array.isArray(displaysRes.data) ? displaysRes.data : [];
 
@@ -97,7 +100,7 @@ export default async function handler(req, res) {
       if (/blocked|revoked|anomaly|velocity_lock/i.test(String(r.event_type || ''))) {
         entry.blocked_scans += 1;
       }
-      const avgMs = Number(meta.avgInterKeyMs ?? meta.avg_inter_key_ms);
+      const avgMs = Number(meta.avg_interkey_ms ?? meta.avgInterKeyMs ?? meta.avg_inter_key_ms);
       if (Number.isFinite(avgMs) && avgMs > 0) {
         entry.latency_samples.push(avgMs);
       }

@@ -426,13 +426,15 @@ async function handleView(req, res, league, staff) {
 
   if (view === 'career') {
     const venueId = leagueHomeVenue(league, staff);
-    const [{ data: byVenue, error: vErr }, { data: byArray, error: aErr }] = await Promise.all([
-      sb.from('commander_leagues').select('id, scoring_system').eq('venue_id', venueId).neq('status', 'cancelled').limit(200),
-      sb.from('commander_leagues').select('id, scoring_system').contains('venues', [venueId]).neq('status', 'cancelled').limit(200),
-    ]);
-    if (vErr) throw vErr;
-    if (aErr) throw aErr;
-    const ids = [...new Set([...(byVenue || []), ...(byArray || [])].filter((l) => !parseLeagueConfig(l.scoring_system).practice).map((l) => l.id))];
+    const venueFilter = `venue_id.eq.${Number(venueId)},venues.cs.[${Number(venueId)}]`;
+    const { data: leagues, error: lErr } = await sb
+      .from('commander_leagues')
+      .select('id, scoring_system')
+      .or(venueFilter)
+      .neq('status', 'cancelled')
+      .limit(200);
+    if (lErr) throw lErr;
+    const ids = [...new Set((leagues || []).filter((l) => !parseLeagueConfig(l.scoring_system).practice).map((l) => l.id))];
     let standingRows = [];
     for (let i = 0; i < ids.length; i += 25) {
       const { rows } = await readAllPages(

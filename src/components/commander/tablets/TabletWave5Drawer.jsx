@@ -230,27 +230,26 @@ export function ChipRaceWizardDialog({
     }));
   }, [seats]);
 
-  const audit = useMemo(() => {
-    const mapped = seatRows.map((row) => {
-      const inp = seatInputs[row.seat_number] || {};
-      const oddChips = Math.max(0, Math.floor(Number(inp.odd_chips) || 0));
-      const drawnCards = String(inp.drawn_cards || '')
-        .split(/[\s,]+/)
-        .map((c) => c.trim().toUpperCase())
-        .filter(Boolean);
-      return {
-        seat_number: row.seat_number,
-        player_name: row.player_name,
-        odd_chips: oddChips,
-        drawn_cards: drawnCards,
-      };
-    });
-    return computeChipRaceAudit({
-      retiringDenom,
-      nextDenom,
-      seats: mapped,
-    });
-  }, [seatRows, seatInputs, retiringDenom, nextDenom]);
+  const mappedSeats = useMemo(() => seatRows.map((row) => {
+    const inp = seatInputs[row.seat_number] || {};
+    const oddChips = Math.max(0, Math.floor(Number(inp.odd_chips) || 0));
+    const drawnCards = String(inp.drawn_cards || '')
+      .split(/[\s,]+/)
+      .map((c) => c.trim().toUpperCase())
+      .filter(Boolean);
+    return {
+      seat_number: row.seat_number,
+      player_name: row.player_name,
+      odd_chips: oddChips,
+      drawn_cards: drawnCards,
+    };
+  }), [seatRows, seatInputs]);
+
+  const audit = useMemo(() => computeChipRaceAudit({
+    retiringDenom,
+    nextDenom,
+    seats: mappedSeats,
+  }), [mappedSeats, retiringDenom, nextDenom]);
 
   const handleSubmitChipRace = useCallback(async (e) => {
     e?.preventDefault?.();
@@ -269,6 +268,7 @@ export function ChipRaceWizardDialog({
           table_number: tNum,
           retiring_denom: audit.retiring_denom,
           next_denom: audit.next_denom,
+          seats: mappedSeats,
           total_odd_value: audit.total_odd_value,
           new_chips_awarded_count: audit.new_chips_awarded_count,
           total_awarded_value: audit.total_awarded_value,
@@ -293,7 +293,7 @@ export function ChipRaceWizardDialog({
     } finally {
       setSubmitting(false);
     }
-  }, [tournamentId, tableNumber, submitting, disabled, haptic, fetchFn, parseApiResponse, audit, broadcastChange, setToast, onClose]);
+  }, [tournamentId, tableNumber, submitting, disabled, haptic, fetchFn, parseApiResponse, mappedSeats, audit, broadcastChange, setToast, onClose]);
 
   if (!open) return null;
 

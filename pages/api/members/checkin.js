@@ -6,7 +6,8 @@
  */
 import { recordMemberVisit } from '../../../src/lib/commander/recordMemberVisit';
 import { checkBirthday } from '../../../src/lib/commander/loyaltyAwards';
-import { readMemberPlayRewards } from '../../../src/lib/commander/sisterClubs';
+import { readMemberPlayRewards, mutualSisterVenues } from '../../../src/lib/commander/sisterClubs';
+import { evaluateSisterClubExclusion } from '../../../src/lib/commander/sisterClubFederation';
 import { raiseHostAlert, syncTierAndAlert } from '../../../src/lib/commander/hostAlerts';
 import { isPendingKioskMembership } from '../../../src/lib/commander/kioskMembership';
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -62,17 +63,6 @@ export default async function handler(req, res) {
       const cleanIdempotencyKey = typeof idempotency_key === 'string' && idempotency_key.trim()
         ? idempotency_key.trim().slice(0, 128)
         : '';
-      if (cleanIdempotencyKey) {
-        const nowCheck = Date.now();
-        const prev = recentCheckinIdempotency.get(cleanIdempotencyKey);
-        if (prev && nowCheck - prev.at <= CHECKIN_IDEMPOTENCY_TTL_MS) {
-          return res.status(200).json({
-            success: true,
-            idempotent_replay: true,
-            data: prev.payload,
-          });
-        }
-      }
 
       const nowIso = new Date().toISOString();
       const { data: currentMember, error: readError } = await getSupabase()
@@ -95,6 +85,22 @@ export default async function handler(req, res) {
       // Venue ownership check
       if (denyCrossVenue(res, _authResult, currentMember, 'Member')) {
         return;
+      }
+
+      // Venue + member scoped idempotency replay check (MUST execute AFTER denyCrossVenue)
+      const scopedIdempotencyKey = cleanIdempotencyKey
+        ? `${currentMember.venue_id}:${currentMember.id}:${cleanIdempotencyKey}`
+        : '';
+      if (scopedIdempotencyKey) {
+        const nowCheck = Date.now();
+        const prev = recentCheckinIdempotency.get(scopedIdempotencyKey);
+        if (prev && nowCheck - prev.at <= CHECKIN_IDEMPOTENCY_TTL_MS) {
+          return res.status(200).json({
+            success: true,
+            idempotent_replay: true,
+            data: prev.payload,
+          });
+        }
       }
 
       if (isPendingKioskMembership(currentMember)) return res.status(403).json({ success: false, code: 'MEMBERSHIP_PAYMENT_REQUIRED', error: 'Please Pay For Your Membership At The Desk Before Checking In' });
@@ -173,7 +179,22 @@ export default async function handler(req, res) {
       }
 
       const nowMs = Date.now();
-      const hasActiveExclusion = combinedExclusions.some(
+      let sisterVenueIds = [];
+      if (combinedExclusions.length > 0 && currentMember.venue_id) {
+        try {
+          const sisters = await mutualSisterVenues(getSupabase(), currentMember.venue_id);
+          sisterVenueIds = Array.isArray(sisters) ? sisters : [];
+        } catch {
+          sisterVenueIds = [];
+        }
+      }
+      const federatedCheck = evaluateSisterClubExclusion({
+        exclusions: combinedExclusions,
+        venueId: currentMember.venue_id,
+        sisterVenueIds,
+        nowMs,
+      });
+      const hasActiveExclusion = federatedCheck.excluded || combinedExclusions.some(
         (ex) => exclusionAppliesToVenue(ex, currentMember.venue_id)
           && evaluateMemberExclusionRecord({ exclusionRow: ex, nowMs }).excluded
       );
@@ -194,13 +215,6 @@ export default async function handler(req, res) {
       }
 
       const member = await recordMemberVisit(getSupabase(), currentMember, nowIso);
-      if (cleanIdempotencyKey) {
-        recentCheckinIdempotency.set(cleanIdempotencyKey, { at: Date.now(), payload: { member_id: currentMember.id, checked_in_at: nowIso } });
-        if (recentCheckinIdempotency.size > 500) {
-          const oldest = recentCheckinIdempotency.keys().next().value;
-          if (oldest) recentCheckinIdempotency.delete(oldest);
-        }
-      }
 
       // Log check-in event (non-fatal if table doesn't exist; never call .catch() directly on query builder)
       try {
@@ -268,21 +282,30 @@ export default async function handler(req, res) {
         }
       } catch { /* non-fatal */ }
 
+      const responsePayload = {
+        member_id,
+        checked_in_at: nowIso,
+        member_name: memberName,
+        total_visits: member.total_visits,
+        milestones_awarded: milestonesAwarded,
+        winback_redeemed: winbackRedeemed,
+        birthday_week: Boolean(birthday?.birthday_week),
+        birthday_bonus_awarded: birthday?.awarded ? Number(birthday.points || 0) : 0,
+        anniversary_week: Boolean(anniversary?.anniversary_week),
+        anniversary_bonus_awarded: anniversary?.awarded ? Number(anniversary.points || 0) : 0,
+        host_alerted: Boolean(hostAlert),
+      };
+      if (scopedIdempotencyKey) {
+        recentCheckinIdempotency.set(scopedIdempotencyKey, { at: Date.now(), payload: responsePayload });
+        if (recentCheckinIdempotency.size > 500) {
+          const oldest = recentCheckinIdempotency.keys().next().value;
+          if (oldest) recentCheckinIdempotency.delete(oldest);
+        }
+      }
+
       return res.status(200).json({
         success: true,
-        data: {
-          member_id,
-          checked_in_at: nowIso,
-          member_name: memberName,
-          total_visits: member.total_visits,
-          milestones_awarded: milestonesAwarded,
-          winback_redeemed: winbackRedeemed,
-          birthday_week: Boolean(birthday?.birthday_week),
-          birthday_bonus_awarded: birthday?.awarded ? Number(birthday.points || 0) : 0,
-          anniversary_week: Boolean(anniversary?.anniversary_week),
-          anniversary_bonus_awarded: anniversary?.awarded ? Number(anniversary.points || 0) : 0,
-          host_alerted: Boolean(hostAlert),
-        },
+        data: responsePayload,
       });
     } catch (err) {
       console.warn('Check-in error:', err);

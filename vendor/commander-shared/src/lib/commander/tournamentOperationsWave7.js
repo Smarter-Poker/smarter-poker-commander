@@ -95,10 +95,15 @@ export function buildTournamentLifecycleCadencePlan(rawOpts) {
       suppressedCount += 1;
       continue;
     }
+    const channel = r.push_token ? 'push' : (r.phone ? 'sms' : 'none');
+    if (channel === 'none') {
+      suppressedCount += 1;
+      continue;
+    }
     eligible.push({
       player_id: String(r.player_id || r.id || ''),
       player_name: String(r.player_name || 'Player'),
-      channel: r.push_token ? 'push' : (r.phone ? 'sms' : 'none'),
+      channel,
       message: `${spec.label}: ${tournamentName}`,
     });
   }

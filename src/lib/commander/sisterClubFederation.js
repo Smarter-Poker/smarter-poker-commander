@@ -60,7 +60,7 @@ export function evaluateSisterClubExclusion({
   for (const row of exclusions) {
     if (!row || row.lifted_at) continue;
     const status = String(row.exclusion_status || 'active').toLowerCase();
-    if (status === 'lifted' || status === 'expired' || status === 'inactive') continue;
+    if (status === 'lifted' || status === 'expired' || status === 'inactive' || status === 'cancelled') continue;
     if (row.expires_at) {
       const expMs = Date.parse(row.expires_at);
       if (Number.isFinite(expMs) && expMs <= nowMs) continue;

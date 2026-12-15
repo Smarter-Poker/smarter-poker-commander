@@ -408,9 +408,16 @@ export function Wave6ClockLiveTelemetryBar({
     if (!tournamentId || !item || wave7Busy) return;
     setWave7Busy(`fw-${item.id}`);
     try {
-      const actionPayload = item.kind === 'tda_penalty'
-        ? { action: 'advance_player_penalty_hand', penalty_id: item.id, table_number: item.table_number }
-        : { action: 'resolve_floor_dispatch', ticket_id: item.id, table_number: item.table_number };
+      let actionPayload;
+      if (item.kind === 'tda_penalty') {
+        actionPayload = { action: 'advance_player_penalty_hand', penalty_id: item.id, table_number: item.table_number };
+      } else if (item.kind === 'chip_edit_approval') {
+        actionPayload = { action: 'approve_chip_edit_queue', approval_id: item.id, table_number: item.table_number };
+      } else if (item.kind === 'table_break') {
+        actionPayload = { action: 'table_break_ready', table_number: item.table_number };
+      } else {
+        actionPayload = { action: 'resolve_floor_dispatch', ticket_id: item.id };
+      }
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1110,6 +1117,8 @@ export function Wave6ReportsIntegrityAndPulsePanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'record_bsf_forfeiture',
+          bags: liveBags,
+          min_cash_bonus_dollars: minCashBonusDollars,
           bag_id: bag.bag_id,
           player_id: bag.player_id,
           player_name: bag.player_name,
@@ -1421,27 +1430,27 @@ const Wave8TdOperationsPanels = dynamic(
   { ssr: false }
 );
 
-export default function Wave6TdOperationsPanels(props) {
+export default function Wave6TdOperationsPanels({ wave8Telemetry = null, ...props }) {
   switch (props.mode) {
     case 'clock':
       return (
         <>
           <Wave6ClockLiveTelemetryBar {...props} />
-          <Wave8TdOperationsPanels {...props} />
+          <Wave8TdOperationsPanels {...props} wave8Telemetry={wave8Telemetry} />
         </>
       );
     case 'reports':
       return (
         <>
           <Wave6ReportsIntegrityAndPulsePanel {...props} />
-          <Wave8TdOperationsPanels {...props} />
+          <Wave8TdOperationsPanels {...props} wave8Telemetry={wave8Telemetry} />
         </>
       );
     case 'results':
       return (
         <>
           <Wave6ResultsAuditBinderPanel {...props} />
-          <Wave8TdOperationsPanels {...props} />
+          <Wave8TdOperationsPanels {...props} wave8Telemetry={wave8Telemetry} />
         </>
       );
     default:

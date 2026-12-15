@@ -1117,8 +1117,8 @@ export default function FloorMap() {
       const node = document.getElementById(`floor-table-${selectedTableId}`);
       const canvas = canvasRef.current;
       if (canvas && node) {
-        const targetLeft = node.offsetLeft - (canvas.clientWidth - node.offsetWidth) / 2;
-        const targetTop = node.offsetTop - (canvas.clientHeight - node.offsetHeight) / 2;
+        const targetLeft = Math.max(0, node.offsetLeft - (canvas.clientWidth - node.offsetWidth) / 2);
+        const targetTop = Math.max(0, node.offsetTop - (canvas.clientHeight - node.offsetHeight) / 2);
         if (Math.abs(canvas.scrollLeft - targetLeft) > 2 || Math.abs(canvas.scrollTop - targetTop) > 2) {
           canvas.scrollTo({ left: targetLeft, top: targetTop });
         }
@@ -1287,6 +1287,7 @@ export default function FloorMap() {
                 type="button"
                 variant="secondary"
                 size="sm"
+                aria-expanded={conciergeOpen}
                 onClick={() => setConciergeOpen((prev) => !prev)}
                 data-testid="floor-toggle-concierge-queue"
                 style={{ ...btnStyle, width: 'auto', padding: '0 10px' }}
@@ -1487,7 +1488,11 @@ export default function FloorMap() {
         {/* Lazy-Loaded Live Seat-Plaque Concierge Queue (mounted on demand to preserve 4x-CPU tablet latency) */}
         {venueId && !editMode && conciergeOpen && (
           <div style={{ maxWidth: 1200, margin: '8px auto 0', padding: '0 16px' }}>
-            <TableConciergeQueuePanel venueId={venueId} />
+            <TableConciergeQueuePanel
+              venueId={venueId}
+              onClose={() => setConciergeOpen(false)}
+              onNotify={(msg) => setToast({ type: msg?.type || 'success', text: msg?.text || String(msg || '') })}
+            />
           </div>
         )}
 

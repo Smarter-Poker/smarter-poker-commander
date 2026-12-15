@@ -68,6 +68,24 @@ async function installWave4To6ApiMocks(page: Page, opts: MockClockOptions = {}) 
     }
 
     if (url.pathname === `/api/commander/tournaments/${DEMO_TOURNAMENT_ID}/clock`) {
+      if (req.method() === 'POST') {
+        return route.fulfill({
+          status: 200,
+          json: {
+            success: true,
+            data: {
+              satisfaction_pulse: {
+                response_count: 1,
+                avg_overall: 4.7,
+                avg_structure: 5,
+                avg_dealers: 4,
+                avg_room: 5,
+                nps_score: 100,
+              },
+            },
+          },
+        });
+      }
       return route.fulfill({
         status: 200,
         json: {
@@ -144,6 +162,14 @@ async function installWave4To6ApiMocks(page: Page, opts: MockClockOptions = {}) 
                 est_wait_minutes: 0,
                 status: 'immediate_seating',
                 label: '12 Open Seats Now',
+              },
+              satisfaction_pulse: {
+                response_count: 0,
+                avg_overall: 0,
+                avg_structure: 0,
+                avg_dealers: 0,
+                avg_room: 0,
+                nps_score: 0,
               },
               break_sponsor_slides: [
                 {

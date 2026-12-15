@@ -255,6 +255,7 @@ export default function TournamentPublic() {
   const [pulseDealers, setPulseDealers] = useState(5);
   const [pulseRoom, setPulseRoom] = useState(5);
   const [pulseResponses, setPulseResponses] = useState([]);
+  const [serverPulseSummary, setServerPulseSummary] = useState(null);
   const [pulseSubmitted, setPulseSubmitted] = useState(false);
 
   useEffect(() => {
@@ -346,8 +347,12 @@ export default function TournamentPublic() {
         setWave6Telemetry(Object.keys(wave6Tel).length > 0 ? wave6Tel : null);
         const wave8Tel = asObject(cd.wave8_telemetry || ctSettings.wave8_telemetry || tSettings.wave8_telemetry);
         setWave8Telemetry(Object.keys(wave8Tel).length > 0 ? wave8Tel : null);
-        const existingPulse = asArray(wave6Tel.satisfaction_responses || ctSettings.satisfaction_responses || tSettings.satisfaction_responses);
-        if (existingPulse.length > 0) setPulseResponses(existingPulse);
+        if (wave6Tel.satisfaction_pulse && typeof wave6Tel.satisfaction_pulse === 'object' && Number(wave6Tel.satisfaction_pulse.response_count) > 0) {
+          setServerPulseSummary(wave6Tel.satisfaction_pulse);
+        } else {
+          const existingPulse = asArray(wave6Tel.satisfaction_responses || ctSettings.satisfaction_responses || tSettings.satisfaction_responses);
+          if (existingPulse.length > 0) setPulseResponses(existingPulse);
+        }
       } else {
         if (tSettings.feature_moments || tSettings.wave4_telemetry?.feature_moments) {
           setFeatureMoments(asArray(
@@ -358,6 +363,12 @@ export default function TournamentPublic() {
         setServerLateRegLastCall(wave5Tel.late_reg_last_call || null);
         const wave6Tel = asObject(tSettings.wave6_telemetry);
         setWave6Telemetry(Object.keys(wave6Tel).length > 0 ? wave6Tel : null);
+        if (wave6Tel.satisfaction_pulse && typeof wave6Tel.satisfaction_pulse === 'object' && Number(wave6Tel.satisfaction_pulse.response_count) > 0) {
+          setServerPulseSummary(wave6Tel.satisfaction_pulse);
+        } else {
+          const existingPulse = asArray(wave6Tel.satisfaction_responses || tSettings.satisfaction_responses);
+          if (existingPulse.length > 0) setPulseResponses(existingPulse);
+        }
         const wave8Tel = asObject(tSettings.wave8_telemetry);
         setWave8Telemetry(Object.keys(wave8Tel).length > 0 ? wave8Tel : null);
       }
@@ -1004,17 +1015,61 @@ export default function TournamentPublic() {
   })();
 
   // Wave 6: 1-Tap Post-Event Player Satisfaction Pulse summary
-  const satisfactionSummary = summarizePlayerSatisfactionPulse({ responses: pulseResponses });
+  const satisfactionSummary = (() => {
+    const localSummary = summarizePlayerSatisfactionPulse({ responses: pulseResponses });
+    const baseCount = Number(serverPulseSummary?.response_count) || 0;
+    if (baseCount <= 0) return localSummary;
+    if (localSummary.response_count <= 0) return serverPulseSummary;
+    const totalCount = baseCount + localSummary.response_count;
+    const round1 = (v) => Math.round(v * 10) / 10;
+    return {
+      response_count: totalCount,
+      avg_overall: round1(((Number(serverPulseSummary.avg_overall) || 0) * baseCount + localSummary.avg_overall * localSummary.response_count) / totalCount),
+      avg_structure: round1(((Number(serverPulseSummary.avg_structure) || 0) * baseCount + localSummary.avg_structure * localSummary.response_count) / totalCount),
+      avg_dealers: round1(((Number(serverPulseSummary.avg_dealers) || 0) * baseCount + localSummary.avg_dealers * localSummary.response_count) / totalCount),
+      avg_room: round1(((Number(serverPulseSummary.avg_room) || 0) * baseCount + localSummary.avg_room * localSummary.response_count) / totalCount),
+      nps_score: Math.round(((Number(serverPulseSummary.nps_score) || 0) * baseCount + localSummary.nps_score * localSummary.response_count) / totalCount),
+    };
+  })();
 
-  const handleSubmitSatisfactionPulse = () => {
+  const handleSubmitSatisfactionPulse = async () => {
+    const rating = Math.round(((pulseStructure + pulseDealers + pulseRoom) / 3) * 10) / 10;
+    const comment = '';
     const nextEntry = {
       structure_rating: pulseStructure,
       dealers_rating: pulseDealers,
       room_rating: pulseRoom,
+      rating,
     };
     setPulseResponses((prev) => [...prev, nextEntry]);
     setPulseSubmitted(true);
     setToast({ type: 'success', text: 'Thank You For Rating This Tournament!' });
+
+    if (!id) return;
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(id)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'record_satisfaction_pulse',
+          rating,
+          structure_rating: pulseStructure,
+          dealers_rating: pulseDealers,
+          room_rating: pulseRoom,
+          comment,
+        }),
+      });
+      if (res?.ok) {
+        const json = await res.json().catch(() => null);
+        const serverPulse = apiData(json)?.satisfaction_pulse;
+        if (serverPulse && typeof serverPulse === 'object' && Number(serverPulse.response_count) > 0) {
+          setServerPulseSummary(serverPulse);
+          setPulseResponses([]);
+        }
+      }
+    } catch {
+      // Best-effort persistence: preserve local rating cleanly if 401 or offline
+    }
   };
 
   const icsSubscribeHref = t.venue_id
