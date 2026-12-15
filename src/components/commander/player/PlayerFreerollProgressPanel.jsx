@@ -32,6 +32,9 @@ import {
   QrCode,
   Download,
   Scale,
+  Wallet,
+  Flame,
+  Users,
 } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import WaitlistQr from '../displays/WaitlistQr';
@@ -47,6 +50,43 @@ import * as freerollExportsLib from '../../../lib/commander/freerollExports';
 import { formatClientDateTime } from '../../../hooks/useClientNow';
 
 const { printFreerollSeatVoucherThermal } = freerollExportsLib;
+
+const PLAYER_I18N = {
+  en: {
+    heading: 'My Free Roll Progress',
+    subheading: 'Track Your Free Roll Hours, Starting Stack Tier, Seat RSVP, And Event-Day Check-In',
+    qualified: 'Qualified',
+    alternate: 'Alternate',
+    checkedIn: 'Checked In',
+    inProgress: 'In Progress',
+    qualifierQrPass: 'Qualifier QR Pass',
+    addToCalendar: 'Add To Calendar (.ics)',
+    reportMissingHours: 'Report Missing Hours',
+    addToWallet: 'Add To Apple / Google Wallet',
+    addToWalletShort: 'Add To Wallet',
+    walletPassTitle: 'Digital Wallet Pass Ready',
+    downloadWalletPass: 'Download Pass (.pkpass)',
+    streakLabel: 'Week Streak',
+    referralBonusLabel: 'Referral Bonus',
+  },
+  es: {
+    heading: 'Mi Progreso De Free Roll',
+    subheading: 'Sigue Tus Horas De Free Roll, Nivel De Fichas, Confirmacion De Asiento Y Registro',
+    qualified: 'Calificado',
+    alternate: 'Alterno',
+    checkedIn: 'Registrado',
+    inProgress: 'En Progreso',
+    qualifierQrPass: 'Pase QR De Calificado',
+    addToCalendar: 'Agregar Al Calendario (.ics)',
+    reportMissingHours: 'Reportar Horas Faltantes',
+    addToWallet: 'Agregar A Billetera',
+    addToWalletShort: 'Agregar A Billetera',
+    walletPassTitle: 'Pase De Billetera Digital Listo',
+    downloadWalletPass: 'Descargar Pase (.pkpass)',
+    streakLabel: 'Semanas Seguidas',
+    referralBonusLabel: 'Bono De Referido',
+  },
+};
 
 function formatTodayVenueDateKey() {
   try {
@@ -313,6 +353,22 @@ function normalizeMyFreerollItem(raw) {
     sponsor:
       (raw.sponsor && raw.sponsor.name ? raw.sponsor : null) ||
       (settings.sponsor?.enabled && settings.sponsor?.name ? settings.sponsor : null),
+    streakWeeks: Math.max(0, Number(qual.streak_weeks ?? raw.streak_weeks ?? 0) || 0),
+    streakBonusChips: Math.max(
+      0,
+      Number(
+        qual.streak_bonus_chips ??
+          raw.streak_bonus_chips ??
+          ((Number(qual.streak_weeks ?? raw.streak_weeks ?? 0) || 0) > 0
+            ? settings.ironman_streak?.bonus_chips_per_streak
+            : 0)
+      ) || 0
+    ),
+    referralBonusChips: Math.max(
+      0,
+      Number(qual.referral_bonus_chips ?? raw.referral_bonus_chips ?? 0) || 0
+    ),
+    referralCount: Math.max(0, Number(qual.referral_count ?? raw.referral_count ?? 0) || 0),
     settings,
   };
 }
@@ -339,9 +395,13 @@ export default function PlayerFreerollProgressPanel({
   const [disputeFormById, setDisputeFormById] = useState({});
   const [expandedBreakdownIds, setExpandedBreakdownIds] = useState({});
   const [selectedDeferTargetById, setSelectedDeferTargetById] = useState({});
+  const [lang, setLang] = useState('en');
+  const [walletPassById, setWalletPassById] = useState({});
+  const [walletPassOpenId, setWalletPassOpenId] = useState('');
   const rsvpTokenSubmittedRef = useRef(false);
 
   const isKiosk = mode === 'kiosk';
+  const t = PLAYER_I18N[lang] || PLAYER_I18N.en;
 
   const getAuthHeaders = useCallback(async () => {
     const headers = {};
@@ -1068,6 +1128,54 @@ export default function PlayerFreerollProgressPanel({
     }
   };
 
+  const handleOpenWalletPass = async (item) => {
+    if (walletPassOpenId === item.id && walletPassById[item.id]) {
+      setWalletPassOpenId('');
+      return;
+    }
+    const key = `wallet:${item.id}`;
+    if (busyKey) return;
+    setBusyKey(key);
+    setFeedbackById((prev) => ({ ...prev, [item.id]: null }));
+    try {
+      const params = new URLSearchParams();
+      if (isKiosk && playerId) params.set('player_id', String(playerId));
+      const qs = params.toString();
+      const url = `/api/commander/freerolls/${encodeURIComponent(item.id)}/wallet-pass${qs ? `?${qs}` : ''}`;
+      const headers = await getAuthHeaders();
+      const res = isKiosk
+        ? await commanderFetch(url, { headers })
+        : await fetch(url, { headers, credentials: 'same-origin' });
+      const json = await readJson(res);
+      if (!res?.ok || json?.success === false) {
+        setFeedbackById((prev) => ({
+          ...prev,
+          [item.id]: {
+            ok: false,
+            text: extractApiError(json, 'Could Not Load Wallet Pass. Please Try Again.'),
+          },
+        }));
+        return;
+      }
+      const d = apiData(json);
+      setWalletPassById((prev) => ({
+        ...prev,
+        [item.id]: d.pass || d.wallet_pass || d,
+      }));
+      setWalletPassOpenId(item.id);
+    } catch {
+      setFeedbackById((prev) => ({
+        ...prev,
+        [item.id]: {
+          ok: false,
+          text: 'Connection Issue Loading Digital Wallet Pass.',
+        },
+      }));
+    } finally {
+      setBusyKey('');
+    }
+  };
+
   const visibleItems = useMemo(() => {
     if (!venueId || String(venueId) === 'all') return items;
     return items.filter((item) => !item.venueId || String(item.venueId) === String(venueId));
@@ -1090,15 +1198,26 @@ export default function PlayerFreerollProgressPanel({
         <div className="min-w-0">
           <h2 className="text-base font-bold text-[#F2F7FF] flex items-center gap-2">
             <Trophy className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" aria-hidden="true" />
-            <span>Free Roll Qualification &amp; Check-In</span>
+            <span>{t.heading}</span>
           </h2>
           <p className="text-xs text-[#BDD0E2] mt-0.5">
-            Track Your Free Roll Hours, Starting Stack Tier, Seat RSVP, And Event-Day Check-In
+            {t.subheading}
           </p>
         </div>
-        <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#0C55C0]/20 border border-[#1054AE]/50 text-[#F2F7FF]">
-          {visibleItems.length} Active {visibleItems.length === 1 ? 'Event' : 'Events'}
-        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            data-testid="kiosk-lang-toggle"
+            aria-label="Toggle Language English Or Spanish"
+            onClick={() => setLang((cur) => (cur === 'en' ? 'es' : 'en'))}
+            className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#132240] border border-[#1054AE] text-[#F2F7FF] hover:bg-[#1054AE] transition-colors"
+          >
+            {lang === 'en' ? 'EN / ES' : 'ES / EN'}
+          </button>
+          <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#0C55C0]/20 border border-[#1054AE]/50 text-[#F2F7FF]">
+            {visibleItems.length} Active {visibleItems.length === 1 ? 'Event' : 'Events'}
+          </span>
+        </div>
       </div>
 
       {/* 1-Tap Deep-Link RSVP Banner */}
@@ -1161,7 +1280,7 @@ export default function PlayerFreerollProgressPanel({
                     </h3>
                     {item.checkedInAt ? (
                       <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#1054AE] text-[#FFFFFF]">
-                        Checked In
+                        {t.checkedIn}
                       </span>
                     ) : item.deferredToFreerollId ? (
                       <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#132A42] border border-[#445E77] text-[#BDD0E2]">
@@ -1173,11 +1292,34 @@ export default function PlayerFreerollProgressPanel({
                       </span>
                     ) : item.isQualified ? (
                       <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#0C55C0]/25 border border-[#1054AE]/60 text-[#F2F7FF]">
-                        {item.isAlternate ? 'Alternate' : 'Qualified'}
+                        {item.isAlternate ? t.alternate : t.qualified}
                       </span>
                     ) : (
                       <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#132A42] border border-[#445E77] text-[#BDD0E2]">
-                        In Progress
+                        {t.inProgress}
+                      </span>
+                    )}
+                    {item.streakWeeks > 0 && (
+                      <span
+                        data-testid={`player-ironman-streak-badge-${item.id}`}
+                        className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#1054AE] border border-[#BDD0E2]/50 text-[#FFFFFF] inline-flex items-center gap-1"
+                      >
+                        <Flame className="w-3 h-3" aria-hidden="true" />
+                        <span>
+                          {item.streakWeeks}-{t.streakLabel}
+                          {item.streakBonusChips > 0 ? ` · +${formatChips(item.streakBonusChips)} Chips` : ''}
+                        </span>
+                      </span>
+                    )}
+                    {item.referralBonusChips > 0 && (
+                      <span
+                        data-testid={`player-referral-bonus-badge-${item.id}`}
+                        className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#132240] border border-[#1054AE] text-[#F2F7FF] inline-flex items-center gap-1"
+                      >
+                        <Users className="w-3 h-3" aria-hidden="true" />
+                        <span>
+                          {t.referralBonusLabel} · +{formatChips(item.referralBonusChips)} Chips
+                        </span>
                       </span>
                     )}
                   </div>
@@ -1540,7 +1682,7 @@ export default function PlayerFreerollProgressPanel({
                 </div>
               )}
 
-              {/* Self-Service Tools: Qualifier QR Pass, Add To Calendar (.ics), & Report Missing Hours */}
+              {/* Self-Service Tools: Qualifier QR Pass, Add To Calendar (.ics), Wallet Pass & Report Missing Hours */}
               <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#445E77]/40">
                 <SatinButton
                   type="button"
@@ -1551,7 +1693,24 @@ export default function PlayerFreerollProgressPanel({
                   className="min-h-[44px] px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
                 >
                   <QrCode className="w-4 h-4" aria-hidden="true" />
-                  <span>Qualifier QR Pass</span>
+                  <span>{t.qualifierQrPass}</span>
+                </SatinButton>
+
+                <SatinButton
+                  type="button"
+                  variant={walletPassOpenId === item.id ? 'primary' : 'secondary'}
+                  size="sm"
+                  disabled={busyKey === `wallet:${item.id}`}
+                  onClick={() => handleOpenWalletPass(item)}
+                  data-testid="player-wallet-pass-btn"
+                  className="min-h-[44px] px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  {busyKey === `wallet:${item.id}` ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Wallet className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  <span>{t.addToWallet}</span>
                 </SatinButton>
 
                 <SatinButton
@@ -1563,7 +1722,7 @@ export default function PlayerFreerollProgressPanel({
                   className="min-h-[44px] px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
                 >
                   <Download className="w-4 h-4" aria-hidden="true" />
-                  <span>Add To Calendar (.ics)</span>
+                  <span>{t.addToCalendar}</span>
                 </SatinButton>
 
                 <SatinButton
@@ -1576,13 +1735,70 @@ export default function PlayerFreerollProgressPanel({
                 >
                   <Scale className="w-4 h-4" aria-hidden="true" />
                   <span>
-                    Report Missing Hours
+                    {t.reportMissingHours}
                     {asArray(disputesByFreerollId[item.id]).length > 0
                       ? ` (${asArray(disputesByFreerollId[item.id]).length})`
                       : ''}
                   </span>
                 </SatinButton>
               </div>
+
+              {/* Phase 5: Apple / Google Wallet Digital Pass Card */}
+              {walletPassOpenId === item.id && walletPassById[item.id] && (
+                <div
+                  data-testid={`player-wallet-pass-card-${item.id}`}
+                  className="rounded-xl bg-[#0D192E] border-2 border-[#1054AE] p-4 flex flex-wrap items-center justify-between gap-4"
+                >
+                  <div className="space-y-1.5 min-w-0 flex-1">
+                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#BDD0E2]">
+                      {t.walletPassTitle}
+                    </p>
+                    <h4 className="text-sm font-black text-[#FFFFFF]">
+                      {walletPassById[item.id].event_name || item.name}
+                    </h4>
+                    <p className="text-xs text-[#F2F7FF]">
+                      {walletPassById[item.id].serial_number
+                        ? `Pass #${walletPassById[item.id].serial_number} · `
+                        : ''}
+                      {formatChips(walletPassById[item.id].total_chips ?? item.totalChips)} Chips
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {walletPassById[item.id].apple_wallet_url && (
+                        <a
+                          href={walletPassById[item.id].apple_wallet_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3 py-1.5 rounded-lg bg-[#1054AE] text-[#FFFFFF] text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{t.downloadWalletPass}</span>
+                        </a>
+                      )}
+                      {walletPassById[item.id].google_wallet_url && (
+                        <a
+                          href={walletPassById[item.id].google_wallet_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3 py-1.5 rounded-lg bg-[#132240] border border-[#1054AE] text-[#F2F7FF] text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <Wallet className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Google Wallet</span>
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                  <div className="shrink-0 rounded-xl bg-[#FFFFFF] p-2">
+                    <WaitlistQr
+                      target={
+                        walletPassById[item.id].qr_payload ||
+                        walletPassById[item.id].barcode_message ||
+                        `WALLET:${item.id}:${playerId || item.qualificationId || 'MEMBER'}`
+                      }
+                      label={`Wallet Pass QR For ${item.name}`}
+                    />
+                  </div>
+                </div>
+              )}
 
               {/* Printable / Saveable Qualifier QR Pass Card */}
               {qrPassOpenId === item.id && (
