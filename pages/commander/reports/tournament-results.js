@@ -5,6 +5,8 @@
  * cross-venue upcoming events. Includes KPI summary strip, date/search filters, full field
  * toggle, 1-click Hendon Mob CSV, Full Results CSV, and Official Printable Results Sheet.
  */
+import { mysteryPayouts } from '../../../src/lib/commander/mysteryPayouts';
+import MysteryPayoutTotals from '../../../src/components/commander/MysteryPayoutTotals';
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
@@ -311,18 +313,30 @@ export default function TournamentResultsReport() {
     });
   };
 
+  const singleResults = (tournament, ranked, forPrint = false) => {
+    const isMystery = tournament.tournament_type === 'mystery_bounty';
+    const byFinisher = new Map(isMystery ? mysteryPayouts(ranked).map(r => [r.entry_id, r]) : []);
+    return {
+      headers: ['Place', 'Player', 'Rebuys', 'Add-On', 'Payout', ...(isMystery ? ['Table Bounties', 'Total Payout'] : [])],
+      rows: ranked.map(e => {
+        const r = byFinisher.get(e.id);
+        return [
+          forPrint ? String(e.finish_position || '--') : (e.finish_position || '--'),
+          e.player_name || 'Unknown Player',
+          forPrint ? String(asNumber(e.rebuy_count, 0)) : asNumber(e.rebuy_count, 0),
+          e.addon_taken ? 'Yes' : 'No',
+          forPrint && asNumber(e.payout_amount) <= 0 ? '--' : fmtMoney(e.payout_amount),
+          ...(isMystery ? [r?.bounty_winnings ?? '', r?.total_payout ?? ''] : []),
+        ];
+      }),
+    };
+  };
+
   const handleExportSingleCsv = (tournament, entries) => {
     const ranked = [...asArray(entries)].sort((a, b) => (a.finish_position || 9999) - (b.finish_position || 9999));
     downloadCsv({
       filename: `results-${String(tournament.name || tournament.id).replace(/[^a-zA-Z0-9_-]/g, '_')}.csv`,
-      headers: ['Place', 'Player', 'Rebuys', 'Add-On', 'Payout'],
-      rows: ranked.map((e) => [
-        e.finish_position || '--',
-        e.player_name || 'Unknown Player',
-        asNumber(e.rebuy_count, 0),
-        e.addon_taken ? 'Yes' : 'No',
-        fmtMoney(e.payout_amount),
-      ]),
+      ...singleResults(tournament, ranked),
     });
   };
 
@@ -341,14 +355,7 @@ export default function TournamentResultsReport() {
       sections: [
         {
           title: 'Official Finishing Order',
-          headers: ['Place', 'Player', 'Rebuys', 'Add-On', 'Payout'],
-          rows: ranked.map((e) => [
-            e.finish_position ? String(e.finish_position) : '--',
-            e.player_name || 'Unknown Player',
-            String(asNumber(e.rebuy_count, 0)),
-            e.addon_taken ? 'Yes' : 'No',
-            asNumber(e.payout_amount) > 0 ? fmtMoney(e.payout_amount) : '--',
-          ]),
+          ...singleResults(tournament, ranked, true),
         },
       ],
     });
@@ -646,6 +653,9 @@ export default function TournamentResultsReport() {
                             <p className="text-xs text-[#BDD0E2] py-3 text-center">No Entries Recorded For This Tournament</p>
                           ) : (
                             <>
+                              {t.tournament_type === 'mystery_bounty' && (
+                                <MysteryPayoutTotals rows={mysteryPayouts(asArray(st.entries))} currency={t.settings?.currency} />
+                              )}
                               {ranked.length === 0 && (
                                 <p className="text-xs text-[#BDD0E2]">No Finishing Positions Recorded. Showing All Entrants.</p>
                               )}

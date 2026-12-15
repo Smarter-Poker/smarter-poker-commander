@@ -29,6 +29,9 @@ import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { getStaffData, getVenueId } from '../../../../src/lib/commander/clientAuth';
 import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
+import { formatTournamentCurrency } from '../../../../src/lib/commander/tournamentAnalytics';
+import { mysteryPayouts } from '../../../../src/lib/commander/mysteryPayouts';
+import MysteryPayoutTotals from '../../../../src/components/commander/MysteryPayoutTotals';
 import CagePayoutsCard from '../../../../src/components/commander/tournaments/CagePayoutsCard';
 import { isEntryPaid, entryPayoutStatus } from '../../../../src/lib/commander/payoutPayments';
 import { assessW2G, entryTotalInvested, W2G_NET_THRESHOLD } from '../../../../src/lib/commander/taxEvents';
@@ -374,7 +377,10 @@ export default function TDResults() {
             net: assessment.net
         })), [standings]);
 
+    const isMystery = (tournament?.tournament_type || payoutData?.tournament_type) === 'mystery_bounty';
+    const mysteryRows = useMemo(() => isMystery ? mysteryPayouts(liveEntries) : [], [isMystery, liveEntries]);
     const bountyStandings = useMemo(() => {
+        if (isMystery) return [];
         if (!(Number(payoutData?.bounty_pool) > 0)) return [];
         return liveEntries
             .map(e => ({
@@ -385,9 +391,15 @@ export default function TDResults() {
             }))
             .filter(r => r.knockouts > 0 || r.winnings > 0)
             .sort((a, b) => b.winnings - a.winnings || b.knockouts - a.knockouts);
-    }, [liveEntries, payoutData]);
+    }, [isMystery, liveEntries, payoutData]);
 
-    const totalBountyWinnings = bountyStandings.reduce((s, r) => s + r.winnings, 0);
+    const totalBountyWinnings = isMystery
+        ? mysteryRows.reduce((s, r) => s + r.bounty_winnings, 0)
+        : bountyStandings.reduce((s, r) => s + r.winnings, 0);
+    const mysteryTotal = mysteryRows.reduce((sum, r) => sum + Math.round(r.total_payout * 100), 0) / 100;
+    const mysteryMoney = amount => formatTournamentCurrency(amount, tournament?.settings?.currency, {
+        decimals: Number.isInteger(amount) ? 0 : 2
+    });
     const winner = standings.find(r => r.position === 1) || null;
     const totalPaid = standings.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
     const isCompleted = tournament?.status === 'completed';
@@ -795,7 +807,11 @@ export default function TDResults() {
             r.projected ? 'Yes' : 'No'
         ].map(csvCell).join(','));
 
-        const csv = header + rows.join('\n') + '\n';
+        const totals = mysteryRows.length ? [
+            ['Player', 'Entries', 'Table Bounties', 'Finish Prize', 'Total Payout'],
+            ...mysteryRows.map(r => [r.player_name, r.entries, r.bounty_winnings, r.finish_prize, r.total_payout])
+        ].map(row => row.map(csvCell).join(',')).join('\n') : '';
+        const csv = header + rows.join('\n') + '\n' + (totals ? '\n' + totals + '\n' : '');
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -1071,7 +1087,9 @@ export default function TDResults() {
                     {/* Money summary */}
                     <div className="grid grid-cols-2 gap-3">
                         <SummaryCard label="Prize Pool" value={formatMoney(payoutData?.prize_pool)} color="#F2F7FF" />
-                        <SummaryCard label="Total Awarded" value={formatMoney(totalPaid)} color="#F2F7FF" />
+                        <SummaryCard label="Total Awarded" value={isMystery
+                            ? mysteryMoney(mysteryTotal)
+                            : formatMoney(totalPaid)} color="#F2F7FF" />
                         <SummaryCard label="Collected" value={formatMoney(payoutData?.collected_pool)} />
                         <SummaryCard
                             label="Overlay"
@@ -1091,7 +1109,7 @@ export default function TDResults() {
                         {Number(payoutData?.bounty_pool) > 0 && (
                             <>
                                 <SummaryCard label="Bounty Pool" value={formatMoney(payoutData?.bounty_pool)} color="#F2F7FF" />
-                                <SummaryCard label="Bounties Paid" value={formatMoney(totalBountyWinnings)} color="#F2F7FF" />
+                                <SummaryCard label="Bounties Paid" value={isMystery ? mysteryMoney(totalBountyWinnings) : formatMoney(totalBountyWinnings)} color="#F2F7FF" />
                             </>
                         )}
                     </div>
@@ -1151,6 +1169,7 @@ export default function TDResults() {
                     </div>
 
                     {/* Bounty winnings */}
+                    {isMystery && <MysteryPayoutTotals rows={mysteryRows} currency={tournament?.settings?.currency} />}
                     {bountyStandings.length > 0 && (
                         <div className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
                             <div className="px-4 py-2 border-b border-[#445E77] flex items-center justify-between">

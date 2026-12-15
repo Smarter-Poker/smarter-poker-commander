@@ -14,6 +14,7 @@ import {
   bountyPortionPerEntry,
   effectivePrizePool
 } from './payout';
+import { mysteryPayouts } from '../../../../src/lib/commander/mysteryPayouts';
 import { entryBountyValue, entryBountyWinnings, hasBounties } from '../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
@@ -162,7 +163,9 @@ async function registrationReport(req, res, tournamentId, staff) {
         // Bounty winnings per player, for the cage sheet. In a PKO this is the
         // cash half of every head that player knocked out; in a standard
         // bounty event it is knockouts * bounty_amount.
-        const bountyLeaderboard = hasBounties(tournament)
+        const bountyLeaderboard = tournament.tournament_type === 'mystery_bounty'
+            ? mysteryPayouts(nonCancelled).filter(r => r.bounty_winnings > 0 || r.knockouts > 0)
+            : hasBounties(tournament)
             ? nonCancelled
                 .map(e => ({
                     player_name: e.profiles?.display_name || e.player_name || 'Player',

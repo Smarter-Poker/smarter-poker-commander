@@ -6,7 +6,7 @@ import s from './MysteryChestStage.module.css';
 // The World Hub proxies Commander routes, but owns its own /images directory.
 export function chestArtwork() {
   const hub = typeof window !== 'undefined' && ['www.smarter.poker', 'smarter.poker'].includes(window.location.hostname);
-  return (hub ? 'https://commander.smarter.poker' : '') + '/images/mystery-bounty/royal-v1.webp';
+  return (hub ? 'https://commander.smarter.poker' : '') + '/images/mystery-bounty/royal-front-v2.webp';
 }
 
 function Spade() {
@@ -60,9 +60,9 @@ export default function MysteryChestStage({
   return (
     <section ref={stage} tabIndex={-1} className={s.stage} data-testid="mystery-chest-stage" aria-label="Mystery Bounty">
       <div className={s.scene}>
-        <div className={s.spotlights} aria-hidden="true" />
+        <div className={s.stars} aria-hidden="true" />
         <div className={s.dust} aria-hidden="true">
-          {Array.from({ length: 48 }, (_, i) => <i key={i} style={{
+          {Array.from({ length: 56 }, (_, i) => <i key={i} style={{
             left: ((i * 73) % 101) + '%', top: ((i * 61) % 97) + '%',
             animationDelay: -(i * 17 % 31) / 4 + 's',
           }} />)}
@@ -98,19 +98,22 @@ export default function MysteryChestStage({
                 data-outcome={won ? 'won' : revealed ? 'other' : 'closed'}
                 style={{
                   '--drop': (index * 180) + 'ms',
+                  '--phase': (-.15 - index * 1.17) + 's',
                   // Lid motion starts 140ms before each scored impact.
                   '--open': (won ? 700 : index === firstOther ? 1840 : 2320) + 'ms',
                 }}
                 onClick={() => pick(index)}
               >
                 <span className={s.object} data-chest-art="" aria-hidden="true">
-                  <span className={s.podium} />
-                  <span className={s.lift}>
-                    {revealed && <span className={s.rays} />}
-                    {loaded
-                      ? <span className={s.art} style={{ backgroundImage: 'url("' + chestArtwork() + '")' }} />
-                      : <span className={s.seal}>?</span>}
-                    {revealed ? <span className={s.flash} /> : <span className={s.glint} />}
+                  <span className={s.aura} />
+                  <span className={s.hover}>
+                    <span className={s.lift}>
+                      {revealed && <span className={s.rays} />}
+                      {loaded
+                        ? <span className={s.art} style={{ backgroundImage: 'url("' + chestArtwork() + '")' }} />
+                        : <span className={s.seal}>?</span>}
+                      {revealed ? <span className={s.flash} /> : <span className={s.glint} />}
+                    </span>
                   </span>
                 </span>
                 <span className={s.caption}>

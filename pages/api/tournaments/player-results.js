@@ -20,6 +20,7 @@
  *    to recompute ITM itself. It now returns { results, summary, member }.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { entryTotalPayout } from '../../../src/lib/commander/mysteryPayouts';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -97,7 +98,8 @@ export default async function handler(req, res) {
           actual_start,
           status,
           venue_id,
-          current_entries
+          current_entries,
+          tournament_type
         )
       `;
     const buildHistoryQuery = (cols) => {
@@ -129,6 +131,7 @@ export default async function handler(req, res) {
       return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Fetch Results' } });
     }
 
+    const totals = new Map();
     const results = (entries || []).map(e => {
       const t = e.commander_tournaments || {};
       const buyin = Number(t.buyin_amount) || 0;
@@ -141,7 +144,8 @@ export default async function handler(req, res) {
       const payout = Number(e.payout_amount) || 0;
       const bountiesCollected = Math.max(0, Number(e.bounties_collected) || 0);
       const bountyWinnings = Math.max(0, Number(e.bounty_winnings) || 0);
-      return {
+      const mystery = t.tournament_type === 'mystery_bounty';
+      const result = {
         id: e.id,
         tournament_id: e.tournament_id,
         tournament_name: t.name || 'Tournament',
@@ -152,6 +156,7 @@ export default async function handler(req, res) {
         buyin_fee: fee,
         finish_position: e.finish_position || null,
         payout,
+        ...(mystery ? { total_payout: entryTotalPayout(e) } : {}),
         bounties_collected: bountiesCollected,
         bounty_winnings: bountyWinnings,
         status: e.status,
@@ -161,6 +166,15 @@ export default async function handler(req, res) {
         net: payout + bountyWinnings - invested,
         eliminated_at: e.eliminated_at || null
       };
+      // This history is scoped to one member. Show their event total on
+      // the newest entry only. Entry values remain separate for statements.
+      if (mystery) {
+        const latest = totals.get(e.tournament_id) || result;
+        latest.tournament_total_payout = (Math.round((latest.tournament_total_payout || 0) * 100)
+          + Math.round(result.total_payout * 100)) / 100;
+        totals.set(e.tournament_id, latest);
+      }
+      return result;
     });
 
     const requestedTaxYear = Number(req.query.tax_year);
@@ -252,7 +266,7 @@ function summarize(results) {
   summary.events_played = results.length;
 
   results.forEach(r => {
-    summary.total_winnings += r.payout;
+    summary.total_winnings = Math.round((summary.total_winnings + (r.total_payout ?? r.payout)) * 100) / 100;
     summary.total_invested += r.total_invested;
     if (r.finish_position) {
       summary.finished_events += 1;
@@ -265,7 +279,7 @@ function summarize(results) {
     if (r.payout > 0) summary.cashes += 1;
   });
 
-  summary.net = summary.total_winnings - summary.total_invested;
+  summary.net = Math.round((summary.total_winnings - summary.total_invested) * 100) / 100;
   summary.itm_rate = summary.finished_events > 0
     ? Math.round((summary.cashes / summary.finished_events) * 1000) / 10
     : 0;

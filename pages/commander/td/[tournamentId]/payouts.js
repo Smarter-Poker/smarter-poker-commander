@@ -50,6 +50,8 @@ import {
 } from '../../../../src/lib/commander/tournamentAnalytics';
 import { calculateSatellitePayouts } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import { roundPayoutsToDenomination } from '../../../../src/lib/commander/payoutRounding';
+import { mysteryPayouts } from '../../../../src/lib/commander/mysteryPayouts';
+import MysteryPayoutTotals from '../../../../src/components/commander/MysteryPayoutTotals';
 import CagePayoutsCard from '../../../../src/components/commander/tournaments/CagePayoutsCard';
 import { isEntryPaid, entryPayoutStatus } from '../../../../src/lib/commander/payoutPayments';
 import { assessW2G, entryTotalInvested, W2G_NET_THRESHOLD } from '../../../../src/lib/commander/taxEvents';
@@ -559,9 +561,10 @@ export default function TDPayouts() {
             ? bountyPerEntry * ((Number(calcData?.total_entries) || 0) + (Number(calcData?.total_rebuys) || 0))
             : 0);
     const isBountyEvent = effectiveBountyPool > 0 || isPKO || isMysteryBounty || tournamentType === 'bounty';
+    const mysteryRows = useMemo(() => isMysteryBounty ? mysteryPayouts(entries) : [], [isMysteryBounty, entries]);
     const totalBountiesPaid = useMemo(
-        () => (entries || []).reduce((sum, e) => sum + (Number(e.bounty_winnings ?? e.metadata?.bounty_winnings) || 0), 0),
-        [entries]
+        () => (isMysteryBounty ? mysteryRows : entries).reduce((sum, e) => sum + (Number(e.bounty_winnings ?? e.metadata?.bounty_winnings) || 0), 0),
+        [isMysteryBounty, mysteryRows, entries]
     );
     const backHref = tournamentId ? `/commander/td/${tournamentId}` : '/commander/tournaments';
 
@@ -813,11 +816,13 @@ export default function TDPayouts() {
                                 {isPKO
                                     ? `Starting Head Bounty ${formatMoney(calcData.pko_starting_bounty || bountyPerEntry)} Held Out Of Main Ladder (50% Cash Knockout, 50% Added To Eliminator Head).`
                                     : isMysteryBounty
-                                        ? 'Mystery Bounty Pool Is Held Separately From The Regular Payout Ladder And Paid Via Envelope Draws.'
+                                        ? <><span>Bounty Winnings</span> · <span>Paid At Table</span></>
                                         : `Held Out Of The Regular Prize Pool And Paid On Knockouts (${formatMoney(bountyPerEntry)} Per Entry).`}
                             </p>
                         </div>
                     )}
+
+                    {isMysteryBounty && <MysteryPayoutTotals rows={mysteryRows} currency={tournamentInfo?.settings?.currency} />}
 
                     {/* Denomination Rounding */}
                     <div className="bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3">

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { SatinDialog } from '../../src/components/commander/shared/Satin';
-import MysteryChestStage from '../../src/components/commander/MysteryChestStage';
+import MysteryChestStage, { chestArtwork } from '../../src/components/commander/MysteryChestStage';
 
 afterEach(cleanup);
 
@@ -11,6 +11,17 @@ const view = props => createElement(MysteryChestStage, { playerName: 'Alex R.', 
 const chest = n => screen.getByTestId('mystery-chest-' + n);
 
 describe('Mystery chest stage', () => {
+  it('keeps the front-facing chests floating independently through the reveal', () => {
+    const { rerender } = render(view({ canPick: true, onPick: vi.fn() }));
+    expect(chestArtwork()).toMatch(/\/images\/mystery-bounty\/royal-front-v2\.webp$/);
+    const phases = () => [1, 2, 3].map(n => chest(n).style.getPropertyValue('--phase'));
+    const start = phases();
+    expect(new Set(start).size).toBe(3);
+    expect(start.every(phase => parseFloat(phase) < 0)).toBe(true);
+    rerender(view({ selected: 1, prizes: [100, 300, 200] }));
+    expect(phases()).toEqual(start);
+  });
+
   it('focuses the sheet rather than preselecting a chest for a scanner Enter', () => {
     const onPick = vi.fn();
     render(createElement(SatinDialog, { id: 'mystery-chest-draw', label: 'Mystery Bounty' },
