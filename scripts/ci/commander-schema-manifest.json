@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 149,
+  "tableCount": 153,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -3035,6 +3035,49 @@
       "voluntary_straddle": "boolean | null",
       "wait_for_big_blind": "boolean"
     },
+    "commander_league_board_snapshots": {
+      "league_id": "string",
+      "venue_id": "number | null",
+      "etag": "string",
+      "board_json": "Json",
+      "computed_at": "string",
+      "expires_at": "string"
+    },
+    "commander_league_sponsor_events": {
+      "id": "string",
+      "league_id": "string",
+      "venue_id": "number | null",
+      "event_type": "string",
+      "surface": "string",
+      "created_at": "string"
+    },
+    "commander_league_notification_prefs": {
+      "league_id": "string",
+      "user_id": "string",
+      "reminders_enabled": "boolean",
+      "cutline_alerts_enabled": "boolean",
+      "dispute_updates_enabled": "boolean",
+      "quiet_hours_start": "string",
+      "quiet_hours_end": "string",
+      "updated_at": "string"
+    },
+    "commander_league_roster_requests": {
+      "id": "string",
+      "league_id": "string",
+      "venue_id": "number | null",
+      "team_name": "string",
+      "captain_user_id": "string",
+      "captain_name": "string",
+      "request_type": "string",
+      "target_player_name": "string",
+      "replacing_player_name": "string | null",
+      "notes": "string | null",
+      "status": "string",
+      "review_note": "string | null",
+      "reviewed_by_staff": "string | null",
+      "reviewed_at": "string | null",
+      "created_at": "string"
+    },
     "commander_mystery_chest_draws": {
       "id": "string",
       "tournament_id": "string",
@@ -4243,6 +4286,11 @@
         "p_league_ids"
       ]
     },
+    "commander_league_sponsor_roi": {
+      "params": [
+        "p_league_id"
+      ]
+    },
     "commander_claim_mystery_finish": {
       "params": [
         "p_entry_id",
@@ -4266,5 +4314,5 @@
       "sourceMigration": "20261215162800_commander_mystery_chests.sql"
     }
   },
-  "rpcCount": 136
+  "rpcCount": 137
 }

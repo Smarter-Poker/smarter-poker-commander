@@ -145,6 +145,7 @@ function enrichLeagueTvBoard(board, payload, fallbackLeague = null) {
     ...board,
     sponsor,
     liveProjected: payload?.live_projected || null,
+    bubbleWatch: payload?.bubble_watch || null,
     entries: asArray(board.entries).map((entry, idx) => {
       const src = rawStandings[idx] || {};
       const rawDiv = String(src.division || '').trim().toLowerCase();
@@ -219,6 +220,8 @@ export default function LeaderboardDisplay() {
     }
     if (router.query.mode === 'poy') {
       setDisplayMode('poy');
+    } else if (router.query.mode === 'career') {
+      setDisplayMode('career');
     } else if (router.query.mode === 'standard') {
       setDisplayMode('standard');
     }
@@ -234,11 +237,13 @@ export default function LeaderboardDisplay() {
   // Hydrate immediately from reboot-resilient offline snapshot during brief Wi-Fi drops.
   useEffect(() => {
     if (!venueId) return;
-    const snapKey = pinnedLeagueId
-      ? `leaderboard_league_${pinnedLeagueId}`
-      : displayMode === 'poy'
-        ? 'leaderboard_poy'
-        : 'leaderboard';
+    const snapKey = displayMode === 'career'
+      ? 'leaderboard_career'
+      : pinnedLeagueId
+        ? `leaderboard_league_${pinnedLeagueId}`
+        : displayMode === 'poy'
+          ? 'leaderboard_poy'
+          : 'leaderboard';
     const cached = loadTvBoardSnapshot(venueId, snapKey);
     if (cached?.data && Array.isArray(cached.data.boards) && cached.data.boards.length > 0) {
       setBoards((prev) => (prev.length > 0 ? prev : cached.data.boards));
@@ -277,6 +282,57 @@ export default function LeaderboardDisplay() {
     }
     const fetchOpts = signal ? { signal } : {};
     try {
+      if (displayMode === 'career') {
+        const cRes = await commanderFetch(
+          `/api/commander/public/league-career?venue_id=${encodeURIComponent(venueId)}&limit=15`,
+          fetchOpts
+        );
+        const cJson = cRes.ok ? await cRes.json().catch(() => null) : null;
+        if (!cRes.ok || !cJson?.success) return;
+        const cData = apiData(cJson);
+        const leaders = asArray(cData.leaders);
+        const maxPts = Math.max(...leaders.map((l) => Number(l.lifetime_points || 0)), 1);
+        const seasonsCount = Number(cData.seasons_counted || 0);
+        const careerBoard = {
+          id: 'league-career',
+          title: 'All-Time Career Leaders',
+          subtitle: `${seasonsCount} ${seasonsCount === 1 ? 'Season' : 'Seasons'} · ${leaders.length} Career Leaders`,
+          scoreHeader: 'LIFETIME PTS',
+          source: 'career',
+          entries: leaders.slice(0, 15).map((l, i) => {
+            const pts = Number(l.lifetime_points || 0);
+            const titles = Number(l.titles || 0);
+            const wins = Number(l.career_wins || 0);
+            const fts = Number(l.career_final_tables || 0);
+            const best = Number(l.best_season_points || 0);
+            return {
+              rank: l.rank || i + 1,
+              name: l.player_name || 'Player',
+              score: pts,
+              scoreDisplay: `${pts.toLocaleString()} Pts`,
+              titles,
+              wins,
+              finalTables: fts,
+              detail: [
+                titles > 0 ? `${titles} ${titles === 1 ? 'Title' : 'Titles'}` : null,
+                `${wins} ${wins === 1 ? 'Win' : 'Wins'}`,
+                fts > 0 ? `${fts} Final ${fts === 1 ? 'Table' : 'Tables'}` : null,
+                best > 0 ? `Best Season ${best.toLocaleString()} Pts` : null,
+              ].filter(Boolean).join(' · '),
+              barPct: Math.round((pts / maxPts) * 100),
+            };
+          }),
+        };
+        setBoards([careerBoard]);
+        setActiveIdx(0);
+        markGood();
+        saveTvBoardSnapshot(venueId, 'leaderboard_career', {
+          boards: [careerBoard],
+          totalMembers: leaders.length,
+        });
+        return;
+      }
+
       // Pinned Single-League TV Mode (?league_id=<uuid>): never rotates through visits/hours boards.
       if (pinnedLeagueId) {
         const stRes = await commanderFetch(leagueTvStandingsUrl(pinnedLeagueId, venueId), fetchOpts);
@@ -753,11 +809,12 @@ export default function LeaderboardDisplay() {
                 </span>
               )}
               {board?.source === 'poy' && <span className="text-lg bg-[#040D18]/45 text-[#F2F7FF] border border-[#1054AE]/50 px-2.5 py-0.5 rounded-full font-bold">{tr('POY STANDINGS')}</span>}
+              {board?.source === 'career' && <span className="text-lg bg-[#040D18]/45 text-[#F2F7FF] border border-[#1054AE]/50 px-2.5 py-0.5 rounded-full font-bold">{tr('CAREER LEADERS')}</span>}
             </div>
             <p className={`text-lg text-[#DCE8F5] mt-0.5 truncate ${portrait.subtitle}`}>
               {venueName ? `${venueName} · ` : ''}{board?.subtitle}
             </p>
-            {(board?.cutLineLabel || board?.secondaryAwardLabel) && (
+            {(board?.cutLineLabel || board?.secondaryAwardLabel || (board?.source === 'league' && asArray(board?.bubbleWatch?.top_climbers).length > 0)) && (
               <div className="flex flex-wrap items-center gap-2 mt-1.5" data-testid="tv-league-header-highlights">
                 {board.cutLineLabel && (
                   <span className="px-2.5 py-0.5 rounded-full text-sm font-bold bg-[#040D18]/50 border border-white/25 text-[#F2F7FF]">
@@ -767,6 +824,14 @@ export default function LeaderboardDisplay() {
                 {board.secondaryAwardLabel && (
                   <span className="px-2.5 py-0.5 rounded-full text-sm font-bold bg-[#040D18]/50 border border-white/25 text-[#DCE8F5]">
                     {board.secondaryAwardLabel}
+                  </span>
+                )}
+                {board?.source === 'league' && asArray(board?.bubbleWatch?.top_climbers).length > 0 && (
+                  <span
+                    data-testid="tv-league-bubble-watch-pill"
+                    className="px-2.5 py-0.5 rounded-full text-sm font-bold bg-[#0D192E] border border-[#1054AE]/60 text-[#F2F7FF]"
+                  >
+                    {tr('Bubble Watch')}: {asArray(board.bubbleWatch.top_climbers).slice(0, 2).map((c) => `${c.player_name} (+${c.rank_delta})`).join(' · ')}
                   </span>
                 )}
               </div>
@@ -790,6 +855,26 @@ export default function LeaderboardDisplay() {
                 >
                   {tr('POY Standings')}
                 </SatinChip>
+                <SatinChip
+                  selected={displayMode === 'career'}
+                  onClick={() => setDisplayMode('career')}
+                  data-testid="tv-career-leaders-toggle"
+                  className="px-3 py-1 text-lg font-bold"
+                >
+                  {tr('All-Time Career Leaders')}
+                </SatinChip>
+              </div>
+            )}
+            {!isPreview && (board?.source === 'league' || displayMode === 'career') && (
+              <div className={`flex items-center ${portrait.selector}`} onClick={e => e.stopPropagation()}>
+                <SatinButton
+                  size="sm"
+                  variant="secondary"
+                  data-testid="tv-career-leaders-toggle"
+                  onClick={() => setDisplayMode(m => (m === 'career' ? 'standard' : 'career'))}
+                >
+                  {displayMode === 'career' ? tr('Season Standings') : tr('All-Time Career Leaders')}
+                </SatinButton>
               </div>
             )}
             {isPreview && displayMode === 'standard' && (
@@ -849,7 +934,7 @@ export default function LeaderboardDisplay() {
             </div>
           ) : (
             <>
-              {/* Rankings Column — 10ft Readable TV Typography */}
+              {/* Rankings Column - 10ft Readable TV Typography */}
               <div className={`flex-1 overflow-y-auto px-8 py-4 ${portrait.rankings}`}>
                 <div className={`flex items-center px-4 py-2 text-lg text-[#9FB3C8] uppercase tracking-widest font-bold border-b border-white/10 mb-2 ${portrait.columns}`}>
                   <span className="w-20 text-center">{tr('Rank')}</span>
@@ -929,6 +1014,18 @@ export default function LeaderboardDisplay() {
                               <span className="inline-flex items-center gap-1 text-lg font-bold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#0C55C0]/25 text-[#F2F7FF] border border-[#1054AE]/40">
                                 <Award className="w-3.5 h-3.5" />
                                 {entry.finalTables} Final {entry.finalTables === 1 ? 'Table' : 'Tables'}
+                              </span>
+                            )}
+                            {board?.source === 'career' && entry.titles > 0 && (
+                              <span className="inline-flex items-center gap-1 text-lg font-extrabold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#1054AE]/30 text-[#F2F7FF] border border-[#1054AE]/50">
+                                <Crown className="w-3.5 h-3.5" />
+                                {entry.titles} {entry.titles === 1 ? tr('Title') : tr('Titles')}
+                              </span>
+                            )}
+                            {board?.source === 'career' && entry.wins > 0 && (
+                              <span className="inline-flex items-center gap-1 text-lg font-bold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#0C55C0]/25 text-[#F2F7FF] border border-[#1054AE]/40">
+                                <Trophy className="w-3.5 h-3.5" />
+                                {entry.wins} {entry.wins === 1 ? tr('Win') : tr('Wins')}
                               </span>
                             )}
                           </div>
