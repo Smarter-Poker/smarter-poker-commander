@@ -393,7 +393,7 @@ test('staff Season Console operates Standings, Direct Schedule, Offline Finish S
   await integrityBanner.getByRole('button', { name: 'Merge Alias' }).click();
   await expect.poll(() => actionsCalled.some(a => a.action === 'merge_duplicate_alias' && a.source_key === 'm:dup-elena')).toBe(true);
 
-  await expect(dialog.getByText('Elena Vance')).toBeVisible();
+  await expect(dialog.getByText('Elena Vance', { exact: true })).toBeVisible();
   await expect(dialog.getByText('Clinched', { exact: true })).toBeVisible();
   await expect(dialog.getByText('Semi-Final', { exact: true })).toBeVisible();
 
