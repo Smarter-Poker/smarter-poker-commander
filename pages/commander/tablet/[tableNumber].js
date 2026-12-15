@@ -16,6 +16,7 @@
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
+const MysteryChestOverlay = dynamic(() => import('../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import { useRouter } from 'next/router';
 import Head from 'next/head';
 import { Lock, Trophy, Users, Printer, Bell, QrCode, Wifi, WifiOff, Maximize2 } from 'lucide-react';
@@ -2035,6 +2036,11 @@ export default function TabletDisplay() {
     return (
         <>
             {syncBridge}
+            {!preview && table && (
+                <MysteryChestOverlay role="table" released={!tournamentId}
+                    tournamentId={(table.tournament_type || tableTournament.tournament_type || clockData?.payouts?.tournament_type) === 'mystery_bounty' ? tournamentId : null}
+                    tableNumber={tableNum} venueId={venueId} request={buildGuardedFetch()} />
+            )}
             <Head>
                 <title>Table {tableNum} | {venueName || 'Tablet'}</title>
                 <meta name="viewport" content="width=device-width, initial-scale=1" />

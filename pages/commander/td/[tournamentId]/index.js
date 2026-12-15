@@ -13,6 +13,7 @@ import { DirectorNav, PhotoKey } from '../../../../src/components/commander/td/D
 import CommanderMetricCard from '../../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import dynamic from 'next/dynamic';
+const MysteryChestOverlay = dynamic(() => import('../../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -1029,6 +1030,7 @@ export default function TDControlCenter() {
 
   return (
     <CommanderLayout title="Commander - Control Center" backHref="/commander/tournament-controls">
+      {floor?.tournament?.tournament_type === 'mystery_bounty' && <MysteryChestOverlay tournamentId={tournamentId} role="director" request={commanderFetch} />}
       <SEOHead
         title="Commander - Control Center"
         description="Club Commander Poker Room Management Tool."

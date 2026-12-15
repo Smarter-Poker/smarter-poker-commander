@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 152,
+  "tableCount": 153,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -3077,6 +3077,21 @@
       "reviewed_by_staff": "string | null",
       "reviewed_at": "string | null",
       "created_at": "string"
+    },
+    "commander_mystery_chest_draws": {
+      "id": "string",
+      "tournament_id": "string",
+      "victim_id": "string",
+      "winner_id": "string",
+      "table_number": "number",
+      "player_name": "string",
+      "paused": "boolean",
+      "created_at": "string",
+      "selected": "number | null",
+      "prizes": "number[] | null",
+      "actor": "string | null",
+      "revealed_at": "string | null",
+      "expires_at": "string | null"
     }
   },
   "rpcs": {
@@ -4275,7 +4290,29 @@
       "params": [
         "p_league_id"
       ]
+    },
+    "commander_claim_mystery_finish": {
+      "params": [
+        "p_entry_id",
+        "p_tournament_id",
+        "p_eliminated_by",
+        "p_table_number",
+        "p_seat_number",
+        "p_winner_seat"
+      ],
+      "sourceMigration": "20261215162800_commander_mystery_chests.sql"
+    },
+    "commander_mystery_chests": {
+      "params": [
+        "p_tournament_id",
+        "p_action",
+        "p_draw_id",
+        "p_pick",
+        "p_table_number",
+        "p_actor"
+      ],
+      "sourceMigration": "20261215162800_commander_mystery_chests.sql"
     }
   },
-  "rpcCount": 135
+  "rpcCount": 137
 }

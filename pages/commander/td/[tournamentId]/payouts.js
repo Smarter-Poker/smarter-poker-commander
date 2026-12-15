@@ -7,6 +7,7 @@
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
+const MysteryChestOverlay = dynamic(() => import('../../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -602,6 +603,7 @@ export default function TDPayouts() {
 
     return (
         <CommanderLayout title="Payouts" backHref={backHref}>
+      {isMysteryBounty && <MysteryChestOverlay tournamentId={tournamentId} role="director" request={commanderFetch} />}
             <SEOHead title="TD Payouts" noindex={true} />
             <div className="min-h-screen bg-[#040D18] pb-24">
                 {/* Header */}

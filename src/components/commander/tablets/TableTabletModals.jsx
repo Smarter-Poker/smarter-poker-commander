@@ -23,6 +23,7 @@ import {
 import { apiData, apiError } from '../../../lib/commander/apiShape';
 import { SatinButton, SatinDialog } from '../shared/Satin';
 import CashChipCountEditor from './CashChipCountEditor';
+import MysteryKnockoutPicker, { isMysteryBounty } from './MysteryKnockoutPicker';
 import SeatPortrait from './SeatPortrait';
 
 function isTournamentTable(table) {
@@ -251,6 +252,24 @@ export default function TableTabletModals({
                                         || taken.status === 'seated'
                                     )
                                 );
+                                const mystery = isTournMenu && isMysteryBounty(menuTable._tournamentData || menuTable.tournament);
+                                if (showPlayerMenu.pickingKnockout) {
+                                    return (
+                                        <MysteryKnockoutPicker
+                                            key={`${tournId}:${entryId}:${showPlayerMenu.number}`}
+                                            player={{ ...taken, seat_number: showPlayerMenu.number }}
+                                            players={mystery && menuTable.tournament_id === tournId ? menuTable.seats : []}
+                                            tableNumber={showPlayerMenu.tableNumber}
+                                            tournamentId={tournId}
+                                            busy={playerActionLoading}
+                                            onBack={() => setShowPlayerMenu({ ...showPlayerMenu, pickingKnockout: false })}
+                                            onConfirm={(knockout) => {
+                                                setShowPlayerMenu(null);
+                                                bustTournamentPlayer(tournId, entryId, pName, knockout);
+                                            }}
+                                        />
+                                    );
+                                }
                                 const iconSize = 16;
                                 const actions = isTournMenu ? [
                                     { label: 'Move Player (This Table)', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#F2F7FF', action: () => { setMovingPlayer({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber }); setShowPlayerMenu(null); setToast({ type: 'success', text: 'Tap An Empty Seat To Move ' + pName }); } },
@@ -260,6 +279,11 @@ export default function TableTabletModals({
                                         icon: React.createElement(Skull, { size: iconSize }),
                                         color: '#EF4444',
                                         action: () => {
+                                            if (mystery) {
+                                                setChipCountInput(null);
+                                                setShowPlayerMenu({ ...showPlayerMenu, pickingKnockout: true });
+                                                return;
+                                            }
                                             const menuSnapshot = showPlayerMenu;
                                             setShowPlayerMenu(null);
                                             requestConfirm({
