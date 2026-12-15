@@ -81,19 +81,25 @@ export function buildBatteryHeaders({ batteryPct, isCharging, cameraPermission }
   return headers;
 }
 
-/**
- * React hook: non-prompting camera permission state for tablet heartbeat telemetry.
- */
+function probeCameraPermission() {
+  if (typeof navigator === 'undefined') return Promise.resolve('unknown');
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+    return Promise.resolve('unavailable');
+  }
+  if (!navigator.permissions || typeof navigator.permissions.query !== 'function') {
+    return Promise.resolve('unknown');
+  }
+  return Promise.resolve()
+    .then(() => navigator.permissions.query({ name: 'camera' }))
+    .then((s) => (s && (s.state === 'granted' || s.state === 'denied' || s.state === 'prompt') ? s.state : 'unknown'))
+    .catch(() => 'unknown');
+}
+
 export function useTabletCameraPermission() {
   const [cameraPermission, setCameraPermission] = useState('unknown');
   useEffect(() => {
     let active = true;
-    import('./cameraErrors')
-      .then((m) => m.probeCameraPermissionState())
-      .then((state) => {
-        if (active) setCameraPermission(state);
-      })
-      .catch(() => {});
+    probeCameraPermission().then((state) => { if (active) setCameraPermission(state); });
     return () => { active = false; };
   }, []);
   return cameraPermission;
@@ -214,14 +220,9 @@ export function useTabletBatteryTelemetry() {
 
   useEffect(() => {
     let active = true;
-    import('./cameraErrors')
-      .then((m) => m.probeCameraPermissionState())
-      .then((perm) => {
-        if (active) {
-          setTelemetry((prev) => (prev.cameraPermission === perm ? prev : { ...prev, cameraPermission: perm }));
-        }
-      })
-      .catch(() => {});
+    probeCameraPermission().then((perm) => {
+      if (active) setTelemetry((prev) => (prev.cameraPermission === perm ? prev : { ...prev, cameraPermission: perm }));
+    });
     return () => { active = false; };
   }, []);
 

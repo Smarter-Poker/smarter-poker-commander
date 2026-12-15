@@ -2351,21 +2351,8 @@ export default function TabletDisplay() {
                                     role={preview ? undefined : 'button'}
                                     tabIndex={preview ? undefined : 0}
                                     aria-label={preview ? undefined : 'Scan Dealer In'}
-                                    onClick={preview ? undefined : () => {
-                                        setSeatScanTarget(null);
-                                        setSeatScanInitialCode('');
-                                        setSeatScanIntent('dealer');
-                                        setSeatScanOpen(true);
-                                    }}
-                                    onKeyDown={preview ? undefined : (e) => {
-                                        if (e.key === 'Enter' || e.key === ' ') {
-                                            e.preventDefault();
-                                            setSeatScanTarget(null);
-                                            setSeatScanInitialCode('');
-                                            setSeatScanIntent('dealer');
-                                            setSeatScanOpen(true);
-                                        }
-                                    }}
+                                    onClick={preview ? undefined : () => { setSeatScanTarget(null); setSeatScanInitialCode(''); setSeatScanIntent('dealer'); setSeatScanOpen(true); }}
+                                    onKeyDown={preview ? undefined : (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSeatScanTarget(null); setSeatScanInitialCode(''); setSeatScanIntent('dealer'); setSeatScanOpen(true); } }}
                                     className={seatClass(50, 'ca-seat--dealer')}
                                     style={{
                                         position: 'absolute', top: dealerPos.top, left: dealerPos.left,
