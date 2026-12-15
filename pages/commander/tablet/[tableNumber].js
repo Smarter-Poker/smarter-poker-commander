@@ -20,7 +20,10 @@ import { useRouter } from 'next/router';
 import Head from 'next/head';
 import { Lock, Trophy, Users, UtensilsCrossed, Printer, Bell, QrCode, Wifi, WifiOff } from 'lucide-react';
 import { getVenueId, getStaffSession, getToken } from '../../../src/lib/commander/clientAuth';
-import EarnedTierBadge from '../../../src/components/commander/shared/EarnedTierBadge';
+const EarnedTierBadge = dynamic(
+    () => import('../../../src/components/commander/shared/EarnedTierBadge'),
+    { ssr: false }
+);
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow from '../../../src/hooks/useClientNow';
 import { tabletBackground, tabletRoomStyle } from '../../../src/lib/commander/tabletBackground';
