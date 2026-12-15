@@ -198,7 +198,12 @@ export default function VenueScannerHealthDashboard({ venueId }) {
             </div>
           </div>
 
-          <div className="overflow-x-auto rounded-xl border border-[#2A4560]">
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="Scanner Station Health Table"
+            className="overflow-x-auto rounded-xl border border-[#2A4560] focus:outline-none focus:ring-2 focus:ring-[#1054AE]"
+          >
             <table className="w-full text-left text-xs">
               <thead className="bg-[#0A1829] text-[#9FB3C8] border-b border-[#2A4560]">
                 <tr>
