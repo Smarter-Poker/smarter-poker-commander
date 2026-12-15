@@ -23,6 +23,7 @@ import { loadLeagueBoard } from '../../../../src/lib/commander/leagueBoard';
 import { PUBLIC_LEAGUE_STATUSES } from '../active';
 import { shortName } from '../../public/league-standings';
 import { payoutPlan } from '../../../../src/lib/commander/leagueIntegrity';
+import { buildBiggestMoversAndBubbleWatch, etagMatches } from '../../../../src/lib/commander/leaguePhase7';
 
 let _supabase = null;
 function getSupabase() {
@@ -122,6 +123,9 @@ export default async function handler(req, res) {
     if (!board || board.config.practice || !PUBLIC_LEAGUE_STATUSES.includes(String(board.league.status || '').toLowerCase())) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'League Not Found' } });
     }
+    if (board.summary?.exclusion_check_failed) {
+      return res.status(503).json({ success: false, error: { code: 'RG_CHECK_UNAVAILABLE', message: 'Standings Temporarily Unavailable' } });
+    }
 
     const user = await getUser(req, res);
     if (!board.config.public_standings && !user) {
@@ -160,8 +164,36 @@ export default async function handler(req, res) {
       total: filteredStandings.length,
       total_pages: Math.max(1, Math.ceil(filteredStandings.length / Math.max(1, pageLimit))),
     };
+    const resolvedVenueId = board.league.venue_id
+      ?? (Array.isArray(board.league.venues) ? board.league.venues.map(Number).find((n) => Number.isFinite(n) && n > 0) : null)
+      ?? null;
+    let venueName = null;
+    if (resolvedVenueId) {
+      const { data: vRow, error: vErr } = await getSupabase()
+        .from('poker_venues')
+        .select('name')
+        .eq('id', resolvedVenueId)
+        .maybeSingle();
+      if (vErr) console.warn('[leagues/public-standings] venue name lookup warning:', vErr.message || vErr);
+      if (vRow?.name) venueName = vRow.name;
+    }
+    const bubbleWatch = buildBiggestMoversAndBubbleWatch(
+      board.standings,
+      board.summary.cut_line_rank,
+      { limit: 5, shortNameFn: anonymous ? shortName : null }
+    );
     const rest = publicPayload({
-      league: { id: board.league.id, name: board.league.name, season: board.league.season || '', sponsor: board.config.sponsor },
+      league: {
+        id: board.league.id,
+        venue_id: resolvedVenueId,
+        venues: Array.isArray(board.league.venues) ? board.league.venues : (resolvedVenueId ? [resolvedVenueId] : []),
+        venue_name: venueName,
+        status: board.league.status || 'active',
+        name: board.league.name,
+        season: board.league.season || '',
+        sponsor: board.config.sponsor,
+      },
+      bubble_watch: bubbleWatch,
       summary: {
         total_events: board.summary.total_events,
         planned_events: board.summary.planned_events,
@@ -201,7 +233,7 @@ export default async function handler(req, res) {
     const etag = `W/"lg-pub-${etagDigest}"`;
     res.setHeader('ETag', etag);
     res.setHeader('Vary', 'Authorization, Cookie');
-    if ( req.headers?.['if-none-match'] && String(req.headers['if-none-match']).trim() === etag ) {
+    if (etagMatches(req.headers?.['if-none-match'], etag)) {
       return res.status(304).end();
     }
 

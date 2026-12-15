@@ -22,6 +22,8 @@ import { businessDateKey, addDaysToKey, zonedTimeToDate, isDateKey } from './bus
 import { fetchVenueBusinessContext } from './venueTimeZone';
 import { readAllPages } from './pagedRead';
 import { parseLeagueConfig, calculateEventPoints, DEFAULT_TIEBREAKERS, resolvePlayerAlias, matchesEventFilter } from './leagueConfig';
+import { invalidateLeagueBoardCache } from './leaguePhase6';
+import { invalidateDbBoardSnapshot } from './leaguePhase7';
 
 export const LEAGUE_PARTICIPATION_POINTS = 10;
 export const LEAGUE_FINISH_POINTS = Object.freeze({ 1: 100, 2: 70, 3: 50, 4: 40, 5: 30, 6: 25, 7: 20, 8: 15, 9: 10 });
@@ -553,6 +555,8 @@ async function rebuildLeagueStandings(supabase, leagueOrId) {
       .in('id', chunk);
     if (zErr) throw zErr;
   }
+  invalidateLeagueBoardCache(leagueId);
+  await invalidateDbBoardSnapshot(supabase, leagueId);
   return standings.length;
 }
 

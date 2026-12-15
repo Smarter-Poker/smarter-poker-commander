@@ -13,9 +13,33 @@
  */
 import crypto from 'crypto';
 import { parseLeagueConfig } from './leagueConfig';
-import { isReportable } from './w2gRules';
+import { isReportable, reportingThreshold } from './w2gRules';
+import { nameKey } from './playerIdentity';
 
 export const SNAPSHOT_TTL_MS = 5 * 60 * 1000; // 5 minutes
+
+/**
+ * Normalize the return value of getExcludedPlayerIdsForVenue() (which returns
+ * an Array<string>, or occasionally a Set in mocks) into a Set<string>.
+ * Prevents the `instanceof Set` RG bypass bug permanently.
+ */
+export function normalizeExcludedIdsSet(raw) {
+  if (raw instanceof Set) return new Set([...raw].map(String));
+  if (Array.isArray(raw)) return new Set(raw.map(String));
+  return new Set();
+}
+
+/**
+ * RFC 7232 weak ETag comparison supporting `W/` prefixes and comma-separated lists.
+ */
+export function etagMatches(ifNoneMatchHeader, etag) {
+  if (!ifNoneMatchHeader || !etag) return false;
+  const clean = (s) => String(s || '').trim().replace(/^W\//i, '');
+  const target = clean(etag);
+  return String(ifNoneMatchHeader)
+    .split(',')
+    .some((part) => part.trim() === '*' || clean(part) === target);
+}
 
 export function computeBoardEtag(payload) {
   const hash = crypto
@@ -129,11 +153,13 @@ export function buildPreFinaleReadinessGate({
     }
   }
 
+  const promoThreshold = reportingThreshold('promotion');
   const w2gAlerts = (payoutLadder || [])
-    .filter((row) => isReportable('tournament_win', Number(row.amount) || 0))
+    .filter((row) => isReportable('promotion', Number(row.amount) || 0))
     .map((row) => ({
       place: row.place,
       amount: Number(row.amount) || 0,
+      threshold: promoThreshold.amount,
       player_key: row.player_key || null,
       player_name: row.player_name || 'TBD',
       requires_w2g: true,
@@ -192,8 +218,8 @@ export function buildPreFinaleReadinessGate({
       passed: w2gAlerts.length === 0,
       count: w2gAlerts.length,
       detail: w2gAlerts.length === 0
-        ? 'No Single Season Payout Reaches The $5,000 W-2G Threshold'
-        : `${w2gAlerts.length} Payout Place(s) Reach $5,000+ And Require W-2G Paperwork`,
+        ? `No Single Season Payout Reaches The $${promoThreshold.amount.toLocaleString('en-US')} W-2G Threshold`
+        : `${w2gAlerts.length} Payout Place(s) Reach $${promoThreshold.amount.toLocaleString('en-US')}+ And Require W-2G Paperwork`,
     },
   ];
 
@@ -553,4 +579,79 @@ export function formatPublicStandingsCsv(standings = []) {
     ].map(esc).join(','));
   }
   return `${lines.join('\r\n')}\r\n`;
+}
+
+/**
+ * Automatic Cash-Session Close Hybrid League Points Hook (Phase 7 Hardening).
+ * Called non-blockingly when a verified cash session ends at a venue.
+ * Awards idempotent cash-hour league points for any active hybrid league at
+ * that venue that configures `scoring_system.cash_points_per_hour > 0`.
+ */
+export async function awardCashSessionToHybridLeagues(supabase, { session, venueId, durationMinutes } = {}) {
+  if (!supabase || !session?.id || !venueId) return { awarded_leagues: 0 };
+  const mins = Math.max(0, Number(durationMinutes) || 0);
+  if (mins <= 0) return { awarded_leagues: 0 };
+  const vid = Number(venueId);
+  if (!Number.isFinite(vid) || vid <= 0) return { awarded_leagues: 0 };
+
+  try {
+    const venueFilter = `venue_id.eq.${vid},venues.cs.[${vid}]`;
+    const { data: leagues, error: lErr } = await supabase
+      .from('commander_leagues')
+      .select('id, name, scoring_system')
+      .or(venueFilter)
+      .eq('status', 'active')
+      .limit(50);
+    if (lErr || !leagues?.length) return { awarded_leagues: 0 };
+
+    const hours = Math.round((mins / 60) * 100) / 100;
+    const playerKey = session.member_id ? `m:${session.member_id}` : nameKey(session.player_name || 'Player');
+    let awardedLeagues = 0;
+
+    for (const league of leagues) {
+      const cfg = parseLeagueConfig(league.scoring_system);
+      if (cfg.practice) continue;
+      const ptsPerHour = Number(cfg.cash_points_per_hour) || 0;
+      if (ptsPerHour <= 0) continue;
+      const pointsAwarded = Math.round(hours * ptsPerHour);
+      if (pointsAwarded <= 0) continue;
+
+      const tag = `[${String(session.id).slice(0, 8)}]`;
+      const { data: existing, error: exErr } = await supabase
+        .from('commander_league_adjustments')
+        .select('id')
+        .eq('league_id', league.id)
+        .ilike('reason', `%${tag}%`)
+        .limit(1)
+        .maybeSingle();
+      if (exErr || existing) continue;
+
+      const { error: insErr } = await supabase
+        .from('commander_league_adjustments')
+        .insert({
+          league_id: league.id,
+          venue_id: vid,
+          player_key: playerKey,
+          member_id: session.member_id || null,
+          player_name: session.player_name || 'Player',
+          adjustment_type: 'cash_session',
+          points_delta: pointsAwarded,
+          events_delta: 0,
+          wins_delta: 0,
+          cashes_delta: 0,
+          earnings_delta: 0,
+          knockouts_delta: 0,
+          reason: `Auto Cash Session Hybrid Points ${tag} (${hours}h x ${ptsPerHour}/hr)`,
+          staff_name: 'System (Cash Session)',
+        });
+      if (!insErr) {
+        awardedLeagues += 1;
+        await invalidateDbBoardSnapshot(supabase, league.id);
+      }
+    }
+    return { awarded_leagues: awardedLeagues };
+  } catch (err) {
+    console.warn('[leaguePhase7] auto cash session hook warning:', err?.message || err);
+    return { awarded_leagues: 0 };
+  }
 }

@@ -56,6 +56,7 @@ import {
   selectBroadcastSegment,
   isWithinEarlyBirdWindow,
   invalidateDbBoardSnapshot,
+  normalizeExcludedIdsSet,
 } from '../../../../src/lib/commander/leaguePhase7';
 import { sendPushNotification } from '../../../../src/lib/commander/pushNotifications';
 import { readHallOfFame } from '../../../../src/lib/commander/leagueBoard';
@@ -426,6 +427,12 @@ async function handleView(req, res, league, staff) {
 
   if (view === 'career') {
     const venueId = leagueHomeVenue(league, staff);
+    let excludedSet;
+    try {
+      excludedSet = normalizeExcludedIdsSet(await getExcludedPlayerIdsForVenue(sb, venueId));
+    } catch {
+      return sendError(res, 503, 'RG_CHECK_UNAVAILABLE', 'Self-Exclusion Check Unavailable');
+    }
     const venueFilter = `venue_id.eq.${Number(venueId)},venues.cs.[${Number(venueId)}]`;
     const { data: leagues, error: lErr } = await sb
       .from('commander_leagues')
@@ -439,14 +446,25 @@ async function handleView(req, res, league, staff) {
     for (let i = 0; i < ids.length; i += 25) {
       const { rows } = await readAllPages(
         () => sb.from('commander_league_standings')
-          .select('id, league_id, player_key, player_name, points, events_played, wins, cashes, final_tables, knockouts')
+          .select('id, league_id, player_key, player_id, member_id, player_name, points, events_played, wins, cashes, final_tables, knockouts')
           .in('league_id', ids.slice(i, i + 25)),
         { maxRows: 25000 }
       );
       standingRows = standingRows.concat(rows || []);
     }
-    const hallOfFame = await readHallOfFame(sb, [venueId]);
-    const leaderboard = buildAllTimeVenueLeaderboard({ standingRows, hallOfFame, limit: 100 });
+    const safeRows = standingRows.filter((r) => {
+      const pid = r.player_id || (String(r.player_key || '').startsWith('p:') ? String(r.player_key).slice(2) : null);
+      const mid = r.member_id || (String(r.player_key || '').startsWith('m:') ? String(r.player_key).slice(2) : null);
+      if (pid && excludedSet.has(String(pid))) return false;
+      if (mid && excludedSet.has(String(mid))) return false;
+      return true;
+    });
+    const hallOfFame = (await readHallOfFame(sb, [venueId])).filter((h) => {
+      const ck = String(h?.champion_key || '');
+      const rawId = ck.startsWith('p:') || ck.startsWith('m:') ? ck.slice(2) : ck;
+      return !rawId || !excludedSet.has(rawId);
+    });
+    const leaderboard = buildAllTimeVenueLeaderboard({ standingRows: safeRows, hallOfFame, limit: 100 });
     return res.status(200).json({
       success: true,
       data: { venue_id: venueId, seasons_counted: ids.length, leaderboard },
@@ -466,7 +484,7 @@ async function handleView(req, res, league, staff) {
     if (runErr) throw runErr;
     const activeTournament = (runningList || []).find(
       (t) => Array.isArray(t.settings?.league_ids) && t.settings.league_ids.map(String).includes(String(league.id))
-    ) || (runningList || [])[0] || null;
+    ) || null;
     if (!activeTournament) {
       return res.status(200).json({
         success: true,
@@ -2103,7 +2121,7 @@ async function actSendReminders(req, res, league, staff, body) {
       .limit(50);
     if (error) throw error;
     const rows = upcomingList || [];
-    target = rows.find(t => Array.isArray(t.settings?.league_ids) && t.settings.league_ids.map(String).includes(String(league.id))) || rows[0] || null;
+    target = rows.find(t => Array.isArray(t.settings?.league_ids) && t.settings.league_ids.map(String).includes(String(league.id))) || null;
   }
   if (!target) {
     return sendError(res, 404, 'NO_UPCOMING_EVENT', 'Schedule An Upcoming Tournament Before Sending League-Night Reminders');
@@ -2134,6 +2152,9 @@ async function actLaunchTocFinale(req, res, league, staff, body) {
   const sb = getSupabase();
   const cfg = parseLeagueConfig(league.scoring_system);
   const board = await loadLeagueBoard(sb, league, { sync: false, limit: 2000, includeIntegrity: false });
+  if (board?.summary?.exclusion_check_failed) {
+    return sendError(res, 503, 'RG_CHECK_UNAVAILABLE', 'Self-Exclusion Check Unavailable. Cannot Launch TOC Finale');
+  }
   const qualifiers = (board?.standings || []).filter((s) => s.qualified || s.wildcard_seat);
   if (!qualifiers.length) {
     return sendError(res, 400, 'NO_QUALIFIERS', 'No Qualified Players Found To Launch The TOC Finale');
@@ -2273,6 +2294,20 @@ async function actRolloverSeason(req, res, league, staff, body) {
 
   let carriedMembers = 0;
   if (body.carry_roster !== false) {
+    const venueIds = [...new Set([league.venue_id, ...(Array.isArray(league.venues) ? league.venues : [])]
+      .filter((v) => v !== null && v !== undefined)
+      .map(Number)
+      .filter((n) => Number.isFinite(n) && n > 0))];
+    const excludedSet = new Set();
+    try {
+      for (const vid of venueIds) {
+        for (const id of normalizeExcludedIdsSet(await getExcludedPlayerIdsForVenue(sb, vid))) {
+          excludedSet.add(id);
+        }
+      }
+    } catch {
+      return sendError(res, 503, 'RG_CHECK_UNAVAILABLE', 'Self-Exclusion Check Unavailable. Cannot Carry Over Roster');
+    }
     const { rows: oldMembers } = await readAllPages(
       () => sb.from('commander_league_memberships')
         .select('player_key, player_id, member_id, player_name, team_name, enrolled')
@@ -2280,8 +2315,13 @@ async function actRolloverSeason(req, res, league, staff, body) {
         .eq('enrolled', true),
       { maxRows: 2000 }
     );
-    if (oldMembers.length) {
-      const carryRows = oldMembers.map((m) => ({
+    const eligibleMembers = oldMembers.filter((m) => {
+      if (m.player_id && excludedSet.has(String(m.player_id))) return false;
+      if (m.member_id && excludedSet.has(String(m.member_id))) return false;
+      return true;
+    });
+    if (eligibleMembers.length) {
+      const carryRows = eligibleMembers.map((m) => ({
         league_id: created.id,
         venue_id: leagueHomeVenue(league, staff),
         player_key: m.player_key,
@@ -2294,7 +2334,8 @@ async function actRolloverSeason(req, res, league, staff, body) {
         dues_amount: 0,
       }));
       const { error: mErr } = await sb.from('commander_league_memberships').insert(carryRows);
-      if (!mErr) carriedMembers = carryRows.length;
+      if (mErr) throw mErr;
+      carriedMembers = carryRows.length;
     }
   }
 
@@ -2462,6 +2503,16 @@ async function actReviewRosterRequest(req, res, league, staff, body) {
         updated_at: reviewedAt,
       }, { onConflict: 'league_id,player_key' });
       if (upsErr) throw upsErr;
+
+      // On substitution, remove the outgoing player from the team
+      if (updatedReq.request_type === 'substitute_player' && updatedReq.replacing_player_name) {
+        const outKey = nameKey(updatedReq.replacing_player_name);
+        const { error: subRmErr } = await sb.from('commander_league_memberships')
+          .update({ team_name: null, updated_at: reviewedAt })
+          .eq('league_id', league.id)
+          .eq('player_key', outKey);
+        if (subRmErr) throw subRmErr;
+      }
     }
   }
 
@@ -2497,9 +2548,17 @@ async function actSendSegmentedBroadcast(req, res, league, staff, body) {
 
   const sb = getSupabase();
   const venueId = leagueHomeVenue(league, staff);
-  let excludedIds;
+  const allVenueIds = [...new Set([venueId, league.venue_id, ...(Array.isArray(league.venues) ? league.venues : [])]
+    .filter((v) => v !== null && v !== undefined)
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && n > 0))];
+  const excludedUserIds = new Set();
   try {
-    excludedIds = await getExcludedPlayerIdsForVenue(sb, venueId);
+    for (const vid of allVenueIds) {
+      for (const id of normalizeExcludedIdsSet(await getExcludedPlayerIdsForVenue(sb, vid))) {
+        excludedUserIds.add(id);
+      }
+    }
   } catch {
     return sendError(res, 503, 'RG_CHECK_UNAVAILABLE', 'Self-Exclusion Check Unavailable. Broadcast Halted');
   }
@@ -2513,6 +2572,9 @@ async function actSendSegmentedBroadcast(req, res, league, staff, body) {
       { maxRows: 5000 }
     ),
   ]);
+  if (board?.summary?.exclusion_check_failed) {
+    return sendError(res, 503, 'RG_CHECK_UNAVAILABLE', 'Self-Exclusion Check Unavailable. Broadcast Halted');
+  }
 
   const prefsByUserId = new Map((prefRows || []).map((r) => [String(r.user_id), r]));
   const { timeZone } = await fetchVenueBusinessContext(sb, venueId);
@@ -2531,7 +2593,7 @@ async function actSendSegmentedBroadcast(req, res, league, staff, body) {
     standings: board?.standings || [],
     memberships: board?.memberships || [],
     prefsByUserId,
-    excludedUserIds: excludedIds instanceof Set ? excludedIds : new Set(),
+    excludedUserIds,
     cutLineRank: board?.summary?.cut_line_rank,
     nowMinutes,
   });
@@ -2552,19 +2614,47 @@ async function actSendSegmentedBroadcast(req, res, league, staff, body) {
   }
 
   let sentCount = 0;
+  let pushCount = 0;
+  const nowIso = new Date().toISOString();
   for (const recipient of selection.eligible) {
-    try {
-      await sendPushNotification({
-        playerId: recipient.user_id,
-        venueId,
-        title,
-        body: message,
-        data: { league_id: league.id, segment, url: `/hub/commander/leagues/${league.id}` },
-      });
-      sentCount += 1;
-    } catch {
-      // Continue delivering to other eligible players
+    let delivered = false;
+    const { error: notifErr } = await sb.from('commander_notifications').insert({
+      venue_id: venueId,
+      player_id: recipient.user_id,
+      notification_type: 'custom',
+      channel: 'in_app',
+      status: 'sent',
+      title,
+      message,
+      sent_at: nowIso,
+      metadata: {
+        league_id: league.id,
+        segment,
+        alert_type: 'segmented_broadcast',
+        url: `/hub/commander/leagues/${league.id}`,
+      },
+    });
+    if (!notifErr) {
+      delivered = true;
+    } else {
+      console.warn('[leagues/season] segmented broadcast in-app insert warning:', notifErr.message || notifErr);
     }
+    try {
+      const pushRes = await sendPushNotification({
+        externalUserIds: [recipient.user_id],
+        title,
+        message,
+        url: `https://smarter.poker/hub/commander/leagues/${league.id}`,
+        data: { league_id: league.id, segment },
+      });
+      if (pushRes?.success) {
+        delivered = true;
+        pushCount += 1;
+      }
+    } catch {
+      // Non-blocking push delivery
+    }
+    if (delivered) sentCount += 1;
   }
 
   await writeLeagueAudit(
@@ -2623,8 +2713,14 @@ async function actPushCircuitRules(req, res, league, staff, body) {
 
   const parentCfg = parseLeagueConfig(league.scoring_system);
   const updatedIds = [];
+  const skippedLocked = [];
 
   for (const feeder of feeders) {
+    const feederCfg = parseLeagueConfig(feeder.scoring_system);
+    if (feederCfg.rules_locked) {
+      skippedLocked.push({ id: feeder.id, name: feeder.name });
+      continue;
+    }
     const rawFeeder = typeof feeder.scoring_system === 'object' && feeder.scoring_system
       ? feeder.scoring_system
       : sanitizeScoringSystemInput(feeder.scoring_system);
@@ -2668,6 +2764,7 @@ async function actPushCircuitRules(req, res, league, staff, body) {
       updated_feeders: updatedIds.length,
       feeder_names: updatedIds.map((f) => f.name),
       feeders: updatedIds,
+      skipped_locked_feeders: skippedLocked,
     },
   });
 }
@@ -2681,21 +2778,43 @@ async function actAwardEarlyBird(req, res, league, staff, body) {
   if (!p) return sendError(res, 400, 'VALIDATION_ERROR', 'Player Required');
   const tournamentId = String(body.tournament_id || '').trim();
   const checkInAt = body.check_in_at || new Date().toISOString();
-  const cutoffMinutes = Math.max(0, Math.min(180, Number(body.cutoff_minutes ?? 15) || 15));
+  const rawCutoff = body.cutoff_minutes === undefined || body.cutoff_minutes === null || body.cutoff_minutes === ''
+    ? 15
+    : Number(body.cutoff_minutes);
+  const cutoffMinutes = Number.isFinite(rawCutoff) ? Math.max(0, Math.min(180, rawCutoff)) : 15;
   const cfg = parseLeagueConfig(league.scoring_system);
   const bonusPoints = Math.max(1, intOr(body.points ?? cfg.early_bird_bonus, 5, 1, 500));
 
   const sb = getSupabase();
+  const allowedVenues = [...new Set([leagueHomeVenue(league, staff), league.venue_id, ...(Array.isArray(league.venues) ? league.venues : [])]
+    .filter((v) => v !== null && v !== undefined)
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && n > 0))];
   if (UUID_RE.test(tournamentId)) {
     const { data: tourn, error: tErr } = await sb
       .from('commander_tournaments')
-      .select('id, name, scheduled_start')
+      .select('id, name, venue_id, scheduled_start')
       .eq('id', tournamentId)
       .maybeSingle();
     if (tErr) throw tErr;
-    if (!tourn) return sendError(res, 404, 'NOT_FOUND', 'Tournament Not Found');
+    if (!tourn || !allowedVenues.includes(Number(tourn.venue_id))) {
+      return sendError(res, 404, 'NOT_FOUND', 'Tournament Not Found At This League Venue');
+    }
     if (tourn.scheduled_start && !isWithinEarlyBirdWindow(checkInAt, tourn.scheduled_start, cutoffMinutes)) {
       return sendError(res, 400, 'EARLY_BIRD_EXPIRED', `Check-In Was After The ${cutoffMinutes}-Minute Early-Bird Cutoff`);
+    }
+    const tag = `[${tournamentId.slice(0, 8)}]`;
+    const { data: dupAdj, error: dupErr } = await sb
+      .from('commander_league_adjustments')
+      .select('id')
+      .eq('league_id', league.id)
+      .eq('player_key', p.player_key)
+      .ilike('reason', `%Early-Bird%${tag}%`)
+      .limit(1)
+      .maybeSingle();
+    if (dupErr) throw dupErr;
+    if (dupAdj) {
+      return sendError(res, 409, 'EARLY_BIRD_ALREADY_AWARDED', 'Early-Bird Bonus Already Awarded For This Player And Event');
     }
   }
 
@@ -2758,12 +2877,35 @@ async function actPayDuesComp(req, res, league, staff, body) {
   const venueId = leagueHomeVenue(league, staff);
   const { data: member, error: mErr } = await sb
     .from('commander_members')
-    .select('id, venue_id, first_name, last_name, comp_balance, comp_lifetime_redeemed')
+    .select('id, venue_id, user_id, first_name, last_name, comp_balance, comp_lifetime_redeemed')
     .eq('id', memberId)
     .eq('venue_id', venueId)
     .maybeSingle();
   if (mErr) throw mErr;
   if (!member) return sendError(res, 404, 'NOT_FOUND', 'Member Not Found At This Venue');
+
+  // Fail-closed RG self-exclusion check before accepting comp dues
+  let excludedSet;
+  try {
+    excludedSet = normalizeExcludedIdsSet(await getExcludedPlayerIdsForVenue(sb, venueId));
+  } catch {
+    return sendError(res, 503, 'RG_CHECK_UNAVAILABLE', 'Self-Exclusion Check Unavailable');
+  }
+  if (excludedSet.has(String(member.id)) || (member.user_id && excludedSet.has(String(member.user_id)))) {
+    return sendError(res, 403, 'SELF_EXCLUDED', 'Member Is Self-Excluded And Cannot Pay League Dues');
+  }
+
+  const playerKey = member.user_id ? `p:${member.user_id}` : `m:${member.id}`;
+  const { data: existingMem, error: emErr } = await sb
+    .from('commander_league_memberships')
+    .select('id, dues_paid, dues_receipt_ref')
+    .eq('league_id', league.id)
+    .eq('player_key', playerKey)
+    .maybeSingle();
+  if (emErr) throw emErr;
+  if (existingMem?.dues_paid) {
+    return sendError(res, 409, 'DUES_ALREADY_PAID', 'Season Dues Have Already Been Paid For This Member');
+  }
 
   const curBalance = Number(member.comp_balance) || 0;
   if (curBalance < amount) {
@@ -2771,10 +2913,10 @@ async function actPayDuesComp(req, res, league, staff, body) {
   }
 
   const nextBalance = Math.round((curBalance - amount) * 100) / 100;
-  const nextRedeemed = Math.round(((Number(member.comp_lifetime_redeemed) || 0) + amount) * 100) / 100;
+  const prevRedeemed = Number(member.comp_lifetime_redeemed) || 0;
+  const nextRedeemed = Math.round((prevRedeemed + amount) * 100) / 100;
   const receiptRef = `COMP-DUES-${league.id.slice(0, 6).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
   const fullName = [member.first_name, member.last_name].filter(Boolean).join(' ').trim() || 'Member';
-  const playerKey = `m:${member.id}`;
   const nowIso = new Date().toISOString();
 
   // Optimistic concurrency guard: only deduct if comp_balance still matches
@@ -2794,6 +2936,19 @@ async function actPayDuesComp(req, res, league, staff, body) {
     return sendError(res, 409, 'COMP_BALANCE_CONFLICT', 'Comp Balance Changed Concurrently. Retry Checkout');
   }
 
+  const refundBalanceOnFailure = async () => {
+    const { error: rbErr } = await sb
+      .from('commander_members')
+      .update({
+        comp_balance: curBalance,
+        comp_lifetime_redeemed: prevRedeemed,
+      })
+      .eq('id', member.id)
+      .eq('venue_id', venueId)
+      .eq('comp_balance', nextBalance);
+    if (rbErr) console.error('[leagues/season] CRITICAL comp refund rollback failed:', rbErr.message || rbErr);
+  };
+
   const { error: logErr } = await sb.from('commander_member_comp_log').insert({
     member_id: member.id,
     venue_id: venueId,
@@ -2806,13 +2961,17 @@ async function actPayDuesComp(req, res, league, staff, body) {
     idempotency_key: `league_dues:${league.id}:${member.id}`,
     notes: receiptRef,
   });
-  if (logErr) throw logErr;
+  if (logErr) {
+    await refundBalanceOnFailure();
+    throw logErr;
+  }
 
   const { error: memErr } = await sb.from('commander_league_memberships').upsert(
     {
       league_id: league.id,
       venue_id: venueId,
       player_key: playerKey,
+      player_id: member.user_id || null,
       member_id: member.id,
       player_name: fullName,
       enrolled: true,
@@ -2824,7 +2983,10 @@ async function actPayDuesComp(req, res, league, staff, body) {
     },
     { onConflict: 'league_id,player_key' }
   );
-  if (memErr) throw memErr;
+  if (memErr) {
+    await refundBalanceOnFailure();
+    throw memErr;
+  }
 
   await writeLeagueAudit(
     sb,
@@ -2865,13 +3027,18 @@ async function actSyncCashSession(req, res, league, staff, body) {
     return sendError(res, 400, 'VALIDATION_ERROR', 'Valid session_id Required');
   }
   const sb = getSupabase();
+  const venueId = leagueHomeVenue(league, staff);
   const { data: session, error: sErr } = await sb
     .from('commander_table_sessions')
-    .select('id, member_id, player_name, duration_minutes, status, ended_at')
+    .select('id, venue_id, member_id, player_name, duration_minutes, status, ended_at')
     .eq('id', sessionId)
+    .eq('venue_id', venueId)
     .maybeSingle();
   if (sErr) throw sErr;
-  if (!session) return sendError(res, 404, 'NOT_FOUND', 'Table Session Not Found');
+  if (!session) return sendError(res, 404, 'NOT_FOUND', 'Table Session Not Found At This Venue');
+  if (String(session.status || '').toLowerCase() !== 'ended' && !session.ended_at) {
+    return sendError(res, 400, 'SESSION_NOT_ENDED', 'Cash Session Must Be Ended Before Syncing League Points');
+  }
 
   const cfg = parseLeagueConfig(league.scoring_system);
   const ptsPerHour = Math.max(1, Number(body.points_per_hour ?? cfg.cash_points_per_hour ?? 5) || 5);
@@ -2888,6 +3055,7 @@ async function actSyncCashSession(req, res, league, staff, body) {
     .select('id')
     .eq('league_id', league.id)
     .ilike('reason', `%[${session.id.slice(0, 8)}]%`)
+    .limit(1)
     .maybeSingle();
   if (exErr) throw exErr;
   if (existingAdj) {

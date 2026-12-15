@@ -43,7 +43,7 @@ export default async function handler(req, res) {
       .maybeSingle();
     if (lErr) throw lErr;
     const cfg = parseLeagueConfig(league?.scoring_system);
-    if (!league || cfg.practice || !PUBLIC_LEAGUE_STATUSES.includes(String(league.status || '').toLowerCase())) {
+    if (!league || cfg.practice || !cfg.public_standings || !PUBLIC_LEAGUE_STATUSES.includes(String(league.status || '').toLowerCase())) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'League Not Found' } });
     }
 

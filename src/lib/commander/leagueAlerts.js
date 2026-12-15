@@ -14,6 +14,40 @@ import { readAllPages } from './pagedRead';
 import { sendPushNotification } from './pushNotifications';
 import { loadEffectivePlayerNotificationPrefs, isPushNotificationAllowed, isChannelNotificationOptedOut } from './playerNotificationPrefs';
 import { getExcludedPlayerIdsForVenue } from './selfExclusionGuard';
+import { isInQuietHours, normalizeExcludedIdsSet } from './leaguePhase7';
+import { fetchVenueBusinessContext } from './venueTimeZone';
+
+async function loadLeagueNotificationPrefsMap(supabase, leagueId, venueId, now) {
+  const prefMap = new Map();
+  let venueNowMinutes = 12 * 60;
+  try {
+    const [{ rows }, { timeZone }] = await Promise.all([
+      readAllPages(
+        () => supabase
+          .from('commander_league_notification_prefs')
+          .select('user_id, reminders_enabled, cutline_alerts_enabled, dispute_updates_enabled, quiet_hours_start, quiet_hours_end')
+          .eq('league_id', leagueId),
+        { maxRows: 5000 }
+      ),
+      venueId ? fetchVenueBusinessContext(supabase, venueId) : Promise.resolve({ timeZone: 'America/Chicago' }),
+    ]);
+    for (const r of rows || []) {
+      if (r?.user_id) prefMap.set(String(r.user_id), r);
+    }
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: timeZone || 'America/Chicago',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(now || new Date());
+    const hh = Number(parts.find((p) => p.type === 'hour')?.value || 12);
+    const mm = Number(parts.find((p) => p.type === 'minute')?.value || 0);
+    venueNowMinutes = (hh % 24) * 60 + mm;
+  } catch (err) {
+    console.warn('[leagueAlerts] league notification prefs lookup warning:', err?.message || err);
+  }
+  return { prefMap, venueNowMinutes };
+}
 
 /** Which alerts a ranked row earns after this event. Pure. */
 export function leagueAlertsFor(row, { cutN, maxPerEvent, eventsRemaining, seasonDues, duesPaid, leagueName, playedThisEvent = false, eventPoints = null }) {
@@ -89,10 +123,18 @@ export async function sendLeagueAlerts(supabase, league, tournamentId, { push = 
   } catch (err) {
     console.warn('[leagueAlerts] notification preferences unavailable, sending in-app only', err?.message || err);
   }
+  const { prefMap: leaguePrefMap, venueNowMinutes } = await loadLeagueNotificationPrefsMap(supabase, league.id, venueId, now);
   let sent = 0;
   for (const c of fresh) {
     const prefs = prefsByPlayer.get(String(c.row.player_id)) || null;
     if (prefs && isChannelNotificationOptedOut(prefs, 'in_app', 'custom')) continue;
+    const lgPref = leaguePrefMap.get(String(c.row.player_id)) || null;
+    if (lgPref) {
+      const isCutline = c.a.type === 'clinched' || c.a.type === 'entered_cut' || c.a.type === 'dropped_out' || c.a.type === 'near_cut';
+      if (isCutline && lgPref.cutline_alerts_enabled === false) continue;
+      if (!isCutline && lgPref.reminders_enabled === false) continue;
+      if (isInQuietHours(venueNowMinutes, lgPref.quiet_hours_start, lgPref.quiet_hours_end)) continue;
+    }
     const { error } = await supabase.from('commander_notifications').insert({
       venue_id: venueId,
       player_id: c.row.player_id,
@@ -129,8 +171,7 @@ export async function sendLeagueNightReminders(supabase, league, upcomingTournam
   const venueId = leagueHomeVenue(board.league);
   let excludedSet = new Set();
   try {
-    const exIds = await getExcludedPlayerIdsForVenue(supabase, venueId);
-    excludedSet = new Set((exIds || []).map(String));
+    excludedSet = normalizeExcludedIdsSet(await getExcludedPlayerIdsForVenue(supabase, venueId));
   } catch {
     return { sent: 0 };
   }
@@ -153,6 +194,7 @@ export async function sendLeagueNightReminders(supabase, league, upcomingTournam
   try {
     prefsByPlayer = await loadEffectivePlayerNotificationPrefs(supabase, venueId, playerIds);
   } catch { /* fall back to in-app only */ }
+  const { prefMap: leaguePrefMap, venueNowMinutes } = await loadLeagueNotificationPrefsMap(supabase, league.id, venueId, now);
 
   let sent = 0;
   for (const p of players) {
@@ -160,6 +202,11 @@ export async function sendLeagueNightReminders(supabase, league, upcomingTournam
     if (seen.has(key)) continue;
     const prefs = prefsByPlayer.get(String(p.player_id)) || null;
     if (prefs && isChannelNotificationOptedOut(prefs, 'in_app', 'custom')) continue;
+    const lgPref = leaguePrefMap.get(String(p.player_id)) || null;
+    if (lgPref) {
+      if (lgPref.reminders_enabled === false) continue;
+      if (isInQuietHours(venueNowMinutes, lgPref.quiet_hours_start, lgPref.quiet_hours_end)) continue;
+    }
     const title = `League Night Reminder: ${board.league.name}`;
     const message = `${upcomingTournament.name || 'Next League Event'} Runs Soon. You Are Currently Ranked #${p.rank} (${p.points} Pts).`;
     const { error } = await supabase.from('commander_notifications').insert({
