@@ -169,4 +169,56 @@ describe('Phase 5 Tablet Fleet, QR Security, NFC & Dealer Operations', () => {
     const ci = read('.github/workflows/ci.yml');
     expect(ci).toContain('shard: [1, 2, 3, 4, 5, 6, 7, 8]');
   });
+
+  it('hardens all 9 forensic audit fixes against regression', async () => {
+    const { signPairingCode, verifyPairingCode } = await import('../../src/lib/commander/deviceCredential');
+    const { isStaffBadgeScan } = await import('../../src/lib/commander/hardwareWedge');
+
+    // 1. rotate_table_qr passes device_id + version and round-trips through verifyPairingCode
+    const code = signPairingCode({ device_id: 'tablet-42-table-1-abcd1234', venue_id: 42, table_number: 1, version: 0 });
+    expect(typeof code).toBe('string');
+    const verifiedCode = verifyPairingCode(code);
+    expect(verifiedCode?.ok).toBe(true);
+    expect(verifiedCode?.payload?.table_number).toBe(1);
+    const dtApi = read('pages/api/dealer/device-token.js');
+    expect(dtApi).toContain('const rotatedDeviceId =');
+    expect(dtApi).not.toContain('signed.code');
+
+    // 2. listPendingActions is synchronous and requires venueId; Retry Now is wired
+    const ttPage = read('pages/commander/table-tablets.js');
+    expect(ttPage).not.toMatch(/listPendingActions\(\s*\)/);
+    expect(ttPage).not.toMatch(/listPendingActions\([^)]*\)\.catch/);
+    expect(ttPage).toContain('retryPendingAction(venueId');
+
+    // 3. Web NFC + GUEST-DEALER. passes are accepted by hardwareWedge & onHardwareScan
+    const { token } = signGuestDealerPass({
+      venueId: 42,
+      dealerName: 'Series Dealer',
+      seriesName: 'Spring Open',
+      expiresAt: new Date(Date.now() + 12 * 60 * 60_000).toISOString(),
+    });
+    expect(isStaffBadgeScan({ code: token, raw: token })).toBe(true);
+    expect(ttPage).toContain("kind: 'staff_badge', code, raw: code, source: 'web_nfc'");
+    expect(ttPage).toContain('isStaffBadgeScan(parsed)');
+
+    // 4 & 5. verify-pin.js desk_test & tables/dealer-scan.js both support GUEST-DEALER. passes
+    const verifyPin = read('pages/api/staff/verify-pin.js');
+    expect(verifyPin).toContain('isGuestDealerPassToken');
+    expect(verifyPin).toContain('verifyGuestDealerPass');
+    const tablesScan = read('pages/api/tables/dealer-scan.js');
+    expect(tablesScan).toContain('isGuestDealerPassToken');
+    expect(tablesScan).toContain('verifyGuestDealerPass');
+
+    // 6 & 7. outgoingFlashTimerRef cleanup + lastScheduledDimRef preserves manual override
+    expect(ttPage).toContain('outgoingFlashTimerRef');
+    expect(ttPage).toContain('lastScheduledDimRef');
+
+    // 8 & 9. Scannable offline QR SVGs rendered in Pair Entire Pit & Guest Series Dealer Pass
+    const fleetModal = read('src/components/commander/tablets/TabletKioskEnhancementsModal.jsx');
+    expect(fleetModal).toContain('pit-wizard-qr-svg');
+    expect(fleetModal).toContain('qrSymbol');
+    const staffPage = read('pages/commander/staff.js');
+    expect(staffPage).toContain('guest-dealer-pass-qr-svg');
+    expect(staffPage).toContain('qrSymbol');
+  });
 });

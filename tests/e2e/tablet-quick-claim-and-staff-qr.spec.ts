@@ -256,6 +256,7 @@ test('Table Tablet 1-Tap Claim, Fleet Tools, Glare Dimmer, Hands-Free Dealer Pus
   await expect(page.getByTestId('fleet-health-digest-preview')).toBeVisible();
   await page.getByTestId('fleet-tools-tab-pair-pit').click();
   await expect(page.getByTestId('pit-wizard-active-card')).toBeVisible();
+  await expect(page.getByTestId('pit-wizard-qr-svg')).toBeVisible();
   await page.getByTestId('fleet-tools-tab-dealer-audit').click();
   await expect(page.getByTestId('dealer-audit-clean')).toBeVisible();
   await page.getByTestId('fleet-tools-tab-activity').click();
