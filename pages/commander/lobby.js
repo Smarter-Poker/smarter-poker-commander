@@ -34,9 +34,49 @@ import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, t } from '../../src/lib/commander/i18n';
 import { useTvScreen } from '../../src/lib/commander/tvScreen';
 import { requestElementFullscreen } from '../../src/lib/commander/tvViewportFit';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 
 const GAMES_PER_PAGE = 6;
+
+function isLobbyTournamentLateRegOpen(tourney) {
+  if (!tourney || typeof tourney !== 'object') return false;
+  if (typeof tourney.late_reg_open === 'boolean') return tourney.late_reg_open;
+  if (typeof tourney.late_registration_open === 'boolean') return tourney.late_registration_open;
+  const cs = tourney.clock_state || tourney.settings?.clock_state || {};
+  if (typeof cs.late_reg_open === 'boolean') return cs.late_reg_open;
+  const lateLevels = Number(tourney.late_registration_levels) || 0;
+  if (lateLevels <= 0) return false;
+  const currentIdx = Math.max(0, Number(tourney.current_level) || 0);
+  const structure = Array.isArray(tourney.blind_structure) ? tourney.blind_structure : [];
+  if (structure.length > 0) {
+    let playCount = 0;
+    for (let i = 0; i <= currentIdx && i < structure.length; i += 1) {
+      if (!structure[i]?.is_break && !structure[i]?.isBreak) playCount += 1;
+    }
+    return playCount <= lateLevels;
+  }
+  return currentIdx < lateLevels;
+}
+
+function resolveLobbyTournamentStatus(tourney) {
+  const status = String(tourney?.status || '').trim().toLowerCase();
+  const cs = (tourney?.clock_state && typeof tourney.clock_state === 'object')
+    ? tourney.clock_state
+    : ((tourney?.settings?.clock_state && typeof tourney.settings.clock_state === 'object') ? tourney.settings.clock_state : {});
+  const onBreak = status === 'break' || Boolean(cs.on_break || tourney?.on_break);
+  const isPaused = status === 'paused' || Boolean(cs.status === 'paused' || cs.isPaused || tourney?.is_paused);
+  const pauseReason = cs.pause_reason || cs.pauseReason || tourney?.pause_reason || tourney?.pauseReason || null;
+  if (onBreak) return { label: 'On Break', tone: 'default' };
+  if (isPaused) return { label: pauseReason ? `Paused · ${pauseReason}` : 'Paused', tone: 'danger' };
+  if (status === 'final_table') return { label: 'Final Table', tone: 'default' };
+  if (status === 'registering' || status === 'registration') return { label: 'Reg Open', tone: 'default' };
+  if (status === 'running' || status === 'hand_for_hand') {
+    if (isLobbyTournamentLateRegOpen(tourney)) return { label: 'Late Reg Open', tone: 'default' };
+    if (status === 'hand_for_hand' || cs.hand_for_hand) return { label: 'Hand For Hand', tone: 'danger' };
+    return { label: 'In Progress', tone: 'default' };
+  }
+  return { label: 'Upcoming', tone: 'default' };
+}
 
 function formatStakesLabel(stakes) {
   const s = String(stakes || '').trim();
@@ -165,7 +205,7 @@ export default function LobbyDisplay() {
         ? tournamentsJson.data
         : asArray(tournPayload.tournaments);
       setTournaments(tournamentsArr.filter(t =>
-        ['scheduled', 'registering', 'registration', 'running', 'break', 'final_table'].includes(t.status)
+        ['scheduled', 'registering', 'registration', 'running', 'paused', 'break', 'final_table', 'hand_for_hand'].includes(t.status)
       ).slice(0, 4));
 
       // Current High Hand (supports both top-level and data-wrapped responses)
@@ -510,28 +550,22 @@ export default function LobbyDisplay() {
                 <div className="p-4 border-b border-[#445E77]/60">
                   <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider mb-3">{t(lang, 'tournaments', 'Tournaments')}</h3>
                   <div className="space-y-2">
-                    {tournaments.map(t => {
-                      const statusColors = {
-                        scheduled: '#BDD0E2', registering: '#1054AE', registration: '#1054AE',
-                        running: '#1054AE', break: '#1054AE', final_table: '#1054AE'
-                      };
-                      const statusLabels = {
-                        scheduled: 'Upcoming', registering: 'Reg Open', registration: 'Reg Open',
-                        running: 'In Progress', break: 'On Break', final_table: 'Final Table'
-                      };
-                      const color = statusColors[t.status] || '#BDD0E2';
+                    {tournaments.map(item => {
+                      const badge = resolveLobbyTournamentStatus(item);
                       return (
-                        <div key={t.id} className="bg-[#040D18] border border-[#445E77]/40 rounded-lg p-3">
-                          <p className="text-sm font-semibold text-white truncate">{t.name}</p>
-                          <div className="flex items-center justify-between mt-1">
-                            <span className="text-xs font-semibold" style={{ color }}>{statusLabels[t.status] || t.status}</span>
-                            {t.buyin_amount && (
-                              <span className="text-xs text-[#BDD0E2]">${t.buyin_amount}+${t.buyin_fee || 0}</span>
+                        <div key={item.id} className="bg-[#040D18] border border-[#445E77]/40 rounded-lg p-3" data-testid={`lobby-tournament-${item.id}`}>
+                          <p className="text-sm font-semibold text-white truncate">{item.name}</p>
+                          <div className="flex items-center justify-between gap-2 mt-1.5 flex-wrap">
+                            <SatinChip selected={true} tone={badge.tone} className="min-h-[26px] px-2.5 py-0.5 text-[11px] font-bold pointer-events-none">
+                              {badge.label}
+                            </SatinChip>
+                            {item.buyin_amount && (
+                              <span className="text-xs text-[#BDD0E2]">${item.buyin_amount}+${item.buyin_fee || 0}</span>
                             )}
                           </div>
-                          {t.scheduled_start && t.status === 'scheduled' && (
+                          {item.scheduled_start && item.status === 'scheduled' && (
                             <p className="text-xs text-[#BDD0E2]/70 mt-1">
-                              {new Date(t.scheduled_start).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}
+                              {new Date(item.scheduled_start).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}
                             </p>
                           )}
                         </div>

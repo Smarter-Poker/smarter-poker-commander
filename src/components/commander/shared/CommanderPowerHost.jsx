@@ -227,6 +227,40 @@ export function filterRouteCatalog(catalog, query, staffRole) {
   });
 }
 
+export function formatFreerollQuickLookupStatus(row) {
+  if (!row || typeof row !== 'object') return 'Freeroll Progress';
+  if (typeof row.status_summary === 'string' && row.status_summary.trim()) {
+    return row.status_summary.trim();
+  }
+  const seatTable = row.seat_draw_table ?? row.table_number;
+  const seatNum = row.seat_draw_seat ?? row.seat_number;
+  if (row.is_qualified) {
+    if (seatTable != null && seatNum != null) {
+      return `Qualified · T${seatTable}-S${seatNum}`;
+    }
+    return row.tier_label ? `Qualified · ${row.tier_label}` : 'Qualified';
+  }
+  const qType = String(row.qualification_type || 'cash_hours').toLowerCase();
+  if (qType === 'tournament_points') {
+    const pts = Math.round(Number(row.points_earned) || 0);
+    const target = Math.round(Number(row.threshold ?? row.qualification_threshold) || 0);
+    const rem = Math.max(0, Number.isFinite(Number(row.remaining)) ? Number(row.remaining) : target - pts);
+    return target > 0 ? `${pts}/${target} pts · ${rem} Pts To Qualify` : `${pts} Pts Logged`;
+  }
+  const hrs = Number(row.hours_logged) || 0;
+  const liveHrs = Number(row.live_session_hours ?? row.live_hours) || 0;
+  const target = Number(row.threshold ?? row.qualification_threshold) || 0;
+  const totalHrs = hrs + liveHrs;
+  const rem = Number.isFinite(Number(row.remaining))
+    ? Math.max(0, Number(row.remaining))
+    : Math.max(0, Math.round((target - totalHrs) * 10) / 10);
+  const liveSuffix = liveHrs > 0 ? ` (+${Number(liveHrs.toFixed(1))}h live)` : '';
+  if (target > 0) {
+    return `${Number(hrs.toFixed(1))}/${Number(target.toFixed(1))} hrs${liveSuffix} · ${Number(rem.toFixed(1))}h To Qualify`;
+  }
+  return `${Number(hrs.toFixed(1))} hrs${liveSuffix}`;
+}
+
 function formatAgeShort(iso) {
   if (!iso) return 'Now';
   const sec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
@@ -432,6 +466,7 @@ export default function CommanderPowerHost() {
 
   // Live palette data (fetched only when palette opens)
   const [memberResults, setMemberResults] = useState([]);
+  const [freerollResults, setFreerollResults] = useState([]);
   const [memberSearchNotice, setMemberSearchNotice] = useState('');
   const [memberSearching, setMemberSearching] = useState(false);
   const [liveTables, setLiveTables] = useState([]);
@@ -1204,6 +1239,7 @@ export default function CommanderPowerHost() {
       setQuery('');
       setActiveIndex(0);
       setMemberResults([]);
+      setFreerollResults([]);
       setMemberSearchNotice('');
       return undefined;
     }
@@ -1232,6 +1268,7 @@ export default function CommanderPowerHost() {
     const q = query.trim();
     if (q.length < 2) {
       setMemberResults([]);
+      setFreerollResults([]);
       setMemberSearchNotice('');
       setMemberSearching(false);
       return undefined;
@@ -1262,6 +1299,33 @@ export default function CommanderPowerHost() {
           setMemberResults([]);
         })
         .finally(() => setMemberSearching(false));
+
+      // 2-second Floor Cmd+K Freeroll Qualification Quick Lookup (fail-silent)
+      commanderFetchJSON(
+        `/api/commander/freerolls/quick-lookup?q=${encodeURIComponent(q)}&venue_id=${encodeURIComponent(venueId)}`,
+        { signal: controller.signal }
+      )
+        .then((json) => {
+          if (controller.signal.aborted) return;
+          if (!json || json.success === false) {
+            setFreerollResults([]);
+            return;
+          }
+          const d = apiData(json);
+          const list = asArray(d.results).length > 0
+            ? asArray(d.results)
+            : asArray(d.players).length > 0
+              ? asArray(d.players)
+              : asArray(d.matches).length > 0
+                ? asArray(d.matches)
+                : asArray(d.qualifications).length > 0
+                  ? asArray(d.qualifications)
+                  : asArray(json.data);
+          setFreerollResults(list.filter((r) => r && typeof r === 'object').slice(0, 5));
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setFreerollResults([]);
+        });
     }, 180);
     return () => {
       clearTimeout(t);
@@ -1429,6 +1493,21 @@ export default function CommanderPowerHost() {
         rule,
       });
     }
+    for (const fr of freerollResults) {
+      const playerName = fr.player_name || fr.display_name || 'Player';
+      const statusText = formatFreerollQuickLookupStatus(fr);
+      const eventPrefix = fr.freeroll_name ? `${fr.freeroll_name} · ` : '';
+      const targetHref = fr.freeroll_id
+        ? `/commander/freerolls?freeroll_id=${encodeURIComponent(fr.freeroll_id)}`
+        : '/commander/freerolls';
+      items.push({
+        key: `freeroll-${fr.id || `${fr.freeroll_id || 'fr'}-${playerName}`}`,
+        kind: 'freeroll_progress',
+        label: `${playerName} · ${statusText}`,
+        sub: `${eventPrefix}Freeroll Progress`,
+        href: targetHref,
+      });
+    }
     for (const m of memberResults) {
       const name = [m.first_name, m.last_name].filter(Boolean).join(' ') || m.member_number || 'Member';
       items.push({
@@ -1459,7 +1538,7 @@ export default function CommanderPowerHost() {
       });
     }
     return items;
-  }, [filteredThemeCommands, showRulebookAction, query, filteredTdaRules, memberResults, filteredTables, filteredRoutes]);
+  }, [filteredThemeCommands, showRulebookAction, query, filteredTdaRules, freerollResults, memberResults, filteredTables, filteredRoutes]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -1903,6 +1982,7 @@ export default function CommanderPowerHost() {
                   return (
                     <div
                       key={item.key}
+                      data-testid={item.kind === 'freeroll_progress' ? 'cmdk-freeroll-progress-item' : undefined}
                       onMouseEnter={() => setActiveIndex(idx)}
                       className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl transition-colors ${
                         isActive ? 'bg-[#132A42] border border-[#1054AE]/50' : 'border border-transparent hover:bg-[#132A42]/60'
@@ -1948,6 +2028,11 @@ export default function CommanderPowerHost() {
                             <Copy className="w-3 h-3" aria-hidden="true" />
                             <span>Copy</span>
                           </button>
+                        )}
+                        {item.kind === 'freeroll_progress' && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#1054AE] text-[#FFFFFF] text-[11px] font-bold">
+                            Freeroll Progress
+                          </span>
                         )}
                         {item.cashierHref && (
                           <button

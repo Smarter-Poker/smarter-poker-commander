@@ -39,6 +39,7 @@ import {
 } from './freerollOperations';
 import { verifySameOperatorSisterVenues } from './freerollSecurity';
 import { PLAYER_STATS_COLUMNS, QUALIFICATION_COLUMNS } from './rewardPointsRetirement';
+import { computeReferralAndIronmanBonuses } from './freerollPhase5Engine';
 
 const CANCELLED_SESSION_STATUSES = new Set(['cancelled', 'void', 'rejected']);
 const CLOSED_SESSION_STATUSES = new Set(['completed', 'closed', 'ended', 'checked_out']);
@@ -483,7 +484,7 @@ async function loadExistingQualificationsForSync(supabase, freerollId) {
   const existingByPlayer = new Map();
   const pageSize = 500;
   const fullCols =
-    'id, player_id, player_name, manually_added, is_qualified, qualified_at, bonus_chips, dealer_addon_paid, early_bird_awarded, points_redeemed, points_refunded, dispute_adjusted_minutes';
+    'id, player_id, player_name, manually_added, is_qualified, qualified_at, bonus_chips, dealer_addon_paid, early_bird_awarded, points_redeemed, points_refunded, dispute_adjusted_minutes, referred_by_player_id';
   const legacyCols =
     'id, player_id, player_name, manually_added, is_qualified, qualified_at, bonus_chips, dealer_addon_paid, early_bird_awarded, points_redeemed, points_refunded';
 
@@ -592,6 +593,57 @@ async function queryBestEffortApprovedDisputes(supabase, freerollId) {
     return { queried: true, minutesByPlayer, nameByPlayer };
   } catch {
     return { queried: false, minutesByPlayer, nameByPlayer };
+  }
+}
+
+async function queryBestEffortPriorSeriesRows(supabase, freeroll, enabled) {
+  if (!enabled || !supabase || typeof supabase.from !== 'function') {
+    return { rows: [], eventIds: [] };
+  }
+  try {
+    const rootSeriesId = freeroll.parent_series_id || freeroll.id;
+    const { data: priorEvents, error: evErr } = await supabase
+      .from('commander_freerolls')
+      .select('id, scheduled_date, created_at')
+      .eq('venue_id', freeroll.venue_id)
+      .neq('id', freeroll.id)
+      .eq('status', 'completed')
+      .or(`id.eq.${rootSeriesId},parent_series_id.eq.${rootSeriesId}`)
+      .order('scheduled_date', { ascending: false, nullsFirst: false })
+      .limit(20);
+
+    if (evErr || !Array.isArray(priorEvents) || priorEvents.length === 0) {
+      return { rows: [], eventIds: [] };
+    }
+
+    const eventDateById = new Map();
+    const eventIds = [];
+    for (const ev of priorEvents) {
+      if (!ev?.id) continue;
+      eventIds.push(ev.id);
+      eventDateById.set(String(ev.id), ev.scheduled_date || ev.created_at || null);
+    }
+    if (eventIds.length === 0) {
+      return { rows: [], eventIds: [] };
+    }
+
+    const { data: priorQuals, error: qErr } = await supabase
+      .from('commander_freeroll_qualifications')
+      .select('freeroll_id, player_id, is_qualified, is_alternate')
+      .in('freeroll_id', eventIds)
+      .limit(1000);
+
+    if (qErr || !Array.isArray(priorQuals)) {
+      return { rows: [], eventIds };
+    }
+
+    const enriched = priorQuals.map((r) => ({
+      ...r,
+      scheduled_date: eventDateById.get(String(r.freeroll_id)) || null,
+    }));
+    return { rows: enriched, eventIds };
+  } catch {
+    return { rows: [], eventIds: [] };
   }
 }
 
@@ -740,13 +792,18 @@ export async function runFreerollQualificationSync(
 
   const existingByPlayer = await loadExistingQualificationsForSync(supabase, freerollId);
 
-  const [tabletInfo, disputesInfo] = await Promise.all([
+  const [tabletInfo, disputesInfo, priorSeriesInfo] = await Promise.all([
     queryBestEffortOccupiedTabletSeats(
       supabase,
       targetVenueIds,
       settings.anti_stalling?.ghost_clock_tablet_crosscheck !== false
     ),
     queryBestEffortApprovedDisputes(supabase, freerollId),
+    queryBestEffortPriorSeriesRows(
+      supabase,
+      freeroll,
+      Boolean(settings.ironman_streak?.enabled)
+    ),
   ]);
 
   const qType = freeroll.qualification_type || 'cash_hours';
@@ -1234,6 +1291,15 @@ export async function runFreerollQualificationSync(
   const newlyQualifiedMilestones = [];
   const nowIso = asOfIso || new Date().toISOString();
 
+  const allReferralRows = sorted.map((c) => {
+    const ex = existingByPlayer.get(c.player_id);
+    return {
+      player_id: c.player_id,
+      hours_logged: c.hours_logged || 0,
+      referred_by_player_id: c.referred_by_player_id || ex?.referred_by_player_id || null,
+    };
+  });
+
   for (let i = 0; i < sorted.length; i += 1) {
     const c = sorted[i];
     const rank = i + 1;
@@ -1252,11 +1318,6 @@ export async function runFreerollQualificationSync(
       Number(existing.points_redeemed) > 0 &&
       !existing.points_refunded;
     const effectiveQualified = Boolean(evalResult.isQualified || hasActiveRedemption);
-    const existingBonusChips = Math.max(0, Number(existing?.bonus_chips) || 0);
-    const preservedBonusChips = Math.max(existingBonusChips, Number(evalResult.bonusChips) || 0);
-    const netPointsEarned = hasActiveRedemption
-      ? Math.max(0, (Number(c.points_earned) || 0) - Number(existing.points_redeemed))
-      : Number(c.points_earned) || 0;
 
     let isAlternate = false;
     if (effectiveQualified) {
@@ -1265,6 +1326,27 @@ export async function runFreerollQualificationSync(
       }
       qualifiedSlots += 1;
     }
+
+    const phase5Bonuses = computeReferralAndIronmanBonuses({
+      qualificationRow: {
+        ...c,
+        is_qualified: effectiveQualified,
+        is_alternate: isAlternate,
+        referred_by_player_id: c.referred_by_player_id || existing?.referred_by_player_id || null,
+      },
+      allRows: allReferralRows,
+      priorSeriesRows: priorSeriesInfo.rows,
+      priorSeriesEventIds: priorSeriesInfo.eventIds,
+      settings,
+    });
+
+    const existingBonusChips = Math.max(0, Number(existing?.bonus_chips) || 0);
+    const computedBonusChips =
+      (Number(evalResult.bonusChips) || 0) + (Number(phase5Bonuses.total_phase5_bonus_chips) || 0);
+    const preservedBonusChips = Math.max(existingBonusChips, computedBonusChips);
+    const netPointsEarned = hasActiveRedemption
+      ? Math.max(0, (Number(c.points_earned) || 0) - Number(existing.points_redeemed))
+      : Number(c.points_earned) || 0;
 
     const raffleTickets =
       !effectiveQualified && settings.consolation_drawing?.enabled
@@ -1312,6 +1394,9 @@ export async function runFreerollQualificationSync(
       integrity_score: Number.isFinite(Number(c.integrity_score)) ? Number(c.integrity_score) : 100,
       integrity_flags: Array.isArray(c.integrity_flags) ? c.integrity_flags : [],
       dispute_adjusted_minutes: Number(c.dispute_adjusted_minutes) || 0,
+      referral_bonus_chips: phase5Bonuses.referral_bonus_chips,
+      streak_weeks: phase5Bonuses.streak_weeks,
+      ironman_bonus_chips: phase5Bonuses.ironman_bonus_chips,
       updated_at: nowIso,
     });
   }
@@ -1323,7 +1408,15 @@ export async function runFreerollQualificationSync(
 
     if (upsertErr && isUnknownColumnOrSchemaError(upsertErr)) {
       const legacyUpserts = upserts.map(
-        ({ integrity_score: _is, integrity_flags: _if, dispute_adjusted_minutes: _dm, ...rest }) => rest
+        ({
+          integrity_score: _is,
+          integrity_flags: _if,
+          dispute_adjusted_minutes: _dm,
+          referral_bonus_chips: _rbc,
+          streak_weeks: _sw,
+          ironman_bonus_chips: _ibc,
+          ...rest
+        }) => rest
       );
       const retry = await supabase
         .from('commander_freeroll_qualifications')

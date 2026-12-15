@@ -547,7 +547,12 @@
       "source_flight_id": "string | null",
       "integrity_score": "number",
       "integrity_flags": "Json",
-      "dispute_adjusted_minutes": "number"
+      "dispute_adjusted_minutes": "number",
+      "referred_by_player_id": "string | null",
+      "referral_bonus_chips": "number",
+      "streak_weeks": "number",
+      "ironman_bonus_chips": "number",
+      "advanced_to_freeroll_id": "string | null"
     },
     "commander_freeroll_snapshots": {
       "alternate_count": "number",
@@ -614,7 +619,12 @@
       "bubble_nudged_at": "string | null",
       "recurrence_rule": "Json | null",
       "chop_agreement": "Json | null",
-      "last_full_sync_at": "string | null"
+      "last_full_sync_at": "string | null",
+      "feeder_target_freeroll_id": "string | null",
+      "sponsor_impressions": "number",
+      "sponsor_clicks": "number",
+      "alternate_call_state": "Json | null",
+      "winner_recap_payload": "Json | null"
     },
     "commander_game_types": {
       "color": "string | null",
@@ -3740,7 +3750,14 @@
         "p_venue_id"
       ],
       "sourceMigration": "20261214183836_commander_freerolls_phase4_master_suite.sql"
+    },
+    "commander_freeroll_record_sponsor_metric": {
+      "params": [
+        "p_freeroll_id",
+        "p_metric"
+      ],
+      "sourceMigration": "20261215011226_commander_freerolls_phase5_master_suite.sql"
     }
   },
-  "rpcCount": 102
+  "rpcCount": 103
 }

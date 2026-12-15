@@ -76,6 +76,11 @@ export const QUALIFICATION_COLUMNS = [
   'integrity_score',
   'integrity_flags',
   'dispute_adjusted_minutes',
+  'referred_by_player_id',
+  'referral_bonus_chips',
+  'streak_weeks',
+  'ironman_bonus_chips',
+  'advanced_to_freeroll_id',
   'created_at',
   'updated_at',
 ].join(',');

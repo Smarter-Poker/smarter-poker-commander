@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import {
   ANNOUNCER_VOICES,
   ANNOUNCEMENT_CLIPS,
+  ANNOUNCEMENT_CLIPS_ES,
+  ANNOUNCER_AUDIO_VERSION,
   DEFAULT_ANNOUNCER_VOICE,
   ANNOUNCER_VOICE_STORAGE_KEY,
   PAUSE_REASON_PRESETS,
@@ -27,7 +29,11 @@ import {
   resetAnnouncementDedupe,
   sanitizePauseReason,
   buildBlindAnnouncementClips,
+  resolveEffectiveAnnouncerVoice,
+  isValidCustomPaClipUrl,
 } from '../../src/lib/commander/announcementVoices.js';
+import { PA_PRIORITY, enqueuePaTask, emitPaCaption, getLastPaCaption, setPaDucking, getPaDuckState, resetPaQueueArbiter } from '../../src/lib/commander/paQueueArbiter.js';
+import { createStreamDelayBuffer } from '../../src/lib/commander/streamDelayBuffer.js';
 import { announceCustom, announceSeatReady, setPaEnabled } from '../../src/lib/commander/paAnnouncer.js';
 import { announceBlindLevelChange } from '../../src/lib/commander/offlineBlindAudio.js';
 import { sanitizeTvChimeProfiles, sanitizeTvTelemetry } from '../../src/lib/commander/displayPrefs.js';
@@ -37,11 +43,12 @@ import { resumedDayClockState } from '../../src/lib/commander/dayClock.js';
 
 const ROOT = process.cwd();
 
-describe('Pre-Recorded Human Announcer Voices (Gideon, Helena, Fraser)', () => {
-  it('defines 3 distinct voices and bundles all 42 normalized MP3 clips on disk', () => {
-    expect(ANNOUNCER_VOICES.map((v) => v.id)).toEqual(['gideon', 'helena', 'fraser']);
+describe('Pre-Recorded Human Announcer Voices (Gideon, Helena, Fraser, Mateo)', () => {
+  it('defines 4 distinct voices (EN + ES) and bundles all 88 normalized 64 kbps mono MP3 clips on disk', () => {
+    expect(ANNOUNCER_VOICES.map((v) => v.id)).toEqual(['gideon', 'helena', 'fraser', 'mateo']);
     const clipKeys = Object.keys(ANNOUNCEMENT_CLIPS);
-    expect(clipKeys.length).toBe(14);
+    expect(clipKeys.length).toBe(22);
+    expect(Object.keys(ANNOUNCEMENT_CLIPS_ES).length).toBe(22);
 
     for (const voice of ANNOUNCER_VOICES) {
       for (const clipKey of clipKeys) {
@@ -53,34 +60,44 @@ describe('Pre-Recorded Human Announcer Voices (Gideon, Helena, Fraser)', () => {
     }
   });
 
-  it('normalizes voice IDs, cycles cleanly, and prefixes asset URLs', () => {
+  it('normalizes voice IDs, cycles cleanly, and prefixes versioned asset URLs', () => {
     expect(normalizeAnnouncerVoice('HELENA')).toBe('helena');
+    expect(normalizeAnnouncerVoice('MATEO')).toBe('mateo');
     expect(normalizeAnnouncerVoice('unknown-voice')).toBe(DEFAULT_ANNOUNCER_VOICE);
     expect(getAnnouncerVoiceMeta('fraser').label).toBe('Fraser');
 
     expect(getNextAnnouncerVoice('gideon')).toBe('helena');
     expect(getNextAnnouncerVoice('helena')).toBe('fraser');
-    expect(getNextAnnouncerVoice('fraser')).toBe('gideon');
+    expect(getNextAnnouncerVoice('fraser')).toBe('mateo');
+    expect(getNextAnnouncerVoice('mateo')).toBe('gideon');
 
-    expect(getAnnouncementClipUrl('helena', 'level_up')).toBe('/audio/announcements/helena/level_up.mp3');
+    expect(getAnnouncementClipUrl('helena', 'level_up')).toBe(`/audio/announcements/helena/level_up.mp3?v=${ANNOUNCER_AUDIO_VERSION}`);
     expect(getAnnouncementClipUrl('helena', 'nonexistent_clip')).toBeNull();
   });
 
-  it('matches all 14 standard tournament & room announcement phrases while leaving personalized calls for TTS', () => {
+  it('matches all 22 standard tournament & room announcement phrases while leaving personalized calls for TTS', () => {
     expect(matchAnnouncementClip('level_up')).toBe('level_up');
     expect(matchAnnouncementClip('Attention Players, Welcome To The Tournament. Shuffle Up And Deal.')).toBe('tournament_starting');
     expect(matchAnnouncementClip('Level 4. Blinds Are Now 300 And 600.')).toBe('level_up');
     expect(matchAnnouncementClip('One Minute Remaining In The Current Level.')).toBe('one_minute_warning');
+    expect(matchAnnouncementClip('Ten Seconds Remaining In The Current Level.')).toBe('ten_seconds_warning');
     expect(matchAnnouncementClip('Attention Players, The Tournament Clock Is Now Paused.')).toBe('clock_paused');
     expect(matchAnnouncementClip('Attention Players, The Tournament Clock Has Resumed.')).toBe('clock_resumed');
     expect(matchAnnouncementClip('Break Time. 15 Minute Break.')).toBe('break_started');
+    expect(matchAnnouncementClip('Attention Players, Dinner Break Has Started.')).toBe('dinner_break');
     expect(matchAnnouncementClip('Break Ending, Two Minutes')).toBe('break_ending');
     expect(matchAnnouncementClip('One Minute Remaining In Break. Players Please Take Your Seats.')).toBe('break_one_minute');
     expect(matchAnnouncementClip('Registration Is Closing. This Is The Last Call To Enter Or Re-Enter.')).toBe('registration_closing');
     expect(matchAnnouncementClip('Color Up In Progress. Please Stack Your Chips For The Race.')).toBe('color_up');
+    expect(matchAnnouncementClip('Attention Dealers And Floor, Please Complete The Chip Race Now.')).toBe('color_up_now');
     expect(matchAnnouncementClip('Attention Players, We Are Now Hand For Hand.')).toBe('hand_for_hand');
+    expect(matchAnnouncementClip('Congratulations Players, The Bubble Has Burst. You Are Now In The Money.')).toBe('in_the_money');
     expect(matchAnnouncementClip('Final Table. Players Please Take Your Assigned Seats.')).toBe('final_table');
     expect(matchAnnouncementClip('Deal Three More Hands.')).toBe('last_hand');
+    expect(matchAnnouncementClip('Attention Players And Dealers, The Clock Is Stopped For The Final Hands Of The Night.')).toBe('final_hands');
+    expect(matchAnnouncementClip('Attention Players, Please Bag And Tag Your Chips At Your Table.')).toBe('bag_and_tag');
+    expect(matchAnnouncementClip('Attention Players, The Tournament Clock Is Paused For A Final Table Deal Discussion.')).toBe('deal_discussion');
+    expect(matchAnnouncementClip('Seat Open. Floor, Please Assist With Table Balancing.')).toBe('seat_open');
     expect(matchAnnouncementClip('Attention Poker Players. Club Commander Room Paging Is Online.')).toBe('seats_open');
 
     // Personalized player seat calls and arbitrary custom text stay on SpeechSynthesis
@@ -143,7 +160,7 @@ describe('Pre-Recorded Human Announcer Voices (Gideon, Helena, Fraser)', () => {
 
       const played = playAnnouncementClip('break_started');
       expect(played).toBe(true);
-      expect(playedUrls).toEqual(['/audio/announcements/helena/break_started.mp3']);
+      expect(playedUrls).toEqual([`/audio/announcements/helena/break_started.mp3?v=${ANNOUNCER_AUDIO_VERSION}`]);
     });
 
     it('plays pre-recorded human voice in announceCustom for standard announcements and keeps TTS for personalized calls', () => {
@@ -152,7 +169,7 @@ describe('Pre-Recorded Human Announcer Voices (Gideon, Helena, Fraser)', () => {
 
       const okClip = announceCustom('Level 5. Blinds Are Now 500 And 1000.', { force: true, playChime: false });
       expect(okClip).toBe(true);
-      expect(playedUrls).toEqual(['/audio/announcements/fraser/level_up.mp3']);
+      expect(playedUrls).toEqual([`/audio/announcements/fraser/level_up.mp3?v=${ANNOUNCER_AUDIO_VERSION}`]);
       expect(spokenTexts).toHaveLength(0);
 
       const okSeat = announceSeatReady({ playerName: 'Phil Ivey', tableNumber: 2, gameLabel: 'NLH', stakes: '2/5' }, { playChime: false });
@@ -170,7 +187,7 @@ describe('Pre-Recorded Human Announcer Voices (Gideon, Helena, Fraser)', () => {
         // First call with dedupeKey plays; duplicate inside dedupeMs window is suppressed
         expect(playAnnouncementClip('level_up', { dedupeKey: 'lvl-5', dedupeMs: 4000 })).toBe(true);
         expect(playAnnouncementClip('level_up', { dedupeKey: 'lvl-5', dedupeMs: 4000 })).toBe(false);
-        expect(playedUrls).toEqual(['/audio/announcements/gideon/level_up.mp3']);
+        expect(playedUrls).toEqual([`/audio/announcements/gideon/level_up.mp3?v=${ANNOUNCER_AUDIO_VERSION}`]);
 
         // Delayed chime pre-roll cancels superseded clip when a newer clip arrives
         expect(playAnnouncementClip('one_minute_warning', { delayMs: 350 })).toBe(true);
@@ -180,8 +197,8 @@ describe('Pre-Recorded Human Announcer Voices (Gideon, Helena, Fraser)', () => {
         vi.advanceTimersByTime(360);
         await Promise.resolve();
         expect(playedUrls).toEqual([
-          '/audio/announcements/gideon/level_up.mp3',
-          '/audio/announcements/gideon/break_started.mp3',
+          `/audio/announcements/gideon/level_up.mp3?v=${ANNOUNCER_AUDIO_VERSION}`,
+          `/audio/announcements/gideon/break_started.mp3?v=${ANNOUNCER_AUDIO_VERSION}`,
         ]);
         expect(getLastAnnouncementPlayedAt()).not.toBeNull();
       } finally {
@@ -242,9 +259,9 @@ describe('Pre-Recorded Human Announcer Voices (Gideon, Helena, Fraser)', () => {
       globalThis.URL.revokeObjectURL = vi.fn();
 
       const result = await preloadAnnouncerVoice('helena');
-      expect(result.cached).toBe(14);
-      expect(result.total).toBe(14);
-      expect(cacheMap.size).toBe(14);
+      expect(result.cached).toBe(22);
+      expect(result.total).toBe(22);
+      expect(cacheMap.size).toBe(22);
     });
   });
 
@@ -442,7 +459,7 @@ describe('Pre-Recorded Human Announcer Voices (Gideon, Helena, Fraser)', () => {
         clipKey: 'level_up',
         dedupeKey: 'evt:lvl:5',
       })).toBe(false);
-      expect(playedUrls).toEqual(['/audio/announcements/helena/level_up.mp3']);
+      expect(playedUrls).toEqual([`/audio/announcements/helena/level_up.mp3?v=${ANNOUNCER_AUDIO_VERSION}`]);
       expect(spokenTexts).toEqual([]);
 
       // offlineBlindAudio also suppresses duplicates cleanly without falling back to TTS
@@ -542,12 +559,12 @@ describe('Pre-Recorded Human Announcer Voices (Gideon, Helena, Fraser)', () => {
       globalThis.URL.createObjectURL = vi.fn(() => 'blob:retry-clip');
 
       const partial = await preloadAnnouncerVoice('fraser');
-      expect(partial.cached).toBe(7);
-      expect(partial.total).toBe(14);
+      expect(partial.cached).toBe(15);
+      expect(partial.total).toBe(22);
 
       const retried = await preloadAnnouncerVoice('fraser');
-      expect(retried.cached).toBe(14);
-      expect(retried.total).toBe(14);
+      expect(retried.cached).toBe(22);
+      expect(retried.total).toBe(22);
     });
 
     it('exempts emergency voice alerts during quiet hours when mute_emergency is false and respects playZonePaCallout policy', () => {
@@ -697,6 +714,108 @@ describe('Pre-Recorded Human Announcer Voices (Gideon, Helena, Fraser)', () => {
       expect(tdLoadingIdx).toBeGreaterThan(0);
       const tdAfterLoading = tdClock.slice(tdLoadingIdx);
       expect(tdAfterLoading).not.toMatch(/\buse(Effect|State|Ref|Memo|Callback)\s*\(/);
+    });
+
+    it('enforces PA Priority Queue preemption, ducking, closed captions, voice routing, stream delay buffer, and failover', () => {
+      resetPaQueueArbiter();
+      const events = [];
+      let cancelFirst = vi.fn();
+      let resolveFirst;
+      const firstPromise = new Promise((r) => { resolveFirst = r; });
+
+      // Lower-priority promo runs synchronously when idle
+      enqueuePaTask(() => {
+        events.push('promo');
+        return { promise: firstPromise, cancel: cancelFirst };
+      }, { priority: PA_PRIORITY.PROMO, label: 'promo' });
+      expect(events).toEqual(['promo']);
+
+      // Emergency preempts lower-priority promo immediately
+      enqueuePaTask(() => {
+        events.push('emergency');
+        return true;
+      }, { priority: PA_PRIORITY.EMERGENCY, label: 'emergency' });
+      expect(cancelFirst).toHaveBeenCalledTimes(1);
+      expect(events).toEqual(['promo', 'emergency']);
+      resolveFirst?.();
+
+      // Ducking and captions emit cleanly
+      setPaDucking(true, 0.2);
+      expect(getPaDuckState().active).toBe(true);
+      setPaDucking(false);
+      expect(getPaDuckState().active).toBe(false);
+
+      emitPaCaption({ text: 'One Minute Remaining In Break', clipKey: 'break_one_minute', voiceId: 'gideon' });
+      expect(getLastPaCaption()?.text).toContain('One Minute Remaining');
+
+      // Voice routing precedence: URL > zone > preset > tournament type > locale es > venue default
+      expect(resolveEffectiveAnnouncerVoice({
+        urlVoice: 'fraser',
+        zoneVoice: 'helena',
+        presetVoice: 'gideon',
+        venueDefaultVoice: 'mateo',
+      })).toBe('fraser');
+      expect(resolveEffectiveAnnouncerVoice({
+        voiceByZone: { 'High Limit': 'helena' },
+        tvZone: 'High Limit',
+        presetVoice: 'gideon',
+      })).toBe('helena');
+      expect(resolveEffectiveAnnouncerVoice({
+        voiceByTournamentType: { bounty: 'fraser' },
+        tournamentType: 'bounty',
+        venueDefaultVoice: 'gideon',
+      })).toBe('fraser');
+      expect(resolveEffectiveAnnouncerVoice({ locale: 'es', venueDefaultVoice: 'gideon' })).toBe('mateo');
+
+      // Custom PA clip URL validator rejects unsafe protocols/paths
+      expect(isValidCustomPaClipUrl('https://cdn.smarter.poker/audio/dinner.mp3')).toBe(true);
+      expect(isValidCustomPaClipUrl('javascript:alert(1)')).toBe(false);
+      expect(isValidCustomPaClipUrl('http://insecure.example.com/a.mp3')).toBe(false);
+
+      // Failover primary audio unmutes backup TV when primary is offline
+      expect(isTvSecondaryAudioMuted({
+        config: { primary_audio_only: true, primary_audio: false },
+        failover_primary_audio: false,
+      })).toBe(true);
+      expect(isTvSecondaryAudioMuted({
+        config: { primary_audio_only: true, primary_audio: false },
+        failover_primary_audio: true,
+      })).toBe(false);
+
+      // Stream delay ring buffer holds snapshots until delay window elapses
+      const buf = createStreamDelayBuffer(900);
+      const t0 = 1_700_000_000_000;
+      buf.push({ level: 4 }, t0);
+      buf.push({ level: 5 }, t0 + 300_000);
+      expect(buf.read(t0 + 600_000).snapshot).toBeNull();
+      expect(buf.read(t0 + 600_000).buffering).toBe(true);
+      expect(buf.read(t0 + 900_000).snapshot).toEqual({ level: 4 });
+      expect(buf.read(t0 + 1_250_000).snapshot).toEqual({ level: 5 });
+    });
+
+    it('pins Master Suite wiring across TDA Final Hands, Timed Pause ETA, Milestone Auto-Pause, Stream Deck, Tablets, Phone & Watchdog', () => {
+      const clockApi = readFileSync(join(ROOT, 'pages/api/tournaments/[id]/clock.js'), 'utf8');
+      expect(clockApi).toContain('client_paused_at');
+      expect(clockApi).toContain('estimated_resume_at');
+      expect(clockApi).toContain('start_final_hands');
+      expect(clockApi).toContain('advance_final_hand');
+      expect(clockApi).toContain('on_late_reg_close');
+      expect(clockApi).toContain('stop_at_level');
+
+      const elimApi = readFileSync(join(ROOT, 'pages/api/tournaments/[id]/eliminate.js'), 'utf8');
+      expect(elimApi).toContain('on_bubble');
+      expect(elimApi).toContain('redraw_at_players');
+      expect(elimApi).toContain('stop_at_players_pct');
+      expect(elimApi).toContain('itm_reached_at');
+
+      expect(existsSync(join(ROOT, 'pages/api/tournaments/[id]/stream-deck.js'))).toBe(true);
+      expect(readFileSync(join(ROOT, 'src/lib/commander/tournamentWatch.js'), 'utf8')).toContain('stuck_paused_clock');
+      expect(readFileSync(join(ROOT, 'src/components/commander/displays/TvTakeoverOverlay.jsx'), 'utf8')).toContain('tv-pa-closed-caption');
+      expect(readFileSync(join(ROOT, 'pages/commander/tournaments/[id]/phone.js'), 'utf8')).toContain('phone-resume-alert-toggle');
+      expect(readFileSync(join(ROOT, 'pages/commander/td/[tournamentId]/payouts.js'), 'utf8')).toContain('ICM / Deal Discussion');
+      expect(readFileSync(join(ROOT, 'src/components/commander/tablets/DealerTools.jsx'), 'utf8')).toContain('muted=1');
+      expect(readFileSync(join(ROOT, 'src/components/commander/tablets/DealerTools.jsx'), 'utf8')).toContain('DealerTournamentStatusBanner');
+      expect(readFileSync(join(ROOT, 'src/components/commander/displays/ClockRehearsal.jsx'), 'utf8')).toContain('Audio Preview');
     });
   });
 });

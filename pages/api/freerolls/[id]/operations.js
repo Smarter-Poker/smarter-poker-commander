@@ -54,6 +54,7 @@ import {
   buildRsvpDeepLink,
   deliverFreerollNotifications,
 } from '../../../../src/lib/commander/freerollDelivery';
+import { buildWinnerSpotlightRecap } from '../../../../src/lib/commander/freerollPhase5Engine';
 import { isMissingTableError } from '../../../../src/lib/commander/dedicatedLedgerAdapter';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -241,6 +242,11 @@ export default async function handler(req, res) {
     if (action === 'link_promo_fund') return handleLinkPromoFund(req, res, supabase, freeroll, guard);
     if (action === 'sync_day1_bags') return handleSyncDay1Bags(req, res, supabase, freeroll, guard);
     if (action === 'record_final_table_chop') return handleRecordFinalTableChop(req, res, supabase, freeroll, guard);
+    if (action === 'advance_feeder_seats') return handleAdvanceFeederSeats(req, res, supabase, freeroll, guard);
+    if (action === 'call_next_alternate') return handleCallNextAlternate(req, res, supabase, freeroll, guard);
+    if (action === 'claim_called_alternate') return handleClaimCalledAlternate(req, res, supabase, freeroll, guard);
+    if (action === 'expire_called_alternate') return handleExpireCalledAlternate(req, res, supabase, freeroll, guard);
+    if (action === 'generate_winner_recap') return handleGenerateWinnerRecap(req, res, supabase, freeroll, guard);
 
     return sendError(res, 400, 'INVALID_ACTION', 'Unknown Freeroll Operation Action');
   } catch (err) {
@@ -1224,6 +1230,20 @@ async function handleSyncTournamentResults(req, res, supabase, freeroll, guard) 
     promoLedgerDebited = Boolean(ledgerRes.recorded);
   }
 
+  let feederAdvancement = null;
+  const autoFeederTargetId =
+    freeroll.feeder_target_freeroll_id ||
+    (settings.feeder_ladder?.enabled ? settings.feeder_ladder?.target_freeroll_id : null);
+  if (autoFeederTargetId && winners.length > 0) {
+    feederAdvancement = await advanceTopFinishersToFeeder({
+      supabase,
+      freeroll,
+      winners,
+      guard,
+      req,
+    });
+  }
+
   await safeAudit('freeroll_sync_tournament_results', {
     venueId: freeroll.venue_id,
     staffId: guard?.id || null,
@@ -1237,6 +1257,7 @@ async function handleSyncTournamentResults(req, res, supabase, freeroll, guard) 
       tax_flagged_count: taxFlaggedWinners.length,
       promo_fund_pool_key: promoPoolKey || null,
       promo_ledger_debited: promoLedgerDebited,
+      feeder_advanced_count: feederAdvancement?.advanced_count || 0,
     },
     req,
   });
@@ -1248,6 +1269,7 @@ async function handleSyncTournamentResults(req, res, supabase, freeroll, guard) 
       winners,
       tax_flagged_winners: taxFlaggedWinners,
       promo_ledger_debited: promoLedgerDebited,
+      ...(feederAdvancement ? { feeder_advancement: feederAdvancement } : {}),
     },
   });
 }
@@ -1811,6 +1833,20 @@ async function handleRecordFinalTableChop(req, res, supabase, freeroll, guard) {
     promoLedgerDebited = Boolean(ledgerRes.recorded);
   }
 
+  let feederAdvancement = null;
+  const autoFeederTargetId =
+    freeroll.feeder_target_freeroll_id ||
+    (settings.feeder_ladder?.enabled ? settings.feeder_ladder?.target_freeroll_id : null);
+  if (autoFeederTargetId && completedWinners.length > 0) {
+    feederAdvancement = await advanceTopFinishersToFeeder({
+      supabase,
+      freeroll,
+      winners: completedWinners,
+      guard,
+      req,
+    });
+  }
+
   const taxFlaggedWinners = chopResult.payouts.filter((p) => p.requires1099 || p.requiresW2g);
 
   await safeAudit('freeroll_record_final_table_chop', {
@@ -1826,6 +1862,7 @@ async function handleRecordFinalTableChop(req, res, supabase, freeroll, guard) {
       tax_flagged_count: taxFlaggedWinners.length,
       promo_fund_pool_key: shouldDebitPromo && promoPoolKey ? promoPoolKey : null,
       promo_ledger_debited: promoLedgerDebited,
+      feeder_advanced_count: feederAdvancement?.advanced_count || 0,
     },
     req,
   });
@@ -1861,6 +1898,769 @@ async function handleRecordFinalTableChop(req, res, supabase, freeroll, guard) {
       completed_payout_total: chopResult.totalPool,
       tax_flagged_winners: taxFlaggedWinners,
       promo_ledger_debited: promoLedgerDebited,
+      ...(feederAdvancement ? { feeder_advancement: feederAdvancement } : {}),
+    },
+  });
+}
+
+async function advanceTopFinishersToFeeder({
+  supabase,
+  freeroll,
+  winners = [],
+  guard = null,
+  req = null,
+  targetFreerollIdOverride = null,
+  topNOverride = null,
+}) {
+  const settings = normalizeFreerollSettings(freeroll.settings);
+  const ladderCfg = settings.feeder_ladder || {};
+  const targetFreerollId =
+    targetFreerollIdOverride ||
+    freeroll.feeder_target_freeroll_id ||
+    (ladderCfg.enabled ? ladderCfg.target_freeroll_id : null);
+
+  if (!targetFreerollId) {
+    return {
+      enabled: false,
+      target_freeroll_id: null,
+      advanced_count: 0,
+      excluded_blocked_count: 0,
+      advanced_players: [],
+    };
+  }
+
+  if (typeof targetFreerollId !== 'string' || !UUID_RE.test(targetFreerollId)) {
+    return {
+      enabled: true,
+      errorStatus: 400,
+      errorCode: 'INVALID_ID',
+      errorMessage: 'Valid Target Feeder Freeroll UUID Required',
+    };
+  }
+
+  if (String(targetFreerollId) === String(freeroll.id)) {
+    return {
+      enabled: true,
+      errorStatus: 400,
+      errorCode: 'VALIDATION_ERROR',
+      errorMessage: 'Feeder Target Freeroll Must Be Different From Source Freeroll',
+    };
+  }
+
+  const { data: targetFr, error: targetErr } = await supabase
+    .from('commander_freerolls')
+    .select('id, venue_id, name, status, settings')
+    .eq('id', targetFreerollId)
+    .maybeSingle();
+  if (targetErr) throw targetErr;
+  if (!targetFr) {
+    return {
+      enabled: true,
+      errorStatus: 404,
+      errorCode: 'NOT_FOUND',
+      errorMessage: 'Target Feeder Freeroll Not Found',
+    };
+  }
+  if (parseInt(targetFr.venue_id, 10) !== parseInt(freeroll.venue_id, 10)) {
+    return {
+      enabled: true,
+      errorStatus: 403,
+      errorCode: 'FORBIDDEN',
+      errorMessage: 'Target Feeder Freeroll Must Belong To The Same Venue',
+    };
+  }
+
+  let excludedSet;
+  try {
+    const excludedIds = await getExcludedPlayerIdsForVenue(supabase, freeroll.venue_id);
+    excludedSet = new Set((excludedIds || []).map((id) => String(id)));
+  } catch (exErr) {
+    console.warn('[freerolls/operations] feeder self-exclusion lookup unavailable:', exErr?.message || exErr);
+    return {
+      enabled: true,
+      errorStatus: 503,
+      errorCode: 'EXCLUSION_CHECK_UNAVAILABLE',
+      errorMessage: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+    };
+  }
+
+  const topN = Math.max(1, Math.min(200, Number(topNOverride ?? ladderCfg.top_n_advance ?? 9) || 9));
+  const advanceBonusChips = Math.max(0, Number(ladderCfg.advance_bonus_chips) || 0);
+  const targetSettings = normalizeFreerollSettings(targetFr.settings);
+  const targetBaseChips = Math.max(0, Number(targetSettings.stack_config?.base_chips) || 15000);
+
+  const sortedWinners = [...(Array.isArray(winners) ? winners : [])]
+    .sort((a, b) => (Number(a?.finish_position) || 999999) - (Number(b?.finish_position) || 999999))
+    .slice(0, topN);
+
+  const nowIso = new Date().toISOString();
+  let excludedBlockedCount = 0;
+  const upsertWithId = [];
+  const insertWalkIns = [];
+  const advancedPlayers = [];
+  const advancedPlayerIds = [];
+
+  for (let i = 0; i < sortedWinners.length; i += 1) {
+    const w = sortedWinners[i];
+    if (!w) continue;
+    if (w.player_id && excludedSet.has(String(w.player_id))) {
+      excludedBlockedCount += 1;
+      continue;
+    }
+
+    const pos = Number(w.finish_position) || i + 1;
+    const payload = {
+      freeroll_id: targetFr.id,
+      player_id: w.player_id || null,
+      player_name: w.player_name || `Finisher #${pos}`,
+      is_qualified: true,
+      is_alternate: false,
+      qualified_at: nowIso,
+      starting_chips: targetBaseChips,
+      bonus_chips: advanceBonusChips,
+      tier_label: 'Feeder Qualifier',
+      seat_priority: pos,
+      notes: `Advanced (#${pos}) From ${freeroll.name || 'Feeder Freeroll'}`,
+      updated_at: nowIso,
+    };
+
+    if (w.player_id) {
+      upsertWithId.push(payload);
+      advancedPlayerIds.push(w.player_id);
+    } else {
+      insertWalkIns.push(payload);
+    }
+
+    advancedPlayers.push({
+      finish_position: pos,
+      player_id: w.player_id || null,
+      player_name: payload.player_name,
+      advance_bonus_chips: advanceBonusChips,
+    });
+  }
+
+  if (upsertWithId.length > 0) {
+    const { error: upErr } = await supabase
+      .from('commander_freeroll_qualifications')
+      .upsert(upsertWithId, { onConflict: 'freeroll_id,player_id', ignoreDuplicates: false });
+    if (upErr) throw upErr;
+  }
+
+  if (insertWalkIns.length > 0) {
+    const { error: insErr } = await supabase
+      .from('commander_freeroll_qualifications')
+      .insert(insertWalkIns);
+    if (insErr) throw insErr;
+  }
+
+  if (advancedPlayerIds.length > 0) {
+    const { error: markErr } = await supabase
+      .from('commander_freeroll_qualifications')
+      .update({
+        advanced_to_freeroll_id: targetFr.id,
+        updated_at: nowIso,
+      })
+      .eq('freeroll_id', freeroll.id)
+      .in('player_id', advancedPlayerIds);
+    if (markErr) {
+      console.warn('[freerolls/operations] failed to stamp advanced_to_freeroll_id:', markErr.message || markErr);
+    }
+  }
+
+  await safeAudit('freeroll_advance_feeder_seats', {
+    venueId: freeroll.venue_id,
+    staffId: guard?.id || null,
+    targetType: 'commander_freerolls',
+    targetId: targetFr.id,
+    targetName: targetFr.name || 'Target Freeroll',
+    metadata: {
+      source_freeroll_id: freeroll.id,
+      target_freeroll_id: targetFr.id,
+      top_n: topN,
+      advanced_count: advancedPlayers.length,
+      excluded_blocked_count: excludedBlockedCount,
+      advance_bonus_chips: advanceBonusChips,
+    },
+    req,
+  });
+
+  try {
+    await recordStaffAction({
+      staff: guard,
+      req,
+      category: 'promotion',
+      action: 'freeroll_advance_feeder_seats',
+      targetType: 'commander_freerolls',
+      targetId: targetFr.id,
+      targetName: targetFr.name || 'Target Freeroll',
+      message: `Advanced ${advancedPlayers.length} Finisher(s) From ${freeroll.name || 'Freeroll'} To ${targetFr.name || 'Target Freeroll'}`,
+      metadata: {
+        source_freeroll_id: freeroll.id,
+        target_freeroll_id: targetFr.id,
+        advanced_count: advancedPlayers.length,
+        excluded_blocked_count: excludedBlockedCount,
+      },
+    });
+  } catch {
+    /* best-effort staff audit */
+  }
+
+  return {
+    enabled: true,
+    target_freeroll_id: targetFr.id,
+    target_freeroll_name: targetFr.name || null,
+    advanced_count: advancedPlayers.length,
+    excluded_blocked_count: excludedBlockedCount,
+    advanced_players: advancedPlayers,
+  };
+}
+
+async function handleAdvanceFeederSeats(req, res, supabase, freeroll, guard) {
+  const targetOverride = req.body?.target_freeroll_id || null;
+  const topNOverride =
+    req.body?.top_n_advance !== undefined && req.body?.top_n_advance !== null
+      ? Number(req.body.top_n_advance)
+      : null;
+
+  let winners = Array.isArray(req.body?.winners) && req.body.winners.length > 0
+    ? req.body.winners
+    : Array.isArray(freeroll.completed_winners) && freeroll.completed_winners.length > 0
+      ? freeroll.completed_winners
+      : [];
+
+  if (winners.length === 0) {
+    const quals = await loadAllQualificationsWithAttendance(supabase, freeroll.id);
+    winners = quals
+      .filter((q) => q.is_qualified && !q.is_alternate)
+      .sort((a, b) => (Number(a.seat_priority) || 999999) - (Number(b.seat_priority) || 999999))
+      .map((q, idx) => ({
+        finish_position: idx + 1,
+        player_id: q.player_id || null,
+        player_name: q.player_name || `Qualifier #${idx + 1}`,
+      }));
+  }
+
+  const result = await advanceTopFinishersToFeeder({
+    supabase,
+    freeroll,
+    winners,
+    guard,
+    req,
+    targetFreerollIdOverride: targetOverride,
+    topNOverride,
+  });
+
+  if (result.errorStatus) {
+    return sendError(res, result.errorStatus, result.errorCode, result.errorMessage);
+  }
+  if (!result.enabled) {
+    return sendError(res, 400, 'FEEDER_NOT_CONFIGURED', 'Configure A Target Feeder Freeroll Before Advancing Seats');
+  }
+
+  return res.status(200).json({
+    success: true,
+    data: result,
+  });
+}
+
+async function callNextWaitingAlternate({
+  supabase,
+  freeroll,
+  guard,
+  req,
+  skippedIds = [],
+  countdownMinutesOverride = null,
+}) {
+  let excludedSet;
+  try {
+    const excludedIds = await getExcludedPlayerIdsForVenue(supabase, freeroll.venue_id);
+    excludedSet = new Set((excludedIds || []).map((id) => String(id)));
+  } catch (exErr) {
+    console.warn('[freerolls/operations] alternate call-up self-exclusion unavailable:', exErr?.message || exErr);
+    return {
+      errorStatus: 503,
+      errorCode: 'EXCLUSION_CHECK_UNAVAILABLE',
+      errorMessage: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+    };
+  }
+
+  const { data: altRows, error: altErr } = await supabase
+    .from('commander_freeroll_qualifications')
+    .select('id, freeroll_id, player_id, player_name, seat_priority, points_earned, hours_logged')
+    .eq('freeroll_id', freeroll.id)
+    .eq('is_alternate', true)
+    .order('seat_priority', { ascending: true, nullsFirst: false })
+    .order('points_earned', { ascending: false, nullsFirst: false })
+    .order('hours_logged', { ascending: false, nullsFirst: false })
+    .limit(100);
+  if (altErr) throw altErr;
+
+  const skippedSet = new Set((skippedIds || []).map((id) => String(id)));
+  const eligible = (altRows || []).filter(
+    (a) =>
+      a &&
+      !skippedSet.has(String(a.id)) &&
+      !(a.player_id && excludedSet.has(String(a.player_id)))
+  );
+
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const settings = normalizeFreerollSettings(freeroll.settings);
+  const countdownMinutes = Math.max(
+    1,
+    Math.min(
+      60,
+      Number(countdownMinutesOverride ?? settings.alternate_callup?.claim_countdown_minutes ?? 5) || 5
+    )
+  );
+
+  const nextAlt = eligible[0] || null;
+  const nextState = nextAlt
+    ? {
+        active: true,
+        qualification_id: nextAlt.id,
+        player_id: nextAlt.player_id || null,
+        player_name: nextAlt.player_name || 'Alternate',
+        called_at: nowIso,
+        expires_at: new Date(nowMs + countdownMinutes * 60000).toISOString(),
+        claim_countdown_minutes: countdownMinutes,
+        skipped_ids: Array.from(skippedSet),
+      }
+    : {
+        active: false,
+        qualification_id: null,
+        player_id: null,
+        player_name: null,
+        called_at: null,
+        expires_at: null,
+        claim_countdown_minutes: countdownMinutes,
+        skipped_ids: Array.from(skippedSet),
+        updated_at: nowIso,
+      };
+
+  const { error: updErr } = await supabase
+    .from('commander_freerolls')
+    .update({
+      alternate_call_state: nextState,
+      updated_at: nowIso,
+    })
+    .eq('id', freeroll.id)
+    .eq('venue_id', freeroll.venue_id);
+  if (updErr) throw updErr;
+
+  let notified = false;
+  if (nextAlt && nextAlt.player_id) {
+    const rsvpToken = createSignedRsvpToken({
+      freerollId: freeroll.id,
+      qualificationId: nextAlt.id,
+      playerId: nextAlt.player_id,
+      venueId: freeroll.venue_id,
+      status: 'confirmed',
+    });
+    const actionUrl = buildRsvpDeepLink(rsvpToken);
+    await deliverFreerollNotifications(
+      supabase,
+      [
+        {
+          venue_id: freeroll.venue_id,
+          player_id: nextAlt.player_id,
+          notification_type: 'promotion',
+          channel: 'in_app',
+          title: `Alternate Seat Open: ${freeroll.name}`,
+          message: `You Are On The Clock For ${freeroll.name}! Report To The Podium Within ${countdownMinutes} Minutes To Claim Your Seat.`,
+          status: 'sent',
+          sent_at: nowIso,
+          metadata: {
+            kind: 'freeroll_alternate_callup',
+            requested_type: 'freeroll_alternate_callup',
+            freeroll_id: freeroll.id,
+            qualification_id: nextAlt.id,
+            expires_at: nextState.expires_at,
+            action_url: actionUrl,
+          },
+        },
+      ],
+      { pushTag: 'freeroll-alternate-callup' }
+    );
+    notified = true;
+  }
+
+  return {
+    alternate_call_state: nextState,
+    called: nextAlt
+      ? {
+          qualification_id: nextAlt.id,
+          player_id: nextAlt.player_id || null,
+          player_name: nextAlt.player_name || 'Alternate',
+        }
+      : null,
+    notified,
+    remaining_alternates: Math.max(0, eligible.length - (nextAlt ? 1 : 0)),
+  };
+}
+
+async function handleCallNextAlternate(req, res, supabase, freeroll, guard) {
+  const prevState =
+    freeroll.alternate_call_state && typeof freeroll.alternate_call_state === 'object'
+      ? freeroll.alternate_call_state
+      : {};
+  const skippedIds =
+    req.body?.reset_skipped === true
+      ? []
+      : Array.isArray(prevState.skipped_ids)
+        ? prevState.skipped_ids
+        : [];
+
+  const result = await callNextWaitingAlternate({
+    supabase,
+    freeroll,
+    guard,
+    req,
+    skippedIds,
+    countdownMinutesOverride: req.body?.claim_countdown_minutes ?? null,
+  });
+
+  if (result.errorStatus) {
+    return sendError(res, result.errorStatus, result.errorCode, result.errorMessage);
+  }
+
+  await safeAudit('freeroll_call_next_alternate', {
+    venueId: freeroll.venue_id,
+    staffId: guard?.id || null,
+    targetType: 'commander_freerolls',
+    targetId: freeroll.id,
+    targetName: freeroll.name || 'Freeroll',
+    metadata: {
+      called_qualification_id: result.called?.qualification_id || null,
+      called_player_name: result.called?.player_name || null,
+      remaining_alternates: result.remaining_alternates,
+    },
+    req,
+  });
+
+  try {
+    await recordStaffAction({
+      staff: guard,
+      req,
+      category: 'promotion',
+      action: 'freeroll_call_next_alternate',
+      targetType: 'commander_freerolls',
+      targetId: freeroll.id,
+      targetName: freeroll.name || 'Freeroll',
+      message: result.called
+        ? `Called Alternate ${result.called.player_name} For ${freeroll.name || 'Freeroll'}`
+        : `No Waiting Alternates Remaining For ${freeroll.name || 'Freeroll'}`,
+      metadata: {
+        called_qualification_id: result.called?.qualification_id || null,
+        remaining_alternates: result.remaining_alternates,
+      },
+    });
+  } catch {
+    /* best-effort staff audit */
+  }
+
+  return res.status(200).json({
+    success: true,
+    data: result,
+  });
+}
+
+async function handleClaimCalledAlternate(req, res, supabase, freeroll, guard) {
+  const prevState =
+    freeroll.alternate_call_state && typeof freeroll.alternate_call_state === 'object'
+      ? freeroll.alternate_call_state
+      : {};
+  const qualId = req.body?.qualification_id || prevState.qualification_id || null;
+
+  if (!prevState.active || !qualId) {
+    return sendError(res, 409, 'NO_ACTIVE_CALL', 'No Active Alternate Call-Up To Claim');
+  }
+
+  const nowIso = new Date().toISOString();
+  const { error: promErr } = await supabase
+    .from('commander_freeroll_qualifications')
+    .update({
+      is_alternate: false,
+      is_qualified: true,
+      qualified_at: nowIso,
+      rsvp_status: 'confirmed',
+      rsvp_at: nowIso,
+      updated_at: nowIso,
+    })
+    .eq('id', qualId)
+    .eq('freeroll_id', freeroll.id);
+  if (promErr) throw promErr;
+
+  const nextState = {
+    ...prevState,
+    active: false,
+    claimed_at: nowIso,
+    claimed_qualification_id: qualId,
+  };
+
+  const { error: updErr } = await supabase
+    .from('commander_freerolls')
+    .update({
+      alternate_call_state: nextState,
+      updated_at: nowIso,
+    })
+    .eq('id', freeroll.id)
+    .eq('venue_id', freeroll.venue_id);
+  if (updErr) throw updErr;
+
+  await safeAudit('freeroll_claim_called_alternate', {
+    venueId: freeroll.venue_id,
+    staffId: guard?.id || null,
+    targetType: 'commander_freeroll_qualifications',
+    targetId: qualId,
+    targetName: prevState.player_name || 'Alternate',
+    metadata: {
+      freeroll_id: freeroll.id,
+      qualification_id: qualId,
+      player_id: prevState.player_id || null,
+    },
+    req,
+  });
+
+  try {
+    await recordStaffAction({
+      staff: guard,
+      req,
+      category: 'promotion',
+      action: 'freeroll_claim_called_alternate',
+      targetType: 'commander_freeroll_qualifications',
+      targetId: qualId,
+      targetName: prevState.player_name || 'Alternate',
+      message: `Promoted Called Alternate ${prevState.player_name || 'Player'} Into Active Seat For ${freeroll.name || 'Freeroll'}`,
+      metadata: {
+        freeroll_id: freeroll.id,
+        qualification_id: qualId,
+      },
+    });
+  } catch {
+    /* best-effort staff audit */
+  }
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      claimed_qualification_id: qualId,
+      player_id: prevState.player_id || null,
+      player_name: prevState.player_name || null,
+      alternate_call_state: nextState,
+    },
+  });
+}
+
+async function handleExpireCalledAlternate(req, res, supabase, freeroll, guard) {
+  const prevState =
+    freeroll.alternate_call_state && typeof freeroll.alternate_call_state === 'object'
+      ? freeroll.alternate_call_state
+      : {};
+  const skippedIds = Array.isArray(prevState.skipped_ids) ? [...prevState.skipped_ids] : [];
+  const expiredQualId = req.body?.qualification_id || prevState.qualification_id || null;
+  if (expiredQualId && !skippedIds.includes(String(expiredQualId))) {
+    skippedIds.push(String(expiredQualId));
+  }
+
+  const result = await callNextWaitingAlternate({
+    supabase,
+    freeroll,
+    guard,
+    req,
+    skippedIds,
+    countdownMinutesOverride: req.body?.claim_countdown_minutes ?? null,
+  });
+
+  if (result.errorStatus) {
+    return sendError(res, result.errorStatus, result.errorCode, result.errorMessage);
+  }
+
+  await safeAudit('freeroll_expire_called_alternate', {
+    venueId: freeroll.venue_id,
+    staffId: guard?.id || null,
+    targetType: 'commander_freerolls',
+    targetId: freeroll.id,
+    targetName: freeroll.name || 'Freeroll',
+    metadata: {
+      expired_qualification_id: expiredQualId,
+      next_called_qualification_id: result.called?.qualification_id || null,
+      skipped_count: result.alternate_call_state?.skipped_ids?.length || 0,
+    },
+    req,
+  });
+
+  try {
+    await recordStaffAction({
+      staff: guard,
+      req,
+      category: 'promotion',
+      action: 'freeroll_expire_called_alternate',
+      targetType: 'commander_freerolls',
+      targetId: freeroll.id,
+      targetName: freeroll.name || 'Freeroll',
+      message: result.called
+        ? `Expired Alternate Call-Up And Called Next Alternate ${result.called.player_name}`
+        : `Expired Alternate Call-Up With No Remaining Alternates For ${freeroll.name || 'Freeroll'}`,
+      metadata: {
+        expired_qualification_id: expiredQualId,
+        next_called_qualification_id: result.called?.qualification_id || null,
+      },
+    });
+  } catch {
+    /* best-effort staff audit */
+  }
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      expired_qualification_id: expiredQualId,
+      ...result,
+    },
+  });
+}
+
+async function handleGenerateWinnerRecap(req, res, supabase, freeroll, guard) {
+  const [venueRes, qualsRes, nextRes] = await Promise.all([
+    supabase
+      .from('poker_venues')
+      .select('id, name, social_hub_page_id')
+      .eq('id', freeroll.venue_id)
+      .maybeSingle(),
+    supabase
+      .from('commander_freeroll_qualifications')
+      .select('hours_logged, is_qualified, is_alternate')
+      .eq('freeroll_id', freeroll.id)
+      .limit(1000),
+    supabase
+      .from('commander_freerolls')
+      .select('id, name, scheduled_date, prize_pool')
+      .eq('venue_id', freeroll.venue_id)
+      .neq('id', freeroll.id)
+      .in('status', ['upcoming', 'qualifying'])
+      .order('scheduled_date', { ascending: true, nullsFirst: false })
+      .limit(1),
+  ]);
+
+  if (venueRes.error) {
+    console.warn('[freerolls/operations] venue lookup warning for recap:', venueRes.error.message || venueRes.error);
+  }
+  if (qualsRes.error) {
+    console.warn('[freerolls/operations] quals lookup warning for recap:', qualsRes.error.message || qualsRes.error);
+  }
+  if (nextRes.error) {
+    console.warn('[freerolls/operations] next event lookup warning for recap:', nextRes.error.message || nextRes.error);
+  }
+
+  const venue = venueRes.data || null;
+  const qualList = Array.isArray(qualsRes.data) ? qualsRes.data : [];
+  const nextEvent = Array.isArray(nextRes.data) && nextRes.data.length > 0 ? nextRes.data[0] : null;
+
+  const computedHours = qualList.reduce((sum, r) => sum + (Number(r.hours_logged) || 0), 0);
+  const totalHoursLogged =
+    req.body?.total_hours_logged !== undefined && req.body?.total_hours_logged !== null
+      ? Number(req.body.total_hours_logged) || 0
+      : computedHours;
+  const qualifiedField = qualList.filter((r) => r.is_qualified && !r.is_alternate).length;
+
+  const winners =
+    Array.isArray(req.body?.winners) && req.body.winners.length > 0
+      ? req.body.winners
+      : Array.isArray(freeroll.completed_winners)
+        ? freeroll.completed_winners
+        : [];
+
+  const recap = buildWinnerSpotlightRecap({
+    freeroll: {
+      ...freeroll,
+      total_field: qualifiedField || winners.length,
+    },
+    venueName: venue?.name || '',
+    winners,
+    chopAgreement: freeroll.chop_agreement || null,
+    totalHoursLogged,
+    nextEvent,
+  });
+
+  const nowIso = new Date().toISOString();
+  const { error: saveErr } = await supabase
+    .from('commander_freerolls')
+    .update({
+      winner_recap_payload: recap,
+      updated_at: nowIso,
+    })
+    .eq('id', freeroll.id)
+    .eq('venue_id', freeroll.venue_id);
+  if (saveErr) throw saveErr;
+
+  let socialDraftId = null;
+  if (req.body?.queue_social_draft === true) {
+    const pageId = req.body?.page_id || venue?.social_hub_page_id || null;
+    if (pageId) {
+      const { data: postRow, error: postErr } = await supabase
+        .from('social_page_posts')
+        .insert({
+          page_id: pageId,
+          author_id: guard?.user_id || guard?.id || null,
+          content: recap.social_caption,
+          content_type: 'text',
+          post_type: 'announcement',
+          is_approved: false,
+          visibility: 'draft',
+          metadata: {
+            source: 'freeroll_winner_recap',
+            freeroll_id: freeroll.id,
+            venue_id: freeroll.venue_id,
+          },
+        })
+        .select('id')
+        .maybeSingle();
+      if (postErr) {
+        console.warn('[freerolls/operations] social draft insert warning:', postErr.message || postErr);
+      } else {
+        socialDraftId = postRow?.id || null;
+      }
+    }
+  }
+
+  await safeAudit('freeroll_generate_winner_recap', {
+    venueId: freeroll.venue_id,
+    staffId: guard?.id || null,
+    targetType: 'commander_freerolls',
+    targetId: freeroll.id,
+    targetName: freeroll.name || 'Freeroll',
+    metadata: {
+      champion_name: recap.champion_name,
+      champion_payout: recap.champion_payout,
+      social_draft_id: socialDraftId,
+    },
+    req,
+  });
+
+  try {
+    await recordStaffAction({
+      staff: guard,
+      req,
+      category: 'promotion',
+      action: 'freeroll_generate_winner_recap',
+      targetType: 'commander_freerolls',
+      targetId: freeroll.id,
+      targetName: freeroll.name || 'Freeroll',
+      message: `Generated Winner Spotlight Recap For ${freeroll.name || 'Freeroll'}`,
+      metadata: {
+        champion_name: recap.champion_name,
+        social_draft_id: socialDraftId,
+      },
+    });
+  } catch {
+    /* best-effort staff audit */
+  }
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      winner_recap_payload: recap,
+      social_draft_id: socialDraftId,
     },
   });
 }
