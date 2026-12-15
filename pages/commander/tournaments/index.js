@@ -11,7 +11,7 @@ import styles from '../../../styles/TournamentManager.module.css';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
-  Plus, LayoutGrid, MoreHorizontal, ChevronDown, ChevronUp, Loader2, RefreshCw, SlidersHorizontal, Copy, X, Search, Layers, Clock, ArrowRight, Trophy
+  Plus, LayoutGrid, MoreHorizontal, ChevronDown, ChevronUp, Loader2, RefreshCw, SlidersHorizontal, Copy, X, Search, Layers, Clock, ArrowRight, Trophy, Calendar
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import CreateTournamentModal from '../../../src/components/commander/modals/CreateTournamentModal';
@@ -49,6 +49,10 @@ const Wave4FestivalComplianceModals = dynamic(
 );
 const Wave5GovernanceModals = dynamic(
   () => import('../../../src/components/commander/tournaments/Wave5GovernanceModals'),
+  { ssr: false }
+);
+const Wave6SeriesToolsModal = dynamic(
+  () => import('../../../src/components/commander/tournaments/Wave6SeriesToolsModal'),
   { ssr: false }
 );
 
@@ -337,6 +341,7 @@ export default function CommanderTournamentsPage() {
   const [compact, setCompact] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [potsModalOpen, setPotsModalOpen] = useState(false);
+  const [seriesToolsOpen, setSeriesToolsOpen] = useState(false);
   const includeHistory = filter === 'cancelled' || filter === 'all';
   const [testData, setTestData] = useState('all');
   const tournamentRequest = useRef(0);
@@ -635,6 +640,7 @@ export default function CommanderTournamentsPage() {
           <SatinButton onClick={() => router.push('/commander/tournament-settings')}><LayoutGrid size={17} /> From Template</SatinButton>
           <SatinButton onClick={() => setCopyDayOpen(true)}><Copy size={16} /> Copy A Day</SatinButton>
           <SatinButton onClick={() => setPotsModalOpen(true)} data-testid="open-pots-last-call-btn"><Trophy size={16} /> POTS &amp; Last Call</SatinButton>
+          <SatinButton onClick={() => setSeriesToolsOpen(true)} data-testid="open-wave6-series-tools-btn"><Calendar size={16} /> Calendar &amp; Embed</SatinButton>
           <SatinButton variant="primary" onClick={() => setShowCreate(true)}><Plus size={19} /> Create</SatinButton>
           <SatinButton onClick={() => router.push('/commander/tournament-controls')}
             aria-label="Tournament Director, Open Director" className={styles.director}>
@@ -668,6 +674,14 @@ export default function CommanderTournamentsPage() {
           mode="tournaments-dialog"
           potsOpen={potsModalOpen}
           onClosePots={() => setPotsModalOpen(false)}
+          onToast={setToast}
+        />
+        <Wave6SeriesToolsModal
+          open={seriesToolsOpen}
+          onClose={() => setSeriesToolsOpen(false)}
+          tournaments={tournaments}
+          venueId={venueId}
+          venueName={venue?.name || 'Club Commander'}
           onToast={setToast}
         />
 

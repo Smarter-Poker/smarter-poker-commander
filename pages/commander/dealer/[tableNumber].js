@@ -138,6 +138,10 @@ const ActiveFreerollTicker = dynamic(
   () => import('../../../src/components/commander/freerolls/ActiveFreerollTicker'),
   { ssr: false }
 );
+const ChipRaceWizardDialog = dynamic(
+  () => import('../../../src/components/commander/tablets/TabletWave5Drawer').then((m) => m.ChipRaceWizardDialog),
+  { ssr: false }
+);
 import { computeCutoffCountdownAlert } from '../../../src/lib/commander/freerollBilingual';
 
 const TIER_COLORS = { standard: '#BDD0E2', gold: '#1054AE', platinum: '#A9BDD1', vip: '#1054AE' };
@@ -544,8 +548,9 @@ export default function DealerTablet() {
   const [bagProofPlayerPin, setBagProofPlayerPin] = useState('');
   const [bagProofSubmitting, setBagProofSubmitting] = useState(false);
 
-  // Wave 5 Table Action Bar state
+  // Wave 5/6 Table Action Bar state
   const [wave5DrawerOpen, setWave5DrawerOpen] = useState(false);
+  const [chipRaceWizardOpen, setChipRaceWizardOpen] = useState(false);
   const [wave5ActionBusy, setWave5ActionBusy] = useState('');
   const [wave5MixedHandNum, setWave5MixedHandNum] = useState(1);
   const [wave5TagTeamIdx, setWave5TagTeamIdx] = useState(0);
@@ -4698,6 +4703,17 @@ export default function DealerTablet() {
                   >
                     <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" /> Color-Up Runner
                   </SatinButton>
+                  <SatinButton
+                    variant="primary"
+                    size="sm"
+                    disabled={isPreview}
+                    data-testid="dealer-w6-chip-race-btn"
+                    onClick={() => setChipRaceWizardOpen(true)}
+                    style={{ minHeight: 36 }}
+                    className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" aria-hidden="true" /> Chip-Race Wizard
+                  </SatinButton>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <span
@@ -5767,6 +5783,21 @@ export default function DealerTablet() {
             </SatinDialog>
           );
         })()}
+
+        {/* WAVE 6: INTERACTIVE CHIP-RACE & COLOR-UP WIZARD */}
+        {tournamentMode && chipRaceWizardOpen && (
+          <ChipRaceWizardDialog
+            open={chipRaceWizardOpen}
+            onClose={() => setChipRaceWizardOpen(false)}
+            tournamentId={tournamentMode.tournament_id}
+            tableNumber={Number(tableNumber)}
+            seats={displayPlayers}
+            fetchFn={createDealerFetch()}
+            broadcastChange={broadcastChange}
+            setToast={setToast}
+            disabled={isPreview}
+          />
+        )}
 
         {/* WAVE 4: BAG-AND-TAG PHOTO PROOF & DUAL-PIN SIGN-OFF DIALOG */}
         {tournamentMode && bagPhotoProofOpen && (

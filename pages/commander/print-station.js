@@ -19,7 +19,7 @@ import {
   getCardCr80PhotoPref,
   resolveEffectiveCardTheme,
 } from '../../src/lib/commander/memberCardPrint';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import Head from 'next/head';
 import Link from 'next/link';
@@ -100,6 +100,7 @@ import {
   translatePublicTournamentLabel,
 } from '../../src/lib/commander/tournamentAnalytics';
 import { generateQrSvg } from '../../src/lib/commander/qrSvg';
+import { routeThermalPrintJobWithFailover } from '../../src/lib/commander/tournamentOperationsWave6';
 
 const PrintStationPosControls = dynamic(
   () => import('../../src/components/commander/print/PrintStationPosControls'),
@@ -731,6 +732,71 @@ export default function PrintStation() {
   const [lanScanning, setLanScanning] = useState(false);
   const [discoveredLanPrinters, setDiscoveredLanPrinters] = useState([]);
   const [lanScanNote, setLanScanNote] = useState('');
+
+  const wave6RoleRoutes = useMemo(() => {
+    const inferRole = (name) => {
+      const s = String(name || '').toLowerCase();
+      if (s.includes('cage') || s.includes('cashier') || s.includes('payout')) return 'cage';
+      if (s.includes('floor') || s.includes('td') || s.includes('bag') || s.includes('label') || s.includes('ql-')) return 'floor';
+      return 'registration';
+    };
+    const livePrinters = [];
+    if (thermalConnected && printerInfo) {
+      livePrinters.push({
+        id: printerInfo.host ? `lan-${printerInfo.host}` : (printerInfo.name || 'thermal-primary'),
+        name: printerInfo.name || (printerInfo.host ? `LAN ${printerInfo.host}` : 'Thermal Printer'),
+        role: inferRole(printerInfo.name || station?.name),
+        online: true,
+        paper_out: false,
+        paper_low: false,
+        protocol: printerInfo.protocol || 'escpos',
+      });
+    }
+    for (const p of asArray(discoveredLanPrinters)) {
+      const host = p?.host || p?.ip || '';
+      const id = host ? `lan-${host}` : String(p?.id || p?.name || '');
+      if (!id || livePrinters.some((x) => x.id === id)) continue;
+      livePrinters.push({
+        id,
+        name: p?.name || (host ? `LAN ${host}` : 'LAN Thermal'),
+        role: inferRole(p?.role || p?.name),
+        online: p?.online !== false,
+        paper_out: Boolean(p?.paper_out),
+        paper_low: Boolean(p?.paper_low),
+        protocol: p?.protocol || 'escpos',
+      });
+    }
+    for (const p of asArray(systemPrinters)) {
+      const pname = typeof p === 'string' ? p : (p?.name || p?.displayName || '');
+      if (!pname || livePrinters.some((x) => x.name === pname)) continue;
+      const isLabel = Boolean(selectedLabelPrinter && pname === selectedLabelPrinter);
+      livePrinters.push({
+        id: `sys-${pname}`,
+        name: pname,
+        role: isLabel ? 'floor' : inferRole(p?.role || pname),
+        online: typeof p === 'object' ? p?.online !== false : true,
+        paper_out: typeof p === 'object' ? Boolean(p?.paper_out) : false,
+        paper_low: typeof p === 'object' ? Boolean(p?.paper_low) : false,
+        protocol: 'system_spooler',
+      });
+    }
+    if (selectedSystemPrinter && !livePrinters.some((x) => x.name === selectedSystemPrinter)) {
+      livePrinters.push({
+        id: `sys-${selectedSystemPrinter}`,
+        name: selectedSystemPrinter,
+        role: inferRole(selectedSystemPrinter),
+        online: true,
+        paper_out: false,
+        paper_low: false,
+        protocol: 'system_spooler',
+      });
+    }
+    return [
+      { key: 'registration', label: 'Registration', route: routeThermalPrintJobWithFailover({ jobType: 'seat_card', printers: livePrinters }) },
+      { key: 'cage', label: 'Cage', route: routeThermalPrintJobWithFailover({ jobType: 'payout_slip', printers: livePrinters }) },
+      { key: 'floor', label: 'Floor', route: routeThermalPrintJobWithFailover({ jobType: 'bag_and_tag', printers: livePrinters }) },
+    ];
+  }, [thermalConnected, printerInfo, discoveredLanPrinters, systemPrinters, selectedSystemPrinter, selectedLabelPrinter, station?.name]);
 
   // Quick-Print Table Captain Suite modals
   const [quickModal, setQuickModal] = useState(null); // 'cash_seat' | 'member_card' | 'w2g' | 'tournament_seat_addon' | 'bag_and_tag' | 'bounty_reentry_voucher' | 'payout_w2g_slip' | 'satellite_voucher' | 'vault_bag_manifest'
@@ -2783,6 +2849,35 @@ export default function PrintStation() {
                       : `${printerInfo?.name || 'Thermal Printer'} Connected (${printerInfo?.protocol === 'star-graphic' ? 'Star Graphic' : 'ESC/POS'})`)
                     : (directPrintSupported ? 'Not Connected' : 'Browser Auto-Print')}
                 </span>
+              </div>
+              {/* Wave 6: Role-Based Thermal Printer Routing & Failover Badges */}
+              <div
+                className="mb-3 flex flex-wrap items-center gap-2"
+                data-testid="wave6-printer-role-routing"
+              >
+                {wave6RoleRoutes.map(({ key, label, route }) => (
+                  <span
+                    key={key}
+                    title={route.failover_reason || `${label}: ${route.printer_name}`}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold"
+                    style={{
+                      background: '#0D192E',
+                      border: `1px solid ${route.failover_used ? '#EF4444' : '#445E77'}`,
+                      color: '#F2F7FF',
+                    }}
+                  >
+                    <span className="text-[#BDD0E2]">{label}:</span>
+                    <span>{route.printer_name}</span>
+                    {route.failover_used && (
+                      <span
+                        className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase"
+                        style={{ background: '#EF4444', color: '#F2F7FF' }}
+                      >
+                        Auto-Failover
+                      </span>
+                    )}
+                  </span>
+                ))}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                 <SatinButton variant="primary"
