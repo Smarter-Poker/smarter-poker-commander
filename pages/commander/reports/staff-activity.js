@@ -43,6 +43,7 @@ import {
 } from '../../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../src/lib/commander/scanFeedback';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace, { CobaltSection } from '../../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
@@ -631,6 +632,7 @@ export default function StaffActivity() {
 
   return (
     <CommanderLayout title="Staff Activity" backHref="/commander/reports">
+      <CobaltWorkspace section="reports">
       <SEOHead
         title="Commander - Staff Activity"
         description="Club Commander Staff Operations, Venue Audit Trail, And Shift Accountability."
@@ -727,7 +729,8 @@ export default function StaffActivity() {
           {activeTab === 'incidents' && (
             <div className="space-y-3">
               {/* Filter Bar */}
-              <div className="flex flex-wrap items-center gap-2 justify-between">
+              <CobaltSection title="Incident Filters" data-report-filters="">
+          <div className="flex flex-wrap items-center gap-3">
                 <div className="flex gap-1.5">
                   {['all', 'open', 'resolved'].map((st) => (
                     <SatinChip
@@ -751,6 +754,7 @@ export default function StaffActivity() {
                   />
                 </div>
               </div>
+        </CobaltSection>
 
               {incidentsLoading ? (
                 <div className="py-12 text-center"><Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin mx-auto" /></div>
@@ -1107,6 +1111,7 @@ export default function StaffActivity() {
           />
         )}
       </main>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

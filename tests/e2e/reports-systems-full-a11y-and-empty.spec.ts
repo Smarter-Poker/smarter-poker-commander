@@ -1,10 +1,10 @@
 /**
  * FULL ACCESSIBILITY, KEYBOARD NAVIGATION & EMPTY-VENUE ZERO-STATE SWEEP
- * ACROSS ALL 16 REMAINING REPORTS & SYSTEMS PAGES (Wave 2 — Item #18C)
+ * ACROSS ALL 20 COBALT REPORTS & SYSTEM DESTINATIONS
  *
- * Complements tests/e2e/reports-systems-polish.spec.ts (Settings, Exports,
- * Downloads, Reputation) so all 20 Reports & Systems routes have browser-level
- * axe-core WCAG 2.x A/AA, keyboard focus, landmark, and empty-room coverage.
+ * Uses the dashboard catalog directly so every destination has browser-level
+ * axe-core WCAG 2.x A/AA, keyboard focus, landmark, and empty-room coverage,
+ * plus full-page content captures and overflow checks at 1440px and 390px.
  *
  * Local app only (every API answer is an offline empty-venue fixture):
  *   CI=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:3219 npx playwright test tests/e2e/reports-systems-full-a11y-and-empty.spec.ts --project=chromium
@@ -12,6 +12,7 @@
 import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 import { test, expect, type Page, type Route } from '@playwright/test';
+import { REPORT_TOOLS } from '../../src/lib/commander/cobaltWorkspaceTools';
 
 test.use({ serviceWorkers: 'block', video: 'off', timezoneId: 'America/Chicago' });
 
@@ -31,24 +32,25 @@ type RouteSpec = {
   emptyStateId?: string;
 };
 
-const REPORTS_SYSTEMS_16_ROUTES: RouteSpec[] = [
-  { path: '/commander/reports', label: 'Reports Hub' },
-  { path: '/commander/reports/tournament-results', label: 'Tournament Results', emptyStateId: 'tournament-results-empty' },
-  { path: '/commander/reports/daily-summary', label: 'Daily Summary' },
-  { path: '/commander/reports/revenue', label: 'Revenue Report', emptyStateId: 'revenue-empty' },
-  { path: '/commander/reports/staff-activity', label: 'Staff Activity', emptyStateId: 'staff-activity-incidents-empty' },
-  { path: '/commander/reports/player-activity', label: 'Player Activity', emptyStateId: 'player-activity-empty' },
-  { path: '/commander/analytics', label: 'Analytics', emptyStateId: 'analytics-empty' },
-  { path: '/commander/reports/table-utilization', label: 'Table Utilization', emptyStateId: 'table-utilization-empty' },
-  { path: '/commander/reports/waitlist-metrics', label: 'Waitlist Metrics', emptyStateId: 'waitlist-metrics-empty' },
-  { path: '/commander/reports/tax-compliance', label: 'Tax Compliance', emptyStateId: 'tax-compliance-empty' },
-  { path: '/commander/activity', label: 'Activity Feed', emptyStateId: 'activity-feed-empty' },
-  { path: '/commander/churn-prediction', label: 'Churn Prediction', emptyStateId: 'churn-prediction-empty' },
-  { path: '/commander/system-info', label: 'System Info' },
-  { path: '/commander/close-day', label: 'Close Day' },
-  { path: '/commander/responsible-gaming', label: 'Responsible Gaming', emptyStateId: 'responsible-gaming-empty' },
-  { path: '/commander/marketplace', label: 'Marketplace' },
-];
+const EMPTY_STATES: Record<string, string> = {
+  '/commander/reports/tournament-results': 'tournament-results-empty',
+  '/commander/reports/revenue': 'revenue-empty',
+  '/commander/reports/staff-activity': 'staff-activity-incidents-empty',
+  '/commander/reports/player-activity': 'player-activity-empty',
+  '/commander/analytics': 'analytics-empty',
+  '/commander/reports/analytics-daily': 'analytics-daily-empty',
+  '/commander/reports/table-utilization': 'table-utilization-empty',
+  '/commander/reports/waitlist-metrics': 'waitlist-metrics-empty',
+  '/commander/reports/tax-compliance': 'tax-compliance-empty',
+  '/commander/activity': 'activity-feed-empty',
+  '/commander/churn-prediction': 'churn-prediction-empty',
+  '/commander/responsible-gaming': 'responsible-gaming-empty',
+};
+const REPORTS_SYSTEMS_ROUTES: RouteSpec[] = REPORT_TOOLS.map((tool) => ({
+  path: tool.href,
+  label: tool.label,
+  emptyStateId: EMPTY_STATES[tool.href],
+}));
 
 type AxeFinding = {
   rule: string;
@@ -545,6 +547,18 @@ async function installEmptyVenueFixture(page: Page, baseURL: string | undefined)
           },
         });
       }
+      if (p === '/exports') {
+        return route.fulfill({ headers, json: { success: true, data: { exports: [] }, exports: [] } });
+      }
+      if (p === '/desktop-release') {
+        return route.fulfill({ headers, json: { available: false, stale: false, release: null } });
+      }
+      if (p === '/reputation') {
+        return route.fulfill({ headers, json: { success: true, data: { scores: [], truncated: false } } });
+      }
+      if (p === '/members/search') {
+        return route.fulfill({ headers, json: { success: true, data: [] } });
+      }
       if (p.startsWith('/marketplace')) {
         return route.fulfill({
           headers,
@@ -660,23 +674,59 @@ async function verifyKeyboardTabFocus(page: Page, stops = 5): Promise<{ reached:
   return { reached, invisible };
 }
 
-test.describe('Reports & Systems 16-page accessibility, keyboard focus & empty-venue sweep', () => {
+test('Cobalt report discovery filters all 20 tools and preserves navigation and range context', async ({ page, baseURL }, testInfo) => {
+  test.setTimeout(120_000);
+  await installEmptyVenueFixture(page, baseURL);
+  await visitAndSettle(page, '/commander/reports');
+  const catalog = page.locator('[data-report-tool-catalog]');
+  await expect(catalog.locator('[data-report-tool]')).toHaveCount(20);
+  await catalog.getByRole('button', { name: 'Players & Staff', exact: true }).click();
+  await expect(catalog.getByRole('button', { name: 'Player Activity', exact: true })).toBeVisible();
+  await expect(catalog.getByRole('button', { name: 'Revenue Report', exact: true })).toHaveCount(0);
+  const search = catalog.getByRole('searchbox', { name: 'Find A Report Or System Tool' });
+  await search.fill('unlikely match');
+  await expect(catalog.getByText('No Tools Match These Filters')).toBeVisible();
+  await catalog.getByRole('button', { name: 'Clear Tool Filters' }).click();
+  await expect(catalog.locator('[data-report-tool]')).toHaveCount(20);
+  await search.fill('waitlist');
+  await expect(catalog.locator('[data-report-tool]')).toHaveCount(1);
+  await search.press('Enter');
+  await expect(page).toHaveURL(/\/commander\/reports\/waitlist-metrics\?range=/);
+  await expect(page.locator('[data-cobalt-workspace="reports"]')).toBeVisible();
+  await page.getByRole('button', { name: 'Tools', exact: true }).click();
+  const palette = page.locator('[data-cobalt-tool-palette]');
+  await expect(palette.locator('[data-cobalt-tool-link]')).toHaveCount(20);
+  await palette.getByRole('searchbox').fill('Reports Hub');
+  await palette.getByRole('link', { name: 'Reports Hub', exact: true }).click();
+  await expect(page).toHaveURL(/\/commander\/reports$/);
+  await expect(page.locator('[data-report-tool-catalog] [data-report-tool]')).toHaveCount(20);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.screenshot({ path: testInfo.outputPath(`reports-hub-${width}.png`), fullPage: false });
+  }
+});
+
+test.describe('Cobalt Reports & System 20-page accessibility, keyboard focus & empty-venue sweep', () => {
   test.beforeEach(({}, info) => {
     test.skip(info.project.name !== 'chromium', 'Chromium runs the full axe-core WCAG sweep');
   });
 
-  test('all 16 remaining Reports & Systems pages pass axe-core, keyboard focus, landmarks and empty-venue zero states', async ({ page, baseURL }) => {
-    test.setTimeout(5 * 60_000);
-    await page.setViewportSize({ width: 1280, height: 900 });
+  test('all 20 catalog destinations pass axe-core, keyboard focus, landmarks and empty-venue zero states', async ({ page, baseURL }, testInfo) => {
+    test.setTimeout(8 * 60_000);
     await installEmptyVenueFixture(page, baseURL);
 
-    for (const route of REPORTS_SYSTEMS_16_ROUTES) {
+    expect(REPORTS_SYSTEMS_ROUTES).toHaveLength(20);
+    expect(new Set(REPORTS_SYSTEMS_ROUTES.map((route) => route.path)).size).toBe(20);
+
+    for (const route of REPORTS_SYSTEMS_ROUTES) {
       await test.step(`${route.label} (${route.path})`, async () => {
         const pageErrors: string[] = [];
         const onPageError = (err: Error) => pageErrors.push(err.message);
         page.on('pageerror', onPageError);
 
         try {
+          // Preserve the original desktop accessibility and keyboard pass.
+          await page.setViewportSize({ width: 1280, height: 900 });
           await visitAndSettle(page, route.path);
 
           // 1. Zero uncaught runtime errors
@@ -685,6 +735,10 @@ test.describe('Reports & Systems 16-page accessibility, keyboard focus & empty-v
           // 2. Semantic landmarks: single <main> and primary <h1>
           await expect(page.locator('main'), `<main> count on ${route.path}`).toHaveCount(1);
           await expect(page.locator('h1').first(), `Primary <h1> on ${route.path}`).toBeVisible();
+
+          await expect(page.locator('[data-cobalt-workspace="reports"]')).toBeVisible();
+          await expect(page.getByRole('navigation', { name: 'Workspace Navigation' }).locator('[aria-current="page"]'))
+            .toHaveText(route.label);
 
           // 3. Graceful empty-venue zero-state rendering (no NaN / $NaN / undefined / white-screen)
           const bodyText = await page.locator('main').innerText();
@@ -708,6 +762,28 @@ test.describe('Reports & Systems 16-page accessibility, keyboard focus & empty-v
           const focus = await verifyKeyboardTabFocus(page, 5);
           expect(focus.reached, `Keyboard Tab stops reached on ${route.path}`).toBeGreaterThanOrEqual(2);
           expect(focus.invisible, `Controls missing visible focus indicator on ${route.path}`).toEqual([]);
+
+          // 6. Real page content at both sizes; axe still runs once per route.
+          const screenshotStem = route.path.replace(/^\//, '').replace(/[^a-zA-Z0-9-]+/g, '_');
+          for (const width of [1440, 390]) {
+            await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+            await page.evaluate(async () => {
+              (document.activeElement as HTMLElement | null)?.blur();
+              window.scrollTo(0, 0);
+              await document.fonts.ready;
+            });
+            await expect(page.locator('main .animate-spin')).toHaveCount(0, { timeout: 15000 });
+            const workspace = page.locator('[data-cobalt-workspace="reports"]');
+            await expect(workspace, `${route.path}: workspace visible at ${width}px`).toBeVisible();
+            await expect(workspace.locator('[data-cobalt-content]'), `${route.path}: page content visible at ${width}px`).toBeVisible();
+            await expect(page.locator('.cmd-sd-header'), `${route.path}: masthead visible at ${width}px`).toBeVisible();
+            await expect.poll(
+              () => page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - document.documentElement.clientWidth),
+              { message: `${route.path}: no document horizontal overflow at ${width}px` },
+            ).toBeLessThanOrEqual(1);
+            await page.screenshot({ path: testInfo.outputPath(`${screenshotStem}-page-${width}.png`), fullPage: true });
+          }
+          expect(pageErrors, `Uncaught pageerrors after responsive checks on ${route.path}`).toEqual([]);
         } finally {
           page.off('pageerror', onPageError);
         }

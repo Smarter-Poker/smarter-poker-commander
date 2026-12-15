@@ -16,6 +16,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../src/lib/commander/audit';
 import { structureRejection, normalizeStructure } from '../../../src/lib/commander/structureValidation';
 import { computePayoutPreset } from '../../../src/lib/commander/tournamentAnalytics';
+import { tournamentShotClockSettingsPatch, validateTournamentShotClockSettings } from '../../../src/lib/commander/tournamentShotClock';
 
 let _supabase = null;
 function getSupabase() {
@@ -85,6 +86,11 @@ export default async function handler(req, res) {
 
     if (denyCrossVenue(res, staff, { venue_id }, 'Tournament')) return;
 
+    const shotClockError = validateTournamentShotClockSettings(settings);
+    if (shotClockError) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: shotClockError } });
+    }
+
     const blindRejection = structureRejection(blind_structure);
     if (blindRejection) {
       return res.status(400).json({ success: false, error: blindRejection });
@@ -112,7 +118,7 @@ export default async function handler(req, res) {
 
     const normalizedBlinds = normalizeStructure(blind_structure);
     const mergedSettings = {
-      ...(settings && typeof settings === 'object' && !Array.isArray(settings) ? settings : {}),
+      ...tournamentShotClockSettingsPatch({}, (settings && typeof settings === 'object' && !Array.isArray(settings)) ? settings : {}),
       game_variant: game_variant || variant || settings?.game_variant || 'nlh',
       multi_flight_series: true,
     };

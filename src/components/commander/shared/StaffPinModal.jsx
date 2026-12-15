@@ -167,7 +167,7 @@ export default function StaffPinModal({
 
       if (typeof onVerified === 'function') {
         try {
-          const result = await onVerified(verifiedStaff);
+          const result = await onVerified(verifiedStaff, clean);
           if (!isMountedRef.current) return;
           setDigits('');
           digitsRef.current = '';

@@ -15,6 +15,7 @@ import {
   ExternalLink, Users,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace, { CobaltSection } from '../../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
@@ -520,6 +521,7 @@ export default function PlayerActivityReport() {
 
   return (
     <CommanderLayout title="Player Activity" backHref="/commander/reports">
+      <CobaltWorkspace section="reports">
       <SEOHead
         title="Commander - Player Activity"
         description="Club Commander Poker Room Player Activity Report."
@@ -566,7 +568,8 @@ export default function PlayerActivityReport() {
         </PageBar>
 
         {/* Date Range Strip */}
-        <div className="px-4 py-3 space-y-2">
+        <CobaltSection title="Reporting Period" className="mx-4 my-3" data-report-filters="">
+          <div className="space-y-3">
           <div className="flex gap-2 overflow-x-auto pb-1">
             {RANGES.map((r) => (
               <SatinChip
@@ -612,6 +615,7 @@ export default function PlayerActivityReport() {
             }}
           />
         </div>
+        </CobaltSection>
 
         <main className="px-4 pb-8 space-y-5">
           {loading ? (
@@ -917,6 +921,7 @@ export default function PlayerActivityReport() {
           />
         )}
       </div>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

@@ -20,7 +20,7 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Plus, Users, Calendar, DollarSign, Loader2, ChevronDown, ChevronUp,
   Gift, Target, UserPlus, Trash2, RefreshCw, Edit2, Download, Search, X,
-  Zap, Sliders, Copy, Play, Layers, Shield, Sparkles,
+  Zap, Sliders, Copy, Play, Layers, Shield, Sparkles, WifiOff,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import FreerollRoster from '../../src/components/commander/FreerollRoster';
@@ -39,6 +39,10 @@ import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/a
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
+import {
+  saveOfflineFreerollRoster,
+  loadOfflineFreerollRoster,
+} from '../../src/lib/commander/freerollOfflineCache';
 import {
   FREEROLL_TEMPLATES,
   FREEROLL_QUALIFICATION_TYPES,
@@ -61,6 +65,18 @@ const FreerollOpsPanel = dynamic(
   () => import('../../src/components/commander/FreerollOpsPanel'),
   { ssr: false }
 );
+
+const FreerollPodiumScanner = dynamic(
+  () => import('../../src/components/commander/FreerollPodiumScanner'),
+  { ssr: false }
+);
+
+const StaffPinModal = dynamic(
+  () => import('../../src/components/commander/shared/StaffPinModal'),
+  { ssr: false }
+);
+
+const MANAGER_PIN_ROLES = ['owner', 'manager', 'admin', 'gm'];
 
 const STATUS_COLORS = {
   active: { bg: 'bg-[#1054AE]/15', text: 'text-[#F2F7FF]' },
@@ -279,7 +295,12 @@ export default function FreerollsManagement() {
   const [qualifications, setQualifications] = useState({});
   const [qualsLoadingId, setQualsLoadingId] = useState(null);
   const [rosterErrors, setRosterErrors] = useState({});
+  const [offlineCacheBanner, setOfflineCacheBanner] = useState({});
   const rosterRequests = useRef({});
+  const freerollsRef = useRef([]);
+  freerollsRef.current = freerolls;
+
+  const [pinModalFreerollId, setPinModalFreerollId] = useState(null);
 
   const [showAddPlayer, setShowAddPlayer] = useState(null);
   const [addPlayerForm, setAddPlayerForm] = useState({
@@ -383,14 +404,28 @@ export default function FreerollsManagement() {
       const json = await readJson(res);
       if (rosterRequests.current[freerollId] !== request) return;
       if (!apiFailed(res, json)) {
-        setQualifications((prev) => ({ ...prev, [freerollId]: asArray(apiData(json).qualifications) }));
+        const rows = asArray(apiData(json).qualifications);
+        setQualifications((prev) => ({ ...prev, [freerollId]: rows }));
+        setOfflineCacheBanner((prev) => ({ ...prev, [freerollId]: null }));
+        const targetFr = freerollsRef.current.find((f) => f.id === freerollId) || { id: freerollId };
+        saveOfflineFreerollRoster(freerollId, targetFr, rows);
       } else {
         setRosterErrors((prev) => ({ ...prev, [freerollId]: extractError(json, 'Could Not Load Qualifications') }));
       }
     } catch (err) {
       if (rosterRequests.current[freerollId] !== request) return;
       console.warn(err);
-      setRosterErrors((prev) => ({ ...prev, [freerollId]: 'Could Not Load Qualifications' }));
+      const cached = loadOfflineFreerollRoster(freerollId);
+      if (cached && Array.isArray(cached.rows)) {
+        setQualifications((prev) => ({ ...prev, [freerollId]: cached.rows }));
+        setOfflineCacheBanner((prev) => ({
+          ...prev,
+          [freerollId]: { savedAt: cached.savedAt, count: cached.rows.length },
+        }));
+        setRosterErrors((prev) => ({ ...prev, [freerollId]: null }));
+      } else {
+        setRosterErrors((prev) => ({ ...prev, [freerollId]: 'Could Not Load Qualifications' }));
+      }
     } finally {
       if (rosterRequests.current[freerollId] === request) {
         setQualsLoadingId((cur) => (cur === freerollId ? null : cur));
@@ -924,7 +959,7 @@ export default function FreerollsManagement() {
   };
 
   /* ── Add Player Qualification ── */
-  const handleAddPlayer = async (freerollId) => {
+  const executeAddPlayer = async (freerollId, pinOverride = {}) => {
     if (addPlayerRef.current) return;
     if (!addPlayerForm.player_name.trim()) {
       showToast('error', 'Player Name Required');
@@ -943,6 +978,7 @@ export default function FreerollsManagement() {
         is_alternate: Boolean(addPlayerForm.is_alternate),
         manually_added: addPlayerForm.manually_added,
         is_qualified: addPlayerForm.manually_added ? true : undefined,
+        ...(pinOverride.manager_pin ? { manager_pin: pinOverride.manager_pin } : {}),
       };
       const res = await commanderFetch(`/api/commander/freerolls/${freerollId}/qualifications`, {
         method: 'POST',
@@ -974,6 +1010,21 @@ export default function FreerollsManagement() {
     } finally {
       addPlayerRef.current = false;
     }
+  };
+
+  const handleAddPlayer = async (freerollId) => {
+    if (addPlayerRef.current) return;
+    if (!addPlayerForm.player_name.trim()) {
+      showToast('error', 'Player Name Required');
+      return;
+    }
+    const targetFr = freerolls.find((f) => f.id === freerollId);
+    const frSettings = normalizeFreerollSettings(targetFr?.settings);
+    if (frSettings.security_controls?.require_manager_pin_for_overrides) {
+      setPinModalFreerollId(freerollId);
+      return;
+    }
+    await executeAddPlayer(freerollId);
   };
 
   /* ── Remove Player Qualification ── */
@@ -1355,10 +1406,12 @@ export default function FreerollsManagement() {
             </SatinButton>
           </div>
 
-          {/* Full 6-Section Freeroll Editor Modal / Drawer */}
+          {/* Full 7-Section Freeroll Editor Modal / Drawer */}
           {editorOpen && (
             <FreerollEditorModal
               mode={editingFreerollId ? 'edit' : 'create'}
+              editingId={editingFreerollId}
+              referenceFreerollId={editingFreerollId || freerolls[0]?.id || null}
               form={form}
               setForm={setForm}
               venueTz={venueTz}
@@ -1646,8 +1699,43 @@ export default function FreerollsManagement() {
                           </div>
                         </div>
 
+                        {/* Podium Express Check-In & Hardware Card Wedge Scanner */}
+                        <FreerollPodiumScanner
+                          freeroll={fr}
+                          rows={frQuals}
+                          venueName={staff?.venue_name || 'Poker Room'}
+                          onRefresh={async (id) => {
+                            await fetchQualifications(id || fr.id, true);
+                            await fetchFreerolls();
+                          }}
+                          onToast={showToast}
+                        />
+
                         {/* Roster Section Header & Add Player */}
                         <div className="space-y-3 pt-1">
+                          {offlineCacheBanner[fr.id] && (
+                            <div
+                              role="status"
+                              data-testid="offline-roster-banner"
+                              className="p-3 rounded-xl bg-[#132240] border border-[#1054AE]/60 flex flex-wrap items-center justify-between gap-2 text-xs text-[#F2F7FF]"
+                            >
+                              <div className="flex items-center gap-2">
+                                <WifiOff className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                                <span>
+                                  <strong>Offline Roster Cache Active</strong> - Showing {offlineCacheBanner[fr.id].count} Cached Players Saved Locally ({formatFreerollDate(offlineCacheBanner[fr.id].savedAt, venueTz)}).
+                                </span>
+                              </div>
+                              <SatinButton
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => fetchQualifications(fr.id)}
+                                className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1"
+                              >
+                                <RefreshCw className="w-3 h-3" /> Retry Live Sync
+                              </SatinButton>
+                            </div>
+                          )}
+
                           <div className="flex items-center justify-between gap-2">
                             <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">
                               Qualification & Check-In Roster ({frQuals.length})
@@ -1798,6 +1886,7 @@ export default function FreerollsManagement() {
                               key={fr.id}
                               event={fr}
                               rows={frQuals}
+                              venueName={staff?.venue_name || 'Poker Room'}
                               onRefresh={(id) => fetchQualifications(id, true)}
                               onRemove={handleRemovePlayer}
                               onToast={showToast}
@@ -1817,6 +1906,25 @@ export default function FreerollsManagement() {
           )}
         </div>
       </div>
+
+      <StaffPinModal
+        open={Boolean(pinModalFreerollId)}
+        onClose={() => setPinModalFreerollId(null)}
+        venueId={staff?.venue_id}
+        title="Verify Manager PIN"
+        subtitle="Manager Override Required To Add Freeroll Qualifier"
+        purpose="override"
+        requiredRoles={MANAGER_PIN_ROLES}
+        roleErrorMessage="Manager PIN Required For Manual Freeroll Overrides"
+        cachePin={false}
+        onVerified={async (verifiedStaff, verifiedPin) => {
+          const targetId = pinModalFreerollId;
+          setPinModalFreerollId(null);
+          if (targetId) {
+            await executeAddPlayer(targetId, { manager_pin: verifiedPin || undefined });
+          }
+        }}
+      />
 
       <ConfirmDialog />
     </CommanderLayout>

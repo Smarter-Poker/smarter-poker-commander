@@ -7,7 +7,8 @@
  */
 import { useMemo } from 'react';
 import { Clock, RefreshCw } from 'lucide-react';
-import { SatinButton } from '../shared/Satin';
+import { SatinButton, SatinPanel } from '../shared/Satin';
+import styles from './CobaltReports.module.css';
 
 function formatAsOfStamp(asOf, timeZone) {
   if (!asOf) return '--';
@@ -43,21 +44,22 @@ export default function ReportFreshnessBar({
   const tzLabel = timeZone || 'Venue Time';
 
   return (
-    <div
-      className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#0A1829] border border-[#445E77]/80 text-xs text-[#BDD0E2] ${className}`}
+    <SatinPanel
+      depth="inset"
+      className={`${styles.reportControlPanel} ${className}`}
       data-report-freshness-bar=""
     >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+      <div className={styles.reportControlMeta}>
         <Clock className="w-3.5 h-3.5 text-[#F2F7FF] shrink-0" aria-hidden="true" />
-        <span className="font-semibold text-[#F2F7FF]">
+        <strong>
           Data As Of {formattedStamp}
-        </span>
+        </strong>
         <span aria-hidden="true" className="text-[#5A7590]">&middot;</span>
         <span>{tzLabel}</span>
         <span aria-hidden="true" className="text-[#5A7590]">&middot;</span>
         <span>Rollover {rolloverLabel}</span>
       </div>
-      <div className="flex flex-wrap items-center gap-2 ml-auto">
+      <div className={styles.reportControlActions}>
         {children}
         {typeof onRefresh === 'function' && (
           <SatinButton
@@ -73,6 +75,6 @@ export default function ReportFreshnessBar({
           </SatinButton>
         )}
       </div>
-    </div>
+    </SatinPanel>
   );
 }

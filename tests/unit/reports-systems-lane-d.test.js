@@ -8,6 +8,7 @@ import fs from 'node:fs';
 
 const read = (p) => fs.readFileSync(p, 'utf8');
 const settings = read('pages/commander/settings.js');
+const settingsSections = read('src/components/commander/settings/SettingsSecondarySections.jsx');
 const settingsBilling = read('src/components/commander/settings/SettingsBillingPanel.jsx');
 const settingsTabletOps = read('src/components/commander/settings/SettingsTabletOpsPanel.jsx');
 const settingsIdSecurity = read('src/components/commander/settings/IdSecuritySettingsPanel.jsx');
@@ -21,6 +22,7 @@ const closeDay = [
   'src/components/commander/close-day/CloseDayHistoryModal.jsx',
 ].map(read).join('\n');
 const systemInfo = read('pages/commander/system-info.js');
+const systemInfoDetails = read('src/components/commander/system/SystemInfoDetails.jsx');
 const batch = read('src/components/commander/system/TestBatchReview.jsx');
 
 describe('Settings is tabbed and every old section link still lands', () => {
@@ -34,7 +36,7 @@ describe('Settings is tabbed and every old section link still lands', () => {
     expect(pairs.length).toBe(13);
     for (const [anchor, tab] of pairs) {
       expect(tabIds).toContain(tab);
-      expect(`${settings}\n${settingsBilling}\n${settingsTabletOps}\n${settingsIdSecurity}`).toContain(`id="${anchor}"`);
+      expect(`${settings}\n${settingsSections}\n${settingsBilling}\n${settingsTabletOps}\n${settingsIdSecurity}`).toContain(`id="${anchor}"`);
     }
   });
   it('renders one panel per tab and leaves the plan panel to owners', () => {
@@ -105,9 +107,14 @@ describe('Close Day keeps its place', () => {
 describe('System Info tools', () => {
   it('shows device and owner tools after the health sections, outside the load branch', () => {
     const tools = systemInfo.indexOf('<DeviceActions key={staff.venue_id}');
-    expect(tools).toBeGreaterThan(systemInfo.indexOf('Support &amp; Troubleshooting'));
+    const details = systemInfo.indexOf('<SystemInfoDetails');
+    expect(details).toBeGreaterThan(-1);
+    expect(systemInfo).toContain("import('../../src/components/commander/system/SystemInfoDetails')");
+    expect(tools).toBeGreaterThan(details);
+    expect(systemInfo.slice(details, tools)).toMatch(/\)\}/);
+    expect(systemInfoDetails).toContain('Support & Troubleshooting');
     expect(systemInfo.indexOf("staff?.role === 'owner' && <TestBatchReview")).toBeGreaterThan(tools);
-    expect(systemInfo.match(/mailto:support@smarter\.poker/g)).toHaveLength(1);
+    expect(`${systemInfo}\n${systemInfoDetails}`.match(/mailto:support@smarter\.poker/g)).toHaveLength(1);
   });
   it('retires a batch only with the fingerprint of the preview on screen', () => {
     expect(batch).toMatch(/if \(confirm && !preview\?\.fingerprint\) return;/);

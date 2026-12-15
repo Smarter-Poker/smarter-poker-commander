@@ -48,6 +48,7 @@ describe('Wave 3 clock actions never erase another save', () => {
   });
 
   it('re-derives a time-bank grant from a row another save changed in between, keeping the live clock', async () => {
+    row().settings.shot_clock = { enabled: true, seconds: 30, time_bank_chips: 6 };
     // Simulate a clock save landing after this request read the row: bump updated_at and move the clock.
     const db = harness.db;
     const baseFrom = db.client.from;

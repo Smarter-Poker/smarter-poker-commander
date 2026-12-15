@@ -313,7 +313,11 @@ describe('Item #12 — systemHealthOps pure evaluators', () => {
     expect(panelSrc).not.toMatch(/<button[\s>]/);
     expect(panelSrc).not.toMatch(/role=["']dialog["']/);
     const sysInfoSrc = readFileSync(join(ROOT, 'pages/commander/system-info.js'), 'utf8');
-    expect(sysInfoSrc).toContain('SystemHealthOpsPanel');
+    expect(sysInfoSrc).toContain("import('../../src/components/commander/system/SystemInfoDetails')");
+    expect(sysInfoSrc).toContain('<SystemInfoDetails');
+    const detailsSrc = readFileSync(join(ROOT, 'src/components/commander/system/SystemInfoDetails.jsx'), 'utf8');
+    expect(detailsSrc).toContain("import('./SystemHealthOpsPanel')");
+    expect(detailsSrc).toContain('<SystemHealthOpsPanel');
   });
 });
 

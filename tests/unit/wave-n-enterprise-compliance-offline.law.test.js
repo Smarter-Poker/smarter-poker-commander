@@ -106,6 +106,7 @@ const WAVE_N_UI_FILES = [
   'pages/commander/waitlist/status/[id].js',
   'pages/commander/onboarding.js',
   'pages/commander/system-info.js',
+  'src/components/commander/system/SystemInfoDetails.jsx',
 ];
 
 const WAVE_N_LIB_FILES = [
@@ -581,7 +582,7 @@ describe('Wave N.2 — Tamper-Evident Audit Hash Chain, Dual-Approval Thresholds
     expect(taxPage).toContain('chain_head_hash');
 
     const settingsPage = read('pages/commander/settings.js');
-    expect(settingsPage).toContain('Dual-Approval Thresholds');
+    expect(read('src/components/commander/settings/SettingsSecondarySections.jsx')).toContain('Dual-Approval Thresholds');
     expect(settingsPage).toContain('cage_fill_usd');
     expect(settingsPage).toContain('payout_usd');
     expect(settingsPage).toContain('comp_award_usd');
@@ -835,8 +836,11 @@ describe('Wave N.3 — Offline IndexedDB Reconciliation, Player Mobile Companion
     expect(onboardingPage).toContain('Certified');
 
     const sysInfoPage = read('pages/commander/system-info.js');
-    expect(sysInfoPage).toMatch(/SystemDiagnosticsPanels\s*=\s*dynamic\([\s\S]*?system\/SystemDiagnosticsPanels['"][\s\S]*?ssr:\s*false/);
-    expect(sysInfoPage).toContain('<SystemDiagnosticsPanels');
+    expect(sysInfoPage).toContain("import('../../src/components/commander/system/SystemInfoDetails')");
+    expect(sysInfoPage).toContain('<SystemInfoDetails');
+    const sysInfoDetails = read('src/components/commander/system/SystemInfoDetails.jsx');
+    expect(sysInfoDetails).toMatch(/SystemDiagnosticsPanels\s*=\s*dynamic\([\s\S]*?\.\/SystemDiagnosticsPanels['"][\s\S]*?ssr:\s*false/);
+    expect(sysInfoDetails).toContain('<SystemDiagnosticsPanels');
     const sysDiagPanel = read('src/components/commander/system/SystemDiagnosticsPanels.jsx');
     expect(sysDiagPanel).toContain('HARDWARE_CHECKUP_STEPS');
     expect(sysDiagPanel).toContain('evaluateHardwareCheckup');

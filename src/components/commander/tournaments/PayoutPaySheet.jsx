@@ -18,8 +18,9 @@
  */
 import { buildTournamentPaidReceipt } from '../../../lib/commander/tournamentPayoutReceipts';
 import useClubBranding from '../../../lib/commander/useClubBranding';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useId } from 'react';
 import { Loader2, X, DollarSign, AlertTriangle, Undo2, CheckCircle2 } from 'lucide-react';
+import { SatinButton, SatinDialog } from '../shared/Satin';
 import {
   PAYOUT_PAYMENT_METHODS,
   DEFAULT_PAYOUT_PAYMENT_METHOD,
@@ -59,6 +60,7 @@ function formatWhen(ts) {
  * @param {Function} props.setToast   optional, for the parent's toast strip
  */
 export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, setToast }) {
+  const titleId = useId();
   const { clubName: receiptClubName, logoUrl: receiptClubLogo } = useClubBranding();
   const owed = payoutMoney(row?.amount);
   const [amount, setAmount] = useState(String(Math.round(owed)));
@@ -261,15 +263,13 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
   ) : null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center"
-      onClick={onClose}
-      role="presentation"
+    <SatinDialog
+      id="tournament-payout-payment"
+      labelledBy={titleId}
+      onDismiss={busy ? undefined : onClose}
+      disableEscape={busy}
+      sheetClassName="w-full max-w-md max-h-[92vh] overflow-y-auto p-0"
     >
-      <div
-        className="w-full max-w-md bg-[#0A1829] border-t border-[#445E77] rounded-t-2xl max-h-[92vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#445E77] sticky top-0 bg-[#0A1829]">
           <div className="flex items-center gap-3 min-w-0">
@@ -279,19 +279,22 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
                 : <DollarSign className="w-5 h-5 text-[#F2F7FF]" />}
             </div>
             <div className="min-w-0">
-              <h3 className="text-base font-bold text-white truncate">{row.player_name || 'Player'}</h3>
+              <h3 id={titleId} className="text-base font-bold text-white truncate">{row.player_name || 'Player'}</h3>
               <p className="text-xs text-[#BDD0E2]">
                 {row.position ? `Place ${row.position}, ` : ''}{formatMoney(owed)} Recorded
               </p>
             </div>
           </div>
-          <button
+          <SatinButton
+            variant="ghost"
+            size="lg"
             onClick={onClose}
+            disabled={busy}
             aria-label="Close"
-            className="w-11 h-11 rounded-xl flex items-center justify-center text-[#BDD0E2] active:bg-[#132A42] flex-shrink-0"
+            className="w-11 h-11 flex items-center justify-center text-[#BDD0E2] flex-shrink-0"
           >
             <X className="w-5 h-5" />
-          </button>
+          </SatinButton>
         </div>
 
         <div className="px-5 py-4 space-y-4">
@@ -458,7 +461,6 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
             </>
           )}
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

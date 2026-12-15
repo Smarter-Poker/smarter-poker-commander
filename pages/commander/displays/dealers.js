@@ -11,6 +11,7 @@ import { useRouter } from 'next/router';
 import { Loader2, AlertTriangle, ArrowRight, Coffee, Users, Clock, Monitor } from 'lucide-react';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
+import CobaltDisplayPreviewTools from '../../../src/components/commander/displays/CobaltDisplayPreviewTools';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import { busEmit } from '../../../src/engine/EventBus';
@@ -331,7 +332,11 @@ export default function DealerRotationDisplay() {
         {/* Header */}
         <div className="cmd-tv-header-stack bg-[#132A42] px-4 sm:px-8 cmd-tv-desktop-px-8 py-4 flex flex-wrap gap-3 items-center justify-between flex-shrink-0">
           <div className="flex flex-wrap items-center gap-2 sm:gap-6">
-            {isPreview && <DisplayPreviewBackButton />}
+            {isPreview && (
+              <CobaltDisplayPreviewTools title="Dealer Rotation Display" manageHref="/commander/dealer-rotation" manageLabel="Manage Dealer Rotation">
+                <DisplayPreviewBackButton />
+              </CobaltDisplayPreviewTools>
+            )}
             <h1 className="text-3xl font-black tracking-wide text-[#F2F7FF]">{tr('DEALER ROTATION')}</h1>
             {bilingual.badgeLabel && (
               <span data-tv-bilingual-badge={bilingual.mode} className="text-lg font-extrabold px-2.5 py-0.5 rounded-full bg-[#040D18]/60 border border-[#445E77] text-[#F2F7FF]">

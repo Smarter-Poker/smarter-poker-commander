@@ -12,9 +12,12 @@ import { Loader2, RotateCcw, Save } from 'lucide-react';
 import { SatinButton, SatinChip } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, isPlainObject, readJson } from '../../../lib/commander/apiShape';
+import { DEFAULT_TABLET_THEME, tabletTheme } from '../../../lib/commander/tabletTheme';
+import TabletThemeChoices from '../tablets/TabletThemeChoices';
 import s from './SettingsPage.module.css';
 
 export const DEFAULT_TABLET_OPS_SETTINGS = Object.freeze({
+  table_theme: DEFAULT_TABLET_THEME,
   allow_freeroll_tablet_walkup_reg: false,
   unverified_alert_minutes: 10,
   auto_print_seat_ticket: false,
@@ -33,6 +36,7 @@ export function normalizeTabletOpsConfig(raw) {
   };
   const lang = String(src.default_tablet_language || '').trim().toLowerCase();
   return {
+    table_theme: tabletTheme(src.table_theme),
     allow_freeroll_tablet_walkup_reg: src.allow_freeroll_tablet_walkup_reg === true,
     unverified_alert_minutes: clamp(
       src.unverified_alert_minutes,
@@ -167,7 +171,7 @@ export default function SettingsTabletOpsPanel({
         <div>
           <h2 id="tablet-ops-heading" className="font-semibold text-white">Table Tablet Operations</h2>
           <p className="text-xs text-[#BDD0E2]">
-            Control Paired Tablet Walk-Up Registration, Verification Escalations, Ticket Printing, Idle Dimming, And Default Language
+            Choose The Table Design And Control Walk-Up Registration, Verification, Printing, Dimming, And Language
           </p>
         </div>
         {canManageSettings && (
@@ -216,6 +220,19 @@ export default function SettingsTabletOpsPanel({
       )}
 
       <div className="divide-y divide-[#445E77]">
+        <div className="p-4 space-y-3">
+          <div>
+            <h3 className={s.rowLabel}>Table Tablet Design</h3>
+            <p className={s.rowHint}>
+              Choose One Of Five Designs For Cash And Tournament Tables. Cobalt Edge Is The Default For New Venues.
+            </p>
+          </div>
+          <TabletThemeChoices
+            value={ops.table_theme}
+            onChange={(theme) => updateField('table_theme', theme)}
+            disabled={disabled}
+          />
+        </div>
         {/* 1. Free-Roll Walk-Up QR Registration */}
         <div className={s.row}>
           <div className={s.rowText}>
