@@ -1414,9 +1414,15 @@ for (const { mode, theme } of referenceThemeCases) {
     // The reference is the locked tablet, not the manager's unlocked fleet.
     // Exercise the real lock action and validate that the artwork is delivered
     // as actual layered assets, with the roster and service controls still live.
+    // Native fullscreen cannot be resized by Chromium. Exit only the browser's
+    // fullscreen mode (not the table overlay or PIN lock), resize, then lock.
+    await page.evaluate(async () => {
+      if (document.fullscreenElement) await document.exitFullscreen();
+    });
+    await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+    await page.setViewportSize({ width: 1536, height: 960 });
     await fullscreen.getByRole('button', { name: 'Lock Table Kiosk', exact: true }).click();
     await expect(fullscreen.getByRole('button', { name: 'Unlock', exact: true })).toBeVisible();
-    await page.setViewportSize({ width: 1536, height: 960 });
     await expect(fullscreen.locator('[data-seat]')).toHaveCount(9);
     await expect(fullscreen.getByRole('button', { name: 'Open Camera', exact: true })).toHaveCount(0);
     await expect(fullscreen.getByRole('button', { name: 'Update Stacks', exact: true })).toHaveCount(0);
