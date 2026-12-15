@@ -145,6 +145,8 @@ export const SATIN_DIALOG_IDS = {
   'clock-rehearsal': 'src/components/commander/displays/ClockRehearsal.jsx',
   'dealer-chip-count': 'src/components/commander/tablets/DealerChipCountModal.jsx',
   'fleet-pairing-qr-sheet': 'src/components/commander/tablets/FleetPairingQrSheetModal.jsx',
+  'quick-comp-spend-dialog': 'src/components/commander/comps/QuickCompSpendModal.jsx',
+  'signed-promo-pass-dialog': 'src/components/commander/promotions/SignedPromoPassModal.jsx',
   'tablet-quick-pair-modal': 'src/components/commander/tablets/TabletQuickPairModal.jsx',
   'stream-configure': 'src/components/commander/streaming/StreamConfigureModal.jsx',
   'churn-winback-offer': 'src/components/commander/churn/WinBackOfferDialog.jsx',

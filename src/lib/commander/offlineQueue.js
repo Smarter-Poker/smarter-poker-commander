@@ -26,6 +26,8 @@ export const ADDITIVE_OFFLINE_ACTIONS = Object.freeze([
   'comp_accrual',
   'audit_log',
   'floor_call_create',
+  'member_checkin',
+  'freeroll_checkin',
 ]);
 
 export const OFFLINE_ACTION_ROUTE_MAP = Object.freeze({
@@ -39,6 +41,8 @@ export const OFFLINE_ACTION_ROUTE_MAP = Object.freeze({
   dealer_hand_count: '/api/commander/dealer/hand-count',
   dealer_unseat: '/api/commander/dealer/player-unseat',
   service_request: '/api/commander/services/request',
+  member_checkin: '/api/commander/members/checkin',
+  freeroll_checkin: '/api/commander/freerolls',
 });
 
 export function resolveOfflineActionUrl(actionType, explicitUrl = '') {

@@ -23,6 +23,7 @@ import {
     isHardwareWedgeBurstActive,
     isSatelliteVoucherScan,
 } from '../../../../src/lib/commander/hardwareWedge';
+import { recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
 import { SatinPanel, SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { busEmit } from '../../../../src/engine/EventBus';
 import useDebounce from '../../../../src/hooks/useDebounce';
@@ -128,6 +129,9 @@ export default function TDRegisterPlayer() {
     const [venueReceiptLogo, setVenueReceiptLogo] = useState('');
     const [paymentMethod, setPaymentMethod] = useState(DEFAULT_PAYMENT_METHOD);
     const [autoPrintTicket, setAutoPrintTicket] = useState(true);
+    const [rushCheckInMode, setRushCheckInMode] = useState(false);
+    const [rushQueueCount, setRushQueueCount] = useState(0);
+    const rushPendingAutoRegRef = useRef(false);
     const [message, setMessage] = useState(null);
     const [searchQuery, setSearchQuery] = useState('');
     const [searchResults, setSearchResults] = useState([]);
@@ -661,15 +665,33 @@ export default function TDRegisterPlayer() {
             const code = rawCode;
             if (!code || /^STAFF-/i.test(code)) return;
             event.preventDefault();
+            if (rushCheckInMode) {
+                rushPendingAutoRegRef.current = true;
+            }
             scanMemberByQr(code).then((outcome) => {
                 if (!outcome.matched && !outcome.terminal) {
+                    rushPendingAutoRegRef.current = false;
                     setMessage({ type: 'error', text: 'Member Card Not Found At This Club.' });
                 }
             });
         };
         window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
         return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-    }, [venueId, tournament?.venue_id, scanMemberByQr]);
+    }, [venueId, tournament?.venue_id, scanMemberByQr, rushCheckInMode]);
+
+    // Rapid-Fire Tournament Rush Check-In auto-submit when a hardware scan selects an eligible player
+    useEffect(() => {
+        if (!rushCheckInMode || !rushPendingAutoRegRef.current || !selectedPlayer || registering) return;
+        rushPendingAutoRegRef.current = false;
+        setRushQueueCount((c) => c + 1);
+        recordScanTelemetry({
+            venueId: venueId || tournament?.venue_id,
+            eventType: 'td_rush_checkin',
+            message: `Rush Check-In Auto-Registered ${selectedPlayer.player_name || 'Player'}`,
+            memberId: selectedPlayer.member_id || null,
+        });
+        registerPlayerRef.current?.();
+    }, [rushCheckInMode, selectedPlayer, registering]);
 
     // Rapid keyboard & USB barcode/QR scanner lookup on Enter
     const handleSearchKeyDown = async (e) => {
@@ -1907,6 +1929,20 @@ export default function TDRegisterPlayer() {
                         </span>
                         <span style={{ fontSize: 12, fontWeight: 700, color: autoPrintTicket ? '#F2F7FF' : '#9FB3C8' }}>
                             {autoPrintTicket ? 'On' : 'Off'}
+                        </span>
+                    </SatinButton>
+
+                    <SatinButton variant={rushCheckInMode ? 'primary' : 'secondary'}
+                        type="button"
+                        data-testid="td-rush-checkin-toggle"
+                        onClick={() => setRushCheckInMode((prev) => !prev)}
+                        style={{ width: '100%', minHeight: 44, marginTop: 8, padding: '8px 12px', borderRadius: 10, cursor: 'pointer', border: `1px solid ${rushCheckInMode ? '#1054AE' : '#445E77'}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#F2F7FF' }}>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
+                            <QrCode size={15} color={rushCheckInMode ? '#F2F7FF' : '#9FB3C8'} />
+                            Rapid-Fire Rush Check-In Mode (1-Scan Auto-Register){rushQueueCount > 0 ? ` · ${rushQueueCount} Checked In` : ''}
+                        </span>
+                        <span style={{ fontSize: 12, fontWeight: 700, color: rushCheckInMode ? '#F2F7FF' : '#9FB3C8' }}>
+                            {rushCheckInMode ? 'Armed' : 'Off'}
                         </span>
                     </SatinButton>
                 </div>

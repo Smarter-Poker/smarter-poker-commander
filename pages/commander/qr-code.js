@@ -6,9 +6,10 @@
  * Copy URL, and @media print 8.5x11" branded lobby standee poster.
  */
 import { useState, useEffect, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { QrCode, Download, Maximize2, Copy, CheckCircle2, Printer, Users, Monitor, UserCheck, Code2, ExternalLink, Armchair } from 'lucide-react';
+import { QrCode, Download, Maximize2, Copy, CheckCircle2, Printer, Users, Monitor, UserCheck, Code2, ExternalLink, Armchair, Wrench } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -18,6 +19,11 @@ import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
+
+const VenueCalibrationSheetPanel = dynamic(
+  () => import('../../src/components/commander/qr/VenueCalibrationSheetPanel'),
+  { ssr: false }
+);
 
 const QR_STEPS = [
   {
@@ -82,6 +88,15 @@ const QR_MODES = [
       return `https://commander.smarter.poker/commander/player/${t}?${vPart}seat=${s}`;
     },
     fileSuffix: 'seat-plaque-qr',
+  },
+  {
+    id: 'calibration_sheet',
+    label: 'Calibration & Emergency',
+    headline: 'Venue Emergency & Scanner Calibration Sheet',
+    subtitle: 'Socket Mobile S740 Command Barcodes, Test QRs, And Offline Fallback Kit',
+    icon: Wrench,
+    buildUrl: (vid) => `https://commander.smarter.poker/commander/kiosk?mode=lobby_checkin&lock=1&venue=${encodeURIComponent(String(vid || '1'))}`,
+    fileSuffix: 'calibration-emergency-sheet',
   },
 ];
 
@@ -505,7 +520,9 @@ export default function VenueQRCodePage() {
               </div>
             )}
 
-            {/* QR Code Display Card */}
+            {activeMode.id === 'calibration_sheet' ? (
+              <VenueCalibrationSheetPanel venueId={venueId} venueName={displayName} />
+            ) : (
             <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-6 sm:p-8 text-center">
               <div className="w-16 h-16 bg-[#0C55C0]/20 border border-[#1054AE]/40 rounded-2xl flex items-center justify-center mx-auto mb-3">
                 <QrCode className="w-8 h-8 text-[#F2F7FF]" />
@@ -575,6 +592,7 @@ export default function VenueQRCodePage() {
                 </SatinButton>
               </div>
             </div>
+            )}
 
             {/* Live Website Embed Generator Card */}
             <section
