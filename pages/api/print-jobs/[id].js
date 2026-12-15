@@ -179,6 +179,7 @@ export default async function handler(req, res) {
           recovery_copy_index: index,
           copy_found: found,
           ...(job.payload?.tournament_bust_payout ? { tournament_bust_payout: job.payload.tournament_bust_payout } : {}),
+          ...(job.payload?.mystery_bounty_voucher ? { mystery_bounty_voucher: job.payload.mystery_bounty_voucher } : {}),
         },
         created_by: staff.id || null,
         reprint_of: job.id,
@@ -230,7 +231,14 @@ export default async function handler(req, res) {
           job_type: job.job_type,
           status: 'queued',
           title: job.title ? `Reprint, ${job.title}` : 'Reprint',
-          payload: { ...job.payload, print_delivery_review: undefined },
+          payload: {
+            ...job.payload,
+            print_delivery_review: undefined,
+            ...(job.payload?.mystery_bounty_voucher ? {
+              cloudprnt_claim: undefined,
+              receipts: receipts.map((receipt) => ({ ...receipt, isReprint: true })),
+            } : {}),
+          },
           receipt_count: receipts.length,
           source: 'reprint',
           table_number: job.table_number,
@@ -265,6 +273,11 @@ export default async function handler(req, res) {
     let expectedStatuses = null;
     if (action === 'claim') {
       updates = { status: 'printing', claimed_at: new Date().toISOString(), error: null };
+      // A station took over a requeued voucher. The previous printer's
+      // delayed fetch or acknowledgement must not apply to this claim.
+      if (job.payload?.mystery_bounty_voucher && job.payload.cloudprnt_claim) {
+        updates.payload = { ...job.payload, cloudprnt_claim: undefined };
+      }
       expectedStatuses = ['queued'];
     } else if (action === 'printed') {
       updates = { status: 'printed', printed_at: new Date().toISOString(), printed_by: staff.id || null };

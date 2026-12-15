@@ -3046,7 +3046,14 @@ function MemberProfileView({ id, staffSession }) {
                               ) : (
                                 <span className="text-xs text-[#BDD0E2]">{formatStatus(t.status || 'Entered')}</span>
                               )}
-                              {t.payout > 0 && (
+                              {t.tournament_total_payout > 0 && (
+                                <p className="text-xs text-[#F2F7FF] font-bold"><span>Total Payout</span> ${Number(t.tournament_total_payout).toLocaleString()}</p>
+                              )}
+                              {t.total_payout > 0 ? (
+                                <p className="text-[11px] text-[#BDD0E2]">
+                                  <span>Prize</span> ${Number(t.payout).toLocaleString()} · <span>Bounty</span> ${Number(t.bounty_winnings).toLocaleString()}
+                                </p>
+                              ) : t.payout > 0 && (
                                 <p className="text-xs text-[#F2F7FF] font-medium">${Number(t.payout).toLocaleString()}</p>
                               )}
                             </div>
