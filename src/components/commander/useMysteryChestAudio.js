@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getAudioContext, isAudioMuted } from '../../lib/commander/soundEngine';
+import { getAudioContext, isAudioMuted } from '../../lib/commander/soundEngineCore.js';
 import { playChestCue } from '../../lib/commander/mysteryChestScore';
 
 const preference = 'commander_mystery_chest_muted';
