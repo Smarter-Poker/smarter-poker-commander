@@ -341,6 +341,37 @@ export default function CommanderPowerHost() {
   const [muted, setMuted] = useState(false);
   const [highContrast, setHighContrast] = useState(false);
   const [effectiveTheme, setEffectiveTheme] = useState('dark');
+  const [tabletKioskLocked, setTabletKioskLocked] = useState(false);
+
+  useEffect(() => {
+    const syncTabletLock = () => {
+      try {
+        const rawLock = localStorage.getItem('tablet_locked_table');
+        const parsedLock = rawLock ? JSON.parse(rawLock) : null;
+        const staffRaw = localStorage.getItem('commander_staff');
+        const parsedStaff = staffRaw ? JSON.parse(staffRaw) : null;
+        const activeVenue = parsedStaff?.venue_id;
+        const locked = Boolean(
+          parsedLock?.table_number
+          && activeVenue != null
+          && String(parsedLock.venue_id) === String(activeVenue)
+        );
+        setTabletKioskLocked(locked);
+        if (locked && typeof window !== 'undefined' && window.location.pathname !== '/commander/table-tablets') {
+          router.replace('/commander/table-tablets').catch(() => {});
+        }
+      } catch {
+        setTabletKioskLocked(false);
+      }
+    };
+    syncTabletLock();
+    window.addEventListener('commander:tablet-lock-change', syncTabletLock);
+    window.addEventListener('storage', syncTabletLock);
+    return () => {
+      window.removeEventListener('commander:tablet-lock-change', syncTabletLock);
+      window.removeEventListener('storage', syncTabletLock);
+    };
+  }, [router]);
 
   useEffect(() => {
     const syncThemeState = () => {
@@ -1309,7 +1340,7 @@ export default function CommanderPowerHost() {
 
   // Global keyboard listener: Cmd/Ctrl+K for Palette, '?' for Shortcuts, Escape to close
   useEffect(() => {
-    if (!venueId) return undefined;
+    if (!venueId || tabletKioskLocked) return undefined;
     const onKeyDown = (e) => {
       if ((e.metaKey || e.ctrlKey) && String(e.key || '').toLowerCase() === 'k') {
         e.preventDefault();
@@ -1358,7 +1389,7 @@ export default function CommanderPowerHost() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [venueId, paletteOpen, shortcutsOpen, rulebookOpen]);
+  }, [venueId, tabletKioskLocked, paletteOpen, shortcutsOpen, rulebookOpen]);
 
   // Focus search box when palette opens and fetch open tables snapshot
   useEffect(() => {
@@ -1809,6 +1840,7 @@ export default function CommanderPowerHost() {
     });
   };
 
+  if (tabletKioskLocked) return null;
   if (!venueId) return <ClubSwitchNotice notice={clubSwitch.notice} onDone={clubSwitch.dismiss} />;
 
   return (

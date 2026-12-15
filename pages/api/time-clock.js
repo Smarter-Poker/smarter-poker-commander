@@ -29,6 +29,7 @@ import {
   parseScanPayload,
   lookupVenueMemberByScan,
 } from '../../src/lib/commander/memberQrLookup';
+import { resolveActiveStaffForMember } from '../../src/lib/commander/staffQrResolver';
 
 let _supabase = null;
 function getSupabase() {
@@ -568,6 +569,21 @@ async function resolveStaffForPunch(req, res, venue_id, qr_code, pin_code, authS
     }
 
     if (linkedStaff?.[0]) return linkedStaff[0];
+
+    // Dual player/employee fallback: match active staff at this venue by shared
+    // user_id, sibling member row, email, or normalized phone.
+    try {
+      const linked = await resolveActiveStaffForMember(sb, {
+        venueId: venue_id,
+        member: matchedMember,
+        select: 'id, display_name, role, venue_id, is_active, user_id, member_id, email, phone',
+      });
+      if (linked.staff) return linked.staff;
+    } catch (fallbackErr) {
+      console.error('[time-clock] Account-level staff lookup error:', fallbackErr?.message || fallbackErr);
+      res.status(500).json({ success: false, error: 'Database Error' });
+      return null;
+    }
     res.status(404).json({ success: false, error: 'No Active Staff Member Found For This QR Code' });
     return null;
   }
