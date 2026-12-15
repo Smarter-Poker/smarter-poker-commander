@@ -73,9 +73,7 @@ export default async function handler(req, res) {
 
     // Registration stamps the venue member ID. Older app entries can still be
     // attributed by their linked player ID when no membership card was recorded.
-    let history = getSupabase()
-      .from('commander_tournament_entries')
-      .select(`
+    const BASE_SELECT = `
         id,
         tournament_id,
         player_name,
@@ -99,15 +97,30 @@ export default async function handler(req, res) {
           venue_id,
           current_entries
         )
-      `)
-      .eq('commander_tournaments.venue_id', member.venue_id)
-      .neq('status', 'cancelled');
-    history = member.user_id
-      ? history.or(`metadata->>member_id.eq.${member.id},and(metadata->>member_id.is.null,player_id.eq.${member.user_id})`)
-      : history.eq('metadata->>member_id', member.id);
-    const { data: entries, error: entriesErr } = await history
-      .order('registered_at', { ascending: false })
-      .limit(100);
+      `;
+    const buildHistoryQuery = (cols) => {
+      let q = getSupabase()
+        .from('commander_tournament_entries')
+        .select(cols)
+        .eq('commander_tournaments.venue_id', member.venue_id)
+        .neq('status', 'cancelled');
+      q = member.user_id
+        ? q.or(`metadata->>member_id.eq.${member.id},and(metadata->>member_id.is.null,player_id.eq.${member.user_id})`)
+        : q.eq('metadata->>member_id', member.id);
+      return q.order('registered_at', { ascending: false }).limit(100);
+    };
+
+    let { data: entries, error: entriesErr } = await buildHistoryQuery(
+      `bounties_collected, bounty_winnings, ${BASE_SELECT}`
+    );
+    if (
+      entriesErr &&
+      (entriesErr.code === '42703' ||
+        entriesErr.code === 'PGRST204' ||
+        /column .* does not exist/i.test(String(entriesErr.message || '')))
+    ) {
+      ({ data: entries, error: entriesErr } = await buildHistoryQuery(BASE_SELECT));
+    }
 
     if (entriesErr) {
       console.warn('Tournament results query error:', entriesErr);
@@ -124,6 +137,8 @@ export default async function handler(req, res) {
         ? Number(e.total_invested)
         : buyin + fee;
       const payout = Number(e.payout_amount) || 0;
+      const bountiesCollected = Math.max(0, Number(e.bounties_collected) || 0);
+      const bountyWinnings = Math.max(0, Number(e.bounty_winnings) || 0);
       return {
         id: e.id,
         tournament_id: e.tournament_id,
@@ -135,11 +150,13 @@ export default async function handler(req, res) {
         buyin_fee: fee,
         finish_position: e.finish_position || null,
         payout,
+        bounties_collected: bountiesCollected,
+        bounty_winnings: bountyWinnings,
         status: e.status,
         rebuys: e.rebuy_count || 0,
         addon: !!e.addon_taken,
         total_invested: invested,
-        net: payout - invested,
+        net: payout + bountyWinnings - invested,
         eliminated_at: e.eliminated_at || null
       };
     });
@@ -149,7 +166,8 @@ export default async function handler(req, res) {
       data: {
         member_id: member.id,
         results,
-        summary: summarize(results)
+        summary: summarize(results),
+        verified_career_profile: buildVerifiedCareerProfile(results),
       }
     });
 
@@ -207,4 +225,49 @@ function summarize(results) {
     : 0;
 
   return summary;
+}
+
+function buildVerifiedCareerProfile(results) {
+  const completed = (Array.isArray(results) ? results : []).filter((r) => {
+    if (!r) return false;
+    const entrySt = String(r.status || '').toLowerCase();
+    const tournSt = String(r.tournament_status || '').toLowerCase();
+    return tournSt === 'completed'
+      || Number(r.finish_position) > 0
+      || ['eliminated', 'cashed', 'winner'].includes(entrySt);
+  });
+
+  let totalCashes = 0;
+  let totalWins = 0;
+  let totalEarnings = 0;
+  let totalBountiesWon = 0;
+  let bestFinish = null;
+
+  for (const r of completed) {
+    const pos = Number(r.finish_position) || null;
+    const payout = Math.max(0, Number(r.payout) || 0);
+    const bountyCash = Math.max(0, Number(r.bounty_winnings) || 0);
+    const bountyCount = Math.max(0, Math.round(Number(r.bounties_collected) || 0));
+
+    if (payout > 0) totalCashes += 1;
+    if (pos === 1 || String(r.status || '').toLowerCase() === 'winner') totalWins += 1;
+    if (pos != null && (bestFinish === null || pos < bestFinish)) bestFinish = pos;
+    totalEarnings += payout + bountyCash;
+    totalBountiesWon += bountyCount;
+  }
+
+  const totalEvents = completed.length;
+  const itmPct = totalEvents > 0
+    ? Math.round((totalCashes / totalEvents) * 1000) / 10
+    : 0;
+
+  return {
+    total_events: totalEvents,
+    total_cashes: totalCashes,
+    total_wins: totalWins,
+    itm_pct: itmPct,
+    total_earnings: Math.round((totalEarnings + Number.EPSILON) * 100) / 100,
+    total_bounties_won: totalBountiesWon,
+    best_finish: bestFinish,
+  };
 }

@@ -39,6 +39,8 @@ import {
   PAYOUT_CURVE_PRESETS,
   getDefaultRedrawLevels,
   getDefaultPayoutPreset,
+  JURISDICTION_COMPLIANCE_PRESETS,
+  applyJurisdictionCompliancePreset,
 } from '../../../../src/lib/commander/tournamentAnalytics';
 
 function parseKeepApartGroupsInput(raw) {
@@ -425,6 +427,11 @@ export default function TournamentSettings() {
   const [lowStackBbWarning, setLowStackBbWarning] = useState('10');
   const [satelliteTargetSeatCost, setSatelliteTargetSeatCost] = useState('');
   const [keepApartGroupsInput, setKeepApartGroupsInput] = useState('');
+  const [jurisdictionPreset, setJurisdictionPreset] = useState('');
+  const [freerollMinCashHours, setFreerollMinCashHours] = useState('0');
+  const [freerollDiscountTierHours, setFreerollDiscountTierHours] = useState('0');
+  const [freerollStrictOnly, setFreerollStrictOnly] = useState(false);
+  const [bubbleProtectionEnabled, setBubbleProtectionEnabled] = useState(false);
   const [settingsBlob, setSettingsBlob] = useState({});
   const [payoutDenomination, setPayoutDenomination] = useState(5);
   const [bountyAmount, setBountyAmount] = useState('');
@@ -582,6 +589,19 @@ export default function TournamentSettings() {
       const satSeatCost = blob.target_seat_cost ?? blob.satellite_target_seat_cost ?? blob.satellite?.seat_value;
       setSatelliteTargetSeatCost(satSeatCost != null ? String(satSeatCost) : '');
       setKeepApartGroupsInput(formatKeepApartGroupsInput(blob.keep_apart_groups));
+      setJurisdictionPreset(blob.jurisdiction_preset || '');
+      setFreerollMinCashHours(
+        blob.freeroll_qualification?.min_cash_hours != null
+          ? String(blob.freeroll_qualification.min_cash_hours)
+          : '0'
+      );
+      setFreerollDiscountTierHours(
+        blob.freeroll_qualification?.discount_tier_hours != null
+          ? String(blob.freeroll_qualification.discount_tier_hours)
+          : '0'
+      );
+      setFreerollStrictOnly(Boolean(blob.freeroll_qualification?.strict_qualification_only));
+      setBubbleProtectionEnabled(Boolean(blob.bubble_protection_enabled));
       setPayoutDenomination(
         blob.payout_denomination === undefined || blob.payout_denomination === null
           ? 5
@@ -811,6 +831,19 @@ export default function TournamentSettings() {
     }
     next.keep_apart_groups = parseKeepApartGroupsInput(keepApartGroupsInput);
 
+    if (jurisdictionPreset) {
+      Object.assign(next, applyJurisdictionCompliancePreset(jurisdictionPreset, {}));
+    } else if (next.jurisdiction_preset !== undefined) {
+      delete next.jurisdiction_preset;
+    }
+    next.freeroll_qualification = {
+      ...(next.freeroll_qualification || {}),
+      min_cash_hours: Math.max(0, parseFloat(freerollMinCashHours) || 0),
+      discount_tier_hours: Math.max(0, parseFloat(freerollDiscountTierHours) || 0),
+      strict_qualification_only: Boolean(freerollStrictOnly),
+    };
+    next.bubble_protection_enabled = Boolean(bubbleProtectionEnabled);
+
     const denom = Number(payoutDenomination) || 1;
     next.payout_denomination = denom > 1 ? denom : 1;
 
@@ -1013,6 +1046,19 @@ export default function TournamentSettings() {
     setEarlyBirdCutoffLevel(eb?.cutoff_level != null ? String(eb.cutoff_level) : '1');
     const tr = tpl.tda_rules || tplSettings.tda_rules || null;
     setBbaPrecedence(tr?.bba_precedence === 'ante_first' ? 'ante_first' : 'bb_first');
+    setJurisdictionPreset(tplSettings.jurisdiction_preset || '');
+    setFreerollMinCashHours(
+      tplSettings.freeroll_qualification?.min_cash_hours != null
+        ? String(tplSettings.freeroll_qualification.min_cash_hours)
+        : '0'
+    );
+    setFreerollDiscountTierHours(
+      tplSettings.freeroll_qualification?.discount_tier_hours != null
+        ? String(tplSettings.freeroll_qualification.discount_tier_hours)
+        : '0'
+    );
+    setFreerollStrictOnly(Boolean(tplSettings.freeroll_qualification?.strict_qualification_only));
+    setBubbleProtectionEnabled(Boolean(tplSettings.bubble_protection_enabled));
     if (tplSettings.payout_denomination != null) {
       setPayoutDenomination(Number(tplSettings.payout_denomination) || 1);
     }
@@ -2056,6 +2102,106 @@ export default function TournamentSettings() {
                     placeholder={"Alex Smith, Jamie Smith\nChris Lee, Pat Lee"}
                     className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-[#F2F7FF]"
                   />
+                </div>
+              </div>
+
+              {/* Wave 4 Compliance Profile, Freeroll Cash-Hours Qualification & Bubble Protection */}
+              <div className="bg-[#0A1829] rounded-xl p-4 border border-[#1E3A5F] space-y-4">
+                <div>
+                  <span className="text-sm font-semibold text-[#F2F7FF] block">
+                    Jurisdiction Compliance, Freeroll Cash-Hours Gate &amp; Stone-Bubble Protection
+                  </span>
+                  <span className="text-xs text-[#A9BDD1]">
+                    Configure Regulatory Receipt Disclosures, Automated Cash-Hours Qualification For Freerolls, And Early-Bird Bubble Protection.
+                  </span>
+                </div>
+
+                <div>
+                  <label htmlFor="jurisdiction-compliance-profile" className="text-xs text-[#A9BDD1] block mb-1">
+                    Jurisdiction Compliance Profile
+                  </label>
+                  <select
+                    id="jurisdiction-compliance-profile"
+                    value={jurisdictionPreset}
+                    onChange={(e) => setJurisdictionPreset(e.target.value)}
+                    className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-[#F2F7FF]"
+                  >
+                    <option value="">Standard House Rules (Default)</option>
+                    {JURISDICTION_COMPLIANCE_PRESETS.map((preset) => (
+                      <option key={preset.id} value={preset.id}>
+                        {preset.name} ({preset.jurisdiction}) · {preset.feeLabel}
+                      </option>
+                    ))}
+                  </select>
+                  {jurisdictionPreset && (() => {
+                    const found = JURISDICTION_COMPLIANCE_PRESETS.find((p) => p.id === jurisdictionPreset);
+                    return found ? (
+                      <p className="text-[11px] text-[#A9BDD1] mt-1.5">
+                        {found.receiptDisclosure}
+                      </p>
+                    ) : null;
+                  })()}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                  <div>
+                    <label htmlFor="freeroll-min-cash-hours" className="text-xs text-[#A9BDD1] block mb-1">
+                      Freeroll Min Cash Hours (Full Tier)
+                    </label>
+                    <input
+                      id="freeroll-min-cash-hours"
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value={freerollMinCashHours}
+                      onChange={(e) => setFreerollMinCashHours(e.target.value)}
+                      className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-[#F2F7FF]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="freeroll-discount-hours" className="text-xs text-[#A9BDD1] block mb-1">
+                      Discount Tier Cash Hours (Partial)
+                    </label>
+                    <input
+                      id="freeroll-discount-hours"
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value={freerollDiscountTierHours}
+                      onChange={(e) => setFreerollDiscountTierHours(e.target.value)}
+                      className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-[#F2F7FF]"
+                    />
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F] flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#F2F7FF]">Strict Qualification Only</span>
+                    <SatinButton
+                      variant={freerollStrictOnly ? 'primary' : 'secondary'}
+                      size="sm"
+                      type="button"
+                      onClick={() => setFreerollStrictOnly((v) => !v)}
+                      aria-pressed={freerollStrictOnly}
+                    >
+                      {freerollStrictOnly ? 'Strict' : 'Fallback Paid'}
+                    </SatinButton>
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-lg bg-[#0D192E] border border-[#1E3A5F] flex items-center justify-between gap-3">
+                  <div>
+                    <span className="text-xs font-semibold text-[#F2F7FF] block">Early-Bird Stone-Bubble Protection</span>
+                    <span className="text-[11px] text-[#A9BDD1]">
+                      Refunds Buy-In Seat Voucher If An Early-Bird Or Online Pre-Registered Entrant Busts On The Exact Stone Bubble.
+                    </span>
+                  </div>
+                  <SatinButton
+                    variant={bubbleProtectionEnabled ? 'primary' : 'secondary'}
+                    size="sm"
+                    type="button"
+                    onClick={() => setBubbleProtectionEnabled((v) => !v)}
+                    aria-pressed={bubbleProtectionEnabled}
+                  >
+                    {bubbleProtectionEnabled ? 'Enabled' : 'Disabled'}
+                  </SatinButton>
                 </div>
               </div>
 

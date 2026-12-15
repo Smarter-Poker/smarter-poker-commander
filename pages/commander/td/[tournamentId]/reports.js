@@ -9,6 +9,7 @@ import { readActiveReceiptVenueBrand } from '../../../../src/lib/commander/recei
 import useTournamentToolSwitches from '../../../../src/hooks/useTournamentToolSwitches';
 import CommanderMetricCard from '../../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
@@ -34,6 +35,15 @@ import {
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { evaluateFloorCageExceptions } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import { toFloorCageRadarEntries } from '../../../../src/lib/commander/floorCageRadarEntries';
+import {
+    computeMultiDayEscrowLedger,
+    reconcilePhysicalBountyTokens,
+} from '../../../../src/lib/commander/tournamentAnalytics';
+
+const Wave4TdOperationsPanels = dynamic(
+    () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
+    { ssr: false }
+);
 
 const REPORT_ARRAYS = ['corrections', 'entries', 'cashiers', 'activities', 'discrepancies', 'unpaid_itm', 'standings', 'w2g_candidates', 'bounty_leaderboard', 'pause_history'];
 const REPORT_OBJECTS = ['summary', 'tournament', 'counts', 'variance', 'expected_in', 'actual_in', 'expected_out', 'actual_out', 'derivation'];
@@ -681,6 +691,15 @@ td.num, th.num { text-align: right; }
                         )}
                     </div>
                     )}
+
+                    {/* Wave 4: Multi-Day Prize Pool Escrow Sub-Ledger & Physical Bounty Token Custody Reconciliation */}
+                    <Wave4TdOperationsPanels
+                        mode="reports"
+                        reportData={reportData}
+                        radarEntries={radarEntries}
+                        escrowEngine={computeMultiDayEscrowLedger}
+                        bountyTokenEngine={reconcilePhysicalBountyTokens}
+                    />
 
                     {/* Tabs */}
                     <div className="flex gap-1.5 overflow-x-auto pb-1">

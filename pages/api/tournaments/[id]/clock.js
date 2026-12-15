@@ -56,10 +56,16 @@ import {
   evaluateFloorCageExceptions,
   summarizeMysteryBountyVault,
   PRESET_FLOOR_ANNOUNCEMENTS,
+  computeLivePaceDriftAndOverflow,
+  evaluateBubbleProtectionAndVipAlerts,
 } from '../../../../src/lib/commander/tournamentAnalytics';
 import { summarizeMysteryBountyPool } from '../../../../src/lib/commander/mysteryBounty';
 import { sanitizePauseReason } from '../../../../src/lib/commander/announcementVoices';
-import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
+import {
+  broadcastTableSync,
+  resolveTableTabletCaller,
+  denyWrongDeviceTable,
+} from '../../../../src/lib/commander/tableTabletAuth';
 import { lateRegistrationFeed, loadClockExtras, requestedClockExtras } from '../../../../src/lib/commander/clockExtras';
 import { loadScreenClockPreset } from '../../../../src/lib/commander/screenClockPreset';
 
@@ -305,7 +311,8 @@ const CLOCK_TOURNAMENT_COLUMNS = [
   'final_payouts', 'tournament_type', 'bounty_amount',
   'variant', 'is_multi_day', 'total_days', 'current_day', 'flight_label',
   'resume_time', 'late_registration_levels', 'late_reg_open', 'starting_chips',
-  'allows_rebuys', 'poker_venues(id,name,logo_url)'
+  'allows_rebuys', 'actual_start', 'scheduled_start', 'tables_remaining',
+  'poker_venues(id,name,logo_url)'
 ].join(', ');
 
 // See floor-view.js: the same clock_state backfill used to fire from this
@@ -516,6 +523,16 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
+      // Wave 4: Feature moment tagging is open to staff (directors & dealers) AND paired table tablets
+      if (req.body?.action === 'tag_feature_moment') {
+        const caller = await resolveTableTabletCaller(req, res, getSupabase(), {
+          allowDevice: true,
+          guardStaffImpl: guardWriteStaff,
+        });
+        if (!caller.ok) return;
+        return handleTagFeatureMoment(req, res, tournamentId, caller);
+      }
+
       // Clock actions remain staff-gated.
       const _g = await guardWriteStaff(req, res); if (!_g) return;
       // 2026-12-07 QA sweep: only directors run the clock. The one exception
@@ -1019,6 +1036,114 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       },
     };
 
+    // Wave 4 live telemetry bundle: pace drift & overflow table forecaster, VIP late-reg nudges, feature moments & jurisdiction compliance
+    const plannedTotalMinutes = Math.max(
+      60,
+      blindStructure.reduce((sum, r) => sum + Math.max(0, Number(r?.duration ?? r?.duration_minutes ?? 20) || 0), 0) || 360
+    );
+    const actualStartMs = tournament.actual_start ? Date.parse(tournament.actual_start) : NaN;
+    const elapsedPlayMinutes = Number.isFinite(actualStartMs) && serverNowMs > actualStartMs
+      ? Math.max(0, Math.round((serverNowMs - actualStartMs - totalPausedMs) / 60000))
+      : 0;
+    const tableMaxSeats = Math.max(2, Number(settings.table_max) || 9);
+    const activePlayersNow = Math.max(0, Number(tournament.players_remaining) || 0);
+    const allocatedTablesNow = Math.max(
+      1,
+      Number(tournament.tables_remaining)
+        || Number(settings.allocated_tables)
+        || Math.ceil(Math.max(1, activePlayersNow) / tableMaxSeats)
+    );
+    const recentWindowStartMs = serverNowMs - 30 * 60 * 1000;
+    const recentEntries30m = loadedEntries.length > 0
+      ? loadedEntries.filter((e) => e?.created_at && Date.parse(e.created_at) >= recentWindowStartMs).length
+      : Number(settings.recent_entries_30m) || 0;
+    const recentBusts30m = Number(settings.recent_busts_30m) || 0;
+    const paceDriftOverflow = computeLivePaceDriftAndOverflow({
+      totalEntries: Math.max(0, Number(tournament.current_entries) || loadedEntries.length || 0),
+      activePlayers: activePlayersNow,
+      elapsedMinutes: elapsedPlayMinutes,
+      plannedTotalMinutes,
+      allocatedTables: allocatedTablesNow,
+      tableMax: tableMaxSeats,
+      lateRegOpen: Boolean(isLateRegStillOpen),
+      entriesPer30Min: recentEntries30m,
+      bustsPer30Min: recentBusts30m,
+    });
+
+    let vipLateRegNudges = [];
+    if (isLateRegStillOpen) {
+      const minutesToLateRegClose = Number(
+        lateRegMetrics?.minutesUntilClose
+        ?? lateRegMetrics?.minutes_until_close
+        ?? Math.max(1, Math.round(remainingSeconds / 60))
+      );
+      const isAuthorizedFloor = fullNamesResolved ?? await clockCallerSeesFullNames(req, getSupabase(), tournament.venue_id);
+      let regularCashPlayers = [];
+      let registeredPlayerIds = [];
+      if (isAuthorizedFloor) {
+        if (Array.isArray(settings.regular_players_in_cash_games)) {
+          regularCashPlayers = settings.regular_players_in_cash_games;
+        } else if (minutesToLateRegClose > 0 && minutesToLateRegClose <= 45) {
+          try {
+            const [cashSessRes, regIdsRes] = await Promise.all([
+              getSupabase()
+                .from('commander_table_sessions')
+                .select('id, member_id, player_name, table_number')
+                .eq('venue_id', tournament.venue_id)
+                .eq('status', 'active')
+                .limit(100),
+              getSupabase()
+                .from('commander_tournament_entries')
+                .select('player_id, metadata')
+                .eq('tournament_id', tournamentId)
+                .neq('status', 'cancelled')
+                .limit(500),
+            ]);
+            if (cashSessRes.error) {
+              console.warn('[clock.js] VIP cash session lookup warning:', cashSessRes.error.message || cashSessRes.error);
+            }
+            if (regIdsRes.error) {
+              console.warn('[clock.js] VIP registered entries lookup warning:', regIdsRes.error.message || regIdsRes.error);
+            }
+            regularCashPlayers = (cashSessRes.data || [])
+              .filter((s) => s && s.member_id)
+              .map((s) => ({
+                player_id: String(s.member_id),
+                player_name: s.player_name || 'VIP Regular',
+                table_number: s.table_number ?? null,
+              }));
+            registeredPlayerIds = (regIdsRes.data || [])
+              .flatMap((r) => [r?.player_id, r?.metadata?.member_id])
+              .filter(Boolean)
+              .map(String);
+          } catch (vipErr) {
+            console.warn('[clock.js] VIP late-reg nudge lookup skipped:', vipErr?.message || vipErr);
+          }
+        }
+      }
+      const vipEval = evaluateBubbleProtectionAndVipAlerts({
+        payingPlaces: Number(tournament.paying_places) || 0,
+        bubbleProtectionEnabled: Boolean(settings.bubble_protection_enabled),
+        buyinAmount: Number(tournament.buyin_amount) || 0,
+        regularPlayersInCashGames: regularCashPlayers,
+        registeredPlayerIds,
+        minutesToLateRegClose,
+      });
+      vipLateRegNudges = vipEval.vipLateRegNudges;
+    }
+
+    const wave4Telemetry = {
+      pace_drift_overflow: paceDriftOverflow,
+      vip_late_reg_nudges: vipLateRegNudges,
+      feature_moments: (Array.isArray(settings.feature_moments) ? settings.feature_moments : []).slice(-20),
+      jurisdiction_compliance: {
+        preset: settings.jurisdiction_preset || null,
+        code: settings.jurisdiction_code || null,
+        fee_label: settings.fee_display_label || null,
+        disclosure: settings.receipt_compliance_disclosure || null,
+      },
+    };
+
     return res.status(200).json({
       success: true,
       data: {
@@ -1159,6 +1284,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           ),
         },
         wave3_telemetry: wave3Telemetry,
+        wave4_telemetry: wave4Telemetry,
         // Present only when requested via ?include=
         chips: publicChips,
         payouts: publicPayouts
@@ -1169,6 +1295,126 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
     return res.status(500).json({
       success: false,
       error: { code: 'SERVER_ERROR', message: 'Failed To Get Clock State' }
+    });
+  }
+}
+
+async function handleTagFeatureMoment(req, res, tournamentId, caller) {
+  try {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const { data: tournament, error: fetchError } = await getSupabase()
+      .from('commander_tournaments')
+      .select('id, venue_id, name, status, current_level, blind_structure, settings, updated_at')
+      .eq('id', tournamentId)
+      .maybeSingle();
+
+    if (fetchError || !tournament) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Tournament Not Found' },
+      });
+    }
+
+    if (caller.access === 'staff') {
+      if (denyCrossVenue(res, caller.staff, tournament)) return;
+    } else if (String(caller.venueId ?? '') !== String(tournament.venue_id ?? '')) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'VENUE_MISMATCH', message: 'Device Credential Is Locked To Another Venue' },
+      });
+    }
+
+    const rawTableNum = req.body?.table_number;
+    const hasExplicitTable = rawTableNum !== undefined && rawTableNum !== null && rawTableNum !== '';
+    if (caller.access === 'device' && hasExplicitTable && denyWrongDeviceTable(res, caller, rawTableNum)) {
+      return;
+    }
+    const tableNumber = hasExplicitTable
+      ? Number(rawTableNum)
+      : (caller.tableNumber != null ? Number(caller.tableNumber) : null);
+    if (hasExplicitTable && (!Number.isInteger(tableNumber) || tableNumber <= 0)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'table_number Must Be A Positive Integer' },
+      });
+    }
+
+    const momentType = typeof req.body?.moment_type === 'string' && req.body.moment_type.trim()
+      ? req.body.moment_type.trim().slice(0, 64)
+      : 'notable_pot';
+    const summary = typeof req.body?.summary === 'string' ? req.body.summary.trim().slice(0, 500) : '';
+    if (!summary && !req.body?.moment_type) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Feature Moment Summary Or moment_type Required' },
+      });
+    }
+    const playerName = typeof req.body?.player_name === 'string' && req.body.player_name.trim()
+      ? req.body.player_name.trim().slice(0, 120)
+      : null;
+    const structureRows = parseBlindStructure(tournament.blind_structure);
+    const resolvedLevel = req.body?.level !== undefined && req.body?.level !== null && req.body?.level !== ''
+      ? Number(req.body.level)
+      : (displayLevelNumber(structureRows, Number(tournament.current_level) || 0) || 1);
+
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const moment = {
+      id: `fm_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
+      moment_type: momentType,
+      table_number: Number.isFinite(tableNumber) ? tableNumber : null,
+      player_name: playerName,
+      summary: summary || momentType,
+      level: Number.isFinite(resolvedLevel) ? resolvedLevel : 1,
+      created_at: nowIso,
+    };
+
+    let nextMoments = [];
+    const patched = await applyTournamentSettingsPatch(getSupabase(), {
+      tournamentId,
+      venueId: tournament.venue_id,
+      computePatch: (fresh) => {
+        const prev = Array.isArray(fresh.feature_moments) ? fresh.feature_moments : [];
+        nextMoments = [...prev, moment].slice(-100);
+        return { feature_moments: nextMoments };
+      },
+    });
+    if (patched.notFound) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+    }
+    if (patched.conflict) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' },
+      });
+    }
+    if (patched.error) {
+      console.warn('[clock.js] tag_feature_moment save failed:', patched.error.message || patched.error);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DB_ERROR', message: 'Failed To Save Feature Moment' },
+      });
+    }
+
+    broadcastTableSync({
+      venueId: tournament.venue_id,
+      tournamentId,
+      tableNumber: moment.table_number,
+      reason: 'feature_moment_tagged',
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        moment,
+        feature_moments: nextMoments,
+      },
+    });
+  } catch (err) {
+    console.warn('[clock.js] tag_feature_moment exception:', err?.message || err);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'SERVER_ERROR', message: 'Failed To Tag Feature Moment' },
     });
   }
 }

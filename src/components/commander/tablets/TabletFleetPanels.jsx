@@ -62,7 +62,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { SatinButton, SatinPanel } from '../shared/Satin';
+import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, apiError } from '../../../lib/commander/apiShape';
 import { formatLastSeen } from '../../../lib/commander/floorAttention';
@@ -855,6 +855,18 @@ export function FullscreenTableChrome({
     };
   }, []);
 
+  const [momentStripOpen, setMomentStripOpen] = useState(false);
+  const [momentSeatNum, setMomentSeatNum] = useState('');
+  const [momentBusyKey, setMomentBusyKey] = useState('');
+  const [bagProofOpen, setBagProofOpen] = useState(false);
+  const [bagProofEntryId, setBagProofEntryId] = useState('');
+  const [bagProofSeal, setBagProofSeal] = useState('');
+  const [bagProofChips, setBagProofChips] = useState('');
+  const [bagProofPhotoRef, setBagProofPhotoRef] = useState('');
+  const [bagProofDealerBadge, setBagProofDealerBadge] = useState('');
+  const [bagProofPlayerPin, setBagProofPlayerPin] = useState('');
+  const [bagProofBusy, setBagProofBusy] = useState(false);
+
   useEffect(() => {
     setSeatTimeBanks({});
     setSelectedTimeBankSeat(null);
@@ -1043,6 +1055,109 @@ export function FullscreenTableChrome({
       setBreakReadyBusy(false);
     }
   }, [fullscreenTable?.tournament_id, fullscreenTableNum, breakReadyBusy, breakReady, haptic, commanderFetchFn, parseApiResponse, broadcastChange, setToast]);
+
+  const handleTagFullscreenFeatureMoment = useCallback(async (momentType, label) => {
+    const tid = fullscreenTable?.tournament_id;
+    const tNum = Number(fullscreenTableNum);
+    if (!tid || !Number.isInteger(tNum) || tNum <= 0 || momentBusyKey) return;
+    haptic?.();
+    const matchedSeat = momentSeatNum
+      ? fullscreenSeats.find((p) => String(p?.seat_number) === String(momentSeatNum))
+      : null;
+    setMomentBusyKey(momentType);
+    try {
+      const fetchFn = commanderFetchFn || commanderFetch;
+      const r = await fetchFn(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'tag_feature_moment',
+          moment_type: momentType,
+          label,
+          summary: `${label} At Table ${tNum}${matchedSeat?.player_name ? ` (${matchedSeat.player_name})` : ''}`,
+          table_number: tNum,
+          seat_number: matchedSeat?.seat_number ?? (momentSeatNum ? Number(momentSeatNum) : null),
+          player_name: matchedSeat?.player_name || null,
+        }),
+      });
+      const j = parseApiResponse ? await parseApiResponse(r) : await r.json().catch(() => null);
+      if (r.ok && j?.success !== false) {
+        broadcastChange?.('tournaments');
+        setToast?.({
+          type: 'success',
+          text: `Tagged ${label} On Table ${tNum}${matchedSeat?.player_name ? ` (${matchedSeat.player_name})` : ''}`,
+        });
+      } else {
+        setToast?.({ type: 'error', text: apiError(j, 'Could Not Tag Feature Moment') });
+      }
+    } catch {
+      setToast?.({ type: 'error', text: 'Network Error Tagging Feature Moment' });
+    } finally {
+      setMomentBusyKey('');
+    }
+  }, [fullscreenTable?.tournament_id, fullscreenTableNum, momentBusyKey, momentSeatNum, fullscreenSeats, haptic, commanderFetchFn, parseApiResponse, broadcastChange, setToast]);
+
+  const handleFullscreenBagPhotoAttach = useCallback((e) => {
+    const file = e?.target?.files?.[0];
+    if (!file) return;
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    const cleanName = String(file.name || 'bag.jpg').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 40);
+    setBagProofPhotoRef(`BAGPHOTO-T${fullscreenTableNum || '0'}-${stamp}-${cleanName}`);
+  }, [fullscreenTableNum]);
+
+  const handleSubmitFullscreenBagProof = useCallback(async (e) => {
+    e?.preventDefault?.();
+    const tid = fullscreenTable?.tournament_id;
+    const tNum = Number(fullscreenTableNum);
+    if (!tid || bagProofBusy) return;
+    if (!bagProofDealerBadge.trim()) {
+      setToast?.({ type: 'error', text: 'Enter Dealer Badge Or PIN To Sign Off.' });
+      return;
+    }
+    if (!/^\d{4}$/.test(bagProofPlayerPin.trim())) {
+      setToast?.({ type: 'error', text: 'Enter Player 4-Digit Confirmation PIN.' });
+      return;
+    }
+    const activeIds = fullscreenSeats
+      .map((s) => s?.entry_id || s?.id)
+      .filter((v) => typeof v === 'string' && v.trim().length > 0);
+    const entryIds = bagProofEntryId ? [bagProofEntryId] : activeIds;
+    setBagProofBusy(true);
+    try {
+      const fetchFn = commanderFetchFn || commanderFetch;
+      const r = await fetchFn(`/api/commander/tournaments/${encodeURIComponent(tid)}/bag-and-tag`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(entryIds.length > 0 ? { entry_ids: entryIds } : {}),
+          table_number: Number.isInteger(tNum) ? tNum : undefined,
+          bag_seal_number: bagProofSeal.trim() || undefined,
+          verified_chips: bagProofChips ? Number(bagProofChips) : undefined,
+          bag_photo_ref: bagProofPhotoRef.trim() || undefined,
+          photo_proof_ref: bagProofPhotoRef.trim() || undefined,
+          dealer_verified_by: bagProofDealerBadge.trim(),
+          dealer_badge: bagProofDealerBadge.trim(),
+          player_confirmed: true,
+          player_pin_confirm: bagProofPlayerPin.trim(),
+          dual_pin_verified: true,
+        }),
+      });
+      const j = parseApiResponse ? await parseApiResponse(r) : await r.json().catch(() => null);
+      if (r.ok && j?.success !== false) {
+        broadcastChange?.('tournaments');
+        setBagProofOpen(false);
+        setBagProofPlayerPin('');
+        setToast?.({ type: 'success', text: `Bag Photo Proof & Dual-PIN Sign-Off Recorded For Table ${tNum}` });
+        onStacksSaved?.();
+      } else {
+        setToast?.({ type: 'error', text: apiError(j, 'Bag-And-Tag Sign-Off Failed') });
+      }
+    } catch {
+      setToast?.({ type: 'error', text: 'Network Error Submitting Bag-And-Tag Proof' });
+    } finally {
+      setBagProofBusy(false);
+    }
+  }, [fullscreenTable?.tournament_id, fullscreenTableNum, bagProofBusy, bagProofDealerBadge, bagProofPlayerPin, bagProofEntryId, bagProofSeal, bagProofChips, bagProofPhotoRef, fullscreenSeats, commanderFetchFn, parseApiResponse, broadcastChange, setToast, onStacksSaved]);
 
   if (!fullscreenTable) return null;
 
@@ -1323,7 +1438,38 @@ export function FullscreenTableChrome({
               </SatinButton>
             )}
 
-        {/* Shot Clock Button (Table-Tablet Live Action Clock Enabled Per Tournament) */}
+            {isTournamentTable(fullscreenTable) && fullscreenTable.tournament_id && (
+              <SatinButton
+                variant={momentStripOpen ? 'primary' : 'secondary'}
+                size="md"
+                pressed={momentStripOpen}
+                data-testid="fullscreen-tag-moment-toggle"
+                style={{ minHeight: 46 }}
+                onClick={() => { haptic(); setMomentStripOpen((v) => !v); }}
+              >
+                <Radio size={16} color="#F2F7FF" aria-hidden="true" /> Tag Moment
+              </SatinButton>
+            )}
+
+            {isTournamentTable(fullscreenTable) && fullscreenTable.tournament_id && (
+              <SatinButton
+                variant="secondary"
+                size="md"
+                data-testid="fullscreen-bag-photo-btn"
+                style={{ minHeight: 46 }}
+                onClick={() => {
+                  haptic();
+                  const firstEntry = fullscreenSeats.find((s) => s && (s.entry_id || s.id));
+                  setBagProofEntryId(firstEntry ? String(firstEntry.entry_id || firstEntry.id) : '');
+                  setBagProofChips(firstEntry?.current_chips ? String(firstEntry.current_chips) : '');
+                  setBagProofOpen(true);
+                }}
+              >
+                <Camera size={16} color="#F2F7FF" aria-hidden="true" /> Bag Photo Proof
+              </SatinButton>
+            )}
+
+            {/* Shot Clock Button (Table-Tablet Live Action Clock via normalizeShotClockConfig + TD fleet_shot_clock_active) */}
         {isTournamentTable(fullscreenTable) && effectiveShotClockEnabled && (() => {
           const scDuration = shotClockCfg.seconds || 30;
           const scActive = shotClockSeconds !== null;
@@ -1547,6 +1693,201 @@ export function FullscreenTableChrome({
             </SatinButton>
           )}
         </div>
+      )}
+
+      {isTournamentTable(fullscreenTable) && fullscreenTable.tournament_id && momentStripOpen && (
+        <div
+          data-testid="fullscreen-feature-moment-strip"
+          style={{
+            position: 'absolute', bottom: isBreakOrPaused ? 132 : 72, left: '50%', transform: 'translateX(-50%)', zIndex: 74,
+            display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center',
+            padding: '8px 12px', borderRadius: 12,
+            background: '#0D192E', border: '1.5px solid #1054AE',
+            boxShadow: '0 6px 24px rgba(0,0,0,0.55)',
+          }}
+        >
+          <span style={{ fontSize: 11, fontWeight: 800, color: '#F2F7FF', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            Feature Moment
+          </span>
+          <select
+            aria-label="Feature Moment Seat"
+            value={momentSeatNum}
+            onChange={(e) => setMomentSeatNum(e.target.value)}
+            style={{
+              minHeight: 38, padding: '4px 8px', borderRadius: 8,
+              border: '1px solid #445E77', background: '#0A1829', color: '#F2F7FF', fontSize: 12, fontWeight: 700,
+            }}
+          >
+            <option value="">Table {n}</option>
+            {fullscreenSeats
+              .filter((s) => s && Number(s.seat_number) > 0)
+              .map((s) => (
+                <option key={s.seat_number} value={String(s.seat_number)}>
+                  S{s.seat_number} · {s.player_name || `Seat ${s.seat_number}`}
+                </option>
+              ))}
+          </select>
+          {[
+            { key: 'all_in', label: 'All-In' },
+            { key: 'double_up', label: 'Double-Up' },
+            { key: 'knockout', label: 'Knockout' },
+            { key: 'mystery_pull', label: 'Mystery Pull' },
+          ].map((m) => (
+            <SatinButton
+              key={m.key}
+              variant="primary"
+              size="sm"
+              disabled={Boolean(momentBusyKey)}
+              data-testid={`fullscreen-moment-${m.key}`}
+              onClick={() => handleTagFullscreenFeatureMoment(m.key, m.label)}
+              style={{ minHeight: 38, padding: '4px 12px', fontSize: 12, fontWeight: 800 }}
+            >
+              {momentBusyKey === m.key ? 'Tagging...' : m.label}
+            </SatinButton>
+          ))}
+          <SatinButton
+            variant="ghost"
+            size="sm"
+            onClick={() => setMomentStripOpen(false)}
+            style={{ minHeight: 38, padding: '4px 8px' }}
+          >
+            <X size={14} aria-hidden="true" />
+          </SatinButton>
+        </div>
+      )}
+
+      {bagProofOpen && (
+        <SatinDialog
+          id="fullscreen-bag-photo-proof"
+          open={bagProofOpen}
+          onDismiss={() => !bagProofBusy && setBagProofOpen(false)}
+          label="Bag-And-Tag Photo Proof And Dual-PIN Sign-Off"
+          style={{ maxWidth: 480, width: '100%', padding: 20, background: '#0A1829', border: '1px solid #445E77', borderRadius: 16 }}
+        >
+          <form onSubmit={handleSubmitFullscreenBagProof} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: '#F2F7FF' }}>
+                Bag Photo Proof &amp; Dual-PIN · Table {n}
+              </h3>
+              <SatinButton
+                variant="ghost"
+                size="sm"
+                type="button"
+                aria-label="Close Bag Photo Proof"
+                onClick={() => setBagProofOpen(false)}
+                style={{ minHeight: 38, minWidth: 38 }}
+              >
+                <X size={16} aria-hidden="true" />
+              </SatinButton>
+            </div>
+            <label style={{ fontSize: 12, fontWeight: 700, color: '#A9BDD1' }}>
+              Seated Player
+              <select
+                value={bagProofEntryId}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setBagProofEntryId(val);
+                  const found = fullscreenSeats.find((s) => String(s?.entry_id || s?.id) === val);
+                  if (found?.current_chips) setBagProofChips(String(found.current_chips));
+                }}
+                style={{ display: 'block', width: '100%', marginTop: 4, minHeight: 40, borderRadius: 8, border: '1px solid #445E77', background: '#0D192E', color: '#F2F7FF', padding: '6px 10px' }}
+              >
+                <option value="">All Active Table Seats</option>
+                {fullscreenSeats
+                  .filter((s) => s && (s.entry_id || s.id))
+                  .map((s) => (
+                    <option key={s.entry_id || s.id} value={String(s.entry_id || s.id)}>
+                      S{s.seat_number} · {s.player_name || 'Player'} ({Number(s.current_chips || 0).toLocaleString()})
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <label style={{ fontSize: 12, fontWeight: 700, color: '#A9BDD1' }}>
+                Bag Seal #
+                <input
+                  type="text"
+                  value={bagProofSeal}
+                  onChange={(e) => setBagProofSeal(e.target.value)}
+                  placeholder="SEAL-104"
+                  style={{ display: 'block', width: '100%', marginTop: 4, minHeight: 40, borderRadius: 8, border: '1px solid #445E77', background: '#0D192E', color: '#F2F7FF', padding: '6px 10px' }}
+                />
+              </label>
+              <label style={{ fontSize: 12, fontWeight: 700, color: '#A9BDD1' }}>
+                Verified Chips
+                <input
+                  type="number"
+                  value={bagProofChips}
+                  onChange={(e) => setBagProofChips(e.target.value)}
+                  placeholder="145000"
+                  style={{ display: 'block', width: '100%', marginTop: 4, minHeight: 40, borderRadius: 8, border: '1px solid #445E77', background: '#0D192E', color: '#F2F7FF', padding: '6px 10px' }}
+                />
+              </label>
+            </div>
+            <label style={{ fontSize: 12, fontWeight: 700, color: '#A9BDD1' }}>
+              Bag Photo Reference (Capture Or Enter Seal Photo Ref)
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleFullscreenBagPhotoAttach}
+                style={{ display: 'block', width: '100%', marginTop: 4, fontSize: 12, color: '#A9BDD1' }}
+              />
+              <input
+                type="text"
+                value={bagProofPhotoRef}
+                onChange={(e) => setBagProofPhotoRef(e.target.value)}
+                placeholder="BAGPHOTO-T01-SEAL"
+                style={{ display: 'block', width: '100%', marginTop: 6, minHeight: 38, borderRadius: 8, border: '1px solid #445E77', background: '#0D192E', color: '#F2F7FF', padding: '6px 10px' }}
+              />
+            </label>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <label style={{ fontSize: 12, fontWeight: 700, color: '#A9BDD1' }}>
+                Dealer Badge / PIN
+                <input
+                  type="text"
+                  value={bagProofDealerBadge}
+                  onChange={(e) => setBagProofDealerBadge(e.target.value)}
+                  placeholder="DLR-204"
+                  style={{ display: 'block', width: '100%', marginTop: 4, minHeight: 40, borderRadius: 8, border: '1px solid #445E77', background: '#0D192E', color: '#F2F7FF', padding: '6px 10px' }}
+                />
+              </label>
+              <label style={{ fontSize: 12, fontWeight: 700, color: '#A9BDD1' }}>
+                Player 4-Digit PIN
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={bagProofPlayerPin}
+                  onChange={(e) => setBagProofPlayerPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  placeholder="4 Digits"
+                  style={{ display: 'block', width: '100%', marginTop: 4, minHeight: 40, borderRadius: 8, border: '1px solid #445E77', background: '#0D192E', color: '#F2F7FF', padding: '6px 10px' }}
+                />
+              </label>
+            </div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+              <SatinButton
+                variant="secondary"
+                size="md"
+                type="button"
+                disabled={bagProofBusy}
+                onClick={() => setBagProofOpen(false)}
+                style={{ flex: 1, minHeight: 44 }}
+              >
+                Cancel
+              </SatinButton>
+              <SatinButton
+                variant="primary"
+                size="md"
+                type="submit"
+                disabled={bagProofBusy}
+                style={{ flex: 1, minHeight: 44 }}
+              >
+                {bagProofBusy ? 'Submitting...' : 'Confirm Bag & Sign-Off'}
+              </SatinButton>
+            </div>
+          </form>
+        </SatinDialog>
       )}
 
       {movingPlayer && (

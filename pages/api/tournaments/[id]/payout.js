@@ -34,6 +34,8 @@ import {
   calculateIcmDeal,
   calculateSatellitePayouts as calculateWave3SatellitePayouts,
   detectMilestoneQualifiers,
+  buildTaxComplianceFormsSummary,
+  reconcileSplitTenderSettlement,
 } from '../../../../src/lib/commander/tournamentAnalytics';
 
 // 2026-12-10 route audit (CMD-B). Recording what a place is paid, saving a
@@ -627,6 +629,9 @@ export function buildPayoutTable(tournament, pool, fieldSize) {
 async function handleGetPayouts(req, res, tournamentId, staff) {
   try {
     const { mode } = req.query;
+    if (String(req.query?.express_queue || '') === '1' || mode === 'express_queue') {
+      return handleExpressPayoutQueue(req, res, tournamentId, staff);
+    }
 
     // Get tournament details
     const { data: tournament, error: tErr } = await getSupabase()
@@ -1482,6 +1487,187 @@ async function handleClaimMilestoneSeat(req, res, tournamentId, staff) {
   }
 }
 
+function isExpressEntryPaid(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  const st = String(entry.payout_status || '').toLowerCase();
+  if (st === 'voided') return false;
+  return st === 'paid' || Boolean(entry.paid_at) || Boolean(entry.paid_by) || Boolean(entry.metadata?.payout_paid);
+}
+
+async function handleTaxFormsPreview(req, res, tournamentId, staff) {
+  try {
+    const { data: tournament, error: tErr } = await getSupabase()
+      .from('commander_tournaments')
+      .select('*')
+      .eq('id', tournamentId)
+      .maybeSingle();
+
+    if (tErr) throw tErr;
+    if (!tournament) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+    }
+    if (denyCrossVenue(res, staff, tournament)) return;
+
+    const entryId = req.body?.entry_id ? String(req.body.entry_id).trim() : '';
+    let entry = null;
+    if (entryId) {
+      const { data: entryRow, error: entryErr } = await getSupabase()
+        .from('commander_tournament_entries')
+        .select('id, tournament_id, player_id, player_name, finish_position, payout_amount, total_invested, rebuy_count, addon_taken, metadata')
+        .eq('id', entryId)
+        .eq('tournament_id', tournamentId)
+        .maybeSingle();
+      if (entryErr) throw entryErr;
+      if (!entryRow && req.body?.gross_payout === undefined) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'ENTRY_NOT_FOUND', message: 'Tournament Entry Not Found' },
+        });
+      }
+      entry = entryRow || null;
+    }
+
+    const defaultBuyin = (Number(tournament.buyin_amount) || 0) + (Number(tournament.buyin_fee) || 0);
+    const resolvedGross = req.body?.gross_payout !== undefined && req.body?.gross_payout !== null && req.body?.gross_payout !== ''
+      ? Number(req.body.gross_payout)
+      : (Number(entry?.payout_amount) || 0);
+    const resolvedBuyin = req.body?.buyin_cost !== undefined && req.body?.buyin_cost !== null && req.body?.buyin_cost !== ''
+      ? Number(req.body.buyin_cost)
+      : (entry ? entryBuyinCost(tournament, entry) : defaultBuyin);
+
+    const taxSummary = buildTaxComplianceFormsSummary({
+      playerName: req.body?.player_name || entry?.player_name || 'Winner',
+      tinProvided: req.body?.tin_provided !== undefined
+        ? Boolean(req.body.tin_provided)
+        : (entry?.metadata?.tin_provided !== false),
+      isForeignPlayer: Boolean(
+        req.body?.is_foreign_player ?? req.body?.is_foreign ?? entry?.metadata?.is_foreign_player
+      ),
+      foreignTreatyExempt: Boolean(
+        req.body?.foreign_treaty_exempt ?? req.body?.treaty_exempt ?? entry?.metadata?.foreign_treaty_exempt
+      ),
+      grossPayout: Number.isFinite(resolvedGross) ? resolvedGross : 0,
+      buyinCost: Number.isFinite(resolvedBuyin) ? resolvedBuyin : 0,
+      splitRecipients: Array.isArray(req.body?.split_recipients) ? req.body.split_recipients : [],
+    });
+
+    let persisted = false;
+    if (entry && req.body?.persist !== false) {
+      const prevMeta = (entry.metadata && typeof entry.metadata === 'object' && !Array.isArray(entry.metadata))
+        ? entry.metadata
+        : {};
+      const { error: metaErr } = await getSupabase()
+        .from('commander_tournament_entries')
+        .update({
+          metadata: {
+            ...prevMeta,
+            tax_forms_summary: taxSummary,
+          },
+        })
+        .eq('id', entry.id)
+        .eq('tournament_id', tournamentId);
+      if (metaErr) {
+        console.warn('[payout] tax_forms_summary metadata persist warning:', metaErr.message || metaErr);
+      } else {
+        persisted = true;
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        entry_id: entry?.id || (entryId || null),
+        persisted,
+        tax_forms_summary: taxSummary,
+      },
+    });
+  } catch (error) {
+    console.warn('Tax forms preview error:', error);
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Compute Tax Forms Summary' } });
+  }
+}
+
+async function handleExpressPayoutQueue(req, res, tournamentId, staff) {
+  try {
+    const { data: tournament, error: tErr } = await getSupabase()
+      .from('commander_tournaments')
+      .select('*')
+      .eq('id', tournamentId)
+      .maybeSingle();
+
+    if (tErr) throw tErr;
+    if (!tournament) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+    }
+    if (denyCrossVenue(res, staff, tournament)) return;
+
+    // Select ONLY real commander_tournament_entries columns (NEVER payout_paid!)
+    const { rows: entries } = await readAllPages(
+      () => getSupabase()
+        .from('commander_tournament_entries')
+        .select('id, tournament_id, player_id, player_name, status, finish_position, payout_amount, payout_position, payout_status, paid_at, paid_by, total_invested, rebuy_count, addon_taken, eliminated_at, metadata, profiles(display_name, avatar_url)')
+        .eq('tournament_id', tournamentId)
+        .neq('status', 'cancelled'),
+      { maxRows: 50000 }
+    );
+
+    const unpaidItm = (entries || [])
+      .filter((e) => {
+        if (!e) return false;
+        const st = String(e.status || '').toLowerCase();
+        const isElimOrPlaced = ['eliminated', 'cashed', 'winner'].includes(st) || Number(e.finish_position) > 0;
+        return isElimOrPlaced && (Number(e.payout_amount) || 0) > 0 && !isExpressEntryPaid(e);
+      })
+      .sort((a, b) => (Number(a.finish_position) || 9999) - (Number(b.finish_position) || 9999))
+      .map((e) => {
+        const gross = Number(e.payout_amount) || 0;
+        const buyinCost = entryBuyinCost(tournament, e);
+        const netWinnings = Math.max(0, Math.round(((gross - buyinCost) + Number.EPSILON) * 100) / 100);
+        const pName = e.profiles?.display_name || e.player_name || 'Player';
+        const taxForms = e?.metadata?.tax_forms_summary || buildTaxComplianceFormsSummary({
+          playerName: pName,
+          tinProvided: e?.metadata?.tin_provided !== false,
+          isForeignPlayer: Boolean(e?.metadata?.is_foreign_player),
+          foreignTreatyExempt: Boolean(e?.metadata?.foreign_treaty_exempt),
+          grossPayout: gross,
+          buyinCost,
+          splitRecipients: Array.isArray(e?.metadata?.tax_split_recipients) ? e.metadata.tax_split_recipients : [],
+        });
+        return {
+          entry_id: e.id,
+          player_id: e.player_id || null,
+          player_name: pName,
+          status: e.status,
+          finish_position: Number(e.finish_position) || null,
+          payout_amount: gross,
+          buyin_cost: buyinCost,
+          net_winnings: netWinnings,
+          w2g_required: netWinnings > 5000,
+          payout_paid: false,
+          payout_status: e.payout_status || 'pending',
+          eliminated_at: e.eliminated_at || null,
+          tax_forms_summary: taxForms,
+        };
+      });
+
+    const totalUnpaidAmount = Math.round(
+      (unpaidItm.reduce((s, r) => s + r.payout_amount, 0) + Number.EPSILON) * 100
+    ) / 100;
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        express_payout_queue: unpaidItm,
+        unpaid_count: unpaidItm.length,
+        total_unpaid_amount: totalUnpaidAmount,
+      },
+    });
+  } catch (error) {
+    console.warn('Express payout queue error:', error);
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Load Express Payout Queue' } });
+  }
+}
+
 async function handlePayout(req, res, tournamentId, staff) {
   const action = typeof req.body?.action === 'string' ? req.body.action.trim().toLowerCase() : '';
   if (action === 'calculate_deal') {
@@ -1496,6 +1682,12 @@ async function handlePayout(req, res, tournamentId, staff) {
   if (action === 'claim_milestone_seat') {
     return handleClaimMilestoneSeat(req, res, tournamentId, staff);
   }
+  if (action === 'tax_forms_preview') {
+    return handleTaxFormsPreview(req, res, tournamentId, staff);
+  }
+  if (action === 'express_payout_queue') {
+    return handleExpressPayoutQueue(req, res, tournamentId, staff);
+  }
 
   const { player_id, place } = req.body || {};
   const amount = Number(req.body?.amount);
@@ -1505,6 +1697,24 @@ async function handlePayout(req, res, tournamentId, staff) {
   // A walk-in entry has no player account, so entry_id alone must identify it.
   if ((!player_id && !req.body?.entry_id) || !place || !Number.isFinite(amount) || amount < 0) {
     return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'player_id Or entry_id, place, And A Non-Negative amount Required' } });
+  }
+
+  let splitTenderSettlement = null;
+  if (Array.isArray(req.body?.split_tenders) && req.body.split_tenders.length > 0) {
+    splitTenderSettlement = reconcileSplitTenderSettlement({
+      totalDue: amount,
+      tenders: req.body.split_tenders,
+    });
+    if (!splitTenderSettlement.balanced || splitTenderSettlement.shortfall > 0) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'UNBALANCED_SPLIT_TENDER',
+          message: 'Split Tender Payout Breakdown Must Equal The Recorded Payout Amount',
+          settlement: splitTenderSettlement,
+        },
+      });
+    }
   }
 
   try {
@@ -1580,6 +1790,32 @@ async function handlePayout(req, res, tournamentId, staff) {
 
     if (error) throw error;
 
+    if (splitTenderSettlement && entry?.id) {
+      const prevMeta = (entry.metadata && typeof entry.metadata === 'object' && !Array.isArray(entry.metadata))
+        ? entry.metadata
+        : {};
+      const { error: splitMetaErr } = await getSupabase()
+        .from('commander_tournament_entries')
+        .update({
+          metadata: {
+            ...prevMeta,
+            split_tenders: splitTenderSettlement.tenders,
+            split_tender_summary: splitTenderSettlement,
+          },
+        })
+        .eq('id', entry.id)
+        .eq('tournament_id', tournamentId);
+      if (splitMetaErr) {
+        console.warn('[payout] split_tenders metadata update warning:', splitMetaErr.message || splitMetaErr);
+      } else {
+        entry.metadata = {
+          ...prevMeta,
+          split_tenders: splitTenderSettlement.tenders,
+          split_tender_summary: splitTenderSettlement,
+        };
+      }
+    }
+
     // ── W-2G ──
     // 2026-08-20 fix. This used to fire on gross >= 5000 and record the flat
     // advertised buy-in as the wager, which was wrong twice over: a $5,000
@@ -1626,6 +1862,7 @@ async function handlePayout(req, res, tournamentId, staff) {
       data: {
         entry,
         payout_slips_dispatched: payoutSlipsDispatched,
+        ...(splitTenderSettlement ? { split_tender_settlement: splitTenderSettlement } : {}),
         compliance_flags: singleCompliance.w2g_required ? [singleCompliance] : [],
         // Surfaced so the cage screen can stop the player at the window
         // instead of discovering the form after they have left.
