@@ -357,7 +357,7 @@ export default async function handler(req, res) {
 
     const { data: settingsRow, error: fetchErr } = await supabase
       .from('commander_venue_settings')
-      .select('desk_customization')
+      .select('room_open, desk_customization')
       .eq('venue_id', venue_id)
       .maybeSingle();
 
@@ -453,6 +453,7 @@ export default async function handler(req, res) {
           bilingual_tv_mode: bilingualTvMode,
           tv_automation: tvAutomation,
           rewards_ladder: rewardsLadder,
+          room_open: settingsRow?.room_open !== false,
         },
       });
     }
@@ -743,7 +744,14 @@ export default async function handler(req, res) {
       const results = await runInBatches(rawFleetSnapshot.devices, 10, async (entry) => {
         const existing = byId.get(String(entry.device_id));
         if (!existing) {
-          return { device_id: entry.device_id, device_name: entry.device_name || entry.device_id, ok: false, error: 'Device Removed' };
+          return {
+            device_id: entry.device_id,
+            device_name: entry.device_name || entry.device_id,
+            ok: true,
+            skipped: true,
+            reason: 'Device Removed',
+            error: null,
+          };
         }
         const cfg = existing.config && typeof existing.config === 'object' && !Array.isArray(existing.config)
           ? { ...existing.config }
@@ -772,12 +780,14 @@ export default async function handler(req, res) {
           device_id: entry.device_id,
           device_name: existing.device_name || entry.device_name || entry.device_id,
           ok: !upErr && Boolean(updated),
+          skipped: false,
           error: upErr || !updated ? 'Could Not Restore' : null,
         };
       });
 
-      const restoredCount = results.filter((r) => r.ok).length;
-      const failed = results.length - restoredCount;
+      const skippedRemoved = results.filter((r) => r.skipped).length;
+      const restoredCount = results.filter((r) => r.ok && !r.skipped).length;
+      const failed = results.filter((r) => !r.ok).length;
       const { error: clearSnapErr } = await setDeskKey(supabase, {
         venueId: venue_id,
         path: ['tc_config', 'tv_last_fleet_snapshot'],
@@ -792,10 +802,10 @@ export default async function handler(req, res) {
           venue_id,
           event_type: 'tv_fleet_undo',
           message: `Undid Fleet Action: ${rawFleetSnapshot.label || 'Fleet Action'}`,
-          detail: `Restored ${restoredCount} Of ${results.length} TVs`,
+          detail: `Restored ${restoredCount} Of ${results.length - skippedRemoved} Active TVs${skippedRemoved > 0 ? ` (${skippedRemoved} Removed Skipped)` : ''}`,
           actor_id: staff.id || null,
           actor_name: actor,
-          metadata: { snapshot_id: rawFleetSnapshot.id, restored_count: restoredCount, failed },
+          metadata: { snapshot_id: rawFleetSnapshot.id, restored_count: restoredCount, skipped_removed: skippedRemoved, failed },
         });
         if (logErr) console.warn('TV undo log warning:', logErr.message || logErr);
       } catch { /* non-fatal */ }
@@ -804,10 +814,87 @@ export default async function handler(req, res) {
         success: true,
         data: {
           restored_count: restoredCount,
+          skipped_removed: skippedRemoved,
           failed,
           label: rawFleetSnapshot.label || 'Fleet Action',
           devices: results,
           last_fleet_snapshot: null,
+        },
+      });
+    }
+
+    if (action === 'identify_all') {
+      const { data: rows, error: listErr } = await supabase
+        .from('commander_table_displays')
+        .select('id, device_id, device_name, device_type, config')
+        .eq('venue_id', venue_id)
+        .limit(200);
+      if (listErr) {
+        console.warn('TV identify_all list error:', listErr);
+        return res.status(500).json({ success: false, error: 'Failed To Load Room TVs' });
+      }
+      const roomTvs = (Array.isArray(rows) ? rows : []).filter(
+        (r) => r && ['tv', 'monitor', 'projector'].includes(String(r.device_type || '').toLowerCase())
+      );
+      const identifyUntil = nowMs + 10000;
+      const updated = await runInBatches(roomTvs, 10, async (dev) => {
+        const cfg = dev.config && typeof dev.config === 'object' && !Array.isArray(dev.config)
+          ? { ...dev.config }
+          : {};
+        cfg.identify_until = identifyUntil;
+        const { error: upErr } = await supabase
+          .from('commander_table_displays')
+          .update({ config: cfg })
+          .eq('id', dev.id)
+          .eq('venue_id', venue_id);
+        return !upErr;
+      });
+      const updatedCount = updated.filter(Boolean).length;
+      return res.status(200).json({
+        success: true,
+        data: {
+          targeted: roomTvs.length,
+          updated: updatedCount,
+          identify_until: identifyUntil,
+        },
+      });
+    }
+
+    if (action === 'capture_all_proof') {
+      const { data: rows, error: listErr } = await supabase
+        .from('commander_table_displays')
+        .select('id, device_id, device_name, device_type, is_online, last_heartbeat, config')
+        .eq('venue_id', venue_id)
+        .limit(200);
+      if (listErr) {
+        console.warn('TV capture_all_proof list error:', listErr);
+        return res.status(500).json({ success: false, error: 'Failed To Load Room TVs' });
+      }
+      const TWO_MINUTES = 2 * 60 * 1000;
+      const onlineTvs = (Array.isArray(rows) ? rows : []).filter((r) => {
+        if (!r || !['tv', 'monitor', 'projector'].includes(String(r.device_type || '').toLowerCase())) return false;
+        const hbMs = r.last_heartbeat ? Date.parse(r.last_heartbeat) : NaN;
+        return Boolean(r.is_online && Number.isFinite(hbMs) && (nowMs - hbMs) < TWO_MINUTES);
+      });
+      const updated = await runInBatches(onlineTvs, 10, async (dev) => {
+        const cfg = dev.config && typeof dev.config === 'object' && !Array.isArray(dev.config)
+          ? { ...dev.config }
+          : {};
+        cfg.proof_requested_at = nowIso;
+        const { error: upErr } = await supabase
+          .from('commander_table_displays')
+          .update({ config: cfg })
+          .eq('id', dev.id)
+          .eq('venue_id', venue_id);
+        return !upErr;
+      });
+      const updatedCount = updated.filter(Boolean).length;
+      return res.status(200).json({
+        success: true,
+        data: {
+          targeted: onlineTvs.length,
+          updated: updatedCount,
+          proof_requested_at: nowIso,
         },
       });
     }

@@ -1692,11 +1692,19 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       ? regSettings.wave8_state
       : {};
     const regPlayLevel = displayPlayLevelNumber(tournament.blind_structure, tournament.current_level) || 1;
+    const regEffectiveLevel = Math.max(1, Number(body?.registered_level ?? regPlayLevel) || 1);
+    const regEarlyBirdCfg = (regSettings.early_bird_bonus && typeof regSettings.early_bird_bonus === 'object')
+      ? regSettings.early_bird_bonus
+      : ((regSettings.early_bird && typeof regSettings.early_bird === 'object') ? regSettings.early_bird : null);
+    const hasLegacyEarlyBird = regSettings.early_bird_cutoff_level != null || regSettings.early_bird_bonus_chips != null;
+    const isEarlyBirdEnabled = regEarlyBirdCfg
+      ? Boolean(regEarlyBirdCfg.enabled)
+      : hasLegacyEarlyBird;
     const wave8EarlyBird = evaluateEarlyBirdAndBubbleProtection(
       {
         id: entry?.id || '',
         player_name: pName || entry?.player_name || 'Player',
-        registered_level: body?.registered_level ?? regPlayLevel,
+        registered_level: regEffectiveLevel,
         finish_position: entry?.finish_position ?? 0,
       },
       {
@@ -1704,21 +1712,58 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         buyin_amount: tournament.buyin_amount,
         buyin_fee: tournament.buyin_fee,
         paid_places: tournament.paying_places,
-        early_bird_cutoff_level: regSettings.early_bird_cutoff_level ?? regSettings.early_bird?.cutoff_level ?? 1,
-        early_bird_bonus_chips: regSettings.early_bird_bonus_chips ?? regSettings.early_bird?.bonus_chips ?? 2000,
+        early_bird_cutoff_level: isEarlyBirdEnabled
+          ? (regEarlyBirdCfg?.cutoff_level ?? regSettings.early_bird_cutoff_level ?? 1)
+          : -1,
+        early_bird_bonus_chips: isEarlyBirdEnabled
+          ? (regEarlyBirdCfg?.chips ?? regEarlyBirdCfg?.bonus_chips ?? regSettings.early_bird_bonus_chips ?? 2000)
+          : 0,
       },
       {
-        registered_level: body?.registered_level ?? regPlayLevel,
+        registered_level: regEffectiveLevel,
         bubble_protection_enabled: regSettings.bubble_protection_enabled !== false,
       }
     );
-    const wave8AlternatesList = Array.isArray(regWave8State.alternates) ? [...regWave8State.alternates] : [];
-    if (registerAsAlternate && entry && !wave8AlternatesList.some((a) => a && String(a.id) === String(entry.id))) {
-      wave8AlternatesList.push({
+    let wave8AlternatesList = Array.isArray(regWave8State.alternates) ? [...regWave8State.alternates] : [];
+    const isAlternateEntry = Boolean(registerAsAlternate || entry?.status === 'alternate');
+    if (isAlternateEntry && entry?.id) {
+      const altRecord = {
         id: String(entry.id),
         player_name: pName || entry.player_name || 'Alternate',
+        phone: trimmedPhone || '',
         status: 'waiting',
-      });
+        added_at: new Date().toISOString(),
+      };
+      if (!wave8AlternatesList.some((a) => a && String(a.id) === altRecord.id)) {
+        wave8AlternatesList.push(altRecord);
+      }
+      try {
+        const altPatched = await applyTournamentSettingsPatch(getSupabase(), {
+          tournamentId,
+          venueId: tournament.venue_id,
+          computePatch: (fresh) => {
+            const prevW8 = (fresh.wave8_state && typeof fresh.wave8_state === 'object' && !Array.isArray(fresh.wave8_state))
+              ? fresh.wave8_state
+              : {};
+            const prevAlts = Array.isArray(prevW8.alternates) ? prevW8.alternates : [];
+            const nextAlts = prevAlts.some((a) => a && String(a.id) === altRecord.id)
+              ? prevAlts
+              : [...prevAlts, altRecord].slice(-250);
+            wave8AlternatesList = nextAlts;
+            return {
+              wave8_state: {
+                ...prevW8,
+                alternates: nextAlts,
+              },
+            };
+          },
+        });
+        if (altPatched?.error) {
+          console.warn('[register.js] Wave 8 alternate persist warning:', altPatched.error.message || altPatched.error);
+        }
+      } catch (altPatchErr) {
+        console.warn('[register.js] Wave 8 alternate persist skipped:', altPatchErr?.message || altPatchErr);
+      }
     }
     const wave8AlternatesQueue = evaluateAlternatesQueue(wave8AlternatesList, {
       now_ms: Date.now(),

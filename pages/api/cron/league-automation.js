@@ -18,7 +18,8 @@ import { parseLeagueConfig } from '../../../src/lib/commander/leagueConfig';
 import { loadLeagueBoard } from '../../../src/lib/commander/leagueBoard';
 import { sendLeagueNightReminders } from '../../../src/lib/commander/leagueAlerts';
 import { publishVenueSocialEvent } from '../../../src/lib/commander/socialAutoPost';
-import { isInsideQuietHours } from '../../../src/lib/commander/leaguePhase6';
+import { isInQuietHours } from '../../../src/lib/commander/leaguePhase7';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
@@ -72,24 +73,41 @@ export default async function handler(req, res) {
       if (!auto.auto_reminders_hours && !auto.auto_social_recap) continue;
       results.checked += 1;
 
-      const primaryVenueId = Number(league.venue_id)
-        || (Array.isArray(league.venues) ? league.venues.map(Number).find(Number.isFinite) : null)
-        || null;
+      const allVenueIds = [...new Set([league.venue_id, ...(Array.isArray(league.venues) ? league.venues : [])]
+        .filter((v) => v !== null && v !== undefined)
+        .map(Number)
+        .filter((n) => Number.isFinite(n) && n > 0))];
+      const primaryVenueId = allVenueIds[0] || null;
 
       if (auto.auto_reminders_hours > 0 && primaryVenueId) {
-        if (isInsideQuietHours(now, '22:00', '08:00')) {
+        const { timeZone } = await fetchVenueBusinessContext(sb, primaryVenueId);
+        let venueNowMinutes = 12 * 60;
+        try {
+          const parts = new Intl.DateTimeFormat('en-US', {
+            timeZone: timeZone || 'America/Chicago',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+          }).formatToParts(now);
+          const hh = Number(parts.find((p) => p.type === 'hour')?.value || 12);
+          const mm = Number(parts.find((p) => p.type === 'minute')?.value || 0);
+          venueNowMinutes = (hh % 24) * 60 + mm;
+        } catch {
+          venueNowMinutes = 12 * 60;
+        }
+        if (isInQuietHours(venueNowMinutes, '22:00', '08:00')) {
           results.skipped_quiet_hours += 1;
         } else {
           const horizonIso = new Date(now.getTime() + auto.auto_reminders_hours * 3600 * 1000).toISOString();
           const { data: upcoming, error: upErr } = await sb
             .from('commander_tournaments')
             .select('id, name, scheduled_start, status, settings, venue_id')
-            .eq('venue_id', primaryVenueId)
+            .in('venue_id', allVenueIds.slice(0, 25))
             .in('status', ['scheduled', 'registration'])
             .gte('scheduled_start', now.toISOString())
             .lte('scheduled_start', horizonIso)
             .order('scheduled_start', { ascending: true })
-            .limit(5);
+            .limit(50);
           if (upErr) {
             console.warn('[cron/league-automation] upcoming tournament read warning:', upErr.message || upErr);
             continue;
@@ -106,12 +124,11 @@ export default async function handler(req, res) {
 
       if (auto.auto_social_recap && primaryVenueId) {
         const board = await loadLeagueBoard(sb, league, { sync: false, limit: 25, includeIntegrity: false });
-        if (board && (board.summary?.total_events || 0) > 0) {
-          const pub = await publishVenueSocialEvent({
-            supabase: sb,
+        if (board && (board.summary?.total_events || 0) > 0 && !board.summary?.exclusion_check_failed) {
+          const pub = await publishVenueSocialEvent(sb, {
             venueId: primaryVenueId,
             eventType: 'league_recap',
-            payload: {
+            data: {
               league_id: league.id,
               league_name: league.name,
               season: league.season || '',

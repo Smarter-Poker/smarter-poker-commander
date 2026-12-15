@@ -888,6 +888,26 @@ export function resolveSandboxScanFixture(rawValue) {
   if (/REVOK/i.test(key)) return { ...SANDBOX_SCAN_FIXTURES['CMD-SANDBOX-REVOKED'], isSandbox: true, raw: key };
   if (/VELOC/i.test(key)) return { ...SANDBOX_SCAN_FIXTURES['CMD-SANDBOX-VELOCITY'], isSandbox: true, raw: key };
   if (/VIP/i.test(key)) return { ...SANDBOX_SCAN_FIXTURES['CMD-SANDBOX-VIP'], isSandbox: true, raw: key };
+  const seatMatch = key.match(/^SEAT-([A-Z0-9_-]{1,36})-(\d{1,3})-(\d{1,2})$/);
+  if (seatMatch) {
+    return {
+      outcome: 'ok',
+      tone: 'success',
+      isSandbox: true,
+      raw: key,
+      seatPlaque: { venueId: seatMatch[1], tableNumber: Number(seatMatch[2]), seatNumber: Number(seatMatch[3]) },
+      member: {
+        id: `sandbox-seat-${seatMatch[2]}-${seatMatch[3]}`,
+        first_name: `Table ${seatMatch[2]}`,
+        last_name: `Seat ${seatMatch[3]}`,
+        member_number: key,
+        qr_code: key,
+        membership_tier: 'sandbox',
+        membership_status: 'active',
+      },
+      label: `Sandbox Seat Plaque — Table ${seatMatch[2]} Seat ${seatMatch[3]}`,
+    };
+  }
   return {
     ...SANDBOX_SCAN_FIXTURES['CMD-SANDBOX-ACTIVE'],
     isSandbox: true,

@@ -26,6 +26,7 @@ import {
   isTournamentTableRow,
   broadcastTableSync,
 } from '../../../../../src/lib/commander/tableTabletAuth';
+import { awardCashSessionToHybridLeagues } from '../../../../../src/lib/commander/leaguePhase7';
 
 const SYNTHETIC_SESSION_ID_RE = /^(?:seat-\d+-\d+|tournament-.+)$/i;
 
@@ -279,6 +280,15 @@ export default async function handler(req, res) {
         tableNumber: session.table_number,
         reason: 'session_ended',
       });
+
+      // Automatic Hybrid Cash-Hour League Points Hook (non-blocking; cash sessions ONLY)
+      if (cashSessionEligible && duration.billableMinutes > 0 && session.venue_id) {
+        awardCashSessionToHybridLeagues(getSupabase(), {
+          session,
+          venueId: session.venue_id,
+          durationMinutes: duration.billableMinutes,
+        }).catch(() => {});
+      }
 
       return res.status(200).json({
         success: true,

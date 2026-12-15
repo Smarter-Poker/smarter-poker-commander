@@ -7,6 +7,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
 import { resetWithExtras } from './helpers/cmdbHarness';
+import { getPrintJobRole, PREPARED_PRINT_COPY } from '../../src/lib/commander/printDeliveryReview';
+import { buildJobHtml, buildThermalReceiptsForJob } from '../../src/lib/commander/receiptTemplates';
+import { buildEscPosReceipt } from '../../src/lib/commander/escposPrinter';
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
@@ -18,6 +21,7 @@ vi.mock('@supabase/auth-helpers-nextjs', () => ({
 }));
 
 const { default: auditHandler } = await import('../../pages/api/print-jobs/audit.js');
+const { default: printJobHandler } = await import('../../pages/api/print-jobs/[id].js');
 const {
   default: cloudprntHandler,
   hashCloudPrntToken,
@@ -219,5 +223,136 @@ describe('/api/print-jobs/cloudprnt (Star Micronics CloudPRNT Protocol)', () => 
     const txt = formatPrintJobForCloudPrntText({ id: 'j-empty', title: 'Test', job_type: 'custom', payload: {} });
     expect(txt).toContain('CLUB COMMANDER');
     expect(txt).toContain('Job ID: j-empty');
+  });
+});
+
+describe('Mystery bounty player voucher', () => {
+  const ref = 'b66e88d7-6d3b-4191-abd1-be833adcad94';
+  const job = () => harness.db.tables.commander_print_jobs[0];
+  const cloud = (method, jobToken, code) => call(cloudprntHandler, {
+    method, query: { venue_id: '42', token: VALID_TOKEN, jobToken, code },
+  });
+  const poll = async () => (await cloud('POST')).body.jobToken;
+  const station = async (action, args = {}) => call(printJobHandler, {
+    method: 'POST', headers: await staffHeader(OWNER), query: { id: ref }, body: { action, ...args },
+  });
+
+  beforeEach(() => {
+    Object.assign(job(), {
+      id: ref, job_type: 'payout', source: 'mystery_bounty_voucher', title: 'Mystery Bounty Voucher, Alex',
+      tournament_id: 'event', table_number: 4,
+      payload: {
+        print_role: 'tournament',
+        mystery_bounty_voucher: { draw_id: ref, entry_id: 'winner', amount: 250, currency: 'CAD', bounty_winnings: 1000 },
+        receipts: [{
+          receipt_kind: PREPARED_PRINT_COPY, title: 'MYSTERY BOUNTY VOUCHER', copyLabel: 'PLAYER COPY',
+          venueName: 'Test Club', player_name: 'Alex',
+          lines: [
+            { label: 'Tournament', value: 'Nightly' }, { label: 'Player', value: 'Alex' },
+            { label: 'Table', value: '4' }, { label: 'Chest', value: '3' },
+            { label: 'Award', value: 'CAD 250.00' }, { label: 'Entry Bounties', value: 'CAD 1,000.00' },
+            { label: 'Recorded', value: '2026-12-15 19:25:40 UTC' }, { label: 'Reference', value: ref },
+          ],
+          footer: ['TABLE AWARD - NO CAGE VALUE', 'Included In Tournament Total Payout'],
+        }],
+      },
+    });
+  });
+
+  it('prints a single tournament copy with the chosen award, accumulated bounties and immutable reference', () => {
+    expect(getPrintJobRole(job())).toBe('tournament');
+    const copies = buildThermalReceiptsForJob(job());
+    expect(copies).toHaveLength(1);
+    const pos = Buffer.from(buildEscPosReceipt(copies[0])).toString('ascii');
+    const cloudText = formatPrintJobForCloudPrntText(job());
+    for (const output of [pos, buildJobHtml(job()), cloudText]) {
+      for (const field of ['MYSTERY BOUNTY VOUCHER', 'PLAYER COPY', 'Alex', 'Nightly', 'CAD 250.00',
+        'CAD 1,000.00', 'TABLE AWARD - NO CAGE VALUE', ref]) expect(output).toContain(field);
+      expect(output).not.toContain('REPRINT');
+    }
+    expect(cloudText.match(/Alex/g)).toHaveLength(1);
+    expect(cloudText.split('\n').every((line) => line.length <= 42)).toBe(true);
+  });
+
+  it('admits one printer, allows that printer to retry, and rejects competing and stale requests', async () => {
+    const tokens = await Promise.all([poll(), poll()]);
+    expect(tokens[0]).not.toBe(tokens[1]);
+    const replies = await Promise.all(tokens.map((token) => cloud('GET', token)));
+    expect(replies.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    const winner = replies.findIndex((r) => r.statusCode === 200);
+    const current = tokens[winner];
+    expect((await cloud('GET', current)).body).toEqual(replies[winner].body);
+    expect((await station('claim')).statusCode).toBe(409);
+    expect((await cloud('DELETE', tokens[1 - winner], '200 OK')).statusCode).toBe(409);
+    expect(job().status).toBe('printing');
+    expect((await cloud('DELETE', current, '200 OK')).statusCode).toBe(200);
+    expect((await cloud('GET', current)).statusCode).toBe(409);
+    expect((await cloud('DELETE', current, '500')).statusCode).toBe(409);
+    expect(job().status).toBe('printed');
+  });
+
+  it('accepts the native Star token, resumes an interrupted print and handles a lost confirmation', async () => {
+    const token = await poll();
+    const query = { venue_id: '42', token: [VALID_TOKEN, token] };
+    const unsigned = await call(cloudprntHandler, { method: 'GET', query: { venue_id: '42', token } });
+    expect(unsigned.statusCode).toBe(403);
+    expect(job().status).toBe('queued');
+    const sent = await call(cloudprntHandler, { method: 'GET', query });
+    expect(sent.statusCode).toBe(200);
+    expect(sent.body).toContain(ref);
+    const resume = await call(cloudprntHandler, {
+      method: 'POST', query: { venue_id: '42', token: VALID_TOKEN },
+      body: { statusCode: '200%20OK', printingInProgress: false, jobToken: token },
+    });
+    expect(resume.body.jobToken).toBe(token);
+    const retry = await call(cloudprntHandler, {
+      method: 'GET', query: { venue_id: '42', token }, headers: { 'x-cloudprnt-token': VALID_TOKEN },
+    });
+    expect(retry.body).toBe(sent.body);
+    for (const attempt of [0, 1]) {
+      const ack = await call(cloudprntHandler, { method: 'DELETE', query: { ...query, code: 'OK', retry: attempt } });
+      expect(ack.statusCode).toBe(200);
+      expect(ack.body.status).toBe('printed');
+    }
+    expect(job().status).toBe('printed');
+  });
+
+  it('allows a station to take over an explicitly failed job and labels the subsequent reprint', async () => {
+    const token = await poll();
+    expect((await cloud('GET', token)).statusCode).toBe(200);
+    expect((await cloud('DELETE', token, '500')).body.status).toBe('queued');
+    expect((await station('claim')).statusCode).toBe(200);
+    expect((await cloud('GET', token)).statusCode).toBe(409);
+    expect((await cloud('DELETE', token, '500')).statusCode).toBe(409);
+    expect(job().status).toBe('printing');
+    expect((await station('printed', { claimed_at: job().claimed_at })).statusCode).toBe(200);
+    const result = await station('reprint');
+    expect(result.statusCode).toBe(201);
+    const copy = result.body.data.job;
+    expect(copy.payload.cloudprnt_claim).toBeUndefined();
+    expect(copy.payload.mystery_bounty_voucher.draw_id).toBe(ref);
+    for (const output of [buildJobHtml(copy), formatPrintJobForCloudPrntText(copy)]) {
+      expect(output).toContain('*** REPRINT ***');
+      expect(output).toContain(ref);
+    }
+  });
+
+  it('blocks late printer requests during review and preserves the draw on confirmed missing-copy recovery', async () => {
+    const token = await poll();
+    expect((await cloud('GET', token)).statusCode).toBe(200);
+    expect((await station('review', {
+      claimed_at: job().claimed_at, sent: 0, copy_count: 1, uncertain: true,
+    })).statusCode).toBe(200);
+    expect((await cloud('GET', token)).statusCode).toBe(409);
+    expect((await cloud('DELETE', token, '200 OK')).statusCode).toBe(409);
+    expect((await station('recover_copy', { copy_index: 0 })).statusCode).toBe(409);
+    const recovered = await station('recover_copy', { copy_index: 0, confirmed_missing: true });
+    expect(recovered.statusCode).toBe(200);
+    expect(getPrintJobRole(recovered.body.data.job)).toBe('tournament');
+    const copy = await cloud('GET', await poll());
+    expect(copy.statusCode).toBe(200);
+    expect(copy.body).toContain('*** REPRINT ***');
+    expect(copy.body).toContain('Award: CAD 250.00');
+    expect(copy.body).toContain(ref);
   });
 });

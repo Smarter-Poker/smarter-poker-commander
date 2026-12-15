@@ -118,7 +118,8 @@ const SUIT_ORDER = { C: 1, D: 2, H: 3, S: 4 };
 function cardScore(cardCode) {
   const s = String(cardCode || '').trim().toUpperCase();
   if (s.length < 2) return 0;
-  const rank = s.slice(0, -1);
+  const rawRank = s.slice(0, -1);
+  const rank = rawRank === '10' ? 'T' : rawRank;
   const suit = s.slice(-1);
   const rIdx = CARD_RANKS.indexOf(rank);
   const sIdx = SUIT_ORDER[suit] || 0;
@@ -162,6 +163,7 @@ export function computeChipRaceAudit(rawOpts) {
     winning_card: w.best_card || 'High Card',
     awarded_value: nextDenom,
   }));
+  const winnersAwardedTotal = winners.reduce((acc, w) => acc + w.awarded_value, 0);
 
   return {
     retiring_denom: retiringDenom,
@@ -171,7 +173,7 @@ export function computeChipRaceAudit(rawOpts) {
     total_awarded_value: totalAwardedValue,
     chip_drift: chipDrift,
     winners,
-    reconciled: true,
+    reconciled: totalAwardedValue === totalOddValue + chipDrift && winnersAwardedTotal === totalAwardedValue,
   };
 }
 
@@ -447,7 +449,7 @@ export function buildClubScheduleEmbedSnippet(rawOpts) {
   const baseUrl = String(opts.baseUrl || 'https://commander.smarter.poker').replace(/\/$/, '');
   const height = clamp(toNum(opts.height, 640), 320, 1400);
   const icsUrl = `${baseUrl}/api/commander/tournaments?venue_id=${encodeURIComponent(venueId)}&format=ics`;
-  const iframeUrl = `${baseUrl}/commander/tournaments?venue_id=${encodeURIComponent(venueId)}&embed=1`;
+  const iframeUrl = `${baseUrl}/commander/displays/embed?venue_id=${encodeURIComponent(venueId)}&mode=tournaments`;
   const iframeHtml = `<iframe src="${iframeUrl}" title="Live Tournament Schedule" width="100%" height="${height}" style="border:0;border-radius:12px;" loading="lazy"></iframe>`;
   return {
     venue_id: venueId,

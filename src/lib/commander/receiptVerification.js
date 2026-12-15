@@ -78,15 +78,16 @@ export function normalizeReceiptKind(kind) {
 function normalizeVenueId(venueId) {
   if (venueId === null || venueId === undefined) return null;
   if (typeof venueId === 'number') {
-    return Number.isInteger(venueId) && venueId > 0 ? venueId : null;
+    return Number.isSafeInteger(venueId) && venueId > 0 ? venueId : null;
   }
   const str = String(venueId).trim();
   if (!str || str.length > 64) return null;
-  if (/^\d+$/.test(str)) {
+  if (/^-?\d+(\.\d+)?$/.test(str)) {
+    if (!/^\d+$/.test(str)) return null;
     const n = Number(str);
     return Number.isSafeInteger(n) && n > 0 ? n : null;
   }
-  return str;
+  return /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(str) ? str : null;
 }
 
 function normalizeAmountCents(amountCents, amountDollars) {
@@ -105,10 +106,13 @@ function normalizeAmountCents(amountCents, amountDollars) {
   return null;
 }
 
+// MUST match auth.js deriveSessionSubkey (`subkey|${label}`) so zero-downtime
+// rotation via COMMANDER_STAFF_SESSION_SECRET_PREVIOUS or COMMANDER_RECEIPT_SIGNING_KEYS
+// derives byte-identical subkeys for pre-rotation tokens.
 function deriveRingSubkey(rawSecret, label) {
   return crypto
     .createHmac('sha256', String(rawSecret))
-    .update(`commander-subkey:${label}`, 'utf8')
+    .update(`subkey|${label}`, 'utf8')
     .digest();
 }
 
@@ -128,12 +132,16 @@ export function getSigningKeyRing(label) {
   if (rawRing) {
     let parsedEntries = [];
     if (rawRing.startsWith('{')) {
+      let obj;
       try {
-        const obj = JSON.parse(rawRing);
-        if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
-          parsedEntries = Object.entries(obj);
-        }
-      } catch { /* ignore malformed ring */ }
+        obj = JSON.parse(rawRing);
+      } catch {
+        throw new Error('Malformed COMMANDER_RECEIPT_SIGNING_KEYS JSON');
+      }
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+        throw new Error('Invalid COMMANDER_RECEIPT_SIGNING_KEYS Object');
+      }
+      parsedEntries = Object.entries(obj);
     } else {
       parsedEntries = rawRing.split(',').map((item) => {
         const idx = item.indexOf(':');
@@ -170,6 +178,9 @@ export function getSigningKeyRing(label) {
   const activeIdx = activeKidOverride
     ? entries.findIndex((e) => e.kid === activeKidOverride)
     : 0;
+  if (activeKidOverride && activeIdx < 0) {
+    throw new Error(`Unknown COMMANDER_RECEIPT_ACTIVE_KID: ${activeKidOverride}`);
+  }
   const resolvedActiveIdx = activeIdx >= 0 ? activeIdx : 0;
 
   return entries.map((e, idx) => ({
@@ -807,9 +818,11 @@ export function signSeatReadyPassToken({
     throw new Error('Valid Venue ID Required');
   }
   const rawTable = Number(t ?? tableNumber ?? 0);
-  const resolvedTable = Number.isInteger(rawTable) && rawTable >= 0 ? rawTable : 0;
-  const safeTtl = Math.min(3600, Math.max(60, Math.round(Number(ttlSeconds) || 900)));
-  const exp = Math.floor(nowMs / 1000) + safeTtl;
+  const resolvedTable = Number.isSafeInteger(rawTable) && rawTable >= 0 ? rawTable : 0;
+  const rawTtl = Number(ttlSeconds);
+  const safeTtl = Math.min(3600, Math.max(60, Math.round(Number.isFinite(rawTtl) ? rawTtl : 900)));
+  const safeNowMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const exp = Math.floor(safeNowMs / 1000) + safeTtl;
   const activeEntry = getActiveSigningEntry(SEAT_READY_PASS_SUBKEY_LABEL);
   const payload = {
     wid: resolvedWid,
@@ -830,7 +843,11 @@ export function signSeatReadyPassToken({
  * Verify a short-lived `SEATREADY1.<payload>.<sig>` Express QR Pass.
  * Enforces constant-time HMAC verification and expiry (`exp`). Fails closed.
  */
-export function verifySeatReadyPassToken(rawToken, { nowMs = Date.now() } = {}) {
+export function verifySeatReadyPassToken(rawToken, options = {}) {
+  const safeOpts = options && typeof options === 'object' ? options : {};
+  const rawNow = safeOpts.nowMs === undefined ? Date.now() : Number(safeOpts.nowMs);
+  if (!Number.isFinite(rawNow)) return { valid: false, reason: 'INVALID_TIME' };
+  const nowMs = rawNow;
   if (typeof rawToken !== 'string') return { valid: false, reason: 'MISSING_TOKEN' };
   const token = rawToken.trim();
   if (!token || token.length > MAX_TOKEN_LENGTH) return { valid: false, reason: 'INVALID_TOKEN_FORMAT' };
@@ -856,10 +873,12 @@ export function verifySeatReadyPassToken(rawToken, { nowMs = Date.now() } = {}) 
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { valid: false, reason: 'INVALID_PAYLOAD' };
   }
-  const wid = typeof parsed.wid === 'string' && parsed.wid.trim() ? parsed.wid.trim() : null;
+  const wid = typeof parsed.wid === 'string' && parsed.wid.trim() && parsed.wid.trim().length <= MAX_ID_LENGTH
+    ? parsed.wid.trim()
+    : null;
   const v = normalizeVenueId(parsed.v);
-  const t = Number.isInteger(parsed.t) && parsed.t >= 0 ? parsed.t : null;
-  const exp = Number.isInteger(parsed.exp) && parsed.exp > 0 ? parsed.exp : null;
+  const t = Number.isSafeInteger(parsed.t) && parsed.t >= 0 ? parsed.t : null;
+  const exp = Number.isSafeInteger(parsed.exp) && parsed.exp > 0 ? parsed.exp : null;
   if (!wid || v === null || t === null || exp === null) {
     return { valid: false, reason: 'INVALID_PAYLOAD' };
   }

@@ -117,6 +117,16 @@ export default function ChipFillRunnerDrawer({
   const [localToast, setLocalToast] = useState(null);
   const [armedCustodyToken, setArmedCustodyToken] = useState('');
 
+  const notify = useCallback(
+    (type, text) => {
+      setLocalToast({ type, text });
+      if (typeof onNotify === 'function') {
+        onNotify({ type, text });
+      }
+    },
+    [onNotify]
+  );
+
   // 2-Scan Table Fill / Credit / Drop-Box Custody Handoff Listener
   // Scan #1: Custody ticket QR (CUST1. / FILL- / CRED- / DROP-) -> arms ticket
   // Scan #2: Runner / Dealer / Floor STAFF- / DLR- badge -> verifies custody via /api/commander/custody/sign-ticket
@@ -186,16 +196,6 @@ export default function ChipFillRunnerDrawer({
     const t = setTimeout(() => setLocalToast(null), 4000);
     return () => clearTimeout(t);
   }, [localToast]);
-
-  const notify = useCallback(
-    (type, text) => {
-      setLocalToast({ type, text });
-      if (typeof onNotify === 'function') {
-        onNotify({ type, text });
-      }
-    },
-    [onNotify]
-  );
 
   const loadTickets = useCallback(
     async (silent = false) => {
@@ -451,12 +451,12 @@ export default function ChipFillRunnerDrawer({
           <div
             role="status"
             className={`mx-4 mt-3 px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-2 ${
-              localToast.type === 'success'
+              localToast.type === 'success' || localToast.type === 'info'
                 ? 'bg-[#0C55C0]/15 text-[#F2F7FF] border border-[#1054AE]/40'
                 : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40'
             }`}
           >
-            {localToast.type === 'success' ? (
+            {localToast.type === 'success' || localToast.type === 'info' ? (
               <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
             ) : (
               <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />

@@ -50,6 +50,7 @@ export default function Wave6SeriesToolsModal({
   venueId = '',
   venueName = 'Club Commander Poker Room',
   onToast,
+  onSeriesMutated,
 }) {
   const [activeTab, setActiveTab] = useState('calendar');
   const [embedHeight, setEmbedHeight] = useState(640);
@@ -198,6 +199,7 @@ export default function Wave6SeriesToolsModal({
         type: 'success',
         text: `Spawned ${sngPlan.sng_code} On Table ${sngPlan.table_number} (${sngPlan.seats_awarded} Seat Voucher${sngPlan.seats_awarded === 1 ? '' : 's'}).`,
       });
+      onSeriesMutated?.();
     } catch {
       onToast?.({ type: 'error', text: 'Network Error Spawning Rolling SNG Satellite.' });
     } finally {
@@ -222,7 +224,7 @@ export default function Wave6SeriesToolsModal({
           new_series_name: clonedSeriesPreview.new_series_name,
           offset_days: clonedSeriesPreview.offset_days,
           buyin_delta: cloneBuyinDelta,
-          events: clonedSeriesPreview.events,
+          events: asArray(tournaments),
         }),
       });
       const json = await readJson(res);
@@ -234,6 +236,7 @@ export default function Wave6SeriesToolsModal({
         type: 'success',
         text: `Cloned ${clonedSeriesPreview.cloned_count} Event${clonedSeriesPreview.cloned_count === 1 ? '' : 's'} Into "${clonedSeriesPreview.new_series_name}" (+${clonedSeriesPreview.offset_days}d).`,
       });
+      onSeriesMutated?.();
     } catch {
       onToast?.({ type: 'error', text: 'Network Error Cloning Tournament Series.' });
     } finally {

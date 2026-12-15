@@ -116,7 +116,7 @@ describe('DELETE /api/displays/[deviceId]/config (Remove TV persistence & cleanu
 
 describe('Displays Hub Remove TV UI discoverability & sync contract', () => {
   it('renders a clearly labeled high-contrast Remove TV SatinButton on cards, wall grid tiles, diagnostics drawer, and clock screens', () => {
-    const hub = read('pages/commander/displays/index.js');
+    const hub = `${read('pages/commander/displays/index.js')}\n${read('src/components/commander/displays/TvDeviceCard.jsx')}`;
     expect(hub).toContain('data-testid={`remove-device-btn-${dev.device_id}`}');
     expect(hub).toContain("isTv ? 'Remove TV' : 'Remove Device'");
     expect(hub).toContain('data-testid={`clock-remove-tv-btn-${d.device_id}`}');

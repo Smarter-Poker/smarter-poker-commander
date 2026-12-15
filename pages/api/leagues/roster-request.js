@@ -66,6 +66,30 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: { code: 'TEAMS_DISABLED', message: 'Teams Are Not Enabled For This League' } });
     }
 
+    // Verify the signed-in user is enrolled in or ranked in this league (prevents cross-league spam)
+    const [{ data: memRow, error: memErr }, { data: stRow, error: stErr }] = await Promise.all([
+      sb.from('commander_league_memberships')
+        .select('id, team_name')
+        .eq('league_id', league.id)
+        .eq('player_id', user.id)
+        .limit(1)
+        .maybeSingle(),
+      sb.from('commander_league_standings')
+        .select('id, team_name')
+        .eq('league_id', league.id)
+        .eq('player_id', user.id)
+        .limit(1)
+        .maybeSingle(),
+    ]);
+    if (memErr) throw memErr;
+    if (stErr) throw stErr;
+    if (!memRow && !stRow) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'ENROLLMENT_REQUIRED', message: 'You Must Be Enrolled In This League To Submit A Roster Request' },
+      });
+    }
+
     const captainName = user.user_metadata?.display_name || user.user_metadata?.username || user.email?.split('@')[0] || 'Captain';
     const newReq = {
       id: crypto.randomUUID(),

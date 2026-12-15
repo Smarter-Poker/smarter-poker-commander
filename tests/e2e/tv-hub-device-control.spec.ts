@@ -7,13 +7,37 @@ test.use({ serviceWorkers: 'block', video: 'off' });
 
 type Dev = Record<string, unknown>;
 
-async function fixtures(context: BrowserContext, baseURL: string | undefined, opts: { role?: string; tvs?: boolean; failSend?: boolean; failDelete?: boolean } = {}) {
+async function fixtures(
+  context: BrowserContext,
+  baseURL: string | undefined,
+  opts: {
+    role?: string;
+    tvs?: boolean;
+    failSend?: boolean;
+    failDelete?: boolean;
+    extraDevices?: Dev[];
+    activity?: Dev[];
+  } = {}
+) {
   const origin = new URL(baseURL!).origin;
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw new Error('Synthetic fixtures require a local server.');
   const now = Date.now();
   const devices: Dev[] = opts.tvs === false ? [] : [
-    { device_id: 'tv-rail', device_name: 'Rail TV', device_type: 'tv', venue_id: 990001, display_mode: 'rotation', rotation_screens: ['waitlist'], rotation_interval: 30, is_online: true, last_heartbeat: new Date(now - 10000).toISOString(), config: {} },
+    { device_id: 'tv-rail', device_name: 'Rail TV', device_type: 'tv', venue_id: 990001, display_mode: 'rotation', rotation_screens: ['waitlist', 'high_hand'], rotation_interval: 30, is_online: true, last_heartbeat: new Date(now - 10000).toISOString(), config: {} },
     { device_id: 'tv-bar', device_name: 'Bar TV', device_type: 'tv', venue_id: 990001, display_mode: 'waitlist', rotation_screens: [], rotation_interval: 30, is_online: false, last_heartbeat: '2026-12-11T20:15:00.000Z', config: {} },
+    ...(opts.extraDevices || []),
+  ];
+  const activityLog: Dev[] = opts.activity || [
+    {
+      id: 'act-1',
+      action: 'tv_renamed',
+      actor_name: 'Manager Alex',
+      target_id: 'tv-rail',
+      target_name: 'Rail TV',
+      metadata: { previous_name: 'TV 1', new_name: 'Rail TV' },
+      status: 'success',
+      created_at: new Date(now - 120000).toISOString(),
+    },
   ];
   const writes: { method: string; path: string; body: unknown }[] = [];
   await context.routeWebSocket('**/*', s => s.close());
@@ -29,17 +53,102 @@ async function fixtures(context: BrowserContext, baseURL: string | undefined, op
     if (url.origin !== origin) return route.abort();
     if (!url.pathname.startsWith('/api/')) return route.continue();
     const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
-    const body = req.method() === 'GET' || req.method() === 'DELETE' ? null : req.postDataJSON();
+    let body: unknown = null;
+    if (req.method() !== 'GET') {
+      try { body = req.postDataJSON(); } catch { body = null; }
+    }
     if (req.method() !== 'GET') writes.push({ method: req.method(), path, body });
     let data: unknown = {};
-    if (path === '/displays') data = { displays: devices };
+    if (path === '/displays') {
+      if (req.method() === 'DELETE') {
+        const b = (body || {}) as { device_ids?: string[] };
+        const removeSet = new Set(Array.isArray(b.device_ids) ? b.device_ids : []);
+        const removedIds: string[] = [];
+        for (let i = devices.length - 1; i >= 0; i--) {
+          const did = String(devices[i].device_id || '');
+          if (removeSet.has(did)) {
+            removedIds.push(did);
+            devices.splice(i, 1);
+          }
+        }
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ success: true, data: { removed_ids: removedIds, removed_count: removedIds.length } }),
+        });
+      }
+      if (req.method() === 'POST') {
+        const b = (body || {}) as Record<string, unknown>;
+        const restored: Dev = {
+          device_id: b.device_id,
+          device_name: b.device_name || b.device_id,
+          device_type: b.device_type || 'tv',
+          venue_id: 990001,
+          display_mode: b.display_mode || 'rotation',
+          rotation_screens: Array.isArray(b.rotation_screens) ? b.rotation_screens : ['waitlist'],
+          rotation_interval: Number(b.rotation_interval) || 30,
+          is_online: false,
+          last_heartbeat: null,
+          config: (b.restore_config && typeof b.restore_config === 'object') ? { ...(b.restore_config as object) } : {},
+        };
+        devices.push(restored);
+        return route.fulfill({
+          status: 201,
+          contentType: 'application/json',
+          body: JSON.stringify({ success: true, data: { display: restored } }),
+        });
+      }
+      data = { displays: devices };
+    }
     if (path === '/displays/status') data = devices;
+    if (path === '/displays/activity') data = { activity: activityLog };
+    if (path === '/displays/pair' && req.method() === 'POST') {
+      const b = (body || {}) as Record<string, unknown>;
+      const replaceId = typeof b.replace_device_id === 'string' ? b.replace_device_id : '';
+      let replacedName = '';
+      if (replaceId) {
+        const idx = devices.findIndex((d) => d.device_id === replaceId);
+        if (idx >= 0) {
+          replacedName = String(devices[idx].device_name || '');
+          devices.splice(idx, 1);
+        }
+      }
+      const newDev: Dev = {
+        device_id: `tv-paired-${String(b.code || 'NEW').toLowerCase()}`,
+        device_name: String(b.device_name || replacedName || 'Paired TV'),
+        device_type: 'tv',
+        venue_id: 990001,
+        display_mode: String(b.display_mode || 'waitlist'),
+        rotation_screens: ['waitlist'],
+        rotation_interval: 30,
+        is_online: true,
+        last_heartbeat: new Date().toISOString(),
+        config: {},
+      };
+      devices.push(newDev);
+      data = { display: newDev, replaced_device_id: replaceId || null, redirect_url: '/commander/displays/waitlist' };
+    }
     if (path === '/displays/takeover') {
-      data = req.method() === 'POST'
-        ? { active_takeover: null, reload_nonce: '9', failed: 1, devices: [
-          { device_id: 'tv-rail', device_name: 'Rail TV', ok: true, standard: 'rotation' },
-          { device_id: 'tv-bar', device_name: 'Bar TV', ok: false, standard: 'rotation', error: 'Could Not Be Reset' }] }
-        : { active_takeover: null, reload_nonce: null, sponsor_slides: [] };
+      if (req.method() === 'POST') {
+        const b = (body || {}) as Record<string, unknown>;
+        if (b.action === 'identify_all') {
+          data = { targeted: devices.filter((d) => d.device_type === 'tv').length };
+        } else if (b.action === 'capture_all_proof') {
+          data = { targeted: devices.filter((d) => d.device_type === 'tv' && d.is_online).length };
+        } else {
+          data = {
+            active_takeover: null,
+            reload_nonce: '9',
+            failed: 1,
+            devices: [
+              { device_id: 'tv-rail', device_name: 'Rail TV', ok: true, standard: 'rotation' },
+              { device_id: 'tv-bar', device_name: 'Bar TV', ok: false, standard: 'rotation', error: 'Could Not Be Reset' },
+            ],
+          };
+        }
+      } else {
+        data = { active_takeover: null, reload_nonce: null, sponsor_slides: [], room_open: true };
+      }
     }
     const m = path.match(/^\/displays\/([^/]+)\/config$/);
     if (m) {
@@ -55,8 +164,16 @@ async function fixtures(context: BrowserContext, baseURL: string | undefined, op
       }
       if (dev && req.method() === 'PATCH') {
         const b = body as Record<string, unknown>;
-        if (b.tv_schedule !== undefined) dev.config = { ...(dev.config as object), tv_schedule: b.tv_schedule };
-        else Object.assign(dev, b);
+        const nextCfg = { ...(dev.config as Record<string, unknown>) };
+        let cfgTouched = false;
+        if (b.tv_schedule !== undefined) { nextCfg.tv_schedule = b.tv_schedule; cfgTouched = true; }
+        if (b.location_note !== undefined) { nextCfg.location_note = b.location_note; cfgTouched = true; }
+        if (b.sort_order !== undefined) { nextCfg.sort_order = b.sort_order; cfgTouched = true; }
+        if (cfgTouched) dev.config = nextCfg;
+        if (b.device_name !== undefined) dev.device_name = b.device_name;
+        if (b.display_mode !== undefined) dev.display_mode = b.display_mode;
+        if (b.rotation_screens !== undefined) dev.rotation_screens = b.rotation_screens;
+        if (b.rotation_interval !== undefined) dev.rotation_interval = b.rotation_interval;
       }
       data = { display: dev };
     }
@@ -188,4 +305,123 @@ test('Remove TV shows server errors honestly and keeps the TV when DELETE is ref
   await confirmDialog.getByRole('button', { name: 'Remove TV', exact: true }).click();
   await expect(page.getByText('Changing A Display Is Not Available For Your Role')).toBeVisible();
   await expect(page.locator('#tv-card-tv-rail')).toBeVisible();
+});
+
+test('15-second Undo Restore re-creates a removed TV with its saved settings', async ({ page, context, baseURL }) => {
+  const { writes } = await fixtures(context, baseURL);
+  await page.goto('/commander/displays#display-devices');
+  await page.getByTestId('remove-device-btn-tv-bar').click();
+  await page.getByRole('dialog', { name: 'Remove TV Device' }).getByRole('button', { name: 'Remove TV', exact: true }).click();
+  await expect(page.locator('#tv-card-tv-bar')).toHaveCount(0);
+  const undoBanner = page.getByTestId('tv-undo-remove-banner');
+  await expect(undoBanner).toBeVisible();
+  await page.getByTestId('tv-undo-remove-btn').click();
+  await expect(page.getByText('Bar TV Restored')).toBeVisible();
+  await expect(page.locator('#tv-card-tv-bar')).toBeVisible();
+  expect(writes.some((w) => w.method === 'POST' && w.path === '/displays')).toBe(true);
+});
+
+test('Bulk Remove Offline TVs modal removes selected offline TVs in one batch', async ({ page, context, baseURL }) => {
+  const { writes } = await fixtures(context, baseURL, {
+    extraDevices: [
+      { device_id: 'tv-lobby-old', device_name: 'Lobby TV Old', device_type: 'tv', venue_id: 990001, display_mode: 'waitlist', rotation_screens: [], rotation_interval: 30, is_online: false, last_heartbeat: '2026-12-01T12:00:00.000Z', config: {} },
+    ],
+  });
+  await page.goto('/commander/displays#display-devices');
+  const openBtn = page.getByTestId('open-bulk-remove-offline-btn');
+  await expect(openBtn).toContainText('Remove Offline TVs (2)', { timeout: 60000 });
+  await openBtn.click();
+  const modal = page.getByTestId('tv-bulk-remove-modal');
+  await expect(modal).toBeVisible();
+  await page.getByTestId('confirm-bulk-remove-btn').click();
+  await expect(page.locator('#tv-card-tv-bar')).toHaveCount(0);
+  await expect(page.locator('#tv-card-tv-lobby-old')).toHaveCount(0);
+  await expect(page.locator('#tv-card-tv-rail')).toBeVisible();
+  const bulkDel = writes.find((w) => w.method === 'DELETE' && w.path === '/displays');
+  expect(bulkDel?.body).toMatchObject({ venue_id: 990001 });
+});
+
+test('Inline Rename, Location Note, Playlist Reorder, Wall Order, Search/Filters, Compact Cards, Fleet Diagnostics, Readiness, Activity & Duplicate-Free Pair', async ({ page, context, baseURL }) => {
+  const { writes } = await fixtures(context, baseURL, {
+    extraDevices: [
+      { device_id: 'tablet-t1', device_name: 'Table 1 Tablet', device_type: 'tablet', venue_id: 990001, display_mode: 'tables', rotation_screens: [], rotation_interval: 30, is_online: true, last_heartbeat: new Date().toISOString(), config: {} },
+    ],
+  });
+  await page.goto('/commander/displays#display-devices');
+
+  // Pre-Shift TV Wall Readiness banner visible
+  await expect(page.getByTestId('tv-readiness-banner')).toBeVisible({ timeout: 60000 });
+
+  // One-tap Identify All TVs & Capture All Proofs
+  await page.getByTestId('identify-all-tvs-btn').click();
+  await expect(page.getByText('Identify Flash Sent To 2 Room TVs')).toBeVisible();
+  await page.getByTestId('capture-all-proofs-btn').click();
+  await expect(page.getByText('Live Proof Requested From 1 Online TV')).toBeVisible();
+
+  // Inline Rename TV
+  await page.getByTestId('rename-tv-btn-tv-rail').click();
+  await page.getByTestId('rename-tv-input-tv-rail').fill('North Wall TV');
+  await page.getByTestId('save-rename-tv-btn-tv-rail').click();
+  await expect(page.getByTestId('tv-card-name-tv-rail')).toHaveText('North Wall TV');
+
+  // Physical Location / Hardware Note
+  await page.getByTestId('location-note-btn-tv-rail').click();
+  await page.getByTestId('location-note-input-tv-rail').fill('Above Table 4 · HDMI 2');
+  await page.getByTestId('save-location-note-btn-tv-rail').click();
+  await expect(page.getByTestId('location-note-text-tv-rail')).toHaveText('Above Table 4 · HDMI 2');
+
+  // Playlist Slide Sequence Reorder
+  await page.getByTestId('playlist-move-right-tv-rail-waitlist').click();
+  const reorderPatch = writes.find((w) => w.path === '/displays/tv-rail/config' && Array.isArray((w.body as Record<string, unknown>)?.rotation_screens));
+  expect((reorderPatch?.body as Record<string, unknown>)?.rotation_screens).toEqual(['high_hand', 'waitlist']);
+
+  // Custom Wall Order Move Down
+  await page.getByTestId('move-tv-down-tv-rail').click();
+  await expect(page.getByText('TV Wall Order Saved')).toBeVisible();
+
+  // Compact Cards toggle collapses & expands Display & Hardware Settings
+  const hwDetails = page.getByTestId('tv-hardware-settings-tv-rail');
+  await expect(hwDetails).toHaveAttribute('open', '');
+  await page.getByTestId('toggle-compact-cards-btn').click();
+  await expect(hwDetails).not.toHaveAttribute('open', '');
+  await page.getByTestId('toggle-compact-cards-btn').click();
+  await expect(hwDetails).toHaveAttribute('open', '');
+
+  // Search, Device Type & Status filters
+  await page.getByTestId('filter-type-tablet').click();
+  await expect(page.locator('#tv-card-tablet-t1')).toBeVisible();
+  await expect(page.locator('#tv-card-tv-rail')).toHaveCount(0);
+  await page.getByTestId('filter-type-all').click();
+  await page.getByTestId('filter-status-offline').click();
+  await expect(page.locator('#tv-card-tv-bar')).toBeVisible();
+  await expect(page.locator('#tv-card-tv-rail')).toHaveCount(0);
+  await page.getByTestId('clear-device-filters-btn').click();
+  await page.getByTestId('tv-search-input').fill('HDMI 2');
+  await expect(page.locator('#tv-card-tv-rail')).toBeVisible();
+  await expect(page.locator('#tv-card-tv-bar')).toHaveCount(0);
+  await page.getByTestId('clear-device-filters-btn').click();
+
+  // Duplicate-free Quick-Pair: duplicate-name warning + Replace Offline TV selector
+  await page.locator('#claim-tv-name').fill('Bar TV');
+  await expect(page.getByTestId('pair-duplicate-offline-warning')).toBeVisible();
+  await page.getByTestId('pair-use-replace-btn').click();
+  await expect(page.getByTestId('claim-tv-replace-select')).toHaveValue('tv-bar');
+  await page.locator('#claim-tv-code').fill('ABCDEF');
+  await page.getByRole('button', { name: 'Pair TV Now', exact: true }).click();
+  const pairCall = writes.find((w) => w.method === 'POST' && w.path === '/displays/pair');
+  expect(pairCall?.body).toMatchObject({ code: 'ABCDEF', replace_device_id: 'tv-bar' });
+
+  // Inline Recent TV Activity panel loads audit events on expand
+  const activityPanel = page.getByTestId('tv-recent-activity-panel');
+  await activityPanel.locator('summary').click();
+  await expect(page.getByTestId('tv-activity-list')).toContainText('Manager Alex');
+});
+
+test('brush role sees supervisor fleet actions disabled and manager bulk remove hidden while keeping single Remove TV enabled', async ({ page, context, baseURL }) => {
+  await fixtures(context, baseURL, { role: 'brush' });
+  await page.goto('/commander/displays#display-devices');
+  await expect(page.getByTestId('remove-device-btn-tv-bar')).toBeEnabled({ timeout: 60000 });
+  await expect(page.getByTestId('identify-all-tvs-btn')).toBeDisabled();
+  await expect(page.getByTestId('capture-all-proofs-btn')).toBeDisabled();
+  await expect(page.getByTestId('open-bulk-remove-offline-btn')).toHaveCount(0);
 });

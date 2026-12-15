@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { createClockTickerMotion } from '../../../lib/commander/clockTickerMotion';
 import styles from '../../../../styles/WaitlistDisplay.module.css';
 
-export default function WaitlistAnnouncementTicker({ messages, children }) {
+export default function WaitlistAnnouncementTicker({ messages, children, fallback }) {
   const viewport = useRef(null);
   const track = useRef(null);
 
@@ -33,5 +33,6 @@ export default function WaitlistAnnouncementTicker({ messages, children }) {
       {messages.map(message => <span key={message} aria-label="Room Announcement">{message}</span>)}
       {children}
     </div>
+    <span className={styles.instruction}>{fallback}</span>
   </div>;
 }

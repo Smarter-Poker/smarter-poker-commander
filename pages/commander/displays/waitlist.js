@@ -26,7 +26,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import useCommanderSync from '../../../src/lib/commander/useCommanderSync';
 import {
-  Spade, Loader2, Users, ArrowLeft, ArrowRight, AlertTriangle, Maximize2, RefreshCw
+  Clock, ChevronsRight, Megaphone, Loader2, Users, ArrowLeft, ArrowRight, AlertTriangle, Maximize2, RefreshCw
 } from 'lucide-react';
 import styles from '../../../styles/WaitlistDisplay.module.css';
 import WaitlistQr from '../../../src/components/commander/displays/WaitlistQr';
@@ -86,6 +86,7 @@ import { isWithinOffPeakWindow } from '../../../src/lib/commander/freerollOperat
 
 
 const ROTATE_INTERVAL = 10000;
+const waitDuration = new Intl.NumberFormat('en-US', { style: 'unit', unit: 'minute', unitDisplay: 'short' });
 // Access loss clears the board for privacy and is always announced, even after a good load.
 const ACCESS_LOST = 'Waitlist Access Unavailable';
 function useSlideIndex(count) {
@@ -797,12 +798,13 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   });
   const fontScale = crowdDensity.fontScale;
   const [rowHeight, setRowHeight] = useState(48);
+  const [nextExtra, setNextExtra] = useState(0);
   const [boardWidth, setBoardWidth] = useState(1280);
-  const preferredPlayerFont = Math.round((Number(c.playerFontSize) || 28) * fontScale * Math.max(1, boardWidth / 1280));
-  // Match the row's actual 3px top/bottom padding, 1px border and name line-height.
+  const preferredPlayerFont = Math.round((Number(c.playerFontSize) || 28) * fontScale * Math.max(1.09, boardWidth / 1280));
+  // Keep the line and border inside the shortest measured row.
   const playerFontPx = crowdDensity.crowdMode
     ? crowdDensity.playerFontPx
-    : Math.min(preferredPlayerFont, Math.max(18, Math.floor((rowHeight - 7) / 1.1)));
+    : Math.min(preferredPlayerFont, Math.max(18, Math.floor((rowHeight - 1) / 1.08)));
   useIsomorphicLayoutEffect(() => {
     const board = boardRef.current;
     if (!board) return;
@@ -828,19 +830,17 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         }
         return height;
       }));
-      const available = Math.max(36, board.clientHeight - headerSpace - 10);
-      let rows;
-      if (crowdDensity.crowdMode) {
-        rows = Math.max(1, Math.floor(available / crowdDensity.rowHeight));
-        setRowHeight(crowdDensity.rowHeight);
-      } else {
-        // Standard TV boards prioritize ten names; large-type and small screens
-        // keep readable rows and rotate remaining players through existing pages.
-        const referenceRow = Math.max(36, Math.ceil(board.clientWidth * 30.5 / 1078));
-        const desiredRow = isLargeScale ? Math.max(56, preferredPlayerFont * 1.4 + 14) : Math.max(36, Math.min(referenceRow, available / 10));
-        rows = Math.max(1, Math.min(10, Math.floor(available / desiredRow)));
-        setRowHeight(isLargeScale ? Math.floor(available / rows) : Math.min(referenceRow, Math.floor(available / rows)));
-      }
+      // Reserve one enlarged first place per column, even on later pages. This
+      // keeps page boundaries stable when a seat is called or a queue turns over.
+      const available = Math.max(1, board.clientHeight - headerSpace - 7);
+      const desired = crowdDensity.crowdMode ? crowdDensity.rowHeight
+        : isLargeScale ? Math.max(56, preferredPlayerFont * 1.4 + 14)
+        : Math.max(36, Math.min(45, preferredPlayerFont * 1.22, Math.floor(available / 10)));
+      const reserve = Math.min(34, Math.max(0, available - 10 * desired), Math.round(desired * .79));
+      const rows = Math.max(1, Math.floor((available - reserve) / desired));
+      const height = Math.floor((available - reserve) / rows);
+      setRowHeight(height);
+      setNextExtra(reserve);
       {
         // A row-capacity change must retain the displayed game/player range.
         // Reusing the numeric page can switch to a different header, making
@@ -982,67 +982,57 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         data-tv-crowd-mode={crowdDensity.crowdMode ? '1' : '0'}
         data-tv-density-tier={crowdDensity.densityTier}
         data-tv-wall-slice={wallSliceResult.active ? wallSliceResult.slice : undefined}
-        data-reference-palette={isSmarterDesignWaitlistColors(c) ? 'standard' : undefined}
+        data-reference-palette={c.isDefault || isSmarterDesignWaitlistColors(c) ? 'standard' : undefined}
         onClick={goFullscreen}
         style={{
           '--board-bg': c.bgColor, '--card-bg': c.cardBgColor, '--edge': c.borderColor,
           '--ink': c.textColor, '--accent': c.accentColor, '--header-color': c.headerColor,
-          '--type-scale': fontScale, '--player-size': playerFontPx + 'px', '--row-height': rowHeight + 'px',
+          '--next-extra': nextExtra + 'px', '--type-scale': fontScale, '--player-size': playerFontPx + 'px', '--row-height': rowHeight + 'px',
           '--shift-x': pixelShift.x + 'px', '--shift-y': pixelShift.y + 'px',
         }}
       >
         <header className={styles.header}>
-          <div className={styles.masthead}>
-            <div className={styles.identity}>
-              <VenueBrandMark logo={publicProfile?.logo_url || publicBrand.logo_url} fallbackLogo={c.logoUrl}
-                name={publicProfile?.name || publicBrand.name || staffRoomName || 'Club Commander'} className={styles.logo} />
-              <span>{publicProfile?.name || publicBrand.name || staffRoomName || 'Club Commander'}</span>
-            </div>
-            <h1>{tr('Waiting List')}</h1>
-            {isPreview && <button onClick={handleBack} aria-label="Back"><ArrowLeft size={18} /></button>}
-            {wallSliceResult.active && (
-              <span data-tv-wall-slice-badge={wallSliceResult.slice} className="text-sm font-extrabold px-2.5 py-1 rounded-full bg-[#132A42] border border-[#1054AE] text-[#F2F7FF]">
-                {`Screen ${wallSliceResult.index} Of ${wallSliceResult.total}`}
-              </span>
-            )}
-            {bilingual.badgeLabel && (
-              <span data-tv-bilingual-badge={bilingual.mode} className="text-sm font-extrabold px-2.5 py-1 rounded-full bg-[#040D18]/60 border border-[#445E77] text-[#F2F7FF]">
-                {bilingual.badgeLabel}
-              </span>
-            )}
+          <div className={styles.identity}>
+            <VenueBrandMark logo={publicProfile?.logo_url || publicBrand.logo_url} fallbackLogo={c.logoUrl}
+              name={publicProfile?.name || publicBrand.name || staffRoomName || 'Club Commander'} className={styles.logo} />
+            <span>{publicProfile?.name || publicBrand.name || staffRoomName || 'Club Commander'}</span>
           </div>
-          <div className={styles.joinActions} role="group" aria-label="Mobile Waiting List">
-            <span className={styles.poweredBy} data-tv-powered-by="1">Powered By Smarter.Poker</span>
-            {joinQrTarget ? <a href={joinQrTarget} className={styles.join} onClick={event => event.stopPropagation()}>
-              <span>{tr(joinQrLabel)}</span><WaitlistQr target={joinQrTarget} />
-            </a> : <span className={styles.join}>{tr('Join At The Desk')}</span>}
+          <h1>{tr('Waiting List')}</h1>
+          <div className={styles.totals} role={call ? undefined : 'status'} aria-label={call ? undefined : 'Seat Calls'}>
+            <span><strong>{totalWaiting}</strong> {tr('Waiting')}</span>
+            <span><strong>{gameEntries.length}</strong> {tr(gameEntries.length === 1 ? 'Game' : 'Games')}</span>
           </div>
         </header>
-        <section className={styles.status}>
-          <div role="status" aria-label="Seat Calls" className={call ? styles.call : undefined}>
-            {call ? <>
+        {(call || isPreview || wallSliceResult.active || bilingual.badgeLabel || totalPages > 1) && (
+          <section className={styles.status}>
+            {call && <div role="status" aria-label="Seat Calls" className={styles.call}>
               <strong>{tr('Now Calling')}</strong>
               <span>{titleCase(displayPlayerName(call.player_name, showNames))} · {gameLabel(call.game_type, call.stakes)}
                 {call.called_table_number != null && ` · ${tr(`Table ${call.called_table_number}`)}`}
               </span>
-            </> : <span>{tr(`${totalWaiting} Waiting`)} · {gameEntries.length} {gameEntries.length === 1 ? 'game' : 'games'}</span>}
-          </div>
-          <div className={styles.navigation}>
-            {totalPages > 1 && <>
-              <button aria-label="Previous Page" onClick={e => { e.stopPropagation(); navigatePage(-1); }}><ArrowLeft size={16} /></button>
-              <span>{tr(`Page ${page + 1}/${totalPages}`)}</span>
-              <button aria-label="Next Page" onClick={e => { e.stopPropagation(); navigatePage(1); }}><ArrowRight size={16} /></button>
-            </>}
-            {isPreview && <button onClick={e => { e.stopPropagation(); goFullscreen(); }} aria-label="Fullscreen"><Maximize2 size={17} /></button>}
-          </div>
-        </section>
+            </div>}
+            {wallSliceResult.active && <span data-tv-wall-slice-badge={wallSliceResult.slice}>
+              {`Screen ${wallSliceResult.index} Of ${wallSliceResult.total}`}
+            </span>}
+            {bilingual.badgeLabel && <span data-tv-bilingual-badge={bilingual.mode}>{bilingual.badgeLabel}</span>}
+            <div className={styles.navigation}>
+              {isPreview && <button onClick={handleBack} aria-label="Back"><ArrowLeft size={18} /></button>}
+              {totalPages > 1 && <>
+                <button aria-label="Previous Page" onClick={e => { e.stopPropagation(); navigatePage(-1); }}><ArrowLeft size={16} /></button>
+                <span>{tr(`Page ${page + 1}/${totalPages}`)}</span>
+                <button aria-label="Next Page" onClick={e => { e.stopPropagation(); navigatePage(1); }}><ArrowRight size={16} /></button>
+              </>}
+              {isPreview && <button onClick={e => { e.stopPropagation(); goFullscreen(); }} aria-label="Fullscreen"><Maximize2 size={17} /></button>}
+            </div>
+          </section>
+        )}
         {/* Keep the last good queue during a refresh failure; access errors stay visible. */}
         {fetchError && (!boardLoaded || fetchError === ACCESS_LOST) && <div role="alert" className={styles.error}><AlertTriangle size={18} />
           {fetchError} {lastSuccessAt && <span>Last Updated <time dateTime={lastSuccessAt.toISOString()}>{lastSuccessAt.toLocaleTimeString()}</time></span>}
           {router.query.device_id && !isPreview && <span>· Reconnecting Automatically</span>}
           {venueId && <button onClick={e => { e.stopPropagation(); fetchData(); }}><RefreshCw size={15} /> Retry</button>}
         </div>}
-        <section className={styles.grid} aria-label="Game Queues" ref={boardRef} style={{ '--columns': capacity.columns }}>
+        <section className={styles.grid} aria-label="Game Queues" ref={boardRef} style={{ '--columns': Math.max(1, visibleGames.length) }}>
           {showEmptyFallback && fallbackUrl ? (
             <div
               data-tv-smart-fallback={fallbackScreen}
@@ -1070,9 +1060,9 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
             const firstRow = Math.min(offset, Math.max(0, (Math.ceil(entries.length / capacity.rows) - 1) * capacity.rows));
             const visible = entries.slice(firstRow, firstRow + capacity.rows);
             return <article key={label} aria-label={label} className={styles.card}>
-              <div className={styles.cardHeader}><h2 style={{ fontSize: `max(22px, min(var(--game-heading-size), calc((100cqw - 16px) / ${Math.max(1, label.length * .62)})))` }}>{label}</h2><span>{tr(`${waiting.length} Waiting`)}</span></div>
+              <div className={styles.cardHeader}><h2 style={{ fontSize: `max(22px, min(var(--game-heading-size), calc((100cqw - 16px) / ${Math.max(1, label.length * .62)})))` }}>{label}</h2></div>
               <div className={styles.tableLine}>
-                <span>{tableNums.length ? tr(tableNums.length === 1 ? 'Table' : 'Tables') + ' ' + tableNums.join(' · ') : tr('Interest List')}</span>
+                <span className={styles.tableTab}>{tableNums.length ? tr(tableNums.length === 1 ? 'Table' : 'Tables') + ' ' + tableNums.join(' · ') : tr('Interest List')}</span>
                 {freerollBadge && (
                   <span
                     data-testid="waitlist-freeroll-multiplier-badge"
@@ -1081,7 +1071,16 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
                     {freerollBadge}
                   </span>
                 )}
-                {estWaitMin > 0 && <span>Est. {estWaitMin} Min</span>}
+              </div>
+              <div className={styles.stats}>
+                <div className={styles.stat}>
+                  <strong>{waiting.length}</strong>{' '}
+                  <span><Users aria-hidden="true" />{tr('Waiting')}</span>
+                </div>
+                <div className={styles.stat}>
+                  <strong>{estWaitMin > 0 ? waitDuration.format(estWaitMin) : tr('N/A')}</strong>{' '}
+                  <span><Clock aria-hidden="true" />{tr('Est. Wait')}</span>
+                </div>
               </div>
               <div className={styles.columnLabels}><span>#</span><span>{tr('Player')}</span></div>
               <ol className={styles.players}>
@@ -1096,32 +1095,45 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
                     ? Math.max(0, Math.ceil((callDeadline - nowMs) / 60000))
                     : null;
                   const rowNumber = entry.place_in_line ?? (firstRow + rowIndex + 1 - (entries.length - waiting.length));
+                  // A called player or the first visible name on another page is not next.
+                  const isNext = !isCalled && webMinutesLeft !== 0 && entry === waiting[0] && Number(rowNumber) === 1;
                   const source = { call_in: 'Call-in', phone: 'Phone', web: 'Web' }[entrySource(entry)] || 'Remote';
                   const hold = isWeb && (entry.checked_in_at ? tr('Checked In') : webMinutesLeft === 0 ? 'Hold Expired'
                     : source + (webMinutesLeft !== null ? ' · ' + webMinutesLeft + 'm' : ''));
-                  return <li key={entry.id} className={isCalled ? styles.calledRow : undefined}>
+                  return <li key={entry.id} className={isCalled ? styles.calledRow : undefined} data-next-up={isNext ? '1' : undefined}>
                     <span className={styles.number}>{isCalled ? '•' : rowNumber}</span>
                     <div className={hold ? `${styles.player} ${styles.playerWithHold}` : styles.player}>
                       <span>{titleCase(displayPlayerName(entry.player_name, showNames))}</span>
                       {hold && <small>{hold}</small>}
                     </div>
+                    {isNext && <span className={styles.nextLabel}><ChevronsRight aria-hidden="true" />{tr('NEXT UP')}</span>}
                     {isCalled && <small className={styles.called}>{tr('Called')}{calledMinutesLeft !== null ? ' · ' + calledMinutesLeft + 'm' : ''}</small>}
                   </li>;
                 })}
               </ol>
             </article>;
           })}
-          {visibleGames.length > 0 && Array.from({ length: capacity.columns - visibleGames.length }, (_, index) => (
-            <div key={index} className={`${styles.card} ${styles.vacantColumn}`} aria-hidden="true" />
-          ))}
         </section>
         {venueId && <ActiveFreerollTicker venueId={venueId} variant="waitlist" />}
-        <footer aria-label="Player Display Footer" className={styles.footer} data-tv-bottom-bar="1">
-          <FloorStatusStrip venueId={venueId} deviceConfig={deviceConfig} inline />
-          <WaitlistAnnouncementTicker messages={tickerMessages}>
-            {venueId && <RoomBoardTickerStrip venueId={venueId} displayedHighHand={Boolean(highHand)}
-              displayedJackpot={badBeatJackpot} className={styles.roomTicker} />}
-          </WaitlistAnnouncementTicker>
+        <footer aria-label="Player Display Footer" className={styles.footer}>
+          <div className={styles.noticeRow}>
+            <div className={styles.announcements}>
+              <div className={styles.announcementTitle}><Megaphone aria-hidden="true" />{tr('Announcements')}</div>
+              <WaitlistAnnouncementTicker messages={tickerMessages} fallback={tr('Please Wait For Your Name To Be Called Before Taking A Seat.')}>
+                {venueId && <RoomBoardTickerStrip venueId={venueId} displayedHighHand={Boolean(highHand)}
+                  displayedJackpot={badBeatJackpot} className={styles.roomTicker} />}
+              </WaitlistAnnouncementTicker>
+            </div>
+            <div className={styles.joinActions} role="group" aria-label="Mobile Waiting List">
+              {joinQrTarget ? <a href={joinQrTarget} className={styles.join} onClick={event => event.stopPropagation()}>
+                <WaitlistQr target={joinQrTarget} /><span>{tr(joinQrLabel)}</span>
+              </a> : <span className={styles.join}>{tr('Join At The Desk')}</span>}
+            </div>
+          </div>
+          <div className={styles.bottomBar} data-tv-bottom-bar="1">
+            <FloorStatusStrip venueId={venueId} deviceConfig={deviceConfig} inline />
+            <span className={styles.poweredBy} data-tv-powered-by="1">Powered By Smarter.Poker</span>
+          </div>
         </footer>
       </main>
       </TvDisplayShell>

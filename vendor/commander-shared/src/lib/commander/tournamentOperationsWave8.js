@@ -103,8 +103,16 @@ export function buildHendonMobResultsExport(tournamentInput, entriesInput, optio
   const fee = Math.max(0, toNum(t.buyin_fee, 0));
   const totalEntries = Math.max(entries.length, Math.max(0, Math.round(toNum(t.total_entries, entries.length))));
 
+  const explicitMaxPlaces = opts.max_places !== undefined && opts.max_places !== null && toNum(opts.max_places, 0) > 0
+    ? Math.max(1, Math.round(toNum(opts.max_places, 0)))
+    : null;
+
   const paid = entries
-    .filter((e) => toNum(e.payout_amount, 0) > 0 || (toNum(e.finish_position, 0) > 0 && toNum(e.finish_position, 0) <= Math.max(1, Math.round(toNum(opts.max_places, 999)))))
+    .filter((e) => (
+      toNum(e.payout_amount, 0) > 0
+      || toNum(e.bounty_payout, 0) > 0
+      || (explicitMaxPlaces !== null && toNum(e.finish_position, 0) > 0 && toNum(e.finish_position, 0) <= explicitMaxPlaces)
+    ))
     .map((e, idx) => ({
       place: Math.max(1, Math.round(toNum(e.finish_position, idx + 1))),
       player_name: toStr(e.player_name, `Player ${idx + 1}`),
@@ -189,7 +197,8 @@ export function buildTournamentWebhookEvent(eventTypeInput, tournamentInput, pay
     data: payload,
   };
   const serialized = JSON.stringify(body);
-  const signature = `sha256=${deterministicHexHash(`${secretHint}:${timestamp}:${serialized}`)}`;
+  const customSig = toStr(opts.signature, '');
+  const signature = customSig || `fnv1a64=${deterministicHexHash(`${secretHint}:${timestamp}:${serialized}`)}`;
   return {
     event: eventType,
     timestamp,
@@ -228,12 +237,28 @@ export function computeForm5754StakingSplit(grossPayoutInput, buyinInput, recipi
 
   const totalPct = normalized.reduce((acc, r) => acc + r.pct, 0);
   const validSplit = Math.abs(totalPct - 100) <= 0.01;
-  const scale = totalPct > 0 ? 100 / totalPct : 1;
+  const grossCents = Math.round(grossPayout * 100);
+  const buyinCents = Math.round(buyin * 100);
 
-  const splits = normalized.map((r) => {
-    const effectivePct = Math.round(r.pct * scale * 100) / 100;
-    const shareGross = Math.round((grossPayout * (effectivePct / 100)) * 100) / 100;
-    const shareBuyin = Math.round((buyin * (effectivePct / 100)) * 100) / 100;
+  let allocatedGrossCents = 0;
+  let allocatedBuyinCents = 0;
+  const rawShares = normalized.map((r) => {
+    const ratio = totalPct > 0 ? r.pct / totalPct : (1 / normalized.length);
+    const shareGrossCents = Math.floor(grossCents * ratio);
+    const shareBuyinCents = Math.floor(buyinCents * ratio);
+    allocatedGrossCents += shareGrossCents;
+    allocatedBuyinCents += shareBuyinCents;
+    return { r, ratio, shareGrossCents, shareBuyinCents };
+  });
+  if (rawShares.length > 0) {
+    rawShares[0].shareGrossCents += (grossCents - allocatedGrossCents);
+    rawShares[0].shareBuyinCents += (buyinCents - allocatedBuyinCents);
+  }
+
+  const splits = rawShares.map(({ r, ratio, shareGrossCents, shareBuyinCents }) => {
+    const effectivePct = Math.round(ratio * 10000) / 100;
+    const shareGross = shareGrossCents / 100;
+    const shareBuyin = shareBuyinCents / 100;
     const netWinnings = Math.max(0, Math.round((shareGross - shareBuyin) * 100) / 100);
     const requiresW2g = netWinnings > w2gThreshold;
     const backupWithholding = requiresW2g && !r.tin_provided
@@ -277,14 +302,19 @@ export function computeGuaranteeOverlayVelocity(metricsInput) {
   const guarantee = Math.max(0, toNum(m.guaranteed_pool, 0));
   const buyinToPool = Math.max(1, toNum(m.buyin_to_pool, toNum(m.buyin_amount, 100)));
   const currentEntries = Math.max(0, Math.round(toNum(m.current_entries, 0)));
-  const elapsedMins = Math.max(1, toNum(m.late_reg_elapsed_minutes, 1));
-  const totalLateRegMins = Math.max(elapsedMins, toNum(m.late_reg_total_minutes, 180));
-  const remainingMins = Math.max(0, totalLateRegMins - elapsedMins);
+  const rawElapsedMins = Math.max(0, toNum(m.late_reg_elapsed_minutes, 0));
+  const totalLateRegMins = Math.max(rawElapsedMins, toNum(m.late_reg_total_minutes, 180));
+  const remainingMins = Math.max(0, totalLateRegMins - rawElapsedMins);
   const historicalLateSurgeMultiplier = clamp(toNum(m.historical_late_surge_multiplier, 1.15), 0.5, 2.5);
 
   const currentPool = currentEntries * buyinToPool;
-  const entriesPerHour = Math.round((currentEntries / (elapsedMins / 60)) * 10) / 10;
-  const projectedAdditionalEntries = Math.round((entriesPerHour * (remainingMins / 60)) * historicalLateSurgeMultiplier);
+  // Require at least 5 minutes of live elapsed play before extrapolating pre-registrations into an hourly rate
+  const entriesPerHour = rawElapsedMins >= 5
+    ? Math.round((currentEntries / (rawElapsedMins / 60)) * 10) / 10
+    : 0;
+  const projectedAdditionalEntries = rawElapsedMins >= 5
+    ? Math.round((entriesPerHour * (remainingMins / 60)) * historicalLateSurgeMultiplier)
+    : 0;
   const projectedFinalEntries = currentEntries + projectedAdditionalEntries;
   const projectedFinalPool = projectedFinalEntries * buyinToPool;
   const projectedOverlay = Math.max(0, guarantee - projectedFinalPool);
@@ -576,6 +606,7 @@ export function computeMysteryBountyPodiumState(envelopesInput, lastRevealInput)
   }
   const tiers = [...byAmount.values()].sort((a, b) => b.amount - a.amount);
   const topRemaining = remaining.length ? Math.max(...remaining.map((e) => e.amount)) : 0;
+  const maxEnvelopeAmount = envelopes.length ? Math.max(...envelopes.map((e) => e.amount)) : 0;
   const remainingPool = remaining.reduce((acc, e) => acc + e.amount, 0);
   const reveal = toObj(lastRevealInput);
 
@@ -590,7 +621,7 @@ export function computeMysteryBountyPodiumState(envelopesInput, lastRevealInput)
       ? {
         player_name: toStr(reveal.player_name, 'Winner'),
         amount: Math.max(0, Math.round(toNum(reveal.amount, 0))),
-        is_grand_prize: topRemaining > 0 && toNum(reveal.amount, 0) >= topRemaining,
+        is_grand_prize: maxEnvelopeAmount > 0 && toNum(reveal.amount, 0) >= maxEnvelopeAmount,
         revealed_at: toStr(reveal.revealed_at, ''),
       }
       : null,
@@ -609,7 +640,8 @@ export function evaluateTdaPenaltyAndRuling(penaltiesInput, optionsInput) {
     const obj = toObj(p);
     const kind = toStr(obj.penalty_type, 'warning').toLowerCase();
     const orbits = kind === '2_orbit' ? 2 : kind === '1_orbit' ? 1 : Math.max(0, Math.round(toNum(obj.orbits, 0)));
-    const totalHands = orbits > 0 ? orbits * tablePlayers : Math.max(0, Math.round(toNum(obj.missed_hands_total, 0)));
+    const explicitTotal = Math.max(0, Math.round(toNum(obj.missed_hands_total, 0)));
+    const totalHands = explicitTotal > 0 ? explicitTotal : (orbits > 0 ? orbits * tablePlayers : 0);
     const servedHands = clamp(Math.round(toNum(obj.missed_hands_served, 0)), 0, totalHands);
     const remainingHands = Math.max(0, totalHands - servedHands);
     return {
@@ -669,8 +701,12 @@ export function computeTournamentStaffTokePool(totalPoolInput, staffLogsInput, o
 
   const dealers = logs.filter((l) => l.role === 'dealer');
   const floor = logs.filter((l) => l.role !== 'dealer');
-  const dealerPool = floor.length === 0 ? totalPool : Math.round(totalPool * dealerPoolPct * 100) / 100;
-  const floorPool = dealers.length === 0 ? totalPool : Math.max(0, Math.round((totalPool - dealerPool) * 100) / 100);
+  const dealerPool = logs.length === 0
+    ? Math.round(totalPool * dealerPoolPct * 100) / 100
+    : (floor.length === 0 ? totalPool : (dealers.length === 0 ? 0 : Math.round(totalPool * dealerPoolPct * 100) / 100));
+  const floorPool = logs.length === 0
+    ? Math.max(0, Math.round((totalPool - dealerPool) * 100) / 100)
+    : (dealers.length === 0 ? totalPool : (floor.length === 0 ? 0 : Math.max(0, Math.round((totalPool - dealerPool) * 100) / 100)));
 
   const totalDealerUnits = dealers.reduce((a, d) => a + d.units, 0);
   const totalFloorUnits = floor.reduce((a, f) => a + f.units, 0);
@@ -925,7 +961,7 @@ export function evaluateLastLongerSidePromo(promoInput, entriesInput) {
     : null;
 
   return {
-    promo_name: toStr(promo.name, 'Club Last Longer'),
+    promo_name: toStr(promo.name || promo.promo_name, 'Club Last Longer'),
     prize_amount: poolAmount,
     enrolled_count: eligible.length,
     remaining_count: active.length,

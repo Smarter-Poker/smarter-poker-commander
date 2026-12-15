@@ -308,6 +308,7 @@ export default function useDisplayHeartbeat({
     !disabled && !isPreview && queryDeviceId ? getCachedDeviceConfig(queryDeviceId) : null
   ));
   const [credentialRevoked, setCredentialRevoked] = useState(false);
+  const [deviceRemoved, setDeviceRemoved] = useState(false);
   const lowBandwidthMode = Boolean(deviceConfig?.low_bandwidth_mode || deviceConfig?.config?.low_bandwidth_mode);
   const onConfigRef = useRef(onConfig);
   onConfigRef.current = onConfig;
@@ -451,7 +452,34 @@ export default function useDisplayHeartbeat({
       const sendTvReq = (url, init) => (useDirectDeviceFetch ? fetch(url, init) : commanderFetch(url, init));
 
       const clearIfCredentialRevoked = async (response) => {
-        if (!response || response.status !== 401 || !useDirectDeviceFetch) return false;
+        if (!response) return false;
+        if (response.status === 404 && deviceId) {
+          if (!cancelled) setDeviceRemoved(true);
+          if (typeof window !== 'undefined') {
+            try {
+              window.dispatchEvent(new CustomEvent('commander-tv-removed', {
+                detail: { device_id: deviceId, venue_id: resolvedVenue || '' },
+              }));
+            } catch { /* ignore */ }
+          }
+          if (useDirectDeviceFetch) {
+            clearTvCredentialIfCurrent(deviceId, resolvedVenue, credHeaders[DEVICE_CREDENTIAL_HEADER]);
+            if (typeof window !== 'undefined') {
+              try {
+                window.dispatchEvent(new CustomEvent(TV_CREDENTIAL_REVOKED_EVENT, {
+                  detail: {
+                    device_id: deviceId || '',
+                    venue_id: resolvedVenue || '',
+                    source: credentialSource,
+                    code: 'DISPLAY_REMOVED',
+                  },
+                }));
+              } catch { /* ignore */ }
+            }
+          }
+          return true;
+        }
+        if (response.status !== 401 || !useDirectDeviceFetch) return false;
         const errJson = await response.clone().json().catch(() => null);
         if (!isDeviceCredentialRefusal(response.status, errJson)) return false;
         if (!clearTvCredentialIfCurrent(deviceId, resolvedVenue, credHeaders[DEVICE_CREDENTIAL_HEADER])) return false;
@@ -757,7 +785,11 @@ export default function useDisplayHeartbeat({
       } catch { /* ignore */ }
     }
     if (events.length === 0 || events.includes('config') || events.includes('force_reload') || events.includes('hard_repair')) {
-      syncNowRef.current?.();
+      const targetDeviceId = typeof batch?.payload?.device_id === 'string' ? batch.payload.device_id.trim() : '';
+      const isRoomWideReload = events.includes('force_reload') || events.includes('hard_repair');
+      if (!targetDeviceId || isRoomWideReload || String(targetDeviceId) === String(deviceId)) {
+        syncNowRef.current?.();
+      }
     }
   }, {
     events: ['config', 'force_reload', 'identify', 'calibrate', 'test_audio', 'hard_repair', 'pa_callout'],
@@ -866,5 +898,5 @@ export default function useDisplayHeartbeat({
     };
   }, [disabled, isPreview, deviceId, rotationMode, playlist, intervalSec, staggerIndex, staggerPreRotated, syncPlaylist, playlistOffset, currentScreen, rotationVenue, rotationTournament, rotationStreamOverlayKey, router]);
 
-  return { deviceId, deviceConfig, credentialRevoked };
+  return { deviceId, deviceConfig, credentialRevoked, deviceRemoved };
 }

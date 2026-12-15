@@ -161,6 +161,7 @@ export const SATIN_DIALOG_IDS = {
   'promo-compliance-settings': 'src/components/commander/promotions/PromotionComplianceSettingsModal.jsx',
   'promo-record-high-hand': 'src/components/commander/promotions/RecordHighHandModal.jsx',
   'tv-diagnostics-drawer': 'src/components/commander/displays/TvDiagnosticsDrawer.jsx',
+  'tv-bulk-remove-modal': 'src/components/commander/displays/TvBulkRemoveOfflineModal.jsx',
   'promo-jackpot-payout': 'src/components/commander/promotions/JackpotPayoutModal.jsx',
   'promo-awards-modal': 'src/components/commander/promotions/PromotionAwardsModal.jsx',
   'promo-splash-pot': 'src/components/commander/promotions/PromoQuickModals.jsx',

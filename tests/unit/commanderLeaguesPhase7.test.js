@@ -38,7 +38,7 @@ describe('Phase 7 — Pre-Finale Readiness Gate', () => {
         { player_key: 'p:1', dues_paid: true },
         { player_key: 'p:2', dues_paid: true },
       ],
-      payoutLadder: [{ place: 1, amount: 2500, player_key: 'p:1', player_name: 'Alice' }],
+      payoutLadder: [{ place: 1, amount: 1500, player_key: 'p:1', player_name: 'Alice' }],
       cfgInput: { season_dues: 50 },
     });
     expect(gate.ready).toBe(true);
@@ -210,5 +210,12 @@ describe('Phase 7 — Segmented Broadcast, Early-Bird Window, ETag & CSV Export'
     const publicStandings = read('pages/api/public/league-standings.js');
     expect(publicStandings).toContain('formatPublicStandingsCsv');
     expect(publicStandings).toContain('if-none-match');
+
+    // Regression guard: commander_leagues.venues is jsonb, so PostgREST must use venues.cs.[id] (never .contains('venues', [id]))
+    const careerApi = read('pages/api/public/league-career.js');
+    expect(careerApi).toContain('venues.cs.[');
+    expect(careerApi).not.toContain(".contains('venues'");
+    const seasonApi = read('pages/api/leagues/[id]/season.js');
+    expect(seasonApi).not.toContain(".contains('venues'");
   });
 });

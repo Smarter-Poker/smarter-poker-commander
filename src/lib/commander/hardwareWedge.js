@@ -38,6 +38,9 @@ const STRUCTURED_SCAN_KINDS = new Set([
   'staff_badge',
   'bag_tag',
   'seat_transfer',
+  'seat_plaque',
+  'custody_ticket',
+  'seat_ready_pass',
   'receipt_verify',
   'satellite_voucher',
   'bounty_envelope',
@@ -45,6 +48,8 @@ const STRUCTURED_SCAN_KINDS = new Set([
   'aamva_id',
   'magstripe',
 ]);
+
+const S740_COMMAND_BARCODE_RE = /^#FNB[0-9A-F]{4,}#$/i;
 
 const MODIFIER_BRIDGE_KEYS = new Set(['Shift', 'CapsLock', 'Dead']);
 const STAFF_BADGE_PREFIX_RE = /^(?:(?:STAFF|DLR|EMP)-[A-Za-z0-9-]{2,}|GUEST-DEALER\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i;
@@ -311,7 +316,7 @@ export function isWorldHubProfileScan(parsed) {
   return Boolean(parsed && parsed.kind === 'world_hub_profile' && (parsed.profileRef || parsed.code));
 }
 
-const COMPACT_SEAT_PLAQUE_RE = /^SEAT-([A-Za-z0-9_-]{1,36})-(\d{1,3})-(\d{1,2})$/i;
+const COMPACT_SEAT_PLAQUE_RE = /^SEAT-(?!MOVE-)([A-Za-z0-9_-]{1,36})-(\d{1,3})-(\d{1,2})$/i;
 
 /**
  * Parse a Seat Plaque QR payload into `{ venueId, tableNumber, seatNumber, code }`.
@@ -434,21 +439,29 @@ export function normalizeHardwareToken(raw) {
   let value = String(raw || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/g, '').trim();
   if (!value) return '';
   // Strip stray leading '?' or ']' prefix some scanners inject before structured tokens
-  const strippedNoise = value.replace(/^[?\]~]+(?=(?:https?:\/\/|CMDV2\.|SAT1\.|BOUNTY1\.|CMD-|STAFF-|DLR-|EMP-|MBR-|SP-|HUB-USER-|SAT-|BOUNTY-|BAG-|SEAT-MOVE-|v1\.))/i, '');
+  const strippedNoise = value.replace(/^[?\]~]+(?=(?:https?:\/\/|CMDV2\.|SAT1\.|BOUNTY1\.|CUST1\.|SEATREADY1\.|GUEST-DEALER\.|CMD-|STAFF-|DLR-|EMP-|MBR-|SP-|HUB-USER-|SAT-|BOUNTY-|BAG-|FILL-|CRED-|DROP-|SEAT-|v1\.))/i, '');
   if (strippedNoise !== value) {
     value = strippedNoise.replace(/[?~]+$/, '').trim();
   }
-  // Normalize rotating mobile pass and signed voucher/bounty prefix casing
+  // Normalize rotating mobile pass and signed voucher/bounty/custody/seat-ready/receipt prefix casing
   if (/^cmdv2\./i.test(value)) {
     value = `CMDV2.${value.slice(6)}`;
   } else if (/^sat1\./i.test(value)) {
     value = `SAT1.${value.slice(5)}`;
   } else if (/^bounty1\./i.test(value)) {
     value = `BOUNTY1.${value.slice(8)}`;
+  } else if (/^cust1\./i.test(value)) {
+    value = `CUST1.${value.slice(6)}`;
+  } else if (/^seatready1\./i.test(value)) {
+    value = `SEATREADY1.${value.slice(11)}`;
+  } else if (/^guest-dealer\./i.test(value)) {
+    value = `GUEST-DEALER.${value.slice(13)}`;
+  } else if (/^V1\./.test(value)) {
+    value = `v1.${value.slice(3)}`;
   }
   // Normalize known structured prefix casing (e.g. "cmd-1996-abc" -> "CMD-1996-abc")
   // while preserving the suffix case so lowercase hex QR codes stay exact.
-  const prefixMatch = value.match(/^(cmd|staff|dlr|emp|mbr|sp|sat|bounty|bag)-([A-Za-z0-9-]{2,})$/i);
+  const prefixMatch = value.match(/^(cmd|staff|dlr|emp|mbr|sp|sat|bounty|bag|fill|cred|drop|seat)-([A-Za-z0-9-]{2,})$/i);
   if (prefixMatch) {
     value = `${prefixMatch[1].toUpperCase()}-${prefixMatch[2]}`;
   }
@@ -537,6 +550,12 @@ export function classifyHardwareScan(raw) {
   }
 
   // Signed Receipt / Voucher Verification QR URLs or raw v1 tokens
+  // Socket Mobile S740 hardware configuration/command barcodes (e.g. #FNB00F40001#)
+  // Must be classified explicitly so they never hit /api/commander/members/scan or open Command Palette.
+  if (S740_COMMAND_BARCODE_RE.test(value)) {
+    return { kind: 'scanner_command', raw: value, code: value.toUpperCase(), lookupQuery: '' };
+  }
+
   const receiptToken = extractReceiptVerifyToken(value);
   if (receiptToken) {
     return {
@@ -553,30 +572,8 @@ export function classifyHardwareScan(raw) {
     return { kind: 'member_card', raw: value, code: value, lookupQuery: value };
   }
 
-  // Check-in URL QR codes (e.g. https://commander.smarter.poker/check-in/CMD-101-a1b2c3d4 or ?code=...)
-  const checkInMatch = value.match(/\/check-in\/([^/?#]+)/i);
-  if (checkInMatch && checkInMatch[1]) {
-    let extracted = checkInMatch[1].trim();
-    try { extracted = decodeURIComponent(extracted).trim(); } catch { /* keep raw */ }
-    extracted = normalizeHardwareToken(extracted);
-    if (extracted) {
-      const kind = STAFF_BADGE_PREFIX_RE.test(extracted) ? 'staff_badge' : 'member_card';
-      return { kind, raw: value, code: extracted, lookupQuery: extracted };
-    }
-  }
-  if (/^https?:\/\//i.test(value)) {
-    try {
-      const u = new URL(value);
-      const qCode = u.searchParams.get('code') || u.searchParams.get('qr_code') || u.searchParams.get('member_number');
-      if (qCode && qCode.trim()) {
-        const extracted = normalizeHardwareToken(qCode.trim());
-        const kind = STAFF_BADGE_PREFIX_RE.test(extracted) ? 'staff_badge' : 'member_card';
-        return { kind, raw: value, code: extracted, lookupQuery: extracted };
-      }
-    } catch { /* fall through */ }
-  }
-
   // Signed or tracked Club Commander satellite seat voucher codes (`SAT1.<payload>.<sig>` or `SAT-XXXXXX`)
+  // Classified BEFORE generic ?code= URL extraction so specialized URLs are never hijacked as member_card.
   const satToken = extractSatelliteVoucherToken(value);
   if (satToken) {
     const signed = satToken.startsWith('SAT1.');
@@ -603,18 +600,6 @@ export function classifyHardwareScan(raw) {
       code,
       signed,
       lookupQuery: code,
-    };
-  }
-
-  // Smarter.Poker World Hub player profile QR (`/hub/user/<ref>`, `?hub_user=<ref>`, `SP-HUB-<ref>`, `SP-USER-<ref>`)
-  const hubProfileRef = extractWorldHubProfileRef(value);
-  if (hubProfileRef) {
-    return {
-      kind: 'world_hub_profile',
-      raw: value,
-      profileRef: hubProfileRef,
-      code: hubProfileRef,
-      lookupQuery: hubProfileRef,
     };
   }
 
@@ -646,6 +631,30 @@ export function classifyHardwareScan(raw) {
     };
   }
 
+  // Smarter.Poker World Hub player profile QR (`/hub/user/<ref>`, `?hub_user=<ref>`, `SP-HUB-<ref>`, `SP-USER-<ref>`)
+  const hubProfileRef = extractWorldHubProfileRef(value);
+  if (hubProfileRef) {
+    return {
+      kind: 'world_hub_profile',
+      raw: value,
+      profileRef: hubProfileRef,
+      code: hubProfileRef,
+      lookupQuery: hubProfileRef,
+    };
+  }
+
+  // Must-Move / Table-Break Seat Transfer QR tickets (MUST precede seat_plaque so SEAT-MOVE-* never collides)
+  const seatTransfer = parseSeatTransferToken(value);
+  if (seatTransfer) {
+    return {
+      kind: 'seat_transfer',
+      raw: value,
+      code: seatTransfer.code,
+      lookupQuery: seatTransfer.memberId,
+      transfer: seatTransfer,
+    };
+  }
+
   // Per-seat table plaque QR (`/commander/player/{table}?venue={v}&seat={s}` or `SEAT-{v}-{t}-{s}`)
   const seatPlaque = parseSeatPlaqueScan(value);
   if (seatPlaque) {
@@ -658,16 +667,27 @@ export function classifyHardwareScan(raw) {
     };
   }
 
-  // Must-Move / Table-Break Seat Transfer QR tickets
-  const seatTransfer = parseSeatTransferToken(value);
-  if (seatTransfer) {
-    return {
-      kind: 'seat_transfer',
-      raw: value,
-      code: seatTransfer.code,
-      lookupQuery: seatTransfer.memberId,
-      transfer: seatTransfer,
-    };
+  // Check-in URL QR codes (e.g. https://commander.smarter.poker/check-in/CMD-101-a1b2c3d4 or ?code=...)
+  const checkInMatch = value.match(/\/check-in\/([^/?#]+)/i);
+  if (checkInMatch && checkInMatch[1]) {
+    let extracted = checkInMatch[1].trim();
+    try { extracted = decodeURIComponent(extracted).trim(); } catch { /* keep raw */ }
+    extracted = normalizeHardwareToken(extracted);
+    if (extracted) {
+      const kind = STAFF_BADGE_PREFIX_RE.test(extracted) ? 'staff_badge' : 'member_card';
+      return { kind, raw: value, code: extracted, lookupQuery: extracted };
+    }
+  }
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      const u = new URL(value);
+      const qCode = u.searchParams.get('code') || u.searchParams.get('qr_code') || u.searchParams.get('member_number');
+      if (qCode && qCode.trim()) {
+        const extracted = normalizeHardwareToken(qCode.trim());
+        const kind = STAFF_BADGE_PREFIX_RE.test(extracted) ? 'staff_badge' : 'member_card';
+        return { kind, raw: value, code: extracted, lookupQuery: extracted };
+      }
+    } catch { /* fall through */ }
   }
 
   // Multi-day tournament Bag & Tag QR codes (`BAG-<tournamentId>-<entryId>` or `BAG-<entryId>`)
@@ -921,7 +941,7 @@ export function attachWindowHardwareWedge({
   let badgeOverrideActive = false;
   let badgeOverrideLastTs = 0;
 
-  const BADGE_PREFIXES = ['STAFF-', 'DLR-', 'EMP-'];
+  const BADGE_PREFIXES = [...['STAFF-', 'DLR-', 'EMP-'], 'GUEST-DEALER.'];
   const isBadgePrefixCandidate = (buf) => {
     const clean = String(buf || '').replace(/^[?\]~]+/, '').toUpperCase();
     if (!clean) return true;
@@ -962,6 +982,7 @@ export function attachWindowHardwareWedge({
           key === 'S' || key === 's'
           || key === 'D' || key === 'd'
           || key === 'E' || key === 'e'
+          || key === 'G' || key === 'g'
           || key === '?' || key === ']' || key === '~'
         ) {
           badgeOverrideActive = true;

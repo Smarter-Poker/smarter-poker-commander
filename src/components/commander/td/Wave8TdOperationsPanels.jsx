@@ -46,7 +46,7 @@ import {
 } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiFailed, asArray, asObject, readJson } from '../../../lib/commander/apiShape';
+import { apiData, apiFailed, asArray, asObject, readJson } from '../../../lib/commander/apiShape';
 import {
   TOURNAMENT_WEBHOOK_EVENTS,
   WAVE8_FX_CURRENCIES,
@@ -104,6 +104,7 @@ function Wave8ClockEnterpriseSuite({
   floor = {},
   wave6Telemetry = null,
   wave7Telemetry = null,
+  wave8Telemetry = null,
   isOnline = true,
   onToast,
   onRefresh,
@@ -112,6 +113,7 @@ function Wave8ClockEnterpriseSuite({
   const safeFloor = asObject(floor);
   const safeW6 = asObject(wave6Telemetry);
   const safeW7 = asObject(wave7Telemetry);
+  const safeW8 = asObject(wave8Telemetry);
 
   const [open, setOpen] = useState(false);
   const [busyAction, setBusyAction] = useState('');
@@ -143,23 +145,39 @@ function Wave8ClockEnterpriseSuite({
   // Signed Webhook state
   const [webhookEvent, setWebhookEvent] = useState(TOURNAMENT_WEBHOOK_EVENTS[0] || 'level_changed');
 
-  // Offline continuity clock anchor
+  // Offline continuity clock anchor (latched on outage until user clicks Reconcile Clock)
+  const [outageStartedAtMs, setOutageStartedAtMs] = useState(0);
   const [nowMs, setNowMs] = useState(0);
+
   useEffect(() => {
-    if (!open) return undefined;
+    if (!isOnline) {
+      setOutageStartedAtMs((prev) => (prev > 0 ? prev : Date.now()));
+    }
+  }, [isOnline]);
+
+  useEffect(() => {
+    if (!open && isOnline && outageStartedAtMs === 0) return undefined;
     setNowMs(Date.now());
     const id = setInterval(() => setNowMs(Date.now()), 5000);
     return () => clearInterval(id);
-  }, [open]);
+  }, [open, isOnline, outageStartedAtMs]);
 
   const liveTables = useMemo(() => asArray(safeFloor.tables), [safeFloor.tables]);
   const liveEntries = useMemo(
     () => asArray(safeFloor.entries || safeW6.entries),
     [safeFloor.entries, safeW6.entries]
   );
+  const activePlayers = useMemo(() => liveEntries.filter((e) => {
+    const st = String(e?.status || 'active').toLowerCase();
+    return st !== 'eliminated' && st !== 'busted';
+  }), [liveEntries]);
 
-  // 1. 5-Minute Pre-Flight Readiness Gate
+  // 1. 5-Minute Pre-Flight Readiness Gate (prefer server-authoritative wave8Telemetry)
   const preflight = useMemo(() => {
+    const serverPreflight = safeW8.preflight_readiness;
+    if (serverPreflight && typeof serverPreflight === 'object' && Array.isArray(serverPreflight.checks)) {
+      return serverPreflight;
+    }
     const blindStructure = asArray(safeTournament.blind_structure);
     const tablesAssigned = liveTables.length;
     const tabletsOnline = liveTables.filter((t) => t?.tablet_online !== false).length;
@@ -174,22 +192,25 @@ function Wave8ClockEnterpriseSuite({
       buyin_amount: Number(safeTournament.buyin_amount) || 0,
       starting_chips: Number(safeTournament.starting_chips) || 0,
     });
-  }, [safeTournament, liveTables, safeW6, safeFloor.stats]);
+  }, [safeW8.preflight_readiness, safeTournament, liveTables, safeW6, safeFloor.stats]);
 
   // 2. Cryptographic Redraw Preview
-  const redrawPreview = useMemo(() => {
-    const activePlayers = liveEntries.filter((e) => {
-      const st = String(e?.status || 'active').toLowerCase();
-      return st !== 'eliminated' && st !== 'busted';
-    });
-    return generateCryptographicTableRedraw(activePlayers, liveTables, {
-      table_max: Number(safeTournament.max_players_per_table || safeTournament.table_max || 9) || 9,
-      seed: redrawSeed.trim() || undefined,
-    });
-  }, [liveEntries, liveTables, safeTournament.max_players_per_table, safeTournament.table_max, redrawSeed]);
+  const redrawPreview = useMemo(() => generateCryptographicTableRedraw(activePlayers, liveTables, {
+    table_max: Number(safeTournament.max_players_per_table || safeTournament.table_max || 9) || 9,
+    seed: redrawSeed.trim() || undefined,
+  }), [activePlayers, liveTables, safeTournament.max_players_per_table, safeTournament.table_max, redrawSeed]);
 
-  // 3. Guarantee Overlay Velocity
+  const effectiveRedrawReceipt = redrawReceipt || (safeW8.last_redraw && typeof safeW8.last_redraw === 'object' ? safeW8.last_redraw : null);
+
+  // 3. Guarantee Overlay Velocity (prefer server-authoritative wave8Telemetry)
   const overlayVelocity = useMemo(() => {
+    const serverOverlay = safeW8.overlay_velocity;
+    if (serverOverlay && typeof serverOverlay === 'object' && serverOverlay.risk_level != null) {
+      return {
+        ...serverOverlay,
+        recommended_levers: asArray(serverOverlay.recommended_levers),
+      };
+    }
     const guarantee = Number(safeTournament.guaranteed_pool || safeTournament.guarantee || 0) || 0;
     const buyinToPool = Math.max(1, Number(safeTournament.buyin_amount) || 100);
     const currentEntries = Number(safeTournament.total_entries ?? liveEntries.length) || 0;
@@ -202,10 +223,14 @@ function Wave8ClockEnterpriseSuite({
       late_reg_elapsed_minutes: elapsedMins,
       late_reg_total_minutes: totalLateRegMins,
     });
-  }, [safeTournament, liveEntries.length, safeFloor.stats]);
+  }, [safeW8.overlay_velocity, safeTournament, liveEntries.length, safeFloor.stats]);
 
-  // 4. 2D Room Floorplan
+  // 4. 2D Room Floorplan (prefer server-authoritative wave8Telemetry)
   const floorplan = useMemo(() => {
+    const serverFloorplan = safeW8.floorplan;
+    if (serverFloorplan && typeof serverFloorplan === 'object' && Array.isArray(serverFloorplan.tables)) {
+      return serverFloorplan;
+    }
     const normalizedTables = liveTables.map((tb, idx) => ({
       table_number: Number(tb.table_number ?? tb.number ?? idx + 1) || idx + 1,
       zone: tb.zone || 'Main',
@@ -218,18 +243,28 @@ function Wave8ClockEnterpriseSuite({
       next_to_break_table: Number(safeFloor.stats?.next_to_break_table ?? safeTournament.next_to_break_table ?? 0) || 0,
       table_max: Number(safeTournament.max_players_per_table || 9) || 9,
     });
-  }, [liveTables, safeFloor.stats, safeTournament.next_to_break_table, safeTournament.max_players_per_table]);
+  }, [safeW8.floorplan, liveTables, safeFloor.stats, safeTournament.next_to_break_table, safeTournament.max_players_per_table]);
 
-  // 5. TDA Floor Ruling & Penalty Log
-  const tdaLog = useMemo(
-    () => evaluateTdaPenaltyAndRuling(asArray(safeW7.active_penalties || safeFloor.penalties), {
+  // 5. TDA Floor Ruling & Penalty Log (prefer server-authoritative wave8Telemetry)
+  const tdaLog = useMemo(() => {
+    const serverTda = safeW8.tda_rulings;
+    if (serverTda && typeof serverTda === 'object' && Array.isArray(serverTda.active_penalties)) {
+      return serverTda;
+    }
+    return evaluateTdaPenaltyAndRuling(asArray(safeW7.active_penalties || safeFloor.penalties), {
       table_players: Number(safeTournament.max_players_per_table || 9) || 9,
-    }),
-    [safeW7.active_penalties, safeFloor.penalties, safeTournament.max_players_per_table]
-  );
+    });
+  }, [safeW8.tda_rulings, safeW7.active_penalties, safeFloor.penalties, safeTournament.max_players_per_table]);
 
-  // 6a. Live Alternates Queue
+  // 6a. Live Alternates Queue (prefer server-authoritative wave8Telemetry)
   const alternatesQueue = useMemo(() => {
+    const serverAlts = safeW8.alternates_queue;
+    if (serverAlts && typeof serverAlts === 'object' && serverAlts.waiting_count != null) {
+      return {
+        ...serverAlts,
+        next_to_call: asArray(serverAlts.next_to_call),
+      };
+    }
     const rawAlts = asArray(safeFloor.alternates || safeW6.alternates);
     const totalOpenSeats = floorplan.tables.reduce((sum, tb) => sum + tb.open_seats, 0);
     return evaluateAlternatesQueue(rawAlts, {
@@ -237,7 +272,7 @@ function Wave8ClockEnterpriseSuite({
       callout_window_seconds: 300,
       open_seats: totalOpenSeats,
     });
-  }, [safeFloor.alternates, safeW6.alternates, floorplan.tables, nowMs]);
+  }, [safeW8.alternates_queue, safeFloor.alternates, safeW6.alternates, floorplan.tables, nowMs]);
 
   // 6b. Early-Bird & Bubble Protection summary
   const earlyBirdSummary = useMemo(() => {
@@ -254,34 +289,48 @@ function Wave8ClockEnterpriseSuite({
   }, [liveEntries, safeTournament, safeFloor.stats]);
 
   // 6c. ISP-Outage Deterministic Clock Continuity
-  const offlineContinuity = useMemo(() => {
-    const capturedAtMs = Number(safeTournament.clock_updated_at_ms || Date.parse(safeTournament.updated_at || '') || 0) || 0;
-    return computeOfflineClockContinuity({
-      captured_at_ms: isOnline ? 0 : capturedAtMs,
+  const offlineSnapshot = useMemo(() => {
+    const fallbackCaptured = Number(safeTournament.clock_updated_at_ms || Date.parse(safeTournament.updated_at || '') || 0) || 0;
+    const capturedAtMs = outageStartedAtMs > 0
+      ? outageStartedAtMs
+      : (isOnline ? 0 : fallbackCaptured);
+    return {
+      captured_at_ms: capturedAtMs,
       status: safeTournament.status || 'paused',
       current_level: Number(safeTournament.current_level) || 1,
       time_remaining_seconds: Number(safeTournament.time_remaining_seconds ?? safeTournament.seconds_remaining ?? 0) || 0,
       blind_structure: asArray(safeTournament.blind_structure),
-    }, nowMs);
-  }, [isOnline, safeTournament, nowMs]);
+    };
+  }, [outageStartedAtMs, isOnline, safeTournament]);
 
-  // 7b. Mystery Bounty Podium State
-  const bountyPodium = useMemo(
-    () => computeMysteryBountyPodiumState(
+  const offlineContinuity = useMemo(
+    () => computeOfflineClockContinuity(offlineSnapshot, nowMs),
+    [offlineSnapshot, nowMs]
+  );
+
+  // 7b. Mystery Bounty Podium State (prefer server-authoritative wave8Telemetry)
+  const bountyPodium = useMemo(() => {
+    const serverPodium = safeW8.mystery_bounty_podium;
+    if (serverPodium && typeof serverPodium === 'object' && serverPodium.remaining_envelopes != null) {
+      return serverPodium;
+    }
+    return computeMysteryBountyPodiumState(
       asArray(safeTournament.mystery_bounty_envelopes || safeFloor.mystery_bounty_envelopes),
       lastReveal || safeTournament.last_mystery_bounty_reveal || null
-    ),
-    [safeTournament.mystery_bounty_envelopes, safeFloor.mystery_bounty_envelopes, safeTournament.last_mystery_bounty_reveal, lastReveal]
-  );
+    );
+  }, [safeW8.mystery_bounty_podium, safeTournament.mystery_bounty_envelopes, safeFloor.mystery_bounty_envelopes, safeTournament.last_mystery_bounty_reveal, lastReveal]);
 
-  // 7c. Official Last-Longer Tracker
-  const lastLonger = useMemo(
-    () => evaluateLastLongerSidePromo(
+  // 7c. Official Last-Longer Tracker (prefer server-authoritative wave8Telemetry)
+  const lastLonger = useMemo(() => {
+    const serverLastLonger = safeW8.last_longer;
+    if (serverLastLonger && typeof serverLastLonger === 'object' && serverLastLonger.enrolled_count != null) {
+      return serverLastLonger;
+    }
+    return evaluateLastLongerSidePromo(
       { name: lastLongerName, prize_amount: lastLongerPrize },
       liveEntries
-    ),
-    [lastLongerName, lastLongerPrize, liveEntries]
-  );
+    );
+  }, [safeW8.last_longer, lastLongerName, lastLongerPrize, liveEntries]);
 
   // 7d. Signed Webhook Preview
   const webhookPreview = useMemo(
@@ -319,22 +368,18 @@ function Wave8ClockEnterpriseSuite({
   };
 
   const handleCryptographicRedraw = () => {
+    const tableMax = Number(safeTournament.max_players_per_table || safeTournament.table_max || 9) || 9;
     postClockAction(
       'redraw',
       {
         action: 'redraw_tables',
+        players: activePlayers,
+        tables: liveTables,
+        table_max: tableMax,
         seed: redrawPreview.seed,
-        audit_hash: redrawPreview.audit_hash,
-        table_numbers: redrawPreview.table_numbers,
-        assignments: redrawPreview.assignments,
       },
       `Published ${redrawPreview.stage_label} (${redrawPreview.player_count} Players · Audit ${redrawPreview.audit_hash.slice(0, 10)}).`,
-      () => setRedrawReceipt({
-        stage_label: redrawPreview.stage_label,
-        seed: redrawPreview.seed,
-        audit_hash: redrawPreview.audit_hash,
-        player_count: redrawPreview.player_count,
-      })
+      (json) => setRedrawReceipt(apiData(json)?.last_redraw || redrawPreview)
     );
   };
 
@@ -409,12 +454,27 @@ function Wave8ClockEnterpriseSuite({
       'last_longer',
       {
         action: 'update_last_longer',
-        promo_name: lastLongerName.trim() || 'Club Last Longer',
-        prize_amount: Math.max(0, Number(lastLongerPrize) || 0),
-        remaining_count: lastLonger.remaining_count,
-        winner: lastLonger.winner,
+        promo: {
+          name: lastLongerName.trim() || 'Club Last Longer',
+          prize_amount: Math.max(0, Number(lastLongerPrize) || 0),
+        },
+        entries: liveEntries,
       },
       `Updated Last-Longer Tracker (${lastLonger.remaining_count} Surviving).`
+    );
+  };
+
+  const handleReconcileOutageClock = () => {
+    postClockAction(
+      'reconcile_clock',
+      {
+        action: 'reconcile_outage_clock',
+        snapshot: offlineSnapshot,
+      },
+      `Reconciled Outage Clock To Level ${offlineContinuity.current_level} (${offlineContinuity.time_remaining_seconds}s Remaining).`,
+      () => {
+        setOutageStartedAtMs(0);
+      }
     );
   };
 
@@ -473,8 +533,8 @@ function Wave8ClockEnterpriseSuite({
         </SatinButton>
       </div>
 
-      {/* ISP-Outage Deterministic Clock Continuity Reconcile Banner (Always visible if offline/drift) */}
-      {(!isOnline || offlineContinuity.needs_reconcile) && (
+      {/* ISP-Outage Deterministic Clock Continuity Reconcile Banner (Latched until user reconciles) */}
+      {(!isOnline || outageStartedAtMs > 0 || offlineContinuity.needs_reconcile) && (
         <div
           className="rounded-lg p-2.5 flex items-center justify-between gap-2 flex-wrap"
           style={{ background: '#0A1829', border: '1px solid #EF4444' }}
@@ -494,10 +554,12 @@ function Wave8ClockEnterpriseSuite({
           <SatinButton
             size="sm"
             variant="primary"
-            disabled={!isOnline}
-            onClick={() => onRefresh?.()}
+            disabled={!isOnline || busyAction === 'reconcile_clock'}
+            onClick={handleReconcileOutageClock}
+            data-testid="wave8-reconcile-clock-btn"
           >
-            <RefreshCw className="w-3 h-3" /> Reconcile Clock
+            <RefreshCw className={`w-3 h-3 ${busyAction === 'reconcile_clock' ? 'animate-spin' : ''}`} />
+            {busyAction === 'reconcile_clock' ? 'Reconciling...' : 'Reconcile Clock'}
           </SatinButton>
         </div>
       )}
@@ -561,8 +623,8 @@ function Wave8ClockEnterpriseSuite({
               className="w-full px-2.5 py-1.5 rounded-lg text-xs font-mono text-[#F2F7FF]"
               style={{ background: '#0D192E', border: '1px solid #445E77' }}
             />
-            <p className="text-[11px] font-mono text-[#BDD0E2] truncate" title={redrawPreview.audit_hash}>
-              Audit Hash: {redrawReceipt?.audit_hash || redrawPreview.audit_hash}
+            <p className="text-[11px] font-mono text-[#BDD0E2] truncate" title={effectiveRedrawReceipt?.audit_hash || redrawPreview.audit_hash}>
+              Audit Hash: {effectiveRedrawReceipt?.audit_hash || redrawPreview.audit_hash}
             </p>
             <SatinButton
               size="sm"

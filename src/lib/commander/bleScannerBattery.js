@@ -31,15 +31,22 @@ export async function connectBleScannerBattery({ onBatteryLevel, onDisconnect } 
     optionalServices: [BLE_BATTERY_SERVICE_UUID],
   });
   const server = await device.gatt.connect();
-  const service = await server.getPrimaryService(BLE_BATTERY_SERVICE_UUID);
-  const characteristic = await service.getCharacteristic(BLE_BATTERY_LEVEL_CHAR_UUID);
+  let characteristic;
+  let initialView;
+  try {
+    const service = await server.getPrimaryService(BLE_BATTERY_SERVICE_UUID);
+    characteristic = await service.getCharacteristic(BLE_BATTERY_LEVEL_CHAR_UUID);
+    initialView = await characteristic.readValue();
+  } catch (err) {
+    try { if (device.gatt?.connected) device.gatt.disconnect(); } catch { /* ignore */ }
+    throw err;
+  }
 
   const readPct = (dataView) => {
     if (!dataView || dataView.byteLength < 1) return null;
     return Math.min(100, Math.max(0, dataView.getUint8(0)));
   };
 
-  const initialView = await characteristic.readValue();
   const initialPct = readPct(initialView);
   const deviceName = device.name || 'Bluetooth Scanner';
 
@@ -81,6 +88,7 @@ export async function connectBleScannerBattery({ onBatteryLevel, onDisconnect } 
     batteryPct: initialPct,
     isLow: initialPct !== null && initialPct <= LOW_BATTERY_THRESHOLD_PCT,
     disconnect: () => {
+      try { characteristic.stopNotifications?.().catch?.(() => {}); } catch { /* ignore */ }
       try { characteristic.removeEventListener('characteristicvaluechanged', handleLevelChange); } catch { /* ignore */ }
       try { device.removeEventListener('gattserverdisconnected', handleDisconnected); } catch { /* ignore */ }
       try { if (device.gatt?.connected) device.gatt.disconnect(); } catch { /* ignore */ }
