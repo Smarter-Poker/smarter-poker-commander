@@ -123,6 +123,7 @@ export const SATIN_DIALOG_IDS = {
   'tournament-cross-venue-voucher': 'src/components/commander/tournaments/Wave4FestivalComplianceModals.jsx',
   'td-tax-forms-5754': 'src/components/commander/td/Wave4TdOperationsPanels.jsx',
   'td-bust-cash-bridge': 'src/components/commander/td/Wave4TdOperationsPanels.jsx',
+  'td-wave2-operations-drawer': 'src/components/commander/td/TdWave2OperationsDrawer.jsx',
   'print-station-tournament-slip': 'pages/commander/print-station.js',
   'floor-audit-panel': 'src/components/commander/floor/FloorAuditPanel.jsx',
   'floor-quick-jump': 'src/components/commander/floor/FloorQuickJumpBar.jsx',

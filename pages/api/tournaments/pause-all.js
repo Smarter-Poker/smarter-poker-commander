@@ -1,0 +1,247 @@
+/**
+ * Emergency Pause All / Resume All / Sync Break API
+ * POST /api/commander/tournaments/pause-all
+ *
+ * Staff-authenticated bulk clock control scoped to the caller's venue.
+ */
+import crypto from 'node:crypto';
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole } from '../../../src/lib/commander/roleGuard';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { reportApiError, withApiErrorHandler } from '../../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { sanitizePauseReason } from '../../../src/lib/commander/announcementVoices';
+
+const BULK_CLOCK_ROLES = ['owner', 'manager', 'floor', 'td', 'director'];
+const VALID_ACTIONS = new Set(['pause_all', 'resume_all', 'sync_break']);
+const ACTIVE_QUERY_STATUSES = ['running', 'paused', 'break'];
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = requireServiceRoleKey('tournaments/pause-all');
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+// Auth: STAFF - requires valid staff session with tournament control role
+async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+
+  try {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', ['POST']);
+      return res.status(405).json({
+        success: false,
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' },
+      });
+    }
+
+    if (!applyRateLimit(req, res, LIMITS.write)) return;
+
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
+
+    if (denyUnlessRole(res, staff, BULK_CLOCK_ROLES, 'Bulk Tournament Clock Control')) return;
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : '';
+    if (!VALID_ACTIONS.has(action)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Action Must Be pause_all, resume_all, Or sync_break' },
+      });
+    }
+
+    const reason = sanitizePauseReason(body.reason) || (
+      action === 'pause_all'
+        ? 'Emergency Room Pause'
+        : action === 'sync_break'
+          ? 'Synchronized Room Break'
+          : null
+    );
+
+    let breakMinutes = 10;
+    if (action === 'sync_break' && body.break_minutes !== undefined && body.break_minutes !== null && body.break_minutes !== '') {
+      const parsedMins = Math.floor(Number(body.break_minutes));
+      if (typeof body.break_minutes === 'boolean' || !Number.isFinite(parsedMins) || parsedMins < 1 || parsedMins > 120) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Break Minutes Must Be Between 1 And 120' },
+        });
+      }
+      breakMinutes = parsedMins;
+    }
+
+    const supabase = getSupabase();
+    const { data: tournaments, error: loadErr } = await supabase
+      .from('commander_tournaments')
+      .select('id, venue_id, name, status, current_level, level_time_remaining, settings, updated_at')
+      .eq('venue_id', staff.venue_id)
+      .in('status', ACTIVE_QUERY_STATUSES);
+
+    if (loadErr) {
+      console.warn('[pause-all] load tournaments error:', loadErr.message || loadErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DB_ERROR', message: 'Failed To Load Active Tournaments' },
+      });
+    }
+
+    const list = Array.isArray(tournaments) ? tournaments : [];
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const actorName = staff.display_name || staff.name || 'Floor Staff';
+    const breakEndsAt = action === 'sync_break'
+      ? new Date(nowMs + breakMinutes * 60 * 1000).toISOString()
+      : null;
+    const syncBreakGroupId = action === 'sync_break' ? `sync_${nowMs}` : null;
+
+    const tournamentIds = [];
+
+    for (const t of list) {
+      const prevSettings = t.settings && typeof t.settings === 'object' && !Array.isArray(t.settings)
+        ? t.settings
+        : {};
+      const prevClock = prevSettings.clock_state && typeof prevSettings.clock_state === 'object'
+        ? prevSettings.clock_state
+        : {};
+
+      let nextStatus = t.status;
+      let nextClock = { ...prevClock };
+
+      if (action === 'pause_all') {
+        if (t.status === 'paused' && prevClock.is_paused === true && prevClock.pause_reason === reason) {
+          continue;
+        }
+        nextStatus = 'paused';
+        nextClock = {
+          ...prevClock,
+          isRunning: false,
+          is_paused: true,
+          levelStartedAt: prevClock.levelStartedAt || nowIso,
+          pausedAt: prevClock.pausedAt || nowIso,
+          pause_started_at: prevClock.pause_started_at || nowIso,
+          pausedDuration: Number(prevClock.pausedDuration) || 0,
+          pause_reason: reason,
+          pre_break_status: prevClock.pre_break_status || (t.status === 'running' ? 'running' : 'running'),
+        };
+      } else if (action === 'resume_all') {
+        if (t.status === 'running' && prevClock.isRunning === true && !prevClock.is_paused && !prevClock.on_break) {
+          continue;
+        }
+        const pausedMs = prevClock.pausedAt
+          ? Math.max(0, nowMs - new Date(prevClock.pausedAt).getTime())
+          : 0;
+        nextStatus = 'running';
+        nextClock = {
+          ...prevClock,
+          isRunning: true,
+          is_paused: false,
+          levelStartedAt: prevClock.levelStartedAt || nowIso,
+          pausedAt: null,
+          pause_started_at: null,
+          pause_reason: null,
+          pausedDuration: (Number(prevClock.pausedDuration) || 0) + (Number.isFinite(pausedMs) ? pausedMs : 0),
+          on_break: false,
+          break_started_at: null,
+          break_ends_at: null,
+          break_minutes: null,
+          sync_break_at: null,
+          pre_break_status: null,
+        };
+      } else if (action === 'sync_break') {
+        nextStatus = 'paused';
+        nextClock = {
+          ...prevClock,
+          isRunning: false,
+          is_paused: true,
+          levelStartedAt: prevClock.levelStartedAt || nowIso,
+          pausedAt: prevClock.pausedAt || nowIso,
+          pause_started_at: prevClock.pause_started_at || nowIso,
+          pausedDuration: Number(prevClock.pausedDuration) || 0,
+          pause_reason: reason,
+          on_break: true,
+          break_started_at: nowIso,
+          break_minutes: breakMinutes,
+          break_ends_at: breakEndsAt,
+          sync_break_at: nowIso,
+          pre_break_status: prevClock.pre_break_status || (t.status === 'running' ? 'running' : 'running'),
+        };
+      }
+
+      const prevAudit = Array.isArray(prevSettings.clock_audit_log) ? prevSettings.clock_audit_log : [];
+      const auditEntry = {
+        id: crypto.randomUUID(),
+        action,
+        actor_name: actorName,
+        at: nowIso,
+        level: Number(t.current_level) || 0,
+        remaining_seconds: Number.isFinite(Number(t.level_time_remaining)) ? Number(t.level_time_remaining) : null,
+        reason,
+        client_paused_at: null,
+        skew_ms: null,
+      };
+      const nextAudit = [...prevAudit, auditEntry].slice(-200);
+
+      const nextSettings = {
+        ...prevSettings,
+        clock_state: nextClock,
+        clock_audit_log: nextAudit,
+        sync_break_group: action === 'sync_break'
+          ? {
+              id: syncBreakGroupId,
+              started_at: nowIso,
+              ends_at: breakEndsAt,
+              break_minutes: breakMinutes,
+              reason,
+            }
+          : (action === 'resume_all' ? null : (prevSettings.sync_break_group ?? null)),
+      };
+
+      const { error: updErr } = await supabase
+        .from('commander_tournaments')
+        .update({
+          status: nextStatus,
+          settings: nextSettings,
+          updated_at: nowIso,
+        })
+        .eq('id', t.id)
+        .eq('venue_id', staff.venue_id);
+
+      if (updErr) {
+        console.warn('[pause-all] update tournament error:', t.id, updErr.message || updErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DB_ERROR', message: 'Failed To Update One Or More Tournaments' },
+        });
+      }
+
+      tournamentIds.push(t.id);
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        updatedCount: tournamentIds.length,
+        tournamentIds,
+        action,
+        reason,
+      },
+    });
+  } catch (err) {
+    reportApiError(err, req);
+    if (!res.headersSent) {
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SERVER_ERROR', message: 'Internal Server Error' },
+      });
+    }
+    return undefined;
+  }
+}
+
+export default withApiErrorHandler(handler);

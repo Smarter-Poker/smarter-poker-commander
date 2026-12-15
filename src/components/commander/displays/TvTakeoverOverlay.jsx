@@ -25,6 +25,7 @@ import { getSyncedServerNowMs } from '../../../lib/commander/tvClockSync';
 import { PA_CAPTION_EVENT, ensurePaCaptionBridge } from '../../../lib/commander/paQueueArbiter';
 import { getAnnouncementCaptionText } from '../../../lib/commander/announcementVoices';
 import InlineStyle from '../shared/InlineStyle';
+import TvAudioUnlockBanner from './TvAudioUnlockBanner';
 
 export const TV_TAKEOVER_EMERGENCY_Z_INDEX = 110;
 export const PA_CAPTION_FRESH_WINDOW_MS = 7000;
@@ -89,10 +90,17 @@ const KIND_THEMES = {
   },
 };
 
-export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
+export default function TvTakeoverOverlay({
+  venueId,
+  deviceConfig = null,
+  captionLocale = 'en',
+  audioBlocked = false,
+  onAudioUnlocked,
+}) {
   const [takeover, setTakeover] = useState(null);
   const [remainingMs, setRemainingMs] = useState(0);
   const [paCaption, setPaCaption] = useState(null);
+  const isSpanishCaption = String(captionLocale || 'en').trim().toLowerCase().startsWith('es');
   const initialNonceRef = useRef(undefined);
   const playedIdRef = useRef(null);
   const lastActiveSnapRef = useRef(null);
@@ -135,11 +143,12 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
     if (ageMs > PA_CAPTION_FRESH_WINDOW_MS || ageMs < -30000) return;
 
     const voiceHint = String(callout.voice_id || devCfg?.config?.zone_voice || '').trim().toLowerCase();
-    const clipText = callout.clip_key ? getAnnouncementCaptionText(callout.clip_key, voiceHint) : '';
+    const effectiveCaptionVoice = isSpanishCaption ? 'mateo' : voiceHint;
+    const clipText = callout.clip_key ? getAnnouncementCaptionText(callout.clip_key, effectiveCaptionVoice) : '';
     const rawMsg = typeof callout.message === 'string' && callout.message.trim()
       ? callout.message.trim()
       : (typeof callout.text === 'string' && callout.text.trim() ? callout.text.trim() : '');
-    const resolvedText = (voiceHint === 'mateo' && clipText ? clipText : (rawMsg || clipText))
+    const resolvedText = ((effectiveCaptionVoice === 'mateo' && clipText) ? clipText : (rawMsg || clipText))
       .replace(/\s+/g, ' ')
       .trim();
     if (!resolvedText) return;
@@ -151,7 +160,7 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
     }
     shownCaptionKeysRef.current.add(dedupeKey);
     showPaCaption(resolvedText, dedupeKey, PA_CAPTION_DISPLAY_MS);
-  }, [showPaCaption]);
+  }, [showPaCaption, isSpanishCaption]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -327,7 +336,7 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
   }, [takeover?.id, takeover?.expires_at]);
 
   const hasActiveTakeover = Boolean(takeover && remainingMs > 0);
-  if (!hasActiveTakeover && !paCaption) return null;
+  if (!hasActiveTakeover && !paCaption && !audioBlocked) return null;
 
   const isEmergency = hasActiveTakeover ? isEmergencyTakeover(takeover) : false;
   const theme = hasActiveTakeover
@@ -467,7 +476,7 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
               style={{ border: '1.5px solid #1054AE' }}
             >
               <Megaphone className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
-              PA Announcement
+              {isSpanishCaption ? 'Anuncio De Sala' : 'PA Announcement'}
             </span>
             <p
               className="font-bold text-[#F2F7FF] leading-snug break-words"
@@ -477,6 +486,14 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
             </p>
           </div>
         </div>
+      )}
+
+      {audioBlocked && (
+        <TvAudioUnlockBanner
+          visible={audioBlocked}
+          position="top"
+          onUnlocked={onAudioUnlocked}
+        />
       )}
     </>
   );

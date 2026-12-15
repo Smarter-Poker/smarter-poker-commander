@@ -141,6 +141,47 @@ async function handleGet(req, res, deviceId, staff) {
           error: { code: 'WRONG_DEVICE', message: 'This TV Can Only Read Its Own Configuration' }
         });
       }
+
+      // Paired TV read-only PA telemetry heartbeat persistence (?audio_blocked=1|0&drift_ms=...&last_pa_played_at=...)
+      const q = req.query || {};
+      const hasTelemetryQuery = q.audio_blocked !== undefined || q.drift_ms !== undefined || q.last_pa_played_at !== undefined;
+      if (hasTelemetryQuery) {
+        const curCfg = display.config && typeof display.config === 'object' && !Array.isArray(display.config)
+          ? display.config
+          : {};
+        const telemetryPatch = {};
+        if (q.audio_blocked !== undefined) {
+          const rawAb = String(q.audio_blocked).trim().toLowerCase();
+          if (rawAb === '1' || rawAb === 'true') telemetryPatch.audio_blocked = true;
+          else if (rawAb === '0' || rawAb === 'false') telemetryPatch.audio_blocked = false;
+        }
+        if (q.drift_ms !== undefined && q.drift_ms !== '') {
+          const rawDrift = Number(q.drift_ms);
+          if (Number.isFinite(rawDrift)) {
+            telemetryPatch.drift_ms = Math.max(-300000, Math.min(300000, Math.round(rawDrift)));
+          }
+        }
+        if (q.last_pa_played_at !== undefined && q.last_pa_played_at !== '') {
+          const parsedMs = Date.parse(String(q.last_pa_played_at));
+          if (Number.isFinite(parsedMs)) {
+            telemetryPatch.last_pa_played_at = new Date(parsedMs).toISOString();
+          }
+        }
+        const changed = Object.entries(telemetryPatch).some(([k, v]) => curCfg[k] !== v);
+        if (changed) {
+          const mergedCfg = { ...curCfg, ...telemetryPatch };
+          const { error: telErr } = await getSupabase()
+            .from('commander_table_displays')
+            .update({ config: mergedCfg, last_heartbeat: new Date().toISOString(), is_online: true })
+            .eq('device_id', display.device_id)
+            .eq('venue_id', display.venue_id);
+          if (telErr) {
+            console.warn('[displays/config] TV PA telemetry update warning:', telErr.message || telErr);
+          } else {
+            display.config = mergedCfg;
+          }
+        }
+      }
     }
 
     // 2026-12-11 (lane 2): the TV's time-of-day schedule is evaluated here,
@@ -576,6 +617,36 @@ async function handlePatch(req, res, deviceId, staff) {
     }
     if (body.test_audio === true || body.action === 'test_audio') {
       nextConfig = { ...(nextConfig || baseConfig), audio_test_nonce: Date.now() };
+    }
+    if (body.pa_volume !== undefined) {
+      const rawVol = Number(body.pa_volume);
+      if (typeof body.pa_volume === 'boolean' || !Number.isFinite(rawVol) || rawVol < 0 || rawVol > 100) {
+        return bad('PA Volume Must Be An Integer Between 0 And 100');
+      }
+      nextConfig = { ...(nextConfig || baseConfig), pa_volume: Math.round(rawVol) };
+    }
+    if (body.pa_muted !== undefined) {
+      if (typeof body.pa_muted !== 'boolean') {
+        return bad('PA Muted Must Be True Or False');
+      }
+      nextConfig = { ...(nextConfig || baseConfig), pa_muted: body.pa_muted };
+    }
+    if (body.pa_eq_preset !== undefined) {
+      const eq = String(body.pa_eq_preset || '').trim().toLowerCase();
+      if (!['standard', 'crowded_room', 'large_hall'].includes(eq)) {
+        return bad('PA EQ Preset Must Be Standard, Crowded Room, Or Large Hall');
+      }
+      nextConfig = { ...(nextConfig || baseConfig), pa_eq_preset: eq };
+    }
+    if (body.pa_chime_preset !== undefined) {
+      const chime = String(body.pa_chime_preset || '').trim().toLowerCase();
+      if (!['none', 'classic_chime', 'wsop_bell', 'soft_gong'].includes(chime)) {
+        return bad('PA Chime Preset Must Be None, Classic Chime, WSOP Bell, Or Soft Gong');
+      }
+      nextConfig = { ...(nextConfig || baseConfig), pa_chime_preset: chime };
+    }
+    if (body.trigger_test_chime === true) {
+      nextConfig = { ...(nextConfig || baseConfig), remote_chime_nonce: String(Date.now()) };
     }
     const isHardRepair = body.hard_repair === true || body.action === 'hard_repair';
     if (isHardRepair) {
