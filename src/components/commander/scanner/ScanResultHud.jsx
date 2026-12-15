@@ -86,7 +86,7 @@ export default function ScanResultHud({ hud, onDismiss, onAction, onSecondaryAct
     : (member ? evaluateMemberScanAlerts(member) : []);
   const isHardStop = Boolean(
     hud.hardStop
-    || alerts.some((al) => ['BANNED', 'SELF_EXCLUDED', 'CARD_VELOCITY_LOCKED', 'STATION_VELOCITY_LOCKED'].includes(al?.code))
+    || alerts.some((al) => ['BANNED', 'MEMBER_BANNED', 'SELF_EXCLUDED', 'CARD_VELOCITY_LOCKED', 'STATION_VELOCITY_LOCKED'].includes(al?.code))
   );
   const isError = hud.tone === 'error' || isHardStop;
   const isDuplicate = hud.tone === 'duplicate';

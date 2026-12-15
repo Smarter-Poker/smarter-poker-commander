@@ -88,7 +88,7 @@ export default async function handler(req, res) {
       if (!rawToken) {
         return res.status(400).json({ success: false, error: 'Custody Ticket Token Is Required' });
       }
-      if (!badgeCode || !/^(?:STAFF|DLR|EMP)-[A-Za-z0-9-]{2,64}$/i.test(badgeCode)) {
+      if (!badgeCode || !/^(?:(?:STAFF|DLR|EMP)-[A-Za-z0-9-]{2,64}|GUEST-DEALER\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i.test(badgeCode)) {
         return res.status(400).json({ success: false, error: 'Valid Staff Or Dealer Badge QR Is Required For Custody Handoff' });
       }
 
@@ -109,12 +109,14 @@ export default async function handler(req, res) {
       }
 
       const sb = getSupabase();
+      const handoffMessage = `2-Scan Custody ${stage}: ${verified.payload.t} #${verified.payload.id} (Table ${verified.payload.tb}) confirmed by ${badgeCode}`;
       const { error: logErr } = await sb
         .from('commander_activity_log')
         .insert({
           venue_id: venueId,
           event_type: 'custody_scan_handoff',
-          detail: `2-Scan Custody ${stage}: ${verified.payload.t} #${verified.payload.id} (Table ${verified.payload.tb}) confirmed by ${badgeCode}`,
+          message: handoffMessage,
+          detail: handoffMessage,
           actor_name: staff?.display_name || staff?.name || badgeCode,
           table_number: verified.payload.tb || null,
           metadata: {

@@ -22,6 +22,8 @@ import { emitBlockedScanSecurityAlert } from '../../../src/lib/commander/blocked
 const MIN_PURCHASE_MINUTES = 15;
 const MAX_PURCHASE_MINUTES = 720;
 const MAX_PAYMENT_AMOUNT = 10000;
+const recentCreditTransfers = new Map();
+const CREDIT_TRANSFER_IDEMPOTENCY_TTL_MS = 15 * 60_000;
 // The kiosk prices a purchase at the room's Time Billing Rate (Settings), and
 // at 12 an hour when the room has not set one (pages/commander/kiosk.js).
 const KIOSK_DEFAULT_RATE_PER_HOUR = 12;
@@ -152,6 +154,17 @@ export default async function handler(req, res) {
 
       // Mode 1: Transfer already-paid member time credit onto their active seat (zero free time minted)
       if (isCreditTransfer) {
+        const transferScopeKey = `${member.venue_id}:${member.id}:${idempotencyKey}`;
+        const prevTransfer = recentCreditTransfers.get(transferScopeKey);
+        if (prevTransfer && Date.now() - prevTransfer.at <= CREDIT_TRANSFER_IDEMPOTENCY_TTL_MS) {
+          return res.status(200).json({
+            success: true,
+            data: {
+              ...prevTransfer.payload,
+              replayed: true,
+            },
+          });
+        }
         if (!isSeated) {
           return res.status(400).json({
             success: false,
@@ -238,17 +251,24 @@ export default async function handler(req, res) {
           throw addErr;
         }
 
+        const transferPayload = {
+          member_id,
+          minutes_added: purchasedMinutes,
+          previous_balance: currentBalance,
+          new_balance: Math.max(0, currentBalance - purchasedMinutes),
+          added_to_active_session: true,
+          purchase_logged: true,
+          replayed: false,
+        };
+        recentCreditTransfers.set(transferScopeKey, { at: Date.now(), payload: transferPayload });
+        if (recentCreditTransfers.size > 500) {
+          const oldest = recentCreditTransfers.keys().next().value;
+          if (oldest) recentCreditTransfers.delete(oldest);
+        }
+
         return res.status(200).json({
           success: true,
-          data: {
-            member_id,
-            minutes_added: purchasedMinutes,
-            previous_balance: currentBalance,
-            new_balance: Math.max(0, currentBalance - purchasedMinutes),
-            added_to_active_session: true,
-            purchase_logged: true,
-            replayed: false
-          }
+          data: transferPayload,
         });
       }
 

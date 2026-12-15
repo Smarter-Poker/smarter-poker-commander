@@ -28,6 +28,8 @@ import {
   exclusionAppliesToVenue,
   EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
 } from './selfExclusionGuard';
+import { evaluateSisterClubExclusion } from './sisterClubFederation';
+import { mutualSisterVenues } from './sisterClubs';
 import {
   isMobilePassTokenFormat,
   parseMobilePassTokenUnverified,
@@ -590,17 +592,37 @@ export async function checkMemberScanEligibility(supabase, { member, venueId, me
       }
       const exclusions = results.flatMap((r) => (Array.isArray(r?.data) ? r.data : []));
       const nowMs = Date.now();
-      const activeExclusion = exclusions.find((row) => (
-        exclusionAppliesToVenue(row, venueId)
-          && evaluateMemberExclusionRecord({ exclusionRow: row, nowMs }).excluded
-      ));
+      let sisterVenueIds = [];
+      if (exclusions.length > 0 && venueId) {
+        try {
+          const sisters = await mutualSisterVenues(supabase, venueId);
+          sisterVenueIds = Array.isArray(sisters) ? sisters : [];
+        } catch {
+          sisterVenueIds = [];
+        }
+      }
+      const federatedResult = evaluateSisterClubExclusion({
+        exclusions,
+        venueId,
+        sisterVenueIds,
+        nowMs,
+      });
+      const activeExclusion = federatedResult.excluded
+        ? federatedResult.matchedRow
+        : exclusions.find((row) => (
+            exclusionAppliesToVenue(row, venueId)
+              && evaluateMemberExclusionRecord({ exclusionRow: row, nowMs }).excluded
+          ));
       if (activeExclusion) {
         return {
           ok: false,
           status: 403,
           code: 'SELF_EXCLUDED',
-          error: 'Member Is Currently Self-Excluded',
+          error: federatedResult.federated
+            ? 'Member Is Self-Excluded Across Sister Club / Network'
+            : 'Member Is Currently Self-Excluded',
           exclusion: activeExclusion,
+          federated_exclusion: Boolean(federatedResult.federated),
         };
       }
     }
