@@ -38,6 +38,11 @@ import {
   computeMultiDayEscrowLedger,
   buildTaxComplianceFormsSummary,
 } from '../../../../src/lib/commander/tournamentAnalytics';
+import {
+  buildOfficialResultsExports,
+  buildWinnerPressAndSocialPack,
+  computeOwnerEventPnlScorecard,
+} from '../../../../src/lib/commander/tournamentOperationsWave5';
 
 let _supabase = null;
 function getSupabase() {
@@ -454,6 +459,60 @@ export default async function handler(req, res) {
         };
       });
 
+    // Wave 5: Official Results Exports (Hendon Mob / GPI), Winner Press & Social Pack, Owner Event P&L Scorecard
+    const wave5OfficialResults = buildOfficialResultsExports(
+      {
+        name: tournament.name || 'Tournament',
+        event_date: eventDate || '',
+        currency: String(tournament.settings?.currency || 'USD').toUpperCase(),
+        total_entries: totalEntries,
+        prize_pool: netPrizePool,
+      },
+      liveEntries.map((e) => ({
+        finish_position: Number(e.finish_position) || 0,
+        player_name: nameOf(e),
+        country: e?.profiles?.country || 'US',
+        payout_amount: money(e.payout_amount),
+        bounty_payout: money(e.bounty_winnings),
+        privacy_opt_out: Boolean(e?.metadata?.privacy_opt_out || e?.metadata?.anonymous_results),
+      }))
+    );
+
+    const wave5WinnerPressPack = buildWinnerPressAndSocialPack({
+      tournamentName: tournament.name || 'Tournament',
+      venueName: tournament.poker_venues?.name || 'Poker Room',
+      totalEntries,
+      prizePool: netPrizePool,
+      durationMinutes: actualMinutes !== null ? actualMinutes : projectedMinutes,
+      payouts: liveEntries
+        .filter((e) => Number(e.finish_position) > 0)
+        .map((e) => ({
+          finish_position: Number(e.finish_position),
+          player_name: nameOf(e),
+          payout_amount: money(e.payout_amount),
+        })),
+      featureMoments: Array.isArray(tournament.settings?.wave5_feature_moments)
+        ? tournament.settings.wave5_feature_moments
+        : [],
+    });
+
+    const pnlCfg = (tournament.settings?.wave5_owner_pnl && typeof tournament.settings.wave5_owner_pnl === 'object')
+      ? tournament.settings.wave5_owner_pnl
+      : {};
+    const estDurationMin = (actualMinutes !== null ? actualMinutes : projectedMinutes) || 180;
+    const estTableHours = Number(pnlCfg.total_table_hours)
+      || Math.max(1, Math.round((estDurationMin / 60) * Math.max(1, Math.ceil(totalEntries / 9)) * 0.55 * 10) / 10);
+    const wave5OwnerPnl = computeOwnerEventPnlScorecard({
+      totalEntries,
+      adminFeePerEntry: buyinFee,
+      overlayAbsorbed: overlay,
+      addedMoney: Number(pnlCfg.added_money ?? tournament.settings?.added_money ?? 0) || 0,
+      dealerDownCost: Number(pnlCfg.dealer_down_cost ?? 0) || 0,
+      floorCageLaborCost: Number(pnlCfg.floor_cage_labor_cost ?? 0) || 0,
+      estimatedCashCrossoverRake: Number(pnlCfg.estimated_cash_crossover_rake ?? 0) || 0,
+      totalTableHours: estTableHours,
+    });
+
     return res.status(200).json({
       success: true,
       data: {
@@ -466,6 +525,9 @@ export default async function handler(req, res) {
         bounty_token_audit: bountyTokenAudit,
         multi_day_escrow: multiDayEscrow,
         tax_forms_register: taxFormsRegister,
+        wave5_official_results: wave5OfficialResults,
+        wave5_winner_press_pack: wave5WinnerPressPack,
+        wave5_owner_pnl: wave5OwnerPnl,
         financial_summary: {
           total_entries: totalEntries,
           rebuys: totalRebuys,

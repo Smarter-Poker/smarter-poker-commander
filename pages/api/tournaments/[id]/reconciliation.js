@@ -58,6 +58,12 @@ import {
   computeMultiDayEscrowLedger,
   reconcilePhysicalBountyTokens,
 } from '../../../../src/lib/commander/tournamentAnalytics';
+import {
+  reconcileCageShiftHandoff,
+  auditPhysicalChipInventory,
+  forecastGuaranteeOverlayAndFeeders,
+  computeOwnerEventPnlScorecard,
+} from '../../../../src/lib/commander/tournamentOperationsWave5';
 
 let _supabase = null;
 function getSupabase() {
@@ -646,6 +652,78 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
     ? tournament.settings.redeemed_cross_venue_vouchers
     : [];
 
+  // ── Wave 5: Cage Shift Handoff, Physical Chip Inventory, Overlay Forecast & Owner P&L ──
+  const tSettings = (tournament.settings && typeof tournament.settings === 'object') ? tournament.settings : {};
+  const shiftCfg = (tSettings.wave5_cage_shift && typeof tSettings.wave5_cage_shift === 'object')
+    ? tSettings.wave5_cage_shift
+    : {};
+  const wave5CageShiftHandoff = reconcileCageShiftHandoff({
+    openingCash: Number(shiftCfg.opening_cash) || 0,
+    buyinsCash: actualIn.total,
+    payoutsCash: actualOut.total,
+    bountyLammersIssued: Number(shiftCfg.bounty_lammers_issued ?? bountyTokenAudit?.issued_tokens ?? 0) || 0,
+    bountyLammersRedeemed: Number(shiftCfg.bounty_lammers_redeemed ?? bountyTokenAudit?.redeemed_tokens ?? 0) || 0,
+    promoVouchersValue: Number(shiftCfg.promo_vouchers_value) || 0,
+    physicalCountedCash: shiftCfg.physical_counted_cash != null
+      ? Number(shiftCfg.physical_counted_cash)
+      : money((Number(shiftCfg.opening_cash) || 0) + actualIn.total - actualOut.total),
+    outgoingCashier: String(shiftCfg.outgoing_cashier || ''),
+    incomingCashier: String(shiftCfg.incoming_cashier || ''),
+    varianceThreshold: Number(shiftCfg.variance_threshold ?? 5) || 5,
+  });
+
+  const chipCfg = (tSettings.wave5_chip_inventory && typeof tSettings.wave5_chip_inventory === 'object')
+    ? tSettings.wave5_chip_inventory
+    : {};
+  const wave5ChipInventory = auditPhysicalChipInventory({
+    projectedEntries: Number(chipCfg.projected_entries) || Math.max(totalEntries, Number(tournament.max_entries) || totalEntries || 100),
+    projectedReentries: Number(chipCfg.projected_reentries) || (totalReentries + totalRebuys),
+    projectedAddons: Number(chipCfg.projected_addons) || totalAddons,
+    startingStackBreakdown: (chipCfg.starting_stack_breakdown && typeof chipCfg.starting_stack_breakdown === 'object')
+      ? chipCfg.starting_stack_breakdown
+      : undefined,
+    addonBreakdown: (chipCfg.addon_breakdown && typeof chipCfg.addon_breakdown === 'object')
+      ? chipCfg.addon_breakdown
+      : {},
+    vaultInventory: (chipCfg.vault_inventory && typeof chipCfg.vault_inventory === 'object')
+      ? chipCfg.vault_inventory
+      : {},
+    colorUpBufferPct: Number(chipCfg.color_up_buffer_pct ?? 15) || 15,
+  });
+
+  const overlayCfg = (tSettings.wave5_overlay_forecast && typeof tSettings.wave5_overlay_forecast === 'object')
+    ? tSettings.wave5_overlay_forecast
+    : {};
+  const wave5OverlayForecast = forecastGuaranteeOverlayAndFeeders({
+    guaranteedPool: Number(tournament.guaranteed_pool) || 0,
+    buyinPrizeContribution: Math.max(1, buyinAmount - money(bountyPortionPerEntry(tournament))),
+    currentEntries: totalEntries,
+    flightsCompleted: Number(overlayCfg.flights_completed) || Math.max(1, flightRowsForEscrow.length),
+    totalFlights: Number(overlayCfg.total_flights) || Math.max(1, flightRowsForEscrow.length),
+    satelliteSeatRatio: Number(overlayCfg.satellite_seat_ratio) || 10,
+  });
+
+  const pnlCfg = (tSettings.wave5_owner_pnl && typeof tSettings.wave5_owner_pnl === 'object')
+    ? tSettings.wave5_owner_pnl
+    : {};
+  const startMsPnl = tournament.actual_start ? Date.parse(tournament.actual_start) : NaN;
+  const endMsPnl = tournament.ended_at ? Date.parse(tournament.ended_at) : NaN;
+  const durHours = (Number.isFinite(startMsPnl) && Number.isFinite(endMsPnl) && endMsPnl > startMsPnl)
+    ? (endMsPnl - startMsPnl) / 3600000
+    : 4;
+  const estTableHours = Number(pnlCfg.total_table_hours)
+    || Math.max(1, Math.round(durHours * Math.max(1, Math.ceil(totalEntries / 9)) * 0.55 * 10) / 10);
+  const wave5OwnerPnl = computeOwnerEventPnlScorecard({
+    totalEntries,
+    adminFeePerEntry: buyinFee,
+    overlayAbsorbed: overlay,
+    addedMoney: Number(pnlCfg.added_money ?? tSettings.added_money ?? 0) || 0,
+    dealerDownCost: Number(pnlCfg.dealer_down_cost ?? 0) || 0,
+    floorCageLaborCost: Number(pnlCfg.floor_cage_labor_cost ?? 0) || 0,
+    estimatedCashCrossoverRake: Number(pnlCfg.estimated_cash_crossover_rake ?? 0) || 0,
+    totalTableHours: estTableHours,
+  });
+
   return {
     data: {
       tournament: {
@@ -728,6 +806,10 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
       multi_day_escrow: multiDayEscrow,
       bounty_token_audit: bountyTokenAudit,
       inter_venue_voucher_settlements: interVenueVoucherSettlements,
+      wave5_cage_shift_handoff: wave5CageShiftHandoff,
+      wave5_chip_inventory: wave5ChipInventory,
+      wave5_overlay_forecast: wave5OverlayForecast,
+      wave5_owner_pnl: wave5OwnerPnl,
       transactions: transactions.map(t => ({
         id: t.id,
         type: t.type,
