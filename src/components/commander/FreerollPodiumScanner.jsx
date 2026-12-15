@@ -4,9 +4,10 @@
  * Compact podium bar mounted inside an expanded freeroll card:
  *  - USB-HID / Bluetooth keyboard-wedge RFID, NFC, QR & barcode scanning via useCardWedgeScanner
  *  - Live roster + offline roster cache matching by player name, member ID, or scan code
- *  - Displays matched player Tier, Starting Stack, Seat Draw (T#-S#), and optional Early Bird /
- *    Dealer Add-On toggles
- *  - 1-tap Express Check-In & Print Ticket (Star TSP100III / ESC-POS silent thermal print)
+ *  - Auto-Seat On Scan (`auto_seat: true`) + high-contrast `TABLE X · SEAT Y` assignment banner
+ *  - Silent Star CloudPRNT (`queue_cloudprnt: true`) + manual "Send To Star CloudPRNT" dispatch
+ *    to `POST /api/commander/freerolls/[id]/print-slip`
+ *  - Sub-second BroadcastChannel('commander_sync') push so Room TV wallboards update in < 1s
  *  - Offline outage resilience via enqueueOfflineCheckIn / replayOfflineCheckInQueue
  */
 import { useState, useMemo, useEffect, useCallback } from 'react';
@@ -21,6 +22,8 @@ import {
   Coins,
   Search,
   X,
+  Shuffle,
+  Cloud,
 } from 'lucide-react';
 import { useCardWedgeScanner } from '../../lib/commander/useCardWedgeScanner';
 import { commanderFetch } from '../../lib/commander/commanderFetch';
@@ -44,6 +47,63 @@ function extractError(json, fallback) {
     return json.error.message.trim();
   }
   return fallback;
+}
+
+function broadcastFreerollLiveUpdate(freerollId, extra = {}) {
+  const payload = {
+    type: 'freeroll_updated',
+    freeroll_id: freerollId,
+    ts: Date.now(),
+    ...extra,
+  };
+  if (typeof BroadcastChannel !== 'undefined') {
+    for (const chName of ['commander_sync', 'commander-sync']) {
+      try {
+        const bc = new BroadcastChannel(chName);
+        bc.postMessage(payload);
+        bc.close();
+      } catch {
+        // Ignore BroadcastChannel unavailability
+      }
+    }
+  }
+}
+
+function extractAssignedSeat(apiJson, fallbackRow) {
+  const d = apiData(apiJson);
+  const assign =
+    (d?.seat_assignment && typeof d.seat_assignment === 'object' && d.seat_assignment) ||
+    (apiJson?.seat_assignment && typeof apiJson.seat_assignment === 'object' && apiJson.seat_assignment) ||
+    null;
+  const qual =
+    (d?.qualification && typeof d.qualification === 'object' && d.qualification) ||
+    (apiJson?.qualification && typeof apiJson.qualification === 'object' && apiJson.qualification) ||
+    null;
+
+  const tableNum =
+    assign?.table_number ??
+    assign?.seat_draw_table ??
+    qual?.seat_draw_table ??
+    d?.table_number ??
+    d?.seat_draw_table ??
+    fallbackRow?.seat_draw_table ??
+    null;
+  const seatNum =
+    assign?.seat_number ??
+    assign?.seat_draw_seat ??
+    qual?.seat_draw_seat ??
+    d?.seat_number ??
+    d?.seat_draw_seat ??
+    fallbackRow?.seat_draw_seat ??
+    null;
+
+  return {
+    tableNumber: tableNum ? Number(tableNum) || tableNum : null,
+    seatNumber: seatNum ? Number(seatNum) || seatNum : null,
+    cloudPrntQueued: Boolean(
+      d?.cloudprnt_queued || d?.slip_queued || apiJson?.cloudprnt_queued || assign?.cloudprnt_queued
+    ),
+  };
 }
 
 function matchRowsByQuery(list, rawQuery) {
@@ -86,11 +146,24 @@ export default function FreerollPodiumScanner({
   const [selectedId, setSelectedId] = useState(null);
   const [includeEarlyBird, setIncludeEarlyBird] = useState(Boolean(settings.bonus_chips?.early_bird_enabled));
   const [includeDealerAddon, setIncludeDealerAddon] = useState(false);
+  const [autoSeatOnScan, setAutoSeatOnScan] = useState(
+    () => settings.podium?.auto_seat_on_checkin !== false
+  );
+  const [silentCloudPrnt, setSilentCloudPrnt] = useState(() =>
+    Boolean(settings.podium?.silent_cloudprnt)
+  );
   const [busy, setBusy] = useState(false);
+  const [cloudPrntBusy, setCloudPrntBusy] = useState(false);
   const [replaying, setReplaying] = useState(false);
   const [scanStatus, setScanStatus] = useState('');
+  const [lastConfirmation, setLastConfirmation] = useState(null);
   const [pendingQueue, setPendingQueue] = useState([]);
   const [cachedFallbackRows, setCachedFallbackRows] = useState([]);
+
+  useEffect(() => {
+    setAutoSeatOnScan(settings.podium?.auto_seat_on_checkin !== false);
+    setSilentCloudPrnt(Boolean(settings.podium?.silent_cloudprnt));
+  }, [freeroll?.id, settings.podium?.auto_seat_on_checkin, settings.podium?.silent_cloudprnt]);
 
   const notify = useCallback(
     (type, msg) => {
@@ -138,6 +211,61 @@ export default function FreerollPodiumScanner({
     setIncludeEarlyBird(Boolean(settings.bonus_chips?.early_bird_enabled) && !matchedRow.early_bird_awarded);
     setIncludeDealerAddon(false);
   }, [matchedRow?.id, matchedRow?.early_bird_awarded, settings.bonus_chips?.early_bird_enabled]);
+
+  const dispatchCloudPrntSlip = useCallback(
+    async ({
+      qualificationId,
+      playerName,
+      tierLabel,
+      startingChips,
+      bonusChips,
+      tableNumber,
+      seatNumber,
+      silent = false,
+    }) => {
+      if (!freeroll?.id) return false;
+      if (!silent) setCloudPrntBusy(true);
+      try {
+        const res = await commanderFetch(`/api/commander/freerolls/${freeroll.id}/print-slip`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            qualification_id: qualificationId || null,
+            player_name: playerName || 'Verified Member',
+            tier_label: tierLabel || 'Qualified',
+            starting_chips: Math.max(0, Number(startingChips) || 0),
+            bonus_chips: Math.max(0, Number(bonusChips) || 0),
+            total_chips:
+              Math.max(0, Number(startingChips) || 0) + Math.max(0, Number(bonusChips) || 0),
+            table_number: tableNumber || null,
+            seat_number: seatNumber || null,
+            venue_name: venueName,
+          }),
+        });
+        const json = await readJson(res);
+        if (apiFailed(res, json)) {
+          if (!silent) {
+            notify('error', extractError(json, 'Could Not Queue Star CloudPRNT Slip'));
+          }
+          return false;
+        }
+        if (!silent) {
+          const msg = `Star CloudPRNT Slip Queued For ${playerName || 'Player'}`;
+          setScanStatus(msg);
+          notify('success', msg);
+        }
+        return true;
+      } catch {
+        if (!silent) {
+          notify('error', 'Network Error Sending Star CloudPRNT Slip');
+        }
+        return false;
+      } finally {
+        if (!silent) setCloudPrntBusy(false);
+      }
+    },
+    [freeroll?.id, venueName, notify]
+  );
 
   const handleCardScan = useCallback(
     async (scan) => {
@@ -203,17 +331,18 @@ export default function FreerollPodiumScanner({
     const extraAddonChips = shouldCollectAddon
       ? Math.max(0, Number(settings.bonus_chips?.dealer_addon_chips) || 0)
       : 0;
+    const totalBonusChips = stack.bonusChips + extraEarlyBirdChips + extraAddonChips;
 
-    const ticketPayload = {
+    const buildTicketPayload = (tableNumber, seatNumber) => ({
       freeroll,
       playerName: matchedRow.player_name || 'Verified Member',
       tierLabel: stack.tierLabel,
       startingChips: stack.startingChips,
-      bonusChips: stack.bonusChips + extraEarlyBirdChips + extraAddonChips,
-      seatDrawTable: matchedRow.seat_draw_table || null,
-      seatDrawSeat: matchedRow.seat_draw_seat || null,
+      bonusChips: totalBonusChips,
+      seatDrawTable: tableNumber || null,
+      seatDrawSeat: seatNumber || null,
       venueName,
-    };
+    });
 
     const queueOfflineFallback = async (reasonLabel) => {
       enqueueOfflineCheckIn({
@@ -224,7 +353,9 @@ export default function FreerollPodiumScanner({
         includeDealerAddon: shouldCollectAddon,
       });
       refreshQueueState();
-      await printFreerollSeatVoucherThermal(ticketPayload);
+      await printFreerollSeatVoucherThermal(
+        buildTicketPayload(matchedRow.seat_draw_table, matchedRow.seat_draw_seat)
+      );
       setScanStatus(`Queued Offline (${reasonLabel}) & Ticket Sent For ${matchedRow.player_name || 'Player'}`);
       notify('info', `Queued Offline Check-In For ${matchedRow.player_name || 'Player'} And Printed Ticket`);
       setQuery('');
@@ -243,6 +374,8 @@ export default function FreerollPodiumScanner({
         body: JSON.stringify({
           action: 'kiosk_check_in',
           qualification_id: matchedRow.id,
+          auto_seat: Boolean(autoSeatOnScan),
+          queue_cloudprnt: Boolean(silentCloudPrnt),
         }),
       });
       if (checkInRes.status >= 500) {
@@ -254,6 +387,8 @@ export default function FreerollPodiumScanner({
         notify('error', extractError(checkInJson, 'Could Not Complete Express Check-In'));
         return;
       }
+
+      const { tableNumber, seatNumber, cloudPrntQueued } = extractAssignedSeat(checkInJson, matchedRow);
 
       if (shouldAwardEarlyBird) {
         await commanderFetch(`/api/commander/freerolls/${freeroll.id}/qualifications`, {
@@ -277,10 +412,53 @@ export default function FreerollPodiumScanner({
         }).catch(() => null);
       }
 
-      await printFreerollSeatVoucherThermal(ticketPayload);
+      let cloudSent = cloudPrntQueued;
+      if (silentCloudPrnt && !cloudSent) {
+        cloudSent = await dispatchCloudPrntSlip({
+          qualificationId: matchedRow.id,
+          playerName: matchedRow.player_name || 'Verified Member',
+          tierLabel: stack.tierLabel,
+          startingChips: stack.startingChips,
+          bonusChips: totalBonusChips,
+          tableNumber,
+          seatNumber,
+          silent: true,
+        });
+      }
+
+      if (!cloudSent) {
+        await printFreerollSeatVoucherThermal(buildTicketPayload(tableNumber, seatNumber));
+      }
+
+      setLastConfirmation({
+        qualificationId: matchedRow.id,
+        playerName: matchedRow.player_name || 'Verified Member',
+        tierLabel: stack.tierLabel,
+        startingChips: stack.startingChips,
+        bonusChips: totalBonusChips,
+        totalChips: stack.startingChips + totalBonusChips,
+        tableNumber,
+        seatNumber,
+        cloudPrntSent: cloudSent,
+      });
+
       broadcastChange('freeroll-attendance');
-      setScanStatus(`Checked In & Printed Ticket For ${matchedRow.player_name || 'Player'}`);
-      notify('success', `Checked In ${matchedRow.player_name || 'Player'} And Sent Seat Ticket`);
+      broadcastFreerollLiveUpdate(freeroll.id, {
+        action: 'podium_check_in',
+        player_name: matchedRow.player_name || 'Player',
+        table_number: tableNumber,
+        seat_number: seatNumber,
+      });
+
+      const seatSuffix =
+        tableNumber && seatNumber ? ` (TABLE ${tableNumber} · SEAT ${seatNumber})` : '';
+      setScanStatus(
+        `Checked In & Printed Ticket For ${matchedRow.player_name || 'Player'}${seatSuffix}`
+      );
+      notify(
+        'success',
+        `Checked In ${matchedRow.player_name || 'Player'}${seatSuffix} And Sent Seat Ticket`
+      );
       setQuery('');
       setSelectedId(null);
       if (onRefresh) await onRefresh(freeroll.id);
@@ -299,6 +477,7 @@ export default function FreerollPodiumScanner({
       refreshQueueState();
       if (result.replayed > 0) {
         broadcastChange('freeroll-attendance');
+        broadcastFreerollLiveUpdate(freeroll.id, { action: 'replay_offline_queue' });
         if (onRefresh) await onRefresh(freeroll.id);
       }
       if (result.failed > 0) {
@@ -327,7 +506,7 @@ export default function FreerollPodiumScanner({
       data-testid="freeroll-podium-scanner"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <ScanLine className="w-4 h-4 text-[#F2F7FF]" />
           <h3 className="text-xs font-bold uppercase tracking-wider text-white">
             Podium Express Check-In
@@ -337,32 +516,140 @@ export default function FreerollPodiumScanner({
           </span>
         </div>
 
-        {pendingQueue.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span
-              data-testid="offline-queue-badge"
-              className="text-[11px] font-bold px-2 py-0.5 rounded border bg-[#EF4444]/10 border-[#EF4444]/40 text-[#EF4444] inline-flex items-center gap-1"
-            >
-              <WifiOff className="w-3 h-3" />
-              Queued Offline ({pendingQueue.length} Pending)
-            </span>
+        <div className="flex flex-wrap items-center gap-3 text-xs text-[#F2F7FF]">
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              disabled={frozen}
+              data-testid="podium-auto-seat-toggle"
+              checked={autoSeatOnScan}
+              onChange={(e) => setAutoSeatOnScan(e.target.checked)}
+            />
+            <Shuffle className="w-3.5 h-3.5 text-[#BDD0E2]" />
+            <span>Auto-Seat On Scan</span>
+          </label>
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              disabled={frozen}
+              data-testid="podium-silent-cloudprnt-toggle"
+              checked={silentCloudPrnt}
+              onChange={(e) => setSilentCloudPrnt(e.target.checked)}
+            />
+            <Cloud className="w-3.5 h-3.5 text-[#BDD0E2]" />
+            <span>Silent Star CloudPRNT</span>
+          </label>
+        </div>
+      </div>
+
+      {pendingQueue.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-[#132240] border border-[#EF4444]/40">
+          <span
+            data-testid="offline-queue-badge"
+            className="text-[11px] font-bold px-2 py-0.5 rounded border bg-[#EF4444]/10 border-[#EF4444]/40 text-[#EF4444] inline-flex items-center gap-1"
+          >
+            <WifiOff className="w-3 h-3" />
+            Queued Offline ({pendingQueue.length} Pending)
+          </span>
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            disabled={replaying}
+            onClick={handleReplayOfflineQueue}
+            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1"
+          >
+            {replaying ? (
+              <Loader2 className="w-3 h-3 animate-spin" />
+            ) : (
+              <RefreshCw className="w-3 h-3" />
+            )}
+            Replay Offline Queue
+          </SatinButton>
+        </div>
+      )}
+
+      {/* High-Contrast Seat Assignment Confirmation Card */}
+      {lastConfirmation && (
+        <div
+          data-testid="podium-seat-assignment-banner"
+          className="p-3 rounded-xl bg-[#132240] border-2 border-[#1054AE] flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+              <span className="text-xs font-bold uppercase tracking-wider text-[#BDD0E2]">
+                Checked In:
+              </span>
+              <strong className="text-sm text-white">{lastConfirmation.playerName}</strong>
+              <span className="text-xs font-semibold text-[#BDD0E2]">
+                ({lastConfirmation.totalChips.toLocaleString()} Chips)
+              </span>
+              {lastConfirmation.cloudPrntSent && (
+                <span
+                  data-testid="podium-cloudprnt-sent-pill"
+                  className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-[#1054AE]/25 border border-[#1054AE]/60 text-[#F2F7FF]"
+                >
+                  CloudPRNT Queued
+                </span>
+              )}
+            </div>
+            {lastConfirmation.tableNumber && lastConfirmation.seatNumber ? (
+              <p
+                data-testid="podium-assigned-seat-callout"
+                className="text-base sm:text-lg font-black tracking-wide text-[#FFFFFF] bg-[#1054AE] px-3 py-1 rounded-lg inline-block"
+              >
+                TABLE {lastConfirmation.tableNumber} · SEAT {lastConfirmation.seatNumber}
+              </p>
+            ) : (
+              <p className="text-xs font-semibold text-[#BDD0E2]">
+                Seat Draw Ready At Podium
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
             <SatinButton
               variant="secondary"
               size="sm"
-              disabled={replaying}
-              onClick={handleReplayOfflineQueue}
-              className="px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1"
+              disabled={cloudPrntBusy}
+              data-testid="podium-send-cloudprnt-btn"
+              onClick={async () => {
+                const ok = await dispatchCloudPrntSlip({
+                  qualificationId: lastConfirmation.qualificationId,
+                  playerName: lastConfirmation.playerName,
+                  tierLabel: lastConfirmation.tierLabel,
+                  startingChips: lastConfirmation.startingChips,
+                  bonusChips: lastConfirmation.bonusChips,
+                  tableNumber: lastConfirmation.tableNumber,
+                  seatNumber: lastConfirmation.seatNumber,
+                });
+                if (ok) {
+                  setLastConfirmation((prev) =>
+                    prev ? { ...prev, cloudPrntSent: true } : prev
+                  );
+                }
+              }}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
             >
-              {replaying ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
+              {cloudPrntBusy ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <RefreshCw className="w-3 h-3" />
+                <Cloud className="w-3.5 h-3.5" />
               )}
-              Replay Offline Queue
+              Send To Star CloudPRNT
+            </SatinButton>
+            <SatinButton
+              variant="ghost"
+              size="sm"
+              aria-label="Dismiss Confirmation Banner"
+              onClick={() => setLastConfirmation(null)}
+              className="p-1.5 rounded-lg"
+            >
+              <X className="w-3.5 h-3.5" />
             </SatinButton>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Scan / Manual Lookup Input */}
       <div className="relative">
@@ -461,27 +748,56 @@ export default function FreerollPodiumScanner({
                   Seat Draw:{' '}
                   <strong className="text-white">
                     {matchedRow.seat_draw_table && matchedRow.seat_draw_seat
-                      ? `T${matchedRow.seat_draw_table}-S${matchedRow.seat_draw_seat}`
-                      : 'Unassigned'}
+                      ? `TABLE ${matchedRow.seat_draw_table} · SEAT ${matchedRow.seat_draw_seat}`
+                      : autoSeatOnScan
+                        ? 'Auto-Assign On Scan'
+                        : 'Unassigned'}
                   </strong>
                 </span>
               </div>
             </div>
 
-            <SatinButton
-              variant="primary"
-              size="sm"
-              disabled={busy || frozen}
-              onClick={handleExpressCheckIn}
-              className="px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5"
-            >
-              {busy ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Printer className="w-3.5 h-3.5" />
-              )}
-              {busy ? 'Checking In...' : 'Express Check-In & Print Ticket'}
-            </SatinButton>
+            <div className="flex flex-wrap items-center gap-2">
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                disabled={cloudPrntBusy || busy || frozen}
+                onClick={() =>
+                  dispatchCloudPrntSlip({
+                    qualificationId: matchedRow.id,
+                    playerName: matchedRow.player_name || 'Verified Member',
+                    tierLabel: matchedStack.tierLabel,
+                    startingChips: matchedStack.startingChips,
+                    bonusChips: matchedStack.bonusChips,
+                    tableNumber: matchedRow.seat_draw_table || null,
+                    seatNumber: matchedRow.seat_draw_seat || null,
+                  })
+                }
+                className="px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+              >
+                {cloudPrntBusy ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Cloud className="w-3.5 h-3.5" />
+                )}
+                Send To Star CloudPRNT
+              </SatinButton>
+
+              <SatinButton
+                variant="primary"
+                size="sm"
+                disabled={busy || frozen}
+                onClick={handleExpressCheckIn}
+                className="px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5"
+              >
+                {busy ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Printer className="w-3.5 h-3.5" />
+                )}
+                {busy ? 'Checking In...' : 'Express Check-In & Print Ticket'}
+              </SatinButton>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-[#1E3A5F] text-xs text-[#F2F7FF]">

@@ -162,6 +162,160 @@ async function readBusinessDayCardTimeSummary(supabase, venueId, range, settings
   };
 }
 
+function isWithinIsoWindow(isoValue, dayStartIso, dayEndIso) {
+  if (!isoValue || !dayStartIso || !dayEndIso) return false;
+  const ts = Date.parse(String(isoValue));
+  const startMs = Date.parse(String(dayStartIso));
+  const endMs = Date.parse(String(dayEndIso));
+  if (!Number.isFinite(ts) || !Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+    const s = String(isoValue);
+    return s >= String(dayStartIso) && s < String(dayEndIso);
+  }
+  return ts >= startMs && ts < endMs;
+}
+
+/**
+ * Fail-safe business-day Freeroll reconciliation summary for Cage Z-Report & Day Close.
+ * Aggregates promo fund payouts, completed freeroll count, dealer add-ons collected,
+ * and club comp vouchers issued without failing existing close-day mocks when tables are absent.
+ */
+export async function fetchFreerollDayReconciliation(supabase, venueId, dayStartIso, dayEndIso) {
+  const empty = {
+    events_completed_count: 0,
+    promo_fund_payouts_total: 0,
+    dealer_addons_count: 0,
+    dealer_addons_collected_total: 0,
+    vouchers_issued_count: 0,
+    vouchers_issued_total: 0,
+  };
+  if (!supabase || typeof supabase.from !== 'function' || !venueId || !dayStartIso || !dayEndIso) {
+    return empty;
+  }
+
+  try {
+    const safeAwaitRows = async (buildQuery) => {
+      try {
+        const q = buildQuery();
+        if (!q || typeof q.then !== 'function') return [];
+        const res = await q.then((r) => r, () => ({ data: [], error: null }));
+        if (res?.error || !Array.isArray(res?.data)) return [];
+        return res.data;
+      } catch {
+        return [];
+      }
+    };
+
+    const [freerollRows, ledgerRows] = await Promise.all([
+      safeAwaitRows(() => {
+        let q = supabase
+          .from('commander_freerolls')
+          .select('id, venue_id, status, prize_pool, completed_payout_total, settings, updated_at');
+        if (typeof q?.eq === 'function') q = q.eq('venue_id', venueId);
+        if (typeof q?.limit === 'function') q = q.limit(500);
+        return q;
+      }),
+      safeAwaitRows(() => {
+        let q = supabase
+          .from('commander_jackpot_ledger')
+          .select('id, venue_id, entry_type, amount_cents, idempotency_key, created_at');
+        if (typeof q?.eq === 'function') q = q.eq('venue_id', venueId);
+        if (typeof q?.gte === 'function') q = q.gte('created_at', dayStartIso);
+        if (typeof q?.lt === 'function') q = q.lt('created_at', dayEndIso);
+        if (typeof q?.limit === 'function') q = q.limit(500);
+        return q;
+      }),
+    ]);
+
+    const venueFreerolls = freerollRows.filter(
+      (fr) => fr && (fr.venue_id === undefined || String(fr.venue_id) === String(venueId))
+    );
+    const freerollIds = venueFreerolls.map((fr) => fr.id).filter(Boolean);
+    const defaultAddonFeeByFreeroll = new Map();
+    for (const fr of venueFreerolls) {
+      const fee = Number(fr?.settings?.bonus_chips?.dealer_addon_fee) || 0;
+      defaultAddonFeeByFreeroll.set(String(fr.id), Math.max(0, fee));
+    }
+
+    const completedEventIds = new Set();
+    const payoutByEventKey = new Map();
+
+    for (const row of ledgerRows) {
+      if (!row || (row.venue_id !== undefined && String(row.venue_id) !== String(venueId))) continue;
+      if (row.created_at && !isWithinIsoWindow(row.created_at, dayStartIso, dayEndIso)) continue;
+      const idemKey = String(row.idempotency_key || '');
+      if (!idemKey.startsWith('freeroll-payout-')) continue;
+      const cents = Number(row.amount_cents) || 0;
+      if (cents >= 0 && row.entry_type !== 'payout') continue;
+      const frId = idemKey.slice('freeroll-payout-'.length) || String(row.id || idemKey);
+      completedEventIds.add(frId);
+      payoutByEventKey.set(frId, roundMoney(Math.abs(cents) / 100));
+    }
+
+    for (const fr of venueFreerolls) {
+      if (String(fr.status || '').toLowerCase() !== 'completed') continue;
+      if (!isWithinIsoWindow(fr.updated_at, dayStartIso, dayEndIso)) continue;
+      const frKey = String(fr.id);
+      completedEventIds.add(frKey);
+      if (!payoutByEventKey.has(frKey) && Number(fr.completed_payout_total) > 0) {
+        payoutByEventKey.set(frKey, roundMoney(Number(fr.completed_payout_total) || 0));
+      }
+    }
+
+    let promoFundPayoutsTotal = 0;
+    for (const val of payoutByEventKey.values()) {
+      promoFundPayoutsTotal += val;
+    }
+
+    let dealerAddonsCount = 0;
+    let dealerAddonsCollectedTotal = 0;
+    let vouchersIssuedCount = 0;
+    let vouchersIssuedTotal = 0;
+
+    if (freerollIds.length > 0) {
+      const qualRows = await safeAwaitRows(() => {
+        let q = supabase
+          .from('commander_freeroll_qualifications')
+          .select('id, freeroll_id, dealer_addon_paid, dealer_addon_amount, voucher_claimed_amount, updated_at');
+        if (typeof q?.in === 'function') q = q.in('freeroll_id', freerollIds);
+        if (typeof q?.gte === 'function') q = q.gte('updated_at', dayStartIso);
+        if (typeof q?.lt === 'function') q = q.lt('updated_at', dayEndIso);
+        if (typeof q?.limit === 'function') q = q.limit(1000);
+        return q;
+      });
+
+      const allowedFreerollSet = new Set(freerollIds.map((id) => String(id)));
+      for (const qRow of qualRows) {
+        if (!qRow || !allowedFreerollSet.has(String(qRow.freeroll_id))) continue;
+        if (qRow.updated_at && !isWithinIsoWindow(qRow.updated_at, dayStartIso, dayEndIso)) continue;
+        if (qRow.dealer_addon_paid === true) {
+          dealerAddonsCount += 1;
+          const explicitAmt = Number(qRow.dealer_addon_amount);
+          const fallbackAmt = defaultAddonFeeByFreeroll.get(String(qRow.freeroll_id)) || 0;
+          dealerAddonsCollectedTotal +=
+            Number.isFinite(explicitAmt) && explicitAmt > 0 ? explicitAmt : fallbackAmt;
+        }
+        const voucherAmt = Number(qRow.voucher_claimed_amount) || 0;
+        if (voucherAmt > 0) {
+          vouchersIssuedCount += 1;
+          vouchersIssuedTotal += voucherAmt;
+        }
+      }
+    }
+
+    return {
+      events_completed_count: completedEventIds.size,
+      promo_fund_payouts_total: roundMoney(promoFundPayoutsTotal),
+      dealer_addons_count: dealerAddonsCount,
+      dealer_addons_collected_total: roundMoney(dealerAddonsCollectedTotal),
+      vouchers_issued_count: vouchersIssuedCount,
+      vouchers_issued_total: roundMoney(vouchersIssuedTotal),
+    };
+  } catch (err) {
+    console.warn('[close-day] freeroll reconciliation warning:', err?.message || err);
+    return empty;
+  }
+}
+
 // Auth: GET requires any authenticated staff; POST requires manager/owner role.
 export default async function handler(req, res) {
   try {
@@ -1297,9 +1451,18 @@ async function closeDay(req, res, staff) {
       ...(existingAdjUpdatedAt ? { adjustments_updated_at: existingAdjUpdatedAt } : {}),
     };
 
+    const closeRange = businessDayRange(targetCloseDate, timeZone, rolloverHour);
+    const freerollReconciliation = await fetchFreerollDayReconciliation(
+      supabase,
+      venueId,
+      closeRange?.start,
+      closeRange?.end,
+    );
+
     const mergedSnapshot = {
       ...(report_snapshot && typeof report_snapshot === 'object' && !Array.isArray(report_snapshot) ? report_snapshot : {}),
       ...(dayMoney?.promotions ? { promotions_tie_out: dayMoney.promotions } : {}),
+      freeroll_reconciliation: freerollReconciliation,
       time_zone: timeZone,
       closed_by_role: verifiedCloserRole,
       amended: Boolean(existingToday),
@@ -1437,6 +1600,7 @@ async function closeDay(req, res, staff) {
       data: {
         close,
         reconciliation: serverReconciliation,
+        freeroll_reconciliation: freerollReconciliation,
         period_locked: true,
         room_open: resultingRoomOpen,
         historical_close: isHistoricalClose,
@@ -1603,21 +1767,31 @@ async function listCloses(req, res, staff) {
       });
 
       const targetRange = businessDayRange(targetDateKey, timeZone, rolloverHour);
-      const cardTimeAdjustments = await readBusinessDayCardTimeSummary(
-        supabase,
-        venueId,
-        targetRange,
-        venueSettingsRes.data || null,
-      );
+      const [cardTimeAdjustments, freerollReconciliation] = await Promise.all([
+        readBusinessDayCardTimeSummary(
+          supabase,
+          venueId,
+          targetRange,
+          venueSettingsRes.data || null,
+        ),
+        fetchFreerollDayReconciliation(
+          supabase,
+          venueId,
+          targetRange?.start,
+          targetRange?.end,
+        ),
+      ]);
 
       payload.variance_threshold = serverVarianceThreshold;
       payload.reconciliation_preview = reconciliationPreview;
       payload.card_time_adjustments = cardTimeAdjustments;
+      payload.freeroll_reconciliation = freerollReconciliation;
       payload.summary = {
         room_open: money.room_open,
         cage: money.cage,
         revenue: money.revenue,
         promotions: money.promotions,
+        freeroll_reconciliation: freerollReconciliation,
         card_time_adjustments: cardTimeAdjustments,
         ...(money.adjustments_net_delta !== undefined
           ? { adjustments_net_delta: money.adjustments_net_delta, manager_adjustments: money.manager_adjustments }

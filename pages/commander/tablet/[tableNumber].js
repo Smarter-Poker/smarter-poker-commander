@@ -133,6 +133,10 @@ const LoadError = dynamic(
     () => import('../../../src/components/commander/shared/LoadError'),
     { ssr: false }
 );
+const SeatedPlayerFreerollMeter = dynamic(
+    () => import('../../../src/components/commander/freerolls/SeatedPlayerFreerollMeter'),
+    { ssr: false }
+);
 
 let tabletOfflineModPromise = null;
 function loadTabletOfflineQueue() {
@@ -2626,6 +2630,15 @@ export default function TabletDisplay() {
 
                 </div>
                 </div>
+                {!isTournamentTable && venueId && tableNum && (data?.access === 'device' || data?.access === 'staff') && (
+                    <SeatedPlayerFreerollMeter
+                        venueId={venueId}
+                        tableNumber={tableNum}
+                        fetchFn={buildGuardedFetch()}
+                        preview={preview}
+                        isTournamentTable={isTournamentTable}
+                    />
+                )}
                 {/* ── Promotion / Announcement Ticker (CSS Marquee) ─────── */}
                 <div style={{
                     flexShrink: 0, height: 'clamp(28px, 5vh, 44px)', display: 'flex', alignItems: 'center',

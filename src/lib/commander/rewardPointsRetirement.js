@@ -73,6 +73,9 @@ export const QUALIFICATION_COLUMNS = [
   'session_breakdown',
   'bagged_chips',
   'source_flight_id',
+  'integrity_score',
+  'integrity_flags',
+  'dispute_adjusted_minutes',
   'created_at',
   'updated_at',
 ].join(',');
