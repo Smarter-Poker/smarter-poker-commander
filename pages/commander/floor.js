@@ -1282,6 +1282,18 @@ export default function FloorMap() {
               </span>
             )}
 
+            {venueId && !editMode && (
+              <SatinButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setConciergeOpen((prev) => !prev)}
+                data-testid="floor-toggle-concierge-queue"
+                style={{ ...btnStyle, width: 'auto', padding: '0 10px' }}
+              >
+                {conciergeOpen ? 'Hide Requests' : 'Requests'}
+              </SatinButton>
+            )}
             <SatinButton onClick={() => fetchAll()} style={btnStyle} aria-label="Refresh Floor Map">
               <RefreshCw size={15} color="#BDD0E2" />
             </SatinButton>
@@ -1473,22 +1485,9 @@ export default function FloorMap() {
         )}
 
         {/* Lazy-Loaded Live Seat-Plaque Concierge Queue (mounted on demand to preserve 4x-CPU tablet latency) */}
-        {venueId && !editMode && (
+        {venueId && !editMode && conciergeOpen && (
           <div style={{ maxWidth: 1200, margin: '8px auto 0', padding: '0 16px' }}>
-            <SatinButton
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => setConciergeOpen((prev) => !prev)}
-              data-testid="floor-toggle-concierge-queue"
-            >
-              {conciergeOpen ? 'Hide Seat-Plaque Requests' : 'Seat-Plaque Requests'}
-            </SatinButton>
-            {conciergeOpen && (
-              <div className="mt-2">
-                <TableConciergeQueuePanel venueId={venueId} />
-              </div>
-            )}
+            <TableConciergeQueuePanel venueId={venueId} />
           </div>
         )}
 
