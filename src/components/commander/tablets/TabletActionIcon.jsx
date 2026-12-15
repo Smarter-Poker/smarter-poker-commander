@@ -168,7 +168,7 @@ function ChipStacks({ id, update }) {
       {update && (
         <g transform="translate(59 44)">
           <circle r="15" fill={ink} stroke={band} strokeWidth="3" />
-          <path d="M-7 0H7M0-7V7" stroke="var(--tt-signal,#69eaff)" strokeWidth="4" strokeLinecap="round" />
+          <path d="M-7 0H7M0-7V7" stroke="var(--tt-signal,#F2F7FF)" strokeWidth="4" strokeLinecap="round" />
         </g>
       )}
     </g>
